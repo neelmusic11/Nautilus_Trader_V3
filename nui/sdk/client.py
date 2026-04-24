@@ -1,23 +1,26 @@
 """
 NautilusUIClient — integrate any Nautilus Trader strategy with the dashboard.
 
+AL-P2-CTRL-001: Full PostgreSQL cutover — all NUI DB operations use psycopg2.
+No SQLite dependency remains. Configure via POSTGRES_DSN or POSTGRES_DSN_FILE
+(Docker secret), or pass a postgresql:// DSN as the db_path argument.
+
 System-level command handling: register() auto-starts a 5s background poller
 that picks up commands from the NUI DB (written by telegram-relay / web manager),
 executes standard commands (pause/resume/stop), and delegates strategy-specific
 commands (force_exit, reload_config) to registered callbacks.
 
-All commands + actions are logged to the ``audit_log`` table in both the NUI DB
-and the strategy trades DB for full traceability.
+All commands + actions are logged to the nui_audit_log table for full traceability.
 
 Minimal usage:
-    client = NautilusUIClient("v11", "V11 RegimeGuard", db_path="/data/nautilus_ui.sqlite")
+    client = NautilusUIClient("v11", "V11 RegimeGuard")
     client.register()                  # auto-starts command poller
     client.heartbeat()                 # call periodically from strategy
 
     # Optional: register strategy-specific command handlers
     client.set_command_callback("force_exit", my_force_exit_handler)
 """
-import sqlite3
+import os
 import time
 import json
 import logging
@@ -25,39 +28,12 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
-from functools import wraps
 from typing import Optional, Any, Callable
 
+import psycopg2
+import psycopg2.extras
+
 _log = logging.getLogger("nautilus_ui.sdk")
-
-# ── RR-W2-006: SQLite BUSY retry wrapper ────────────────────────────────────
-_BUSY_MAX_RETRIES = 3
-_BUSY_INITIAL_DELAY_S = 0.1  # 100ms, doubles each retry
-
-
-def _retry_on_busy(fn):
-    """Retry a method up to 3 times on sqlite3.OperationalError (BUSY/LOCKED).
-
-    Exponential backoff: 100ms → 200ms → 400ms.
-    After final retry, raises the original exception.
-    """
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        delay = _BUSY_INITIAL_DELAY_S
-        for attempt in range(_BUSY_MAX_RETRIES + 1):
-            try:
-                return fn(*args, **kwargs)
-            except sqlite3.OperationalError as exc:
-                if attempt == _BUSY_MAX_RETRIES or "locked" not in str(exc).lower():
-                    raise
-                _log.warning(
-                    "[SDK] SQLite BUSY on %s (attempt %d/%d) — retrying in %.0fms"
-                    " | strategy_id=%s error_code=SQLITE_BUSY component=NautilusUIClient severity=WARNING",
-                    fn.__name__, attempt + 1, _BUSY_MAX_RETRIES, delay * 1000, fn.__name__,
-                )
-                time.sleep(delay)
-                delay *= 2
-    return wrapper
 
 
 @dataclass
@@ -65,164 +41,82 @@ class NautilusUIClient:
     strategy_id:     str
     display_name:    str
     version:         str  = "unknown"
-    mode:            str  = "dry"                      # dry | live
-    venue:           str  = ""                         # exchange: BINANCE | BYBIT | OKX | …
-    db_path:         str  = "/data/nautilus_ui.sqlite"
-    trades_db_path:  str  = ""                         # strategy trades DB — audit_log written here too
+    mode:            str  = "dry"               # dry | live
+    venue:           str  = ""                  # exchange: BINANCE | BYBIT | OKX | …
+    # db_path accepts a postgresql:// DSN for backward compat.
+    # If empty or not a DSN, DSN is read from POSTGRES_DSN / POSTGRES_DSN_FILE env.
+    db_path:         str  = ""
     log_buffer_size: int  = 1000
-    poll_interval_s: int  = 1800                       # expected heartbeat interval (staleness detection)
-    data_interval_s: Optional[int] = None              # expected market-data cadence in seconds
-    cmd_poll_interval_s: int = 5                       # command poll interval (seconds)
-    account_type:    str  = ""                         # spot | futures (for live account-state telemetry)
-    account_summary_interval_s: int = 60               # Binance account-summary refresh cadence
-    # Config-declared starting capital — the truth source for the drawdown
-    # baseline. When set, register() reconciles this value against the
-    # persisted ``strategies.initial_equity`` column; a change resets
-    # ``equity_peak`` to NULL so the next report_equity() re-seeds the
-    # high-water mark from the new baseline. Strategies that do NOT pass
-    # this field retain legacy behaviour (peak preserved via COALESCE).
+    poll_interval_s: int  = 1800               # expected heartbeat interval (staleness detection)
+    data_interval_s: Optional[int] = None      # expected market-data cadence in seconds
+    cmd_poll_interval_s: int = 5               # command poll interval (seconds)
+    account_type:    str  = ""                 # spot | futures (for live account-state telemetry)
+    account_summary_interval_s: int = 60       # Binance account-summary refresh cadence
+    # Config-declared starting capital — the truth source for the drawdown baseline.
     initial_equity:  Optional[float] = None
 
     _lock:            threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _paused:          bool           = field(default=False,                  init=False, repr=False)
     _log_write_count: int            = field(default=0,                      init=False, repr=False)
     _pre_exit_hook:   "Any"          = field(default=None,                   init=False, repr=False)
-    _schema_checked:  bool           = field(default=False,                  init=False, repr=False)
     _cmd_thread:      "Any"          = field(default=None,                   init=False, repr=False)
     _cmd_stop:        "Any"          = field(default=None,                   init=False, repr=False)
     _cmd_callbacks:   dict           = field(default_factory=dict,           init=False, repr=False)
-    _audit_schema_checked: bool      = field(default=False,                  init=False, repr=False)
     _shutdown_requested: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
     _thread_local:    threading.local = field(default_factory=threading.local, init=False, repr=False)
-    _schema_lock:     threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    _audit_schema_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _last_account_summary_ts: float = field(default=0.0, init=False, repr=False)
     # W2-004: Internal PgTradeWriter for trade writes (initialized in register())
     _pg_writer:       "Any"          = field(default=None,                   init=False, repr=False)
 
     # ── Internal DB helpers ──────────────────────────────────────────────────
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = getattr(self._thread_local, "nui_conn", None)
-        if conn is None:
-            conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA foreign_keys=ON")
-            self._thread_local.nui_conn = conn
-        self._ensure_strategy_schema(conn)
-        return conn
+    def _get_dsn(self) -> str:
+        """Resolve PostgreSQL DSN: db_path field → POSTGRES_DSN env → POSTGRES_DSN_FILE secret."""
+        if self.db_path and (
+            self.db_path.startswith("postgresql://") or self.db_path.startswith("postgres://")
+        ):
+            return self.db_path
+        dsn = os.environ.get("POSTGRES_DSN", "")
+        if dsn:
+            return dsn.strip()
+        file_path = os.environ.get("POSTGRES_DSN_FILE", "")
+        if file_path:
+            try:
+                return open(file_path).read().strip()
+            except Exception as exc:
+                _log.error(f"[SDK] Cannot read POSTGRES_DSN_FILE: {exc}")
+        raise RuntimeError(
+            "NautilusUIClient: no PostgreSQL DSN configured. "
+            "Set POSTGRES_DSN, POSTGRES_DSN_FILE, or pass a postgresql:// DSN as db_path."
+        )
 
-    def _trades_conn(self) -> sqlite3.Connection:
-        if not self.trades_db_path:
-            raise RuntimeError("trades_db_path is not configured")
-        conn = getattr(self._thread_local, "trades_conn", None)
-        if conn is None:
-            conn = sqlite3.connect(self.trades_db_path, timeout=10, check_same_thread=False)
-            conn.execute("PRAGMA journal_mode=WAL")
-            self._thread_local.trades_conn = conn
-        self._ensure_trades_db_audit(conn)
-        return conn
+    def _conn(self):
+        """Return a thread-local PGConnection, opening one on first call per thread."""
+        pg_conn = getattr(self._thread_local, "nui_conn", None)
+        if pg_conn is None:
+            raw = psycopg2.connect(self._get_dsn(), connect_timeout=10)
+            # Use DictCursor as default so row['key'] access works
+            raw.cursor_factory = psycopg2.extras.DictCursor
+            # Import PGConnection from db module
+            try:
+                from .db import PGConnection  # type: ignore
+            except ImportError:
+                from db import PGConnection  # type: ignore
+            pg_conn = PGConnection(raw)
+            self._thread_local.nui_conn = pg_conn
+        return pg_conn
 
     def _close_thread_connections(self) -> None:
-        for attr_name in ("nui_conn", "trades_conn"):
-            conn = getattr(self._thread_local, attr_name, None)
-            if conn is None:
-                continue
+        conn = getattr(self._thread_local, "nui_conn", None)
+        if conn is not None:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001 — best-effort cleanup of thread-local DB connection on shutdown
+            except Exception:
                 pass
             try:
-                delattr(self._thread_local, attr_name)
+                delattr(self._thread_local, "nui_conn")
             except AttributeError:
                 pass
-
-    def _ensure_strategy_schema(self, conn: sqlite3.Connection) -> None:
-        if self._schema_checked:
-            return
-        with self._schema_lock:
-            if self._schema_checked:
-                return
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(strategies)").fetchall()}
-            if "last_data_ts" not in cols:
-                conn.execute("ALTER TABLE strategies ADD COLUMN last_data_ts REAL")
-            if "data_interval_s" not in cols:
-                conn.execute("ALTER TABLE strategies ADD COLUMN data_interval_s INTEGER DEFAULT 1800")
-            if "venue" not in cols:
-                conn.execute("ALTER TABLE strategies ADD COLUMN venue TEXT")
-            if "equity_peak" not in cols:
-                conn.execute("ALTER TABLE strategies ADD COLUMN equity_peak REAL")
-            if "initial_equity" not in cols:
-                # Truth-source column for config-declared starting capital.
-                # Populated by register() when the strategy passes initial_equity.
-                # Used by kill_switch_daemon + queries to detect config drift.
-                conn.execute("ALTER TABLE strategies ADD COLUMN initial_equity REAL")
-            if "peak_seeded_at" not in cols:
-                # Unix timestamp of the report_equity() call that seeded the
-                # current equity_peak after a reset. Kill switch uses this to
-                # grant a grace window before the first post-reset drawdown check.
-                conn.execute("ALTER TABLE strategies ADD COLUMN peak_seeded_at REAL")
-            # RR-W2-001: NT PositionId column + RR-W2-005: BIGINT nanosecond columns
-            trades_cols = {row["name"] for row in conn.execute("PRAGMA table_info(trades)").fetchall()}
-            if "nt_position_id" not in trades_cols:
-                conn.execute("ALTER TABLE trades ADD COLUMN nt_position_id TEXT")
-            if "entry_time_ns" not in trades_cols:
-                conn.execute("ALTER TABLE trades ADD COLUMN entry_time_ns INTEGER")
-            if "exit_time_ns" not in trades_cols:
-                conn.execute("ALTER TABLE trades ADD COLUMN exit_time_ns INTEGER")
-            eq_cols = {row["name"] for row in conn.execute("PRAGMA table_info(equity_snapshots)").fetchall()}
-            if "ts_ns" not in eq_cols:
-                conn.execute("ALTER TABLE equity_snapshots ADD COLUMN ts_ns INTEGER")
-            # Ensure audit_log table exists in NUI DB
-            self._ensure_audit_table(conn)
-            conn.commit()
-            self._schema_checked = True
-
-    def _ensure_audit_table(self, conn: sqlite3.Connection) -> None:
-        """Create audit_log table if it doesn't exist (idempotent)."""
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts          REAL NOT NULL DEFAULT (unixepoch()),
-                source      TEXT NOT NULL,
-                actor       TEXT,
-                strategy_id TEXT,
-                action      TEXT NOT NULL,
-                payload     TEXT,
-                result      TEXT DEFAULT 'pending',
-                detail      TEXT,
-                command_id  INTEGER
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_strategy ON audit_log(strategy_id, ts DESC)")
-
-    def _ensure_trades_db_audit(self, conn: Optional[sqlite3.Connection] = None) -> None:
-        """Create audit_log table in strategy trades DB if configured."""
-        if not self.trades_db_path or self._audit_schema_checked:
-            return
-        owns_conn = False
-        target_conn: Optional[sqlite3.Connection] = conn
-        try:
-            with self._audit_schema_lock:
-                if not self.trades_db_path or self._audit_schema_checked:
-                    return
-                if target_conn is None:
-                    target_conn = sqlite3.connect(self.trades_db_path, timeout=10, check_same_thread=False)
-                    target_conn.execute("PRAGMA journal_mode=WAL")
-                    owns_conn = True
-                self._ensure_audit_table(target_conn)
-                target_conn.commit()
-                self._audit_schema_checked = True
-        except Exception as exc:  # noqa: BLE001 — defensive: audit DDL failures must not prevent strategy startup
-            _log.warning(f"[SDK] Failed to create audit_log in trades DB: {exc}")
-        finally:
-            if owns_conn and target_conn is not None:
-                try:
-                    target_conn.close()
-                except Exception:  # noqa: BLE001 — best-effort close of audit DB connection
-                    pass
 
     def _default_entry_time(self) -> str:
         return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -371,7 +265,7 @@ class NautilusUIClient:
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
     def _reconcile_equity_peak(
-        self, conn: sqlite3.Connection, cfg_initial: Optional[float]
+        self, conn, cfg_initial: Optional[float]
     ) -> bool:
         """Return True if config-declared ``initial_equity`` differs from stored.
 
@@ -394,7 +288,6 @@ class NautilusUIClient:
             return True
         return abs(float(stored) - cfg_initial) > 1e-9
 
-    @_retry_on_busy
     def register(self):
         """
         Call once at strategy startup. Upserts registration row.
@@ -451,7 +344,7 @@ class NautilusUIClient:
                     f"Next report_equity() will seed the high-water mark. | strategy_id={self.strategy_id} error_code=EQUITY_PEAK_RESET component=NautilusUIClient severity=WARNING"
                 )
             conn.execute("""
-                INSERT INTO strategy_events (strategy_id, event, detail)
+                INSERT INTO nui_strategy_events (strategy_id, event, detail)
                 VALUES (?, 'started', ?)
             """, (self.strategy_id, json.dumps({"version": self.version, "mode": self.mode})))
             conn.commit()
@@ -463,9 +356,6 @@ class NautilusUIClient:
             "version":  self.version,
         })
 
-        # Ensure audit_log table in trades DB
-        if self.trades_db_path:
-            self._ensure_trades_db_audit(self._trades_conn())
 
         # W2-004: Initialize internal PgTradeWriter for trade writes
         self._init_pg_writer()
@@ -521,7 +411,7 @@ class NautilusUIClient:
                 (self.strategy_id,)
             )
             conn.execute("""
-                INSERT INTO strategy_events (strategy_id, event, detail)
+                INSERT INTO nui_strategy_events (strategy_id, event, detail)
                 VALUES (?, 'stopped', NULL)
             """, (self.strategy_id,))
             conn.commit()
@@ -630,8 +520,6 @@ class NautilusUIClient:
                 "WHERE strategy_id=? AND is_active=1",
                 (self.strategy_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
-            return False  # table missing on older DBs
         except Exception:
             return False
 
@@ -661,17 +549,16 @@ class NautilusUIClient:
         with self._lock:
             conn = self._conn()
             conn.execute(
-                "INSERT INTO logs (strategy_id, ts, level, message) VALUES (?,?,?,?)",
+                "INSERT INTO nui_logs (strategy_id, ts, level, message) VALUES (?,?,?,?)",
                 (self.strategy_id, time.time(), level.upper(), message)
             )
-            # DB-04: prune old entries every 100 writes (not on every write)
             self._log_write_count += 1
             if self._log_write_count % 100 == 0:
                 conn.execute("""
-                    DELETE FROM logs
+                    DELETE FROM nui_logs
                     WHERE strategy_id = ?
                       AND id NOT IN (
-                          SELECT id FROM logs
+                          SELECT id FROM nui_logs
                           WHERE strategy_id = ?
                           ORDER BY ts DESC
                           LIMIT ?
@@ -727,32 +614,7 @@ class NautilusUIClient:
             except Exception as exc:
                 _log.warning(f"[SDK] PG report_open_trade({symbol}): {exc}")
         else:
-            # Fallback: SQLite (legacy path for environments without PG)
-            try:
-                with self._lock:
-                    conn = self._conn()
-                    existing = conn.execute(
-                        "SELECT id FROM trades WHERE strategy_id=? AND symbol=? AND entry_time=?",
-                        (self.strategy_id, symbol, resolved_entry_time)
-                    ).fetchone()
-                    if existing:
-                        trade_id = int(existing["id"])
-                    else:
-                        cur = conn.execute("""
-                            INSERT INTO trades
-                                (strategy_id, symbol, direction, entry_price, entry_time,
-                                 entry_time_ns, entry_tag, stake_amount, amount,
-                                 nt_position_id, status)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,'open')
-                        """, (
-                            self.strategy_id, symbol, direction, entry_price,
-                            resolved_entry_time, entry_time_ns,
-                            entry_tag, stake_amount, amount, nt_position_id
-                        ))
-                        conn.commit()
-                        trade_id = cur.lastrowid or 0
-            except Exception as exc:
-                _log.warning(f"[SDK] SQLite report_open_trade({symbol}): {exc}")
+            _log.warning(f"[SDK] report_open_trade({symbol}): PgTradeWriter not connected — trade not recorded")
 
         self.log("INFO", (
             f"[OPEN] {symbol} {direction.upper()} @ {entry_price:.6f}"
@@ -808,39 +670,7 @@ class NautilusUIClient:
             except Exception as exc:
                 _log.warning(f"[SDK] PG report_closed_trade({symbol}): {exc}")
         else:
-            # Fallback: SQLite (legacy path for environments without PG)
-            try:
-                with self._lock:
-                    conn = self._conn()
-                    updated = conn.execute("""
-                        UPDATE trades
-                        SET exit_price = ?, exit_time = ?, exit_time_ns = ?,
-                            pnl_pct = ?, pnl_abs = ?,
-                            hold_bars  = ?, hold_hours = ?, reason  = ?, status  = 'closed'
-                        WHERE strategy_id = ? AND symbol = ? AND direction = ? AND entry_time = ? AND status = 'open'
-                    """, (
-                        exit_price, exit_time, exit_time_ns, pnl_pct, pnl_abs,
-                        hold_bars, hold_hours, reason,
-                        self.strategy_id, symbol, direction, entry_time
-                    )).rowcount
-
-                    if updated == 0:
-                        conn.execute("""
-                            INSERT INTO trades
-                                (strategy_id, symbol, direction, entry_price, exit_price,
-                                 entry_time, exit_time, entry_time_ns, exit_time_ns,
-                                 pnl_pct, pnl_abs, hold_bars,
-                                 hold_hours, reason, entry_tag, status)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'closed')
-                        """, (
-                            self.strategy_id, symbol, direction, entry_price, exit_price,
-                            entry_time, exit_time, entry_time_ns, exit_time_ns,
-                            pnl_pct, pnl_abs, hold_bars,
-                            hold_hours, reason, entry_tag
-                        ))
-                    conn.commit()
-            except Exception as exc:
-                _log.warning(f"[SDK] SQLite report_closed_trade({symbol}): {exc}")
+            _log.warning(f"[SDK] report_closed_trade({symbol}): PgTradeWriter not connected — close not recorded")
 
         self.log("INFO", (
             f"[CLOSE] {symbol} {direction.upper()} "
@@ -1108,11 +938,8 @@ class NautilusUIClient:
         with self._lock:
             conn = self._conn()
             try:
-                # THREAD-01: BEGIN IMMEDIATE so SELECT + UPDATE are one atomic step,
-                # preventing two processes from claiming the same pending command.
-                conn.execute("BEGIN IMMEDIATE")
                 rows = conn.execute("""
-                    SELECT id, command, payload FROM commands
+                    SELECT id, command, payload FROM nui_commands
                     WHERE strategy_id = ? AND status = 'pending'
                     ORDER BY issued_at
                 """, (self.strategy_id,)).fetchall()
@@ -1120,25 +947,21 @@ class NautilusUIClient:
                 if rows:
                     now = time.time()
                     lease_expires = now + 120
-                    # Transition PENDING → PROCESSING with a 120s lease and a
-                    # per-row monotonic lease_id. Per-row UPDATE keeps the lease_id
-                    # column 1:1 with the row (a single batched UPDATE would have
-                    # to share one id across the batch, defeating the guard).
                     for r in rows:
                         lease_id = uuid.uuid4().hex[:16]
                         leases[r["id"]] = lease_id
                         conn.execute(
-                            "UPDATE commands "
+                            "UPDATE nui_commands "
                             "SET status='processing', acked_at=?, "
                             "    lease_expires_ts=?, lease_id=? "
                             "WHERE id=?",
                             (now, lease_expires, lease_id, r["id"]),
                         )
                 conn.commit()
-            except Exception:  # noqa: BLE001 — rollback-then-re-raise: surface root cause to caller
+            except Exception:
                 try:
                     conn.rollback()
-                except Exception:  # noqa: BLE001 — best-effort rollback before re-raising the original error
+                except Exception:
                     pass
                 raise
 
@@ -1174,13 +997,12 @@ class NautilusUIClient:
         the manager reaper will reset expired leases back to PENDING.
         """
         status = "done" if success else "failed"
-        conn: Optional[sqlite3.Connection] = None
         try:
             with self._lock:
                 conn = self._conn()
                 if lease_id is not None:
                     cur = conn.execute(
-                        "UPDATE commands SET status=?, completed_at=?, error_detail=? "
+                        "UPDATE nui_commands SET status=?, completed_at=?, error_detail=? "
                         "WHERE id=? AND lease_id=?",
                         (status, time.time(), error or None, command_id, lease_id),
                     )
@@ -1193,21 +1015,19 @@ class NautilusUIClient:
                         return
                 else:
                     conn.execute(
-                        "UPDATE commands SET status=?, completed_at=?, error_detail=? WHERE id=?",
+                        "UPDATE nui_commands SET status=?, completed_at=?, error_detail=? WHERE id=?",
                         (status, time.time(), error or None, command_id),
                     )
-                # Keep audit_log in sync so the UI can surface failure reasons
-                # (force_exit, pause/resume, etc.) without relying on log scraping.
                 try:
                     conn.execute(
-                        "UPDATE audit_log SET result=?, detail=? "
+                        "UPDATE nui_audit_log SET result=?, detail=? "
                         "WHERE strategy_id=? AND command_id=?",
                         (status, error or None, self.strategy_id, command_id),
                     )
-                except Exception:  # noqa: BLE001 — audit update is best-effort
+                except Exception:
                     pass
                 conn.commit()
-        except Exception:  # noqa: BLE001 — non-fatal: reaper cleans up missed completions
+        except Exception:
             pass
 
     def handle_command(self, cmd: dict) -> bool:
@@ -1344,27 +1164,13 @@ class NautilusUIClient:
         payload_json = json.dumps(payload) if payload else None
         now = time.time()
 
-        # Write to NUI DB
         try:
             self._exec("""
-                INSERT INTO audit_log (ts, source, actor, strategy_id, action, payload, result, detail, command_id)
+                INSERT INTO nui_audit_log (ts, source, actor, strategy_id, action, payload, result, detail, command_id)
                 VALUES (?,?,?,?,?,?,?,?,?)
             """, (now, source, actor or sid, sid, action, payload_json, result, detail or None, command_id))
-        except Exception as exc:  # noqa: BLE001 — audit write failure must not interrupt command dispatch
-            _log.debug(f"[SDK] audit_log NUI write failed: {exc}")
-
-        # Write to strategy trades DB (if configured)
-        if self.trades_db_path:
-            try:
-                with self._lock:
-                    conn = self._trades_conn()
-                    conn.execute("""
-                        INSERT INTO audit_log (ts, source, actor, strategy_id, action, payload, result, detail, command_id)
-                        VALUES (?,?,?,?,?,?,?,?,?)
-                    """, (now, source, actor or sid, sid, action, payload_json, result, detail or None, command_id))
-                    conn.commit()
-            except Exception as exc:  # noqa: BLE001 — audit write failure must not interrupt command dispatch
-                _log.debug(f"[SDK] audit_log trades DB write failed: {exc}")
+        except Exception as exc:
+            _log.debug(f"[SDK] nui_audit_log write failed: {exc}")
 
     # ── Command polling (system-level, background thread) ──────────────────────
 

@@ -96,9 +96,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      # Persistent SQLite for notification queue + session data
-      - manager_data:/data
     ports:
       - "${NT_V3_MANAGER_HOST_BIND:-0.0.0.0}:${NT_V3_MANAGER_PORT:-8095}:8095"
     secrets:
@@ -110,7 +107,6 @@ services:
       - telegram_chat_id
       - trading_ops_dsn
     environment:
-      NAUTILUS_UI_DB:            /data/nautilus_ui.sqlite
       NAUTILUS_UI_PORT:          "8095"
       NAUTILUS_UI_HOST:          "0.0.0.0"
       NAUTILUS_UI_PASSWORD_FILE: /run/secrets/nautilus_ui_password
@@ -136,7 +132,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=32m,mode=1777
-      - /app/data:size=64m
     mem_limit: 512m
     logging:
       driver: "json-file"
@@ -147,5 +142,3 @@ services:
 volumes:
   postgres_data:
     name: nt-v3-postgres-data
-  manager_data:
-    name: nt-v3-manager-data

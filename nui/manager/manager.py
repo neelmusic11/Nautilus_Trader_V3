@@ -1,10 +1,10 @@
 """
 NautilusUI Manager — multi-strategy trading dashboard
 Run: python manager.py
-     NAUTILUS_UI_DB=/data/nautilus_ui.sqlite python manager.py
 
 Environment variables:
-  NAUTILUS_UI_DB             Path to SQLite DB  (default: ./db/nautilus_ui.sqlite)
+  POSTGRES_DSN               PostgreSQL connection string (dev only)
+  POSTGRES_DSN_FILE          Path to DSN secret file     (Docker secret — production)
   NAUTILUS_UI_SECRET         JWT signing secret (env var — dev only)
   NAUTILUS_UI_SECRET_FILE    Path to JWT secret file  (Docker secret — production)
   NAUTILUS_UI_PASSWORD       Dashboard password (env var — dev only)
@@ -18,7 +18,6 @@ Production deployment:
 import os
 import time
 import json
-import sqlite3
 import threading
 import logging
 import secrets
@@ -54,7 +53,6 @@ import uvicorn
 log = logging.getLogger("nautilus_ui")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s %(message)s")
 
-DB_PATH = os.environ.get("NAUTILUS_UI_DB", str(Path(__file__).parent.parent / "db" / "nautilus_ui.sqlite"))
 API_VER = "1.0"
 
 # ── C9: trades projection source ─────────────────────────────────────────────
@@ -89,15 +87,15 @@ try:
 except ImportError:
     from ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
 
-# NT-AUDIT-P2-002 extraction #3 — SQLite database access layer
+# NT-AUDIT-P2-002 extraction #3 — PostgreSQL database access layer
 try:
     from .db import (  # type: ignore
-        DB_PATH, get_db, init_db,
+        get_db, init_db,
         _derive_strategy_health, _decorate_strategy_row,
     )
 except ImportError:
     from db import (  # type: ignore
-        DB_PATH, get_db, init_db,
+        get_db, init_db,
         _derive_strategy_health, _decorate_strategy_row,
     )
 
@@ -106,14 +104,14 @@ try:
     from .commands import (  # type: ignore
         _reaper_metrics_lock, _reaper_metrics,
         _query_command_status_breakdown, _queue_command,
-        _write_audit_log, _ensure_audit_table,
+        _write_audit_log,
         _run_command_reaper, _strategy_capability_enabled,
     )
 except ImportError:
     from commands import (  # type: ignore
         _reaper_metrics_lock, _reaper_metrics,
         _query_command_status_breakdown, _queue_command,
-        _write_audit_log, _ensure_audit_table,
+        _write_audit_log,
         _run_command_reaper, _strategy_capability_enabled,
     )
 
@@ -270,7 +268,7 @@ def _heartbeat_monitor():
                              time.time())
                         )
                         db.execute(
-                            "INSERT INTO strategy_events (strategy_id, event, detail, ts) VALUES (?,?,?,?)",
+                            "INSERT INTO nui_strategy_events (strategy_id, event, detail, ts) VALUES (?,?,?,?)",
                             (s["id"], "crashed",
                              f"No heartbeat for {int(elapsed/60)} min (threshold {int(threshold/60)} min)",
                              time.time())
@@ -280,7 +278,8 @@ def _heartbeat_monitor():
                 # Fix 8: Auto-expire pair locks past locked_until
                 db.execute(
                     "UPDATE pair_locks SET is_active=0 "
-                    "WHERE is_active=1 AND locked_until < datetime('now')"
+                    "WHERE is_active=1 AND locked_until < ?",
+                    (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),),
                 )
                 db.commit()
         except Exception as e:
@@ -294,55 +293,50 @@ _last_equity_id = 0  # Fix 7
 
 
 def _db_change_broadcaster():
-    # DB-05: keep a persistent connection rather than opening/closing every 2s (43k/day → 1 connection)
-    # W2-004: Trade polling moved from SQLite to PG via pg_trades.fetch_trades_since().
-    # Logs and equity snapshots still polled from SQLite.
+    # AL-P2-CTRL-001: All polling now via PostgreSQL (nui_logs, equity_snapshots).
+    # W2-004: Trade polling from PG via pg_trades.fetch_trades_since().
     global _last_trade_id, _last_log_id, _last_equity_id
-    _conn = None
+    _initialized = False
     while True:
         try:
-            if _conn is None:
-                _conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
-                _conn.row_factory = sqlite3.Row
-                _conn.execute("PRAGMA journal_mode=WAL")
-                # Initialize high-water marks on first connection
-                _last_trade_id  = pg_trades.max_trade_id()
-                _last_log_id    = (_conn.execute("SELECT MAX(id) FROM logs").fetchone()[0] or 0)
-                _last_equity_id = (_conn.execute("SELECT MAX(id) FROM equity_snapshots").fetchone()[0] or 0)
+            with get_db() as conn:
+                if not _initialized:
+                    _last_trade_id  = pg_trades.max_trade_id()
+                    row = conn.execute("SELECT MAX(id) FROM nui_logs").fetchone()
+                    _last_log_id    = int(row[0] or 0) if row else 0
+                    row = conn.execute("SELECT MAX(id) FROM equity_snapshots").fetchone()
+                    _last_equity_id = int(row[0] or 0) if row else 0
+                    _initialized = True
 
-            # W2-004: New trades from PG
-            new_trades = pg_trades.fetch_trades_since(_last_trade_id)
-            for t in new_trades:
-                _broadcast_sse("trade_update", t)
-                tid = t.get("id")
-                if tid is not None and tid > _last_trade_id:
-                    _last_trade_id = tid
+                # New trades from PG live_trades
+                new_trades = pg_trades.fetch_trades_since(_last_trade_id)
+                for t in new_trades:
+                    _broadcast_sse("trade_update", t)
+                    tid = t.get("id")
+                    if tid is not None and tid > _last_trade_id:
+                        _last_trade_id = tid
 
-            # New logs (still from SQLite)
-            new_logs = _conn.execute(
-                "SELECT * FROM logs WHERE id > ? ORDER BY id LIMIT 50", (_last_log_id,)
-            ).fetchall()
-            for log_row in new_logs:
-                _broadcast_sse("log", dict(log_row))
-                _last_log_id = log_row["id"]
+                # New logs from nui_logs
+                new_logs = conn.execute(
+                    "SELECT * FROM nui_logs WHERE id > ? ORDER BY id LIMIT 50",
+                    (_last_log_id,),
+                ).fetchall()
+                for log_row in new_logs:
+                    _broadcast_sse("log", dict(log_row))
+                    _last_log_id = log_row["id"]
 
-            # New equity snapshots (still from SQLite)
-            new_equity = _conn.execute(
-                "SELECT * FROM equity_snapshots WHERE id > ? ORDER BY id LIMIT 20",
-                (_last_equity_id,)
-            ).fetchall()
-            for e in new_equity:
-                _broadcast_sse("equity_update", dict(e))
-                _last_equity_id = e["id"]
+                # New equity snapshots
+                new_equity = conn.execute(
+                    "SELECT * FROM equity_snapshots WHERE id > ? ORDER BY id LIMIT 20",
+                    (_last_equity_id,),
+                ).fetchall()
+                for e in new_equity:
+                    _broadcast_sse("equity_update", dict(e))
+                    _last_equity_id = e["id"]
 
         except Exception as e:
-            log.error(f"DB broadcaster error: {e} — reconnecting on next cycle")
-            try:
-                if _conn:
-                    _conn.close()
-            except Exception:
-                pass
-            _conn = None   # force reconnect on next iteration
+            log.error(f"DB broadcaster error: {e}")
+            _initialized = False
         time.sleep(2)
 
 
@@ -379,7 +373,7 @@ def _reap_stale_pg_commands() -> None:
 def _start_background_threads():
     try:
         from notifications import start_notification_dispatcher
-        start_notification_dispatcher(DB_PATH)
+        start_notification_dispatcher()
     except ImportError:
         log.warning("notifications.py not found — Telegram/Discord alerts disabled")
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
@@ -1054,7 +1048,6 @@ def force_exit(sid: str, body: dict, _=Depends(require_auth), _csrf=Depends(requ
     def _audit_reject(detail: str) -> None:
         try:
             with get_db() as db:
-                _ensure_audit_table(db)
                 _write_audit_log(
                     db,
                     time.time(),
@@ -1617,7 +1610,7 @@ def get_logs(
     # FIX-08: reject unknown log level values
     if level is not None and level.upper() not in _LOG_LEVELS:
         raise HTTPException(422, f"Invalid level '{level}'. Valid: {sorted(_LOG_LEVELS)}")
-    sql    = "SELECT ts, level, message FROM logs WHERE strategy_id=?"
+    sql    = "SELECT ts, level, message FROM nui_logs WHERE strategy_id=?"
     params: list = [sid]
     if level and level.upper() not in ("ALL", ""):
         sql += " AND level=?"
@@ -1634,7 +1627,7 @@ def get_logs(
 # ─────────────────────────────────────────────────────────────────────────────
 
 # NT-AUDIT-P2-002 extraction #4 — command bus logic extracted to commands.py
-# _queue_command, _write_audit_log, _ensure_audit_table, _run_command_reaper,
+# _queue_command, _write_audit_log, _run_command_reaper,
 # _strategy_capability_enabled all imported above.
 
 
@@ -2057,7 +2050,7 @@ def submit_command(
                 raise HTTPException(status_code=404, detail=f"Strategy {strategy_id} not found")
             cursor = db.execute(
                 """
-                INSERT INTO commands (strategy_id, command, payload, issued_at, status)
+                INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status)
                 VALUES (?, ?, ?, ?, 'pending')
                 """,
                 (strategy_id, runtime_command, json.dumps(runtime_payload), issued_at),
@@ -2277,8 +2270,7 @@ def get_audit_log(
     strategy_id. Returns most recent entries first.
     """
     with get_db() as db:
-        _ensure_audit_table(db)
-        sql = "SELECT * FROM audit_log WHERE 1=1"
+        sql = "SELECT * FROM nui_audit_log WHERE 1=1"
         params = []
         if source:
             sql += " AND source = ?"
@@ -2615,30 +2607,26 @@ def get_adapter_config(
     Reads adapter_* stat rows from portfolio_stats and decodes numeric codes
     to human-readable account_type / oms_type strings.
     """
-    if _pg_conn is None:
-        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
-        with _pg_conn.connection() as pg_conn:
-            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = """
-                    SELECT DISTINCT ON (strategy_id, stat_name)
-                        strategy_id, stat_name, stat_value, created_at
-                    FROM portfolio_stats
-                    WHERE stat_name LIKE 'adapter_%'
-                """
-                params: list = []
-                if strategy:
-                    sql += " AND strategy_id = %s"
-                    params.append(strategy)
-                sql += " ORDER BY strategy_id, stat_name, created_at DESC"
-                cur.execute(sql, params)
-                rows = cur.fetchall()
+        sql = (
+            "SELECT DISTINCT ON (strategy_id, stat_name) "
+            "strategy_id, stat_name, stat_value, created_at "
+            "FROM portfolio_stats WHERE stat_name LIKE 'adapter_%'"
+        )
+        params: tuple = ()
+        if strategy:
+            sql += " AND strategy_id = ?"
+            params = (strategy,)
+        sql += " ORDER BY strategy_id, stat_name, created_at DESC"
+        with get_db() as db:
+            rows = db.execute(sql, params).fetchall()
         raw_by_sid: dict = {}
         for r in rows:
             sid = r["strategy_id"]
             if sid not in raw_by_sid:
                 raw_by_sid[sid] = {}
-            raw_by_sid[sid][r["stat_name"]] = float(r["stat_value"] or 0)
+            val = r["stat_value"]
+            raw_by_sid[sid][r["stat_name"]] = float(val) if val is not None else 0.0
         result = {
             sid: {
                 "account_type": _ADPT_ACCT_CODES.get(raw.get("adapter_account_type_code"), "unknown"),
@@ -3131,14 +3119,9 @@ def get_account_report(_=Depends(require_auth)):
 
 def _audit_v3(action: str, target: str = None, result: str = "success",
               detail: str = "", strategy_id: str = None) -> None:
-    """Write a system-action audit row from the web UI layer.
-
-    Thin wrapper over commands._write_audit_log that handles the DB connection
-    + timestamp so call sites stay clean.
-    """
+    """Write a system-action audit row from the web UI layer."""
     try:
         with get_db() as db:
-            _ensure_audit_table(db)
             _write_audit_log(
                 db, time.time(), "web_ui", "web_ui",
                 strategy_id, action, None, result, detail or (target or ""), None,
@@ -3546,33 +3529,25 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 
 @app.post("/api/v1/admin/pg/migrate")
 def pg_migrate(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
-    """Re-apply init SQL (SQLite + PG init files) idempotently.
+    """Re-apply PG init SQL files idempotently.
 
-    Reads the schema files shipped with the image and executes them in order.
-    The SQL uses ``CREATE ... IF NOT EXISTS`` so it's safe to re-run.
+    Reads the init SQL files from /app/db/pg_init/ and executes them in order.
+    All SQL uses ``CREATE ... IF NOT EXISTS`` so it is safe to re-run.
     """
     applied = []
     errs = []
-    # SQLite init
-    try:
-        with get_db() as db:
-            db.executescript(Path("/app/db/init_db.sql").read_text())
-            db.commit()
-        applied.append("sqlite:init_db.sql")
-    except Exception as e:
-        errs.append({"file": "sqlite:init_db.sql", "error": str(e)[:200]})
-    # PG init (if any files present)
     pg_init_dir = Path("/app/db/pg_init")
-    if pg_init_dir.exists() and _pg_conn is not None:
+    if pg_init_dir.exists():
         for f in sorted(pg_init_dir.glob("*.sql")):
             try:
-                with _pg_conn.connection() as pg_conn:
-                    with pg_conn.cursor() as cur:
-                        cur.execute(f.read_text())
-                    pg_conn.commit()
+                with get_db() as db:
+                    db.executescript(f.read_text())
+                    db.commit()
                 applied.append(f"pg:{f.name}")
             except Exception as e:
                 errs.append({"file": f"pg:{f.name}", "error": str(e)[:200]})
+    else:
+        errs.append({"file": "pg_init_dir", "error": f"{pg_init_dir} not found"})
     _audit_v3("pg_migrate", target=",".join(applied),
               result="success" if not errs else "partial")
     return {"applied": applied, "errors": errs}
@@ -3610,22 +3585,18 @@ def get_failed_entries(
     Sourced from PG ``order_events`` where event_type IN (REJECTED, DENIED).
     Shape aligns with the MOCK.failedEntries format the V3 UI expects.
     """
-    if _pg_conn is None:
-        return {"entries": [], "count": 0, "_reason": "pg_not_configured"}
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    since_ns = int((datetime.now(timezone.utc) - timedelta(hours=hours)).timestamp() * 1e9)
     try:
-        with _pg_conn.connection() as pg_conn:
-            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("""
-                    SELECT event_type, strategy_id, instrument_id, client_order_id,
-                           side, order_type, quantity, avg_px, reason, ts_event
-                    FROM order_events
-                    WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
-                      AND ts_event >= %s
-                    ORDER BY ts_event DESC
-                    LIMIT %s
-                """, (since, limit))
-                rows = cur.fetchall()
+        with get_db() as db:
+            rows = db.execute("""
+                SELECT event_type, strategy_id, instrument_id, client_order_id,
+                       side, order_type, quantity, avg_px, reason, ts_event
+                FROM order_events
+                WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
+                  AND ts_event >= ?
+                ORDER BY ts_event DESC
+                LIMIT ?
+            """, (since_ns, limit)).fetchall()
     except Exception as e:
         raise HTTPException(500, f"failed-entries query failed: {e}")
     entries = []
@@ -3637,7 +3608,7 @@ def get_failed_entries(
             "side":   str(r.get("side") or "").lower(),
             "qty":    float(r.get("quantity") or 0),
             "px":     float(r.get("avg_px") or 0),
-            "t":      (r.get("ts_event").timestamp() * 1000) if r.get("ts_event") else 0,
+            "t":      int(r.get("ts_event") or 0) // 1_000_000,
             "err":    r.get("reason") or r.get("event_type") or "REJECTED",
             "hint":   "",
             "leg":    1,

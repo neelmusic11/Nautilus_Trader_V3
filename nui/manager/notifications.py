@@ -16,17 +16,20 @@ import html
 import os
 import time
 import json
-import sqlite3
 import threading
 import logging
 import urllib.request
 import urllib.parse
-from contextlib import contextmanager
+
+try:
+    from .db import get_db  # type: ignore
+except ImportError:
+    from db import get_db  # type: ignore
 
 log = logging.getLogger("notifications")
 
+
 def _read_secret(env_var: str, file_env_var: str = "") -> str:
-    """Read from env var directly, or from a Docker secret file path."""
     val = os.environ.get(env_var, "")
     if val:
         return val.strip()
@@ -38,29 +41,18 @@ def _read_secret(env_var: str, file_env_var: str = "") -> str:
             pass
     return ""
 
+
 TELEGRAM_TOKEN   = _read_secret("TELEGRAM_TOKEN",   "TELEGRAM_TOKEN_FILE")
 TELEGRAM_CHAT_ID = _read_secret("TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID_FILE")
 WEBHOOK_URL      = os.environ.get("NAUTILUS_WEBHOOK_URL")
-WEBHOOK_TYPE     = os.environ.get("NAUTILUS_WEBHOOK_TYPE", "discord")  # discord | slack | generic
+WEBHOOK_TYPE     = os.environ.get("NAUTILUS_WEBHOOK_TYPE", "discord")
 
-_POLL_INTERVAL = 10  # seconds between polls
-
-
-@contextmanager
-def _db(db_path: str):
-    c = sqlite3.connect(db_path, timeout=10)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
-    try:
-        yield c
-    finally:
-        c.close()
+_POLL_INTERVAL = 10
 
 
 # ── Delivery functions ───────────────────────────────────────────────────────
 
 def _send_telegram(message: str) -> bool:
-    """Send message via Telegram. Returns True on success, False on failure (NTF-001)."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return False
     data = urllib.parse.urlencode({
@@ -81,13 +73,11 @@ def _send_telegram(message: str) -> bool:
 
 
 def _send_webhook(message: str) -> bool:
-    """Send message via webhook. Returns True on success, False on failure (NTF-001)."""
     if not WEBHOOK_URL:
         return False
     if WEBHOOK_TYPE == "slack":
         payload = json.dumps({"text": message}).encode()
     else:
-        # Discord format (also accepted by most generic webhooks)
         payload = json.dumps({
             "content":  message,
             "username": "NautilusUI",
@@ -108,7 +98,6 @@ def _send_webhook(message: str) -> bool:
 # ── HTML escaping helper ──────────────────────────────────────────────────────
 
 def _esc(value: object) -> str:
-    """HTML-escape a value for safe interpolation into parse_mode='HTML' messages (NTF-002)."""
     return html.escape(str(value))
 
 
@@ -195,10 +184,9 @@ def _format(event_type: str, payload: dict) -> str:
 
 # ── Silence check ─────────────────────────────────────────────────────────────
 
-def _is_silenced(db_path: str, event_type: str) -> bool:
-    """Returns True if this event type has been silenced via /notifications/config."""
+def _is_silenced(event_type: str) -> bool:
     try:
-        with _db(db_path) as conn:
+        with get_db() as conn:
             row = conn.execute(
                 "SELECT value FROM metadata WHERE strategy_id='__system__' AND key=?",
                 (f"notify_{event_type}",),
@@ -210,35 +198,19 @@ def _is_silenced(db_path: str, event_type: str) -> bool:
 
 # ── Retry constants ───────────────────────────────────────────────────────────
 
-_MAX_RETRIES    = 3   # failed events retried up to this many times
-_RETRY_BACKOFF  = 60  # minimum seconds between retry attempts
-
-
-def _ensure_retry_column(conn: sqlite3.Connection) -> None:
-    """Add retry_count column to notification_events if absent (idempotent)."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(notification_events)").fetchall()}
-    if "retry_count" not in cols:
-        conn.execute("ALTER TABLE notification_events ADD COLUMN retry_count INTEGER DEFAULT 0")
-        conn.commit()
+_MAX_RETRIES   = 3
+_RETRY_BACKOFF = 60
 
 
 # ── Dispatch loop ─────────────────────────────────────────────────────────────
 
-def _dispatch_loop(db_path: str):
+def _dispatch_loop():
     log.info("Notification dispatch loop started")
-    _schema_ready = False
     while True:
         try:
-            with _db(db_path) as conn:
-                # NTI-072: lazy schema migration — add retry_count once per process lifetime
-                if not _schema_ready:
-                    _ensure_retry_column(conn)
-                    _schema_ready = True  # noqa: F841 (intentional closure update)
-
+            with get_db() as conn:
                 now = time.time()
 
-                # NTI-072: promote retryable failed events back to pending
-                # Backoff: retry only after RETRY_BACKOFF seconds since last attempt (sent_at).
                 conn.execute(
                     """UPDATE notification_events
                        SET status='pending'
@@ -263,22 +235,18 @@ def _dispatch_loop(db_path: str):
                     payload    = json.loads(row["payload"] or "{}")
                     rc         = row["retry_count"]
 
-                    if _is_silenced(db_path, event_type):
-                        # Silenced — mark skipped (not sent) so delivery state is accurate
+                    if _is_silenced(event_type):
                         conn.execute(
                             "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
                             (now, eid),
                         )
                         continue
 
-                    telegram_configured = bool(TELEGRAM_TOKEN and TELEGRAM_CHAT_ID)
-                    webhook_configured  = bool(WEBHOOK_URL)
+                    telegram_configured    = bool(TELEGRAM_TOKEN and TELEGRAM_CHAT_ID)
+                    webhook_configured     = bool(WEBHOOK_URL)
                     any_channel_configured = telegram_configured or webhook_configured
-                    telegram_partial = bool(TELEGRAM_TOKEN) ^ bool(TELEGRAM_CHAT_ID)
+                    telegram_partial       = bool(TELEGRAM_TOKEN) ^ bool(TELEGRAM_CHAT_ID)
 
-                    # NTI-072/NTF-003: if no channels are configured, mark skipped (truthful).
-                    # If Telegram is partially configured (token set but chat_id missing, or vice versa),
-                    # treat as misconfiguration and mark failed (do NOT mark sent).
                     if not any_channel_configured:
                         if telegram_partial:
                             log.error(
@@ -298,13 +266,10 @@ def _dispatch_loop(db_path: str):
                         continue
 
                     try:
-                        msg = _format(event_type, payload)
+                        msg        = _format(event_type, payload)
                         tg_ok      = _send_telegram(msg)
                         webhook_ok = _send_webhook(msg)
-                        # NTF-001: only mark 'sent' when at least one channel
-                        # delivered successfully. If all configured channels
-                        # failed, mark 'failed' to preserve the retry trail.
-                        delivered = tg_ok or webhook_ok
+                        delivered  = tg_ok or webhook_ok
                         if delivered:
                             conn.execute(
                                 "UPDATE notification_events SET status='sent', sent_at=? WHERE id=?",
@@ -336,11 +301,10 @@ def _dispatch_loop(db_path: str):
         time.sleep(_POLL_INTERVAL)
 
 
-def start_notification_dispatcher(db_path: str):
+def start_notification_dispatcher():
     """Start the notification dispatcher as a daemon thread. Call once from lifespan."""
     t = threading.Thread(
         target=_dispatch_loop,
-        args=(db_path,),
         daemon=True,
         name="notif-dispatcher",
     )

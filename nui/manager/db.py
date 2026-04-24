@@ -1,94 +1,242 @@
 """
-NT-AUDIT-P2-002 extraction #3 — SQLite database access layer.
+NT-AUDIT-P2-002 / AL-P2-CTRL-001 — PostgreSQL database access layer.
 
-Extracted from manager.py to reduce monolith size. Contains:
-  - DB_PATH configuration
-  - get_db() context manager
-  - init_db() schema initialization
-  - Schema migration helpers
-  - Row formatting and strategy health derivation
-  - Realized PnL computation (FIFO fill matching)
+Full SQLite → PostgreSQL cutover. Provides a psycopg2-backed get_db() context
+manager with a sqlite3-compatible shim so the rest of manager.py can use
+`?` placeholders, row['key'] access, cursor.lastrowid, and db.commit() unchanged.
+
+Architecture:
+  PGCursor  — wraps psycopg2 DictCursor; translates ? → %s, appends RETURNING id
+              on plain INSERTs so cursor.lastrowid works.
+  PGConnection — wraps psycopg2 connection; exposes .execute(), .executemany(),
+                 .commit(), .fetchall() / .fetchone() pass-through.
+  get_db()  — context manager yielding a PGConnection (auto-commit on clean exit,
+              auto-rollback on exception).
+  get_db_dsn() — reads DSN from POSTGRES_DSN env or POSTGRES_DSN_FILE secret.
+  init_db() — no-op health check (schema lives in postgres/init/*.sql).
 """
 
 import os
+import re
 import time
 import json
-import sqlite3
 import logging
 import statistics
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Optional
 from collections import defaultdict, deque
 
-from fastapi import HTTPException, Depends
+import psycopg2
+import psycopg2.extras
+
+from fastapi import HTTPException
 
 log = logging.getLogger("nautilus_ui")
 
-DB_PATH = os.environ.get("NAUTILUS_UI_DB", str(Path(__file__).parent.parent / "db" / "nautilus_ui.sqlite"))
+# ── DSN resolution ────────────────────────────────────────────────────────────
 
+def get_db_dsn() -> str:
+    """Read PostgreSQL DSN from env or Docker secret file."""
+    dsn = os.environ.get("POSTGRES_DSN", "")
+    if dsn:
+        return dsn.strip()
+    file_path = os.environ.get("POSTGRES_DSN_FILE", "")
+    if file_path:
+        try:
+            return open(file_path).read().strip()
+        except Exception as exc:
+            log.error(f"Cannot read POSTGRES_DSN_FILE {file_path}: {exc}")
+    raise RuntimeError(
+        "PostgreSQL DSN not configured. "
+        "Set POSTGRES_DSN or POSTGRES_DSN_FILE (Docker secret)."
+    )
+
+
+# ── SQL translation ────────────────────────────────────────────────────────────
+
+_PLACEHOLDER_RE = re.compile(r'\?')
+_INSERT_RE      = re.compile(r'^\s*INSERT\s+INTO\b', re.IGNORECASE)
+_RETURNING_RE   = re.compile(r'\bRETURNING\b', re.IGNORECASE)
+_ON_CONFLICT_RE = re.compile(r'\bON\s+CONFLICT\b', re.IGNORECASE)
+_EXECUTESCRIPT_RE = re.compile(r';\s*')
+
+
+def _translate_sql(sql: str) -> str:
+    """Translate sqlite3-style ? placeholders to psycopg2-style %s.
+    Escapes literal % (e.g. in LIKE patterns) to %% so psycopg2 doesn't
+    treat them as parameter markers."""
+    sql = sql.replace('%', '%%')
+    return _PLACEHOLDER_RE.sub('%s', sql)
+
+
+# ── PGCursor ──────────────────────────────────────────────────────────────────
+
+class PGCursor:
+    """
+    Wraps a psycopg2 DictCursor to provide a sqlite3.Cursor-compatible interface.
+
+    Key compatibility points:
+      - ? → %s placeholder translation
+      - cursor.lastrowid populated via RETURNING id (plain INSERTs only;
+        upserts with ON CONFLICT are excluded — metadata table has no id column)
+      - row['key'] and row[0] both work (psycopg2 DictRow supports both)
+      - cursor.rowcount exposed directly
+    """
+
+    def __init__(self, pg_cursor):
+        self._cur = pg_cursor
+        self.lastrowid: Optional[int] = None
+        self.rowcount: int = 0
+        self.description = None
+
+    def _execute(self, sql: str, params=()):
+        pg_sql = _translate_sql(sql)
+        is_insert     = bool(_INSERT_RE.match(pg_sql))
+        has_returning = bool(_RETURNING_RE.search(pg_sql))
+        has_conflict  = bool(_ON_CONFLICT_RE.search(pg_sql))
+
+        # Append RETURNING id only for plain INSERTs on tables that have an id column.
+        # Upserts (ON CONFLICT) are excluded because metadata PK is (strategy_id, key).
+        add_returning = is_insert and not has_returning and not has_conflict
+        if add_returning:
+            pg_sql = pg_sql.rstrip().rstrip(';') + ' RETURNING id'
+
+        self._cur.execute(pg_sql, params if params else None)
+        self.description = self._cur.description
+
+        if add_returning:
+            row = self._cur.fetchone()
+            if row is not None:
+                try:
+                    self.lastrowid = int(row[0])
+                except Exception:
+                    self.lastrowid = None
+            else:
+                self.lastrowid = None
+            self.rowcount = 1
+        else:
+            self.rowcount = self._cur.rowcount if self._cur.rowcount >= 0 else 0
+
+    def execute(self, sql: str, params=()):
+        self._execute(sql, params)
+        return self
+
+    def executemany(self, sql: str, seq_of_params):
+        pg_sql = _translate_sql(sql)
+        self._cur.executemany(pg_sql, seq_of_params)
+        self.rowcount = self._cur.rowcount
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def __iter__(self):
+        return iter(self._cur)
+
+
+# ── PGConnection ──────────────────────────────────────────────────────────────
+
+class PGConnection:
+    """
+    Wraps a psycopg2 connection to provide a sqlite3.Connection-compatible interface.
+
+    Key compatibility points:
+      - .execute() and .executemany() return a PGCursor
+      - .executescript() splits on ; and runs each statement (used by pg_migrate endpoint)
+      - .commit() / .rollback() delegate to psycopg2
+      - .fetchall() / .fetchone() on the last cursor (mimic sqlite3 connection-level fetch)
+      - Iteration: conn.execute(...) returns cursor — iterate over cursor rows
+    """
+
+    def __init__(self, pg_conn):
+        self._conn = pg_conn
+        self._last_cursor: Optional[PGCursor] = None
+
+    def execute(self, sql: str, params=()) -> 'PGCursor':
+        cur = PGCursor(self._conn.cursor(cursor_factory=psycopg2.extras.DictCursor))
+        cur.execute(sql, params)
+        self._last_cursor = cur
+        return cur
+
+    def executemany(self, sql: str, seq_of_params) -> 'PGCursor':
+        cur = PGCursor(self._conn.cursor(cursor_factory=psycopg2.extras.DictCursor))
+        cur.executemany(sql, seq_of_params)
+        self._last_cursor = cur
+        return cur
+
+    def executescript(self, script: str) -> None:
+        """Execute a multi-statement SQL script (semicolon-separated)."""
+        statements = [s.strip() for s in _EXECUTESCRIPT_RE.split(script) if s.strip()]
+        cur = self._conn.cursor()
+        for stmt in statements:
+            try:
+                cur.execute(stmt)
+            except Exception as exc:
+                log.warning(f"executescript statement failed (continuing): {exc!r}\nSQL: {stmt[:120]}")
+        cur.close()
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def fetchone(self):
+        if self._last_cursor:
+            return self._last_cursor.fetchone()
+        return None
+
+    def fetchall(self):
+        if self._last_cursor:
+            return self._last_cursor.fetchall()
+        return []
+
+
+# ── get_db ────────────────────────────────────────────────────────────────────
 
 @contextmanager
 def get_db():
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
+    """
+    Context manager yielding a PGConnection.
+    Auto-commits on clean exit; auto-rolls back and re-raises on exception.
+    """
+    dsn = get_db_dsn()
+    conn = psycopg2.connect(dsn, connect_timeout=10)
+    pg_conn = PGConnection(conn)
     try:
-        yield conn
+        yield pg_conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
+# ── init_db ───────────────────────────────────────────────────────────────────
+
 def init_db():
-    schema_file = Path(__file__).parent / "db" / "init_db.sql"
-    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    with get_db() as db:
-        db.executescript(schema_file.read_text())
-        _ensure_strategy_schema(db)
-        _ensure_commands_schema(db)
-        _ensure_timestamp_columns(db)
-    log.info(f"DB initialized at {DB_PATH}")
-
-
-def _ensure_strategy_schema(db: sqlite3.Connection) -> None:
-    cols = {row["name"] for row in db.execute("PRAGMA table_info(strategies)").fetchall()}
-    if "last_data_ts" not in cols:
-        db.execute("ALTER TABLE strategies ADD COLUMN last_data_ts REAL")
-    if "data_interval_s" not in cols:
-        db.execute("ALTER TABLE strategies ADD COLUMN data_interval_s INTEGER DEFAULT 1800")
-    db.commit()
-
-
-def _ensure_commands_schema(db: sqlite3.Connection) -> None:
-    cols = {row["name"] for row in db.execute("PRAGMA table_info(commands)").fetchall()}
-    if "lease_id" not in cols:
-        db.execute("ALTER TABLE commands ADD COLUMN lease_id TEXT")
-    db.commit()
-
-
-def _ensure_timestamp_columns(db: sqlite3.Connection) -> None:
-    """RR-W2-005: Add BIGINT nanosecond columns alongside legacy REAL/TEXT timestamps.
-
-    W2-004 note: SQLite trades table is a legacy fallback. PG live_trades is
-    the canonical trade store. These migrations keep the fallback path working
-    for environments without PG.
     """
-    trades_cols = {row["name"] for row in db.execute("PRAGMA table_info(trades)").fetchall()}
-    if "nt_position_id" not in trades_cols:
-        db.execute("ALTER TABLE trades ADD COLUMN nt_position_id TEXT")
-    if "entry_time_ns" not in trades_cols:
-        db.execute("ALTER TABLE trades ADD COLUMN entry_time_ns INTEGER")
-    if "exit_time_ns" not in trades_cols:
-        db.execute("ALTER TABLE trades ADD COLUMN exit_time_ns INTEGER")
-
-    eq_cols = {row["name"] for row in db.execute("PRAGMA table_info(equity_snapshots)").fetchall()}
-    if "ts_ns" not in eq_cols:
-        db.execute("ALTER TABLE equity_snapshots ADD COLUMN ts_ns INTEGER")
-    db.commit()
+    No-op in PG mode — schema is applied by postgres/init/*.sql on first container start.
+    Performs a connectivity check so startup fails fast if PG is unreachable.
+    """
+    try:
+        with get_db() as db:
+            db.execute("SELECT 1")
+        log.info("PostgreSQL connectivity verified (schema managed by init SQL files)")
+    except Exception as exc:
+        log.error(f"PostgreSQL connectivity check failed: {exc}")
+        raise
 
 
-def _row_get(row: dict | sqlite3.Row, key: str, default=None):
+# ── Row helpers ───────────────────────────────────────────────────────────────
+
+def _row_get(row, key: str, default=None):
     if isinstance(row, dict):
         return row.get(key, default)
     try:
@@ -103,7 +251,7 @@ def _fmt_ts(ts: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
-def _derive_strategy_health(row: dict | sqlite3.Row, now: float | None = None) -> dict:
+def _derive_strategy_health(row, now: float | None = None) -> dict:
     now = time.time() if now is None else float(now)
 
     raw_status = (_row_get(row, "status", "offline") or "offline").lower()
@@ -176,7 +324,7 @@ def _derive_strategy_health(row: dict | sqlite3.Row, now: float | None = None) -
     }
 
 
-def _decorate_strategy_row(row: dict | sqlite3.Row, now: float | None = None) -> dict:
+def _decorate_strategy_row(row, now: float | None = None) -> dict:
     out = dict(row)
     health = _derive_strategy_health(row, now=now)
     out.update({

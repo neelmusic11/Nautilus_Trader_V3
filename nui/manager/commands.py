@@ -39,8 +39,8 @@ _reaper_metrics = {
 
 def _query_command_status_breakdown() -> dict:
     """
-    Snapshot of the `commands` table status distribution + age of the
-    oldest still-actionable rows. Read-only, single SQLite query batch.
+    Snapshot of the nui_commands table status distribution + age of the
+    oldest still-actionable rows. Read-only, single query batch.
     """
     counts = {"pending": 0, "processing": 0, "done": 0, "failed": 0}
     oldest_pending_age_s    = None
@@ -48,18 +48,18 @@ def _query_command_status_breakdown() -> dict:
     try:
         with get_db() as db:
             rows = db.execute(
-                "SELECT status, COUNT(*) FROM commands GROUP BY status"
+                "SELECT status, COUNT(*) FROM nui_commands GROUP BY status"
             ).fetchall()
             for status, n in rows:
                 counts[str(status)] = int(n)
             now = time.time()
             row = db.execute(
-                "SELECT MIN(issued_at) FROM commands WHERE status='pending'"
+                "SELECT MIN(issued_at) FROM nui_commands WHERE status='pending'"
             ).fetchone()
             if row and row[0] is not None:
                 oldest_pending_age_s = max(0.0, now - float(row[0]))
             row = db.execute(
-                "SELECT MIN(acked_at) FROM commands WHERE status='processing'"
+                "SELECT MIN(acked_at) FROM nui_commands WHERE status='processing'"
             ).fetchone()
             if row and row[0] is not None:
                 oldest_processing_age_s = max(0.0, now - float(row[0]))
@@ -79,11 +79,10 @@ def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui"
         if not row:
             raise HTTPException(404, f"Strategy {sid} not found")
         cursor = db.execute(
-            "INSERT INTO commands (strategy_id, command, payload, issued_at, status) VALUES (?,?,?,?,?)",
+            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status) VALUES (?,?,?,?,?)",
             (sid, command, json.dumps(payload), now, "pending")
         )
         cmd_id = cursor.lastrowid
-        # Write audit_log entry
         _write_audit_log(db, now, source, actor, sid, command, json.dumps(payload), "pending", command_id=cmd_id)
         db.commit()
     return {"status": "pending", "command": command, "strategy": sid, "command_id": cmd_id}
@@ -94,42 +93,15 @@ def _write_audit_log(
     action: str, payload_json: str = None, result: str = "success",
     detail: str = "", command_id: int = None,
 ) -> None:
-    """Write one audit_log row. Fire-and-forget within an existing connection."""
+    """Write one nui_audit_log row. Fire-and-forget within an existing connection."""
     try:
-        _ensure_audit_table(db)
         db.execute(
-            "INSERT INTO audit_log (ts, source, actor, strategy_id, action, payload, result, detail, command_id) "
+            "INSERT INTO nui_audit_log (ts, source, actor, strategy_id, action, payload, result, detail, command_id) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (ts, source, actor or "web_ui", strategy_id, action, payload_json, result, detail or None, command_id),
         )
     except Exception as exc:
-        log.debug(f"[manager] audit_log write failed: {exc}")
-
-
-_audit_table_ready = False
-
-def _ensure_audit_table(db) -> None:
-    """Create audit_log table if not present (idempotent)."""
-    global _audit_table_ready
-    if _audit_table_ready:
-        return
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS audit_log (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts          REAL NOT NULL DEFAULT (unixepoch()),
-            source      TEXT NOT NULL,
-            actor       TEXT,
-            strategy_id TEXT,
-            action      TEXT NOT NULL,
-            payload     TEXT,
-            result      TEXT DEFAULT 'pending',
-            detail      TEXT,
-            command_id  INTEGER
-        )
-    """)
-    db.execute("CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC)")
-    db.execute("CREATE INDEX IF NOT EXISTS idx_audit_strategy ON audit_log(strategy_id, ts DESC)")
-    _audit_table_ready = True
+        log.debug(f"[manager] nui_audit_log write failed: {exc}")
 
 
 def _run_command_reaper() -> None:
@@ -150,10 +122,10 @@ def _run_command_reaper() -> None:
             _reaper_metrics["last_run_ts"] = now
         try:
             with get_db() as db:
-                # Capture IDs first so we can also update audit_log rows.
+                # Capture IDs first so we can also update nui_audit_log rows.
                 reset_ids = [
                     int(r[0]) for r in db.execute(
-                        """SELECT id FROM commands
+                        """SELECT id FROM nui_commands
                            WHERE status='processing'
                              AND lease_expires_ts < ?
                              AND retry_count < ?""",
@@ -162,7 +134,7 @@ def _run_command_reaper() -> None:
                 ]
                 failed_ids = [
                     int(r[0]) for r in db.execute(
-                        """SELECT id FROM commands
+                        """SELECT id FROM nui_commands
                            WHERE status='processing'
                              AND lease_expires_ts < ?
                              AND retry_count >= ?""",
@@ -171,10 +143,8 @@ def _run_command_reaper() -> None:
                 ]
 
                 # Reset expired PROCESSING → PENDING (up to max retries).
-                # lease_id is cleared so a stale `complete_command(WHERE lease_id=?)` from
-                # the original holder cannot clobber a subsequent re-claim (G3 / F7.4).
                 cur_reset = db.execute(
-                    """UPDATE commands
+                    """UPDATE nui_commands
                        SET status='pending', retry_count=retry_count+1, acked_at=NULL,
                            lease_expires_ts=NULL, lease_id=NULL
                        WHERE status='processing'
@@ -187,14 +157,14 @@ def _run_command_reaper() -> None:
                 if reset_ids:
                     qmarks = ",".join("?" * len(reset_ids))
                     db.execute(
-                        f"UPDATE audit_log SET result='pending', detail='reaper_reset' "
+                        f"UPDATE nui_audit_log SET result='pending', detail='reaper_reset' "
                         f"WHERE command_id IN ({qmarks}) AND (result IS NULL OR result!='done')",
                         reset_ids,
                     )
 
                 # Mark permanently failed after max retries
                 cur_failed = db.execute(
-                    """UPDATE commands
+                    """UPDATE nui_commands
                        SET status='failed', completed_at=?, error_detail='max_retries_exceeded'
                        WHERE status='processing'
                          AND lease_expires_ts < ?
@@ -206,7 +176,7 @@ def _run_command_reaper() -> None:
                 if failed_ids:
                     qmarks = ",".join("?" * len(failed_ids))
                     db.execute(
-                        f"UPDATE audit_log SET result='failed', detail='max_retries_exceeded' "
+                        f"UPDATE nui_audit_log SET result='failed', detail='max_retries_exceeded' "
                         f"WHERE command_id IN ({qmarks})",
                         failed_ids,
                     )

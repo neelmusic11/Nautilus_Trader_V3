@@ -15,17 +15,14 @@
     },[]);
     const dp = NTStore.dataPipeline;
     const fresh = dp.upnlStream.freshS;
-    const services = [
-      { k:"Binance · Demo (WS)", state: "running", note: "mark + user-data streams · last frame 0.2s ago" },
-      { k:"Binance · REST",      state: "running", note: "median 84ms · 0 errors last 5m" },
-      { k:"SSE / uPnL stream",   state: fresh<1?"running":fresh<5?"degraded":"stopped", note: "fresh "+fresh.toFixed(1)+"s · "+dp.sseClients.length+" client(s) · "+dp.upnlStream.inEvtS.toFixed(1)+" evt/s" },
-      { k:"NUIBridge",           state: "running", note: "MessageBus · 30s heartbeat" },
-      { k:"ExecEngine",          state: "running", note: "Binance reconciled · 0 pending" },
-      { k:"RiskEngine",          state: "running", note: "3 rejects / 24h" },
-      { k:"DataEngine",          state: "degraded",note: "WS reconnect 1× / 1h · last 12m ago" },
-      { k:"MessageBus · Redis",  state: "running", note: "18 active connections" },
-      { k:"Manager process",     state: "running", note: "PID 4821 · uptime 6d 4h" },
-      { k:"Reconciliation",      state: "running", note: "last cycle 42s ago · 0 drift" },
+    const ch = NTData._componentHealth || {};
+    const liveServices = Object.entries(ch).map(([k,v])=>({ k, state: v.state||"unknown", note: v.note||"" }));
+    const services = liveServices.length > 0 ? [
+      { k:"SSE / uPnL stream", state: fresh<1?"running":fresh<5?"degraded":"stopped", note: "fresh "+fresh.toFixed(1)+"s · "+dp.sseClients.length+" client(s) · "+dp.upnlStream.inEvtS.toFixed(1)+" evt/s" },
+      ...liveServices,
+    ] : [
+      { k:"SSE / uPnL stream", state: fresh<1?"running":fresh<5?"degraded":"stopped", note: "fresh "+fresh.toFixed(1)+"s · "+dp.sseClients.length+" client(s)" },
+      { k:"Manager process",   state: "running", note: "awaiting component health data…" },
     ];
     const degraded = services.filter(s=>s.state==="degraded").length;
     const down = services.filter(s=>s.state==="stopped").length;
@@ -97,12 +94,13 @@
   function CompStatesChips(){
     const [open,setOpen] = useState(false);
     const ref = useRef(null);
-    const states = {
-      NUIBridge:  { state:"running", note:"MessageBus · 30s hb" },
-      ExecEngine: { state:"running", note:"Binance reconciled" },
-      RiskEngine: { state:"running", note:"3 rejects / 24h" },
-      DataEngine: { state:"degraded",note:"WS reconnect 1× / 1h" },
-      MessageBus: { state:"running", note:"Redis · 18 conn" },
+    const liveHealth = NTData._componentHealth || {};
+    const states = Object.keys(liveHealth).length > 0 ? liveHealth : {
+      NUIBridge:  { state:"unknown", note:"awaiting data…" },
+      ExecEngine: { state:"unknown", note:"awaiting data…" },
+      RiskEngine: { state:"unknown", note:"awaiting data…" },
+      DataEngine: { state:"unknown", note:"awaiting data…" },
+      MessageBus: { state:"unknown", note:"awaiting data…" },
     };
     useEffect(()=>{
       const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -905,8 +903,8 @@
     return (<>
       <div className="filter-bar">
         <span className="lbl">strategy</span>
-        {["all", ...(NTStore.strategies||[]).map(s=>s.code)].map(x=>(
-          <button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>
+        {[{id:"all",code:"all"}, ...(NTStore.strategies||[]).map(s=>({id:s.id,code:s.code}))].map(x=>(
+          <button key={x.id} className={"chipf"+(strat===x.code?" on":"")} onClick={()=>setStrat(x.code)}>{x.code}</button>
         ))}
         <input className="input search" placeholder="symbol…" value={q} onChange={e=>setQ(e.target.value)}/>
         <button className="ibtn">Export CSV</button>

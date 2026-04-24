@@ -38,28 +38,16 @@ COPY manager/pnl_decomposition.py  .
 COPY manager/regime_timeline.py    .
 COPY manager/static                /app/static
 # Overlay freshly-compiled V3 bundles from the builder stage.
-# If this COPY silently no-ops (shouldn't — builder stage guarantees these
-# files exist), the image still boots because static/v3/dist/ from the
-# previous COPY has the committed fallback bundles.
 COPY --from=frontend-builder /src/dist      /app/static/v3/dist
-COPY db/init_db.sql                /app/db/init_db.sql
 
 # ── Runtime environment ────────────────────────────────────────────────────────
-# Path defaults only — no credentials baked into the image.
+# No credentials baked into the image.
 # NAUTILUS_UI_PASSWORD and NAUTILUS_UI_SECRET must be supplied at runtime via
-# Docker secrets (NAUTILUS_UI_SECRET_FILE) or compose environment.
-# The image deliberately ships with NO password so a misconfigured deployment
-# fails closed (random unusable password) rather than open with a known default.
-ENV NAUTILUS_UI_DB=/data/nautilus_ui.sqlite
+# Docker secrets. POSTGRES_DSN_FILE must point to the PG connection string secret.
 ENV NAUTILUS_UI_PORT=8095
 ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-
-# Pre-create /data owned by nautilusui so the named volume inherits correct
-# permissions on first mount (Docker copies image directory ownership to
-# fresh named volumes).
-RUN mkdir -p /data && chown nautilusui:nautilusui /data
 
 EXPOSE 8095
 
