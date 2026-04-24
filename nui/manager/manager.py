@@ -2626,7 +2626,8 @@ def get_adapter_config(
             if sid not in raw_by_sid:
                 raw_by_sid[sid] = {}
             val = r["stat_value"]
-            raw_by_sid[sid][r["stat_name"]] = float(val) if val is not None else 0.0
+            fval = float(val) if val is not None else 0.0
+            raw_by_sid[sid][r["stat_name"]] = 0.0 if fval != fval else fval
         result = {
             sid: {
                 "account_type": _ADPT_ACCT_CODES.get(raw.get("adapter_account_type_code"), "unknown"),
@@ -2895,24 +2896,19 @@ def get_portfolio_stats(
 
     Returns the most recent calculation for each stat_name.
     """
-    if _pg_conn is None:
-        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
-        with _pg_conn.connection() as pg_conn:
-            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = """
-                    SELECT DISTINCT ON (strategy_id, stat_name, currency)
-                        strategy_id, stat_name, stat_value, currency,
-                        ts_calculated, created_at
-                    FROM portfolio_stats
-                """
-                params: list = []
-                if strategy:
-                    sql += " WHERE strategy_id = %s"
-                    params.append(strategy)
-                sql += " ORDER BY strategy_id, stat_name, currency, created_at DESC"
-                cur.execute(sql, params)
-                rows = cur.fetchall()
+        sql = (
+            "SELECT DISTINCT ON (strategy_id, stat_name, currency) "
+            "strategy_id, stat_name, stat_value, currency, ts_calculated, created_at "
+            "FROM portfolio_stats"
+        )
+        params: tuple = ()
+        if strategy:
+            sql += " WHERE strategy_id = ?"
+            params = (strategy,)
+        sql += " ORDER BY strategy_id, stat_name, currency, created_at DESC"
+        with get_db() as db:
+            rows = db.execute(sql, params).fetchall()
 
         # Group by strategy
         result: dict = {}
@@ -2920,7 +2916,9 @@ def get_portfolio_stats(
             sid = r["strategy_id"]
             if sid not in result:
                 result[sid] = {"returns_stats": {}, "pnl_stats": {}}
-            stat = {"value": r["stat_value"], "calculated_at": str(r["created_at"])}
+            val = r["stat_value"]
+            fval = float(val) if val is not None else None
+            stat = {"value": None if (fval is not None and fval != fval) else fval, "calculated_at": str(r["created_at"])}
             if r["currency"]:
                 key = f"{r['stat_name']}_{r['currency']}"
                 result[sid]["pnl_stats"][key] = stat
