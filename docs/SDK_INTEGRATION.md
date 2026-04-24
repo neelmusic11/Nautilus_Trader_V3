@@ -1,0 +1,513 @@
+# NT-V3 SDK Integration Guide
+
+> **Audience:** strategy developers integrating with NT-V3 — either using the
+> Python SDK (`nui/sdk/client.py`) from external processes, or embedding
+> `nui_bridge_actor.py` inside a NautilusTrader strategy.
+
+---
+
+## Table of Contents
+
+1. [Two Integration Paths](#1-two-integration-paths)
+2. [Path A: Python SDK (external processes)](#2-path-a-python-sdk-external-processes)
+3. [Path B: Bridge Actor (NautilusTrader native)](#3-path-b-bridge-actor-nautilustrader-native)
+4. [Command Reference](#4-command-reference)
+5. [SSE Event Reference](#5-sse-event-reference)
+6. [Configuration Reference](#6-configuration-reference)
+7. [Error Handling](#7-error-handling)
+8. [Complete Working Example](#8-complete-working-example)
+
+---
+
+## 1. Two Integration Paths
+
+```
+Path A: External process (SDK)
+─────────────────────────────
+  Your Python script
+       │  HTTP REST + JWT
+       ▼
+  NT-V3 Manager :8095
+       │  psycopg2 / pg_notify
+       ▼
+  PostgreSQL  ←──  NautilusTrader
+
+  Use when: dashboards, automation scripts, CI health checks,
+            any process outside the NT container.
+
+Path B: Bridge Actor (native NT)
+────────────────────────────────
+  NautilusTrader process
+       │  NT actor message bus
+       ▼
+  nui_bridge_actor.py
+       │  pg_notify()
+       ▼
+  PostgreSQL → Manager → Dashboard SSE
+
+  Use when: you ARE the NautilusTrader strategy and want
+            live P&L / heartbeat / risk events on the dashboard.
+```
+
+Most setups use **both**: the bridge actor runs inside NT for real-time events,
+and the SDK is used from external automation scripts.
+
+---
+
+## 2. Path A: Python SDK (external processes)
+
+### Installation
+
+The SDK has no package of its own — copy `nui/sdk/client.py` into your
+project, or `pip install` the NT-V3 requirements if running in the same
+environment:
+
+```bash
+pip install fastapi requests python-jose
+```
+
+### Authentication
+
+```python
+from nui.sdk.client import NTClient
+
+client = NTClient(
+    base_url="http://localhost:8095",
+    password="my_dashboard_password",
+)
+# client.login() is called automatically on first request.
+# Tokens are cached and refreshed transparently.
+```
+
+For production, load the password from a secret file:
+
+```python
+with open("secrets/nautilus_ui_password.secret") as f:
+    password = f.read().strip()
+
+client = NTClient(base_url="https://dashboard.example.com", password=password)
+```
+
+### Reading strategy state
+
+```python
+# List all registered strategies
+strategies = client.list_strategies()
+for s in strategies:
+    print(s["sid"], s["state"], s["open_trade_count"])
+
+# Full strategy detail (positions, config, metadata)
+detail = client.get_strategy("my_strategy_id")
+print(detail["positions"])
+
+# Open trades for a strategy
+trades = client.get_trades("my_strategy_id")
+for t in trades:
+    print(t["trade_id"], t["pair"], t["profit"])
+
+# Portfolio summary
+portfolio = client.get_portfolio()
+print(portfolio["total_profit_usdt"], portfolio["win_rate"])
+```
+
+### Reading health and admin state
+
+```python
+# System health
+health = client.get_health()
+print(health["postgres"], health["strategies_heartbeat_ok"])
+
+# All strategies' heartbeat state
+heartbeats = client.get_heartbeats()
+
+# SSE client count (how many browsers connected)
+sse_clients = client.get_sse_clients()
+
+# System stats (CPU, memory, disk)
+stats = client.get_system_stats()
+print(stats["cpu_pct"], stats["mem_pct"])
+```
+
+### Performance and analytics
+
+```python
+# Daily PnL series
+daily = client.get_daily_pnl("my_strategy_id")
+# Returns list of {"date": "2026-04-24", "profit_usdt": 312.4, ...}
+
+# Strategy performance metrics
+perf = client.get_performance("my_strategy_id")
+print(perf["sharpe_ratio"], perf["max_drawdown_pct"])
+
+# Comparison across strategies
+comparison = client.get_comparison()
+```
+
+### Issuing commands
+
+All commands are **async** from the caller's perspective. They return
+`{"status": "queued"}` immediately; the result arrives via SSE (or can be
+polled from the command log).
+
+```python
+# Start a strategy (if stopped)
+client.start_strategy("my_strategy_id")
+
+# Stop a strategy gracefully
+client.stop_strategy("my_strategy_id")
+
+# Force-exit a specific trade
+client.force_exit("my_strategy_id", "trade_abc123")
+
+# Force-exit all open trades on a strategy
+client.force_exit_all("my_strategy_id")
+
+# Modify stop loss on an open trade
+client.modify_stop(
+    sid="my_strategy_id",
+    trade_id="trade_abc123",
+    new_sl=42500.0,    # new stop price in quote currency
+)
+
+# Reduce position size
+client.reduce_position(
+    sid="my_strategy_id",
+    trade_id="trade_abc123",
+    reduce_pct=0.5,    # close 50% of position
+)
+
+# Kill switch reset (re-arms a tripped circuit breaker)
+client.reset_kill_switch("my_strategy_id")
+
+# Reconcile orphan trades
+client.reconcile("my_strategy_id")
+```
+
+### Admin operations
+
+```python
+# Restart a Docker container by name
+client.restart_container("nt-strategy-s11-1")
+
+# Trigger Postgres VACUUM
+client.pg_vacuum()
+
+# Trigger Postgres backup
+client.pg_backup()
+
+# Run pending DB migrations
+client.pg_migrate()
+
+# Clear all heartbeat records (useful after maintenance)
+client.clear_heartbeats()
+
+# Restart manager itself
+client.restart_manager()
+```
+
+### Trade reconciliation
+
+```python
+# List orphan trades (no matching NT position)
+orphans = client.list_orphans()
+
+# Mark as closed (soft close — reversible)
+client.mark_orphan_closed("trade_abc123")
+
+# Permanently purge from database (requires confirm=True)
+client.purge_orphan("trade_abc123", confirm=True)
+
+# Adopt an orphan into a strategy
+client.adopt_trade(sid="my_strategy_id", trade_id="trade_abc123")
+```
+
+### Subscribing to SSE events
+
+The SDK provides a simple generator for the SSE stream:
+
+```python
+for event_type, payload in client.stream_events():
+    if event_type == "upnl_tick":
+        sid = payload["sid"]
+        upnl = payload["upnl_usdt"]
+        print(f"[{sid}] unrealised PnL: {upnl:+.2f} USDT")
+
+    elif event_type == "heartbeat":
+        print(f"Heartbeat from {payload['sid']} at {payload['ts']}")
+
+    elif event_type == "command_result":
+        print(f"Command result: {payload['status']} — {payload.get('msg')}")
+
+    elif event_type == "risk_state_change":
+        print(f"Risk circuit: {payload['sid']} → {payload['circuit']}")
+```
+
+The generator blocks indefinitely and yields `(event_type, dict)` tuples. It
+reconnects automatically on disconnect.
+
+---
+
+## 3. Path B: Bridge Actor (NautilusTrader native)
+
+### What the bridge actor does
+
+`nui_bridge_actor.py` is a NautilusTrader `Actor` that:
+
+1. Subscribes to NT message bus events (positions, orders, risk, regime).
+2. Translates them to PostgreSQL NOTIFY payloads.
+3. Listens for `manager_command` NOTIFY events and routes them back into NT.
+4. Sends periodic heartbeat NOTIFYs.
+
+The dashboard does **not** communicate with the strategy directly — everything
+goes through Postgres NOTIFY channels.
+
+### Adding the bridge actor to a strategy
+
+```python
+# In your strategy config (e.g., config.py):
+from nautilus_trader.config import ActorConfig
+
+from shared.nui_bridge_actor import NuiBridgeActor, NuiBridgeActorConfig
+
+bridge_config = NuiBridgeActorConfig(
+    # Postgres connection (must match NT core PostgreSQL config)
+    pg_dsn="postgresql://nautilus:password@localhost:5432/nautilus",
+
+    # Strategy identity (shown in dashboard sidebar)
+    strategy_id="my_strategy",
+    strategy_name="My Strategy v1",
+
+    # Heartbeat settings
+    heartbeat_interval_secs=30,
+    heartbeat_timeout_secs=60,
+    heartbeat_startup_grace_secs=300,  # suppress alerts for 5 min after start
+
+    # Optional: Telegram alerts
+    telegram_token="",
+    telegram_chat_id="",
+)
+```
+
+In your NautilusTrader `TradingNode` config:
+
+```python
+node_config = TradingNodeConfig(
+    trader_id="TRADER-001",
+    ...
+    actors=[bridge_config],
+)
+```
+
+### What events the bridge actor fires
+
+| NT event | NOTIFY channel | Dashboard update |
+|----------|---------------|-----------------|
+| `PositionChanged` | `upnl_update` | Live P&L on positions table |
+| `OrderFilled` | `order_fill` | Trade fill history |
+| `OrderRejected` | `order_event` | Alert banner |
+| `RiskStateChanged` | `risk_state_change` | Circuit chip |
+| `StrategyStateChanged` | `strategy_state` | Status badge |
+| Periodic | `heartbeat` | Heartbeat indicator |
+| `RegimeUpdate` | `regime_update` | Regime timeline |
+| On command | `command_result` | Toast notification |
+
+### Receiving commands from the dashboard
+
+The bridge actor listens on the `manager_command` channel and dispatches by
+`action` field:
+
+| Dashboard action | `action` value | NT call |
+|-----------------|----------------|---------|
+| Force exit trade | `force_exit` | `cancel_order` + `submit_market_sell` |
+| Force exit all | `force_exit_all` | loop over open positions |
+| Start strategy | `start` | `trader.start()` |
+| Stop strategy | `stop` | `trader.stop()` |
+| Modify stop | `modify_stop` | `submit_order(StopLimit)` |
+| Reset kill switch | `kill_switch_reset` | risk engine reset |
+| Reconcile | `reconcile` | position reconciliation |
+
+You can extend command handling in `_on_manager_command()` for custom actions.
+
+### Shared modules
+
+The `strategy_actor/shared/` directory contains 22 modules used by the bridge
+actor and strategies. Key ones:
+
+| Module | Role |
+|--------|------|
+| `nui_bridge_actor.py` | Main integration point |
+| `position_reconciler.py` | Orphan detection + adoption |
+| `custom_statistics.py` | Extended performance metrics |
+| `symbol_normalization.py` | Instrument ID → readable ticker |
+| `risk_manager.py` | Portfolio-level risk circuit |
+
+---
+
+## 4. Command Reference
+
+All commands go through `POST /api/v1/strategies/{sid}/<action>` (see
+[API.md](API.md) for full request/response shapes).
+
+| Command | Endpoint | Key body fields |
+|---------|----------|-----------------|
+| Start | `POST .../start` | — |
+| Stop | `POST .../stop` | — |
+| Force exit trade | `POST .../trades/{tid}/forceexit` | — |
+| Force exit all | `POST .../forceexit` | — |
+| Modify stop | `POST .../trades/{tid}/modify_stop` | `new_sl: float` |
+| Reduce position | `POST .../trades/{tid}/reduce` | `reduce_pct: float` |
+| Reconcile | `POST .../reconcile` | — |
+| Adopt orphan | `POST .../recon/adopt` | `trade_id: str` |
+| Accept recon | `POST .../recon/accept` | `trade_id: str` |
+| Resubmit order | `POST .../orders/resubmit` | `trade_id: str` |
+| Reconcile trade | `POST .../trades/{tid}/reconcile_closed` | — |
+| Reload trade | `POST .../trades/{tid}/reload` | — |
+
+---
+
+## 5. SSE Event Reference
+
+Connect to `GET /api/v1/events` with a valid JWT. The stream emits
+`text/event-stream` events with `data:` JSON payloads.
+
+| Event type | Frequency | Key fields |
+|-----------|-----------|------------|
+| `upnl_tick` | ~250 ms (coalesced) | `sid`, `upnl_usdt`, `positions[]` |
+| `heartbeat` | 30 s per strategy | `sid`, `ts`, `state`, `never_received` |
+| `risk_state_change` | On change | `sid`, `circuit`, `reason` |
+| `strategy_state` | On change | `sid`, `state` |
+| `order_fill` | On fill | `sid`, `trade_id`, `fill_price`, `fill_qty` |
+| `command_result` | After command | `action`, `status`, `msg`, `trade_id` |
+| `stats_calculated` | Post-session | `sid` |
+| `venue_positions_snapshot` | On demand | `sid`, `positions[]` |
+| `regime_update` | On change | `sid`, `regime`, `confidence` |
+| `alert` | On alert | `sid`, `level`, `msg` |
+
+**Reconnect:** The browser EventSource reconnects automatically if the stream
+drops. The manager resends a snapshot of current state on new connection.
+
+---
+
+## 6. Configuration Reference
+
+### Bridge actor config fields
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `pg_dsn` | required | PostgreSQL DSN string |
+| `strategy_id` | required | Unique ID shown in dashboard |
+| `strategy_name` | `strategy_id` | Display name |
+| `heartbeat_interval_secs` | 30 | How often to NOTIFY heartbeat |
+| `heartbeat_timeout_secs` | 60 | Seconds before manager marks stale |
+| `heartbeat_startup_grace_secs` | 300 | Suppress stale alert during boot |
+| `telegram_token` | `""` | Bot token; empty = disabled |
+| `telegram_chat_id` | `""` | Chat ID for Telegram alerts |
+| `log_level` | `"INFO"` | Python logging level |
+| `risk_daily_loss_limit_pct` | 0.08 | Portfolio stop: -8% daily → halt |
+
+### Manager environment variables (docker-compose.yml)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NT_V3_MANAGER_PORT` | 8095 | Listening port |
+| `NT_V3_DB_PATH` | `nui_manager.db` | SQLite file path |
+| `NT_V3_PG_DSN` | from secret | Postgres connection string |
+| `LOG_LEVEL` | `INFO` | Manager log verbosity |
+| `JWT_ACCESS_EXPIRE_MIN` | 15 | Access token TTL (minutes) |
+| `JWT_REFRESH_EXPIRE_DAYS` | 7 | Refresh token TTL (days) |
+
+---
+
+## 7. Error Handling
+
+### SDK errors
+
+```python
+from nui.sdk.client import NTClient, NTClientError, NTAuthError
+
+try:
+    client.force_exit(sid, trade_id)
+except NTAuthError:
+    # Token expired and refresh also failed — re-login
+    client.login()
+    client.force_exit(sid, trade_id)
+except NTClientError as e:
+    print(f"Command failed: {e.status_code} — {e.detail}")
+```
+
+### Common error codes
+
+| HTTP status | Meaning | Fix |
+|-------------|---------|-----|
+| 401 | Token missing or expired | Re-login |
+| 403 | Password incorrect | Check `secrets/nautilus_ui_password.secret` |
+| 404 | Strategy ID not found | Check `sid` spelling; strategy must be registered |
+| 422 | Validation error | Check request body field names |
+| 503 | Postgres unavailable | Wait and retry; check Postgres container |
+
+### Command result states
+
+```python
+# Check result via SSE:
+for event_type, payload in client.stream_events(timeout=30):
+    if event_type == "command_result":
+        if payload["status"] == "success":
+            break
+        elif payload["status"] == "rejected":
+            print("Order rejected:", payload["msg"])
+            break
+        elif payload["status"] == "error":
+            print("Error:", payload["msg"])
+            break
+```
+
+---
+
+## 8. Complete Working Example
+
+The full example is in [examples/integration_example.py](../examples/integration_example.py).
+Below is a condensed version showing the most common pattern:
+
+```python
+#!/usr/bin/env python3
+"""Minimal SDK usage: connect, read, command, stream."""
+
+from nui.sdk.client import NTClient
+
+def main():
+    client = NTClient(
+        base_url="http://localhost:8095",
+        password="my_dashboard_password",
+    )
+
+    # ── Read current state ───────────────────────────────────────────
+    strategies = client.list_strategies()
+    if not strategies:
+        print("No strategies registered.")
+        return
+
+    sid = strategies[0]["sid"]
+    print(f"First strategy: {sid}")
+
+    trades = client.get_trades(sid)
+    print(f"Open trades: {len(trades)}")
+
+    # ── Issue a command ──────────────────────────────────────────────
+    if trades:
+        trade_id = trades[0]["trade_id"]
+        result = client.modify_stop(sid, trade_id, new_sl=42000.0)
+        print(f"Modify stop queued: {result}")
+
+    # ── Stream events for 60 seconds ─────────────────────────────────
+    import time
+    deadline = time.time() + 60
+    for event_type, payload in client.stream_events():
+        print(f"[{event_type}] {payload}")
+        if time.time() > deadline:
+            break
+
+if __name__ == "__main__":
+    main()
+```
+
+For the bridge actor, see [examples/minimal_strategy.py](../examples/minimal_strategy.py).

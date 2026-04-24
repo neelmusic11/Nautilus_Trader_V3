@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# preflight.sh — verifies system can run the stack
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+RED='\033[0;31m'; GRN='\033[0;32m'; YEL='\033[0;33m'; BLU='\033[0;34m'; RST='\033[0m'
+PASS=0; WARN=0; FAIL=0
+chk()  { echo -e "${GRN}[ ok ]${RST} $*"; PASS=$((PASS+1)); }
+warn() { echo -e "${YEL}[warn]${RST} $*"; WARN=$((WARN+1)); }
+fail() { echo -e "${RED}[FAIL]${RST} $*"; FAIL=$((FAIL+1)); }
+
+echo -e "${BLU}NT-V3 preflight${RST}"
+echo ""
+
+# ── Toolchain ───────────────────────────────────────────────────────────────
+echo "── Toolchain ──"
+command -v docker         >/dev/null 2>&1 && chk "docker installed"           || fail "docker not found — run ./scripts/bootstrap.sh"
+docker compose version    >/dev/null 2>&1 && chk "docker compose plugin"      || fail "docker compose plugin not found"
+command -v curl           >/dev/null 2>&1 && chk "curl installed"             || fail "curl not found"
+command -v git            >/dev/null 2>&1 && chk "git installed"              || warn "git not found (only needed for upgrades)"
+
+# ── Daemon reachable ────────────────────────────────────────────────────────
+echo ""
+echo "── Docker daemon ──"
+if docker ps >/dev/null 2>&1; then
+  chk "docker daemon reachable as $(id -un)"
+else
+  fail "docker daemon not reachable. Either:"
+  echo "       (a) Daemon is not running: sudo systemctl start docker"
+  echo "       (b) User '$(id -un)' is not in 'docker' group: sudo usermod -aG docker $(id -un) && newgrp docker"
+fi
+
+# ── Disk ────────────────────────────────────────────────────────────────────
+echo ""
+echo "── Disk ──"
+AVAIL_GB=$(df -BG --output=avail "$REPO_ROOT" | tail -1 | tr -d ' G')
+if [[ $AVAIL_GB -ge 10 ]]; then
+  chk "${AVAIL_GB} GB free on $REPO_ROOT"
+elif [[ $AVAIL_GB -ge 5 ]]; then
+  warn "Only ${AVAIL_GB} GB free on $REPO_ROOT (need ~5 GB for image build + PG data)"
+else
+  fail "Only ${AVAIL_GB} GB free — too tight. Free space first."
+fi
+
+# ── Ports ───────────────────────────────────────────────────────────────────
+echo ""
+echo "── Ports ──"
+check_port() {
+  local port=$1 desc=$2
+  if ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ":${port}$"; then
+    fail "Port $port already bound — $desc will conflict. Free it or change the env var."
+  else
+    chk "Port $port free ($desc)"
+  fi
+}
+PORT_MGR="${NT_V3_MANAGER_PORT:-8095}"
+check_port "$PORT_MGR" "manager"
+
+# ── Secrets ─────────────────────────────────────────────────────────────────
+echo ""
+echo "── Secrets ──"
+SECRETS=(
+  nautilus_ui_password
+  nautilus_ui_secret
+  pg_password
+  pg_dsn
+  pg_marketdata_dsn
+  trading_ops_dsn
+)
+SECRETS_DIR="$REPO_ROOT/secrets"
+if [[ ! -d "$SECRETS_DIR" ]]; then
+  fail "secrets/ directory missing — run ./scripts/init-secrets.sh"
+else
+  for s in "${SECRETS[@]}"; do
+    if [[ -s "$SECRETS_DIR/${s}.secret" ]]; then
+      chk "secrets/${s}.secret present + non-empty"
+    else
+      fail "secrets/${s}.secret missing or empty — run ./scripts/init-secrets.sh"
+    fi
+  done
+fi
+
+# ── Compose validation ──────────────────────────────────────────────────────
+echo ""
+echo "── Compose ──"
+docker compose -f docker-compose.yml     config -q 2>/dev/null && chk "docker-compose.yml syntax valid"     || fail "docker-compose.yml syntax error"
+docker compose -f docker-compose.dev.yml config -q 2>/dev/null && chk "docker-compose.dev.yml syntax valid" || fail "docker-compose.dev.yml syntax error"
+
+# ── Summary ─────────────────────────────────────────────────────────────────
+echo ""
+echo "──────────────────────────────────────────"
+echo -e "${GRN}${PASS} pass${RST}  ${YEL}${WARN} warn${RST}  ${RED}${FAIL} fail${RST}"
+echo "──────────────────────────────────────────"
+[[ $FAIL -eq 0 ]] || exit 1

@@ -1,0 +1,78 @@
+// Shared helpers (pure JS, global) for all themes.
+window.$fmt = {
+  usd(n, dp = 2) {
+    if (!Number.isFinite(n)) return "—";
+    const s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    return (n < 0 ? "-$" : "$") + s;
+  },
+  usdShort(n) {
+    if (!Number.isFinite(n)) return "—";
+    const a = Math.abs(n);
+    if (a >= 1e6) return (n/1e6).toFixed(2) + "M";
+    if (a >= 1e3) return (n/1e3).toFixed(2) + "k";
+    return n.toFixed(2);
+  },
+  signedUsd(n, dp = 2) {
+    if (!Number.isFinite(n)) return "—";
+    const s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    return (n >= 0 ? "+$" : "-$") + s;
+  },
+  pct(n, dp = 2) {
+    if (!Number.isFinite(n)) return "—";
+    return (n >= 0 ? "+" : "") + n.toFixed(dp) + "%";
+  },
+  num(n, dp = 2) {
+    if (!Number.isFinite(n)) return "—";
+    return n.toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  },
+  ago(t) {
+    if (!t || !Number.isFinite(t)) return "—";
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return Math.round(s) + "s ago";
+    if (s < 3600) return Math.round(s/60) + "m ago";
+    if (s < 86400) return Math.round(s/3600) + "h ago";
+    return Math.round(s/86400) + "d ago";
+  },
+  time(t) {
+    if (!t) return "—";
+    const d = new Date(t);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  },
+  clock(t = Date.now()) {
+    const d = new Date(t);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  },
+};
+
+// Tiny sparkline / line path generator.
+window.$sparkPath = function(values, w, h, pad = 2) {
+  if (!values || !values.length) return "";
+  const min = Math.min(...values), max = Math.max(...values);
+  const rng = max - min || 1;
+  const n = values.length;
+  const pts = values.map((v, i) => {
+    const x = pad + (i / (n - 1)) * (w - pad * 2);
+    const y = pad + (1 - (v - min) / rng) * (h - pad * 2);
+    return [x, y];
+  });
+  let d = `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+  for (let i = 1; i < pts.length; i++) d += ` L${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)}`;
+  return d;
+};
+
+// Build an area path too.
+window.$areaPath = function(values, w, h, pad = 2) {
+  if (!values || !values.length) return "";
+  const min = Math.min(...values), max = Math.max(...values);
+  const rng = max - min || 1;
+  const n = values.length;
+  const pts = values.map((v, i) => {
+    const x = pad + (i / (n - 1)) * (w - pad * 2);
+    const y = pad + (1 - (v - min) / rng) * (h - pad * 2);
+    return [x, y];
+  });
+  let d = `M${pts[0][0].toFixed(2)} ${(h-pad).toFixed(2)} L${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+  for (let i = 1; i < pts.length; i++) d += ` L${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)}`;
+  d += ` L${pts[n-1][0].toFixed(2)} ${(h-pad).toFixed(2)} Z`;
+  return d;
+};

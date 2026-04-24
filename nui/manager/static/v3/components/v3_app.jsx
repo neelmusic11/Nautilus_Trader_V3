@@ -1,0 +1,2126 @@
+// V2 App — locked IA: Portfolio · Strategy · Logs&Reports · Health
+// Themes: Paper Dark · Paper Light · Sumi · Washi
+const { useState, useEffect, useMemo, useRef } = React;
+
+// ===== Icons (inline) =====
+const ic = (p, size=14) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{p}</svg>;
+const I = {
+  search: <>{ic(<><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></>)}</>,
+  bell:   ic(<><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 004 0"/></>),
+  chev:   ic(<><path d="M9 18l6-6-6-6"/></>),
+  chevL:  ic(<><path d="M15 18l-6-6 6-6"/></>),
+  up:     ic(<><path d="M12 19V5M5 12l7-7 7 7"/></>),
+  down:   ic(<><path d="M12 5v14M5 12l7 7 7-7"/></>),
+  play:   ic(<><path d="M8 5v14l11-7z"/></>),
+  pause:  ic(<><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></>),
+  stop:   ic(<><rect x="6" y="6" width="12" height="12" rx="1"/></>),
+  skull:  ic(<><circle cx="12" cy="9" r="7"/><circle cx="9" cy="9" r="1"/><circle cx="15" cy="9" r="1"/><path d="M9 17l1 3M15 17l-1 3"/></>),
+  ref:    ic(<><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></>),
+  dot:    ic(<><circle cx="12" cy="12" r="10"/></>),
+};
+
+// ===== Simple live clock =====
+function Clock(){
+  const [t,setT]=useState(Date.now());
+  useEffect(()=>{const id=setInterval(()=>setT(Date.now()),1000);return()=>clearInterval(id);},[]);
+  return <span className="mono dim" style={{fontSize:11,letterSpacing:.05+"em"}}>{$fmt.clock(t)} UTC</span>;
+}
+
+// ===== Spark =====
+function Spark({ values, w=100, h=22, color }){
+  if(!values||!values.length) return null;
+  const d=$sparkPath(values,w,h);
+  return <svg width={w} height={h} style={{color:color||"var(--text-2)",display:"block"}}><path d={d} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>;
+}
+
+// ===== Confirm dialog =====
+// Supports optional `inputs: [{key,kind,label,...}]` — kinds: "slider-pct", "radio", "number"
+// Inputs feed the confirmation; computed values are merged back into `action` on confirm.
+function ConfirmDialog({action, onConfirm, onCancel}){
+  const [typed,setTyped]=useState("");
+  // Init input values from defaults
+  const [vals,setVals]=useState(()=>{
+    const o={}; (action&&action.inputs||[]).forEach(inp=>{ o[inp.key]=inp.default; });
+    return o;
+  });
+  useEffect(()=>{
+    if(!action) return;
+    const o={}; (action.inputs||[]).forEach(inp=>{ o[inp.key]=inp.default; });
+    setVals(o); setTyped("");
+  },[action]);
+  if(!action) return null;
+  const needs = action.severity==="high";
+  const word = action.confirmWord || "CONFIRM";
+  // Order-type gate: if a radio named 'orderType' has value 'limit', require a limitPrice number input to exist
+  const missingLimit = (action.inputs||[]).some(inp =>
+    inp.kind==="number" && inp.key==="limitPrice" && vals.orderType==="limit" && (vals.limitPrice==null || vals.limitPrice==="" || isNaN(+vals.limitPrice))
+  );
+  const disabled = (needs && typed.trim().toUpperCase()!==word) || missingLimit;
+  const setV = (k,v) => setVals(p=>({...p,[k]:v}));
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:300,display:"grid",placeItems:"center",padding:16}} onClick={onCancel}>
+      <div style={{maxWidth:480,width:"100%",background:"var(--bg-2)",border:"1px solid var(--line)",borderRadius:"var(--radius)"}} onClick={e=>e.stopPropagation()}>
+        <div style={{padding:"14px 18px",borderBottom:"1px solid var(--line)",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+          <div>
+            <div style={{fontWeight:600,fontSize:13}}>{action.title}</div>
+            <div className="dim" style={{fontSize:12,marginTop:2}}>{action.scope}</div>
+          </div>
+          <span className={"chip "+(action.severity==="high"?"neg":action.severity==="med"?"warn":"info")}>{(action.severity||"low").toUpperCase()}</span>
+        </div>
+        <div style={{padding:18}}>
+          <div style={{fontSize:13,marginBottom:12,lineHeight:1.5}}>{action.description}</div>
+
+          {(action.inputs||[]).map(inp => {
+            if (inp.kind==="slider-pct") {
+              const v = vals[inp.key];
+              const preview = inp.preview ? inp.preview(v, vals) : null;
+              return (
+                <div key={inp.key} style={{padding:12,background:"var(--bg-3)",border:"1px solid var(--line)",marginBottom:10}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
+                    <div className="uc dim" style={{fontSize:10}}>{inp.label}</div>
+                    <div className="mono" style={{fontWeight:600,fontSize:14}}>{v}%</div>
+                  </div>
+                  <input type="range" min={inp.min||5} max={inp.max||100} step={inp.step||5} value={v}
+                    onChange={e=>setV(inp.key,+e.target.value)}
+                    style={{width:"100%",accentColor:"var(--text)"}}/>
+                  <div className="dim mono" style={{display:"flex",justifyContent:"space-between",fontSize:10,marginTop:4}}>
+                    <span>{inp.min||5}%</span><span>{inp.max||100}%</span>
+                  </div>
+                  {preview && <div className="mono" style={{fontSize:11,marginTop:8,paddingTop:8,borderTop:"1px dashed var(--line)",color:"var(--text-2)"}}>
+                    {preview}
+                  </div>}
+                  {inp.quickPicks && <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}>
+                    {inp.quickPicks.map(p =>
+                      <button key={p} className={"ibtn "+(v===p?"on":"")} style={{fontSize:10,padding:"3px 8px"}} onClick={()=>setV(inp.key,p)}>{p}%</button>
+                    )}
+                  </div>}
+                </div>
+              );
+            }
+            if (inp.kind==="radio") {
+              const v = vals[inp.key];
+              return (
+                <div key={inp.key} style={{padding:12,background:"var(--bg-3)",border:"1px solid var(--line)",marginBottom:10}}>
+                  <div className="uc dim mb" style={{fontSize:10}}>{inp.label}</div>
+                  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                    {inp.options.map(o =>
+                      <button key={o.value} className={"ibtn "+(v===o.value?"on":"")}
+                        style={{fontSize:11,padding:"5px 10px",flex:"1 1 auto"}}
+                        onClick={()=>setV(inp.key,o.value)}>
+                        {o.label}
+                      </button>
+                    )}
+                  </div>
+                  {inp.hint && <div className="dim" style={{fontSize:11,marginTop:6}}>
+                    {typeof inp.hint==="function" ? inp.hint(v,vals) : inp.hint}
+                  </div>}
+                </div>
+              );
+            }
+            if (inp.kind==="number") {
+              const show = inp.showIf ? inp.showIf(vals) : true;
+              if (!show) return null;
+              const v = vals[inp.key];
+              return (
+                <div key={inp.key} style={{padding:12,background:"var(--bg-3)",border:"1px solid var(--line)",marginBottom:10}}>
+                  <div className="uc dim mb" style={{fontSize:10}}>{inp.label}</div>
+                  <input className="input" type="number" step={inp.step||0.01}
+                    value={v==null?"":v} placeholder={inp.placeholder||""}
+                    onChange={e=>setV(inp.key, e.target.value===""?null:+e.target.value)}
+                    style={{width:"100%",fontFamily:"var(--font-mono)"}}/>
+                  {inp.hint && <div className="dim" style={{fontSize:11,marginTop:6}}>
+                    {typeof inp.hint==="function" ? inp.hint(v,vals) : inp.hint}
+                  </div>}
+                </div>
+              );
+            }
+            return null;
+          })}
+
+          {action.effects && <div style={{padding:12,background:"var(--bg-3)",border:"1px solid var(--line)",marginBottom:12,fontSize:12}}>
+            <div className="uc dim mb">This will</div>
+            {(typeof action.effects==="function" ? action.effects(vals) : action.effects).map((e,i)=><div key={i} style={{padding:"2px 0"}}>· {e}</div>)}
+          </div>}
+
+          {needs && <div>
+            <div className="uc dim mb">Type <span className="mono" style={{color:"var(--text)"}}>{word}</span> to enable</div>
+            <input className="input" style={{width:"100%"}} value={typed} onChange={e=>setTyped(e.target.value)} placeholder={word} autoFocus/>
+          </div>}
+
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:16}}>
+            <button className="btn ghost" onClick={onCancel}>Cancel</button>
+            <button className={"btn "+(action.severity==="high"?"danger":"primary")} disabled={disabled} onClick={()=>onConfirm({...action, values: vals})}>{action.confirmLabel||"Confirm"}</button>
+          </div>
+          <div className="dim" style={{fontSize:11,marginTop:10}}>Action is logged to the audit trail with operator + timestamp.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ===== Status helpers =====
+const statusLabel = (s) => ({
+  running: "Running",
+  stopped_entries: "Entries paused",
+  paper: "Dry-run",
+  stopped: "Stopped",
+  error: "Error",
+}[s] || s);
+const statusClass = (s) => ({
+  running: "running", stopped_entries: "paused", paper: "paper",
+  stopped: "stopped", error: "error"
+}[s] || "stopped");
+
+// ===== Heartbeat staleness indicator =====
+function Heartbeat({ ageS, compact=false }){
+  if (ageS==null) return null;
+  const tone = ageS < 30 ? "pos" : ageS < 60 ? "warn" : "neg";
+  const label = ageS < 60 ? `${ageS}s` : ageS < 3600 ? `${Math.round(ageS/60)}m` : `${Math.round(ageS/3600)}h`;
+  return (
+    <span className={"hb "+tone} title={"Last heartbeat "+ageS+"s ago · green <30s · amber 30-60s · red >60s"}>
+      <span className={"s-dot "+(tone==="pos"?"running":tone==="warn"?"paused":"error")} style={{width:6,height:6}}></span>
+      {!compact && <span style={{fontFamily:"var(--font-mono)",fontSize:11}}>hb {label}</span>}
+    </span>
+  );
+}
+
+// ===== Reconciliation state chip =====
+const RECON_STATES = {
+  clean:    { cls:"pos",  label:"RECON CLEAN",    tip:"All legs confirmed vs exchange state" },
+  pending:  { cls:"warn", label:"RECON PENDING",  tip:"Reconciliation cycle in progress" },
+  drift:    { cls:"warn", label:"RECON DRIFT",    tip:"Minor size drift detected · within tolerance" },
+  conflict: { cls:"neg",  label:"RECON CONFLICT", tip:"Exchange state differs from PG · manual review needed" },
+};
+function ReconChip({ state, detail, compact=false }){
+  const r = RECON_STATES[state] || RECON_STATES.clean;
+  return (
+    <span className={"chip "+r.cls} title={detail || r.tip} style={{fontSize:10,whiteSpace:"nowrap"}}>
+      {compact ? r.label.replace("RECON ","") : r.label}
+    </span>
+  );
+}
+
+
+// ===== Topbar =====
+function Topbar({route, setRoute, theme, setTheme, killArmed, setKillArmed, onKill, onFlat, onNotif, mobileNav, setMobileNav, unreadCount}){
+  const tabs = [
+    {id:"portfolio", label:"Portfolio"},
+    {id:"logs",      label:"Logs & Reports"},
+    {id:"health",    label:"Health"},
+  ];
+  const root = route.split(":")[0];
+  const isStrategy = root === "strategy";
+  return (<>
+    <header className="v2-topbar">
+      <button className="ibtn v2-mobile-only" onClick={()=>setMobileNav(v=>!v)} style={{height:30,padding:"0 8px"}} aria-label="Menu">≡</button>
+      <div className="brand">
+        <div className="brand-glyph">N</div>
+        <div style={{fontSize:13,fontWeight:600,letterSpacing:"-0.01em"}} className="v2-hide-sm">Nautilus</div>
+      </div>
+      <div className="v2-nav v2-hide-md" style={{marginLeft:20}}>
+        {tabs.map(t=>(
+          <a key={t.id} className={(root===t.id || (t.id==="portfolio" && isStrategy)) ? "active":""} onClick={()=>setRoute(t.id)}>{t.label}</a>
+        ))}
+      </div>
+      <div style={{flex:1}}/>
+      <span className="v2-hide-md"><V3.SystemStatus/></span>
+      <span className="v2-hide-md"><Clock/></span>
+      <span className="v2-hide-md"><V3.SessionChip/></span>
+      <ThemeMenu theme={theme} setTheme={setTheme}/>
+      <button className="ibtn neg" title="Kill switch" onClick={onKill} style={{height:30,padding:"0 10px"}}>Kill all</button>
+      <span className="bell-wrap">
+        <button className="btn ghost sm" onClick={onNotif} style={{position:"relative"}} title={unreadCount+" unread"}>
+          {I.bell}
+          {unreadCount>0 && <span className="bell-badge">{unreadCount}</span>}
+        </button>
+      </span>
+    </header>
+    <AlertBanner onNotif={onNotif}/>
+    {killArmed && (
+      <div className="kill-banner" role="alert" aria-live="assertive">
+        <span className="pill">KILL ARMED</span>
+        <span>All entries paused across {(NTStore.strategies||[]).length} strategies. Open positions retained. Flat-now requires second confirmation.</span>
+        <span style={{flex:1}}/>
+        <button className="btn sm ghost" onClick={()=>{ setKillArmed(false); if(window.NTBus) NTBus.resetKillSwitch(); }}>Disarm</button>
+        <button className="btn sm danger" onClick={onFlat}>Flat now</button>
+      </div>
+    )}
+    {mobileNav && (
+      <nav className="v2-mobile-nav" onClick={()=>setMobileNav(false)}>
+        {tabs.map(t=>(
+          <a key={t.id} className={(root===t.id || (t.id==="portfolio" && isStrategy)) ? "active":""} onClick={()=>setRoute(t.id)}>{t.label}</a>
+        ))}
+      </nav>
+    )}
+  </>);
+}
+
+// ===== Alert banner (sticky under topbar, all pages) =====
+function AlertBanner({onNotif}){
+  const [idx,setIdx] = useState(0);
+  const [dismissed,setDismissed] = useState(false);
+  const alerts = NTStore.alerts;
+  useEffect(()=>{
+    if (dismissed) return;
+    const id = setInterval(()=>setIdx(i=>(i+1)%alerts.length), 6000);
+    return ()=>clearInterval(id);
+  },[dismissed, alerts.length]);
+  if (dismissed || !alerts.length) return null;
+  const a = alerts[idx];
+  return (
+    <div className={"alert-banner "+a.level} role="status" aria-live="polite">
+      <span className={"chip "+(a.level==="warn"?"warn":"info")} style={{fontSize:10}}>{a.level.toUpperCase()}</span>
+      {a.strat && <span className="mono" style={{fontSize:11,color:"var(--text-2)"}}>{a.strat}</span>}
+      <span style={{fontSize:12.5,fontWeight:500}}>{a.title}</span>
+      <span className="dim v2-hide-sm" style={{fontSize:12}}>· {a.body}</span>
+      <span className="mono dim v2-hide-sm" style={{fontSize:11,marginLeft:"auto"}}>{$fmt.ago(a.t)}</span>
+      <span className="v2-hide-md" style={{display:"flex",gap:4,alignItems:"center"}}>
+        {alerts.map((_,i)=><span key={i} className={"dot-pg "+(i===idx?"on":"")} onClick={()=>setIdx(i)}/>)}
+      </span>
+      <button className="ibtn" style={{height:24,padding:"0 8px",fontSize:10}} onClick={onNotif}>View all · {alerts.length}</button>
+      <button className="ibtn" style={{height:24,padding:"0 6px",fontSize:12,border:"none"}} onClick={()=>setDismissed(true)} title="Dismiss">×</button>
+    </div>
+  );
+}
+
+// ===== Theme menu (8 themes) =====
+const THEMES = [
+  { group:"Standard", items:[
+    { id:"paper-dark", label:"Paper Dark", tone:"dark" },
+    { id:"paper",      label:"Paper",      tone:"light" },
+  ]},
+  { group:"Japanese minimalist", items:[
+    { id:"sumi",  label:"Sumi",  tone:"dark",  sub:"ink on washi" },
+    { id:"washi", label:"Washi", tone:"light", sub:"paper" },
+  ]},
+  { group:"Japanese artistic", items:[
+    { id:"shoji",    label:"Shoji",       tone:"light", sub:"rice-paper · lattice" },
+    { id:"aizome",   label:"Aizome",      tone:"dark",  sub:"indigo · vermillion" },
+    { id:"sakura",   label:"Sakura Dusk", tone:"dark",  sub:"charcoal · muted pink" },
+    { id:"kintsugi", label:"Kintsugi",    tone:"dark",  sub:"lacquer · gold veins" },
+  ]},
+];
+function ThemeMenu({theme, setTheme}){
+  const [open,setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(()=>{
+    const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown",h);
+    return ()=>document.removeEventListener("mousedown",h);
+  },[]);
+  const all = THEMES.flatMap(g=>g.items);
+  const cur = all.find(t=>t.id===theme) || all[0];
+  return (
+    <div ref={ref} style={{position:"relative"}}>
+      <button className="ibtn" onClick={()=>setOpen(o=>!o)} title="Theme" style={{height:30,padding:"0 10px",display:"inline-flex",alignItems:"center",gap:8}}>
+        <span style={{display:"inline-block",width:8,height:8,background:"var(--accent)",border:"1px solid var(--line-2)"}}/>
+        <span>{cur.label}</span>
+        <span style={{opacity:.5,fontSize:10}}>▾</span>
+      </button>
+      {open && (
+        <div style={{position:"absolute",right:0,top:"calc(100% + 6px)",width:260,background:"var(--bg-2)",border:"1px solid var(--line)",borderRadius:"var(--radius)",boxShadow:"0 8px 32px rgba(0,0,0,0.18)",zIndex:100,padding:6}}>
+          {THEMES.map(g=>(
+            <div key={g.group} style={{padding:"6px 4px"}}>
+              <div className="uc dim" style={{fontSize:10,padding:"4px 10px 6px",letterSpacing:"0.1em"}}>{g.group}</div>
+              {g.items.map(t=>{
+                const active = t.id===theme;
+                return (
+                  <button key={t.id} onClick={()=>{setTheme(t.id);setOpen(false);}} style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"7px 10px",background:active?"var(--bg-3)":"transparent",border:"1px solid "+(active?"var(--line-2)":"transparent"),color:"var(--text)",cursor:"pointer",textAlign:"left",borderRadius:"var(--radius-sm)",marginBottom:2}}>
+                    <span style={{display:"inline-block",width:16,height:16,background:t.tone==="dark"?"#1a1a1a":"#f0eee6",border:"1px solid var(--line-2)",flexShrink:0,position:"relative"}}>
+                      <span style={{position:"absolute",inset:3,background:t.id==="kintsugi"?"#c99a3a":t.id==="sakura"?"#d99eaf":t.id==="aizome"?"#d9a73c":t.id==="shoji"?"#8a5a2b":t.id==="washi"?"#8a6a2a":t.id==="sumi"?"#b89a6a":t.id==="paper"?"#2a2a2a":"#cfa766"}}/>
+                    </span>
+                    <span style={{flex:1}}>
+                      <div style={{fontSize:12,fontWeight:active?600:500}}>{t.label}</div>
+                      {t.sub && <div className="dim" style={{fontSize:10,marginTop:1}}>{t.sub}</div>}
+                    </span>
+                    {active && <span style={{fontSize:11,color:"var(--accent)"}}>●</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ===== BTC regime panel (4-state classifier) =====
+function BtcRegimePanel(){
+  const r = NTStore.regime;
+  const states = [
+    { id:"A", label:"Bull + Stable",   long:"1.0×", short:"1.0×", desc:"BTC > SMA200 · vol ≤ thr" },
+    { id:"B", label:"Bull + Vol",      long:"0.5×", short:"0.5×", desc:"BTC > SMA200 · vol > thr" },
+    { id:"C", label:"Bear + Stable",   long:"0.3×", short:"0.8×", desc:"BTC ≤ SMA200 · vol ≤ thr" },
+    { id:"D", label:"Bear + Vol",      long:"0.0×", short:"1.2×", desc:"BTC ≤ SMA200 · vol > thr" },
+  ];
+  const trendPct = (r.btcSma200 > 0) ? ((r.btcPrice - r.btcSma200) / r.btcSma200 * 100) : null;
+  return (
+    <div className="sect" style={{marginTop:20}}>
+      <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+        <div>BTC regime · 4-state classifier <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>applied to every strategy's sizing</span></div>
+        <div className="mono dim" style={{fontSize:11,textTransform:"none",letterSpacing:0}}>as of {$fmt.ago(r.asOf)} · next classify in 3h 58m</div>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4, 1fr)",gap:0,border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:2}}>
+        {states.map(st=>{
+          const active = st.id===r.state;
+          return (
+            <div key={st.id} style={{padding:"14px 16px",borderRight:"1px solid var(--line)",borderLeft: active?"2px solid var(--accent)":"none",marginLeft: active?-1:0,background: active?"var(--bg-3)":"transparent",position:"relative"}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
+                <span className="mono" style={{fontSize:11,fontWeight:600,padding:"2px 6px",background: active?"var(--accent)":"var(--bg-4)",color: active?"var(--bg)":"var(--text-2)"}}>STATE {st.id}</span>
+                {active && <span className="chip pos" style={{fontSize:10}}>ACTIVE</span>}
+              </div>
+              <div style={{fontFamily:"var(--font-display)",fontSize:16,fontWeight:500,letterSpacing:"-0.01em"}}>{st.label}</div>
+              <div className="dim" style={{fontSize:11,marginTop:2,fontFamily:"var(--font-mono)"}}>{st.desc}</div>
+              <div style={{display:"flex",gap:14,marginTop:10,fontSize:11,fontFamily:"var(--font-mono)"}}>
+                <span><span className="dim">long</span> <span style={{color: active?"var(--pos)":"var(--text-2)"}}>{st.long}</span></span>
+                <span><span className="dim">short</span> <span style={{color: active?"var(--neg)":"var(--text-2)"}}>{st.short}</span></span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(5, 1fr)",gap:0,border:"1px solid var(--line)",borderTop:"none",background:"var(--bg-2)"}}>
+        <div style={{padding:"10px 16px",borderRight:"1px solid var(--line)"}}>
+          <div className="uc dim" style={{fontSize:10}}>BTC price</div>
+          <div className="mono" style={{fontSize:14,fontWeight:500,marginTop:2}}>{$fmt.usd(r.btcPrice,2)}</div>
+        </div>
+        <div style={{padding:"10px 16px",borderRight:"1px solid var(--line)"}}>
+          <div className="uc dim" style={{fontSize:10}}>BTC vs SMA200</div>
+          <div className="mono" style={{fontSize:14,fontWeight:500,marginTop:2,color: trendPct===null?"var(--text-2)":trendPct>=0?"var(--pos)":"var(--neg)"}}>{trendPct===null?"—":((trendPct>=0?"+":"")+trendPct.toFixed(2)+"%")}</div>
+        </div>
+        <div style={{padding:"10px 16px",borderRight:"1px solid var(--line)"}}>
+          <div className="uc dim" style={{fontSize:10}}>ATR rank</div>
+          <div className="mono" style={{fontSize:14,fontWeight:500,marginTop:2}}>{(r.atrRank*100).toFixed(0)}% <span className="dim" style={{fontSize:11}}>· thr {(r.volThreshold*100).toFixed(0)}%</span></div>
+        </div>
+        <div style={{padding:"10px 16px",borderRight:"1px solid var(--line)"}}>
+          <div className="uc dim" style={{fontSize:10}}>Multipliers</div>
+          <div className="mono" style={{fontSize:14,fontWeight:500,marginTop:2}}><span style={{color:"var(--pos)"}}>{r.longMult.toFixed(1)}×</span> <span className="dim">long</span> · <span style={{color:"var(--neg)"}}>{r.shortMult.toFixed(1)}×</span> <span className="dim">short</span></div>
+        </div>
+        <div style={{padding:"10px 16px"}}>
+          <div className="uc dim" style={{fontSize:10}}>Recent history · 12 cycles</div>
+          <div style={{display:"flex",gap:2,marginTop:4}}>
+            {r.history.map((h,i)=>{
+              const c = h.state==="A"?"var(--pos)":h.state==="B"?"var(--warn)":h.state==="C"?"var(--info)":"var(--neg)";
+              return <span key={i} title={"cycle "+h.t+" · "+h.state} style={{display:"inline-block",width:10,height:18,background:c,opacity:0.85}}/>;
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ===== Aggregate KPI strip =====
+function AggKpi({compact=false}){
+  const agg = NTStore.summary;
+  const acct = NTStore.account;
+  const unreal = NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
+  const real = NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
+  const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
+  const openN = NTStore.positions.length;
+  const mrPct = acct.marginRatio*100;
+  const mrTone = mrPct>50 ? "var(--neg)" : mrPct>25 ? "var(--warn)" : "var(--text)";
+  return (
+    <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
+      <div className="kpi"><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(acct.total,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+      <div className="kpi"><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(acct.free,0)}</div><div className="k-s">{acct.total>0?((acct.free/acct.total)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+      <div className="kpi"><div className="k-l">Used margin</div><div className="k-v tnum">{$fmt.usd(acct.used,0)}</div><div className="k-s">{acct.total>0?((acct.used/acct.total)*100).toFixed(0)+"% of total":"—"} · in positions</div></div>
+      <div className="kpi"><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{mrPct<25?"healthy":mrPct<50?"elevated":"at risk"} · liquidation &gt;80%</div></div>
+      <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
+      <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
+      <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
+      <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>A · Bull+Stable</div><div className="k-s">BTC 68,120 · ATR rank 28%</div></div>
+    </div>
+  );
+}
+
+// ===== Portfolio page =====
+function PortfolioPage({setRoute, onAction}){
+  const failedEntries = NTStore.failedEntries || [];
+  return (<>
+    <div className="page-head">
+      <div>
+        <div className="page-crumb">Overview</div>
+        <div className="page-title">Portfolio</div>
+      </div>
+      <div style={{display:"flex",gap:8,alignItems:"center"}}>
+        <span className="chip"><span className="dot pos"></span>all heart-beats green · last recon 42s ago</span>
+      </div>
+    </div>
+    <AggKpi/>
+
+    {failedEntries.length > 0 && <>
+      <div className="sect">Failed entries · action required <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{failedEntries.length} rejected · exchange gave a reason · one-click retry, retry-with-modifications, or skip</span></div>
+      <div style={{border:"1px solid color-mix(in oklab, var(--warn) 30%, var(--line))",background:"var(--bg-2)",overflow:"auto"}}>
+        <table className="row-tbl">
+          <thead><tr>
+            <th>When</th><th>Strategy</th><th>Symbol</th><th>Side</th>
+            <th className="r">Qty</th><th className="r">Px</th><th>Error</th><th className="r">Actions</th>
+          </tr></thead>
+          <tbody>
+            {failedEntries.map(e=>(
+              <tr key={e.id}>
+                <td data-label="When" className="mono dim" style={{fontSize:11}}>{$fmt.ago(e.t)}</td>
+                <td data-label="Strategy" className="mono" style={{fontSize:12}}>{e.strat}</td>
+                <td data-label="Symbol" className="mono">{e.sym}</td>
+                <td data-label="Side"><span className={"chip "+(e.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{e.side}</span></td>
+                <td data-label="Qty" className="r mono">{e.qty}</td>
+                <td data-label="Px" className="r mono">{e.px}</td>
+                <td data-label="Error"><div style={{fontSize:12,color:"var(--warn)",fontFamily:"var(--font-mono)"}}>{e.err}</div><div className="dim" style={{fontSize:11,marginTop:2}}>{e.hint}</div></td>
+                <td data-label="Actions" className="r">
+                  <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                    <button className="ibtn" onClick={()=>onAction({
+                      title:"Retry failed entry",
+                      scope:e.strat+" · "+e.sym+" · "+e.side+" "+e.qty,
+                      severity:"med",
+                      _strategyId: e._strategyId,
+                      _symbol: e.sym, _side: e.side, _qty: e.qty, _id: e.id,
+                      description:"Resubmit the exact order that failed. Pre-trade risk checks run again — if the original cause (margin, price, whitelist) hasn't changed it will fail again. Use Modify instead to tweak parameters.",
+                      effects:["Same "+e.side+" order: "+e.qty+" "+e.sym+" @ "+e.px,"Risk engine re-validates","Audit entry written"],
+                      confirmLabel:"Retry order"
+                    })}>Retry</button>
+                    <button className="ibtn" title="Retry with modified params" onClick={()=>onAction({
+                      title:"Retry with modifications",
+                      scope:e.strat+" · "+e.sym,
+                      severity:"med",
+                      _strategyId: e._strategyId,
+                      _symbol: e.sym, _side: e.side, _qty: e.qty, _id: e.id,
+                      description:"Adjust size and/or price before resubmitting. Useful when the rejection was due to margin, tick-size, or stale pricing.",
+                      inputs:[
+                        {key:"qty", kind:"number", label:"Quantity ("+e.sym+")", step:0.001, default:e.qty,
+                         hint:(v)=> v==null||isNaN(+v) ? "enter a qty" : (+v < e.qty*0.5 ? "reducing by "+((1-+v/e.qty)*100).toFixed(0)+"%" : +v > e.qty ? "⚠ increasing vs original" : "ok")},
+                        {key:"orderType", kind:"radio", label:"Order type", default:"market",
+                         options:[{value:"market",label:"Market"},{value:"limit",label:"Limit"}],
+                         hint:(v)=> v==="limit"?"Post-only at your price":"Takes liquidity at best ask/bid"},
+                        {key:"px", kind:"number", label:"Limit price (USDT)", step:0.01, default:e.px,
+                         showIf:(v)=> v.orderType==="limit",
+                         hint:(v)=> v==null||isNaN(+v)?"enter a price":"vs original "+e.px+" · "+((+v-e.px)/e.px*100).toFixed(2)+"%"},
+                      ],
+                      effects:(v)=>[
+                        v.orderType+" "+e.side+" "+(v.qty||e.qty)+" "+e.sym+(v.orderType==="limit"?" @ "+(v.px||e.px):""),
+                        "Original reason: "+e.err,
+                        "Re-runs risk checks before send",
+                      ],
+                      confirmLabel:"Submit modified"
+                    })}>Modify…</button>
+                    <button className="ibtn warn" onClick={()=>onAction({
+                      title:"Skip failed entry",
+                      scope:e.strat+" · "+e.sym,
+                      severity:"low",
+                      _id: e.id,
+                      description:"Drop this rejection from the action-required queue. The signal was already lost; this only clears the row so it stops demanding attention.",
+                      effects:["Row removed from failed-entries","Logged to audit as 'skipped by operator'","Strategy state unchanged"],
+                      confirmLabel:"Skip"
+                    })}>Skip</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>}
+
+    <BtcRegimePanel/>
+
+    <div className="sect">Strategies</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>Strategy</th>
+          <th>Status</th>
+          <th className="r">Equity</th>
+          <th className="r">PnL today</th>
+          <th className="r">Unreal</th>
+          <th className="r">7d</th>
+          <th className="r">Positions</th>
+          <th className="c">Trend</th>
+          <th className="r">Actions</th>
+        </tr></thead>
+        <tbody>
+          {NTStore.strategies.map(s => {
+            const sts = statusClass(s.status);
+            const curve = NTStore.equity[s.id]||[];
+            const stratAlerts = NTStore.alerts.filter(a=>a.strat===s.code);
+            const topAlert = stratAlerts[0];
+            return (
+              <tr key={s.id} className="clickable" onClick={()=>setRoute("strategy:"+s.id)}>
+                <td>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span className="mono dim" style={{fontSize:10,letterSpacing:"0.08em",width:52}}>{s.code}</span>
+                    <div>
+                      <div style={{fontWeight:500,fontSize:13.5,display:"flex",alignItems:"center",gap:8}}>
+                        {s.name}
+                        {stratAlerts.length>0 && (
+                          <span className={"row-alert "+topAlert.level} title={stratAlerts.map(a=>a.title).join(" · ")}>
+                            △ {stratAlerts.length} alert{stratAlerts.length>1?"s":""}
+                          </span>
+                        )}
+                      </div>
+                      <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>{s.venue} · {s.mode}</div>
+                    </div>
+                  </div>
+                </td>
+                <td data-label="Status">
+                  <div style={{display:"flex",flexDirection:"column",gap:4,alignItems:"flex-start"}}>
+                    <span style={{display:"inline-flex",alignItems:"center",gap:6}}>
+                      <span className={"s-dot "+sts}></span><span style={{fontSize:12}}>{statusLabel(s.status)}</span>
+                    </span>
+                    <div style={{display:"inline-flex",alignItems:"center",gap:4,flexWrap:"wrap"}}>
+                      <Heartbeat ageS={s.heartbeatAgoS}/>
+                      {s.reconcile && <ReconChip state={s.reconcile.state} compact
+                        detail={"Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" ok / "+s.reconcile.pending+" pend / "+s.reconcile.conflict+" conf / "+s.reconcile.unmanaged+" unmg · last "+s.reconcile.lastRunS+"s ago"}/>}
+                    </div>
+                  </div>
+                </td>
+                <td data-label="Equity" className="r mono tnum">{$fmt.usd(s.equity,0)}</td>
+                <td data-label="PnL today" className="r mono tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</td>
+                <td data-label="Unreal" className="r mono tnum dim">{$fmt.signedUsd(s.pnlUnrealised)}</td>
+                <td data-label="7d" className="r mono tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</td>
+                <td data-label="Positions" className="r mono">{s.openPositions}<span className="dim"> · {s.maxLong}L/{s.maxShort}S</span></td>
+                <td data-label="Trend" className="c"><div style={{display:"inline-block",color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}><Spark values={curve.slice(-30)} w={90} h={22}/></div></td>
+                <td data-label="Actions" className="r" onClick={e=>e.stopPropagation()}>
+                  <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                    {s.status==="running" ? (
+                      <button className="ibtn warn" title="Pause entries" onClick={()=>onAction({title:"Pause entries",scope:s.code+" · "+s.name,severity:"med",description:"Block new entries on this strategy. Existing positions remain and are managed normally.",effects:["New signals → rejected","Exits + stops → still active","Resume anytime"],confirmLabel:"Pause entries"})}>Pause</button>
+                    ) : (
+                      <button className="ibtn" title="Resume entries" onClick={()=>onAction({title:"Resume entries",scope:s.code+" · "+s.name,severity:"med",description:"Re-enable entries on this strategy.",effects:["New signals accepted","No other state changes"],confirmLabel:"Resume"})}>Resume</button>
+                    )}
+                    <button className="ibtn neg" title="Exit all positions" onClick={()=>onAction({
+                      title:"Emergency close · "+s.code,
+                      scope:s.code+" · "+s.name+" · "+s.openPositions+" open",
+                      severity:"high",
+                      description:"Flatten every open leg on this strategy. Choose market for guaranteed close, or limit to post at mark — any leg not filled within the timeout escalates to market automatically. Entries stay paused until you resume.",
+                      inputs:[{
+                        key:"orderType", kind:"radio", label:"Order type", default:"market",
+                        options:[
+                          {value:"market", label:"Market · all legs"},
+                          {value:"limit",  label:"Limit @ mark · 30s timeout"},
+                        ],
+                        hint:(v)=> v==="limit"
+                          ? "Each leg posts at its own LTP. Unfilled legs escalate to market after 30s."
+                          : "All "+s.openPositions+" legs hit market simultaneously."
+                      }],
+                      effects:(vals)=>[
+                        s.openPositions+" positions → "+(vals.orderType==="limit"?"post at mark (limit)":"market-close"),
+                        "Unrealised "+$fmt.signedUsd(s.pnlUnrealised)+" will be realised",
+                        "Strategy set to entries-paused",
+                        "No container restart",
+                      ],
+                      confirmWord:"EXIT "+s.code,
+                      confirmLabel:"Exit all"
+                    })}>Exit all</button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+
+    <div className="sect">All open positions <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{NTStore.positions.length} legs across {NTStore.strategies.filter(s=>s.openPositions>0).length} strategies · click any row to jump to that strategy with the position highlighted</span></div>
+    <V3.PositionsReport onJump={(strat,sym)=>setRoute("strategy:"+NTStore.strategies.find(s=>s.code===strat)?.id+":pos="+encodeURIComponent(sym))}/>
+  </>);
+}
+// Derive instrument class from adapter_config.account_type. Defaults to futures
+// if adapter-config hasn't published yet (conservative — keeps funding UI visible).
+function _isFuturesStrategy(s){
+  const adpt = (window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies) || {};
+  const a = adpt[s.id] || adpt[s.code];
+  if (!a) return true;
+  const at = String(a.account_type||"").toUpperCase();
+  return at === "" || at.indexOf("FUTURE") !== -1 || at === "MARGIN";
+}
+
+function StrategyPage({sid, setRoute, onAction}){
+  const sidParts = String(sid||"").split(":");
+  const s = NTStore.strategies.find(x=>x.id===sidParts[0]) || NTStore.strategies[0];
+  const highlightSym = useMemo(()=>{
+    const seg = sidParts.find(p=>p.startsWith("pos="));
+    return seg ? decodeURIComponent(seg.slice(4)) : null;
+  },[sid]);
+  const [view,setView] = useState(localStorage.getItem("v2.sview")||"compact");
+  const [tab,setTab] = useState("overview");
+  useEffect(()=>{ if (tab==="positions") setTab("overview"); },[tab]);
+  useEffect(()=>{localStorage.setItem("v2.sview",view);},[view]);
+  // On mount w/ highlight, scroll the row into view after a tick
+  useEffect(()=>{
+    if (!highlightSym) return;
+    const id = setTimeout(()=>{
+      const el = document.querySelector('[data-pos-sym="'+CSS.escape(highlightSym)+'"]');
+      if (el) el.scrollIntoView({block:"center",behavior:"smooth"});
+    }, 120);
+    return ()=>clearTimeout(id);
+  },[highlightSym]);
+  const positions = NTStore.positions.filter(p=>p.strat===s.code);
+  const stratAlerts = NTStore.alerts.filter(a=>a.strat===s.code);
+
+  return (<>
+    <div className="page-head">
+      <div>
+        <div className="page-crumb"><a onClick={()=>setRoute("portfolio")}>← Portfolio</a> · {s.code}</div>
+        <div className="page-title">{s.name}</div>
+        <div className="dim" style={{fontSize:12,marginTop:4,fontFamily:"var(--font-mono)"}}>{s.container} · {s.venue} · {s.mode}</div>
+      </div>
+      <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+        <span style={{display:"inline-flex",alignItems:"center",gap:8}}>
+          <span><span className={"s-dot "+statusClass(s.status)}></span>{statusLabel(s.status)}</span>
+          <Heartbeat ageS={s.heartbeatAgoS}/>
+          {s.reconcile && <ReconChip state={s.reconcile.state}
+            detail={"Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" confirmed / "+s.reconcile.pending+" pending / "+s.reconcile.conflict+" conflict / "+s.reconcile.unmanaged+" unmanaged · last cycle "+s.reconcile.lastRunS+"s ago"}/>}
+          <span className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>up {s.uptimeHrs}h · {s.cpuPct}% cpu · {(s.memMb/1024).toFixed(1)}G</span>
+        </span>
+        <div className="view-seg">
+          <button className={view==="compact"?"on":""} onClick={()=>setView("compact")}>Compact</button>
+          <button className={view==="detailed"?"on":""} onClick={()=>setView("detailed")}>Detailed</button>
+        </div>
+        <div className="ibtn-row">
+          {s.status==="running"
+            ? <button className="ibtn warn" onClick={()=>onAction({title:"Pause entries",scope:s.code,severity:"med",description:"Block new entries; existing positions remain managed.",effects:["New signals → rejected","Exits + stops → still active"],confirmLabel:"Pause entries"})}>Pause</button>
+            : <button className="ibtn" onClick={()=>onAction({title:"Resume entries",scope:s.code,severity:"med",description:"Re-enable entries.",effects:["New signals accepted"],confirmLabel:"Resume"})}>Resume</button>}
+          <button className="ibtn" title="Force reconciliation vs Binance" onClick={()=>onAction({title:"Force reconciliation",scope:s.code,severity:"low",description:"Run a reconciliation cycle now against Binance positionRisk and openOrders.",effects:["Fetch "+positions.length+" leg(s) from exchange","Diff vs PG live_trades","Write any drift to reconciliation_log"],confirmLabel:"Reconcile now"})}>Force recon</button>
+          <button className="ibtn neg" title="Emergency close all positions for this strategy" onClick={()=>onAction({title:"Emergency close · "+s.code,scope:s.code+" · "+positions.length+" open",severity:"high",description:"FLATTEN every open position for this strategy via market orders, then halt entries. Container keeps running; no restart.",effects:[positions.length+" positions → market-close","Unrealised "+$fmt.signedUsd(s.pnlUnrealised)+" realised","Entries paused","Kill-switch for this strategy toggled on"],confirmWord:"EXIT "+s.code,confirmLabel:"Emergency close"})}>Emergency close</button>
+        </div>
+      </div>
+    </div>
+
+    {stratAlerts.length>0 && (
+      <div className="strat-alerts">
+        {stratAlerts.map((a,i)=>(
+          <div key={i} className={"strat-alert "+a.level}>
+            <span className={"chip "+(a.level==="warn"?"warn":"info")} style={{fontSize:10}}>{a.level.toUpperCase()}</span>
+            <span style={{fontWeight:500,fontSize:13}}>{a.title}</span>
+            <span className="dim" style={{fontSize:12}}>{a.body}</span>
+            <span className="mono dim" style={{fontSize:11,marginLeft:"auto"}}>{$fmt.ago(a.t)}</span>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {/* KPI strip — compact shows essentials, detailed shows more */}
+    <StrategyKpi s={s} view={view}/>
+
+    <div className="sub-tabs" style={{marginTop:22}}>
+      <button className={tab==="overview"?"on":""} onClick={()=>setTab("overview")}>Overview <span className="dim">· {positions.length} pos</span></button>
+      <button className={tab==="performance"?"on":""} onClick={()=>setTab("performance")}>Performance</button>
+      <button className={tab==="orders"?"on":""} onClick={()=>setTab("orders")}>Orders</button>
+      <button className={tab==="logs"?"on":""} onClick={()=>setTab("logs")}>Logs</button>
+      <button className={tab==="commands"?"on":""} onClick={()=>setTab("commands")}>Commands</button>
+      {view==="detailed" && <button className={tab==="risk"?"on":""} onClick={()=>setTab("risk")}>{_isFuturesStrategy(s) ? "Risk & Funding" : "Risk"}</button>}
+      {view==="detailed" && <button className={tab==="plan"?"on":""} onClick={()=>setTab("plan")}>Plan</button>}
+      {view==="detailed" && <button className={tab==="config"?"on":""} onClick={()=>setTab("config")}>Config</button>}
+      <button className={tab==="metadata"?"on":""} onClick={()=>setTab("metadata")}>Metadata</button>
+    </div>
+
+    {tab==="overview"    && <StrategyOverview s={s} view={view} positions={positions} onAction={onAction} highlightSym={highlightSym}/>}
+    {tab==="performance" && <V3.PerformanceTab s={s}/>}
+    {tab==="orders"      && <V3.OrdersTab s={s}/>}
+    {tab==="logs"        && <StrategyLogsTab s={s}/>}
+    {tab==="commands"    && <V3.CommandsTab s={s} onAction={onAction}/>}
+    {tab==="risk"        && <StrategyRisk s={s}/>}
+    {tab==="plan"        && <StrategyPlan s={s}/>}
+    {tab==="config"      && <StrategyConfig s={s}/>}
+    {tab==="metadata"    && <V3.MetadataTab s={s}/>}
+  </>);
+}
+
+// Per-strategy logs filter (reuses the LogsTable by pre-filtering strat)
+function StrategyLogsTab({s}){
+  return (
+    <div>
+      <div className="uc dim mb" style={{marginBottom:10}}>Live stream · filtered to {s.code}</div>
+      <LogsTable defaultStrat={s.code}/>
+    </div>
+  );
+}
+
+function StrategyKpi({s, view}){
+  const compact = view==="compact";
+  return (
+    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns: compact? "repeat(5, 1fr)" : "repeat(6, 1fr)"}}>
+      <div className="kpi"><div className="k-l">Equity</div><div className="k-v tnum">{$fmt.usd(s.equity,0)}</div><div className="k-s">init {$fmt.usd(s.initEquity,0)}</div></div>
+      <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(s.pnlRealisedToday)} · unreal {$fmt.signedUsd(s.pnlUnrealised)}</div></div>
+      <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</div><div className="k-s">{$fmt.pct(s.pnl7dPct)}</div></div>
+      <div className="kpi"><div className="k-l">Positions</div><div className="k-v tnum">{s.openPositions}</div><div className="k-s">max {s.maxLong}L / {s.maxShort}S</div></div>
+      <div className="kpi"><div className="k-l">Last signal</div><div className="k-v" style={{fontFamily:"var(--font-mono)",fontSize:17}}>{$fmt.ago(s.lastSignal)}</div><div className="k-s">{s.trades} trades total</div></div>
+      {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{s.mdd.toFixed(1)}%</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
+    </div>
+  );
+}
+
+function StrategyOverview({s, view, positions, onAction, highlightSym}){
+  const curve = NTStore.equity[s.id]||[];
+  const [range,setRange] = useState("All");
+  const [mode,setMode] = useState("line");
+  const [showDD,setShowDD] = useState(false);
+  const sliced = useMemo(()=>{
+    const n = curve.length;
+    const map = { "1D":1, "1W":7, "1M":30, "3M":90, "YTD":Math.min(n,110), "All":n };
+    const take = map[range] || n;
+    return curve.slice(Math.max(0, n - take));
+  },[curve, range]);
+  // Drawdown series
+  const ddSeries = useMemo(()=>{
+    let peak = -Infinity; return sliced.map(v => { peak = Math.max(peak, v); return (v-peak)/peak; });
+  },[sliced]);
+  const color = s.pnl7d>=0 ? "var(--pos)" : "var(--neg)";
+  // Chart cadence: 1D uses hourly buckets (24 pts); everything else is daily closes
+  const cadence = range==="1D" ? "hourly" : "daily";
+  const startDate = useMemo(()=>{
+    const d = new Date();
+    if (cadence==="hourly") d.setHours(d.getHours() - sliced.length + 1);
+    else d.setDate(d.getDate() - sliced.length + 1);
+    return d;
+  },[sliced.length, cadence]);
+  const periodReturnPct = (sliced.length>1 && sliced[0]>0) ? ((sliced[sliced.length-1]-sliced[0])/sliced[0]*100) : null;
+  const endDate = new Date();
+
+  return (<>
+    <div style={{display:"grid",gridTemplateColumns: view==="detailed" ? "2fr 1fr" : "1fr",gap:16,marginTop:16}}>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:10,flexWrap:"wrap"}}>
+          <div>
+            <div className="uc dim">Net PnL · equity curve</div>
+            <div className="mono dim" style={{fontSize:11,marginTop:3}}>
+              {startDate.toISOString().slice(0,10)} → {endDate.toISOString().slice(0,10)} · {sliced.length} {cadence==="hourly"?"hourly":"daily"} point{sliced.length===1?"":"s"}
+            </div>
+          </div>
+          <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+            <div className="view-seg">
+              {["1D","1W","1M","3M","YTD","All"].map(r=>(
+                <button key={r} className={range===r?"on":""} onClick={()=>setRange(r)}>{r}</button>
+              ))}
+            </div>
+            <div className="view-seg">
+              <button className={mode==="line"?"on":""} onClick={()=>setMode("line")}>Line</button>
+              <button className={mode==="bar"?"on":""} onClick={()=>setMode("bar")}>Bar</button>
+            </div>
+            <label style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:"var(--text-2)",cursor:"pointer"}}>
+              <input type="checkbox" checked={showDD} onChange={e=>setShowDD(e.target.checked)} style={{margin:0}}/>
+              Drawdown overlay
+            </label>
+          </div>
+        </div>
+        <div style={{color}}>
+          <EquityChart values={sliced} ddValues={showDD?ddSeries:null} mode={mode} w={820} h={240} startDate={startDate} cadence={cadence}/>
+        </div>
+        <div className="dim" style={{fontSize:11,marginTop:8,fontFamily:"var(--font-mono)",display:"flex",gap:14,flexWrap:"wrap"}}>
+          <span>start {$fmt.usd(sliced[0]||0,0)}</span>
+          <span>end {$fmt.usd(sliced[sliced.length-1]||0,0)}</span>
+          <span style={{color:periodReturnPct===null?"var(--text-2)":periodReturnPct>=0?"var(--pos)":"var(--neg)"}}>period return {periodReturnPct===null?"—":((periodReturnPct>=0?"+":"")+periodReturnPct.toFixed(2)+"%")}</span>
+          <span>peak {$fmt.usd(s.peakEquity,0)}</span>
+          <span>dd from peak {s.peakEquity>0?((s.equity-s.peakEquity)/s.peakEquity*100).toFixed(2)+"%":"—"}</span>
+        </div>
+      </div>
+      {view==="detailed" && (
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16}}>
+          <div className="uc dim mb">Description</div>
+          <div style={{fontSize:13,lineHeight:1.65}}>{s.description}</div>
+
+          <div className="uc dim mb" style={{marginTop:16}}>How it trades</div>
+          <div style={{fontSize:12.5,lineHeight:1.65,color:"var(--text-2)"}}>
+            Runs on <span className="mono" style={{color:"var(--text)"}}>{s.venue}</span> in
+            {" "}<span className="mono" style={{color:"var(--text)"}}>{s.mode}</span> mode.
+            Entries are sized at a fixed fraction of strategy equity (5% default, 20% cap per signal) and routed through the risk-engine pre-trade checks — margin headroom, max-notional, symbol whitelist.
+            Exits are managed automatically by a trailing ATR(14) stop set at entry, updated every tick against Binance best-bid/ask; the stop cancel+replace goes through the same Actor as entries so fills always reconcile.
+            BTC-regime gate (state {(NTStore.regime&&NTStore.regime.state)||"—"}) scales long / short exposure; regime changes trigger a one-shot re-evaluation of all open legs.
+          </div>
+
+          <div className="uc dim mb" style={{marginTop:16}}>Process</div>
+          <div className="hl-grid" style={{gridTemplateColumns:"1fr 1fr",gap:0}}>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Uptime</div><div className="h-v" style={{fontSize:14}}>{s.uptimeHrs}h</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Memory</div><div className="h-v" style={{fontSize:14}}>{(s.memMb/1024).toFixed(1)} GB</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">CPU</div><div className="h-v" style={{fontSize:14}}>{s.cpuPct}%</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Trades</div><div className="h-v" style={{fontSize:14}}>{s.trades}</div></div>
+          </div>
+        </div>
+      )}
+    </div>
+
+    <div className="sect">Open positions <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{positions.length} legs · LTP / PnL / SL / ATR update every tick · click a row to modify</span></div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>Leg</th><th>Symbol</th><th>Dir</th>
+          <th className="r">Qty</th>
+          <th className="r">Entry</th>
+          <th className="r" title="Last traded price from Binance WS">LTP</th>
+          <th className="r" title="Unrealized PnL in quote currency and % of entry">PnL · %</th>
+          <th className="r" title="Stop-loss price and distance from LTP">SL · dist</th>
+          <th className="r" title="Wilder-14 ATR, quote units — used to size the stop">ATR<span className="dim" style={{fontWeight:400}}>(14)</span></th>
+          <th className="r" title="Liquidation price (perps only)">Liq</th>
+          <th className="c" title="Reconciliation state vs exchange">Recon</th>
+          <th>Age</th>
+          <th className="r">Per-leg actions</th>
+        </tr></thead>
+        <tbody>
+          {positions.map((p,i)=>{
+            const sign = p.dir==="long" ? 1 : -1;
+            const slDistPct = p.stop ? (sign * (p.ltp - p.stop) / p.ltp) * 100 : null;
+            const atrMult = p.stop ? (sign * (p.ltp - p.stop) / p.atr) : null;
+            const liqDistPct = p.liq ? (sign * (p.ltp - p.liq) / p.ltp) * 100 : null;
+            const reconMap = {
+              confirmed: { cls: "pos",  label: "OK",   tip: "Confirmed — exchange state matches PG live_trades" },
+              pending:   { cls: "warn", label: "PEND", tip: "Pending — reconciliation in progress" },
+              conflict:  { cls: "neg",  label: "CONF", tip: "Conflict — size or side drift detected, inspect reconciliation_log" },
+              unmanaged: { cls: "info", label: "UNMG", tip: "Unmanaged — exists on exchange but not tracked by this strategy" },
+            };
+            const r = reconMap[p.recon] || reconMap.confirmed;
+            return (
+            <tr key={i} data-pos-sym={p.sym} className={highlightSym===p.sym ? "pos-highlight" : ""}>
+              <td className="mono dim" style={{fontSize:11}}>{String(i+1).padStart(2,"0")}</td>
+              <td className="mono" style={{fontWeight:500}}>{p.sym}</td>
+              <td><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
+              <td className="r mono">{p.qty}</td>
+              <td className="r mono">{p.entry}</td>
+              <td className="r mono" style={{fontWeight:500}}>{p.ltp}</td>
+              <td className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>
+                {$fmt.signedUsd(p.pnl)}
+                <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75}}>{$fmt.pct(p.pnlPct)}</div>
+              </td>
+              <td className="r mono">
+                {p.stop ? <>
+                  {p.stop}
+                  <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,color: slDistPct<1 ? "var(--warn)" : "inherit"}}>
+                    {slDistPct>=0?"+":""}{slDistPct.toFixed(2)}%
+                  </div>
+                </> : <span className="dim">—</span>}
+              </td>
+              <td className="r mono dim" title={p.stop ? `Stop is ${atrMult.toFixed(2)}× ATR from LTP` : "No stop · spot or SL managed externally"}>
+                {p.atr < 0.01 ? p.atr.toFixed(4) : p.atr < 1 ? p.atr.toFixed(3) : p.atr.toFixed(2)}
+                {p.stop && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
+              </td>
+              <td className="r mono" style={{color: p.liq ? (liqDistPct<20 ? "var(--warn)" : "inherit") : "var(--text-3)"}}>
+                {p.liq ? <>
+                  {p.liq}
+                  <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75}}>{liqDistPct.toFixed(1)}%</div>
+                </> : "—"}
+              </td>
+              <td className="c">
+                <span className={"chip "+r.cls} style={{fontSize:10}} title={r.tip}>{r.label}</span>
+              </td>
+              <td className="mono dim" style={{fontSize:11}}>{p.age}</td>
+              <td className="r">
+                <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                  <button className="ibtn" title="Modify stop loss" onClick={()=>onAction({title:"Modify stop",scope:s.code+" · "+p.sym,severity:"med",_strategyId:s.id,_tradeId:p._nt_position_id||p._iid||p.sym,description:"Adjust this leg's stop loss level. Will cancel + replace the stop order.",effects:["Current SL "+(p.stop||"—")+" ("+(slDistPct!=null?slDistPct.toFixed(2)+"%":"—")+" from LTP)","ATR(14) = "+p.atr,"Stop order cancel+replace via Actor"]})}>Stop</button>
+                  <button className="ibtn" title="Modify size (reduce only)" onClick={()=>onAction({
+                    title:"Reduce size",
+                    scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
+                    severity:"med",
+                    description:"Reduce this leg with a reduce-only market order. Choose how much of the current position to close — the remainder stays open under the same stop.",
+                    inputs:[{
+                      key:"reducePct", kind:"slider-pct", label:"Reduce by",
+                      min:5, max:100, step:5, default:25,
+                      quickPicks:[25,50,75,100],
+                      preview:(v)=>{
+                        const closeQty = +(p.qty * v/100).toPrecision(6);
+                        const remainQty = +(p.qty - closeQty).toPrecision(6);
+                        const realised = +(p.pnl * v/100).toFixed(2);
+                        return `Close ${closeQty} ${p.sym} · remaining ${remainQty} ${p.sym} · realises ${$fmt.signedUsd(realised)} @ mark`;
+                      }
+                    }],
+                    effects:(vals)=>{
+                      const v = vals.reducePct||25;
+                      const closeQty = +(p.qty * v/100).toPrecision(6);
+                      return [
+                        "Reduce-only "+(p.dir==="long"?"SELL":"BUY")+" "+closeQty+" "+p.sym+" @ market",
+                        "Realises "+$fmt.signedUsd(+(p.pnl*v/100).toFixed(2))+" into live_trades",
+                        v===100 ? "Position fully closed · stop order cancelled" : "Stop order size adjusted to new qty",
+                      ];
+                    },
+                    confirmLabel:"Send reduce order"
+                  })}>Reduce</button>
+                  {p.recon!=="confirmed" && <button className="ibtn" title="Re-reconcile this leg" onClick={()=>onAction({title:"Reconcile leg",scope:s.code+" · "+p.sym,severity:"low",description:"Force a reconciliation cycle for this leg against Binance positionRisk.",effects:["Fetch live position from exchange","Compare vs PG snapshot","Log any drift to reconciliation_log"]})}>Recon</button>}
+                  <button className="ibtn warn" title="Force-exit this leg" onClick={()=>onAction({
+                    title:"Force-exit leg",
+                    scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
+                    severity:"high",
+                    _tradeId: p._nt_position_id || p._iid || p.sym,
+                    _strategyId: s.id,
+                    description:"Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
+                    inputs:[
+                      {
+                        key:"orderType", kind:"radio", label:"Order type", default:"market",
+                        options:[
+                          {value:"market", label:"Market · immediate"},
+                          {value:"limit",  label:"Limit · post-only"},
+                        ],
+                        hint:(v)=> v==="limit"
+                          ? "Post-only limit. If not filled in 30s, strategy escalates to market."
+                          : "Takes liquidity. Fills at best available price — slippage possible on thin books."
+                      },
+                      {
+                        key:"limitPrice", kind:"number", label:"Limit price (USDT)",
+                        step:0.01, default:p.ltp, placeholder:String(p.ltp),
+                        showIf:(v)=> v.orderType==="limit",
+                        hint:(v)=> {
+                          if (v==null||isNaN(+v)) return "Enter a price";
+                          const dist = ((v - p.ltp)/p.ltp*100);
+                          return "LTP "+p.ltp+" · "+(dist>=0?"+":"")+dist.toFixed(2)+"% from mark";
+                        }
+                      }
+                    ],
+                    effects:(vals)=>{
+                      const side = p.dir==="long"?"SELL":"BUY";
+                      const base = [
+                        (vals.orderType==="limit" ? ("Limit post-only "+side+" "+p.qty+" "+p.sym+" @ "+(vals.limitPrice||p.ltp)) : ("Market "+side+" "+p.qty+" "+p.sym)),
+                        "Realised PnL settled (~"+$fmt.signedUsd(p.pnl)+" @ mark)",
+                        "Stop order cancelled",
+                      ];
+                      if (vals.orderType==="limit") base.push("Falls back to market after 30s exit timeout");
+                      return base;
+                    },
+                    confirmWord:"EXIT",
+                    confirmLabel:"Send exit"
+                  })}>Exit</button>
+                </div>
+              </td>
+            </tr>
+            );
+          })}
+          {positions.length===0 && <tr><td colSpan="13" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No open positions.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </>);
+}
+
+// ===== Equity chart (line or bar) with dated axes, grid, drawdown overlay =====
+// Accepts `startDate` (Date) + `cadence` ("daily"|"hourly") to label the x-axis with real dates.
+// Y-axis renders with 4 gridlines + $ labels. Drawdown overlay uses right-side % axis.
+function EquityChart({values, ddValues, mode="line", w=820, h=240, startDate, cadence="daily"}){
+  if (!values || !values.length) return null;
+  const padL = 58, padR = ddValues?52:14, padT = 12, padB = 28;
+  const iw = w - padL - padR, ih = h - padT - padB;
+  const min = Math.min(...values), max = Math.max(...values);
+  const span = max - min || 1;
+  const scaleY = v => padT + ih - ((v-min)/span) * ih;
+  const scaleX = i => padL + (i/(values.length-1||1)) * iw;
+  const linePath = values.map((v,i)=> (i===0?"M":"L")+scaleX(i)+" "+scaleY(v)).join(" ");
+  const areaPath = linePath + " L "+scaleX(values.length-1)+" "+(padT+ih)+" L "+scaleX(0)+" "+(padT+ih)+" Z";
+  const barW = Math.max(1, iw / values.length - 1);
+
+  // Y ticks — 5 evenly-spaced
+  const yTicks = [0,0.25,0.5,0.75,1].map(t => ({y: padT + ih - t*ih, v: min + span*t}));
+  const fmtY = v => {
+    const abs = Math.abs(v);
+    if (abs >= 1e6) return "$"+(v/1e6).toFixed(2)+"M";
+    if (abs >= 1e3) return "$"+(v/1e3).toFixed(1)+"k";
+    return "$"+Math.round(v);
+  };
+
+  // X ticks — dated
+  const base = startDate ? new Date(startDate) : new Date(Date.now() - values.length*86400000);
+  const dateAt = i => {
+    const d = new Date(base);
+    if (cadence==="hourly") d.setHours(d.getHours()+i);
+    else d.setDate(d.getDate()+i);
+    return d;
+  };
+  const fmtDate = d => {
+    if (cadence==="hourly") return (d.getHours()+"").padStart(2,"0")+":00";
+    const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()];
+    return m+" "+d.getDate();
+  };
+  const tickCount = Math.min(6, values.length);
+  const xTicks = Array.from({length:tickCount},(_,k)=>{
+    const i = Math.round((k/(tickCount-1||1)) * (values.length-1));
+    return { i, x: scaleX(i), label: fmtDate(dateAt(i)) };
+  });
+
+  // Drawdown right-axis
+  const ddMin = ddValues ? Math.min(...ddValues, -0.001) : 0;
+  const ddScaleY = v => padT + ih - ((v-ddMin)/(0-ddMin||1)) * ih;
+  const ddTicks = ddValues ? [0, ddMin*0.5, ddMin].map(v => ({y: ddScaleY(v), v})) : [];
+
+  return (
+    <svg width={w} height={h} style={{display:"block",width:"100%",height:h,overflow:"visible"}} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+      {/* Plot frame */}
+      <rect x={padL} y={padT} width={iw} height={ih} fill="none" stroke="var(--line)" strokeWidth="1"/>
+
+      {/* Horizontal gridlines + Y labels (left) */}
+      {yTicks.map((t,k)=>(
+        <g key={k}>
+          <line x1={padL} x2={padL+iw} y1={t.y} y2={t.y} stroke="var(--line)" strokeWidth="0.5" strokeDasharray={k===0||k===4?"0":"2 3"} opacity={k===0||k===4?1:0.55}/>
+          <text x={padL-8} y={t.y+3} textAnchor="end" style={{fontSize:10,fontFamily:"var(--font-mono)",fill:"var(--text-3)"}}>{fmtY(t.v)}</text>
+        </g>
+      ))}
+
+      {/* Y-axis title (left) */}
+      <text x={padL-46} y={padT+ih/2} textAnchor="middle" transform={`rotate(-90 ${padL-46} ${padT+ih/2})`}
+        style={{fontSize:9,fontFamily:"var(--font-mono)",fill:"var(--text-3)",letterSpacing:"0.1em",textTransform:"uppercase"}}>Equity (USD)</text>
+
+      {/* Vertical gridlines + X labels */}
+      {xTicks.map((t,k)=>(
+        <g key={k}>
+          <line x1={t.x} x2={t.x} y1={padT} y2={padT+ih} stroke="var(--line)" strokeWidth="0.5" strokeDasharray="2 3" opacity="0.4"/>
+          <line x1={t.x} x2={t.x} y1={padT+ih} y2={padT+ih+4} stroke="var(--text-3)" strokeWidth="1"/>
+          <text x={t.x} y={padT+ih+16} textAnchor="middle" style={{fontSize:10,fontFamily:"var(--font-mono)",fill:"var(--text-3)"}}>{t.label}</text>
+        </g>
+      ))}
+
+      {/* X-axis title */}
+      <text x={padL+iw/2} y={h-4} textAnchor="middle"
+        style={{fontSize:9,fontFamily:"var(--font-mono)",fill:"var(--text-3)",letterSpacing:"0.1em",textTransform:"uppercase"}}>Date</text>
+
+      {/* Equity series */}
+      {mode==="line" && <>
+        <path d={areaPath} fill="currentColor" opacity="0.08"/>
+        <path d={linePath} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+      </>}
+      {mode==="bar" && values.map((v,i)=>{
+        const prev = i===0 ? v : values[i-1];
+        const up = v>=prev;
+        const y0 = scaleY(v), y1 = scaleY(prev);
+        const top = Math.min(y0, y1), hgt = Math.max(1, Math.abs(y0-y1));
+        return <rect key={i} x={scaleX(i)-barW/2} y={top} width={barW} height={hgt} fill={up?"currentColor":"var(--text-3)"} opacity={up?1:0.45}/>;
+      })}
+
+      {/* Drawdown overlay + right axis */}
+      {ddValues && <>
+        <path d={ddValues.map((v,i)=> (i===0?"M":"L")+scaleX(i)+" "+ddScaleY(v)).join(" ")}
+              fill="none" stroke="var(--neg)" strokeWidth="1.1" strokeDasharray="3 3" opacity="0.75"/>
+        {ddTicks.map((t,k)=>(
+          <text key={k} x={padL+iw+6} y={t.y+3} style={{fontSize:10,fontFamily:"var(--font-mono)",fill:"var(--neg)"}}>{(t.v*100).toFixed(1)}%</text>
+        ))}
+        <text x={padL+iw+46} y={padT+ih/2} textAnchor="middle" transform={`rotate(90 ${padL+iw+46} ${padT+ih/2})`}
+          style={{fontSize:9,fontFamily:"var(--font-mono)",fill:"var(--neg)",letterSpacing:"0.1em",textTransform:"uppercase"}}>Drawdown</text>
+      </>}
+    </svg>
+  );
+}
+
+function StrategyOrders({s}){
+  const fills = NTStore.fills.filter(f=>f.strat===s.code);
+  return (
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>When</th><th>Symbol</th><th>Side</th><th>Kind</th><th className="r">Px</th><th className="r">Qty</th><th className="r">Fee</th><th>Status</th></tr></thead>
+        <tbody>
+          {fills.length===0 && <tr><td colSpan="8" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No recent orders.</td></tr>}
+          {fills.map((f,i)=>(
+            <tr key={i}>
+              <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(f.t)}</td>
+              <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
+              <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
+              <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
+              <td className="r mono">{f.px}</td>
+              <td className="r mono">{f.qty}</td>
+              <td className="r mono dim">{f.fee.toFixed(3)}</td>
+              <td><span className="chip pos" style={{fontSize:10}}>FILLED</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StrategyActions({s, positions, onAction}){
+  const A = (opts) => () => onAction(opts);
+  return (
+    <div className="ctl-grid" style={{gridTemplateColumns:"1fr"}}>
+      <div className="ctl-card">
+        <h4>Strategy-level controls <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>per-leg controls live on the Positions tab</span></h4>
+        <div className="ctl-row"><div><div className="ctl-t">Pause entries</div><div className="ctl-d">Block new signals. Existing legs keep running.</div></div><button className="ibtn warn" onClick={A({title:"Pause entries",scope:s.code,severity:"med",description:"Block new entries on this strategy. Existing legs continue to be managed (stops, exits).",effects:["New signals → rejected","Exits + stops → still active","Strategy state → PAUSED"]})}>Pause</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Resume entries</div><div className="ctl-d">Re-enable new signals.</div></div><button className="ibtn" onClick={A({title:"Resume entries",scope:s.code,severity:"med",description:"Re-enable entries on this strategy.",effects:["New signals accepted","Strategy state → RUNNING"]})}>Resume</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Reconcile now</div><div className="ctl-d">Run reconciliation cycle against Binance /fapi/v2/positionRisk.</div></div><button className="ibtn" onClick={A({title:"Reconcile now",scope:s.code,severity:"low",description:"Trigger an on-demand reconciliation cycle.",effects:["Fetch positions from Binance","Compare against PG state","Log any drift to reconciliation_log"]})}>Reconcile</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Reload config (hot)</div><div className="ctl-d">Re-read YAML → apply runtime-mutable keys only.</div></div><button className="ibtn" onClick={A({title:"Reload config",scope:s.code,severity:"med",description:"Re-read strategy YAML and apply runtime-safe keys.",effects:["YAML reparsed","Hot-reload keys applied","Restart-required keys ignored with warning"]})}>Reload</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Restart container</div><div className="ctl-d">Full restart. Will drop + re-subscribe to MessageBus.</div></div><button className="ibtn neg" onClick={A({title:"Restart container",scope:s.code+" · "+s.container,severity:"high",description:"Restart the docker container. Actor state rebuilds from PG.",effects:["docker restart "+s.container,"Actor reconnects to MessageBus","State rehydrated from live_trades + order_events"],confirmWord:"RESTART"})}>Restart</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Stop container</div><div className="ctl-d">Stop container. Positions stay open on Binance.</div></div><button className="ibtn neg" onClick={A({title:"Stop container",scope:s.code+" · "+s.container,severity:"high",description:"Stop docker container. Open positions remain on Binance and are NOT closed.",effects:["Container stopped","Strategy process killed","Open positions remain on exchange"],confirmWord:"STOP"})}>Stop</button></div>
+      </div>
+    </div>
+  );
+}
+
+function StrategyRisk({s}){
+  const riskCfg = NTStore.config.filter(c => c.scope===s.code || c.scope==="global");
+  const re = NTStore.riskEngine || {perStrategy:[], rejections:[]};
+  const riskRow = re.perStrategy.find(r => r.strat === s.code) || {};
+  const isFutures = _isFuturesStrategy(s);
+  const haltPct = riskRow.haltThresh != null ? (Math.abs(riskRow.haltThresh)*100).toFixed(0)+"%" : "—";
+  const curDdPct = s.peakEquity>0 ? ((s.equity-s.peakEquity)/s.peakEquity*100).toFixed(2)+"%" : "—";
+  const maxNot = riskRow.maxNotional > 0 ? $fmt.usd(riskRow.maxNotional, 0) : "—";
+  const now24h = Date.now() - 86400000;
+  const rej24h = re.rejections.filter(r => r.strat === s.code && r.t > now24h).length;
+  const stakeCfg = riskCfg.find(c => ["stake_pct","stake_fraction","stake_amount"].includes((c.key||"").toLowerCase()));
+  const stakeTxt = stakeCfg ? stakeCfg.value : "—";
+  return (<>
+    <div className="hl-grid">
+      <div className="hl-cell"><div className="h-l">Max drawdown halt</div><div className="h-v">{haltPct !== "—" ? "−"+haltPct : "—"}</div><div className="h-s">curr {curDdPct}</div></div>
+      <div className="hl-cell"><div className="h-l">Stake fraction</div><div className="h-v">{stakeTxt}</div><div className="h-s">from show_config · risk-engine cap</div></div>
+      <div className="hl-cell"><div className="h-l">Max notional/order</div><div className="h-v">{maxNot}</div><div className="h-s">risk-engine cap</div></div>
+      <div className="hl-cell"><div className="h-l">Rejections (24h)</div><div className="h-v" style={{color:rej24h>0?"var(--warn)":"inherit"}}>{rej24h}</div><div className="h-s">from risk engine log</div></div>
+    </div>
+
+    {isFutures && (()=>{
+      const ip = (window.NTData && NTData._indexPrices) || {};
+      const codeIids = NTStore.positions.filter(p => p.strat === s.code).map(p => p._iid).filter(Boolean);
+      const rows = codeIids
+        .map(iid => ({iid, d: ip[iid]}))
+        .filter(x => x.d);
+      if (!rows.length) return null;
+      return (<>
+        <div className="sect">Index / basis · per instrument</div>
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+          <table className="row-tbl">
+            <thead><tr><th>Instrument</th><th className="r">Mark</th><th className="r">Index</th><th className="r">Basis %</th><th>Updated</th></tr></thead>
+            <tbody>
+              {rows.map(({iid, d}, i) => {
+                const finite = v => Number.isFinite(+v) ? +v : null;
+                const mark  = finite(d.mark_price)  ?? finite(d.last_price);
+                const index = finite(d.index_price);
+                const basis = finite(d.basis_pct) ??
+                  (mark!=null && index>0 ? (mark-index)/index*100 : null);
+                const ts    = d.ts_event ? d.ts_event/1e6 : Date.now();
+                return (
+                  <tr key={i}>
+                    <td className="mono">{iid.replace(/\..*$/,"")}</td>
+                    <td className="r mono">{mark!=null?$fmt.usd(mark):"—"}</td>
+                    <td className="r mono">{index!=null?$fmt.usd(index):"—"}</td>
+                    <td className={"r mono "+(basis!=null&&basis<0?"neg":basis!=null&&basis>0?"pos":"")}>{basis!=null?basis.toFixed(3)+"%":"—"}</td>
+                    <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(ts)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </>);
+    })()}
+
+    {isFutures && <div className="sect">Funding adjustments · 24h</div>}
+    {isFutures && (()=>{
+      const rows = (window.NTData && NTData._stratFunding && NTData._stratFunding[s.code]) || [];
+      const sumByInstr = rows.reduce((acc,r) => {
+        const k = (r.instrument_id||"").replace(/\.BINANCE-PERP-USDT$/,"USDT").replace(/\..*$/,"") || "—";
+        acc[k] = (acc[k]||0) + (r.pnl_change||0);
+        return acc;
+      }, {});
+      const cumTotal = Object.values(sumByInstr).reduce((a,b)=>a+b, 0);
+      return (<>
+        {rows.length > 0 && (
+          <div className="hl-grid" style={{marginBottom:10}}>
+            <div className="hl-cell"><div className="h-l">Cumulative (24h)</div><div className="h-v" style={{color:cumTotal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(cumTotal)}</div><div className="h-s">{rows.length} events across {Object.keys(sumByInstr).length} instrument{Object.keys(sumByInstr).length===1?"":"s"}</div></div>
+            {Object.entries(sumByInstr).slice(0,3).map(([k,v])=>(
+              <div key={k} className="hl-cell"><div className="h-l">{k}</div><div className="h-v" style={{color:v>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(v)}</div><div className="h-s">cumulative</div></div>
+            ))}
+          </div>
+        )}
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+          <table className="row-tbl">
+            <thead><tr><th>When</th><th>Instrument</th><th className="r">Adjustment</th><th>Effect</th></tr></thead>
+            <tbody>
+              {rows.length === 0
+                ? <tr><td colSpan={4} className="dim" style={{textAlign:"center",padding:10}}>No funding payments in last 24h</td></tr>
+                : rows.slice(0,20).map((r,i)=>{
+                    const tsMs = r.ts_event ? r.ts_event/1e6 : (r.created_at ? new Date(r.created_at).getTime() : 0);
+                    const adj = r.pnl_change || 0;
+                    const neg = adj < 0;
+                    return (
+                      <tr key={i}>
+                        <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(tsMs)}</td>
+                        <td className="mono">{(r.instrument_id||"").replace(/\.BINANCE-PERP-USDT$/,"USDT").replace(/\..*$/,"")}</td>
+                        <td className={"r mono "+(neg?"neg":"pos")}>{$fmt.signedUsd(adj)}</td>
+                        <td>{neg?"paid funding":"received funding"}</td>
+                      </tr>
+                    );
+                  })}
+            </tbody>
+          </table>
+        </div>
+      </>);
+    })()}
+
+    <div className="sect">Risk parameters</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Key</th><th>Scope</th><th className="r">Value</th><th>Type</th><th>Bounds</th><th className="r">Edit</th></tr></thead>
+        <tbody>
+          {riskCfg.map((c,i)=>(
+            <tr key={i}><td className="mono" style={{fontWeight:500,fontSize:12}}>{c.key}</td><td><span className="chip" style={{fontSize:10}}>{c.scope}</span></td><td className="r mono">{String(c.value)}</td><td className="mono dim" style={{fontSize:11}}>{c.type}</td><td className="mono dim" style={{fontSize:11}}>{c.bounds}</td><td className="r"><button className="ibtn">Edit</button></td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </>);
+}
+
+function StrategyPlan({s}){
+  const r = NTStore.regime || {};
+  const cfg = (NTStore.config||[]).filter(c => c.scope === s.code);
+  const pick = (...keys) => {
+    const row = cfg.find(c => keys.includes((c.key||"").toLowerCase()));
+    return row ? row.value : null;
+  };
+  const universe  = pick("universe_size","universe","symbols_count");
+  const alpha     = pick("alpha_floor","momentum_alpha_floor");
+  const fundLo    = pick("funding_lo","funding_min","funding_band_lo");
+  const fundHi    = pick("funding_hi","funding_max","funding_band_hi");
+  const atrMult   = pick("atr_mult","atr_multiplier","stop_mult");
+  const atrPeriod = pick("atr_period","wilder_period");
+  const timeframe = pick("timeframe","tf","bar_interval");
+  const lMult = r.longMult!=null?Number(r.longMult).toFixed(1):"—";
+  const sMult = r.shortMult!=null?Number(r.shortMult).toFixed(1):"—";
+  const state = r.state || "—";
+  const label = r.stateLabel || "unknown";
+  return (
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:22}}>
+      <div className="uc dim mb">Strategy plan · this cycle</div>
+      <div style={{fontFamily:"var(--font-mono)",fontSize:12,lineHeight:1.8,color:"var(--text-2)"}}>
+        <div><span style={{color:"var(--text)"}}>1.</span> Universe — {universe ? universe+" symbols" : "show_config: universe_size not published"}</div>
+        <div><span style={{color:"var(--text)"}}>2.</span> Regime gate — state {state} ({label}) · long {lMult}× · short {sMult}×</div>
+        <div><span style={{color:"var(--text)"}}>3.</span> Momentum scoring — {alpha ? "alpha floor "+alpha : "alpha_floor not published"}</div>
+        <div><span style={{color:"var(--text)"}}>4.</span> Carry gate — {(fundLo!=null&&fundHi!=null) ? "funding in ["+fundLo+", "+fundHi+"] band" : "funding band not published"}</div>
+        <div><span style={{color:"var(--text)"}}>5.</span> Top-K {s.maxLong} long / bottom-K {s.maxShort} short</div>
+        <div><span style={{color:"var(--text)"}}>6.</span> ATR stops — {atrPeriod ? "Wilder("+atrPeriod+")" : "Wilder(?)"} · {atrMult ? atrMult+"× multiplier" : "multiplier not published"}</div>
+        <div><span style={{color:"var(--text)"}}>7.</span> Rebalance — {timeframe ? "every "+timeframe+" bar" : "timeframe not published"}</div>
+      </div>
+      {(()=>{
+        const sigs = ((window.NTData && NTData._signalEvents) || [])
+          .filter(e => !e.strategy_id || e.strategy_id === s.id || e.strategy_id === s.code)
+          .slice(0, 10);
+        if (!sigs.length) return null;
+        return (
+          <div style={{marginTop:16,paddingTop:16,borderTop:"1px solid var(--line)"}}>
+            <div className="uc dim mb">Recent signals · last {sigs.length}</div>
+            <div style={{fontSize:11,lineHeight:1.7,fontFamily:"var(--font-mono)"}}>
+              {sigs.map((sig,i)=>{
+                const tsMs = sig.ts_event ? sig.ts_event/1e6 : (sig.ts || Date.now());
+                const tone = sig.decision==="BLOCK"||sig.decision==="REJECT" ? "neg"
+                           : sig.decision==="PASS"||sig.decision==="ACCEPT" ? "pos" : "info";
+                const conf = sig.confidence != null ? " · conf "+(+sig.confidence).toFixed(2) : "";
+                return (
+                  <div key={i} style={{display:"flex",gap:8,alignItems:"center"}}>
+                    <span className="dim" style={{fontSize:10,width:60}}>{$fmt.ago(tsMs)}</span>
+                    <span className={"chip "+tone} style={{fontSize:9}}>{(sig.decision||sig.signal_type||"SIGNAL").toUpperCase()}</span>
+                    <span>{sig.instrument_id || sig.symbol || "—"}</span>
+                    <span className="dim">{sig.reason || sig.message || ""}{conf}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
+function StrategyConfig({s}){
+  const cfg = NTStore.config;
+  const adpt = (window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies) || {};
+  const a    = adpt[s.id] || adpt[s.code] || null;
+  return (<>
+    {a && (
+      <div className="hl-grid" style={{marginBottom:12}}>
+        <div className="hl-cell"><div className="h-l">Account type</div><div className="h-v" style={{fontSize:14}}>{a.account_type||"—"}</div><div className="h-s">adapter_config</div></div>
+        <div className="hl-cell"><div className="h-l">OMS type</div><div className="h-v" style={{fontSize:14}}>{a.oms_type||"—"}</div><div className="h-s">order management model</div></div>
+        <div className="hl-cell"><div className="h-l">Rate limit</div><div className="h-v" style={{fontSize:14}}>{a.rate_per_sec!=null?a.rate_per_sec+" req/s":"—"}</div><div className="h-s">exchange cap</div></div>
+      </div>
+    )}
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Key</th><th>Scope</th><th className="r">Value</th><th>Type</th><th>Bounds</th><th>Runtime-safe</th></tr></thead>
+        <tbody>
+          {cfg.map((c,i)=>(
+            <tr key={i}><td className="mono" style={{fontWeight:500}}>{c.key}</td><td><span className="chip" style={{fontSize:10}}>{c.scope}</span></td><td className="r mono">{String(c.value)}</td><td className="mono dim" style={{fontSize:11}}>{c.type}</td><td className="mono dim" style={{fontSize:11}}>{c.bounds}</td><td><span className={"chip "+(i%3===0?"warn":"pos")} style={{fontSize:10}}>{i%3===0?"restart reqd":"hot-reload"}</span></td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </>);
+}
+
+// ===== Logs & Reports (one page, two tables) =====
+function LogsReportsPage(){
+  const [tab,setTab] = useState("logs");
+  return (<>
+    <div className="page-head">
+      <div><div className="page-crumb">Observability</div><div className="page-title">Logs &amp; Reports</div></div>
+    </div>
+
+    <div className="sub-tabs" style={{marginTop:0}}>
+      <button className={tab==="logs"?"on":""}     onClick={()=>setTab("logs")}>Live logs</button>
+      <button className={tab==="orders"?"on":""}   onClick={()=>setTab("orders")}>Orders &amp; fills</button>
+      <button className={tab==="account"?"on":""}  onClick={()=>setTab("account")}>Account</button>
+      <button className={tab==="audit"?"on":""}    onClick={()=>setTab("audit")}>Audit</button>
+      <button className={tab==="runbooks"?"on":""} onClick={()=>setTab("runbooks")}>Runbooks</button>
+    </div>
+
+    {tab==="logs" && <>
+      <div className="sect" style={{marginTop:0}}>Live stream <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>JSON-structured, tailing five strategies + sys</span></div>
+      <LogsTable/>
+      <div className="sect">Recent reports</div>
+      <ReportsTable/>
+    </>}
+    {tab==="orders"    && <ReportsTable/>}
+    {tab==="account"   && <V3.AccountReport/>}
+    {tab==="audit"     && <V3.AuditLog/>}
+    {tab==="runbooks"  && <V3.RunbooksPage/>}
+  </>);
+}
+
+const LOG_LINES = (() => {
+  const now = Date.now();
+  const severities = ["info","info","info","info","dbg","warn","info","info","err","info"];
+  const strats = ["S6","S1","S11","S7","S1·v1.2","sys"];
+  const msgs = [
+    "signal emitted: LONG BTCUSDT qty=0.04",
+    "position update: pnl +$12.30 (ETHUSDT)",
+    "heartbeat ok · MessageBus 30s",
+    "order filled @ 68120.4",
+    "ATR stop recalc · trailing 65800 → 65980",
+    "funding spike SOLUSDT +0.12% → alert RB-06",
+    "reconciliation cycle complete · 0 drift",
+    "regime classifier → A (Bull+Stable)",
+    "exchange -1003 (rate-limit) · backoff 30s",
+    "cache load: 704 OHLCV rows · fresh",
+    "snapshot_orders → PG",
+    "MessageBus heartbeat emitted",
+    "risk-engine accepted: notional $1,240",
+    "risk-engine rejected: notional $6,200 > cap",
+  ];
+  const out = [];
+  for (let i=0;i<60;i++){
+    out.push({
+      t: now - i*1000*Math.round(8 + Math.random()*120),
+      lv: severities[i % severities.length],
+      strat: strats[i % strats.length],
+      msg: msgs[i % msgs.length],
+    });
+  }
+  return out.sort((a,b)=>b.t-a.t);
+})();
+
+function LogsTable({defaultStrat}={}){
+  const [lv,setLv] = useState("all");
+  const [strat,setStrat] = useState(defaultStrat || "all");
+  const [q,setQ] = useState("");
+  const rows = useMemo(()=>LOG_LINES.filter(r => (lv==="all"||r.lv===lv) && (strat==="all"||r.strat===strat) && (!q||r.msg.toLowerCase().includes(q.toLowerCase()))),[lv,strat,q]);
+  return (<>
+    <div className="filter-bar">
+      <span className="lbl">level</span>
+      {["all","info","warn","err","dbg"].map(x=><button key={x} className={"chipf"+(lv===x?" on":"")} onClick={()=>setLv(x)}>{x}</button>)}
+      <span className="lbl" style={{marginLeft:12}}>strategy</span>
+      {["all","S6","S1","S1·v1.2","S11","S7","sys"].map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
+      <input className="input search" placeholder="search message…" value={q} onChange={e=>setQ(e.target.value)}/>
+      <button className="ibtn">Pause</button>
+      <button className="ibtn">Export</button>
+    </div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",maxHeight:360,overflow:"auto"}}>
+      {rows.map((r,i)=>(
+        <div key={i} className="log-line">
+          <span className="dim">{$fmt.time(r.t)}</span>
+          <span className={"lv "+r.lv}>{r.lv.toUpperCase().padEnd(4)}</span>
+          <span className="dim">{r.strat}</span>
+          <span>{r.msg}</span>
+        </div>
+      ))}
+      {rows.length===0 && <div style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No logs match.</div>}
+    </div>
+  </>);
+}
+
+function ReportsTable(){
+  const [kind,setKind] = useState("all");
+  const [strat,setStrat] = useState("all");
+  const [q,setQ] = useState("");
+  const rows = useMemo(()=>NTStore.fills.filter(f => (kind==="all"||f.kind===kind) && (strat==="all"||f.strat===strat) && (!q||f.sym.toLowerCase().includes(q.toLowerCase()))),[kind,strat,q]);
+  return (<>
+    <div className="filter-bar">
+      <span className="lbl">type</span>
+      {["all","entry","exit","stop"].map(x=><button key={x} className={"chipf"+(kind===x?" on":"")} onClick={()=>setKind(x)}>{x}</button>)}
+      <span className="lbl" style={{marginLeft:12}}>strategy</span>
+      {["all","S6","S1","S1·v1.2","S11","S7"].map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
+      <input className="input search" placeholder="symbol…" value={q} onChange={e=>setQ(e.target.value)}/>
+      <button className="ibtn">Download CSV</button>
+    </div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>When</th><th>Strategy</th><th>Symbol</th><th>Side</th><th>Kind</th><th className="r">Px</th><th className="r">Qty</th><th className="r">Notional</th><th className="r">Fee</th></tr></thead>
+        <tbody>
+          {rows.map((f,i)=>(
+            <tr key={i}>
+              <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(f.t)}</td>
+              <td className="mono" style={{fontSize:12}}>{f.strat}</td>
+              <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
+              <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
+              <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
+              <td className="r mono">{f.px}</td>
+              <td className="r mono">{f.qty}</td>
+              <td className="r mono">{$fmt.usd(f.px*f.qty,0)}</td>
+              <td className="r mono dim">{f.fee.toFixed(3)}</td>
+            </tr>
+          ))}
+          {rows.length===0 && <tr><td colSpan="9" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No reports match.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </>);
+}
+
+// ===== Health page =====
+function HealthPage({onAction}){
+  const sys = NTStore.systemHealth;
+  const re = NTStore.riskEngine;
+  const serviceTiles = [
+    { k:"NT Core engine",      v:sys.ntCore,      sub:sys.ntCore.detail },
+    { k:"PostgreSQL",          v:sys.pg,          sub:sys.pg.detail },
+    { k:"SQLite · manager",    v:sys.sqlite,      sub:sys.sqlite.detail },
+    { k:"Binance WS",          v:sys.binanceWS,   sub:sys.binanceWS.detail },
+    { k:"Binance REST",        v:sys.binanceREST, sub:sys.binanceREST.detail },
+    { k:"SSE stream",          v:sys.sse,         sub:sys.sse.detail },
+    { k:"Reconciliation",      v:sys.recon,       sub:sys.recon.detail },
+    { k:"Manager process",     v:sys.manager,     sub:sys.manager.detail },
+  ];
+  const svState = (state) => state==="running"||state==="clean" ? "running" : state==="degraded"||state==="drift"||state==="pending" ? "paused" : "stopped";
+  const svChip  = (state) => state==="running"||state==="clean" ? "pos" : state==="degraded"||state==="drift"||state==="pending" ? "warn" : "neg";
+  const degraded = serviceTiles.filter(t => svState(t.v.state) === "paused");
+  const stopped  = serviceTiles.filter(t => svState(t.v.state) === "stopped");
+  const sysOk    = stopped.length === 0 && degraded.length === 0;
+  const sysChipCls = stopped.length > 0 ? "neg" : degraded.length > 0 ? "warn" : "pos";
+  const sysChipTxt = stopped.length > 0  ? stopped.length+" service(s) stopped"
+                   : degraded.length > 0 ? degraded.length+" service(s) degraded"
+                   : "All services reporting";
+
+  return (<>
+    <div className="page-head">
+      <div><div className="page-crumb">System</div><div className="page-title">Health</div></div>
+      <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+        <span className={"chip "+sysChipCls}><span className={"dot "+sysChipCls}></span>{sysChipTxt}</span>
+        <button className="ibtn" onClick={()=>onAction({title:"Reconcile all strategies",scope:(NTStore.strategies||[]).length+" strategies · "+NTStore.positions.length+" legs",severity:"low",description:"Run a manual reconciliation cycle across every strategy against Binance positionRisk + openOrders.",effects:["Fetch all open positions from exchange","Diff vs PG live_trades snapshot","Any drift written to reconciliation_log"],confirmLabel:"Run reconciliation"})}>Reconcile all</button>
+        <button className="ibtn" onClick={()=>onAction({title:"Download system logs",scope:"nautilus-manager + all strategies",severity:"low",description:"Export stdout + Python logger output for the last N hours as .tar.gz.",effects:["Default window: last 24h","Compressed to /exports/logs_<ts>.tar.gz","Streamed to browser"]})}>Download logs</button>
+        <button className="ibtn warn" onClick={()=>onAction({title:"Clear stale heartbeats",scope:NTStore.manager.staleHeartbeats.length+" stale row(s)",severity:"med",description:"Delete heartbeat rows older than 10 minutes from the manager's in-memory registry. Strategies must re-announce.",effects:[NTStore.manager.staleHeartbeats.length+" stale entries removed","Strategies re-register on next heartbeat","No container restart"],confirmLabel:"Clear stale"})}>Clear stale heartbeats</button>
+        <button className="ibtn" onClick={()=>onAction({title:"Restart Manager process",scope:"nautilus-manager",severity:"high",description:"Restart the manager service. ~8s downtime; strategies keep running unaffected.",effects:["supervisor → stop nautilus-manager","supervisor → start nautilus-manager","SSE clients reconnect","No trading impact"],confirmWord:"RESTART"})}>Restart manager</button>
+        <button className="ibtn neg" title="Emergency kill switch — flatten everything" onClick={()=>onAction({title:"EMERGENCY KILL SWITCH",scope:"ALL "+(NTStore.strategies||[]).length+" strategies · ALL positions · ALL open orders",severity:"high",description:"Immediately flatten every open position with market orders, cancel every open order, and halt every strategy. Requires typing CONFIRM.",effects:[NTStore.positions.length+" positions → market-close","Every open order → cancel","All "+(NTStore.strategies||[]).length+" strategies → entries paused","kill_switch flag → true in nui_metadata","Manager banner pinned until disarmed"],confirmWord:"CONFIRM",confirmLabel:"Execute kill switch"})}>Kill switch</button>
+      </div>
+    </div>
+
+    {(()=>{
+      const alerts = (window.NTData && NTData._componentAlerts) || [];
+      if (!alerts.length) return null;
+      return (
+        <div role="alert" style={{background:"var(--neg-soft,#2d1a1a)",border:"1px solid var(--neg)",borderRadius:4,padding:"10px 14px",marginBottom:12,display:"flex",alignItems:"flex-start",gap:12}}>
+          <span className="chip neg" style={{flexShrink:0,marginTop:1}}>DEGRADED</span>
+          <div style={{fontSize:12,lineHeight:1.6}}>
+            {alerts.slice(0,5).map((a,i) => (
+              <div key={i}><span className="mono" style={{fontWeight:600}}>{a.component||a.actor||"?"}</span> · {a.state||a.status||"FAULTED"}{a.message ? " — "+a.message : ""}</div>
+            ))}
+          </div>
+        </div>
+      );
+    })()}
+    {(()=>{
+      const qa  = (window.NTData && NTData._queueAlerts) || [];
+      const pcd = (window.NTData && NTData._posCheckDisc) || [];
+      const ci  = (window.NTData && NTData._cacheIntegrityFails) || [];
+      if (!qa.length && !pcd.length && !ci.length) return null;
+      return (
+        <div role="alert" style={{background:"var(--warn-soft,#2d2208)",border:"1px solid var(--warn)",borderRadius:4,padding:"10px 14px",marginBottom:12,fontSize:12,lineHeight:1.8}}>
+          {qa.length > 0  && <div><span className="chip warn" style={{fontSize:9,marginRight:6}}>QUEUE</span>{qa[0].message||qa[0].detail||JSON.stringify(qa[0])}</div>}
+          {pcd.length > 0 && <div><span className="chip warn" style={{fontSize:9,marginRight:6}}>POS CHECK</span>{pcd[0].symbol||pcd[0].instrument_id||"?"} — {pcd[0].detail||pcd[0].message||"discrepancy"}</div>}
+          {ci.length > 0  && <div><span className="chip neg"  style={{fontSize:9,marginRight:6}}>CACHE</span>{ci[0].message||ci[0].detail||"cache integrity failure"}</div>}
+        </div>
+      );
+    })()}
+    <div className="sect" style={{marginTop:0}}>Live services</div>
+    <div className="hl-grid">
+      {serviceTiles.map((t,i)=>(
+        <div key={i} className="hl-cell">
+          <div className="h-l" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span>{t.k}</span>
+            <span className={"chip "+svChip(t.v.state)} style={{fontSize:9,padding:"1px 6px"}}>{t.v.state.toUpperCase()}</span>
+          </div>
+          <div className="h-v" style={{display:"inline-flex",alignItems:"center",gap:6}}>
+            <span className={"s-dot "+svState(t.v.state)}></span>
+            <span style={{fontSize:15,textTransform:"capitalize"}}>{t.v.state}</span>
+          </div>
+          <div className="h-s" style={{fontFamily:"var(--font-mono)"}}>{t.sub}</div>
+        </div>
+      ))}
+    </div>
+
+    <div className="sect">Risk engine · per-strategy limits</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>Strategy</th><th>Circuit</th>
+          <th className="r">Notional util</th><th>{""}</th>
+          <th className="r">Position util</th><th>{""}</th>
+          <th className="r">Orders/min util</th><th>{""}</th>
+          <th className="r">Drawdown vs halt</th>
+        </tr></thead>
+        <tbody>
+          {re.perStrategy.map((row,i)=>{
+            const bar = (cur, max) => {
+              if (!max || !Number.isFinite(max) || max <= 0) {
+                return <span className="mono dim" style={{fontSize:10}}>— no limit set</span>;
+              }
+              const pct = Math.max(0, Math.min(100, (cur/max)*100));
+              const tone = pct < 70 ? "pos" : pct < 90 ? "warn" : "neg";
+              return (
+                <div style={{width:140,height:10,background:"var(--bg)",border:"1px solid var(--line)",position:"relative",overflow:"hidden"}}>
+                  <div style={{width:pct+"%",height:"100%",background:`var(--${tone})`,opacity:.85}}></div>
+                </div>
+              );
+            };
+            const pctTxt = (cur,max,unit="$") => {
+              if (!max || !Number.isFinite(max) || max <= 0) return <span className="mono dim" style={{fontSize:11}}>—</span>;
+              const p = ((cur/max)*100).toFixed(0);
+              return <span className="mono dim" style={{fontSize:11}}>{unit==="$"?"$"+cur.toLocaleString():cur}{" / "}{unit==="$"?"$"+max.toLocaleString():max} · {p}%</span>;
+            };
+            const ddPct = (row.haltThresh > 0) ? (row.drawdownPct / row.haltThresh) * 100 : 0;
+            const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
+            return (
+              <tr key={i}>
+                <td className="mono" style={{fontWeight:500}}>{row.strat}</td>
+                <td>
+                  {row.circuit==="normal" && <span className="chip pos" style={{fontSize:10}}>NORMAL</span>}
+                  {row.circuit==="armed"  && <span className="chip warn" style={{fontSize:10}}>ARMED</span>}
+                  {row.circuit==="tripped"&& <span className="chip neg" style={{fontSize:10}}>TRIPPED</span>}
+                </td>
+                <td className="r">{pctTxt(row.curNotional,row.maxNotional,"$")}</td>
+                <td>{bar(row.curNotional,row.maxNotional)}</td>
+                <td className="r">{pctTxt(row.curPosSize,row.maxPosSize,"")}</td>
+                <td>{bar(row.curPosSize,row.maxPosSize)}</td>
+                <td className="r">{pctTxt(row.curOrdersMin,row.maxOrdersMin,"")}</td>
+                <td>{bar(row.curOrdersMin,row.maxOrdersMin)}</td>
+                <td className="r mono" style={{color:`var(--${ddTone==="pos"?"pos":ddTone==="warn"?"warn":"neg"})`}}>
+                  {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"—"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}
+                  <div style={{fontSize:10,opacity:.75}}>{Number.isFinite(ddPct)&&row.haltThresh>0?ddPct.toFixed(0)+"% of halt":"—"}</div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+
+    <div className="sect">Risk engine · recent rejections <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>last 10 · from risk_rejections table</span></div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>When</th><th>Strategy</th><th>Symbol</th><th>Reason</th><th>Detail</th>
+        </tr></thead>
+        <tbody>
+          {re.rejections.map((r,i)=>{
+            const tone = r.reason==="CIRCUIT_BREAKER"||r.reason==="INSUFFICIENT_BAL" ? "neg" : "warn";
+            return (
+              <tr key={i}>
+                <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(r.t)}</td>
+                <td className="mono" style={{fontSize:12}}>{r.strat}</td>
+                <td className="mono">{r.sym}</td>
+                <td><span className={"chip "+tone} style={{fontSize:10,fontFamily:"var(--font-mono)"}}>{r.reason}</span></td>
+                <td className="dim" style={{fontSize:12}}>{r.detail}</td>
+              </tr>
+            );
+          })}
+          {re.rejections.length===0 && <tr><td colSpan="5" style={{padding:24,textAlign:"center",color:"var(--text-3)"}}>No rejections in the last 24h.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+
+    <div className="sect" style={{marginTop:0}}>System overview</div>
+    {(()=>{
+      const sys = (window.NTData && NTData._systemStats) || {};
+      const loadTxt = sys.load_1m != null ? sys.load_1m+" · "+sys.load_5m+" · " : "— · — · ";
+      const diskTxt = sys.disk_used_gb != null ? sys.disk_used_gb+" / "+sys.disk_total_gb+" GB" : "—";
+      const ramTxt  = sys.ram_used_mb  != null ? (sys.ram_used_mb/1024).toFixed(0)+" / "+(sys.ram_total_mb/1024).toFixed(0)+" GB RAM" : "—";
+      const uptimeDays = sys.uptime_s != null ? Math.floor(sys.uptime_s/86400)+"d "+Math.floor((sys.uptime_s%86400)/3600)+"h" : "—";
+      return (
+        <div className="hl-grid">
+          <div className="hl-cell"><div className="h-l">Host</div><div className="h-v">{sys.cpu_pct != null ? sys.cpu_pct+"% cpu" : "—"}</div><div className="h-s">{ramTxt}</div></div>
+          <div className="hl-cell"><div className="h-l">Load avg</div><div className="h-v">{loadTxt}<span className="dim" style={{fontSize:11}}>1m</span></div><div className="h-s">5m avg: {sys.load_5m != null ? sys.load_5m : "—"}</div></div>
+          <div className="hl-cell"><div className="h-l">Disk</div><div className="h-v">{diskTxt}</div><div className="h-s">{sys.disk_pct != null ? sys.disk_pct+"% used" : ""}</div></div>
+          <div className="hl-cell"><div className="h-l">Uptime</div><div className="h-v">{uptimeDays}</div><div className="h-s">psutil · /api/v1/admin/system-stats</div></div>
+        </div>
+      );
+    })()}
+
+    <div className="sect">Docker containers · {NTStore.containers.length}</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Container</th><th>Status</th><th className="r">CPU</th><th className="r">Mem</th><th>Uptime</th><th>Image</th><th className="r">Actions</th></tr></thead>
+        <tbody>
+          {NTStore.containers.map(c=>{
+            const cls = c.status==="healthy"?"ct-running":c.status==="degraded"?"ct-degraded":"ct-stopped";
+            return (
+              <tr key={c.name}>
+                <td className="mono" style={{fontWeight:500,fontSize:12}}>{c.name}</td>
+                <td className={cls} style={{fontSize:12}}><span className={"s-dot "+(c.status==="healthy"?"running":c.status==="degraded"?"paused":"stopped")}></span>{c.status}</td>
+                <td className="r mono">{c.cpu}%</td>
+                <td className="r mono">{c.mem}%</td>
+                <td className="mono dim" style={{fontSize:11}}>{c.uptime}</td>
+                <td className="mono dim" style={{fontSize:11}}>{c.img}</td>
+                <td className="r">
+                  <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                    <button className="ibtn" onClick={()=>{ if(window.NTBus) NTBus.showContainerLogs(c.name); }}>Logs</button>
+                    <button className="ibtn" onClick={()=>onAction({title:"Restart container",scope:c.name,severity:"high",description:"docker restart "+c.name,confirmWord:"RESTART",_container:c.name})}>Restart</button>
+                    <button className="ibtn neg" onClick={()=>onAction({title:"Stop container",scope:c.name,severity:"high",description:"docker stop "+c.name,confirmWord:"STOP",_container:c.name})}>Stop</button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+
+    <div className="sect">Database · PostgreSQL 16</div>
+    {(()=>{
+      const db = (window.NTData && NTData._dbStats) || {};
+      const sys = (window.NTData && NTData._systemStats) || {};
+      const connPct = db.max_conn > 0 ? ((db.conn_count / db.max_conn) * 100).toFixed(0) + "%" : "";
+      const uptimeH = sys.uptime_s > 0 ? (sys.uptime_s / 3600).toFixed(0) + "h" : "—";
+      return (
+        <div className="hl-grid">
+          <div className="hl-cell"><div className="h-l">Schema version</div><div className="h-v">{db.schema_version || "—"}</div><div className="h-s">nui_metadata · schema_version</div></div>
+          <div className="hl-cell"><div className="h-l">Connections</div><div className="h-v">{db.conn_count != null ? db.conn_count + " / " + db.max_conn : "—"}</div><div className="h-s">{connPct ? connPct + " utilisation" : "pg_stat_activity"}</div></div>
+          <div className="hl-cell"><div className="h-l">live_trades</div><div className="h-v">{db.open_trades != null ? db.open_trades + " open" : "—"}</div><div className="h-s">{db.closed_trades != null ? db.closed_trades + " closed total" : ""}</div></div>
+          <div className="hl-cell"><div className="h-l">Host uptime</div><div className="h-v">{uptimeH}</div><div className="h-s">{sys.cpu_pct != null ? sys.cpu_pct + "% cpu · " + (sys.ram_pct != null ? sys.ram_pct + "% ram" : "") : "—"}</div></div>
+        </div>
+      );
+    })()}
+    <div className="ctl-grid" style={{marginTop:16}}>
+      <div className="ctl-card"><h4>Database controls</h4>
+        <div className="ctl-row"><div><div className="ctl-t">Run migration</div><div className="ctl-d">Apply pending init/*.sql files idempotently.</div></div><button className="ibtn" onClick={()=>onAction({title:"Run migrations",scope:"postgres",severity:"med",description:"Apply init SQL files in order. Idempotent."})}>Migrate</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Backup now</div><div className="ctl-d">pg_dump → /backups/ with timestamp.</div></div><button className="ibtn" onClick={()=>onAction({title:"Backup now",scope:"postgres",severity:"low",description:"pg_dump full snapshot."})}>Backup</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Vacuum + analyze</div><div className="ctl-d">VACUUM ANALYZE across live_trades, order_events, fills.</div></div><button className="ibtn" onClick={()=>onAction({title:"Vacuum analyze",scope:"postgres",severity:"low",description:"Run VACUUM ANALYZE on hot tables."})}>Vacuum</button></div>
+        <div className="ctl-row"><div><div className="ctl-t">Reset kill switch flag</div><div className="ctl-d">UPDATE nui_metadata SET value='false' WHERE key='kill_switch'.</div></div><button className="ibtn warn" onClick={()=>onAction({title:"Reset kill switch",scope:"nui_metadata",severity:"high",description:"Clear kill_switch flag. Entries resume across all strategies once flag clears.",confirmWord:"RESET"})}>Reset flag</button></div>
+      </div>
+      {(()=>{
+        const recon = (NTStore.systemHealth && NTStore.systemHealth.recon) || {};
+        const conflicts = recon.conflicts || 0;
+        const symCount  = recon.symbolsChecked || 0;
+        const lastS     = recon.lastRunS || 0;
+        const nextS     = Math.max(0, 60 - lastS);
+        const chipCls   = conflicts > 0 ? "neg" : "pos";
+        const chipLbl   = conflicts > 0 ? conflicts + " CONFLICT" + (conflicts > 1 ? "S" : "") : "CLEAN";
+        return (
+          <div className="ctl-card"><h4>Reconciliation · last cycle {lastS}s ago</h4>
+            <div className="ctl-row"><div><div className="ctl-t">All positions</div><div className="ctl-d">{symCount} symbols checked · {conflicts} conflict{conflicts !== 1 ? "s" : ""}</div></div><span className={"chip " + chipCls} style={{fontSize:10}}>{chipLbl}</span></div>
+            <div className="ctl-row"><div><div className="ctl-t">Next auto cycle</div><div className="ctl-d">in {nextS}s · every 60s</div></div><button className="ibtn" onClick={()=>onAction({title:"Reconcile now",scope:"all strategies",severity:"low",description:"Run reconciliation cycle against Binance."})}>Run now</button></div>
+            <div className="ctl-row"><div><div className="ctl-t">Reconciliation log</div><div className="ctl-d">via PG reconciliation_log table</div></div><button className="ibtn">View</button></div>
+          </div>
+        );
+      })()}
+    </div>
+
+    <div className="sect">NT component health</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Component</th><th>Status</th><th className="r">Last seen</th><th>Type</th></tr></thead>
+        <tbody>
+          {(()=>{
+            const polled = (window.NTData && NTData._componentHealth && NTData._componentHealth.components) || [];
+            const wsMap  = (window.NTData && NTData._wsHealthByComponent) || {};
+            // Merge: collect all unique component_ids, prefer SSE-fresh entry where available
+            const byId = {};
+            polled.forEach(c => { byId[c.component_id] = {...c}; });
+            Object.keys(wsMap).forEach(k => { byId[k] = {...(byId[k]||{}), ...wsMap[k], component_id: k}; });
+            const rows = Object.values(byId);
+            if (!rows.length) return <tr><td colSpan={4} className="dim" style={{textAlign:"center",padding:10}}>No component data — PostgreSQL or SSE required</td></tr>;
+            const stateClass = (st) => {
+              st = (st||"").toUpperCase();
+              return st==="RUNNING" ? "running" : (st==="DEGRADED"||st==="DEGRADING") ? "paused" : (st==="FAULTED"||st==="FAULTING") ? "stopped" : "paused";
+            };
+            const stateLabel = (st) => {
+              st = (st||"").toUpperCase();
+              return st==="RUNNING" ? "Healthy" : st==="DEGRADED" ? "Degraded" : st==="FAULTED" ? "Faulted" : st||"—";
+            };
+            return rows.map((c,i) => {
+              const tsS = c.ts_event ? Math.floor(c.ts_event/1e9) : c.created_at ? Math.floor(new Date(c.created_at).getTime()/1000) : 0;
+              const agoS = tsS ? Math.max(0, Math.floor(Date.now()/1000) - tsS) : null;
+              const agoStr = agoS === null ? "—" : agoS < 60 ? agoS+"s ago" : agoS < 3600 ? Math.floor(agoS/60)+"m ago" : Math.floor(agoS/3600)+"h ago";
+              const sc = stateClass(c.state);
+              return (
+                <tr key={i}>
+                  <td className="mono" style={{fontSize:12}}>{c.component_id||"—"}</td>
+                  <td><span className={"s-dot "+sc}></span>{stateLabel(c.state)}</td>
+                  <td className="r mono dim" style={{fontSize:11}}>{agoStr}</td>
+                  <td className="mono dim" style={{fontSize:11}}>{c.component_type||"—"}</td>
+                </tr>
+              );
+            });
+          })()}
+        </tbody>
+      </table>
+    </div>
+
+    <div className="sect">Data feeds</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Feed</th><th>Interval</th><th className="r">Last fetch</th><th className="r">Rows</th><th>Status</th></tr></thead>
+        <tbody>
+          {NTStore.datafeeds.map((f,i)=>{
+            const stale = f.status === "stale";
+            const chipCls = stale ? "warn" : "pos";
+            const isFunding = (f.feed||"").includes("funding_rates");
+            // funding_rates: flag if stale (>10h = missed cron cycle)
+            const staleFunding = isFunding && stale;
+            return (
+              <tr key={i} style={staleFunding ? {background:"rgba(var(--warn-rgb,200,150,0),0.06)"} : {}}>
+                <td className="mono" style={{fontSize:12}}>{f.feed}{staleFunding && <span className="chip warn" style={{fontSize:9,marginLeft:6}}>MISSED CYCLE</span>}</td>
+                <td className="mono dim" style={{fontSize:11}}>{f.interval}</td>
+                <td className="r mono dim" style={{fontSize:11}}>{$fmt.ago(f.lastFetch)}{f.ageS>0 && <span className="dim" style={{marginLeft:4,fontSize:10}}>{Math.floor(f.ageS/3600)}h ago</span>}</td>
+                <td className="r mono">{(f.rows||0).toLocaleString()}</td>
+                <td><span className={"chip "+chipCls} style={{fontSize:10}}>{f.status.toUpperCase()}</span></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+
+    <V3.DataPipelineSection/>
+
+    <V3.ReconPanel onAction={onAction}/>
+
+    <div className="sect">Instrument locks · system-wide <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>{NTStore.locks.length} active across {(NTStore.strategies||[]).length} strategies</span></div>
+    <V3.LocksTable rows={NTStore.locks} onAction={onAction} showStrat={true}/>
+
+    {(()=>{
+      const diag = window.NTData && NTData._msgbusDiag;
+      if (!diag || !Object.keys(diag).length) return null;
+      const entries = Object.entries(diag).filter(([k])=>k!=="ts_event"&&k!=="ts");
+      return (
+        <div style={{marginTop:16,padding:"8px 14px",border:"1px dashed var(--line)",background:"var(--bg)",fontSize:11}}>
+          <span className="uc dim" style={{fontSize:10,marginRight:8}}>MessageBus diag</span>
+          {entries.slice(0,8).map(([k,v])=>(
+            <span key={k} className="mono dim" style={{marginRight:12}}>{k}={typeof v==="object"?JSON.stringify(v):String(v)}</span>
+          ))}
+        </div>
+      );
+    })()}
+
+    <V3.OrphanPanel onAction={onAction}/>
+  </>);
+}
+
+// ===== Notifications drawer =====
+function NotifDrawer({open, onClose}){
+  if (!open) return null;
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:200}} onClick={onClose}>
+      <div style={{position:"absolute",right:0,top:0,bottom:0,width:380,background:"var(--bg-2)",borderLeft:"1px solid var(--line)",padding:20,overflow:"auto"}} onClick={e=>e.stopPropagation()}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div className="page-title" style={{fontSize:18}}>Alerts</div>
+          <button className="ibtn" onClick={onClose}>Close</button>
+        </div>
+        {NTStore.alerts.map((a,i)=>(
+          <div key={i} style={{padding:"12px 0",borderBottom:"1px solid var(--line)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+              <span className={"chip "+(a.level==="warn"?"warn":"info")} style={{fontSize:10}}>{a.level.toUpperCase()}</span>
+              <span className="mono dim" style={{fontSize:11}}>{$fmt.ago(a.t)}</span>
+            </div>
+            <div style={{fontWeight:500,fontSize:13}}>{a.title}</div>
+            <div className="dim" style={{fontSize:12,marginTop:2}}>{a.body}</div>
+            {a.strat && <div className="mono dim" style={{fontSize:11,marginTop:4}}>{a.strat}</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ===== Mobile bottom nav (fixed) =====
+function MobileBottomNav({route, setRoute, onNotif, onKill, unreadCount}){
+  const root = route.split(":")[0];
+  const isStrategy = root === "strategy";
+  const items = [
+    {id:"portfolio", label:"Portfolio", icon:"⌂", active: root==="portfolio"||isStrategy},
+    {id:"logs",      label:"Logs",      icon:"≡", active: root==="logs"},
+    {id:"health",    label:"Health",    icon:"♥", active: root==="health"},
+    {id:"alerts",    label:"Alerts",    icon:"△", active: false, onClick: onNotif, badge: unreadCount},
+    {id:"kill",      label:"Kill",      icon:"■", active: false, onClick: onKill, danger: true},
+  ];
+  return (
+    <nav className="v2-bottom-nav">
+      {items.map(it=>(
+        <button key={it.id} className={"bn-btn"+(it.active?" on":"")+(it.danger?" danger":"")}
+          onClick={it.onClick || (()=>setRoute(it.id))}>
+          <span className="bn-icon">{it.icon}</span>
+          <span className="bn-label">{it.label}</span>
+          {it.badge>0 && <span className="bn-badge">{it.badge}</span>}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+// ===== Root App =====
+// ═════════════════════════════════════════════════════════════════════════
+// Action dispatcher — maps confirm-dialog action objects to NTBus API calls.
+// Uses title + scope string matching to avoid threading apiCall through
+// every component. Extracts the strategy code from scope and looks up the
+// real backend strategy_id via NTStore.strategies.
+// ═════════════════════════════════════════════════════════════════════════
+function _dispatchAction(action) {
+  if (!action || !window.NTBus) return;
+  const title = String(action.title || "").toLowerCase().trim();
+  const scope = String(action.scope || "");
+  const vals  = action.values || {};
+
+  // Prefer explicit _strategyId, fall back to extracting from scope
+  const scopeHead = scope.split(/[·\-]/)[0].trim();
+  const strat = (window.NTStore && NTStore.strategies || []).find(s =>
+    s.code === scopeHead || s.id === scopeHead ||
+    (scopeHead && (s.name||"").startsWith(scopeHead))
+  );
+  const sid = action._strategyId || (strat && strat.id);
+
+  try {
+    // ── Strategy lifecycle ───────────────────────────────────────────────
+    if (title === "start strategy"       && sid) return NTBus.startStrategy(sid);
+    if (title === "stop strategy"        && sid) return NTBus.stopStrategy(sid);
+    if (title === "pause entries"        && sid) return NTBus.pauseStrategy(sid);
+    if (title === "resume entries"       && sid) return NTBus.resumeStrategy(sid);
+    if (title.startsWith("reload config") && sid) return NTBus.reloadConfig(sid);
+    if (title.startsWith("reset drawdown halt") && sid) return NTBus.resetHalt(sid);
+    if (title === "reset halt"           && sid) return NTBus.resetHalt(sid);
+
+    // ── Per-leg exit — MUST be before the generic force-exit matcher ─────
+    // Closes ONLY the specific position whose _tradeId is threaded in.
+    if (title === "force-exit leg" && sid) {
+      const ot = vals.orderType || "market";
+      const tradeId = action._tradeId || "all";
+      if (!action._tradeId) {
+        NTBus.toast("Force-exit leg", "Missing position ID — falling back to Emergency close", "warn");
+      }
+      return NTBus.forceExit(sid, tradeId, ot);
+    }
+
+    // ── Force-exit (whole strategy) ──────────────────────────────────────
+    if ((title.startsWith("force-exit") || title === "force exit all" || title.startsWith("emergency close")) && sid) {
+      const ot = vals.orderType || "market";
+      return NTBus.forceExit(sid, "all", ot);
+    }
+
+    // ── Kill-strategy (per-strategy emergency halt) ──────────────────────
+    if (title === "kill strategy" && sid) {
+      return NTBus.forceExit(sid, "all", "market")
+        .then(() => NTBus.pauseStrategy(sid));
+    }
+
+    // ── KILL SWITCH FLAT (from kill-banner "Flat now") ───────────────────
+    // Fan-out forceExit across every running strategy, then arm the halt.
+    if (title === "kill switch flat") {
+      return NTBus.killSwitchFlat();
+    }
+
+    // ── Global kill switch (arm: set every strategy to HALTED) ───────────
+    if (title.includes("kill switch") && !title.includes("reset")) {
+      return NTBus.killSwitch();
+    }
+
+    // ── Reset kill switch (set every strategy back to ACTIVE) ────────────
+    if (title === "reset kill switch") {
+      return NTBus.resetKillSwitch();
+    }
+
+    // ── Lock clear — strict match (was too broad before) ─────────────────
+    if (title === "clear lock") {
+      const lock = (NTStore.locks || []).find(l => scope.includes(l.sym));
+      if (lock && lock._id) return NTBus.deleteLock(lock._sid, lock._id);
+      NTBus.toast("Clear lock", "Lock not found in current view", "warn");
+      return;
+    }
+
+    // ── Add lock (from LocksTable "Lock" button) ─────────────────────────
+    if (title === "add lock" && sid) {
+      const pair = vals.pair || action._symbol;
+      const hours = Number(vals.hours) || 1;
+      const reason = vals.reason || "manual";
+      if (!pair) { NTBus.toast("Add lock", "Missing symbol", "warn"); return; }
+      return NTBus.addLock(sid, pair, hours, reason);
+    }
+
+    // ── Notification config toggle ───────────────────────────────────────
+    if (title.startsWith("toggle notif ") && vals.__notif_key) {
+      return NTBus.setNotifConfig(vals.__notif_key, !!vals.__notif_enabled);
+    }
+
+    // ── View container logs (Health page) ────────────────────────────────
+    if (title === "view logs" && action._container) {
+      return NTBus.showContainerLogs(action._container);
+    }
+
+    // ── Reconciliation ────────────────────────────────────────────────────
+    if (title === "reconcile all strategies" || title === "run reconciliation") {
+      return NTBus.reconcileAll();
+    }
+    if ((title === "reconcile now" || title === "force reconciliation") && sid) {
+      return NTBus.reconcileStrategy(sid);
+    }
+    if (title === "reconcile leg" && sid) {
+      return NTBus.reconcileStrategy(sid);  // same as per-sid; backend uses symbol context
+    }
+    if (title.startsWith("adopt unmanaged position")) {
+      // scope format: "S11 · MATIC-spot"  →  extract symbol after the middle-dot
+      const sym = action._symbol || (scope.split("·")[1] || "").trim();
+      return NTBus.reconAdopt(sid, {
+        symbol: sym, direction: action._direction || vals.direction || "long",
+        qty: Number(vals.qty) || action._qty || 0,
+        entry_price: Number(vals.entry_price) || action._entry || 0,
+      });
+    }
+    if (title.startsWith("accept exchange size")) {
+      const sym = action._symbol || (scope.split("·")[1] || "").trim();
+      return NTBus.reconAccept(sid, {
+        symbol: sym, direction: action._direction || vals.direction || "long",
+        qty: Number(vals.qty) || action._qty || 0,
+      });
+    }
+
+    // ── P3-4: Orphan control ─────────────────────────────────────────────
+    if (action._orphanAction === "mark-closed" && Array.isArray(action._orphanIds)) {
+      return NTBus.markOrphansClosed(action._orphanIds);
+    }
+    if (action._orphanAction === "purge" && Array.isArray(action._orphanIds)) {
+      return NTBus.purgeOrphans(action._orphanIds);
+    }
+
+    // ── Per-position ──────────────────────────────────────────────────────
+    if (title === "modify stop" && sid && action._tradeId) {
+      if (vals.new_sl == null) { NTBus.toast("Modify stop", "Missing new SL price", "warn"); return; }
+      return NTBus.modifyStop(sid, action._tradeId, Number(vals.new_sl));
+    }
+    if (title === "reduce size" && sid && action._tradeId) {
+      const pct = vals.reducePct || vals.reduce_pct;
+      if (!pct) { NTBus.toast("Reduce size", "Missing percentage", "warn"); return; }
+      return NTBus.reducePosition(sid, action._tradeId, pct, null);
+    }
+
+    // ── Failed Entries: Retry / Modify / Skip ─────────────────────────────
+    if ((title === "retry failed entry" || title === "retry with modifications") && sid) {
+      return NTBus.resubmitOrder(sid, {
+        symbol: action._symbol, side: action._side, qty: action._qty,
+        order_type: vals.order_type || "market",
+        limit_price: vals.limit_price,
+      });
+    }
+    if (title === "skip failed entry") {
+      // Client-side dismiss only — persisted per-user via localStorage
+      try {
+        const key = "v3.failed.dismissed";
+        const cur = new Set(JSON.parse(localStorage.getItem(key) || "[]"));
+        if (action._id) cur.add(action._id);
+        localStorage.setItem(key, JSON.stringify([...cur]));
+      } catch (e) {}
+      NTBus.toast("Dismissed", "Entry hidden from view", "info");
+      // Re-filter the table without a round-trip
+      if (NTBus.refreshFailedEntries) NTBus.refreshFailedEntries();
+      return;
+    }
+
+    // ── Container ops ─────────────────────────────────────────────────────
+    if (title === "restart container" && (action._container || scope)) {
+      const name = action._container || scope.trim();
+      return NTBus.restartContainer(name);
+    }
+    if (title === "stop container" && (action._container || scope)) {
+      const name = action._container || scope.trim();
+      return NTBus.stopContainer(name);
+    }
+    if (title === "view logs" && (action._container || scope)) {
+      return NTBus.showContainerLogs(action._container || scope.trim());
+    }
+
+    // ── Admin / system ────────────────────────────────────────────────────
+    if (title === "clear stale heartbeats") return NTBus.clearStaleHeartbeats();
+    if (title === "restart manager process") return NTBus.restartManager();
+    if (title === "run migrations") return NTBus.pgMigrate();
+    if (title === "backup now") return NTBus.pgBackup();
+    if (title === "vacuum analyze") return NTBus.pgVacuum();
+    if (title === "download system logs") return NTBus.downloadLogArchive(24);
+
+    // ── Final fallback — honest (was "logged", which was a lie) ──────────
+    NTBus.toast(action.title, "Not yet wired — no action taken", "warn");
+  } catch (e) {
+    NTBus.toast("Action failed", (e && e.message) || String(e), "neg");
+  }
+}
+
+function App(){
+  const [theme,setTheme] = useState(()=>localStorage.getItem("v2.theme")||"paper-dark");
+  const [route,setRoute] = useState(()=>localStorage.getItem("v2.route")||"portfolio");
+  const [pending,setPending] = useState(null); // confirm dialog
+  const [notif,setNotif] = useState(false);
+  const [killArmed,setKillArmed] = useState(false);
+  const [mobileNav,setMobileNav] = useState(false);
+  const [_tick,_setTick] = useState(0); // bumped by window._ntForceUpdate on real-data change
+  const [readIds,setReadIds] = useState(()=>{
+    try { return new Set(JSON.parse(localStorage.getItem("v3.notif.read")||"[]")); } catch(e){ return new Set(); }
+  });
+  const markRead = (id) => setReadIds(s => { const n = new Set(s); n.add(id); try { localStorage.setItem("v3.notif.read", JSON.stringify([...n])); } catch(e){} return n; });
+  const markAllRead = () => { const n = new Set((NTStore.notifFeed||[]).map(x=>x.id||x.t)); setReadIds(n); try { localStorage.setItem("v3.notif.read", JSON.stringify([...n])); } catch(e){} };
+  const unreadCount = (NTStore.notifFeed||[]).filter(n => !readIds.has(n.id||n.t)).length;
+
+  // Register global force-update hook — nt_data.js calls this after fetch + on SSE events
+  useEffect(()=>{
+    window._ntForceUpdate = () => _setTick(t => t + 1);
+    window.__nuiReactRendered = true;
+    return () => { if (window._ntForceUpdate) window._ntForceUpdate = null; };
+  },[]);
+
+  // Sync kill switch with backend state
+  useEffect(()=>{
+    if (window.NTStore && NTStore.manager && NTStore.manager.killSwitch) setKillArmed(true);
+  },[_tick]);
+
+  useEffect(()=>{document.documentElement.setAttribute("data-theme",theme);localStorage.setItem("v2.theme",theme);},[theme]);
+  useEffect(()=>{localStorage.setItem("v2.route",route);},[route]);
+
+  const onAction = (opts) => setPending(opts);
+  const doConfirm = (action) => { setPending(null); _dispatchAction(action); };
+
+  const handleKill = () => {
+    if (killArmed) { setKillArmed(false); return; }
+    setPending({
+      title:"Arm kill switch", scope:"All strategies", severity:"high",
+      description:"Publish kill_switch=true via MessageBus. Every strategy pauses entries. Open positions retained. Requires second confirmation to flat.",
+      effects:["All strategies → ENTRIES PAUSED","MessageBus kill_switch signal → true","PG nui_metadata row updated","Topbar banner shown until disarmed"],
+      confirmWord:"KILL", confirmLabel:"Arm kill switch",
+      __onConfirm: () => setKillArmed(true),
+    });
+  };
+  const handleFlat = () => {
+    const running = ((window.NTStore && NTStore.strategies) || []).filter(s => s.status === "running" || s.status === "paused");
+    const posCount = ((window.NTStore && NTStore.positions) || []).length;
+    setPending({
+      title:"KILL SWITCH FLAT",
+      scope:"ALL · "+running.length+" strategies · "+posCount+" positions",
+      severity:"high",
+      description:"Flatten every open position across every running strategy via MARKET orders, then halt entries. This is irreversible mid-flight. Requires typed confirmation.",
+      effects:[posCount+" positions → MARKET-CLOSE","Unrealised P&L → realised","All "+running.length+" strategies → HALTED","Kill-switch banner remains until Disarm"],
+      confirmWord:"FLAT", confirmLabel:"Flatten all",
+    });
+  };
+  const onConfirmWrapped = (a) => { if (a.__onConfirm) a.__onConfirm(); doConfirm(a); };
+
+  const root = route.split(":")[0];
+  const sid = route.split(":")[1];
+
+  return (<>
+    <Topbar route={route} setRoute={setRoute} theme={theme} setTheme={setTheme}
+      killArmed={killArmed} setKillArmed={setKillArmed} onKill={handleKill} onFlat={handleFlat}
+      onNotif={()=>setNotif(true)} mobileNav={mobileNav} setMobileNav={setMobileNav}
+      unreadCount={unreadCount}/>
+    <main className="v2-main">
+      {(root==="portfolio") && <PortfolioPage setRoute={setRoute} onAction={onAction}/>}
+      {root==="strategy" && <StrategyPage sid={sid} setRoute={setRoute} onAction={onAction}/>}
+      {root==="logs" && <LogsReportsPage/>}
+      {root==="health" && <HealthPage onAction={onAction}/>}
+    </main>
+    <MobileBottomNav route={route} setRoute={setRoute} onNotif={()=>setNotif(true)} onKill={handleKill} unreadCount={unreadCount}/>
+    <ConfirmDialog action={pending} onConfirm={onConfirmWrapped} onCancel={()=>setPending(null)}/>
+    <V3.BellPopover open={notif} onClose={()=>setNotif(false)} setRoute={setRoute}
+      readIds={readIds} onMarkRead={markRead} onMarkAllRead={markAllRead}/>
+    <V3.V3TweaksPanel/>
+  </>);
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);

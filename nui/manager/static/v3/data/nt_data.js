@@ -1,0 +1,2103 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// NautilusUI V3 — Live Data Layer
+// ═══════════════════════════════════════════════════════════════════════════
+// All data displayed in the UI originates exclusively from the backend API
+// and SSE event stream. No synthetic or default data is used.
+//
+// Lifecycle:
+//   1. window.NTStore initialised with clean empty defaults (this file, below)
+//   2. Auto-login attempt on page load (existing session cookie?)
+//   3. If fails → login overlay; user enters password → POST /api/v1/token/login
+//   4. On success → hide overlay → fetchAllData() → show #root
+//   5. connectSSE() subscribes to /api/v1/events for live updates
+//   6. Periodic fetchAllData every 30 s keeps non-SSE data fresh
+//
+// NTStore field ownership:
+//   strategies, positions, summary → /api/v1/portfolio
+//   regime                         → /api/v1/regime
+//   systemHealth                   → /api/v1/admin/health
+//   account                        → /api/v1/account-state  (+ SSE account_state)
+//   riskEngine                     → /api/v1/risk-status + /api/v1/risk/rejections
+//                                  + /api/v1/risk/max-notionals + /api/v1/risk/rate-utilization
+//   fills, locks, equity,          → per-strategy endpoints
+//     pnlPeriods, execQuality,
+//     config
+//   notifFeed, alerts              → /api/v1/notifications/feed
+//   audit                          → /api/v1/audit
+//   containers                     → /api/v1/admin/containers
+//   datafeeds                      → /api/v1/admin/datafeeds
+//   dataPipeline                   → /api/v1/admin/sse_clients + pg_subscribers
+//                                  + upnl_stream_metrics (portfolioStats derived)
+//   nuiMetadata                    → /api/v1/admin/nui_metadata
+//   session, notifSettings         → /api/v1/admin/session + notifications/config
+//   ticker                         → /api/v1/quotes  (+ SSE quote_tick)
+//   orderEvents                    → /api/v1/reports/order-events
+//   failedEntries                  → /api/v1/reports/failed-entries
+//   manager.killSwitch             → derived from nuiMetadata[kill_switch]
+//   manager.staleHeartbeats        → derived from strategies heartbeatAgoS
+//   runbooks                       → static operational reference (defined here)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── NTStore — live application data store (clean empty initial state) ────
+// JSX components read exclusively from window.NTStore.
+// fetchAllData() and SSE handlers overwrite these fields with real backend data.
+// If a fetch fails the field stays at its empty default — never falls back to
+// synthesized data.
+window.NTStore = {
+  // ── Core trading data ──────────────────────────────────────────────────
+  strategies:    [],
+  positions:     [],
+  failedEntries: [],
+  fills:         [],
+  locks:         [],
+  orderEvents:   [],
+  ticker:        [],
+  equity:        {},
+
+  // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
+  summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
+
+  // ── Regime classifier ─────────────────────────────────────────────────
+  regime: {
+    state: "—", stateLabel: "—", btcPrice: 0, btcSma200: 0,
+    atrRank: 0, volThreshold: 0.4, longMult: 0, shortMult: 0,
+    asOf: 0, history: [],
+  },
+
+  // ── Account ───────────────────────────────────────────────────────────
+  account: {
+    asOf: 0, total: 0, free: 0, used: 0, marginRatio: 0,
+    balances: [], transfers: [],
+  },
+
+  // ── Risk engine ───────────────────────────────────────────────────────
+  riskEngine: { perStrategy: [], rejections: [] },
+
+  // ── System health ─────────────────────────────────────────────────────
+  systemHealth: {
+    ntCore:      { state: "—", detail: "" },
+    pg:          { state: "—", detail: "" },
+    sqlite:      { state: "—", detail: "" },
+    binanceWS:   { state: "—", detail: "" },
+    binanceREST: { state: "—", detail: "" },
+    sse:         { state: "—", detail: "", clients: 0 },
+    recon:       { state: "—", detail: "", lastRunS: 0, symbolsChecked: 0, conflicts: 0 },
+    manager:     { state: "—", detail: "" },
+  },
+
+  // ── Containers + infrastructure ───────────────────────────────────────
+  containers: [],
+  datafeeds:  [],
+
+  // ── Data pipeline ─────────────────────────────────────────────────────
+  dataPipeline: {
+    sseClients:     [],
+    sseTopics:      [],
+    upnlStream:     { freshS: 0, inEvtS: 0, outEvtS: 0, lagP95Ms: 0, compStates: {} },
+    pgSubs:         [],
+    portfolioStats: { lastPublishS: 0, computeMs: 0, clientsReceiving: 0 },
+  },
+
+  // ── Notifications + audit ─────────────────────────────────────────────
+  notifFeed:     [],
+  alerts:        [],
+  notifSettings: {},
+  audit:         [],
+
+  // ── Per-strategy analytics ────────────────────────────────────────────
+  pnlPeriods:  {},
+  execQuality: [],
+  config:      [],
+
+  // ── Operator controls ─────────────────────────────────────────────────
+  manager: { killSwitch: false, staleHeartbeats: [] },
+
+  // ── Session + metadata ────────────────────────────────────────────────
+  session: {
+    user: "—", role: "operator", loginAt: 0, lastActivity: 0,
+    sessionTimeoutMin: 60, csrfOk: false, mfaOk: false,
+  },
+  nuiMetadata: [],
+
+  // ── Runbooks (P2-5: full V2 content ported to V3) ─────────────────────
+  // Static operational reference — nine on-call playbooks. Displayed by
+  // RunbooksPage under the Logs & Reports route.
+  runbooks: [
+    { code: "RB-01", title: "Container restart loop", rto: "< 5 min", severity: "high",
+      symptoms: [
+        "Container exits with non-zero status every <60s",
+        "docker ps shows restart count climbing",
+        "Health alerts in Telegram every minute",
+      ],
+      steps: [
+        "Pull last 200 log lines: docker logs <name> --tail 200",
+        "Identify import error / config parse error / missing secret",
+        "If secret missing: verify /run/secrets/<name> exists",
+        "If config parse: validate YAML with yq eval <file>",
+        "Apply fix, rebuild image if needed, then start_stack.sh",
+        "Confirm restart count = 0 after 5 minutes",
+      ],
+      escalate: "If loop persists after 2 restart fixes, trigger kill-switch for that strategy and page on-call." },
+    { code: "RB-02", title: "Container unhealthy", rto: "< 3 min", severity: "high",
+      symptoms: [
+        "Healthcheck failing but container running",
+        "/health endpoint returns non-200",
+        "No heartbeat in NautilusUI for >2 min",
+      ],
+      steps: [
+        "Check health-monitor feed in dashboard",
+        "Inspect container logs for the last heartbeat emit",
+        "If stuck event loop: docker restart <name>",
+        "Verify PG + Redis reachability from the container",
+        "If still failing, fall through to RB-01",
+      ],
+      escalate: "If multiple containers go degraded simultaneously, suspect network." },
+    { code: "RB-03", title: "Stuck order (pending > 2h)", rto: "< 10 min", severity: "med",
+      symptoms: [
+        "Order rows in PG with state=PENDING > 2h",
+        "Exchange shows no open order at same client_order_id",
+      ],
+      steps: [
+        "SELECT * FROM orders WHERE state='PENDING' AND created_at < now() - '2 hour'",
+        "Reconcile with exchange via /reconcile endpoint",
+        "If exchange never saw it: mark order FAILED, re-queue as retry",
+        "If exchange filled silently: mark FILLED, backfill fill row",
+      ],
+      escalate: "If reconciliation fails >3 orders, freeze entries for that strategy." },
+    { code: "RB-04", title: "Stale data (OHLCV/funding > 2h)", rto: "< 15 min", severity: "med",
+      symptoms: [
+        "Data freshness card showing red/warn",
+        "Strategy skipping signals: marketdata stale",
+      ],
+      steps: [
+        "Check at-binance-data-updater container logs",
+        "Verify Binance public API reachability",
+        "Kick manual fetch: python fetch_ohlcv.py --force",
+        "Validate row counts match expected universe size",
+      ],
+      escalate: "If CoinGecko + CMC both stale, switch to backup feed (Tier 2)." },
+    { code: "RB-05", title: "Drawdown alert", rto: "< 5 min", severity: "high",
+      symptoms: [
+        "Per-strategy drawdown < -15%",
+        "KILL_SWITCH_TRIGGERED fired in Telegram",
+      ],
+      steps: [
+        "Do NOT resume immediately. Let 1h cooldown finish",
+        "Confirm equity peak is legit (not stale, not 2x initial)",
+        "Audit last 20 fills for outlier slippage",
+        "If kill looks correct: page for strategy post-mortem",
+        "If false trigger (case D drift): correct peak_seeded_at",
+      ],
+      escalate: "Do not override the 1h cooldown without second-operator sign-off." },
+    { code: "RB-06", title: "Funding rate spike", rto: "< 10 min", severity: "med",
+      symptoms: [ "Funding rate > 0.08% per 8h on any open pair" ],
+      steps: [
+        "Identify affected symbol via dashboard Alerts",
+        "If S7 C&C: this is the trade — verify rho_ann > threshold",
+        "If NOT S7: consider force-exit with /force_exit <sym>",
+        "Watch next funding tick to confirm normalized",
+      ],
+      escalate: "If spike > 0.5% per 8h, auto force-exit via kill." },
+    { code: "RB-07", title: "Calibration failed", rto: "< 15 min", severity: "low",
+      symptoms: [
+        "TRIGGER_CALIBRATION command no-ops",
+        "Calibration metrics missing in last log",
+      ],
+      steps: [
+        "Check _force_calibrate flag propagated from command bus",
+        "Re-issue calibration via NautilusUI controls",
+        "Inspect calibration output file for NaN / sentinel values",
+      ],
+      escalate: "If 2 consecutive calibrations fail, pause entries for that strategy." },
+    { code: "RB-08", title: "Circuit breaker active", rto: "< 5 min", severity: "high",
+      symptoms: [
+        "_halted=True in strategy_state",
+        "Entries silently rejected",
+      ],
+      steps: [
+        "Open Controls for affected strategy",
+        "Review trigger: drawdown, kill-switch, operator pause",
+        "To resume: /resume via Telegram OR UI resume",
+        "Capital truth source must match before resume",
+      ],
+      escalate: "Do not resume if equity_peak was reset in last 10min." },
+    { code: "RB-09", title: "Slippage anomaly (> 2%)", rto: "< 20 min", severity: "med",
+      symptoms: [
+        "Fill slippage > 2% vs signal price",
+        "Audit row flags slippage_anomaly=true",
+      ],
+      steps: [
+        "Open Audit Trail, filter by strategy + last hour",
+        "Compare mark price at signal-time vs fill price",
+        "If liquidity thin: enable use_post_only=True for pair",
+        "If exchange latency: check at-binance-data-updater lag",
+      ],
+      escalate: "If anomaly persists across multiple symbols, suspect exchange issue; freeze entries." },
+  ],
+};
+
+(function () {
+  "use strict";
+
+  // ─── Login state + access token ───────────────────────────────────────────
+  var _accessToken = null;
+  var _refreshToken = null;
+
+  function hideLoginOverlay() {
+    var o = document.getElementById("login-overlay");
+    if (o) { o.classList.add("hidden"); o.style.display = "none"; }
+    var root = document.getElementById("root");
+    if (root) root.style.display = "";
+  }
+  function showLoginOverlay(msg) {
+    var o = document.getElementById("login-overlay");
+    if (o) { o.classList.remove("hidden"); o.style.display = ""; }
+    var root = document.getElementById("root");
+    if (root) root.style.display = "none";
+    var err = document.getElementById("login-err");
+    if (err && msg !== undefined) err.textContent = msg || "";
+  }
+
+  function doLogin() {
+    var pw = (document.getElementById("login-pw") || {}).value || "";
+    var btn = document.getElementById("login-btn");
+    if (btn) btn.disabled = true;
+    showLoginOverlay("");
+    fetch("/api/v1/token/login", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password: pw}),
+      credentials: "same-origin",
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 401 ? "Wrong password" : ("HTTP " + r.status));
+      return r.json();
+    }).then(function (d) {
+      _accessToken = d.access_token;
+      _refreshToken = d.refresh_token;
+      hideLoginOverlay();
+      bootApp();
+    }).catch(function (e) {
+      showLoginOverlay(e.message || "Login failed");
+    }).finally(function () {
+      if (btn) btn.disabled = false;
+    });
+  }
+  window.__nt_doLogin = doLogin;
+
+  // Wire the login form once DOM is ready (script loads before <body> ends)
+  function _wireLoginForm() {
+    var btn = document.getElementById("login-btn");
+    var pw = document.getElementById("login-pw");
+    var toggle = document.getElementById("login-pw-toggle");
+    var reset = document.getElementById("login-pw-reset");
+    var forgot = document.getElementById("login-forgot");
+    var help = document.getElementById("login-help");
+    var helpClose = document.getElementById("login-help-close");
+
+    if (btn) btn.addEventListener("click", doLogin);
+    if (pw) pw.addEventListener("keydown", function (e) { if (e.key === "Enter") doLogin(); });
+
+    // Eye icon: toggle password visibility
+    if (toggle && pw) {
+      toggle.addEventListener("click", function () {
+        var showing = pw.type === "text";
+        pw.type = showing ? "password" : "text";
+        // Swap SVG icon (eye / eye-off)
+        toggle.innerHTML = showing
+          ? '<svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+        toggle.setAttribute("title", showing ? "Show password" : "Hide password");
+        pw.focus();
+      });
+    }
+
+    // Reset/clear button: wipe password field + error, refocus
+    if (reset && pw) {
+      reset.addEventListener("click", function () {
+        pw.value = "";
+        pw.type = "password";
+        var err = document.getElementById("login-err");
+        if (err) err.textContent = "";
+        // Also re-enable submit if rate-limit-disabled
+        if (btn) btn.disabled = false;
+        pw.focus();
+      });
+    }
+
+    // Forgot password → show help panel (no automated reset — requires operator)
+    if (forgot && help) {
+      forgot.addEventListener("click", function () { help.style.display = "flex"; });
+    }
+    if (helpClose && help) {
+      helpClose.addEventListener("click", function () { help.style.display = "none"; });
+    }
+    if (help) {
+      help.addEventListener("click", function (e) { if (e.target === help) help.style.display = "none"; });
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", _wireLoginForm);
+  } else {
+    _wireLoginForm();
+  }
+
+  // ─── Authenticated fetch helper ───────────────────────────────────────────
+  function apiFetch(url, opts) {
+    opts = opts || {};
+    opts.credentials = "same-origin";
+    if (!opts.headers) opts.headers = {};
+    if (_accessToken) opts.headers["Authorization"] = "Bearer " + _accessToken;
+    if (opts.method && opts.method !== "GET") {
+      var csrf = (document.cookie.match(/(?:^|;\s*)(?:nautilus_csrf|nt_csrf)=([^;]*)/) || [])[1];
+      if (csrf) opts.headers["X-CSRF-Token"] = csrf;
+    }
+    return fetch(url, opts).then(function (r) {
+      if (r.status === 401) {
+        showLoginOverlay("Session expired");
+        throw new Error("Session expired");
+      }
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var msg = "";
+          try { var j = JSON.parse(t || "{}"); msg = (j && (j.detail || j.message)) ? String(j.detail || j.message) : String(t || ""); }
+          catch (_e) { msg = String(t || ""); }
+          msg = msg || ("HTTP " + r.status + " " + (r.statusText || ""));
+          throw new Error(msg);
+        });
+      }
+      return r;
+    });
+  }
+
+  // ─── Utility helpers (mirror V2) ───────────────────────────────────────────
+  function _num(v) {
+    if (v == null) return null;
+    var n = (typeof v === "number") ? v : Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function _firstNum() {
+    for (var i = 0; i < arguments.length; i++) {
+      var n = _num(arguments[i]);
+      if (n != null) return n;
+    }
+    return null;
+  }
+  function _parseTs(ts) {
+    if (!ts) return null;
+    if (typeof ts === "number") return ts > 1e12 ? ts : ts * 1000;
+    var s = String(ts);
+    if (s.indexOf("T") !== -1 && !s.endsWith("Z")) s += "Z";
+    var n = Date.parse(s);
+    return Number.isFinite(n) ? n : null;
+  }
+  function _symRoot(v) {
+    var s = String(v || "").toUpperCase();
+    if (!s) return "";
+    if (s.indexOf(".") !== -1) s = s.split(".")[0];
+    if (s.indexOf("-") !== -1) s = s.split("-")[0];
+    if (s.endsWith("USDT")) s = s.slice(0, -4);
+    s = s.replace(/^1000/, "");
+    return s;
+  }
+  function _normDir(v) {
+    var d = String(v || "").toLowerCase();
+    if (d === "buy") return "long";
+    if (d === "sell") return "short";
+    return d;
+  }
+
+  // ─── Status mapping (backend → NTStore color + status enum) ──────────────────
+  //   backend: online | offline | paused | error | restarting
+  //   NTStore:    running | paused | stopped | paper | stopped_entries
+  function _mapStatus(backendStatus) {
+    var s = String(backendStatus || "").toLowerCase();
+    if (s === "online") return "running";
+    if (s === "offline") return "stopped";
+    if (s === "error") return "stopped";
+    if (s === "restarting") return "stopped";
+    if (s === "paused") return "paused";
+    return s || "stopped";
+  }
+
+  // Map recon_status values → NTStore enum { confirmed, pending, conflict, unmanaged }
+  function _mapRecon(s) {
+    var v = String(s || "").toLowerCase();
+    if (v === "confirmed" || v === "ok" || v === "clean") return "confirmed";
+    if (v === "pending" || v === "probation") return "pending";
+    if (v === "conflict" || v === "drift" || v === "mismatch") return "conflict";
+    if (v === "unmanaged" || v === "orphan") return "unmanaged";
+    return "confirmed";
+  }
+
+  // Humanize age from an ISO entry_time
+  function _ageFromTs(iso) {
+    var ms = _parseTs(iso);
+    if (!ms) return "—";
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + "d " + (h < 10 ? "0" + h : h) + "h";
+    if (h > 0) return h + "h " + (m < 10 ? "0" + m : m) + "m";
+    return m + "m";
+  }
+
+  // Derive short strategy code (e.g., "S6") from a display_name or id
+  function _deriveCode(displayName, id, idx) {
+    var src = String(displayName || id || "").trim();
+    var m = src.match(/\b(s\d{1,3})\b/i);
+    if (m) return m[1].toUpperCase();
+    m = src.match(/(V\d+[A-Z]?)/i);
+    if (m) return m[1].toUpperCase();
+    // Fallback: first 3 chars of display, uppercase
+    return (src.slice(0, 3) || ("S" + (idx + 1))).toUpperCase();
+  }
+
+  // Map backend strategy_id → short code for this session (memoized)
+  var _sidToCode = {};
+  function _codeForStrategy(sid) {
+    return _sidToCode[sid] || sid;
+  }
+
+  // ─── Transforms ─────────────────────────────────────────────────────────
+  // Each transform reads from backend response shape and writes to NTStore shape,
+  // mutating NTStore.* arrays in place so V3 components pick up new data.
+
+  function _transformStrategies(portfolioResp) {
+    var strategies = portfolioResp && portfolioResp.strategies || [];
+    var equityMap = portfolioResp && portfolioResp.equity || {};
+    _sidToCode = {};
+    var out = strategies.map(function (s, idx) {
+      var eq = equityMap[s.id] || {};
+      var code = _deriveCode(s.display_name, s.id, idx);
+      _sidToCode[s.id] = code;
+      return {
+        id:                 s.id,
+        code:               code,
+        name:               s.display_name || s.id,
+        venue:              s.venue || "—",
+        mode:               s.mode || "dry",
+        container:          s.id,
+        status:             _mapStatus(s.status),
+        _backendStatus:     s.status,
+        uptimeHrs:          0,
+        memMb:              0,
+        cpuPct:             0,
+        equity:             _num(eq.equity) || 0,
+        initEquity:         _num(s.initial_equity) || 0,
+        peakEquity:         _num(s.equity_peak) || _num(eq.equity) || 0,
+        pnlToday:           0,
+        pnlTodayPct:        0,
+        pnlRealisedToday:   0,
+        pnlUnrealised:      _num(eq.open_pnl) || 0,
+        pnl7d:              0,
+        pnl7dPct:           0,
+        pnlMtd:             0,
+        sharpe:             0,
+        mdd:                _num(eq.drawdown_pct) || 0,
+        calmar:             0,
+        trades:             0,
+        openPositions:      0,
+        maxLong:            0,
+        maxShort:           0,
+        lastSignal:         _parseTs(s.last_heartbeat ? s.last_heartbeat * 1000 : null) || Date.now(),
+        description:        s.version ? ("v" + s.version) : "",
+        color:              "emerald",
+        metadata: {
+          class:        s.id,
+          gitSha:       String(s.version || "—"),
+          ymlHash:      "—",
+          deployedAt:   _parseTs(s.registered_at ? s.registered_at * 1000 : null) || Date.now(),
+          deployer:     "—",
+          barPeriod:    "—",
+          universeSize: 0,
+          lastYmlChange: null,
+        },
+        heartbeatAgoS: (function () {
+          var hb = _parseTs(s.last_heartbeat ? s.last_heartbeat * 1000 : null);
+          return hb ? Math.max(0, Math.round((Date.now() - hb) / 1000)) : 9999;
+        })(),
+        reconcile: { state: "clean", lastRunS: 0, confirmed: 0, pending: 0, conflict: 0, unmanaged: 0 },
+      };
+    });
+    return out;
+  }
+
+  function _transformPositions(portfolioResp) {
+    var trades = portfolioResp && portfolioResp.open_trades || [];
+    var out = trades.map(function (t) {
+      var entry = _firstNum(t.entry_price, t.open_rate, t.avg_px_open);
+      var qty = _firstNum(t.amount, t.qty, t.quantity);
+      var dir = _normDir(t.direction || t.trade_direction);
+      var ltp = _firstNum(t.last_price, t.current_price);
+      var pnl = _firstNum(t.unrealized_pnl, t.pnl_abs, t.profit_abs);
+      var pnlPct = 0;
+      if (pnl != null && entry != null && qty != null && entry > 0 && qty > 0) {
+        pnlPct = (pnl / (entry * qty)) * 100;
+      }
+      return {
+        sym:   String(t.symbol || t.instrument_id || "—"),
+        strat: _codeForStrategy(t.strategy_id),
+        strategy_id: t.strategy_id,
+        dir:   dir,
+        qty:   qty || 0,
+        entry: entry || 0,
+        ltp:   ltp || 0,
+        pnl:   pnl || 0,
+        pnlPct: pnlPct,
+        // Forward-compatible: picks up PositionMetadataMixin fields once PG surfaces them.
+        // Until then, all three stay null and render as "—".
+        stop:  _firstNum(t.stop_price, t.sl_price, t.hard_floor_stop),
+        atr:   _firstNum(t.atr, t.atr_value, t.metadata_atr),
+        liq:   _firstNum(t.liq_price, t.liquidation_price),
+        recon: _mapRecon(t.recon_status),
+        tif:   String(t.tif || "GTC"),
+        age:   _ageFromTs(t.entry_time),
+        _iid:  t.instrument_id || "",
+        _nt_position_id: t.nt_position_id || "",
+      };
+    });
+    return out;
+  }
+
+  function _transformRegime(r) {
+    // Backend shape already matches NTStore shape mostly
+    return {
+      state:        r.state || "—",
+      stateLabel:   r.stateLabel || r.state_label || "Unknown",
+      btcPrice:     _num(r.btcPrice || r.btc_price) || 0,
+      btcSma200:    _num(r.btcSma200 || r.btc_sma200) || 0,
+      atrRank:      _num(r.atrRank || r.atr_rank) || 0,
+      volThreshold: _num(r.volThreshold || r.vol_threshold) || 0.4,
+      longMult:     _num(r.longMult || r.long_mult) || 0,
+      shortMult:    _num(r.shortMult || r.short_mult) || 0,
+      asOf:         _num(r.asOf || r.as_of) || Date.now(),
+      history:      Array.isArray(r.history) ? r.history : [],
+    };
+  }
+
+  function _transformAudit(rows) {
+    // Backend rows: {id, ts, source, actor, strategy_id, action, payload, result, detail, command_id}
+    // Mock shape:  {t, user, action, target, severity, ip, note}
+    if (!Array.isArray(rows)) return [];
+    return rows.map(function (r) {
+      var tsMs = _num(r.ts);
+      if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+      var sev = "low";
+      var result = String(r.result || "").toLowerCase();
+      if (result === "failed" || result === "denied") sev = "high";
+      else if (result === "success") sev = "low";
+      return {
+        t:        tsMs || Date.now(),
+        user:     String(r.actor || r.source || "system"),
+        action:   String(r.action || "—"),
+        target:   String(r.strategy_id || "system"),
+        severity: sev,
+        ip:       String(r.source || "—"),
+        note:     String(r.detail || ""),
+      };
+    });
+  }
+
+  function _transformNotifFeed(rows) {
+    // Backend: {id, strategy_id, event_type, payload (JSON), created_at, sent_at, status}
+    // Mock:    {t, kind, strat, sym, title, body, sent, state, id}
+    if (!Array.isArray(rows)) return [];
+    return rows.map(function (r) {
+      var payload = r.payload;
+      if (typeof payload === "string") {
+        try { payload = JSON.parse(payload); } catch (_e) { payload = {raw: payload}; }
+      }
+      payload = payload || {};
+      var tsMs = _num(r.created_at);
+      if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+      var status = String(r.status || "").toLowerCase();
+      return {
+        id:    r.id,
+        t:     tsMs || Date.now(),
+        kind:  String(r.event_type || "info"),
+        strat: r.strategy_id ? _codeForStrategy(r.strategy_id) : null,
+        sym:   payload.symbol || payload.sym || null,
+        title: payload.title || payload.subject || String(r.event_type || "Event"),
+        body:  payload.body || payload.message || payload.detail || payload.text || "",
+        sent:  status === "sent" ? ["telegram"] : (status === "failed" ? [] : []),
+        state: status === "sent" ? "delivered" : (status === "failed" ? "failed" : "pending"),
+      };
+    });
+  }
+
+  function _transformAccount(resp) {
+    // Handles two shapes:
+    //   Poll shape (account-state endpoint):
+    //     { strategies: { sid: { balance_total, balance_free, asset_balances: {USDT:0, BTC:0,...} } } }
+    //   SSE shape (NT AccountState event):
+    //     { balances: [{asset, total, free, used}], margins: [] }
+    var total = 0, free = 0;
+    var assetMap = {};   // asset → {total, free, used, usd}
+
+    if (resp && resp.balances && Array.isArray(resp.balances)) {
+      // SSE / NT AccountState shape
+      resp.balances.forEach(function (b) {
+        var t = _num(b.total) || 0, f = _num(b.free) || 0, u = _num(b.used) || _num(b.locked) || Math.max(0, t - f);
+        total += t; free += f;
+        var asset = String(b.asset || "").toUpperCase();
+        if (asset) assetMap[asset] = {asset: asset, total: t, free: f, used: u, usd: _num(b.usd) || _num(b.value_usdt) || t};
+      });
+    } else {
+      // Poll shape
+      var strategies = (resp && resp.strategies) || {};
+      Object.keys(strategies).forEach(function (sid) {
+        var s = strategies[sid] || {};
+        var st = _num(s.balance_total) || 0, sf = _num(s.balance_free) || 0;
+        total += st; free += sf;
+        // Per-asset breakdown if provided
+        var assetBals = s.asset_balances || {};
+        Object.keys(assetBals).forEach(function (asset) {
+          var ab = assetBals[asset] || {};
+          var at = _num(ab.total) || 0, af = _num(ab.free) || at, au = Math.max(0, at - af);
+          if (!assetMap[asset]) assetMap[asset] = {asset: asset, total: 0, free: 0, used: 0, usd: 0};
+          assetMap[asset].total += at;
+          assetMap[asset].free  += af;
+          assetMap[asset].used  += au;
+          assetMap[asset].usd   += _num(ab.usd) || at;
+        });
+      });
+    }
+
+    var used = Math.max(0, total - free);
+    // Build balances array — always show at least an aggregate USDT row
+    var balances = Object.keys(assetMap).map(function (k) { return assetMap[k]; });
+    if (!balances.length) {
+      balances = [{asset: "USDT", total: total, free: free, used: used, usd: total}];
+    }
+    return {
+      asOf:        Date.now(),
+      total:       total,
+      free:        free,
+      used:        used,
+      marginRatio: total > 0 ? (used / total) : 0,
+      balances:    balances,
+      transfers:   [],
+    };
+  }
+
+  function _transformSystemHealth(adminHealth) {
+    // Backend: {ts, ok, subsystems: {sqlite, pg, pg_upnl, binance_ws, binance_rest, recon}}
+    var sub = (adminHealth && adminHealth.subsystems) || {};
+    function probe(s) {
+      if (!s) return {state: "—", detail: "not reported"};
+      return {state: s.ok ? "running" : "stopped", detail: String(s.detail || "")};
+    }
+
+    // Binance WS/REST: prefer subsystem data, then fall back to _wsHealthByComponent
+    var wsHealth = sub.binance_ws;
+    if (!wsHealth) {
+      var wsComp = (NTData._wsHealthByComponent || {});
+      var wsKey = Object.keys(wsComp).find(function (k) { return k.indexOf("binance") !== -1; });
+      if (wsKey) wsHealth = {ok: wsComp[wsKey].connected !== false, detail: wsComp[wsKey].detail || ""};
+    }
+    var restHealth = sub.binance_rest;
+
+    // Recon: prefer subsystem data, then _reconStatus aggregate
+    var reconSub = sub.recon;
+    var reconState = "—";
+    var reconDetail = "not reported";
+    var reconLastRunS = 0, reconSymbols = 0, reconConflicts = 0;
+    if (reconSub) {
+      reconState  = reconSub.ok ? "clean" : "drift";
+      reconDetail = String(reconSub.detail || "");
+    } else {
+      var reconStatuses = Object.values(NTData._reconStatus || {});
+      if (reconStatuses.length) {
+        reconConflicts = reconStatuses.reduce(function (a, r) { return a + (r.conflicts || 0); }, 0);
+        reconSymbols   = reconStatuses.reduce(function (a, r) { return a + (r.symbols_checked || 0); }, 0);
+        reconLastRunS  = reconStatuses.reduce(function (a, r) { return Math.max(a, r.age_s || 0); }, 0);
+        reconState     = reconConflicts > 0 ? "drift" : "clean";
+        reconDetail    = reconConflicts + " conflicts · " + reconSymbols + " symbols";
+      }
+    }
+
+    return {
+      ntCore:      {state: adminHealth && adminHealth.ok ? "running" : "degraded", detail: "NUIBridgeActor · MessageBus"},
+      pg:          probe(sub.pg),
+      sqlite:      probe(sub.sqlite),
+      binanceWS:   wsHealth   ? {state: wsHealth.ok   ? "running" : "stopped", detail: wsHealth.detail   || ""} : {state: "—", detail: "not reported"},
+      binanceREST: restHealth ? {state: restHealth.ok ? "running" : "stopped", detail: restHealth.detail || ""} : {state: "—", detail: "not reported"},
+      sse:         {state: NTData.sseConnected ? "running" : "stopped", detail: NTData.sseConnected ? "connected" : "disconnected", clients: 1},
+      recon:       {state: reconState, detail: reconDetail, lastRunS: reconLastRunS, symbolsChecked: reconSymbols, conflicts: reconConflicts},
+      manager:     probe(sub.manager) || {state: adminHealth && adminHealth.ok ? "running" : "—", detail: ""},
+    };
+  }
+
+  // Merged risk engine limits (risk-status + max-notionals + rate-utilization)
+  var _riskLimits   = {};   // sid → {maxNotional, maxPosSize, maxOrdersMin, haltThresh}
+  var _riskRateUtil = {};   // sid → {curOrdersMin}
+
+  // Shared circuit-state mapping — UI contract is {normal|armed|tripped}.
+  function _circuitFromState(state) {
+    var s = String(state || "").toLowerCase();
+    if (s === "halted")   return "tripped";
+    if (s === "reducing") return "armed";
+    return "normal";
+  }
+
+  function _transformRiskEngine(riskResp, rejectionsResp) {
+    var strategies = (riskResp && riskResp.strategies) || [];
+    var perStrategy = strategies.map(function (r) {
+      var sid = r.strategy_id;
+      var code = _codeForStrategy(sid);
+      var state = String(r.trading_state || "UNKNOWN").toLowerCase();
+      var lim = _riskLimits[sid] || {};
+      var util = _riskRateUtil[sid] || {};
+      return {
+        strat:        code,
+        maxNotional:  _num(lim.max_notional)   || 0,
+        curNotional:  _num(r.equity)            || 0,
+        maxPosSize:   _num(lim.max_positions)   || 0,
+        curPosSize:   _num(r.open_positions)    || 0,
+        maxOrdersMin: _num(lim.max_orders_min)  || 0,
+        curOrdersMin: _num(util.orders_min)     || 0,
+        circuit:      _circuitFromState(state),
+        haltThresh:   _num(lim.halt_thresh)     || -0.25,
+        drawdownPct:  _num(r.drawdown_pct)      || 0,
+      };
+    });
+    var rejRows = (rejectionsResp && rejectionsResp.rejections) || [];
+    var rejections = rejRows.map(function (x) {
+      var tsMs = _num(x.ts_event) || _num(x.created_at);
+      if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+      return {
+        t:      tsMs || Date.now(),
+        strat:  _codeForStrategy(x.strategy_id),
+        sym:    String(x.instrument_id || "—"),
+        reason: String(x.reason || x.event_type || "REJECTED"),
+        detail: String(x.detail || x.reason || ""),
+      };
+    });
+    return {perStrategy: perStrategy, rejections: rejections};
+  }
+
+  function _transformLocks(locksResp, sid) {
+    var rows = Array.isArray(locksResp) ? locksResp : (locksResp && locksResp.locks) || [];
+    var code = _codeForStrategy(sid);
+    return rows.filter(function (l) { return l.is_active !== 0; }).map(function (l) {
+      return {
+        sym:    String(l.pair || l.symbol || "—"),
+        strat:  code,
+        state:  "LOCKED",
+        reason: String(l.reason || ""),
+        since:  _parseTs(l.created_at) || Date.now(),
+        until:  _parseTs(l.locked_until),
+        note:   "side=" + (l.side || "both"),
+        _id:    l.id,
+        _sid:   sid,
+      };
+    });
+  }
+
+  function _transformFills(tradesResp, sid) {
+    // Backend: {trades: [{entry_price, exit_price, entry_time, exit_time, pnl_abs,
+    //   direction, reason, stake_amount, amount, symbol, peak_qty, duration_ns,
+    //   avg_px_close, realized_return, commissions, ...}]}
+    var rows = (tradesResp && tradesResp.trades) || [];
+    var code = _codeForStrategy(sid);
+    var out = [];
+    rows.forEach(function (r) {
+      var dir = _normDir(r.direction);
+      var side = dir === "long" ? "buy" : "sell";
+      var qty = _num(r.amount) || 0;
+      var entryPx = _num(r.entry_price) || 0;
+      var exitPx  = _num(r.exit_price)  || 0;
+      var feePct  = _num(r.fee_pct)     || 0;
+      // Extended fields from AL-P2-POS-001 / 19_precision_and_position_fields.sql
+      var extended = {
+        peakQty:         _num(r.peak_qty),
+        durationNs:      _num(r.duration_ns),
+        avgPxClose:      _num(r.avg_px_close),
+        realizedReturn:  _num(r.realized_return),
+        commissions:     r.commissions || null,
+      };
+      var entryTs = _parseTs(r.entry_time);
+      var exitTs  = _parseTs(r.exit_time);
+      if (entryTs != null) {
+        out.push(Object.assign({
+          t: entryTs, strat: code, sym: String(r.symbol || "—"),
+          side: side, px: entryPx, qty: qty,
+          fee: feePct * entryPx * qty,
+          kind: "entry",
+        }, extended));
+      }
+      if (exitTs != null) {
+        // Prefer avg_px_close (VWAP) over exit_price (last fill) when available.
+        var closePx = extended.avgPxClose != null ? extended.avgPxClose : exitPx;
+        out.push(Object.assign({
+          t: exitTs, strat: code, sym: String(r.symbol || "—"),
+          side: side === "buy" ? "sell" : "buy", px: closePx, qty: qty,
+          fee: feePct * closePx * qty,
+          kind: String(r.reason || "exit").indexOf("stop") !== -1 ? "stop" : "exit",
+        }, extended));
+      }
+    });
+    return out;
+  }
+
+  // ─── Global store ──────────────────────────────────────────────────────────
+  window.NTData = {
+    loading:        true,
+    sseConnected:   false,
+    lastFetchTs:    0,
+    _sidToCode:     {},   // exposed for debugging
+    _killSwitch:    null,
+    _componentAlerts: [],
+    _fundingRates:  [],
+    _wsHealthByComponent: {},
+    _instrumentAlerts: [],
+    _reconAlerts:   [],
+    _reconStatus:   {},
+    _riskState:     {},
+    _queueAlerts:   [],
+    _posCheckDisc:  [],
+    _heartbeatStale: [],
+    _heartbeatRecovered: [],
+    _signalEvents:  [],
+    _cacheIntegrityFails: [],
+    _externalOrders: [],
+    _statsCalc:     {},
+    _indexPrices:   {},
+    _upnlStreamMetrics: {},
+    _commandMetrics: {},
+    _componentHealth: {components: []},
+    _quotes:        {quotes: []},
+    _accountState:  {strategies: {}},
+    _sysinfo:       {},
+    _systemStats:   {},   // /api/v1/admin/system-stats
+    _dbStats:       {},   // /api/v1/admin/db-stats
+    _adapterConfig: {},   // /api/v1/adapter-config
+    _portfolioStatsAll: {}, // /api/v1/stats (per-strategy 19+ stat_names)
+    _perStrategyFills:   {},   // sid → fills
+    _perStrategyLocks:   {},   // sid → locks
+    _stratFunding:       {},   // code → [{ts_event,instrument_id,pnl_change,adjustment_type}]
+  };
+
+  // ─── Toast bus ─────────────────────────────────────────────────────────────
+  function _toast(title, body, tone, ttlMs) {
+    var host = document.getElementById("nt-toasts");
+    if (!host) return;
+    var el = document.createElement("div");
+    el.className = "toast " + (tone || "info");
+    el.innerHTML = '<div class="t-title"></div><div class="t-body"></div>';
+    el.querySelector(".t-title").textContent = title || "";
+    el.querySelector(".t-body").textContent = body || "";
+    host.appendChild(el);
+    setTimeout(function () {
+      el.style.transition = "opacity 200ms, transform 200ms";
+      el.style.opacity = "0";
+      el.style.transform = "translateY(6px)";
+      setTimeout(function () { el.remove(); }, 220);
+    }, ttlMs || 4500);
+  }
+
+  // ─── NTBus: command + lifecycle helpers for components ────────────────────
+  // This is what action buttons call. Every write operation goes through here.
+  window.NTBus = {
+    toast: _toast,
+    apiFetch: apiFetch,
+    forceUpdate: function () { if (window._ntForceUpdate) window._ntForceUpdate(); },
+
+    // Strategy lifecycle
+    startStrategy: function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/start",  {method: "POST"}).then(_afterCmd(sid, "start")); },
+    stopStrategy:  function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/stop",   {method: "POST"}).then(_afterCmd(sid, "stop")); },
+    pauseStrategy: function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/pause",  {method: "POST"}).then(_afterCmd(sid, "pause")); },
+    resumeStrategy: function (sid) { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/resume", {method: "POST"}).then(_afterCmd(sid, "resume")); },
+    reloadConfig:  function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reload_config", {method: "POST"}).then(_afterCmd(sid, "reload")); },
+    resetHalt:     function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reset_halt",    {method: "POST"}).then(_afterCmd(sid, "reset halt")); },
+
+    forceExit: function (sid, tradeId, orderType) {
+      var payload = {trade_id: tradeId || "all", order_type: orderType || "market"};
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/forceexit", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+      }).then(_afterCmd(sid, "force exit"));
+    },
+
+    killSwitch: function () {
+      // Use /api/v1/risk/set-state with state="HALTED" across all strategies,
+      // or rely on a dedicated kill switch endpoint if present.
+      var sids = (window.NTStore.strategies || []).map(function (s) { return s.id; });
+      return Promise.all(sids.map(function (sid) {
+        return apiFetch("/api/v1/risk/set-state", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({strategy_id: sid, state: "HALTED"}),
+        }).catch(function (e) { console.warn("[kill] failed for " + sid, e); });
+      })).then(function () { _toast("Kill switch armed", sids.length + " strategies → HALTED", "neg"); fetchAllData(); });
+    },
+
+    addLock: function (sid, pair, hours, reason) {
+      var until = new Date(Date.now() + (hours || 1) * 3600e3).toISOString();
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/locks", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({pair: pair, locked_until: until, reason: reason || "manual", side: "both"}),
+      }).then(function () { _toast("Lock added", pair + " · " + (reason || "manual"), "info"); fetchAllData(); });
+    },
+    deleteLock: function (sid, lockId) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/locks/" + encodeURIComponent(lockId), {method: "DELETE"})
+        .then(function () { _toast("Lock cleared", "ID " + lockId, "info"); fetchAllData(); });
+    },
+
+    // Backend expects a flat {event_type: bool} dict. Each key becomes a
+    // metadata row 'notify_<event_type>' internally. See manager.py:1781.
+    setNotifConfig: function (key, enabled) {
+      var body = {};
+      body[key] = !!enabled;
+      return apiFetch("/api/v1/notifications/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      }).then(function () { _toast("Notification · " + key, enabled ? "enabled" : "disabled", "info"); });
+    },
+
+    // Kill-switch FLAT — fan-out forceExit across every running strategy,
+    // then arm the kill switch. Used by the "Flat now" button in the kill
+    // banner and by the kill-banner second-confirmation flow.
+    killSwitchFlat: function () {
+      var strategies = (window.NTStore && NTStore.strategies) || [];
+      var running = strategies.filter(function (s) { return s.status === "running" || s.status === "paused"; });
+      if (running.length === 0) { _toast("Flat now", "No running strategies", "warn"); return Promise.resolve(); }
+      var flats = running.map(function (s) {
+        return NTBus.forceExit(s.id, "all", "market")
+          .catch(function (e) { console.warn("[flat] " + s.id, e); });
+      });
+      return Promise.all(flats).then(function () {
+        _toast("FLAT NOW", running.length + " strategies → market-close · arming kill switch", "neg", 8000);
+        return NTBus.killSwitch();
+      });
+    },
+
+    // Reset kill switch — move every strategy back to ACTIVE risk state.
+    resetKillSwitch: function () {
+      var sids = ((window.NTStore && NTStore.strategies) || []).map(function (s) { return s.id; });
+      return Promise.all(sids.map(function (sid) {
+        return apiFetch("/api/v1/risk/set-state", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({strategy_id: sid, state: "ACTIVE"}),
+        }).catch(function (e) { console.warn("[reset-kill] " + sid, e); });
+      })).then(function () {
+        _toast("Kill switch reset", sids.length + " strategies → ACTIVE", "info");
+        if (window.NTStore && NTStore.manager) NTStore.manager.killSwitch = false;
+        fetchAllData();
+      });
+    },
+
+    // Show container logs in a modal (used by Health page "Logs" button).
+    // Backend response shape: {container, lines: [{stream:"stdout|stderr", line:"..."}], count}
+    // Each entry is an object — must extract .line and strip the leading Docker
+    // RFC3339 timestamp that socket-proxy prepends (we already have ts from the
+    // strategy-side logger, so the outer one is noise).
+    showContainerLogs: function (containerName) {
+      if (!containerName) { _toast("View logs", "Missing container name", "warn"); return; }
+      var host = document.getElementById("nt-logs-modal");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "nt-logs-modal";
+        host.style.cssText = "position:fixed;inset:0;z-index:250;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;padding:16px;";
+        host.addEventListener("click", function (e) { if (e.target === host) host.remove(); });
+        document.body.appendChild(host);
+      } else {
+        host.innerHTML = "";
+      }
+      host.innerHTML =
+        '<div style="width:min(1100px,100%);max-height:85vh;background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;">' +
+        '<div style="padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;">' +
+          '<div style="flex:1;"><div id="nt-logs-title" style="font-weight:600;font-size:13px;">Container logs</div>' +
+            '<div class="dim" style="font-size:11px;font-family:var(--font-mono);" id="nt-logs-sub">Loading last <span id="nt-logs-tail">500</span> lines…</div>' +
+          '</div>' +
+          '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);cursor:pointer;">' +
+            '<input id="nt-logs-stderr" type="checkbox" checked style="margin:0;"/> stderr' +
+          '</label>' +
+          '<div class="view-seg" style="display:inline-flex;">' +
+            '<button class="on" data-tail="200" id="nt-logs-200">200</button>' +
+            '<button data-tail="500" id="nt-logs-500">500</button>' +
+            '<button data-tail="2000" id="nt-logs-2000">2000</button>' +
+          '</div>' +
+          '<button id="nt-logs-refresh" class="ibtn">↻</button>' +
+          '<button id="nt-logs-close" class="ibtn">Close</button>' +
+        '</div>' +
+        '<pre id="nt-logs-body" style="flex:1;margin:0;padding:14px 16px;overflow:auto;font-family:var(--font-mono);font-size:11.5px;line-height:1.55;color:var(--text-2);white-space:pre-wrap;word-break:break-word;min-height:300px;">Loading…</pre>' +
+        '</div>';
+      var titleEl = document.getElementById("nt-logs-title");
+      if (titleEl) titleEl.textContent = "Container logs · " + containerName;
+
+      var state = {tail: 500, stderr: true};
+      function _fetch() {
+        var body = document.getElementById("nt-logs-body");
+        body.textContent = "Loading…";
+        var tailEl = document.getElementById("nt-logs-tail");
+        if (tailEl) tailEl.textContent = String(state.tail);
+        var url = "/api/v1/admin/container-logs?container=" + encodeURIComponent(containerName)
+                + "&lines=" + state.tail + "&stderr=" + (state.stderr ? "true" : "false");
+        apiFetch(url).then(function (r) { return r.json(); }).then(function (d) {
+          var arr = Array.isArray(d && d.lines) ? d.lines : [];
+          if (!arr.length) { body.textContent = "(no output in last " + state.tail + " lines)"; return; }
+          // Strip ANSI escape codes + Docker's leading RFC3339 timestamp.
+          var ansi = /\x1b\[[0-9;]*[A-Za-z]/g;
+          var isoLead = /^\S+Z\s+/;
+          var out = arr.map(function (row) {
+            if (row && typeof row === "object") {
+              var txt = String(row.line || "");
+              txt = txt.replace(ansi, "").replace(isoLead, "");
+              return (row.stream === "stderr" ? "! " : "  ") + txt;
+            }
+            return String(row || "");
+          }).join("\n");
+          body.textContent = out;
+          body.scrollTop = body.scrollHeight;
+          var sub = document.getElementById("nt-logs-sub");
+          if (sub) sub.textContent = arr.length + " lines · last update " + new Date().toLocaleTimeString();
+        }).catch(function (e) {
+          body.textContent = "Error fetching logs: " + (e && e.message || String(e));
+        });
+      }
+
+      document.getElementById("nt-logs-close").addEventListener("click", function () { host.remove(); });
+      document.getElementById("nt-logs-refresh").addEventListener("click", _fetch);
+      document.getElementById("nt-logs-stderr").addEventListener("change", function (e) {
+        state.stderr = e.target.checked; _fetch();
+      });
+      ["200", "500", "2000"].forEach(function (n) {
+        var b = document.getElementById("nt-logs-" + n);
+        if (b) b.addEventListener("click", function () {
+          state.tail = parseInt(n, 10);
+          ["200","500","2000"].forEach(function (m) {
+            var bb = document.getElementById("nt-logs-" + m);
+            if (bb) bb.classList.toggle("on", m === n);
+          });
+          _fetch();
+        });
+      });
+      _fetch();
+    },
+
+    logout: function () {
+      _accessToken = null;
+      _refreshToken = null;
+      document.cookie = "nautilus_session=; Max-Age=0; Path=/";
+      document.cookie = "nautilus_csrf=; Max-Age=0; Path=/";
+      showLoginOverlay("Logged out");
+    },
+
+    refreshData: function () { return fetchAllData(); },
+
+    // ── Per-position: modify stop / reduce / resubmit ────────────────────
+    modifyStop: function (sid, tradeId, newSl) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) +
+                      "/trades/" + encodeURIComponent(tradeId) + "/modify_stop", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({new_sl: newSl}),
+      }).then(_afterCmd(sid, "modify stop @" + newSl));
+    },
+    reducePosition: function (sid, tradeId, reducePct, reduceQty) {
+      var body = {};
+      if (reducePct != null) body.reduce_pct = reducePct;
+      else if (reduceQty != null) body.reduce_qty = reduceQty;
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) +
+                      "/trades/" + encodeURIComponent(tradeId) + "/reduce", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      }).then(_afterCmd(sid, "reduce " + (reducePct ? reducePct + "%" : reduceQty)));
+    },
+    resubmitOrder: function (sid, params) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/orders/resubmit", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(params || {}),
+      }).then(_afterCmd(sid, "resubmit order"));
+    },
+
+    // ── Reconciliation ────────────────────────────────────────────────────
+    reconcileAll: function () {
+      return apiFetch("/api/v1/admin/reconcile", {method: "POST"})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          _toast("Reconcile all", (d.count || 0) + " strategies queued", "info");
+          fetchAllData();
+        });
+    },
+    reconcileStrategy: function (sid) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reconcile",
+                      {method: "POST"}).then(_afterCmd(sid, "reconcile"));
+    },
+    reconAdopt: function (sid, params) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/recon/adopt", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(params || {}),
+      }).then(_afterCmd(sid, "adopt " + (params && params.symbol)));
+    },
+    reconAccept: function (sid, params) {
+      return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/recon/accept", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(params || {}),
+      }).then(_afterCmd(sid, "accept " + (params && params.symbol)));
+    },
+
+    // ── Orphan control (P3-4) ─────────────────────────────────────────────
+    listOrphans: function (staleHours) {
+      var h = staleHours || 24;
+      return apiFetch("/api/v1/admin/orphans?stale_hours=" + encodeURIComponent(h))
+        .then(function (r) { return r.json(); });
+    },
+    markOrphansClosed: function (ids) {
+      return apiFetch("/api/v1/admin/orphans/mark-closed", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ids: ids}),
+      }).then(function (r) { return r.json(); })
+        .then(function (d) { _toast("Orphans closed", d.updated + " rows", "info"); return d; });
+    },
+    purgeOrphans: function (ids) {
+      return apiFetch("/api/v1/admin/orphans/purge", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ids: ids, confirm: true}),
+      }).then(function (r) { return r.json(); })
+        .then(function (d) { _toast("Orphans purged", d.deleted + " rows deleted", "warn"); return d; });
+    },
+
+    // ── Container ops ─────────────────────────────────────────────────────
+    listContainers: function () {
+      return apiFetch("/api/v1/admin/containers").then(function (r) { return r.json(); });
+    },
+    restartContainer: function (name) {
+      return apiFetch("/api/v1/admin/container/" + encodeURIComponent(name) + "/restart",
+                      {method: "POST"})
+        .then(function () { _toast("Container restart", name + " restarted", "info"); fetchAllData(); });
+    },
+    stopContainer: function (name) {
+      return apiFetch("/api/v1/admin/container/" + encodeURIComponent(name) + "/stop",
+                      {method: "POST"})
+        .then(function () { _toast("Container stop", name + " stopped", "warn"); fetchAllData(); });
+    },
+
+    // ── Admin / system ────────────────────────────────────────────────────
+    clearStaleHeartbeats: function () {
+      return apiFetch("/api/v1/admin/heartbeats/clear", {method: "POST"})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          _toast("Heartbeats cleared", (d.count || 0) + " strategies marked offline", "info");
+          fetchAllData();
+        });
+    },
+    restartManager: function () {
+      return apiFetch("/api/v1/admin/manager/restart", {method: "POST"})
+        .then(function () { _toast("Manager restart", "Queued — reconnecting in ~3s", "warn", 6000); });
+    },
+    pgVacuum: function () {
+      return apiFetch("/api/v1/admin/pg/vacuum", {method: "POST"})
+        .then(function (r) { return r.json(); })
+        .then(function (d) { _toast("PG vacuum", (d.vacuumed || []).join(", ") || "done", "info"); });
+    },
+    pgBackup: function () {
+      return apiFetch("/api/v1/admin/pg/backup", {method: "POST"})
+        .then(function (r) { return r.json(); })
+        .then(function (d) { _toast("PG backup", d.filename + " · " + (d.size/1024/1024).toFixed(1) + " MB", "info"); });
+    },
+    pgMigrate: function () {
+      return apiFetch("/api/v1/admin/pg/migrate", {method: "POST"})
+        .then(function (r) { return r.json(); })
+        .then(function (d) { _toast("Migrations", (d.applied || []).join(", ") || "already current", "info"); });
+    },
+    downloadLogArchive: function (hours) {
+      var url = "/api/v1/admin/logs/archive?hours=" + (hours || 24);
+      // Server streams tar.gz with Content-Disposition — let the browser
+      // handle it. Open in a new window to trigger download.
+      var a = document.createElement("a");
+      a.href = url; a.download = "";
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { a.remove(); }, 100);
+      _toast("Log archive", "Download started (last " + (hours || 24) + "h)", "info");
+    },
+
+    // Failed-entries report → replace NTStore.failedEntries when real rows present.
+    // Filters out IDs already dismissed by the operator (Skip button writes these
+    // to localStorage key 'v3.failed.dismissed').
+    refreshFailedEntries: function () {
+      return apiFetch("/api/v1/reports/failed-entries?limit=50").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var dismissed = new Set();
+          try { dismissed = new Set(JSON.parse(localStorage.getItem("v3.failed.dismissed") || "[]")); } catch (_e) {}
+          if (d && Array.isArray(d.entries) && d.entries.length) {
+            window.NTStore.failedEntries = d.entries
+              .filter(function (e) { return !dismissed.has(e.id); })
+              .map(function (e) {
+                return {
+                  id:   e.id,
+                  strat: e.strat ? (window.NTData && NTData._sidToCode && NTData._sidToCode[e.strat]) || e.strat : "—",
+                  sym:  e.sym || "—",
+                  side: e.side || "—",
+                  qty:  e.qty || 0,
+                  px:   e.px || 0,
+                  t:    e.t || Date.now(),
+                  err:  e.err,
+                  hint: e.hint || "",
+                  leg:  e.leg || 1,
+                  _strategyId: e.strat,
+                  _event_type: e.event_type,
+                };
+              });
+          } else {
+            // No rejections in window — show empty, not stale mock
+            window.NTStore.failedEntries = [];
+          }
+          if (window._ntForceUpdate) window._ntForceUpdate();
+        });
+    },
+
+    // Generic CSV exporter — downloads the filtered rows as a file.
+    exportCsv: function (rows, filename) {
+      if (!rows || !rows.length) { _toast("Export CSV", "No rows to export", "warn"); return; }
+      var cols = Object.keys(rows[0]);
+      var esc = function (v) {
+        if (v == null) return "";
+        var s = String(v);
+        if (/[",\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+        return s;
+      };
+      var csv = cols.join(",") + "\n" +
+        rows.map(function (r) { return cols.map(function (c) { return esc(r[c]); }).join(","); }).join("\n");
+      var blob = new Blob([csv], {type: "text/csv;charset=utf-8"});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename || ("nautilus_" + Date.now() + ".csv");
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 100);
+      _toast("Export CSV", rows.length + " rows · " + (filename || "export.csv"), "info");
+    },
+  };
+
+  function _afterCmd(sid, label) {
+    return function () {
+      _toast(label + " · " + _codeForStrategy(sid), "command queued", "info");
+      // Refresh strategy list + positions; SSE will update further as strategy ack'd
+      fetchAllData();
+    };
+  }
+
+  // ─── Apply transforms to NTStore ─────────────────────────────────────────────
+  function _applyPortfolio(portfolio) {
+    if (!portfolio) return;
+    var strategies = _transformStrategies(portfolio);
+    var positions = _transformPositions(portfolio);
+    window.NTStore.strategies = strategies;
+    window.NTStore.positions = positions;
+    // Summary aggregates
+    var aggEq = strategies.reduce(function (a, s) { return a + (s.equity || 0); }, 0);
+    var aggUnreal = strategies.reduce(function (a, s) { return a + (s.pnlUnrealised || 0); }, 0);
+    window.NTStore.summary = {
+      aggEquity:    aggEq,
+      aggPnlToday:  0,
+      aggPnl7d:     0,
+      aggOpenPos:   positions.length,
+    };
+  }
+
+  // ─── Fetch all data from backend ──────────────────────────────────────────
+  function fetchAllData() {
+    var jobs = [
+      apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
+        .then(_applyPortfolio)
+        .catch(function (e) { console.warn("[NTData] portfolio:", e.message); }),
+
+      apiFetch("/api/v1/regime").then(function (r) { return r.json(); })
+        .then(function (d) { window.NTStore.regime = _transformRegime(d || {}); })
+        .catch(function (e) { console.warn("[NTData] regime:", e.message); }),
+
+      apiFetch("/api/v1/admin/health").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._adminHealth = d; window.NTStore.systemHealth = _transformSystemHealth(d); })
+        .catch(function (e) { console.warn("[NTData] admin/health:", e.message); }),
+
+      apiFetch("/api/v1/audit?limit=100").then(function (r) { return r.json(); })
+        .then(function (d) { window.NTStore.audit = _transformAudit(d); })
+        .catch(function (e) { console.warn("[NTData] audit:", e.message); }),
+
+      apiFetch("/api/v1/notifications/feed?limit=50").then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.notifFeed = _transformNotifFeed(d);
+          // Keep NTStore.alerts in sync (alert banner reads it)
+          window.NTStore.alerts = window.NTStore.notifFeed.slice(0, 4).map(function (n) {
+            return {t: n.t, level: (String(n.kind).indexOf("halt") !== -1 || n.kind === "reject") ? "warn" : "info",
+                    title: n.title, body: n.body, strat: n.strat || null};
+          });
+        })
+        .catch(function (e) { console.warn("[NTData] notif/feed:", e.message); }),
+
+      apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._accountState = d; window.NTStore.account = _transformAccount(d); })
+        .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
+
+      Promise.all([
+        apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {strategies: []}; }),
+        apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {rejections: []}; }),
+      ]).then(function (arr) {
+        window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
+      }).catch(function (e) { console.warn("[NTData] risk:", e.message); }),
+
+      // ── Risk limits (maxNotional, maxPosSize, maxOrdersMin per strategy) ─
+      apiFetch("/api/v1/risk/max-notionals").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && d.limits) || (Array.isArray(d) ? d : []);
+          rows.forEach(function (r) {
+            _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
+            Object.assign(_riskLimits[r.strategy_id], {
+              max_notional:  _num(r.max_notional),
+              max_positions: _num(r.max_positions) || _num(r.max_pos_size),
+              halt_thresh:   _num(r.halt_drawdown) || _num(r.halt_thresh),
+            });
+          });
+        }).catch(function () {}),
+
+      apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && d.utilization) || (Array.isArray(d) ? d : []);
+          rows.forEach(function (r) {
+            _riskRateUtil[r.strategy_id] = {orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || 0};
+            _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
+            _riskLimits[r.strategy_id].max_orders_min = _num(r.max_orders_per_min) || _num(r.max_orders_min);
+          });
+        }).catch(function () {}),
+
+      apiFetch("/api/v1/component-health").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._componentHealth = d || {components: []}; })
+        .catch(function (e) { console.warn("[NTData] component-health:", e.message); }),
+
+      apiFetch("/api/v1/admin/upnl_stream_metrics").then(function (r) { return r.json(); })
+        .then(function (d) {
+          NTData._upnlStreamMetrics = d || {};
+          var dp = window.NTStore.dataPipeline;
+          if (dp && d) {
+            dp.upnlStream.freshS       = _num(d.last_sent_age_s) || 0;
+            dp.upnlStream.inEvtS       = _num(d.in_evt_s)  || 0;
+            dp.upnlStream.outEvtS      = _num(d.out_evt_s) || 0;
+            // portfolioStats — derived from the same stream metrics
+            dp.portfolioStats.lastPublishS    = _num(d.last_sent_age_s) || 0;
+            dp.portfolioStats.computeMs       = _num(d.compute_ms)      || 0;
+            dp.portfolioStats.clientsReceiving = _num(d.client_count)   || 0;
+          }
+        })
+        .catch(function (e) { console.warn("[NTData] upnl_metrics:", e.message); }),
+
+      // ── Session info (real user, not NTStore.session) ──────────────────
+      apiFetch("/api/v1/admin/session").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d) return;
+          window.NTStore.session = {
+            user:                d.user + "@nautilus",
+            role:                d.role || "operator",
+            loginAt:             d.login_at_ms || Date.now(),
+            lastActivity:        d.last_activity_ms || Date.now(),
+            sessionTimeoutMin:   Math.round((d.access_ttl_s || 900) / 60),
+            csrfOk:              !!d.csrf_ok,
+            mfaOk:               !!d.mfa_ok,
+          };
+        }).catch(function (e) { console.warn("[NTData] session:", e.message); }),
+
+      // ── Notification settings (real, not NTStore.notifSettings) ────────
+      apiFetch("/api/v1/notifications/config").then(function (r) { return r.json(); })
+        .then(function (d) {
+          // Backend returns flat {event_type: "true"/"false"} map
+          var keys = Object.keys(d || {});
+          if (!keys.length) return;
+          var existing = window.NTStore.notifSettings || {};
+          var out = {};
+          keys.forEach(function (k) {
+            var enabled = String(d[k]).toLowerCase() === "true";
+            out[k] = {
+              enabled: enabled,
+              chan:    (existing[k] && existing[k].chan) || ["telegram"],
+              desc:    (existing[k] && existing[k].desc) || k,
+            };
+          });
+          // Preserve any event types the backend didn't return yet
+          Object.keys(existing).forEach(function (k) { if (!(k in out)) out[k] = existing[k]; });
+          window.NTStore.notifSettings = out;
+        }).catch(function (e) { console.warn("[NTData] notif/config:", e.message); }),
+
+      // ── nui_metadata (real, not NTStore.nuiMetadata) ───────────────────
+      apiFetch("/api/v1/admin/nui_metadata").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && d.metadata) || [];
+          if (!rows.length) return;
+          window.NTStore.nuiMetadata = rows;
+        }).catch(function (e) { console.warn("[NTData] nui_metadata:", e.message); }),
+
+      // ── Datafeeds freshness (real, not NTStore.datafeeds) ──────────────
+      apiFetch("/api/v1/admin/datafeeds").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var feeds = (d && d.feeds) || [];
+          if (!feeds.length) return;
+          window.NTStore.datafeeds = feeds.map(function (f) {
+            return {
+              feed:      f.feed,
+              lastFetch: f.lastFetchMs,
+              interval:  f.interval,
+              rows:      f.rows || 0,
+              status:    f.status,
+              ageS:      f.ageS || 0,
+            };
+          });
+        }).catch(function (e) { console.warn("[NTData] datafeeds:", e.message); }),
+
+      // ── Data pipeline: SSE clients + topics + PG subscribers ────────
+      apiFetch("/api/v1/admin/sse_clients").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d) return;
+          var dp = window.NTStore.dataPipeline || {};
+          if (d.clients && d.clients.length) {
+            dp.sseClients = d.clients.map(function (c) {
+              return {id: c.id, ip: c.ip || "", ua: c.ua || "",
+                      connectedAt: c.connected_at || 0, sent: c.sent || 0};
+            });
+          }
+          if (d.topics && d.topics.length) {
+            dp.sseTopics = d.topics.map(function (t) {
+              return {topic: t.topic, evtPerS: t.evt_per_s,
+                      lastEvt: t.last_evt, clients: t.clients};
+            });
+          }
+          window.NTStore.dataPipeline = dp;
+        }).catch(function (e) { console.warn("[NTData] sse_clients:", e.message); }),
+
+      apiFetch("/api/v1/admin/pg_subscribers").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.subscribers || !d.subscribers.length) return;
+          var dp = window.NTStore.dataPipeline || {};
+          dp.pgSubs = d.subscribers.map(function (s) {
+            return {name: s.name, state: s.state,
+                    lastWriteS: s.last_write_s, rowsPerMin: s.rows_per_min};
+          });
+          window.NTStore.dataPipeline = dp;
+        }).catch(function (e) { console.warn("[NTData] pg_subs:", e.message); }),
+
+      // ── Order events (real, not NTStore.orderEvents) ───────────────────
+      apiFetch("/api/v1/reports/order-events?limit=200").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var evts = (d && d.events) || [];
+          if (!evts.length) return;
+          var codeMap = (window.NTData && NTData._sidToCode) || {};
+          window.NTStore.orderEvents = evts.map(function (e) {
+            var tsMs = _num(e.ts_event);
+            if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+            else if (typeof e.ts_event === "string") tsMs = _parseTs(e.ts_event);
+            return {
+              t:        tsMs || 0,
+              orderId:  String(e.client_order_id || e.venue_order_id || ""),
+              strat:    codeMap[e.strategy_id] || e.strategy_id,
+              sym:      String(e.instrument_id || ""),
+              side:     String(e.side || "").toLowerCase(),
+              type:     String(e.order_type || "").toLowerCase(),
+              state:    String(e.event_type || ""),
+              qty:      _num(e.quantity) || 0,
+              filled:   _num(e.cum_qty) || 0,
+              avg:      _num(e.avg_px),
+              reason:   e.reason || "",
+            };
+          });
+        }).catch(function (e) { console.warn("[NTData] order_events:", e.message); }),
+
+      // Containers list (populates NTStore.containers with real Docker state)
+      apiFetch("/api/v1/admin/containers").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && d.containers) || [];
+          if (!rows.length) return;
+          window.NTStore.containers = rows.map(function (c) {
+            var uptime = (c.uptime_s >= 86400)
+              ? (Math.floor(c.uptime_s / 86400) + "d " + Math.floor((c.uptime_s % 86400) / 3600) + "h")
+              : (c.uptime_s >= 3600)
+                ? (Math.floor(c.uptime_s / 3600) + "h " + Math.floor((c.uptime_s % 3600) / 60) + "m")
+                : (Math.floor(c.uptime_s / 60) + "m");
+            var st = (c.status === "running") ? "healthy"
+                   : (c.status === "exited" || c.status === "dead") ? "stopped"
+                   : "degraded";
+            return {name: c.name, status: st, cpu: 0, mem: 0, uptime: uptime, img: c.image};
+          });
+        })
+        .catch(function (e) { console.warn("[NTData] containers:", e.message); }),
+
+      // Failed entries (REJECTED/DENIED order events)
+      NTBus.refreshFailedEntries().catch(function () {}),
+
+      apiFetch("/api/v1/quotes").then(function (r) { return r.json(); })
+        .then(function (d) {
+          NTData._quotes = d || {quotes: []};
+          // Update NTStore.ticker from quotes
+          var quotes = (d && d.quotes) || [];
+          if (quotes.length) {
+            window.NTStore.ticker = quotes.slice(0, 16).map(function (q) {
+              var bid = _num(q.bid_price || q.bid);
+              var ask = _num(q.ask_price || q.ask);
+              var mid = (bid != null && ask != null) ? (bid + ask) / 2 : (_num(q.last_price) || 0);
+              return {sym: _symRoot(q.instrument_id || q.symbol), px: mid, dPct: 0};
+            });
+          }
+        })
+        .catch(function (e) { console.warn("[NTData] quotes:", e.message); }),
+
+      // ── P2-1: Host resource stats ──────────────────────────────────────
+      apiFetch("/api/v1/admin/system-stats").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._systemStats = d || {}; })
+        .catch(function (e) { console.warn("[NTData] system-stats:", e.message); }),
+
+      // ── P2-2: PostgreSQL DB stats ──────────────────────────────────────
+      apiFetch("/api/v1/admin/db-stats").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._dbStats = d || {}; })
+        .catch(function (e) { console.warn("[NTData] db-stats:", e.message); }),
+
+      // ── P2-13: Adapter config (exchange + venue settings per strategy) ─
+      apiFetch("/api/v1/adapter-config").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._adapterConfig = d || {}; })
+        .catch(function (e) { console.warn("[NTData] adapter-config:", e.message); }),
+
+      // Portfolio-wide stats: all 19+ stat_names from portfolio_stats table.
+      // Consumed by PerformanceTab extended statistics block.
+      apiFetch("/api/v1/stats").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._portfolioStatsAll = (d && d.strategies) || {}; })
+        .catch(function (e) { console.warn("[NTData] stats:", e.message); }),
+    ];
+
+    return Promise.all(jobs).then(function () {
+      // Per-strategy fetches (run in parallel, best effort)
+      var sids = (window.NTStore.strategies || []).map(function (s) { return s.id; });
+      var perStratJobs = [];
+      sids.forEach(function (sid) {
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/profit")
+            .then(function (r) { return r.json(); })
+            .then(function (p) {
+              var s = (window.NTStore.strategies || []).find(function (x) { return x.id === sid; });
+              if (!s) return;
+              s.pnlToday       = _num(p.profit_today) || _num(p.pnl_today) || 0;
+              s.pnlTodayPct    = _num(p.profit_today_pct) || 0;
+              s.pnlRealisedToday = _num(p.profit_today_realized) || 0;
+              s.pnl7d          = _num(p.profit_7d) || _num(p.pnl_7d) || 0;
+              s.pnl7dPct       = _num(p.profit_7d_pct) || 0;
+              s.pnlMtd         = _num(p.profit_mtd) || _num(p.pnl_mtd) || 0;
+              s.trades         = _num(p.trade_count) || _num(p.total_trades) || 0;
+            })
+            .catch(function () {})
+        );
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/stats")
+            .then(function (r) { return r.json(); })
+            .then(function (p) {
+              var s = (window.NTStore.strategies || []).find(function (x) { return x.id === sid; });
+              if (!s) return;
+              s.sharpe = _num(p.sharpe) || 0;
+              s.mdd    = _num(p.max_drawdown) || _num(p.mdd) || s.mdd || 0;
+              s.calmar = _num(p.calmar) || 0;
+            })
+            .catch(function () {})
+        );
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/trades?status=closed&limit=50")
+            .then(function (r) { return r.json(); })
+            .then(function (p) {
+              NTData._perStrategyFills[sid] = _transformFills(p, sid);
+              // Aggregate into NTStore.fills (combine across strategies)
+              var all = [];
+              Object.keys(NTData._perStrategyFills).forEach(function (k) {
+                all = all.concat(NTData._perStrategyFills[k] || []);
+              });
+              all.sort(function (a, b) { return b.t - a.t; });
+              window.NTStore.fills = all.slice(0, 200);
+            })
+            .catch(function () {})
+        );
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/locks")
+            .then(function (r) { return r.json(); })
+            .then(function (p) {
+              NTData._perStrategyLocks[sid] = _transformLocks(p, sid);
+              var all = [];
+              Object.keys(NTData._perStrategyLocks).forEach(function (k) {
+                all = all.concat(NTData._perStrategyLocks[k] || []);
+              });
+              window.NTStore.locks = all;
+            })
+            .catch(function () {})
+        );
+
+        // ── Equity curve (real data for sparklines + detail chart) ─────
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/equity?limit=120")
+            .then(function (r) { return r.json(); })
+            .then(function (arr) {
+              if (!Array.isArray(arr) || !arr.length) return;
+              // Returned in DESC order; flip to ASC for chart rendering
+              var values = arr.slice().reverse().map(function (x) { return _num(x.equity) || 0; });
+              window.NTStore.equity = window.NTStore.equity || {};
+              window.NTStore.equity[sid] = values;
+              // Also map by code (NTStore.equity access uses s.id in PortfolioPage)
+              var code = _sidToCode[sid];
+              if (code) window.NTStore.equity[code] = values;
+            }).catch(function () {})
+        );
+
+        // ── PnL periods (daily + weekly + monthly) — feeds Performance tab ──
+        ["daily","weekly","monthly"].forEach(function (period) {
+          var url = "/api/v1/strategies/" + encodeURIComponent(sid) + "/" + period +
+                    (period === "daily" ? "?timescale=60" : "");
+          var storeKey = period === "daily" ? "pnlPeriods" :
+                         period === "weekly" ? "pnlWeekly" : "pnlMonthly";
+          perStratJobs.push(
+            apiFetch(url).then(function (r) { return r.json(); }).then(function (d) {
+              var rows = (d && d.data) || [];
+              if (!rows.length) return;
+              window.NTStore[storeKey] = window.NTStore[storeKey] || {};
+              window.NTStore[storeKey][sid] = rows.map(function (x) {
+                var ts = _parseTs(x.date) || Date.now();
+                return {t: ts, v: _num(x.pnl_abs) || _num(x.profit_abs) || 0};
+              });
+            }).catch(function () {})
+          );
+        });
+
+        // ── Execution quality (Performance tab) ────────────────────────
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/execution_quality?days=30")
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d) return;
+              var summary = d.summary || {};
+              var code = _sidToCode[sid] || sid;
+              var entry = {
+                strat:          code,
+                symN:           _num(summary.n_symbols) || (d.rows || []).length,
+                slippageBps:    _num(summary.avg_slippage_bp) || 0,
+                slippageP95Bps: _num(summary.p95_slippage_bp) || 0,
+                fillLatMs:      _num(summary.avg_latency_ms) || 0,
+                fillLatP95Ms:   _num(summary.p95_latency_ms) || 0,
+                rejections:     _num(summary.n_rejections) || 0,
+                avgSpreadBps:   _num(summary.avg_spread_bp) || 0,
+              };
+              window.NTStore.execQuality = window.NTStore.execQuality || [];
+              // Replace existing row for this code, or append
+              var idx = window.NTStore.execQuality.findIndex(function (x) { return x.strat === code; });
+              if (idx >= 0) window.NTStore.execQuality[idx] = entry;
+              else window.NTStore.execQuality.push(entry);
+            }).catch(function () {})
+        );
+
+        // ── Show config (Config + Risk tabs) ────────────────────────────
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/show_config")
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d || typeof d !== "object") return;
+              var code = _sidToCode[sid] || sid;
+              var entries = Object.keys(d).map(function (k) {
+                var v = d[k];
+                var type = "string";
+                if (typeof v === "number") type = Number.isInteger(v) ? "int" : "float";
+                else if (typeof v === "boolean") type = "bool";
+                else if (!isNaN(Number(v)) && v !== "") type = (String(v).indexOf(".") !== -1 ? "float" : "int");
+                return {
+                  key:    String(k).replace(/^config_/, ""),
+                  value:  typeof v === "object" ? JSON.stringify(v) : v,
+                  type:   type,
+                  scope:  code,
+                  bounds: "",
+                };
+              });
+              // Drop & replace this strategy's rows in NTStore.config; preserve others
+              var existing = (window.NTStore.config || []).filter(function (c) {
+                return c.scope !== code && c.scope !== "global";
+              });
+              window.NTStore.config = existing.concat(entries);
+            }).catch(function () {})
+        );
+
+        // ── Funding adjustments (Risk tab — 24h) ───────────────────────
+        perStratJobs.push(
+          apiFetch("/api/v1/risk/funding?strategy=" + encodeURIComponent(sid) + "&days=1")
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d || !Array.isArray(d.adjustments)) return;
+              var code = _sidToCode[sid] || sid;
+              NTData._stratFunding[code] = d.adjustments.filter(function (a) {
+                return a.adjustment_type === 2;  // type 2 = funding payment
+              });
+            }).catch(function () {})
+        );
+      });
+      return Promise.all(perStratJobs);
+    }).then(function () {
+      // ── Recompute per-strategy open-position counts + reconcile counts ─────
+      // REAL data: derived from NTStore.positions (populated from /portfolio.open_trades).
+      // This removes the hard-coded zero recon counts from the transform.
+      var countsBySid = {};
+      (window.NTStore.positions || []).forEach(function (p) {
+        var sid = p.strategy_id || p.strat;
+        if (!sid) return;
+        var c = countsBySid[sid] = countsBySid[sid] || {
+          confirmed: 0, pending: 0, conflict: 0, unmanaged: 0, total: 0,
+        };
+        var st = String(p.recon || "confirmed").toLowerCase();
+        if (st in c) c[st] += 1; else c.confirmed += 1;
+        c.total += 1;
+      });
+      (window.NTStore.strategies || []).forEach(function (s) {
+        var c = countsBySid[s.id] || {confirmed:0,pending:0,conflict:0,unmanaged:0,total:0};
+        s.openPositions = c.total;
+        // Recon state: conflict > pending > clean
+        var state = "clean";
+        if (c.conflict > 0) state = "conflict";
+        else if (c.pending > 0 || c.unmanaged > 0) state = "pending";
+        s.reconcile = {
+          state:      state,
+          lastRunS:   s.heartbeatAgoS || 0,
+          confirmed:  c.confirmed,
+          pending:    c.pending,
+          conflict:   c.conflict,
+          unmanaged:  c.unmanaged,
+        };
+      });
+
+      // ── Stale heartbeats list (real) ──────────────────────────────────
+      // A strategy is "stale" when last_heartbeat age > 2× its poll_interval_s.
+      var stale = [];
+      (window.NTStore.strategies || []).forEach(function (s) {
+        var age = _num(s.heartbeatAgoS);
+        if (age != null && age > 120) {  // same threshold as heartbeat monitor
+          stale.push({strat: s.code || s.id, ageS: age});
+        }
+      });
+      window.NTStore.manager = window.NTStore.manager || {};
+      window.NTStore.manager.staleHeartbeats = stale;
+
+      // Kill switch flag from real nui_metadata
+      var ksRow = (window.NTStore.nuiMetadata || []).find(function (m) { return m.k === "kill_switch"; });
+      if (ksRow) window.NTStore.manager.killSwitch = String(ksRow.v).toLowerCase() === "true";
+
+      // ── Action queue (real): unmanaged + conflict + pending positions ─────
+      var queue = [];
+      (window.NTStore.positions || []).forEach(function (p) {
+        var st = String(p.recon || "confirmed").toLowerCase();
+        if (st === "unmanaged" || st === "conflict" || st === "pending") {
+          queue.push({
+            state:   st === "unmanaged" ? "UNMG" : st === "conflict" ? "CONF" : "PEND",
+            sym:     p.sym,
+            strat:   p.strat,
+            strategy_id: p.strategy_id,
+            note:    st === "unmanaged" ? "exchange position not tracked" :
+                     st === "conflict"  ? "size/direction drift vs exchange" :
+                                          "reconciliation pending",
+            qty:     p.qty,
+            entry:   p.entry,
+            dir:     p.dir,
+            _recon:  st,
+          });
+        }
+      });
+      // Merge in any recent SSE recon_alerts that aren't already represented
+      (NTData._reconAlerts || []).slice(0, 10).forEach(function (a) {
+        var sym = a.instrument_id || a.symbol || "";
+        if (!sym) return;
+        if (queue.some(function (q) { return q.sym === sym; })) return;
+        queue.push({
+          state:   "ALERT",
+          sym:     sym,
+          strat:   _sidToCode[a.strategy_id] || a.strategy_id || "—",
+          strategy_id: a.strategy_id,
+          note:    a.reason || a.detail || "reconciliation alert",
+          qty:     null, entry: null, dir: null,
+          _recon:  "alert",
+        });
+      });
+      NTData._actionQueue = queue;
+
+      NTData.loading = false;
+      NTData.lastFetchTs = Date.now();
+      NTData._sidToCode = _sidToCode;
+      if (window._ntForceUpdate) window._ntForceUpdate();
+    });
+  }
+
+  // ─── SSE connection ──────────────────────────────────────────────────────
+  var _sseSource = null;
+  function connectSSE() {
+    if (_sseSource) { try { _sseSource.close(); } catch (_e) {} _sseSource = null; }
+    _sseSource = new EventSource("/api/v1/events", {withCredentials: true});
+
+    _sseSource.onopen = function () {
+      NTData.sseConnected = true;
+      if (window._ntForceUpdate) window._ntForceUpdate();
+    };
+    _sseSource.onerror = function () {
+      NTData.sseConnected = false;
+      if (window._ntForceUpdate) window._ntForceUpdate();
+    };
+
+    function _apply(iid, px) {
+      var root = _symRoot(iid);
+      var touched = 0;
+      (window.NTStore.positions || []).forEach(function (p) {
+        if (_symRoot(p.sym) === root) {
+          p.ltp = px;
+          var entry = _num(p.entry), qty = _num(p.qty);
+          if (entry && qty) {
+            var pnl = (p.dir === "short") ? (entry - px) * qty : (px - entry) * qty;
+            if (Number.isFinite(pnl)) {
+              p.pnl = pnl;
+              p.pnlPct = (entry > 0 && qty > 0) ? (pnl / (entry * qty)) * 100 : 0;
+            }
+          }
+          touched++;
+        }
+      });
+      return touched;
+    }
+
+    _sseSource.addEventListener("upnl_tick", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        if (Array.isArray(d.positions)) {
+          d.positions.forEach(function (up) {
+            var existing = (window.NTStore.positions || []).find(function (p) {
+              if (p.strategy_id && d.strategy_id && p.strategy_id !== d.strategy_id) return false;
+              var upPid = String(up.position_id || "").trim();
+              var pPid = String(p._nt_position_id || "").trim();
+              if (upPid && pPid && upPid === pPid) return true;
+              return _symRoot(p.sym) === _symRoot(up.instrument_id || d.instrument_id);
+            });
+            if (!existing) return;
+            var px = _firstNum(up.last_price, d.mark_price);
+            if (px != null) existing.ltp = px;
+            var upnl = _num(up.unrealized_pnl);
+            if (upnl != null) {
+              existing.pnl = upnl;
+              if (existing.entry > 0 && existing.qty > 0) {
+                existing.pnlPct = (upnl / (existing.entry * existing.qty)) * 100;
+              }
+            }
+          });
+        } else if (d.instrument_id) {
+          _apply(d.instrument_id, _num(d.mark_price) || 0);
+        }
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    _sseSource.addEventListener("quote_tick", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var bid = _firstNum(d.bid_price, d.bid);
+        var ask = _firstNum(d.ask_price, d.ask);
+        var mid = (bid != null && ask != null) ? ((bid + ask) / 2) : null;
+        var sym = _symRoot(d.instrument_id);
+        if (sym && mid != null) {
+          // Update ticker tape
+          var t = (window.NTStore.ticker || []).find(function (x) { return x.sym === sym; });
+          if (t) t.px = mid;
+          else window.NTStore.ticker.push({sym: sym, px: mid, dPct: 0});
+          _apply(d.instrument_id, mid);
+        }
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    _sseSource.addEventListener("trade_tick", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var px = _firstNum(d.price, d.last_price);
+        if (d.instrument_id && px != null) _apply(d.instrument_id, px);
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    // Order + position changes — refresh data
+    _sseSource.addEventListener("order_event",        function () { fetchAllData(); });
+    _sseSource.addEventListener("position_changed",   function () { fetchAllData(); });
+    _sseSource.addEventListener("position_adjusted",  function () { fetchAllData(); });
+    _sseSource.addEventListener("trade_update",       function () { fetchAllData(); });
+    _sseSource.addEventListener("trade_entry",        function () { fetchAllData(); });
+    _sseSource.addEventListener("trade_exit",         function () { fetchAllData(); });
+    _sseSource.addEventListener("equity_update",      function () { fetchAllData(); });
+
+    // Component state
+    _sseSource.addEventListener("component_state", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var s = (window.NTStore.strategies || []).find(function (x) { return x.id === d.strategy_id; });
+        if (s && d.state) { s._backendStatus = d.state; s.status = _mapStatus(d.state); }
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    // Strategy update (heartbeat-driven)
+    _sseSource.addEventListener("strategy_update", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var s = (window.NTStore.strategies || []).find(function (x) { return x.id === d.id; });
+        if (s && d.status) { s._backendStatus = d.status; s.status = _mapStatus(d.status); }
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    // Kill switch
+    _sseSource.addEventListener("kill_switch", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._killSwitch = d;
+        if (window.NTStore.manager) window.NTStore.manager.killSwitch = true;
+        _toast("KILL SWITCH", String(d.reason || "Emergency halt"), "neg", 10000);
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("kill_switch_ack", function () { fetchAllData(); });
+    _sseSource.addEventListener("force_exit_ack",  function () { fetchAllData(); });
+
+    // Account + funding + index
+    _sseSource.addEventListener("account_state", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._accountState = d;
+        window.NTStore.account = _transformAccount(d);
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("funding_rate", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._fundingRates.unshift(d);
+        if (NTData._fundingRates.length > 100) NTData._fundingRates.length = 100;
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("index_price", function (e) {
+      try { var d = JSON.parse(e.data); NTData._indexPrices[d.instrument_id] = d; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Component + WS health + instrument alerts
+    _sseSource.addEventListener("component_alert", function (e) {
+      try { var d = JSON.parse(e.data); NTData._componentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("ws_health", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var key = d.component_id || (d.component_type || "unknown");
+        NTData._wsHealthByComponent[key] = d;
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("instrument_status", function (e) {
+      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("instrument_alert", function (e) {
+      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Reconciliation
+    _sseSource.addEventListener("reconciliation_log", function () { fetchAllData(); });
+    _sseSource.addEventListener("reconciliation_alert", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._reconAlerts.unshift(d);
+        if (NTData._reconAlerts.length > 100) NTData._reconAlerts.length = 100;
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("reconciliation_status", function (e) {
+      try { var d = JSON.parse(e.data); NTData._reconStatus[d.strategy_id || "default"] = d; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("recon_order_event", function (e) {
+      try { var d = JSON.parse(e.data); (NTData._reconOrderEvents = NTData._reconOrderEvents || []).unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Risk + queue + pos check
+    _sseSource.addEventListener("risk_state_change", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._riskState[d.strategy_id || "default"] = d;
+        // In-place update circuit so UI reflects the change before next 30s poll
+        var code = _codeForStrategy(d.strategy_id || "");
+        var circuit = _circuitFromState(d.state || d.trading_state);
+        var ps = (window.NTStore.riskEngine && window.NTStore.riskEngine.perStrategy) || [];
+        ps.forEach(function (row) { if (row.strat === code) row.circuit = circuit; });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("queue_alert", function (e) {
+      try { var d = JSON.parse(e.data); NTData._queueAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("position_check_discrepancy", function (e) {
+      try { var d = JSON.parse(e.data); NTData._posCheckDisc.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Heartbeat + cache + signals + external
+    _sseSource.addEventListener("heartbeat_stale", function (e) {
+      try { var d = JSON.parse(e.data); NTData._heartbeatStale.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("heartbeat_recovered", function (e) {
+      try { var d = JSON.parse(e.data); NTData._heartbeatRecovered.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("cache_integrity_fail", function (e) {
+      try { var d = JSON.parse(e.data); NTData._cacheIntegrityFails.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("signal_event", function (e) {
+      try { var d = JSON.parse(e.data); NTData._signalEvents.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+    _sseSource.addEventListener("external_order", function (e) {
+      try { var d = JSON.parse(e.data); NTData._externalOrders.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Log events (append to last-200 rolling buffer)
+    _sseSource.addEventListener("log", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        NTData._logBuffer = NTData._logBuffer || [];
+        NTData._logBuffer.unshift(d);
+        if (NTData._logBuffer.length > 200) NTData._logBuffer.length = 200;
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+
+    // MessageBus diagnostic (debug only)
+    _sseSource.addEventListener("msgbus_diagnostic", function (e) {
+      try { var d = JSON.parse(e.data); NTData._msgbusDiag = d; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // Stats recalculated by NUIBridgeActor → refetch /api/v1/stats
+    _sseSource.addEventListener("stats_calculated", function () {
+      apiFetch("/api/v1/stats").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._portfolioStatsAll = (d && d.strategies) || {}; if (window._ntForceUpdate) window._ntForceUpdate(); })
+        .catch(function () {});
+    });
+
+    // Venue position snapshot → triggers a full data refresh (positions may have changed)
+    _sseSource.addEventListener("venue_positions_snapshot", function () { fetchAllData(); });
+  }
+
+  // ─── Boot ──────────────────────────────────────────────────────────────────
+  function bootApp() {
+    fetchAllData().then(function () {
+      connectSSE();
+      setInterval(fetchAllData, 30000);
+    });
+  }
+
+  // ─── Auto-login: try existing session cookie ─────────────────────────────
+  (function autoLogin() {
+    fetch("/api/v1/ping", {credentials: "same-origin"}).then(function (r) {
+      if (!r.ok) throw new Error("ping failed");
+      // Test actual auth by hitting a gated endpoint
+      return apiFetch("/api/v1/strategies");
+    }).then(function (r) {
+      if (r && r.ok) { hideLoginOverlay(); bootApp(); }
+    }).catch(function () {
+      // Not authed — overlay stays visible, user must log in
+      showLoginOverlay("");
+    });
+  })();
+
+})();

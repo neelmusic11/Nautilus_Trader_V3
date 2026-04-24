@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# init-secrets.sh — interactive secret generator for NT-V3
+# Writes ./secrets/*.secret + ./.env (both gitignored)
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+RED='\033[0;31m'; GRN='\033[0;32m'; YEL='\033[0;33m'; BLU='\033[0;34m'; RST='\033[0m'
+log() { echo -e "${BLU}[secrets]${RST} $*"; }
+ok()  { echo -e "${GRN}[ ok ]${RST} $*"; }
+warn(){ echo -e "${YEL}[warn]${RST} $*"; }
+
+# ── Generate or prompt ──────────────────────────────────────────────────────
+mkdir -p secrets
+chmod 700 secrets
+
+write_secret() {
+  local name="$1" value="$2"
+  local file="secrets/${name}.secret"
+  if [[ -s "$file" ]]; then
+    warn "${file} already exists — keeping existing value"
+    return
+  fi
+  printf '%s' "$value" > "$file"
+  chmod 600 "$file"
+  ok "Wrote secrets/${name}.secret"
+}
+
+prompt_secret() {
+  local name="$1" desc="$2" default_action="$3"  # "random" | "blank-ok"
+  local file="secrets/${name}.secret"
+  if [[ -s "$file" ]]; then
+    warn "${file} already exists — skipping prompt (delete + rerun to regenerate)"
+    return
+  fi
+  local prompt="? ${desc}"
+  case "$default_action" in
+    random)   prompt+=" [press Enter for random]: " ;;
+    blank-ok) prompt+=" [optional, blank to skip]: " ;;
+  esac
+  read -rsp "$prompt" value; echo
+  if [[ -z "$value" ]]; then
+    case "$default_action" in
+      random)   value="$(openssl rand -hex 32)" ;;
+      blank-ok) write_secret "$name" ""; return ;;
+    esac
+  fi
+  write_secret "$name" "$value"
+}
+
+echo -e "${BLU}NT-V3 secret setup${RST}"
+echo "Secrets are stored in ./secrets/*.secret with mode 0600 + the dir is gitignored."
+echo "Pre-existing secrets are kept as-is. Delete a file first to regenerate it."
+echo ""
+
+# Required
+prompt_secret nautilus_ui_password    "Dashboard password (set a strong one)" random
+prompt_secret nautilus_ui_secret      "JWT signing secret (32-byte hex)"      random
+prompt_secret pg_password             "Postgres password"                     random
+
+# Compose DSNs from password
+PG_PASS="$(cat secrets/pg_password.secret)"
+PG_DSN_PROD="postgresql://nt_trading_ops:${PG_PASS}@postgres:5432/nt_trading"
+PG_DSN_MD="postgresql://nt_trading_ops:${PG_PASS}@postgres:5432/nt_marketdata"
+PG_DSN_OPS="postgresql://nt_trading_ops:${PG_PASS}@postgres:5432/nt_trading"
+write_secret pg_dsn            "$PG_DSN_PROD"
+write_secret pg_marketdata_dsn "$PG_DSN_MD"
+write_secret trading_ops_dsn   "$PG_DSN_OPS"
+
+# Optional
+prompt_secret telegram_bot_token "Telegram bot token (for alerts)" blank-ok
+prompt_secret telegram_chat_id   "Telegram chat ID (for alerts)"   blank-ok
+
+# .env from .env.example
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  ok "Wrote .env (copy of .env.example) — edit if you want to change ports / log level"
+else
+  warn ".env already exists — keeping existing"
+fi
+
+echo ""
+ok "Secret setup complete."
+echo "Next:  ./scripts/preflight.sh && ./scripts/start.sh"

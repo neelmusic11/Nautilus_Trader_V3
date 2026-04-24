@@ -1,0 +1,1264 @@
+// V3 extensions: new tabs + sections that augment v2_app.jsx without
+// rewriting it. Loaded AFTER v2_app.jsx so `window` has its components.
+// Exports onto `window.V3` for use from the root app shim.
+(() => {
+  const { useState, useEffect, useMemo, useRef } = React;
+
+  // ===== Unified system-status chip (one indicator, popover lists every service) =====
+  function SystemStatus(){
+    const [open,setOpen] = useState(false);
+    const ref = useRef(null);
+    useEffect(()=>{
+      const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+      document.addEventListener("mousedown", h);
+      return ()=>document.removeEventListener("mousedown", h);
+    },[]);
+    const dp = NTStore.dataPipeline;
+    const fresh = dp.upnlStream.freshS;
+    const services = [
+      { k:"Binance · Demo (WS)", state: "running", note: "mark + user-data streams · last frame 0.2s ago" },
+      { k:"Binance · REST",      state: "running", note: "median 84ms · 0 errors last 5m" },
+      { k:"SSE / uPnL stream",   state: fresh<1?"running":fresh<5?"degraded":"stopped", note: "fresh "+fresh.toFixed(1)+"s · "+dp.sseClients.length+" client(s) · "+dp.upnlStream.inEvtS.toFixed(1)+" evt/s" },
+      { k:"NUIBridge",           state: "running", note: "MessageBus · 30s heartbeat" },
+      { k:"ExecEngine",          state: "running", note: "Binance reconciled · 0 pending" },
+      { k:"RiskEngine",          state: "running", note: "3 rejects / 24h" },
+      { k:"DataEngine",          state: "degraded",note: "WS reconnect 1× / 1h · last 12m ago" },
+      { k:"MessageBus · Redis",  state: "running", note: "18 active connections" },
+      { k:"Manager process",     state: "running", note: "PID 4821 · uptime 6d 4h" },
+      { k:"Reconciliation",      state: "running", note: "last cycle 42s ago · 0 drift" },
+    ];
+    const degraded = services.filter(s=>s.state==="degraded").length;
+    const down = services.filter(s=>s.state==="stopped").length;
+    const tone = down>0 ? "error" : degraded>0 ? "paused" : "running";
+    const label = down>0 ? "ISSUES" : degraded>0 ? "DEGRADED" : "ALL SYSTEMS";
+    const okCount = services.filter(s=>s.state==="running").length;
+    return (
+      <div ref={ref} style={{position:"relative"}}>
+        <button
+          className="chip"
+          onClick={()=>setOpen(v=>!v)}
+          title="Live system status · click for details"
+          style={{fontSize:10,padding:"4px 10px",display:"inline-flex",alignItems:"center",gap:8,cursor:"pointer",background:"var(--bg-3)",border:"1px solid var(--line)",height:30}}
+        >
+          <span className={"s-dot "+tone} style={{width:6,height:6}}/>
+          <span className="mono" style={{letterSpacing:"0.06em",fontWeight:500}}>{label}</span>
+          <span className="dim" style={{fontFamily:"var(--font-mono)",fontSize:10}}>{okCount}/{services.length}</span>
+        </button>
+        {open && (
+          <div style={{position:"absolute",right:0,top:"calc(100% + 8px)",width:320,background:"var(--bg-2)",border:"1px solid var(--line-2)",borderRadius:"var(--radius)",padding:"10px 0",zIndex:120,boxShadow:"0 12px 32px rgba(0,0,0,0.22)"}}>
+            <div style={{padding:"4px 14px 10px",display:"flex",alignItems:"center",justifyContent:"space-between",borderBottom:"1px solid var(--line)"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:600}}>System status</div>
+                <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)",marginTop:2}}>
+                  {okCount} ok · {degraded} degraded · {down} down
+                </div>
+              </div>
+              <span className="chip" style={{fontSize:9,padding:"2px 6px"}}>LIVE · Binance Demo</span>
+            </div>
+            <div style={{maxHeight:360,overflow:"auto"}}>
+              {services.map((svc,i)=>(
+                <div key={i} style={{display:"flex",alignItems:"flex-start",gap:10,padding:"8px 14px",borderBottom: i<services.length-1?"1px dashed color-mix(in oklab, var(--line) 60%, transparent)":"none"}}>
+                  <span className={"s-dot "+(svc.state==="running"?"running":svc.state==="degraded"?"paused":"error")} style={{width:6,height:6,flexShrink:0,marginTop:5}}/>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div className="mono" style={{fontSize:12,fontWeight:500}}>{svc.k}</div>
+                    <div className="dim" style={{fontSize:10.5,marginTop:1,lineHeight:1.4}}>{svc.note}</div>
+                  </div>
+                  <span className="mono" style={{fontSize:10,color: svc.state==="running"?"var(--pos)":svc.state==="degraded"?"var(--warn)":"var(--neg)",textTransform:"uppercase",letterSpacing:"0.04em",flexShrink:0,marginTop:1}}>{svc.state==="running"?"ok":svc.state}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ===== SSE status dot (global freshness indicator) =====
+  function SSEDot(){
+    const dp = NTStore.dataPipeline;
+    const fresh = dp.upnlStream.freshS;
+    const tone = fresh < 1 ? "pos" : fresh < 5 ? "warn" : "neg";
+    const comp = dp.upnlStream.compStates;
+    const label = tone==="pos" ? "LIVE" : tone==="warn" ? "LAG" : "STALE";
+    return (
+      <span
+        className="chip"
+        title={`SSE clients ${dp.sseClients.length} · uPnL stream fresh ${fresh.toFixed(1)}s ago · components ${comp.running}/${comp.running+comp.degraded+comp.stopped} running`}
+        style={{fontSize:10,padding:"2px 7px",display:"inline-flex",alignItems:"center",gap:6,cursor:"help"}}
+      >
+        <span className={"s-dot "+(tone==="pos"?"running":tone==="warn"?"paused":"error")}/>
+        <span className="mono" style={{letterSpacing:"0.06em"}}>{label}</span>
+        <span className="dim" style={{fontFamily:"var(--font-mono)"}}>· {dp.sseClients.length} cli</span>
+      </span>
+    );
+  }
+
+  // ===== Component states chip strip (condensed summary + popover on click) =====
+  function CompStatesChips(){
+    const [open,setOpen] = useState(false);
+    const ref = useRef(null);
+    const states = {
+      NUIBridge:  { state:"running", note:"MessageBus · 30s hb" },
+      ExecEngine: { state:"running", note:"Binance reconciled" },
+      RiskEngine: { state:"running", note:"3 rejects / 24h" },
+      DataEngine: { state:"degraded",note:"WS reconnect 1× / 1h" },
+      MessageBus: { state:"running", note:"Redis · 18 conn" },
+    };
+    useEffect(()=>{
+      const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+      document.addEventListener("mousedown", h);
+      return ()=>document.removeEventListener("mousedown", h);
+    },[]);
+    const entries = Object.entries(states);
+    const degraded = entries.filter(([,v])=>v.state==="degraded").length;
+    const running  = entries.filter(([,v])=>v.state==="running").length;
+    const tone = degraded > 0 ? "paused" : "running";
+    return (
+      <div ref={ref} style={{position:"relative"}}>
+        <button
+          className="chip"
+          title="NT components · click for details"
+          onClick={()=>setOpen(v=>!v)}
+          style={{fontSize:10,padding:"2px 8px",display:"inline-flex",alignItems:"center",gap:6,cursor:"pointer",background:"var(--bg-3)",border:"1px solid var(--line)"}}
+        >
+          <span className={"s-dot "+tone} style={{width:5,height:5}}/>
+          <span className="mono" style={{letterSpacing:"0.04em"}}>{running}/{entries.length} comp</span>
+        </button>
+        {open && (
+          <div style={{position:"absolute",right:0,top:"calc(100% + 6px)",width:260,background:"var(--bg-2)",border:"1px solid var(--line-2)",borderRadius:"var(--radius)",padding:10,zIndex:120,boxShadow:"0 8px 28px rgba(0,0,0,0.20)"}}>
+            <div className="uc dim mb" style={{fontSize:10,marginBottom:8}}>NT components</div>
+            {entries.map(([k,v])=>(
+              <div key={k} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 0",borderBottom:"1px dashed color-mix(in oklab, var(--line) 50%, transparent)"}}>
+                <span className={"s-dot "+(v.state==="running"?"running":v.state==="degraded"?"paused":"error")} style={{width:6,height:6,flexShrink:0}}/>
+                <span className="mono" style={{fontSize:11,fontWeight:500,minWidth:80}}>{k}</span>
+                <span className="dim" style={{fontSize:10,fontFamily:"var(--font-mono)"}}>{v.note}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ===== Performance tab (merges Profit · Stats · PnL periods · Execution quality) =====
+  // Combined per the user direction: "combine where necessary".
+  function PerformanceTab({s}){
+    const [period,setPeriod] = useState("daily"); // daily | weekly | monthly
+    const daily = NTStore.pnlPeriods[s.id] || [];
+    const aggregated = useMemo(()=>{
+      if (period==="daily") return daily;
+      const grp = period==="weekly" ? 7 : 30;
+      const out = []; let bucket = [];
+      for (let i=0;i<daily.length;i++){
+        bucket.push(daily[i]);
+        if (bucket.length===grp || i===daily.length-1){
+          const sum = bucket.reduce((a,x)=>a+x.v,0);
+          out.push({ t: bucket[0].t, v: sum });
+          bucket = [];
+        }
+      }
+      return out;
+    },[daily,period]);
+    const winN = daily.filter(d=>d.v>0).length;
+    const lossN = daily.filter(d=>d.v<=0).length;
+    const winRate = winN / Math.max(1, daily.length);
+    const avgWin = daily.filter(d=>d.v>0).reduce((a,x)=>a+x.v,0) / Math.max(1,winN);
+    const avgLoss = daily.filter(d=>d.v<=0).reduce((a,x)=>a+x.v,0) / Math.max(1,lossN);
+    const eq = NTStore.execQuality.find(e=>e.strat===s.code) || NTStore.execQuality[0];
+
+    return (<>
+      {/* Summary strip */}
+      <div className="kpi-strip" style={{gridTemplateColumns:"repeat(6, 1fr)"}}>
+        <div className="kpi"><div className="k-l">Sharpe · 30d</div><div className="k-v tnum">{s.sharpe.toFixed(2)}</div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>
+        <div className="kpi"><div className="k-l">Max drawdown</div><div className="k-v tnum" style={{color:"var(--neg)"}}>{s.mdd.toFixed(2)}%</div><div className="k-s">from peak {$fmt.usd(s.peakEquity,0)}</div></div>
+        <div className="kpi"><div className="k-l">Win rate · daily</div><div className="k-v tnum">{(winRate*100).toFixed(0)}%</div><div className="k-s">{winN} up · {lossN} down</div></div>
+        <div className="kpi"><div className="k-l">Avg win / loss</div><div className="k-v tnum" style={{fontSize:17}}><span style={{color:"var(--pos)"}}>{$fmt.signedUsd(avgWin,0)}</span> / <span style={{color:"var(--neg)"}}>{$fmt.signedUsd(avgLoss,0)}</span></div><div className="k-s">payoff {(Math.abs(avgWin/avgLoss)||0).toFixed(2)}×</div></div>
+        <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{s.trades}</div><div className="k-s">since deploy</div></div>
+        <div className="kpi"><div className="k-l">MTD</div><div className="k-v tnum" style={{color: s.pnlMtd>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlMtd,0)}</div><div className="k-s">pct {((s.pnlMtd/s.initEquity)*100).toFixed(2)}%</div></div>
+      </div>
+
+      {/* PnL periods chart */}
+      <div className="sect" style={{display:"flex",alignItems:"baseline",justifyContent:"space-between"}}>
+        <span>PnL by period</span>
+        <div className="view-seg">
+          {["daily","weekly","monthly"].map(p=>(
+            <button key={p} className={period===p?"on":""} onClick={()=>setPeriod(p)}>{p[0].toUpperCase()+p.slice(1)}</button>
+          ))}
+        </div>
+      </div>
+      <PnlBars rows={aggregated} period={period}/>
+
+      {/* Execution quality */}
+      <div className="sect">Execution quality · last 24h</div>
+      <div className="hl-grid">
+        <div className="hl-cell"><div className="h-l">Avg slippage</div><div className="h-v" style={{color: eq.slippageBps>3?"var(--warn)":"var(--text)"}}>{eq.slippageBps.toFixed(1)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">p95 {eq.slippageP95Bps.toFixed(1)} bps</div></div>
+        <div className="hl-cell"><div className="h-l">Avg fill latency</div><div className="h-v">{eq.fillLatMs}<span className="dim" style={{fontSize:12}}> ms</span></div><div className="h-s">p95 {eq.fillLatP95Ms} ms</div></div>
+        <div className="hl-cell"><div className="h-l">Avg spread</div><div className="h-v">{eq.avgSpreadBps.toFixed(1)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">quote-to-quote</div></div>
+        <div className="hl-cell"><div className="h-l">Universe</div><div className="h-v">{eq.symN}<span className="dim" style={{fontSize:12}}> sym</span></div><div className="h-s">{eq.rejections} rejects / 24h</div></div>
+      </div>
+
+      {/* Extended portfolio_stats — all 19+ stat_names */}
+      {(()=>{
+        const all = (window.NTData && NTData._portfolioStatsAll) || {};
+        const bucket = all[s.id] || all[s.code] || null;
+        if (!bucket) return null;
+        const rs = bucket.returns_stats || {};
+        const ps = bucket.pnl_stats     || {};
+        const statRows = [...Object.entries(rs), ...Object.entries(ps)]
+          .sort((a,b) => a[0].localeCompare(b[0]));
+        if (!statRows.length) return null;
+        return (<>
+          <div className="sect">Statistics · portfolio_stats table</div>
+          <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",maxHeight:260}}>
+            <table className="row-tbl">
+              <thead><tr><th>Statistic</th><th className="r">Value</th><th>Calculated at</th></tr></thead>
+              <tbody>
+                {statRows.map(([name, row])=>(
+                  <tr key={name}>
+                    <td className="mono" style={{fontSize:11}}>{name}</td>
+                    <td className="r mono">{Number.isFinite(+row.value)?(+row.value).toFixed(4):row.value}</td>
+                    <td className="mono dim" style={{fontSize:10}}>{row.calculated_at}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>);
+      })()}
+
+      {/* Per-strategy comparison table */}
+      <div className="sect">Peer comparison · all strategies</div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+        <table className="row-tbl">
+          <thead><tr><th>Strategy</th><th className="r">Sharpe</th><th className="r">MDD</th><th className="r">Calmar</th><th className="r">Slippage</th><th className="r">Fill latency</th><th className="r">Rejects</th></tr></thead>
+          <tbody>
+            {NTStore.strategies.map(x=>{
+              const e = NTStore.execQuality.find(q=>q.strat===x.code);
+              const hilite = x.code===s.code ? { background:"var(--bg-3)" } : {};
+              return (
+                <tr key={x.id} style={hilite}>
+                  <td className="mono" style={{fontWeight:500,fontSize:12}}>{x.code} <span className="dim" style={{fontSize:11,fontWeight:400}}>· {x.name}</span></td>
+                  <td className="r mono">{x.sharpe.toFixed(2)}</td>
+                  <td className="r mono" style={{color:"var(--neg)"}}>{x.mdd.toFixed(1)}%</td>
+                  <td className="r mono">{x.calmar.toFixed(2)}</td>
+                  <td className="r mono">{e?e.slippageBps.toFixed(1):"—"} <span className="dim" style={{fontSize:10}}>bps</span></td>
+                  <td className="r mono">{e?e.fillLatMs:"—"} <span className="dim" style={{fontSize:10}}>ms</span></td>
+                  <td className="r mono">{e?e.rejections:"—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>);
+  }
+
+  function PnlBars({rows, period}){
+    const w = 900, h = 140, pad = 4;
+    if (!rows || rows.length===0) return <div className="dim" style={{padding:20}}>No data.</div>;
+    const vals = rows.map(r=>r.v);
+    const max = Math.max(...vals, 1), min = Math.min(...vals, -1);
+    const range = max - min;
+    const barW = (w - pad*2) / rows.length - 1.5;
+    const zeroY = pad + (max/range) * (h - pad*2);
+    return (
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"14px 16px"}}>
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{display:"block",width:"100%",height:h}}>
+          <line x1={pad} x2={w-pad} y1={zeroY} y2={zeroY} stroke="var(--line-2)" strokeWidth="0.5"/>
+          {rows.map((r,i)=>{
+            const x = pad + i*((w - pad*2)/rows.length) + 1;
+            const valFromZero = r.v;
+            const barH = Math.abs(valFromZero/range) * (h - pad*2);
+            const y = r.v >= 0 ? zeroY - barH : zeroY;
+            const color = r.v >= 0 ? "var(--pos)" : "var(--neg)";
+            return <rect key={i} x={x} y={y} width={Math.max(1,barW)} height={Math.max(1,barH)} fill={color} opacity={0.85}>
+              <title>{new Date(r.t).toISOString().slice(0,10)} · {r.v>=0?"+":""}{r.v.toFixed(0)}</title>
+            </rect>;
+          })}
+        </svg>
+        <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)",display:"flex",justifyContent:"space-between",marginTop:6}}>
+          <span>{new Date(rows[0].t).toISOString().slice(0,10)}</span>
+          <span>{rows.length} {period==="daily"?"days":period==="weekly"?"weeks":"months"} · Σ {$fmt.signedUsd(rows.reduce((a,x)=>a+x.v,0),0)}</span>
+          <span>{new Date(rows[rows.length-1].t).toISOString().slice(0,10)}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== Commands tab (expanded action surface — all 9 controls + Locks embed) =====
+  function CommandsTab({s, onAction}){
+    const locks = NTStore.locks.filter(l => l.strat === s.code);
+    const A = (opts) => () => onAction(opts);
+    const controls = [
+      { k:"start",     label:"Start strategy",  desc:"Boot the container if it isn't running. State → RUNNING.",
+        tone:"", btn:"Start", sev:"med", scope:s.code,
+        eff:["docker start "+s.container, "Actor reconnects to MessageBus", "State rehydrated from PG"],
+        enabled: s.status==="stopped" },
+      { k:"stop",      label:"Stop strategy",   desc:"Stop the container. Positions remain on Binance.",
+        tone:"neg", btn:"Stop", sev:"high", scope:s.code,
+        eff:["docker stop "+s.container,"Strategy process killed","Open positions NOT closed"],
+        confirmWord:"STOP", enabled: s.status!=="stopped" },
+      { k:"pause",     label:"Pause entries",   desc:"Block new entries; existing legs keep running.",
+        tone:"warn", btn:"Pause", sev:"med", scope:s.code,
+        eff:["New signals → rejected","Exits + stops → still active"],
+        enabled: s.status==="running" },
+      { k:"resume",    label:"Resume entries",  desc:"Re-enable new signals.",
+        tone:"", btn:"Resume", sev:"med", scope:s.code,
+        eff:["New signals accepted","Strategy state → RUNNING"],
+        enabled: s.status!=="running" },
+      { k:"force-exit",label:"Force-exit all",  desc:"Flatten every open leg on this strategy. Choose market or limit — unfilled limit legs escalate to market after 30s.",
+        tone:"neg", btn:"Force exit", sev:"high", scope:s.code+" · "+s.openPositions+" legs",
+        eff:(v)=>[s.openPositions+" positions → "+(v.orderType==="limit"?"post at mark (30s timeout)":"market-close"),"Unrealised "+$fmt.signedUsd(s.pnlUnrealised)+" realised","Entries paused after"],
+        inputs:[{
+          key:"orderType", kind:"radio", label:"Order type", default:"market",
+          options:[{value:"market",label:"Market · all legs"},{value:"limit",label:"Limit @ mark · 30s"}],
+          hint:(v)=> v==="limit" ? "Each leg posts at its own LTP. Unfilled legs escalate to market after 30s." : "All "+s.openPositions+" legs hit market simultaneously."
+        }],
+        confirmWord:"EXIT "+s.code, enabled: s.openPositions>0 },
+      { k:"kill",      label:"Kill strategy",   desc:"Emergency halt — force-exit (market, all legs) + pause + flag.",
+        tone:"neg", btn:"Kill", sev:"high", scope:s.code,
+        eff:["Force-exit all legs at MARKET","Entries halted","kill flag set in nui_metadata","No container restart"],
+        confirmWord:"KILL "+s.code },
+      { k:"reset-halt",label:"Reset drawdown halt", desc:"Clear a tripped drawdown halt. Entries resume after cooldown.",
+        tone:"warn", btn:"Reset halt", sev:"high", scope:s.code,
+        eff:["halt_tripped flag → false","Cooldown timer starts (15m)","Audit entry written"],
+        confirmWord:"RESET" },
+      { k:"reload",    label:"Reload config (hot)", desc:"Re-read strategy YAML; apply runtime-safe keys only.",
+        tone:"", btn:"Reload", sev:"med", scope:s.code,
+        eff:["YAML reparsed","Hot-reload keys applied","Restart-required keys ignored with warning"] },
+      { k:"reconcile", label:"Force reconciliation", desc:"Run a reconciliation cycle against Binance positionRisk now.",
+        tone:"", btn:"Reconcile", sev:"low", scope:s.code,
+        eff:["Fetch positions from Binance","Compare vs PG live_trades","Drift → reconciliation_log"] },
+    ];
+    return (<>
+      <div className="sect" style={{marginTop:0}}>Controls <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>9 actions · severity-gated · every click lands in the audit log</span></div>
+      <div className="ctl-grid">
+        <div className="ctl-card">
+          <h4>Runtime</h4>
+          {controls.slice(0,4).map(c=>(
+            <div key={c.k} className="ctl-row">
+              <div><div className="ctl-t">{c.label}</div><div className="ctl-d">{c.desc}</div></div>
+              <button className={"ibtn "+c.tone} disabled={c.enabled===false}
+                onClick={A({title:c.label,scope:c.scope,severity:c.sev,description:c.desc,effects:c.eff,confirmWord:c.confirmWord,confirmLabel:c.btn,inputs:c.inputs})}>{c.btn}</button>
+            </div>
+          ))}
+        </div>
+        <div className="ctl-card">
+          <h4>Recovery &amp; emergency</h4>
+          {controls.slice(4,7).map(c=>(
+            <div key={c.k} className="ctl-row">
+              <div><div className="ctl-t">{c.label}</div><div className="ctl-d">{c.desc}</div></div>
+              <button className={"ibtn "+c.tone} disabled={c.enabled===false}
+                onClick={A({title:c.label,scope:c.scope,severity:c.sev,description:c.desc,effects:c.eff,confirmWord:c.confirmWord,confirmLabel:c.btn,inputs:c.inputs})}>{c.btn}</button>
+            </div>
+          ))}
+        </div>
+        <div className="ctl-card" style={{gridColumn:"1 / -1"}}>
+          <h4>Configuration</h4>
+          {controls.slice(7).map(c=>(
+            <div key={c.k} className="ctl-row">
+              <div><div className="ctl-t">{c.label}</div><div className="ctl-d">{c.desc}</div></div>
+              <button className={"ibtn "+c.tone}
+                onClick={A({title:c.label,scope:c.scope,severity:c.sev,description:c.desc,effects:c.eff,confirmWord:c.confirmWord,confirmLabel:c.btn,inputs:c.inputs})}>{c.btn}</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Locks embedded */}
+      <div className="sect">Instrument locks &amp; cooldowns <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>{locks.length} symbol{locks.length===1?"":"s"} currently gated for this strategy</span></div>
+      <LocksTable rows={locks} onAction={onAction}/>
+    </>);
+  }
+
+  // ===== Locks table (per-symbol gates) =====
+  function LocksTable({rows, onAction, showStrat=false}){
+    if (!rows || rows.length===0){
+      return <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:24,textAlign:"center",color:"var(--text-3)"}}>No active locks · all symbols tradeable.</div>;
+    }
+    const stateMap = {
+      LOCKED:   { cls:"neg",  tip:"Entries blocked" },
+      WATCH:    { cls:"warn", tip:"Flagged · entries still allowed" },
+      COOLDOWN: { cls:"info", tip:"Auto-clears when timer expires" },
+    };
+    return (
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+        <table className="row-tbl">
+          <thead><tr>
+            <th>Symbol</th>{showStrat && <th>Strategy</th>}
+            <th>State</th><th>Reason</th><th>Since</th><th>Until</th><th>Note</th><th className="r">Action</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((l,i)=>{
+              const sm = stateMap[l.state] || stateMap.WATCH;
+              const untilMs = l.until ? l.until - Date.now() : null;
+              return (
+                <tr key={i}>
+                  <td className="mono" style={{fontWeight:500}}>{l.sym}</td>
+                  {showStrat && <td className="mono" style={{fontSize:12}}>{l.strat}</td>}
+                  <td><span className={"chip "+sm.cls} style={{fontSize:10}} title={sm.tip}>{l.state}</span></td>
+                  <td className="mono dim" style={{fontSize:11}}>{l.reason}</td>
+                  <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(l.since)}</td>
+                  <td className="mono dim" style={{fontSize:11}}>
+                    {untilMs==null ? <span>manual</span> : untilMs<0 ? <span className="pos">clearing…</span> : fmtDur(untilMs)}
+                  </td>
+                  <td className="dim" style={{fontSize:12}}>{l.note}</td>
+                  <td className="r">
+                    <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                      <button className="ibtn warn" onClick={()=>onAction && onAction({title:"Clear lock",scope:l.strat+" · "+l.sym,severity:"med",description:"Manually clear this lock and allow entries immediately.",effects:["Lock "+l.state+" → cleared","Next signal on "+l.sym+" will be accepted","Audit entry written"],confirmLabel:"Clear"})}>Clear</button>
+                      {l.state!=="LOCKED" && <button className="ibtn" title="Force-lock this symbol">Lock</button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  function fmtDur(ms){
+    const s = Math.round(ms/1000);
+    if (s < 60) return s+"s";
+    if (s < 3600) return Math.round(s/60)+"m";
+    if (s < 86400) return Math.round(s/3600)+"h "+Math.round((s%3600)/60)+"m";
+    return Math.round(s/86400)+"d";
+  }
+
+  // ===== Metadata tab =====
+  function MetadataTab({s}){
+    const md = s.metadata || {};
+    return (<>
+      <div className="sect" style={{marginTop:0}}>Strategy metadata</div>
+      <div className="hl-grid">
+        <div className="hl-cell"><div className="h-l">Class</div><div className="h-v" style={{fontFamily:"var(--font-mono)",fontSize:14}}>{md.class}</div><div className="h-s">{s.container}</div></div>
+        <div className="hl-cell"><div className="h-l">Git SHA</div><div className="h-v" style={{fontFamily:"var(--font-mono)",fontSize:14}}>{md.gitSha}</div><div className="h-s">YAML hash {md.ymlHash}</div></div>
+        <div className="hl-cell"><div className="h-l">Deployed</div><div className="h-v">{$fmt.ago(md.deployedAt)}</div><div className="h-s">by {md.deployer}</div></div>
+        <div className="hl-cell"><div className="h-l">Bar period</div><div className="h-v">{md.barPeriod}</div><div className="h-s">universe {md.universeSize} sym</div></div>
+      </div>
+
+      <div className="sect">nui_metadata (system-wide k-v)</div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+        <table className="row-tbl">
+          <thead><tr><th>Key</th><th>Value</th><th>Scope</th><th className="r">Updated</th><th className="r">Edit</th></tr></thead>
+          <tbody>
+            {NTStore.nuiMetadata.map((m,i)=>(
+              <tr key={i}>
+                <td className="mono" style={{fontWeight:500,fontSize:12}}>{m.k}</td>
+                <td className="mono">{m.v}</td>
+                <td><span className="chip" style={{fontSize:10}}>{m.scope}</span></td>
+                <td className="r mono dim" style={{fontSize:11}}>{$fmt.ago(m.updated)}</td>
+                <td className="r">{m.editable ? <button className="ibtn">Edit</button> : <span className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>read-only</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>);
+  }
+
+  // ===== Orders tab (extends original — adds order_events stream) =====
+  function OrdersTab({s}){
+    const myFills  = NTStore.fills.filter(f => f.strat === s.code);
+    const myEvents = NTStore.orderEvents.filter(e => e.strat === s.code);
+    const [view,setView] = useState("fills"); // fills | events
+    return (<>
+      <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",marginBottom:10}}>
+        <div className="uc dim">Order activity</div>
+        <div className="view-seg">
+          <button className={view==="fills"?"on":""} onClick={()=>setView("fills")}>Fills</button>
+          <button className={view==="events"?"on":""} onClick={()=>setView("events")}>Event stream</button>
+        </div>
+      </div>
+      {view==="fills" && (
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+          <table className="row-tbl">
+            <thead><tr><th>When</th><th>Symbol</th><th>Side</th><th>Kind</th><th className="r">Px</th><th className="r">Qty</th><th className="r">Fee</th><th>Status</th></tr></thead>
+            <tbody>
+              {myFills.length===0 && <tr><td colSpan="8" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No recent fills.</td></tr>}
+              {myFills.map((f,i)=>(
+                <tr key={i}>
+                  <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(f.t)}</td>
+                  <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
+                  <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
+                  <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
+                  <td className="r mono">{f.px}</td>
+                  <td className="r mono">{f.qty}</td>
+                  <td className="r mono dim">{f.fee.toFixed(3)}</td>
+                  <td><span className="chip pos" style={{fontSize:10}}>FILLED</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {view==="events" && (
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+          <table className="row-tbl">
+            <thead><tr><th>When</th><th>Order id</th><th>Symbol</th><th>Side</th><th>Type</th><th>State</th><th className="r">Qty</th><th className="r">Filled</th><th className="r">Avg px</th><th>Note</th></tr></thead>
+            <tbody>
+              {myEvents.length===0 && <tr><td colSpan="10" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No events.</td></tr>}
+              {myEvents.map((e,i)=>{
+                const stTone = e.state==="FILLED"?"pos":e.state==="REJECTED"||e.state==="CANCELLED"?"neg":e.state==="PARTIAL"?"warn":"info";
+                return (
+                  <tr key={i}>
+                    <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(e.t)}</td>
+                    <td className="mono dim" style={{fontSize:11}}>{e.orderId}</td>
+                    <td className="mono">{e.sym}</td>
+                    <td><span className={"chip "+(e.side==="buy"?"pos":"neg")} style={{fontSize:10}}>{e.side}</span></td>
+                    <td className="mono dim" style={{fontSize:11}}>{e.type}</td>
+                    <td><span className={"chip "+stTone} style={{fontSize:10}}>{e.state}</span></td>
+                    <td className="r mono">{e.qty}</td>
+                    <td className="r mono">{e.filled}{e.filled>0 && <span className="dim" style={{fontSize:10}}> · {Math.round(e.filled/e.qty*100)}%</span>}</td>
+                    <td className="r mono">{e.avg ?? <span className="dim">—</span>}</td>
+                    <td className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>{e.reason || (e.kind==="stop" ? "SL" : "")}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>);
+  }
+
+  // ===== Data pipeline section (folded into Health) =====
+  function DataPipelineSection(){
+    const dp = NTStore.dataPipeline;
+    return (<>
+      <div className="sect">Data pipeline · SSE / uPnL / PG subscribers</div>
+      <div className="hl-grid">
+        <div className="hl-cell"><div className="h-l">uPnL stream freshness</div><div className="h-v" style={{color: dp.upnlStream.freshS<1?"var(--pos)":"var(--warn)"}}>{dp.upnlStream.freshS.toFixed(1)}<span className="dim" style={{fontSize:12}}> s</span></div><div className="h-s">p95 lag {dp.upnlStream.lagP95Ms}ms</div></div>
+        <div className="hl-cell"><div className="h-l">Event throughput</div><div className="h-v">{Number.isFinite(dp.upnlStream.inEvtS)?dp.upnlStream.inEvtS.toFixed(1):"—"}<span className="dim" style={{fontSize:12}}> /s in</span></div><div className="h-s">{Number.isFinite(dp.upnlStream.outEvtS)?dp.upnlStream.outEvtS.toFixed(1):"—"} /s out · fan-out {dp.upnlStream.inEvtS>0?((dp.upnlStream.outEvtS/dp.upnlStream.inEvtS).toFixed(2)+"×"):"—"}</div></div>
+        <div className="hl-cell"><div className="h-l">SSE clients</div><div className="h-v">{dp.sseClients.length}</div><div className="h-s">{dp.sseClients.map(c=>c.id).join(" · ")}</div></div>
+        <div className="hl-cell"><div className="h-l">Portfolio stats</div><div className="h-v">{dp.portfolioStats.lastPublishS.toFixed(1)}<span className="dim" style={{fontSize:12}}> s</span></div><div className="h-s">compute {dp.portfolioStats.computeMs}ms · {dp.portfolioStats.clientsReceiving} rx</div></div>
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"1.2fr 1fr",gap:0,border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14}}>
+        <div style={{padding:14,borderRight:"1px solid var(--line)"}}>
+          <div className="uc dim mb">SSE topics</div>
+          <table className="row-tbl" style={{marginTop:4}}>
+            <thead><tr><th>Topic</th><th className="r">evt/s</th><th className="r">Last</th><th className="r">Clients</th></tr></thead>
+            <tbody>
+              {dp.sseTopics.map((t,i)=>(
+                <tr key={i}>
+                  <td className="mono" style={{fontSize:12,fontWeight:500}}>{t.topic}</td>
+                  <td className="r mono">{t.evtPerS.toFixed(2)}</td>
+                  <td className="r mono dim" style={{fontSize:11}}>{$fmt.ago(t.lastEvt)}</td>
+                  <td className="r mono">{t.clients}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div style={{padding:14}}>
+          <div className="uc dim mb">PostgreSQL subscribers</div>
+          <table className="row-tbl" style={{marginTop:4}}>
+            <thead><tr><th>Writer</th><th>State</th><th className="r">Last write</th><th className="r">rows/min</th></tr></thead>
+            <tbody>
+              {dp.pgSubs.map((p,i)=>(
+                <tr key={i}>
+                  <td className="mono" style={{fontSize:12,fontWeight:500}}>{p.name}</td>
+                  <td><span className="chip pos" style={{fontSize:10}}>{p.state.toUpperCase()}</span></td>
+                  <td className="r mono dim" style={{fontSize:11}}>{p.lastWriteS}s ago</td>
+                  <td className="r mono">{p.rowsPerMin}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>);
+  }
+
+  // ===== Recon panel (expanded) =====
+  function ReconPanel({ onAction }){
+    const recon = NTStore.systemHealth.recon;
+    const perStrat = NTStore.strategies.map(s => ({
+      code: s.code, name: s.name, r: s.reconcile
+    }));
+    const stateTone = (st) => ({clean:"pos",pending:"warn",drift:"warn",conflict:"neg"}[st] || "info");
+    return (<>
+      <div className="sect">Reconciliation · Binance as source of truth</div>
+      <div className="hl-grid">
+        <div className="hl-cell"><div className="h-l">Last cycle</div><div className="h-v">{recon.lastRunS}<span className="dim" style={{fontSize:12}}> s ago</span></div><div className="h-s">next in {Math.max(0,60-recon.lastRunS)}s · every 60s</div></div>
+        <div className="hl-cell"><div className="h-l">Symbols checked</div><div className="h-v">{recon.symbolsChecked}</div><div className="h-s">across {(NTStore.strategies||[]).length} strategies</div></div>
+        <div className="hl-cell"><div className="h-l">Conflicts</div><div className="h-v" style={{color: recon.conflicts>0?"var(--warn)":"var(--pos)"}}>{recon.conflicts}</div><div className="h-s">drift &gt; tolerance</div></div>
+        <div className="hl-cell"><div className="h-l">State</div><div className="h-v" style={{textTransform:"capitalize"}}>{recon.state}</div><div className="h-s">{recon.detail}</div></div>
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:0,border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14}}>
+        <div style={{padding:0,borderRight:"1px solid var(--line)"}}>
+          <table className="row-tbl">
+            <thead><tr><th>Strategy</th><th>State</th><th className="r">Confirmed</th><th className="r">Pending</th><th className="r">Conflict</th><th className="r">Unmanaged</th><th className="r">Last run</th></tr></thead>
+            <tbody>
+              {perStrat.map((x,i)=>{
+                if (!x.r) return null;
+                return (
+                  <tr key={i}>
+                    <td className="mono" style={{fontWeight:500,fontSize:12}}>{x.code}</td>
+                    <td><span className={"chip "+stateTone(x.r.state)} style={{fontSize:10}}>{x.r.state.toUpperCase()}</span></td>
+                    <td className="r mono">{x.r.confirmed}</td>
+                    <td className="r mono">{x.r.pending>0 ? <span className="warn">{x.r.pending}</span> : x.r.pending}</td>
+                    <td className="r mono">{x.r.conflict>0 ? <span className="neg">{x.r.conflict}</span> : x.r.conflict}</td>
+                    <td className="r mono">{x.r.unmanaged>0 ? <span className="warn">{x.r.unmanaged}</span> : x.r.unmanaged}</td>
+                    <td className="r mono dim" style={{fontSize:11}}>{x.r.lastRunS}s ago</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div style={{padding:14}}>
+          <div className="uc dim mb" style={{display:"flex",alignItems:"baseline",justifyContent:"space-between"}}>
+            <span>Action queue</span>
+            <span className="mono dim" style={{fontSize:10,textTransform:"none",letterSpacing:0}}>
+              {(window.NTData && NTData._actionQueue || []).length} items
+            </span>
+          </div>
+          <div style={{fontSize:12,lineHeight:1.6,marginTop:4}}>
+            {(window.NTData && NTData._actionQueue || []).length === 0 && (
+              <div className="dim" style={{padding:"14px 4px",textAlign:"center",fontSize:12}}>
+                No reconciliation actions pending · all positions confirmed
+              </div>
+            )}
+            {(window.NTData && NTData._actionQueue || []).map((q, i, arr) => {
+              const toneCls = q.state === "UNMG" ? "warn"
+                            : q.state === "CONF" ? "neg"
+                            : q.state === "ALERT" ? "neg" : "warn";
+              const actionLabel = q._recon === "unmanaged" ? "Adopt"
+                                : q._recon === "conflict"  ? "Accept"
+                                : q._recon === "pending"   ? "Inspect"
+                                :                            "Inspect";
+              const actionTitle = q._recon === "unmanaged" ? "Adopt unmanaged position"
+                                : q._recon === "conflict"  ? "Accept exchange size"
+                                                           : "Inspect recon diff";
+              return (
+                <div key={q.sym + "|" + (q.strat||"")+ "|" + i}
+                     style={{display:"flex",alignItems:"center",gap:8,padding:"6px 0",
+                             borderBottom: i < arr.length - 1 ? "1px dashed var(--line)" : "none"}}>
+                  <span className={"chip "+toneCls} style={{fontSize:10}}>{q.state}</span>
+                  <span className="mono">{q.sym}</span>
+                  <span className="dim" style={{fontSize:11}}>{q.strat} · {q.note}</span>
+                  <button className="ibtn" style={{marginLeft:"auto"}} onClick={()=>onAction({
+                    title:        actionTitle,
+                    scope:        q.strat + " · " + q.sym,
+                    severity:     q._recon === "conflict" ? "high" : "med",
+                    _strategyId:  q.strategy_id,
+                    _symbol:      q.sym,
+                    _direction:   q.dir,
+                    _qty:         q.qty,
+                    _entry:       q.entry,
+                    description:  actionTitle + " for "+q.sym+" on "+q.strat+".",
+                    effects:      q._recon === "unmanaged"
+                                    ? ["Position added to live_trades","Recon state → CONFIRMED","Strategy begins managing exits"]
+                                    : q._recon === "conflict"
+                                    ? ["PG live_trades updated to match exchange","Recon state → CONFIRMED"]
+                                    : ["Show the full diff: exchange vs PG vs expected"],
+                    confirmLabel: actionLabel,
+                    inputs: q._recon === "unmanaged" ? [
+                      {key:"qty",         kind:"number", label:"Quantity",     step:0.000001, default:q.qty || 0},
+                      {key:"entry_price", kind:"number", label:"Entry price",  step:0.01,     default:q.entry || 0},
+                    ] : q._recon === "conflict" ? [
+                      {key:"qty", kind:"number", label:"Exchange quantity (accept)", step:0.000001, default:q.qty || 0},
+                    ] : null,
+                  })}>{actionLabel}</button>
+                </div>
+              );
+            })}
+          </div>
+          <button className="ibtn" style={{marginTop:14,width:"100%"}} onClick={()=>onAction({title:"Reconcile all strategies",scope:(NTStore.strategies||[]).length+" strategies · "+(NTStore.positions||[]).length+" legs",severity:"low",description:"Run an on-demand reconciliation cycle across every strategy against Binance.",effects:["Fetch all positions","Diff vs PG","Write any drift to reconciliation_log"],confirmLabel:"Run reconciliation"})}>Run reconciliation now</button>
+        </div>
+      </div>
+
+      {(()=>{
+        const extOrders = (window.NTData && NTData._externalOrders) || [];
+        if (!extOrders.length) return null;
+        return (<>
+          <div className="sect" style={{marginTop:14}}>External orders detected <span className="chip neg" style={{fontSize:10,marginLeft:6}}>{extOrders.length}</span></div>
+          <div style={{border:"1px solid var(--neg)",background:"var(--bg-2)",overflow:"hidden"}}>
+            <table className="row-tbl">
+              <thead><tr><th>When</th><th>Instrument</th><th>Side</th><th className="r">Qty</th><th className="r">Price</th><th>Strategy</th></tr></thead>
+              <tbody>
+                {extOrders.slice(0,10).map((o,i)=>{
+                  const tsMs = o.ts_event ? Math.floor(o.ts_event/1e6) : (o.ts ? o.ts : Date.now());
+                  const agoS = Math.max(0, (Date.now() - tsMs) / 1000);
+                  const agoStr = agoS < 3600 ? Math.floor(agoS/60)+"m ago" : Math.floor(agoS/3600)+"h ago";
+                  const sym = (o.instrument_id||o.symbol||"—").replace(/\..*$/,"");
+                  return (
+                    <tr key={i} style={{background:"color-mix(in oklab,var(--neg) 5%,transparent)"}}>
+                      <td className="mono dim" style={{fontSize:11}}>{agoStr}</td>
+                      <td className="mono">{sym}</td>
+                      <td><span className={"chip "+(o.side==="buy"||o.side==="SELL"?"pos":"neg")} style={{fontSize:9}}>{(o.side||"—").toUpperCase()}</span></td>
+                      <td className="r mono">{o.quantity||o.qty||"—"}</td>
+                      <td className="r mono">{o.price ? "$"+Number(o.price).toFixed(2) : "—"}</td>
+                      <td className="mono dim" style={{fontSize:11}}>{o.strategy_id||"unknown"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>);
+      })()}
+    </>);
+  }
+
+  // ===== Bell popover (notifications inline) =====
+  function BellPopover({open, onClose, setRoute, readIds, onMarkRead, onMarkAllRead}){
+    const [tab,setTab] = useState("feed"); // feed | config
+    const [enabled,setEnabled] = useState(()=>{
+      const o = {};
+      Object.entries(NTStore.notifSettings).forEach(([k,v])=>{ o[k] = v.enabled; });
+      return o;
+    });
+    const handleClick = (n) => {
+      onMarkRead(n.id||n.t);
+      if (n.strat && setRoute) { setRoute("strategy:"+n.strat); onClose && onClose(); }
+    };
+    const toggle = (k) => setEnabled(v => {
+      const next = !v[k];
+      if (window.NTBus && NTBus.setNotifConfig) {
+        NTBus.setNotifConfig(k, next).catch(e => console.warn("[notif-config]", e));
+      }
+      return {...v, [k]: next};
+    });
+    if (!open) return null;
+    const unread = NTStore.notifFeed.filter(n => !readIds.has(n.id || n.t)).length;
+    return (
+      <div style={{position:"fixed",inset:0,zIndex:200}} onClick={onClose}>
+        <div style={{position:"absolute",right:14,top:60,width:400,maxWidth:"calc(100vw - 24px)",maxHeight:"calc(100vh - 80px)",background:"var(--bg-2)",border:"1px solid var(--line)",borderRadius:"var(--radius)",display:"flex",flexDirection:"column",boxShadow:"0 14px 40px rgba(0,0,0,0.24)"}} onClick={e=>e.stopPropagation()}>
+          <div style={{padding:"10px 14px",borderBottom:"1px solid var(--line)",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
+            <div style={{fontWeight:600,fontSize:13,display:"flex",alignItems:"center",gap:8}}>
+              Notifications
+              {unread>0 && <span className="chip warn" style={{fontSize:9,padding:"1px 6px",fontFamily:"var(--font-mono)"}}>{unread} new</span>}
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              {tab==="feed" && unread>0 && <button className="ibtn" onClick={onMarkAllRead} style={{height:24,fontSize:10,padding:"0 8px"}}>Mark all read</button>}
+              <div className="view-seg">
+                <button className={tab==="feed"?"on":""} onClick={()=>setTab("feed")}>Feed</button>
+                <button className={tab==="config"?"on":""} onClick={()=>setTab("config")}>Config</button>
+              </div>
+            </div>
+          </div>
+          <div style={{flex:1,overflow:"auto",padding:tab==="feed"?"4px 0":"10px 14px"}}>
+            {tab==="feed" && NTStore.notifFeed.map((n,i)=>{
+              const isRead = readIds.has(n.id||n.t);
+              const isClickable = !!n.strat;
+              return (
+                <div
+                  key={i}
+                  onClick={isClickable? ()=>handleClick(n) : undefined}
+                  style={{padding:"10px 14px",borderBottom:"1px solid var(--line)",cursor:isClickable?"pointer":"default",position:"relative",opacity:isRead?0.62:1,transition:"opacity 120ms, background 120ms"}}
+                  onMouseEnter={e=>{ if(isClickable) e.currentTarget.style.background="var(--bg-3)"; }}
+                  onMouseLeave={e=>{ if(isClickable) e.currentTarget.style.background="transparent"; }}
+                >
+                  {!isRead && <span style={{position:"absolute",left:5,top:16,width:4,height:4,borderRadius:"50%",background:"var(--info)"}}/>}
+                  <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3,flexWrap:"wrap"}}>
+                    <span className={"chip "+(n.kind.includes("halt")||n.kind==="reject"?"warn":n.kind.includes("fill")?"pos":"info")} style={{fontSize:10,fontFamily:"var(--font-mono)"}}>{n.kind}</span>
+                    {n.strat && <span className="mono" style={{fontSize:11,color:"var(--text-2)"}}>{n.strat}</span>}
+                    {n.sym && <span className="mono" style={{fontSize:11,color:"var(--text-2)"}}>· {n.sym}</span>}
+                    <span className="mono dim" style={{fontSize:10,marginLeft:"auto"}}>{$fmt.ago(n.t)}</span>
+                  </div>
+                  <div style={{fontSize:12.5,fontWeight:500}}>{n.title}</div>
+                  <div className="dim" style={{fontSize:11,marginTop:2}}>{n.body}</div>
+                  <div style={{display:"flex",gap:6,marginTop:5,alignItems:"center"}}>
+                    {n.sent.map(c=><span key={c} className="chip" style={{fontSize:9,padding:"1px 5px"}}>{c}</span>)}
+                    {n.sent.length===0 && <span className="chip dim" style={{fontSize:9,padding:"1px 5px"}}>skipped</span>}
+                    {isClickable && <span className="mono dim" style={{fontSize:10,marginLeft:"auto"}}>open →</span>}
+                  </div>
+                </div>
+              );
+            })}
+            {tab==="config" && <>
+              <div className="dim" style={{fontSize:11,marginBottom:10,lineHeight:1.5}}>Per-event-type toggles. Changes apply immediately to the Telegram relay.</div>
+              {Object.entries(NTStore.notifSettings).map(([k,v])=>(
+                <div key={k} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:"1px solid color-mix(in oklab, var(--line) 60%, transparent)"}}>
+                  <label style={{position:"relative",width:32,height:18,flexShrink:0,cursor:"pointer"}}>
+                    <input type="checkbox" checked={!!enabled[k]} onChange={()=>toggle(k)} style={{position:"absolute",inset:0,opacity:0,cursor:"pointer",margin:0}}/>
+                    <span style={{position:"absolute",inset:0,background: enabled[k] ? "var(--pos)" : "var(--bg-4)",borderRadius:9,border:"1px solid var(--line-2)",transition:"background 120ms"}}/>
+                    <span style={{position:"absolute",top:2,left: enabled[k]? 16 : 2,width:12,height:12,background:"var(--bg)",borderRadius:"50%",transition:"left 120ms"}}/>
+                  </label>
+                  <div style={{flex:1}}>
+                    <div className="mono" style={{fontSize:12,fontWeight:500}}>{k}</div>
+                    <div className="dim" style={{fontSize:11}}>{v.desc}</div>
+                  </div>
+                  <div style={{display:"flex",gap:4}}>
+                    {v.chan.map(c=><span key={c} className="chip" style={{fontSize:9,padding:"1px 5px"}}>{c}</span>)}
+                  </div>
+                </div>
+              ))}
+            </>}
+          </div>
+          <div style={{padding:"8px 14px",borderTop:"1px solid var(--line)",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span className="mono dim" style={{fontSize:10}}>{NTStore.notifFeed.length} recent · {NTStore.notifFeed.filter(n=>n.state==="delivered").length} delivered</span>
+            <button className="ibtn" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== Session chip (user + timeout) =====
+  function SessionChip(){
+    const [open,setOpen] = useState(false);
+    const ref = useRef(null);
+    useEffect(()=>{
+      const h = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+      document.addEventListener("mousedown", h);
+      return ()=>document.removeEventListener("mousedown", h);
+    },[]);
+    const s = NTStore.session;
+    const timeoutH = Math.round(s.sessionTimeoutMin / 60);
+    const sessionExpires = Date.now() + s.sessionTimeoutMin*60_000 - (Date.now() - s.lastActivity);
+    return (
+      <div ref={ref} style={{position:"relative"}}>
+        <button className="ibtn" onClick={()=>setOpen(v=>!v)} style={{height:30,padding:"0 10px",display:"inline-flex",alignItems:"center",gap:6}} title={s.user+" · role "+s.role}>
+          <span className="s-dot running" style={{width:5,height:5}}/>
+          <span className="mono" style={{fontSize:10,textTransform:"none",letterSpacing:0}}>{s.user.split("@")[0]}</span>
+        </button>
+        {open && (
+          <div style={{position:"absolute",right:0,top:"calc(100% + 6px)",width:280,background:"var(--bg-2)",border:"1px solid var(--line)",borderRadius:"var(--radius)",padding:14,zIndex:100,boxShadow:"0 8px 32px rgba(0,0,0,0.18)"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+              <div style={{width:36,height:36,background:"var(--bg-3)",border:"1px solid var(--line-2)",display:"grid",placeItems:"center",fontFamily:"var(--font-display)",fontSize:14,fontWeight:600}}>O</div>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,fontWeight:500}}>{s.user}</div>
+                <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>role · {s.role}</div>
+              </div>
+            </div>
+            <div style={{fontSize:11,color:"var(--text-2)",fontFamily:"var(--font-mono)",lineHeight:1.7}}>
+              <div>logged in <span className="dim">{$fmt.ago(s.loginAt)}</span></div>
+              <div>last active <span className="dim">{$fmt.ago(s.lastActivity)}</span></div>
+              <div>timeout <span className="dim">{timeoutH}h (long session)</span></div>
+              <div>session expires <span className="dim">{Math.round(sessionExpires/3600_000)}h {Math.round((sessionExpires%3600_000)/60_000)}m from now</span></div>
+              <div style={{display:"flex",gap:10,marginTop:4}}>
+                <span className={s.csrfOk?"pos":"neg"}>● csrf {s.csrfOk?"ok":"fail"}</span>
+                <span className={s.mfaOk?"pos":"neg"}>● mfa {s.mfaOk?"ok":"—"}</span>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:6,marginTop:14}}>
+              <button className="ibtn" style={{flex:1}} onClick={()=>{
+                if (window.NTBus && NTBus.refreshData) NTBus.refreshData();
+                if (window.NTBus && NTBus.toast) NTBus.toast("Session refreshed","Token will auto-renew on activity","info");
+                setOpen(false);
+              }}>Extend session</button>
+              <button className="ibtn warn" style={{flex:1}} onClick={()=>{
+                if (window.NTBus && NTBus.logout) NTBus.logout();
+                setOpen(false);
+              }}>Log out</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ===== Audit log table =====
+  function AuditLog(){
+    const [q,setQ] = useState("");
+    const [sev,setSev] = useState("all");
+    const rows = useMemo(()=>NTStore.audit.filter(a =>
+      (sev==="all" || a.severity===sev) &&
+      (!q || a.user.includes(q) || a.action.includes(q) || a.target.toLowerCase().includes(q.toLowerCase()))
+    ),[sev,q]);
+    return (<>
+      <div className="filter-bar">
+        <span className="lbl">severity</span>
+        {["all","low","med","high"].map(x=>(
+          <button key={x} className={"chipf"+(sev===x?" on":"")} onClick={()=>setSev(x)}>{x}</button>
+        ))}
+        <input className="input search" placeholder="user / action / target…" value={q} onChange={e=>setQ(e.target.value)}/>
+        <button className="ibtn">Export CSV</button>
+      </div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+        <table className="row-tbl">
+          <thead><tr><th>When</th><th>User</th><th>IP</th><th>Action</th><th>Target</th><th>Severity</th><th>Note</th></tr></thead>
+          <tbody>
+            {rows.map((a,i)=>(
+              <tr key={i}>
+                <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(a.t)}</td>
+                <td className="mono" style={{fontSize:12}}>{a.user}</td>
+                <td className="mono dim" style={{fontSize:11}}>{a.ip}</td>
+                <td className="mono" style={{fontSize:12,fontWeight:500}}>{a.action}</td>
+                <td className="mono" style={{fontSize:12}}>{a.target}</td>
+                <td><span className={"chip "+(a.severity==="high"?"neg":a.severity==="med"?"warn":"info")} style={{fontSize:10}}>{a.severity.toUpperCase()}</span></td>
+                <td className="dim" style={{fontSize:12}}>{a.note}</td>
+              </tr>
+            ))}
+            {rows.length===0 && <tr><td colSpan="7" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No audit entries match.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>);
+  }
+
+  // ===== Positions table (for Reports merge) =====
+  function PositionsReport({ onJump }){
+    const [strat,setStrat] = useState("all");
+    const [q,setQ] = useState("");
+    const [expanded,setExpanded] = useState(null);  // key = `${strat}|${sym}`
+    const rows = useMemo(()=>NTStore.positions.filter(p =>
+      (strat==="all" || p.strat===strat) &&
+      (!q || p.sym.toLowerCase().includes(q.toLowerCase()))
+    ),[strat,q]);
+    const clickable = typeof onJump === "function";
+    return (<>
+      <div className="filter-bar">
+        <span className="lbl">strategy</span>
+        {["all", ...(NTStore.strategies||[]).map(s=>s.code)].map(x=>(
+          <button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>
+        ))}
+        <input className="input search" placeholder="symbol…" value={q} onChange={e=>setQ(e.target.value)}/>
+        <button className="ibtn">Export CSV</button>
+      </div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}} aria-live="polite" aria-atomic="false">
+        <table className="row-tbl">
+          <thead><tr><th style={{width:1}}></th><th>Symbol</th><th>Strategy</th><th>Dir</th><th className="r">Qty</th><th className="r">Entry</th><th className="r">LTP</th><th className="r">PnL · %</th><th>Recon</th><th>Age</th>{clickable && <th className="r" style={{width:1}}></th>}</tr></thead>
+          <tbody>
+            {rows.map((p,i)=>{
+              const rowKey = p.strat+"|"+p.sym;
+              const isExp = expanded === rowKey;
+              const fills = isExp
+                ? (NTStore.orderEvents||[]).filter(e =>
+                    e.sym && p._iid && e.sym.indexOf(p._iid) !== -1 && e.strat === p.strat
+                  ).slice(0,20)
+                : [];
+              return (<React.Fragment key={rowKey}>
+              <tr
+                className={clickable?"clickable":""}
+                title={clickable?"Open "+p.strat+" with "+p.sym+" highlighted":""}
+                onClick={clickable?()=>onJump(p.strat,p.sym):undefined}>
+                <td style={{width:1}}>
+                  <button className="ibtn" aria-label={isExp?"Collapse fills":"Expand fills"}
+                    style={{fontSize:10,padding:"0 6px",height:20}}
+                    onClick={(e)=>{e.stopPropagation(); setExpanded(isExp?null:rowKey);}}>{isExp?"▾":"▸"}</button>
+                </td>
+                <td data-label="Symbol" className="mono" style={{fontWeight:500}}>
+                  {p.sym}
+                  {(()=>{
+                    const sym = (p.sym||"").replace("-","").toUpperCase();
+                    const al = (window.NTData && NTData._instrumentAlerts || []).find(a =>
+                      (a.instrument_id||"").toUpperCase().includes(sym)
+                    );
+                    if (!al) return null;
+                    const st = (al.status || al.trading_state || "").toUpperCase();
+                    if (st === "HALT" || st === "HALTED") return <span className="chip neg" style={{fontSize:9,marginLeft:4}}>HALT</span>;
+                    if (st === "SUSPEND" || st === "PRE_DELIVERING") return <span className="chip warn" style={{fontSize:9,marginLeft:4}}>SUSPEND</span>;
+                    return null;
+                  })()}
+                </td>
+                <td data-label="Strategy" className="mono" style={{fontSize:12}}>{p.strat}</td>
+                <td data-label="Dir"><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
+                <td data-label="Qty" className="r mono">{p.qty}</td>
+                <td data-label="Entry" className="r mono">{p.entry}<div className="dim" style={{fontSize:10}}>stop {p.stop!=null?$fmt.usd(p.stop):"—"}</div></td>
+                <td data-label="LTP" className="r mono">{p.ltp}<div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.num(p.atr):"—"}</div></td>
+                <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
+                <td data-label="Recon"><span className={"chip "+({confirmed:"pos",pending:"warn",conflict:"neg",unmanaged:"info"}[p.recon])} style={{fontSize:10}}>{p.recon.toUpperCase()}</span></td>
+                <td data-label="Age" className="mono dim" style={{fontSize:11}}>{p.age}</td>
+                {clickable && <td className="r dim" style={{fontSize:14,width:1,whiteSpace:"nowrap"}}>→</td>}
+              </tr>
+              {isExp && (
+                <tr><td colSpan={clickable?11:10} style={{background:"var(--bg)",padding:"8px 14px"}}>
+                  <div className="uc dim mb" style={{fontSize:10}}>Fills · {fills.length} order event{fills.length===1?"":"s"} matched</div>
+                  {fills.length === 0
+                    ? <div className="dim" style={{fontSize:11,padding:4}}>No matching order events in the current 200-event window.</div>
+                    : <table className="row-tbl" style={{fontSize:11}}>
+                        <thead><tr><th>When</th><th>State</th><th>Side</th><th className="r">Qty</th><th className="r">Filled</th><th className="r">Avg px</th><th>Order id</th></tr></thead>
+                        <tbody>
+                          {fills.map((f,j)=>(
+                            <tr key={j}>
+                              <td className="mono dim">{$fmt.ago(f.t)}</td>
+                              <td className="mono">{f.state}</td>
+                              <td><span className={"chip "+(f.side==="buy"?"pos":"neg")} style={{fontSize:9}}>{f.side.toUpperCase()}</span></td>
+                              <td className="r mono">{f.qty}</td>
+                              <td className="r mono">{f.filled}</td>
+                              <td className="r mono">{f.avg!=null?$fmt.usd(f.avg):"—"}</td>
+                              <td className="mono dim" style={{fontSize:10}}>{f.orderId.slice(0,12)}…</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>}
+                </td></tr>
+              )}
+              </React.Fragment>);
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>);
+  }
+
+  // ===== Account report (balances) =====
+  function AccountReport(){
+    const a = NTStore.account;
+    return (<>
+      <div className="hl-grid">
+        <div className="hl-cell"><div className="h-l">Total equity</div><div className="h-v">{$fmt.usd(a.total,0)}</div><div className="h-s">as of {$fmt.ago(a.asOf)}</div></div>
+        <div className="hl-cell"><div className="h-l">Free</div><div className="h-v">{$fmt.usd(a.free,0)}</div><div className="h-s">{a.total>0?((a.free/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
+        <div className="hl-cell"><div className="h-l">Used (margin)</div><div className="h-v">{$fmt.usd(a.used,0)}</div><div className="h-s">{a.total>0?((a.used/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
+        <div className="hl-cell"><div className="h-l">Margin ratio</div><div className="h-v" style={{color: a.marginRatio>0.5?"var(--warn)":"var(--text)"}}>{(a.marginRatio*100).toFixed(1)}%</div><div className="h-s">healthy &lt; 50%</div></div>
+      </div>
+
+      <div className="sect">Asset balances</div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+        <table className="row-tbl">
+          <thead><tr><th>Asset</th><th className="r">Total</th><th className="r">Free</th><th className="r">Used</th><th className="r">USD value</th></tr></thead>
+          <tbody>
+            {a.balances.map((b,i)=>(
+              <tr key={i}>
+                <td className="mono" style={{fontWeight:600}}>{b.asset}</td>
+                <td className="r mono">{b.total.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.free.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.used.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.usd!=null ? $fmt.usd(b.usd,0) : $fmt.usd(b.total,0)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="sect">Transfers · last 30d</div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+        <table className="row-tbl">
+          <thead><tr><th>When</th><th>Asset</th><th>Direction</th><th className="r">Amount</th><th>Note</th></tr></thead>
+          <tbody>
+            {a.transfers.map((x,i)=>(
+              <tr key={i}>
+                <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(x.t)}</td>
+                <td className="mono" style={{fontWeight:500}}>{x.asset}</td>
+                <td><span className={"chip "+(x.dir==="in"?"pos":"neg")} style={{fontSize:10}}>{x.dir.toUpperCase()}</span></td>
+                <td className="r mono">{x.amt.toLocaleString()}</td>
+                <td className="dim" style={{fontSize:12}}>{x.note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>);
+  }
+
+  // ===== Tweaks: density + layout toggles =====
+  function V3TweaksPanel(){
+    const [active,setActive] = useState(false);
+    const [tweaks,setTweaks] = useState({
+      density:    "cozy",    // cozy | compact
+      tableLines: "full",    // full | faint
+      kpiAccent:  "off",     // off | left-bar | underline
+      mono:       "default", // default | tabular
+    });
+    useEffect(()=>{
+      const onMsg = (e) => {
+        // Accept only messages from the same origin or a parent iframe on the
+        // same origin. The tweaks panel never needs cross-origin activation.
+        if (e.origin !== window.location.origin && e.origin !== "null") return;
+        if (e.source !== window.parent && e.source !== window) return;
+        if (e.data?.type === "__activate_edit_mode") setActive(true);
+        if (e.data?.type === "__deactivate_edit_mode") setActive(false);
+      };
+      window.addEventListener("message", onMsg);
+      // Only announce availability to the parent if we are actually embedded
+      if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({type:"__edit_mode_available"}, window.location.origin); } catch(e){}
+      }
+      return ()=>window.removeEventListener("message", onMsg);
+    },[]);
+    useEffect(()=>{
+      document.documentElement.setAttribute("data-density", tweaks.density);
+      document.documentElement.setAttribute("data-table-lines", tweaks.tableLines);
+      document.documentElement.setAttribute("data-kpi-accent", tweaks.kpiAccent);
+      document.documentElement.setAttribute("data-mono", tweaks.mono);
+    },[tweaks]);
+    if (!active) return null;
+    const opt = (k,label,vals) => (
+      <div style={{marginBottom:12}}>
+        <div className="uc dim mb" style={{fontSize:10}}>{label}</div>
+        <div className="view-seg" style={{display:"flex",flexWrap:"wrap"}}>
+          {vals.map(v=>(
+            <button key={v} className={tweaks[k]===v?"on":""} onClick={()=>setTweaks(t=>({...t,[k]:v}))} style={{textTransform:"capitalize"}}>{v.replace("-"," ")}</button>
+          ))}
+        </div>
+      </div>
+    );
+    return (
+      <div style={{position:"fixed",right:14,bottom:14,width:280,background:"var(--bg-2)",border:"1px solid var(--line-2)",borderRadius:"var(--radius)",padding:14,zIndex:150,boxShadow:"0 8px 32px rgba(0,0,0,0.24)"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+          <div style={{fontWeight:600,fontSize:13}}>Tweaks</div>
+          <button className="ibtn" onClick={()=>{setActive(false);window.parent.postMessage({type:"__edit_mode_dismissed"},"*");}}>×</button>
+        </div>
+        <div className="dim" style={{fontSize:11,marginBottom:12,lineHeight:1.5}}>Layout + density knobs. Try these alongside any of the 8 themes.</div>
+        {opt("density","Density",["cozy","compact"])}
+        {opt("tableLines","Table rules",["full","faint"])}
+        {opt("kpiAccent","KPI accent",["off","left-bar","underline"])}
+        {opt("mono","Numerals",["default","tabular"])}
+      </div>
+    );
+  }
+
+  // ===== P3-4 · Orphan control panel (HealthPage) =====
+  function OrphanPanel({ onAction }){
+    const [rows,setRows]   = useState([]);
+    const [picked,setPicked] = useState(new Set());
+    const [busy,setBusy]   = useState(false);
+    const [stale,setStale] = useState(24);
+    const refresh = () => {
+      if (!window.NTBus || !NTBus.listOrphans) return;
+      setBusy(true);
+      NTBus.listOrphans(stale).then(d => {
+        setRows((d && d.orphans) || []);
+        setPicked(new Set());
+      }).finally(()=>setBusy(false));
+    };
+    useEffect(()=>{ refresh(); }, [stale]);
+    if (!rows.length && !busy) {
+      return (<>
+        <div className="sect">Orphan live_trades · operator review</div>
+        <div className="dim" style={{padding:14,border:"1px solid var(--line)",background:"var(--bg-2)",fontSize:12}}>
+          No orphan candidates. Clean state. <button className="ibtn" style={{marginLeft:8}} onClick={refresh}>Refresh</button>
+        </div>
+      </>);
+    }
+    const pickedIds = Array.from(picked);
+    const closedPicks = pickedIds.filter(id =>
+      (rows.find(r => r.id === id) || {}).status === "closed_orphan");
+    const openPicks = pickedIds.filter(id =>
+      (rows.find(r => r.id === id) || {}).status === "open");
+    const toggle = (id) => setPicked(p => {
+      const next = new Set(p);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    const kindTone = (k) => k === "closed_orphan" ? "info"
+                          : k === "legacy_null"   ? "warn" : "neg";
+    return (<>
+      <div className="sect" style={{display:"flex",alignItems:"baseline",gap:10}}>
+        <span>Orphan live_trades · operator review <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:6,textTransform:"none",letterSpacing:0}}>{rows.length} candidate{rows.length===1?"":"s"}</span></span>
+        <span style={{flex:1}}/>
+        <span className="dim" style={{fontSize:11,textTransform:"none",letterSpacing:0}}>stale threshold</span>
+        {[6,12,24,72].map(h => (
+          <button key={h} className={"chipf"+(stale===h?" on":"")} onClick={()=>setStale(h)}>{h}h</button>
+        ))}
+        <button className="ibtn" onClick={refresh} disabled={busy}>{busy?"…":"Refresh"}</button>
+      </div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+        <table className="row-tbl">
+          <thead><tr>
+            <th style={{width:1}}></th><th>Kind</th><th>Strategy</th><th>Symbol</th>
+            <th>Dir</th><th className="r">Qty</th><th className="r">Entry</th>
+            <th>Entry ts</th><th>Exit ts</th><th>Status</th><th className="mono">nt_position_id</th>
+          </tr></thead>
+          <tbody>
+            {rows.map(r => {
+              const on = picked.has(r.id);
+              return (
+                <tr key={r.id}>
+                  <td><input type="checkbox" checked={on} onChange={()=>toggle(r.id)} aria-label={"select row "+r.id}/></td>
+                  <td><span className={"chip "+kindTone(r.orphan_kind)} style={{fontSize:9}}>{r.orphan_kind.replace("_"," ").toUpperCase()}</span></td>
+                  <td className="mono" style={{fontSize:12}}>{r.strategy_id}</td>
+                  <td className="mono">{r.symbol||"—"}</td>
+                  <td className="mono dim">{r.pos_dir||"—"}</td>
+                  <td className="r mono">{r.qty!=null?r.qty:"—"}</td>
+                  <td className="r mono">{r.entry_price!=null?$fmt.usd(+r.entry_price):"—"}</td>
+                  <td className="mono dim" style={{fontSize:11}}>{r.entry_ts ? $fmt.ago(new Date(r.entry_ts).getTime()) : "—"}</td>
+                  <td className="mono dim" style={{fontSize:11}}>{r.exit_ts  ? $fmt.ago(new Date(r.exit_ts).getTime())  : "—"}</td>
+                  <td className="mono dim" style={{fontSize:11}}>{r.status}</td>
+                  <td className="mono dim" style={{fontSize:10}}>{(r.nt_position_id||"").slice(0,16) || "null"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div style={{display:"flex",gap:8,marginTop:10,fontSize:12}}>
+        <span className="dim" style={{alignSelf:"center"}}>{picked.size} selected · {openPicks.length} open · {closedPicks.length} closed_orphan</span>
+        <span style={{flex:1}}/>
+        <button className="ibtn warn"
+                disabled={!openPicks.length}
+                onClick={()=>onAction({
+                  title:"Mark orphans closed",
+                  scope: openPicks.length+" live_trades row(s)",
+                  severity:"med",
+                  description:"UPDATE live_trades SET status='closed_orphan', exit_ts=now() for the selected open rows.",
+                  effects:["Rows marked closed_orphan","exit_ts set to now()","Reversible via DB UPDATE"],
+                  confirmLabel:"Mark closed",
+                  _orphanIds: openPicks,
+                  _orphanAction:"mark-closed",
+                })}>
+          Mark closed ({openPicks.length})
+        </button>
+        <button className="ibtn neg"
+                disabled={!closedPicks.length}
+                onClick={()=>onAction({
+                  title:"Purge orphans",
+                  scope: closedPicks.length+" closed_orphan row(s)",
+                  severity:"high",
+                  description:"DELETE FROM live_trades WHERE id IN (...) AND status='closed_orphan'. Irreversible.",
+                  effects:["Rows permanently removed","No rollback","Audit log entry written"],
+                  confirmWord:"PURGE",
+                  confirmLabel:"Purge forever",
+                  _orphanIds: closedPicks,
+                  _orphanAction:"purge",
+                })}>
+          Purge ({closedPicks.length})
+        </button>
+      </div>
+    </>);
+  }
+
+  // ===== P2-5 · Runbooks page (Logs & Reports → Runbooks sub-tab) =====
+  function RunbooksPage(){
+    const [open,setOpen] = useState(null);  // expanded RB code
+    const rbs = NTStore.runbooks || [];
+    const tone = (sev) => sev === "high" ? "neg" : sev === "med" ? "warn" : "info";
+    if (!rbs.length) {
+      return <div className="dim" style={{padding:20}}>No runbooks loaded.</div>;
+    }
+    return (<>
+      <div className="sect" style={{marginTop:0}}>On-call runbooks <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>{rbs.length} playbooks · click to expand</span></div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(340px, 1fr))",gap:10}}>
+        {rbs.map(rb => {
+          const isOpen = open === rb.code;
+          return (
+            <div key={rb.code}
+                 style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"12px 14px",cursor:"pointer"}}
+                 onClick={()=>setOpen(isOpen ? null : rb.code)}>
+              <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+                <span className="mono" style={{fontSize:11,fontWeight:600,color:"var(--text-2)"}}>{rb.code}</span>
+                <span style={{fontSize:14,fontWeight:500,flex:1}}>{rb.title}</span>
+                <span className={"chip "+tone(rb.severity)} style={{fontSize:9}}>{rb.severity.toUpperCase()}</span>
+                <span className="mono dim" style={{fontSize:10}}>{rb.rto}</span>
+              </div>
+              {isOpen && (
+                <div style={{marginTop:12,paddingTop:12,borderTop:"1px solid var(--line)",fontSize:12,lineHeight:1.6}}>
+                  <div className="uc dim" style={{fontSize:10,marginBottom:4}}>Symptoms</div>
+                  <ul style={{margin:"0 0 10px 0",paddingLeft:18}}>
+                    {(rb.symptoms||[]).map((s,i)=>(<li key={i}>{s}</li>))}
+                  </ul>
+                  <div className="uc dim" style={{fontSize:10,marginBottom:4}}>Steps</div>
+                  <ol style={{margin:"0 0 10px 0",paddingLeft:20}}>
+                    {(rb.steps||[]).map((s,i)=>(<li key={i}>{s}</li>))}
+                  </ol>
+                  {rb.escalate && (<>
+                    <div className="uc dim" style={{fontSize:10,marginBottom:4}}>Escalate</div>
+                    <div style={{color:"var(--warn)"}}>{rb.escalate}</div>
+                  </>)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>);
+  }
+
+  // Export
+  window.V3 = {
+    SSEDot, CompStatesChips, SystemStatus,
+    PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
+    DataPipelineSection, ReconPanel, OrphanPanel,
+    RunbooksPage,
+    BellPopover, SessionChip,
+    AuditLog, PositionsReport, AccountReport,
+    LocksTable,
+    V3TweaksPanel,
+  };
+})();

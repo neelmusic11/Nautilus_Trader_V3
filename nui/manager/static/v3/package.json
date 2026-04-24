@@ -1,0 +1,15 @@
+{
+  "name": "nautilus-ui-v3",
+  "version": "3.0.0",
+  "private": true,
+  "description": "V3 dashboard JSX build toolchain (P2-17: drops @babel/standalone CDN runtime).",
+  "scripts": {
+    "build": "babel components --out-dir dist --presets=@babel/preset-react --source-maps=false --retain-lines",
+    "watch": "babel components --out-dir dist --presets=@babel/preset-react --watch --source-maps=false --retain-lines"
+  },
+  "devDependencies": {
+    "@babel/cli": "^7.24.0",
+    "@babel/core": "^7.24.0",
+    "@babel/preset-react": "^7.24.0"
+  }
+}

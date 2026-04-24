@@ -1,0 +1,64 @@
+# NT-V3 — Development compose (manager only, SQLite-only, hot-reload friendly)
+#
+# Differences from docker-compose.yml:
+#   • No PostgreSQL — manager falls back to SQLite for everything it can
+#   • Source bind-mounted into the container — edit locally, restart manager
+#   • Debug logging on by default
+#
+# Usage:
+#   docker compose -f docker-compose.dev.yml up --build
+#   docker compose -f docker-compose.dev.yml restart manager   # after .py edits
+
+name: nt-v3-dev
+
+networks:
+  nautilus-net-dev:
+    driver: bridge
+    name:   nt-v3-dev-nautilus-net
+
+secrets:
+  nautilus_ui_password:
+    file: ./secrets/nautilus_ui_password.secret
+  nautilus_ui_secret:
+    file: ./secrets/nautilus_ui_secret.secret
+
+services:
+  manager:
+    build:
+      context: ./nui
+      dockerfile: manager/Dockerfile
+    container_name: nt-v3-dev-manager
+    networks:
+      - nautilus-net-dev
+    volumes:
+      - manager_data_dev:/data
+      # Hot-reload: bind Python sources. Restart container after edits.
+      - ./nui/manager:/app/manager-src:ro
+    ports:
+      - "${NT_V3_DEV_PORT:-8095}:8095"
+    secrets:
+      - nautilus_ui_password
+      - nautilus_ui_secret
+    environment:
+      NAUTILUS_UI_DB:            /data/nautilus_ui.sqlite
+      NAUTILUS_UI_PORT:          "8095"
+      NAUTILUS_UI_HOST:          "0.0.0.0"
+      NAUTILUS_UI_PASSWORD_FILE: /run/secrets/nautilus_ui_password
+      NAUTILUS_UI_SECRET_FILE:   /run/secrets/nautilus_ui_secret
+      NAUTILUS_UI_UPNL_STREAM_ENABLED: "false"
+      LOG_LEVEL: DEBUG
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8095/api/v1/ping"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  manager_data_dev:
+    name: nt-v3-dev-manager-data

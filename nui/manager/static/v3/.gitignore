@@ -1,0 +1,5 @@
+# P2-17: npm toolchain — node_modules never committed.
+# The compiled output under dist/ IS committed so deploy doesn't need npm.
+node_modules/
+npm-debug.log*
+.npm/

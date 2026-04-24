@@ -1,0 +1,719 @@
+"""PG-backed reader for the NUI trades projection (C9).
+
+The NUI dashboard + telegram-relay historically read trade state from
+``nautilus_ui.sqlite.trades``, which is written by strategies via
+``NautilusUIClient.report_open_trade`` / ``report_closed_trade``. After the
+C5/C7 cutover PostgreSQL ``live_trades`` became authoritative, but the SQLite
+projection kept drifting (stale ``reconciled_stale`` wipes on restart, etc.).
+
+This module provides read-only accessors against PG ``live_trades`` that return
+rows in the exact shape the existing SQLite handlers produce, so the manager
+can swap ``SELECT ... FROM trades ...`` → ``pg_trades.fetch_*`` with no
+downstream changes.
+
+DSN resolution (first match wins):
+  1. /run/secrets/trading_ops_dsn   (strategy containers)
+  2. /run/secrets/pg_strategy_dsn   (strategy containers, alt role)
+  3. /run/secrets/pg_dsn            (manager container)
+  4. env TRADING_OPS_DSN / POSTGRES_DSN
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+try:
+    import psycopg2
+    import psycopg2.extras
+    _PSYCOPG2_AVAILABLE = True
+except ImportError:
+    _PSYCOPG2_AVAILABLE = False
+
+log = logging.getLogger(__name__)
+
+_conn_lock = threading.Lock()
+_conn = None
+
+
+def _read_dsn() -> str | None:
+    for secret_path in (
+        "/run/secrets/trading_ops_dsn",
+        "/run/secrets/pg_strategy_dsn",
+        "/run/secrets/pg_dsn",
+    ):
+        try:
+            text = Path(secret_path).read_text().strip()
+            if text:
+                return text
+        except (OSError, PermissionError):
+            pass
+    for env_var in ("TRADING_OPS_DSN", "POSTGRES_DSN"):
+        val = os.environ.get(env_var, "").strip()
+        if val:
+            return val
+    return None
+
+
+def _get_conn():
+    """Return a live PG connection, reconnecting on failure. Thread-safe."""
+    global _conn
+    if not _PSYCOPG2_AVAILABLE:
+        return None
+    with _conn_lock:
+        if _conn is not None and not _conn.closed:
+            try:
+                _conn.cursor().execute("SELECT 1")
+                return _conn
+            except Exception:
+                try:
+                    _conn.close()
+                except Exception:
+                    pass
+                _conn = None
+        dsn = _read_dsn()
+        if not dsn:
+            return None
+        try:
+            _conn = psycopg2.connect(
+                dsn,
+                connect_timeout=3,
+                options="-c statement_timeout=10000",
+            )
+            _conn.autocommit = True
+            return _conn
+        except Exception as exc:
+            log.warning(f"[pg_trades] connect failed: {exc}")
+            _conn = None
+            return None
+
+
+def available() -> bool:
+    """True when a PG connection can be obtained right now."""
+    return _get_conn() is not None
+
+
+# ── Row shape adapter ────────────────────────────────────────────────────────
+
+_PG_COLS = (
+    "id, strategy_id, symbol, venue, side, pos_dir, "
+    "entry_price, exit_price, qty, entry_ts, exit_ts, "
+    "entry_ts_ns, exit_ts_ns, "
+    "pnl_usdt, fee_usdt, status, entry_carry_mult, regime_state, "
+    "current_price, upnl_usdt, last_price_ts, nt_position_id, "
+    "pnl_pct, hold_bars, hold_hours, reason, entry_tag, "
+    "stake_amount, fee_pct, direction, recon_status, recon_ts, "
+    "entry_price_num, qty_num, "
+    "opening_order_id, closing_order_id"
+)
+
+
+def _iso(ts) -> str | None:
+    if ts is None:
+        return None
+    try:
+        return ts.strftime("%Y-%m-%dT%H:%M:%S")
+    except Exception:
+        return str(ts)
+
+
+def _as_float(value) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _derived_closed_pnl(
+    *,
+    direction: str,
+    entry_price,
+    exit_price,
+    qty,
+    fee_usdt=0.0,
+) -> float | None:
+    entry = _as_float(entry_price)
+    exit_ = _as_float(exit_price)
+    amount = _as_float(qty)
+    fee = _as_float(fee_usdt) or 0.0
+    if entry is None or exit_ is None or amount is None:
+        return None
+    if entry <= 0.0 or exit_ <= 0.0 or amount <= 0.0:
+        return None
+    gross = (exit_ - entry) * amount
+    if str(direction or "").lower() == "short":
+        gross = -gross
+    return gross - fee
+
+
+_DERIVED_PNL_SQL = """
+CASE
+  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt
+  WHEN exit_price IS NOT NULL
+   AND entry_price IS NOT NULL
+   AND qty IS NOT NULL
+   AND entry_price > 0
+   AND exit_price > 0
+   AND qty > 0
+  THEN (
+    (exit_price - entry_price) * qty *
+    CASE
+      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
+      THEN -1 ELSE 1
+    END
+  ) - COALESCE(fee_usdt, 0)
+  ELSE 0
+END
+"""
+
+
+_DERIVED_PNL_PCT_SQL = """
+CASE
+  WHEN pnl_pct IS NOT NULL THEN pnl_pct
+  WHEN exit_price IS NOT NULL
+   AND entry_price IS NOT NULL
+   AND entry_price > 0
+   AND exit_price > 0
+  THEN (
+    ((exit_price - entry_price) / entry_price) *
+    CASE
+      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
+      THEN -1 ELSE 1
+    END
+  ) * 100.0
+  ELSE 0
+END
+"""
+
+
+def _pg_row_to_sqlite_shape(r: dict) -> dict:
+    """Convert a PG live_trades row to the dict shape the UI contract expects.
+
+    W2-004: Now reads native columns (direction, pnl_pct, hold_bars, hold_hours,
+    reason, entry_tag, stake_amount, fee_pct) when available; falls back to
+    derivation from legacy columns for pre-migration rows.
+
+    UI contract columns:
+        id, strategy_id, symbol, direction, entry_price, exit_price,
+        entry_time, exit_time, pnl_pct, pnl_abs, hold_bars, hold_hours,
+        status, reason, entry_tag, stake_amount, amount, fee_pct
+    """
+    # W2-004: Use native direction column if available, else derive from pos_dir/side
+    direction = r.get("direction")
+    if not direction:
+        pos_dir = r.get("pos_dir")
+        if pos_dir is None:
+            side = (r.get("side") or "").lower()
+            direction = "short" if side in ("sell", "short") else "long"
+        else:
+            direction = "long" if int(pos_dir) >= 1 else "short"
+    direction = str(direction).strip().lower()
+    if direction == "buy":
+        direction = "long"
+    elif direction == "sell":
+        direction = "short"
+
+    entry_price = r.get("entry_price")
+    if not entry_price:
+        entry_price = r.get("entry_price_num")
+    entry_price = entry_price or 0.0
+    exit_price = r.get("exit_price")
+    qty = r.get("qty")
+    if qty is None:
+        qty = r.get("qty_num")
+    qty = qty or 0.0
+    pnl_abs = r.get("pnl_usdt")
+    fee_usdt = r.get("fee_usdt") or 0.0
+    status = (r.get("status") or "").lower()
+    upnl = r.get("upnl_usdt")
+    current_price = r.get("current_price")
+
+    # W2-004: Use native stake_amount if available, else derive
+    stake_amount = r.get("stake_amount")
+    if stake_amount is None and qty and entry_price:
+        stake_amount = qty * entry_price
+
+    # W2-004: Use native pnl_pct if available, else derive from prices
+    pnl_pct = r.get("pnl_pct")
+    if pnl_pct is None:
+        if exit_price is not None and entry_price:
+            raw = (float(exit_price) - float(entry_price)) / float(entry_price)
+            if direction == "short":
+                raw = -raw
+            pnl_pct = raw * 100.0
+        elif status == "open" and current_price is not None and entry_price:
+            raw = (float(current_price) - float(entry_price)) / float(entry_price)
+            if direction == "short":
+                raw = -raw
+            pnl_pct = raw * 100.0
+
+    # For open rows, project live uPnL into pnl_abs so the UI sees non-zero running PnL.
+    if status == "open" and upnl is not None:
+        pnl_abs = float(upnl)
+    elif pnl_abs is None:
+        pnl_abs = _derived_closed_pnl(
+            direction=direction,
+            entry_price=entry_price,
+            exit_price=exit_price,
+            qty=qty,
+            fee_usdt=fee_usdt,
+        )
+
+    # W2-004: Use native fee_pct if available, else derive
+    fee_pct = r.get("fee_pct")
+    if fee_pct is None and stake_amount and stake_amount > 0 and fee_usdt:
+        fee_pct = float(fee_usdt) / float(stake_amount) * 100.0
+
+    # W2-004: Use native hold_hours if available, else derive from timestamps
+    hold_hours = r.get("hold_hours")
+    if hold_hours is None:
+        entry_ts = r.get("entry_ts")
+        exit_ts = r.get("exit_ts")
+        if entry_ts is not None and exit_ts is not None:
+            try:
+                hold_hours = (exit_ts - entry_ts).total_seconds() / 3600.0
+            except Exception:
+                hold_hours = None
+
+    return {
+        "id": r.get("id"),
+        "strategy_id": r.get("strategy_id"),
+        "symbol": r.get("symbol"),
+        "direction": direction,
+        "entry_price": float(entry_price) if entry_price is not None else None,
+        "exit_price": float(exit_price) if exit_price is not None else None,
+        "entry_time": _iso(r.get("entry_ts")),
+        "exit_time": _iso(r.get("exit_ts")),
+        "pnl_pct": pnl_pct,
+        "pnl_abs": float(pnl_abs) if pnl_abs is not None else None,
+        "hold_bars": r.get("hold_bars"),
+        "hold_hours": hold_hours,
+        "status": r.get("status"),
+        "reason": r.get("reason"),
+        "entry_tag": r.get("entry_tag"),
+        "stake_amount": float(stake_amount) if stake_amount is not None else None,
+        "amount": float(qty) if qty is not None else None,
+        "fee_pct": fee_pct,
+        "nt_position_id": r.get("nt_position_id"),
+        "recon_status": r.get("recon_status") or "pending",
+        "recon_ts": _iso(r.get("recon_ts")),
+        "current_price": float(current_price) if current_price is not None else None,
+        "last_price_ts": _iso(r.get("last_price_ts")),
+        # Aliases for SSE merge + UI rendering compatibility
+        "last_price": float(current_price) if current_price is not None else None,
+        "unrealized_pnl": float(upnl) if status == "open" and upnl is not None else None,
+        "instrument_id": r.get("symbol"),  # SSE upnl_tick matches on instrument_id
+        "open_rate": float(entry_price) if entry_price else None,  # UI rendering alias
+    }
+
+
+def _query(sql: str, params: tuple = ()) -> list[dict]:
+    conn = _get_conn()
+    if conn is None:
+        return []
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql, params)
+            return [dict(row) for row in cur.fetchall()]
+    except Exception as exc:
+        log.warning(f"[pg_trades] query failed: {exc}")
+        return []
+
+
+# ── Public API ───────────────────────────────────────────────────────────────
+
+def fetch_open_trades(strategy_id: str | None = None) -> list[dict]:
+    """Open trades — all strategies (strategy_id=None) or one."""
+    if strategy_id is None:
+        sql = f"SELECT {_PG_COLS} FROM live_trades WHERE status='open' ORDER BY entry_ts"
+        rows = _query(sql)
+    else:
+        sql = f"SELECT {_PG_COLS} FROM live_trades WHERE strategy_id=%s AND status='open' ORDER BY entry_ts"
+        rows = _query(sql, (strategy_id,))
+    return [_pg_row_to_sqlite_shape(r) for r in rows]
+
+
+def fetch_trades(
+    strategy_id: str,
+    status: str = "closed",
+    limit: int = 500,
+    offset: int = 0,
+    symbol: str | None = None,
+    direction: str | None = None,
+) -> tuple[list[dict], int]:
+    """Paged strategy trade history. Returns (rows, total_count)."""
+    where = ["strategy_id=%s"]
+    params: list[Any] = [strategy_id]
+    if status != "all":
+        where.append("status=%s")
+        params.append(status)
+    if symbol:
+        where.append("symbol ILIKE %s")
+        params.append(f"%{symbol}%")
+    if direction:
+        where.append("pos_dir=%s")
+        params.append(1 if direction == "long" else -1)
+    where_sql = " AND ".join(where)
+
+    rows = _query(
+        f"SELECT {_PG_COLS} FROM live_trades WHERE {where_sql} "
+        f"ORDER BY entry_ts DESC LIMIT %s OFFSET %s",
+        tuple(params + [limit, offset]),
+    )
+    count_rows = _query(
+        f"SELECT COUNT(*) AS n FROM live_trades WHERE {where_sql}",
+        tuple(params),
+    )
+    total = int(count_rows[0]["n"]) if count_rows else 0
+    return [_pg_row_to_sqlite_shape(r) for r in rows], total
+
+
+def fetch_trade(strategy_id: str, trade_id: int) -> dict | None:
+    rows = _query(
+        f"SELECT {_PG_COLS} FROM live_trades WHERE strategy_id=%s AND id=%s",
+        (strategy_id, trade_id),
+    )
+    return _pg_row_to_sqlite_shape(rows[0]) if rows else None
+
+
+def fetch_trades_since(last_id: int) -> list[dict]:
+    """For SSE: rows newer than ``last_id`` across all strategies."""
+    rows = _query(
+        f"SELECT {_PG_COLS} FROM live_trades WHERE id > %s ORDER BY id",
+        (last_id,),
+    )
+    return [_pg_row_to_sqlite_shape(r) for r in rows]
+
+
+def max_trade_id() -> int:
+    rows = _query("SELECT COALESCE(MAX(id), 0) AS m FROM live_trades")
+    return int(rows[0]["m"]) if rows else 0
+
+
+def counts(strategy_id: str) -> dict[str, int]:
+    """Open and closed counts for a strategy."""
+    rows = _query(
+        "SELECT status, COUNT(*) AS n FROM live_trades "
+        "WHERE strategy_id=%s GROUP BY status",
+        (strategy_id,),
+    )
+    out = {"open": 0, "closed": 0}
+    for r in rows:
+        s = (r.get("status") or "").lower()
+        if s.startswith("open"):
+            out["open"] += int(r["n"])
+        else:
+            out["closed"] += int(r["n"])
+    return out
+
+
+def fetch_closed_pnl_series(strategy_id: str) -> list[dict]:
+    """Closed trades' pnl metrics for performance endpoints."""
+    rows = _query(
+        f"SELECT {_PG_COLS} FROM live_trades "
+        "WHERE strategy_id=%s AND status='closed' ORDER BY entry_ts",
+        (strategy_id,),
+    )
+    return [_pg_row_to_sqlite_shape(r) for r in rows]
+
+
+# ── Aggregations for /performance, /entries, /exits, /mix_tags ───────────────
+#
+# PG `live_trades` carries absolute PnL (pnl_usdt) and entry/exit prices; the
+# pct figure is derived by the row-shape adapter. We aggregate over that
+# derived pct so the UI sees the same numbers as the per-trade rows it renders.
+
+def _is_winner(r: dict) -> bool:
+    p = r.get("pnl_pct")
+    if p is None:
+        p = r.get("pnl_abs")
+    return p is not None and p > 0
+
+
+def _safe_avg(vals: list[float]) -> float:
+    clean = [v for v in vals if v is not None]
+    if not clean:
+        return 0.0
+    return sum(clean) / len(clean)
+
+
+def _safe_sum(vals: list[float]) -> float:
+    return sum(v for v in vals if v is not None) or 0.0
+
+
+def perf_by_symbol(strategy_id: str) -> list[dict]:
+    """Return [{symbol, count, total_pnl, avg_pnl, wins}, ...] sorted by total_pnl desc."""
+    rows = fetch_closed_pnl_series(strategy_id)
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        sym = r.get("symbol") or ""
+        buckets.setdefault(sym, []).append(r)
+    out = []
+    for sym, group in buckets.items():
+        pcts = [g.get("pnl_pct") for g in group]
+        out.append({
+            "symbol":    sym,
+            "count":     len(group),
+            "total_pnl": _safe_sum(pcts),
+            "avg_pnl":   _safe_avg(pcts),
+            "wins":      sum(1 for g in group if _is_winner(g)),
+        })
+    out.sort(key=lambda d: d["total_pnl"], reverse=True)
+    return out
+
+
+def perf_by_entry_tag(strategy_id: str, pair: str | None = None) -> list[dict]:
+    rows = [r for r in fetch_closed_pnl_series(strategy_id)
+            if pair is None or r.get("symbol") == pair]
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        buckets.setdefault(r.get("entry_tag") or "", []).append(r)
+    out = []
+    for tag, group in buckets.items():
+        pcts = [g.get("pnl_pct") for g in group]
+        out.append({
+            "entry_tag": tag,
+            "count":     len(group),
+            "avg_pnl":   _safe_avg(pcts),
+            "wins":      sum(1 for g in group if _is_winner(g)),
+        })
+    out.sort(key=lambda d: d["count"], reverse=True)
+    return out
+
+
+def perf_by_exit_reason(strategy_id: str, pair: str | None = None) -> list[dict]:
+    rows = [r for r in fetch_closed_pnl_series(strategy_id)
+            if pair is None or r.get("symbol") == pair]
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        buckets.setdefault(r.get("reason") or "", []).append(r)
+    out = []
+    for reason, group in buckets.items():
+        pcts = [g.get("pnl_pct") for g in group]
+        out.append({
+            "reason":  reason,
+            "count":   len(group),
+            "avg_pnl": _safe_avg(pcts),
+            "wins":    sum(1 for g in group if _is_winner(g)),
+        })
+    out.sort(key=lambda d: d["count"], reverse=True)
+    return out
+
+
+def perf_by_mix_tags(strategy_id: str, pair: str | None = None) -> list[dict]:
+    rows = [r for r in fetch_closed_pnl_series(strategy_id)
+            if pair is None or r.get("symbol") == pair]
+    buckets: dict[tuple[str, str], list[dict]] = {}
+    for r in rows:
+        key = (r.get("entry_tag") or "", r.get("reason") or "")
+        buckets.setdefault(key, []).append(r)
+    out = []
+    for (tag, reason), group in buckets.items():
+        pcts = [g.get("pnl_pct") for g in group]
+        out.append({
+            "entry_tag": tag,
+            "reason":    reason,
+            "count":     len(group),
+            "avg_pnl":   _safe_avg(pcts),
+            "wins":      sum(1 for g in group if _is_winner(g)),
+        })
+    out.sort(key=lambda d: d["count"], reverse=True)
+    return out
+
+
+# ── W2-004: Additional analytics for manager endpoints ────────────────────────
+
+def profit_stats(strategy_id: str) -> dict:
+    """Closed trade stats: win rate, avg pnl, total, counts.
+
+    Replaces the SQLite inline query in /profit endpoint.
+    """
+    rows = fetch_closed_pnl_series(strategy_id)
+    if not rows:
+        return {
+            "trade_count": 0, "open_count": 0,
+            "profit_closed_pct": 0.0, "profit_abs": 0.0,
+            "avg_pnl_pct": 0.0, "best": 0.0, "worst": 0.0,
+            "win_rate": 0.0,
+        }
+    pcts = [r.get("pnl_pct") for r in rows if r.get("pnl_pct") is not None]
+    abs_vals = [r.get("pnl_abs") for r in rows if r.get("pnl_abs") is not None]
+    wins = sum(1 for p in pcts if p and p > 0)
+    open_rows = fetch_open_trades(strategy_id)
+    return {
+        "trade_count": len(rows),
+        "open_count": len(open_rows),
+        "profit_closed_pct": _safe_sum(pcts),
+        "profit_abs": _safe_sum(abs_vals),
+        "avg_pnl_pct": _safe_avg(pcts),
+        "best": max(pcts) if pcts else 0.0,
+        "worst": min(pcts) if pcts else 0.0,
+        "win_rate": wins / len(pcts) if pcts else 0.0,
+    }
+
+
+def profit_by_direction(strategy_id: str) -> dict:
+    """PnL split by direction (long vs short).
+
+    Replaces the SQLite inline query in /profit/direction endpoint.
+    """
+    rows = fetch_closed_pnl_series(strategy_id)
+
+    def _dir_stats(direction: str | None = None):
+        filtered = rows if direction is None else [
+            r for r in rows if r.get("direction") == direction
+        ]
+        pcts = [r.get("pnl_pct") for r in filtered if r.get("pnl_pct") is not None]
+        abs_vals = [r.get("pnl_abs") for r in filtered if r.get("pnl_abs") is not None]
+        wins = sum(1 for p in pcts if p and p > 0)
+        return {
+            "trade_count": len(filtered),
+            "profit_pct": _safe_sum(pcts),
+            "profit_abs": _safe_sum(abs_vals),
+            "avg_pnl_pct": _safe_avg(pcts),
+            "win_rate": wins / len(pcts) if pcts else 0.0,
+        }
+
+    return {
+        "all": _dir_stats(),
+        "long": _dir_stats("long"),
+        "short": _dir_stats("short"),
+    }
+
+
+def exit_reason_stats(strategy_id: str) -> list[dict]:
+    """Group by exit reason with count, avg_pnl, wins.
+
+    Replaces the SQLite inline query in /profit/exit_reasons endpoint.
+    """
+    rows = fetch_closed_pnl_series(strategy_id)
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        reason = r.get("reason") or "unknown"
+        buckets.setdefault(reason, []).append(r)
+    out = []
+    for reason, group in buckets.items():
+        pcts = [g.get("pnl_pct") for g in group if g.get("pnl_pct") is not None]
+        out.append({
+            "reason": reason,
+            "cnt": len(group),
+            "avg_pnl": _safe_avg(pcts),
+            "wins": sum(1 for p in pcts if p and p > 0),
+        })
+    out.sort(key=lambda d: d["cnt"], reverse=True)
+    return out
+
+
+def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
+    """Daily PnL grouped by exit date.
+
+    Replaces the SQLite strftime/DATE group-by in /profit/daily.
+    """
+    rows = _query(
+        "SELECT date_trunc('day', exit_ts)::date AS day, "
+        f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
+        f"COALESCE(SUM({_DERIVED_PNL_PCT_SQL}), 0) AS profit_pct, "
+        "COUNT(*) AS trade_count "
+        "FROM live_trades "
+        "WHERE strategy_id=%s AND status='closed' "
+        "AND exit_ts > to_timestamp(%s) "
+        "GROUP BY day ORDER BY day DESC",
+        (strategy_id, since_ts),
+    )
+    return [
+        {
+            "day": str(r["day"]),
+            "profit_abs": float(r.get("profit_abs") or 0),
+            "profit_pct": float(r.get("profit_pct") or 0),
+            "trade_count": int(r.get("trade_count") or 0),
+        }
+        for r in rows
+    ]
+
+
+def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
+    """Weekly PnL grouped by ISO week.
+
+    Replaces the SQLite strftime('%Y-W%W') group-by in /profit/weekly.
+    """
+    rows = _query(
+        "SELECT to_char(exit_ts, 'IYYY-\"W\"IW') AS week, "
+        f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
+        "COUNT(*) AS trade_count "
+        "FROM live_trades "
+        "WHERE strategy_id=%s AND status='closed' "
+        "AND exit_ts > to_timestamp(%s) "
+        "GROUP BY week ORDER BY week DESC",
+        (strategy_id, since_ts),
+    )
+    return [
+        {
+            "week": str(r["week"]),
+            "profit_abs": float(r.get("profit_abs") or 0),
+            "trade_count": int(r.get("trade_count") or 0),
+        }
+        for r in rows
+    ]
+
+
+def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
+    """Monthly PnL grouped by YYYY-MM.
+
+    Replaces the SQLite strftime('%Y-%m') group-by in /profit/monthly.
+    """
+    rows = _query(
+        "SELECT to_char(exit_ts, 'YYYY-MM') AS month, "
+        f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
+        "COUNT(*) AS trade_count "
+        "FROM live_trades "
+        "WHERE strategy_id=%s AND status='closed' "
+        "AND exit_ts > to_timestamp(%s) "
+        "GROUP BY month ORDER BY month DESC",
+        (strategy_id, since_ts),
+    )
+    return [
+        {
+            "month": str(r["month"]),
+            "profit_abs": float(r.get("profit_abs") or 0),
+            "trade_count": int(r.get("trade_count") or 0),
+        }
+        for r in rows
+    ]
+
+
+def open_trade_count(strategy_id: str) -> int:
+    """Count of open trades for a strategy."""
+    rows = _query(
+        "SELECT COUNT(*) AS n FROM live_trades "
+        "WHERE strategy_id=%s AND status='open'",
+        (strategy_id,),
+    )
+    return int(rows[0]["n"]) if rows else 0
+
+
+def summary_stats(strategy_ids: list[str]) -> dict[str, dict]:
+    """Per-strategy summary for the /summary endpoint.
+
+    Returns {strategy_id: {trade_count, pnl_pcts, ...}} for each id.
+    """
+    out: dict[str, dict] = {}
+    for sid in strategy_ids:
+        rows = fetch_closed_pnl_series(sid)
+        pcts = [r.get("pnl_pct") for r in rows if r.get("pnl_pct") is not None]
+        abs_vals = [r.get("pnl_abs") for r in rows if r.get("pnl_abs") is not None]
+        bars = [r.get("hold_bars") for r in rows if r.get("hold_bars") is not None]
+        exit_times = [r.get("exit_time") for r in rows if r.get("exit_time")]
+        wins = sum(1 for p in pcts if p and p > 0)
+        out[sid] = {
+            "trade_count": len(rows),
+            "pnl_pcts": pcts,
+            "pnl_abs_vals": abs_vals,
+            "hold_bars": bars,
+            "wins": wins,
+            "latest_exit": max(exit_times) if exit_times else None,
+        }
+    return out
