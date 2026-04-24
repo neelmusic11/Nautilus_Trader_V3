@@ -22,7 +22,7 @@ BEGIN
 END
 $$;
 
-GRANT CONNECT ON DATABASE nautilus TO strategy_user;
+GRANT CONNECT ON DATABASE nt_trading TO strategy_user;
 GRANT USAGE ON SCHEMA public TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;

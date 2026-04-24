@@ -56,6 +56,11 @@ ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
+# Pre-create /data owned by nautilusui so the named volume inherits correct
+# permissions on first mount (Docker copies image directory ownership to
+# fresh named volumes).
+RUN mkdir -p /data && chown nautilusui:nautilusui /data
+
 EXPOSE 8095
 
 USER nautilusui
