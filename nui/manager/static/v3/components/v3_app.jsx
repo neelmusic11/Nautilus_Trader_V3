@@ -421,8 +421,34 @@ function AggKpi({compact=false}){
   const real = NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
-  const mrPct = acct.marginRatio*100;
+  // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
+  // each strategy's YAML (initial_equity), NOT the Binance wallet. Multiple
+  // strategies can share one wallet, so summing wallet balances across
+  // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
+  // Use the sum of per-strategy slices instead — that matches the operator's
+  // mental model and reconciles to the wallet at the account-summary level.
+  const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);
+  const allocFree   = NTStore.strategies.reduce((a,s)=>a + Math.max(0, (s.equity || s.initEquity || 0) - (s.pnlUnrealised || 0)), 0);
+  // Wallet truth deduplicated by account_source — surfaces real Binance state
+  // for context without double-counting shared wallets.
+  const walletSeen = {};
+  let walletTotal = 0, walletFree = 0, walletUsed = 0;
+  Object.keys((NTData && NTData._accountState && NTData._accountState.strategies) || {}).forEach(sid => {
+    const a = NTData._accountState.strategies[sid] || {};
+    const src = String(a.account_type || "") + "|" + String(a.account_source || a.source || "");
+    if (walletSeen[src]) return;
+    walletSeen[src] = 1;
+    walletTotal += Number(a.balance_total) || 0;
+    walletFree  += Number(a.balance_free)  || 0;
+    walletUsed  += Number(a.margin_used)   || 0;
+  });
+  const usedMargin = NTStore.strategies.reduce((a,s)=>a + Math.max(0, (s.equity || 0) - ((s.equity || 0) - (s.pnlUnrealised || 0))), 0);
+  const marginRatio = walletTotal > 0 ? walletUsed / walletTotal : 0;
+  const mrPct = marginRatio * 100;
   const mrTone = mrPct>50 ? "var(--neg)" : mrPct>25 ? "var(--warn)" : "var(--text)";
+  const walletTip = walletTotal > 0
+    ? `Binance wallet (deduped by account): total ${$fmt.usd(walletTotal,0)} · free ${$fmt.usd(walletFree,0)} · used ${$fmt.usd(walletUsed,0)}`
+    : "Wallet truth not yet published — waiting on first heartbeat";
   // INT-007: BTC regime KPI card now reads from live NTStore.regime (was hardcoded "A · Bull+Stable")
   const regimeMain = r.state ? `${r.state} · ${r.stateLabel || "—"}` : "—";
   const btcSub = (r.btcPrice > 0)
@@ -430,9 +456,9 @@ function AggKpi({compact=false}){
     : "awaiting regime data…";
   return (
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
-      <div className="kpi"><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(acct.total,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-      <div className="kpi"><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(acct.free,0)}</div><div className="k-s">{acct.total>0?((acct.free/acct.total)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
-      <div className="kpi"><div className="k-l">Used margin</div><div className="k-v tnum">{$fmt.usd(acct.used,0)}</div><div className="k-s">{acct.total>0?((acct.used/acct.total)*100).toFixed(0)+"% of total":"—"} · in positions</div></div>
+      <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running · wallet {$fmt.usd(walletTotal,0)}</div></div>
+      <div className="kpi" title={walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(walletFree,0)}</div><div className="k-s">{walletTotal>0?((walletFree/walletTotal)*100).toFixed(0)+"% of wallet":"—"} · deployable</div></div>
+      <div className="kpi" title={walletTip}><div className="k-l">Used margin</div><div className="k-v tnum">{$fmt.usd(walletUsed,0)}</div><div className="k-s">{walletTotal>0?((walletUsed/walletTotal)*100).toFixed(0)+"% of wallet":"—"} · in positions</div></div>
       <div className="kpi"><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{mrPct<25?"healthy":mrPct<50?"elevated":"at risk"} · liquidation &gt;80%</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
