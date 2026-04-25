@@ -1367,6 +1367,20 @@ function StrategyConfig({ s }) {
   const cfg = NTStore.config;
   const adpt = window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies || {};
   const a = adpt[s.id] || adpt[s.code] || null;
+  // INT-009: read declared schema for runtime_safe / type / bounds.
+  // Source of truth = strategy code via NautilusUIClient.declare_metadata_schema()
+  // → GET /api/v1/strategies/{sid}/metadata_schema → NTData._configMeta[sid]
+  // Strategies that haven't declared yet → schema is {} → render "—".
+  const meta = window.NTData && NTData._configMeta && NTData._configMeta[s.id] || {};
+  const renderRuntimeSafe = (key) => {
+    const m = meta[key];
+    if (!m || m.runtime_safe == null) {
+      return /*#__PURE__*/React.createElement("span", { className: "chip", style: { fontSize: 10 } }, "\u2014");
+    }
+    return m.runtime_safe ? /*#__PURE__*/
+    React.createElement("span", { className: "chip pos", style: { fontSize: 10 } }, "hot-reload") : /*#__PURE__*/
+    React.createElement("span", { className: "chip warn", style: { fontSize: 10 } }, "restart reqd");
+  };
   return /*#__PURE__*/React.createElement(React.Fragment, null,
   a && /*#__PURE__*/
   React.createElement("div", { className: "hl-grid", style: { marginBottom: 12 } }, /*#__PURE__*/
@@ -1379,9 +1393,22 @@ function StrategyConfig({ s }) {
   React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
   React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Key"), /*#__PURE__*/React.createElement("th", null, "Scope"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Value"), /*#__PURE__*/React.createElement("th", null, "Type"), /*#__PURE__*/React.createElement("th", null, "Bounds"), /*#__PURE__*/React.createElement("th", null, "Runtime-safe"))), /*#__PURE__*/
   React.createElement("tbody", null,
-  cfg.map((c, i) => /*#__PURE__*/
-  React.createElement("tr", { key: i }, /*#__PURE__*/React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, c.key), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip", style: { fontSize: 10 } }, c.scope)), /*#__PURE__*/React.createElement("td", { className: "r mono" }, String(c.value)), /*#__PURE__*/React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.type), /*#__PURE__*/React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.bounds), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (i % 3 === 0 ? "warn" : "pos"), style: { fontSize: 10 } }, i % 3 === 0 ? "restart reqd" : "hot-reload")))
-  )
+  cfg.map((c, i) => {
+    // Prefer declared schema for type + bounds (more accurate than show_config heuristics)
+    const m = meta[c.key];
+    const typeTxt = m && m.type || c.type;
+    const boundsTxt = m && (m.bounds || m.enum) ? Array.isArray(m.bounds || m.enum) ? (m.bounds || m.enum).join("..") : String(m.bounds || m.enum) : c.bounds;
+    return (/*#__PURE__*/
+      React.createElement("tr", { key: i }, /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, c.key), /*#__PURE__*/
+      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip", style: { fontSize: 10 } }, c.scope)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, String(c.value)), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, typeTxt || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, boundsTxt || "—"), /*#__PURE__*/
+      React.createElement("td", null, renderRuntimeSafe(c.key))
+      ));
+
+  })
   )
   )
   )

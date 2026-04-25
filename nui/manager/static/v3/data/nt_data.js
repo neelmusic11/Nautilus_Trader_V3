@@ -874,6 +874,7 @@ window.NTStore = {
     _dbStats:       {},   // /api/v1/admin/db-stats
     _adapterConfig: {},   // /api/v1/adapter-config
     _portfolioStatsAll: {}, // /api/v1/stats (per-strategy 19+ stat_names)
+    _configMeta:         {},   // sid → {key: {type, runtime_safe, bounds, description}} (INT-009)
     _perStrategyFills:   {},   // sid → fills
     _perStrategyLocks:   {},   // sid → locks
     _stratFunding:       {},   // code → [{ts_event,instrument_id,pnl_change,adjustment_type}]
@@ -1686,6 +1687,25 @@ window.NTStore = {
               if (idx >= 0) window.NTStore.execQuality[idx] = entry;
               else window.NTStore.execQuality.push(entry);
             }).catch(function () {})
+        );
+
+        // ── Metadata schema (INT-009: source of truth for runtime_safe / type / bounds) ──
+        // Strategies declare their config schema at startup via
+        // NautilusUIClient.declare_metadata_schema(); the manager exposes it
+        // here. nt_data.js merges schema + values; UI renders real runtime_safe
+        // flag from schema.runtime_safe. Strategies that haven't migrated yet
+        // return {} → UI shows "—" (honest empty state).
+        perStratJobs.push(
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/metadata_schema")
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              NTData._configMeta = NTData._configMeta || {};
+              NTData._configMeta[sid] = (d && typeof d === "object") ? d : {};
+            }).catch(function () {
+              // No schema endpoint or strategy hasn't declared — leave empty
+              NTData._configMeta = NTData._configMeta || {};
+              NTData._configMeta[sid] = NTData._configMeta[sid] || {};
+            })
         );
 
         // ── Show config (Config + Risk tabs) ────────────────────────────

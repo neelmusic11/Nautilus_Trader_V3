@@ -1367,6 +1367,20 @@ function StrategyConfig({s}){
   const cfg = NTStore.config;
   const adpt = (window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies) || {};
   const a    = adpt[s.id] || adpt[s.code] || null;
+  // INT-009: read declared schema for runtime_safe / type / bounds.
+  // Source of truth = strategy code via NautilusUIClient.declare_metadata_schema()
+  // → GET /api/v1/strategies/{sid}/metadata_schema → NTData._configMeta[sid]
+  // Strategies that haven't declared yet → schema is {} → render "—".
+  const meta = (window.NTData && NTData._configMeta && NTData._configMeta[s.id]) || {};
+  const renderRuntimeSafe = (key) => {
+    const m = meta[key];
+    if (!m || m.runtime_safe == null) {
+      return <span className="chip" style={{fontSize:10}}>—</span>;
+    }
+    return m.runtime_safe
+      ? <span className="chip pos" style={{fontSize:10}}>hot-reload</span>
+      : <span className="chip warn" style={{fontSize:10}}>restart reqd</span>;
+  };
   return (<>
     {a && (
       <div className="hl-grid" style={{marginBottom:12}}>
@@ -1379,9 +1393,22 @@ function StrategyConfig({s}){
       <table className="row-tbl">
         <thead><tr><th>Key</th><th>Scope</th><th className="r">Value</th><th>Type</th><th>Bounds</th><th>Runtime-safe</th></tr></thead>
         <tbody>
-          {cfg.map((c,i)=>(
-            <tr key={i}><td className="mono" style={{fontWeight:500}}>{c.key}</td><td><span className="chip" style={{fontSize:10}}>{c.scope}</span></td><td className="r mono">{String(c.value)}</td><td className="mono dim" style={{fontSize:11}}>{c.type}</td><td className="mono dim" style={{fontSize:11}}>{c.bounds}</td><td><span className={"chip "+(i%3===0?"warn":"pos")} style={{fontSize:10}}>{i%3===0?"restart reqd":"hot-reload"}</span></td></tr>
-          ))}
+          {cfg.map((c,i)=>{
+            // Prefer declared schema for type + bounds (more accurate than show_config heuristics)
+            const m = meta[c.key];
+            const typeTxt   = (m && m.type)   || c.type;
+            const boundsTxt = (m && (m.bounds || m.enum)) ? (Array.isArray(m.bounds||m.enum) ? (m.bounds||m.enum).join("..") : String(m.bounds||m.enum)) : c.bounds;
+            return (
+              <tr key={i}>
+                <td className="mono" style={{fontWeight:500}}>{c.key}</td>
+                <td><span className="chip" style={{fontSize:10}}>{c.scope}</span></td>
+                <td className="r mono">{String(c.value)}</td>
+                <td className="mono dim" style={{fontSize:11}}>{typeTxt || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{boundsTxt || "—"}</td>
+                <td>{renderRuntimeSafe(c.key)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
