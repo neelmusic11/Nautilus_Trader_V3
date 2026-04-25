@@ -2,15 +2,16 @@
 health_monitor.py — V3 platform watchdog. Reports container failures and stale
 PG market data via Telegram.
 
-Adapted from V2 (commit reference in MIGRATION/component_audits/02_health_data_redis.md).
-V3-specific changes:
-  - Container list is env-driven (HEALTH_MONITOR_CONTAINERS, CSV)
-  - Strategy containers auto-discovered via label `nautilus.monitor=true`
-    (every strategies.d/*.yml overlay carries this label) — operators don't
-    have to edit env when they add a new strategy plugin
-  - PG defaults reflect V3 schema: db=nt_trading, user=nt_trading_ops,
-    container=nt-v3-postgres
-  - SQLite mount dropped (V3 has no SQLite)
+V3 architecture (vs V2):
+  - Container API access goes through docker-socket-proxy (Strict mode:
+    CONTAINERS=1, INFO=1, EVENTS=1; NO POST, EXEC, restarts). This container
+    has zero direct Docker socket access. DOCKER_HOST=tcp://docker-socket-proxy:2375
+    is read by docker-py automatically.
+  - PG queries go through psycopg2 directly (no `docker exec` into postgres).
+    DSN read from POSTGRES_DSN_FILE secret.
+  - Strategy auto-discovery via `nautilus.monitor=true` label — operators
+    don't edit env when adding strategy plugins.
+  - SQLite mount dropped (V3 has no SQLite).
 
 Loop: every CHECK_INTERVAL_SECS (default 30s).
 Freshness check runs every 10 minutes (20 × 30s loops).
@@ -22,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import docker
+import psycopg2
 import requests
 
 log = logging.getLogger("health_monitor")
@@ -51,8 +53,21 @@ PLATFORM_CONTAINERS = [
 STRATEGY_LABEL = os.getenv("HEALTH_MONITOR_STRATEGY_LABEL", "nautilus.monitor=true")
 
 POSTGRES_CONTAINER = os.getenv("POSTGRES_CONTAINER_NAME", "nt-v3-postgres")
-POSTGRES_DB        = os.getenv("POSTGRES_DB_NAME",        "nt_trading")
-POSTGRES_USER      = os.getenv("POSTGRES_USER_NAME",      "nt_trading_ops")
+
+
+def _read_pg_dsn() -> str:
+    """Read PG DSN from POSTGRES_DSN_FILE secret. Required for freshness check."""
+    file_path = os.environ.get("POSTGRES_DSN_FILE", "")
+    if not file_path:
+        return ""
+    try:
+        return Path(file_path).read_text().strip()
+    except Exception as exc:
+        log.warning("Cannot read POSTGRES_DSN_FILE %s: %s", file_path, exc)
+        return ""
+
+
+POSTGRES_DSN = _read_pg_dsn()
 
 UNHEALTHY_THRESHOLD = 2  # consecutive unhealthy checks before alerting
 _STALE_ALERT_COOLDOWN_SECS = 3600  # 1h between successive stale-data alerts
@@ -171,36 +186,37 @@ def check_containers(client: docker.DockerClient) -> None:
             log.error("Error checking %s: %s", name, e)
 
 
-def check_data_freshness(client: docker.DockerClient) -> None:
-    """Alert on stale PG marketdata. 1h cooldown between successive alerts."""
+def check_data_freshness(_client: docker.DockerClient) -> None:
+    """Alert on stale PG marketdata. 1h cooldown between successive alerts.
+
+    Uses psycopg2 directly (no `docker exec`) — required because the proxy
+    runs in Strict mode without EXEC permission.
+    """
     global _last_stale_alert_ts
     now_s = time.time()
     if now_s - _last_stale_alert_ts < _STALE_ALERT_COOLDOWN_SECS:
         return
 
-    def _psql_scalar(sql: str) -> str | None:
-        container = client.containers.get(POSTGRES_CONTAINER)
-        cmd = ["sh", "-lc", f"psql -U {POSTGRES_USER} -d {POSTGRES_DB} -tAc {sql!r}"]
-        result = container.exec_run(cmd)
-        if result.exit_code != 0:
-            out = (result.output or b"").decode(errors="replace").strip()
-            raise RuntimeError(f"psql failed (exit={result.exit_code}): {out}")
-        out = (result.output or b"").decode(errors="replace").strip()
-        return out or None
+    if not POSTGRES_DSN:
+        log.warning("POSTGRES_DSN not configured — skipping freshness check")
+        return
 
-    def _epoch(sql: str) -> float | None:
-        raw = _psql_scalar(sql)
-        if raw is None:
+    def _epoch(conn, sql: str) -> float | None:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            row = cur.fetchone()
+        if not row or row[0] is None:
             return None
         try:
-            return float(raw)
-        except ValueError:
+            return float(row[0])
+        except (TypeError, ValueError):
             return None
 
     try:
-        max_6h = _epoch("SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles WHERE venue='BINANCE' AND timeframe='6h'")
-        max_1h = _epoch("SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles WHERE venue='BINANCE' AND timeframe='1h'")
-        max_5m = _epoch("SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles_5m WHERE venue='BINANCE'")
+        with psycopg2.connect(POSTGRES_DSN, connect_timeout=5) as conn:
+            max_6h = _epoch(conn, "SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles WHERE venue='BINANCE' AND timeframe='6h'")
+            max_1h = _epoch(conn, "SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles WHERE venue='BINANCE' AND timeframe='1h'")
+            max_5m = _epoch(conn, "SELECT EXTRACT(EPOCH FROM MAX(ts)) FROM candles_5m WHERE venue='BINANCE'")
     except Exception as exc:
         log.error("Freshness check failed (PG): %s", exc)
         send_telegram(
@@ -265,9 +281,11 @@ def main() -> None:
     log.info("Health monitor started (V3)")
     log.info("Platform list: %s", PLATFORM_CONTAINERS)
     log.info("Strategy auto-discovery label: %s", STRATEGY_LABEL)
-    log.info("PG: container=%s db=%s user=%s", POSTGRES_CONTAINER, POSTGRES_DB, POSTGRES_USER)
+    log.info("Docker API: %s", os.getenv("DOCKER_HOST", "unix:///var/run/docker.sock"))
+    log.info("PG: %s", "configured (psycopg2)" if POSTGRES_DSN else "NOT configured — freshness check disabled")
 
-    client = docker.DockerClient(base_url="unix:///var/run/docker.sock")
+    # docker.from_env() honors DOCKER_HOST; falls back to socket if unset.
+    client = docker.from_env()
     initial = discover_monitored(client)
     send_telegram(
         f"✅ V3 health-monitor started — watching {len(initial)} container(s): "

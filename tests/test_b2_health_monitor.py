@@ -15,16 +15,20 @@ def test_health_monitor_dir_self_contained():
     assert (HM_DIR / "Dockerfile").exists()
 
 
-def test_health_monitor_uses_v3_pg_defaults():
-    """Defaults must match V3 schema, not V2's nautilus / nautilus_user."""
+def test_health_monitor_uses_v3_pg_via_dsn_file():
+    """V3 reads a full DSN from POSTGRES_DSN_FILE — no separate db/user/container
+    fallbacks (which would leak V2 defaults). Refactored under B4 to use
+    psycopg2 directly instead of `docker exec` into postgres."""
     src = (HM_DIR / "health_monitor.py").read_text()
-    assert 'POSTGRES_DB_NAME",        "nt_trading"' in src or '"nt_trading"' in src
-    assert '"nt_trading_ops"' in src
-    assert '"nt-v3-postgres"' in src
-    # V2 defaults must be gone
+    assert "POSTGRES_DSN_FILE" in src
+    assert "psycopg2.connect" in src
+    # V2 defaults must be gone — no per-component PG env vars (db/user separated)
+    assert 'POSTGRES_USER_NAME' not in src
+    assert 'POSTGRES_DB_NAME' not in src
+    # No V2 db/user names anywhere in module-level code
+    module_level = src.split("def ")[0]
+    assert '"nautilus"' not in module_level
     assert '"nautilus_user"' not in src
-    # The bare default db name "nautilus" must not appear as a fallback
-    assert '"nautilus"' not in src.split("def ")[0]  # only check module-level
 
 
 def test_health_monitor_supports_label_discovery():
@@ -51,24 +55,11 @@ def test_compose_health_monitor_service_present():
     assert "context: ./ops/health-monitor" in text
 
 
-def test_compose_health_monitor_uses_env_driven_docker_gid():
-    """group_add must read the host's docker GID from env, not hardcode 984."""
+def test_compose_health_monitor_uses_proxy_not_socket():
+    """B4 refactor — health-monitor reaches Docker via tcp proxy, not socket."""
     text = COMPOSE.read_text()
-    assert '"${DOCKER_GID:-984}"' in text or "${DOCKER_GID:-984}" in text
-
-
-def test_compose_health_monitor_socket_is_readonly():
-    """The Docker socket mount must be :ro — no write/exec/create surface."""
-    text = COMPOSE.read_text()
-    assert "/var/run/docker.sock:/var/run/docker.sock:ro" in text
-
-
-def test_env_example_documents_docker_gid():
-    text = (REPO_ROOT / ".env.example").read_text()
-    assert "DOCKER_GID" in text
-
-
-def test_start_script_auto_detects_docker_gid():
-    s = (REPO_ROOT / "scripts" / "start.sh").read_text()
-    assert "getent group docker" in s
-    assert "DOCKER_GID" in s
+    # The only socket mount in the compose belongs to docker-socket-proxy
+    socket_mount_count = text.count("/var/run/docker.sock:/var/run/docker.sock:ro")
+    assert socket_mount_count == 1, (
+        f"expected exactly 1 docker.sock mount (proxy only), got {socket_mount_count}"
+    )

@@ -163,10 +163,53 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # ── Docker Socket Proxy — sole holder of the docker.sock privileged mount ──
+  # Strict mode (per design decision B4): READ-ONLY API surface only.
+  # No POST, no EXEC, no restart, no start/stop.
+  # Lifecycle ops go through the PG `commands` queue (graceful shutdown via
+  # strategy SDK), not direct docker calls. `restart: unless-stopped` on each
+  # strategy container handles native crash-restart.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    container_name: nt-v3-docker-socket-proxy
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      CONTAINERS: 1        # GET /containers/* (list, inspect, logs, stats)
+      INFO:       1        # GET /info, /version
+      EVENTS:     1        # GET /events stream
+      NETWORKS:   0
+      VOLUMES:    0
+      IMAGES:     0
+      BUILD:      0
+      COMMIT:     0
+      SWARM:      0
+      POST:       0        # NO write methods
+      EXEC:       0        # NO code execution inside containers
+      ALLOW_RESTARTS: 0
+      ALLOW_START:    0
+      ALLOW_STOP:     0
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:2375/_ping || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    tmpfs:
+      - /run
+    mem_limit: 64m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
   # ── Health Monitor — watches platform + auto-discovered strategies ─────────
-  # Reports container failures and stale PG market data via Telegram. Has
-  # read-only Docker socket access (PRIVILEGED EXCEPTION) for inspection only.
-  # No write access (no exec, no run, no create).
+  # Reaches Docker via the Strict-mode docker-socket-proxy (no privileged mount
+  # in this container). Reads PG via psycopg2 over the network — no `docker exec`.
   health-monitor:
     build:
       context: ./ops/health-monitor
@@ -181,30 +224,23 @@ services:
         condition: service_healthy
       manager:
         condition: service_healthy
-    volumes:
-      # PRIVILEGED EXCEPTION: read-only docker socket. Allows list/inspect of
-      # all containers (including reading their env-passed values), nothing more.
-      # Mitigations: container runs as non-root, cap_drop ALL, no-new-privileges,
-      # read_only rootfs. All credentials in this stack are file-mounted secrets,
-      # never env vars, so socket inspection cannot leak them.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      docker-socket-proxy:
+        condition: service_healthy
     secrets:
       - telegram_bot_token
       - telegram_chat_id
+      - pg_dsn
     environment:
       TELEGRAM_BOT_TOKEN:    /run/secrets/telegram_bot_token
       TELEGRAM_CHAT_ID:      /run/secrets/telegram_chat_id
       CHECK_INTERVAL_SECS:   "30"
+      # Talk to docker-socket-proxy; docker-py picks this up automatically.
+      DOCKER_HOST:           "tcp://docker-socket-proxy:2375"
+      # Direct PG connection (no exec). DSN file mounted as a secret.
+      POSTGRES_DSN_FILE:     /run/secrets/pg_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
-      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater"
-      POSTGRES_CONTAINER_NAME: "nt-v3-postgres"
-      POSTGRES_DB_NAME:        "nt_trading"
-      POSTGRES_USER_NAME:      "nt_trading_ops"
-    # Join the host's docker group so the non-root user can read the socket.
-    # Auto-set by ./scripts/start.sh; falls back to 984 (Linux default).
-    group_add:
-      - "${DOCKER_GID:-984}"
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy"
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/health_monitor_alive'); assert f.exists() and (time.time()-float(f.read_text().strip()))<90\" || exit 1"]
       interval: 60s

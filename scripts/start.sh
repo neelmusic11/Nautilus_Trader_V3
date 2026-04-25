@@ -11,18 +11,6 @@ log() { echo -e "${BLU}[start]${RST} $*"; }
 log "Running preflight..."
 ./scripts/preflight.sh || { echo -e "${RED}preflight failed — fix above and retry${RST}"; exit 1; }
 
-# ── Auto-detect host docker group GID (used by health-monitor for socket) ──
-if [[ -z "${DOCKER_GID:-}" ]]; then
-  DETECTED_GID="$(getent group docker 2>/dev/null | cut -d: -f3 || true)"
-  if [[ -n "$DETECTED_GID" ]]; then
-    log "Detected docker group GID=${DETECTED_GID} (set DOCKER_GID in .env to override)"
-    export DOCKER_GID="$DETECTED_GID"
-  else
-    log "No docker group on host; falling back to DOCKER_GID=984"
-    export DOCKER_GID=984
-  fi
-fi
-
 # ── Build the shared nautilus-runner image (every strategy uses this) ───────
 # Always rebuild — fast on no-change because Docker layer cache hits.
 log "Building nt-v3-nautilus-runner image (used by every strategy in strategies.d/)..."
