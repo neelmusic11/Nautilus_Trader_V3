@@ -1404,43 +1404,19 @@ function LogsReportsPage() {
   );
 }
 
-const LOG_LINES = (() => {
-  const now = Date.now();
-  const severities = ["info", "info", "info", "info", "dbg", "warn", "info", "info", "err", "info"];
-  const strats = ["S6", "S1", "S11", "S7", "S1·v1.2", "sys"];
-  const msgs = [
-  "signal emitted: LONG BTCUSDT qty=0.04",
-  "position update: pnl +$12.30 (ETHUSDT)",
-  "heartbeat ok · MessageBus 30s",
-  "order filled @ 68120.4",
-  "ATR stop recalc · trailing 65800 → 65980",
-  "funding spike SOLUSDT +0.12% → alert RB-06",
-  "reconciliation cycle complete · 0 drift",
-  "regime classifier → A (Bull+Stable)",
-  "exchange -1003 (rate-limit) · backoff 30s",
-  "cache load: 704 OHLCV rows · fresh",
-  "snapshot_orders → PG",
-  "MessageBus heartbeat emitted",
-  "risk-engine accepted: notional $1,240",
-  "risk-engine rejected: notional $6,200 > cap"];
-
-  const out = [];
-  for (let i = 0; i < 60; i++) {
-    out.push({
-      t: now - i * 1000 * Math.round(8 + Math.random() * 120),
-      lv: severities[i % severities.length],
-      strat: strats[i % strats.length],
-      msg: msgs[i % msgs.length]
-    });
-  }
-  return out.sort((a, b) => b.t - a.t);
-})();
+// INT-006: removed LOG_LINES synthetic generator (was a 60-line mock with hardcoded
+// "S1"/"S6"/"BTCUSDT 68120.4"/etc.). The V3 log path is fully alive end-to-end:
+// strategies write to nui_logs PG table via NautilusUIClient.log()
+// (nui/sdk/client.py:554) → manager polls every 2s and broadcasts SSE "log"
+// (manager.py:325) → nt_data.js subscriber pushes to _logBuffer → LogsTable
+// renders. The empty state (line shown when buffer empty) is correct UX before
+// the first log arrives.
 
 function LogsTable({ defaultStrat } = {}) {
   const [lv, setLv] = useState("all");
   const [strat, setStrat] = useState(defaultStrat || "all");
   const [q, setQ] = useState("");
-  const liveRows = NTData._logBuffer && NTData._logBuffer.length ? NTData._logBuffer : LOG_LINES;
+  const liveRows = NTData._logBuffer || [];
   const rows = useMemo(() => liveRows.filter((r) => (lv === "all" || r.lv === lv) && (strat === "all" || r.strat === strat) && (!q || r.msg.toLowerCase().includes(q.toLowerCase()))), [lv, strat, q, liveRows]);
   const stratCodes = ["all", "sys", ...new Set((NTStore.strategies || []).map((s) => s.code))];
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
