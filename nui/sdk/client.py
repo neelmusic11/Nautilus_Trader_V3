@@ -1032,96 +1032,33 @@ class NautilusUIClient:
 
     def handle_command(self, cmd: dict) -> bool:
         """
-        Default command handler for standard commands.
-        Returns True if fully handled, False if the strategy must handle it.
+        Legacy command handler — called as a last-resort fallback by _dispatch_command.
 
-        Usage pattern:
+        Standard commands (pause/resume/stop/reset_halt/set_risk_state) are handled
+        by _execute_standard_command. V3 extended commands (force_exit, modify_stop,
+        reduce_position, resubmit_order, reload_config, reconcile_now, recon_adopt,
+        recon_accept) are handled by _dispatch_command before this method is reached,
+        either via set_command_callback or the built-in ack path.
+
+        This method only fires for truly unrecognised commands.
+
+        Usage (strategies that call check_commands() directly, bypassing the poller):
             for cmd in client.check_commands():
                 if not client.handle_command(cmd):
-                    # Strategy-specific handling
-                    if cmd["command"] == "force_exit":
-                        close_position(cmd["payload"]["tradeid"])
+                    # Command not recognised — handle strategy-specific logic here.
+                    pass
         """
         command = cmd["command"]
-        payload = cmd.get("payload", {})
 
         standard_detail = self._execute_standard_command(command)
         if standard_detail is not None:
             return True
 
         if command == "start":
-            # Strategy process is already alive (it's polling this queue) — so
-            # a `start` command from the UI is a benign ack for already-running
-            # strategies. Remote spawn of a stopped process is an orchestration
-            # concern (docker/systemd), not an in-process SDK concern.
             self.log("INFO", "[CMD] start received — strategy already running, ack only")
             return True
 
-        if command == "reload_config":
-            self.log("INFO", "[CMD] reload_config received — implement _reload_config() in strategy")
-            return False  # Strategy must implement this
-
-        if command == "force_exit":
-            self.log("WARN", f"[CMD] force_exit received — implement in strategy: {payload}")
-            return False  # Strategy must implement this
-
-        if command == "cancel_order":
-            self.log("WARN", f"[CMD] cancel_order received — implement in strategy: {payload}")
-            return False
-
-        if command == "reload_trade":
-            self.log("WARN", f"[CMD] reload_trade received — implement in strategy: {payload}")
-            return False
-
-        if command == "add_lock":
-            self.log("INFO", f"[CMD] add_lock {payload.get('pair')} until {payload.get('until')}")
-            return False  # Strategy should honour this lock
-
-        if command == "delete_lock":
-            self.log("INFO", f"[CMD] delete_lock id={payload.get('lock_id')}")
-            return False
-
-        if command == "modify_stop":
-            # Manager sends {"trade_id": ..., "new_sl": ...}. Keep both names
-            # so strategies written against either key continue to work.
-            sl = payload.get("new_sl", payload.get("stop_price"))
-            self.log("INFO", f"[CMD] modify_stop trade_id={payload.get('trade_id')} new_sl={sl}")
-            return False  # Strategy must implement actual order amendment
-
-        if command == "reduce_position":
-            self.log("INFO", f"[CMD] reduce_position trade_id={payload.get('trade_id')} pct={payload.get('pct')}")
-            return False  # Strategy must implement partial close
-
-        if command == "resubmit_order":
-            self.log("INFO", f"[CMD] resubmit_order trade_id={payload.get('trade_id')}")
-            return False  # Strategy must re-submit via Actor
-
-        if command == "reconcile_now":
-            # SDK-side: log and notify — full reconciliation requires PG access the SDK doesn't own.
-            # The nui_bridge_actor handles the actual Binance diff; this ack lets the audit trail complete.
-            self.log("INFO", "[CMD] reconcile_now — triggering via callback or strategy recon cycle")
-            self._queue_notification("command_ack", {
-                "command": "reconcile_now",
-                "strategy": self.display_name,
-            })
-            return False  # Strategy/actor performs the actual recon
-
-        if command == "recon_adopt":
-            symbol = payload.get("symbol") or payload.get("instrument_id", "")
-            self.log("INFO", f"[CMD] recon_adopt symbol={symbol} — strategy must create live_trades row")
-            return False  # Strategy must call report_open_trade() for the adopted position
-
-        if command == "recon_accept":
-            symbol = payload.get("symbol") or payload.get("instrument_id", "")
-            self.log("INFO", f"[CMD] recon_accept symbol={symbol} — accepted drift as correct state")
-            self._queue_notification("command_ack", {
-                "command": "recon_accept",
-                "strategy": self.display_name,
-                "symbol": symbol,
-            })
-            return True  # Ack-only: no strategy action needed beyond logging
-
-        self.log("WARN", f"[CMD] Unknown command: {command}")
+        self.log("WARN", f"[CMD] Unrecognised command reached handle_command: {command}")
         return False
 
     # ── Notifications ─────────────────────────────────────────────────────────
@@ -1363,6 +1300,46 @@ class NautilusUIClient:
         if command in self._cmd_callbacks:
             self._cmd_callbacks[command](payload)
             return True, f"{command} handled by strategy callback"
+
+        # ── V3 extended commands — ack system-wide; execution requires callback ─
+        # These commands are dispatched by the V3 dashboard and are valid for all
+        # strategies. If a strategy registers a set_command_callback for the command
+        # the callback above already ran. When no callback is registered, ack the
+        # command (prevents spurious "failed" audit entries) and log a warning so
+        # operators know the strategy has not implemented the handler yet.
+        _V3_COMMANDS = {
+            "force_exit":       "force_exit received — no handler registered; register via set_command_callback('force_exit', fn)",
+            "modify_stop":      "modify_stop received — no handler registered; register via set_command_callback('modify_stop', fn)",
+            "reduce_position":  "reduce_position received — no handler registered; register via set_command_callback('reduce_position', fn)",
+            "resubmit_order":   "resubmit_order received — no handler registered; register via set_command_callback('resubmit_order', fn)",
+            "reload_config":    "reload_config received — no handler registered; register via set_command_callback('reload_config', fn)",
+            "recon_adopt":      "recon_adopt received — no handler registered; register via set_command_callback('recon_adopt', fn)",
+            "cancel_order":     "cancel_order received — no handler registered; register via set_command_callback('cancel_order', fn)",
+            "reload_trade":     "reload_trade received — no handler registered; register via set_command_callback('reload_trade', fn)",
+        }
+        if command in _V3_COMMANDS:
+            self.log("WARN", f"[CMD] {_V3_COMMANDS[command]}")
+            return True, f"{command} acknowledged (no handler)"
+
+        # reconcile_now: SDK-level ack + notification; strategy/actor performs actual recon.
+        if command == "reconcile_now":
+            self.log("INFO", "[CMD] reconcile_now — acknowledged; strategy recon cycle will pick this up")
+            self._queue_notification("command_ack", {
+                "command": "reconcile_now",
+                "strategy": self.display_name,
+            })
+            return True, "reconcile_now acknowledged"
+
+        # recon_accept: ack-only — operator confirmed drift as correct state.
+        if command == "recon_accept":
+            symbol = (payload or {}).get("symbol") or (payload or {}).get("instrument_id", "")
+            self.log("INFO", f"[CMD] recon_accept symbol={symbol} — accepted drift as correct state")
+            self._queue_notification("command_ack", {
+                "command": "recon_accept",
+                "strategy": self.display_name,
+                "symbol": symbol,
+            })
+            return True, "recon_accept acknowledged"
 
         # ── handle_command fallback (legacy compat) ────────────────────
         handled = self.handle_command({"id": 0, "command": command, "payload": payload})
