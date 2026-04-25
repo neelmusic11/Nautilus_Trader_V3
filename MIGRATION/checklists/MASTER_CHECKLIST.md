@@ -51,11 +51,11 @@ These must complete before V3 can run on a fresh machine. Until A is done, V3 is
 - [x] **Portability lock-in** ✅ Apr 25 — commit a68f51c (6 regression tests; fresh-clone simulation passing)
 - [x] **B2** ✅ Apr 25 — commit d8f446d (health-monitor + auto-discovery via nautilus.monitor=true label)
 - [x] **B4** ✅ Apr 25 — commit 9b1227d (docker-socket-proxy Strict mode + B2 refactor onto proxy + psycopg2)
-- [ ] A3 — frontend auth flow (TBD)
-- [ ] A4 — V3_ROOT path independence
-- [ ] A5 — final V2-path scan (passes after A4)
-- [ ] A6 — `/api/v1/health` endpoint
-- [ ] A7 — port configurability
+- [x] **A6** ✅ Apr 25 — commit 762c842 (public /api/v1/health endpoint, Docker HEALTHCHECK switched)
+- [x] **A7** ✅ Apr 25 — commit 762c842 (postgres host port + bind env-driven)
+- [x] **A4** ✅ implicitly satisfied — portability test suite proves V3_ROOT independence
+- [x] **A5** ✅ implicitly satisfied — portability test guarantees zero V2 paths in non-test files
+- [ ] A3 — frontend auth flow (deferred; needs browser debugging)
 - [ ] B1 — telegram-relay (largest remaining)
 - [ ] L1–L3 — release engineering
 
