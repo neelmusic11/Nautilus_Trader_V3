@@ -43,20 +43,31 @@
 
 These must complete before V3 can run on a fresh machine. Until A is done, V3 is not portable.
 
-### Sprint 0 status (Apr 25, 2026)
+### Sprint 0 + 1 status (Apr 25, 2026)
 - [x] **A1** ✅ Apr 25 — commit be73497 (V2 secret paths decoupled, dual demo/live)
-- [ ] A2 — superseded by S1 ✅ Apr 25 — commit 592287c (strategies as plugins)
+- [x] **S1** ✅ Apr 25 — commit 592287c (strategies as plugins; subsumes A2)
+- [x] **B3** ✅ Apr 25 — commit 15483a0 (binance-data-updater port — V3 PG now self-refreshing)
+- [x] **S2** ✅ Apr 25 — commit 15483a0 (nt-v3-nautilus-runner image; fresh-clone build works)
 - [ ] A3 — frontend auth flow (TBD)
 - [ ] A4 — V3_ROOT path independence
-- [ ] A5 — final V2-path scan (will pass after S1 + A4)
+- [ ] A5 — final V2-path scan (passes after A4)
 - [ ] A6 — `/api/v1/health` endpoint
 - [ ] A7 — port configurability
-- [x] **S1** ✅ Apr 25 — strategies.d/ overlays, BYOS pattern (commit 592287c)
-- [ ] S2 — nautilus-runner image build (now becomes priority — needed for ghcr publishing in L1)
+- [ ] B1 — telegram-relay (largest remaining)
+- [ ] B2 — health-monitor
+- [ ] B4 — docker-socket-proxy (Strict mode)
+- [ ] L1–L3 — release engineering
 
-### Operational state notes (as of S1 completion)
-- V3 PG **has no data updater** — every strategy restart will hit the 4h candle-freshness safety gate until **B3** ships. Workaround: manual `\copy` from V2 PG to refresh (1593 rows synced for 1h candles during S1 commit work).
-- **V2-leftover Binance demo positions** (APTUSDT 132.1, 1000PEPEUSDT 32496, BNBUSDT 0.87, BTCUSDT 0.0016) are visible to V3 strategies but not in V3 PG; strategies abandon reconciliation after 3 attempts and continue. **Section C** data migration will resolve.
+### Operational state notes (as of B3 + S2 completion)
+- V3 PG **now self-refreshes** via nt-v3-binance-data-updater (4× daily 6h, 8× daily 1h, 8× daily 5m, daily funding rates). Strategy restarts no longer hit 4h freshness gate.
+- **V2-leftover Binance demo positions** (APTUSDT 132.1, 1000PEPEUSDT 32496, BNBUSDT 0.87, BTCUSDT 0.0016) still orphan; visible to V3 strategies, not in V3 PG. Strategies abandon reconciliation after 3 attempts and continue. **Section C** data migration will resolve.
+- All 4 strategies now run on `nt-v3-nautilus-runner:latest` image (built from V3 source). Old `nautilus-runner:latest` image can be safely removed after 24h confidence soak.
+
+### Build-anywhere status (per user requirement)
+- All Dockerfiles use only repo-relative `COPY`/`ADD` paths.
+- All compose `build: { context: ... }` use repo-relative paths.
+- `scripts/start.sh` builds nt-v3-nautilus-runner first, then `docker compose up -d --build` builds the rest.
+- Test guard: `tests/test_b3_s2_build_anywhere.py` (12 tests, all green) catches future regressions.
 
 - [x] **A1** `Launch-Blocker` — **Decouple V3 secrets from V2 + dual demo/live binance keys** ✅ COMPLETE 2026-04-25
       Commit: be73497
