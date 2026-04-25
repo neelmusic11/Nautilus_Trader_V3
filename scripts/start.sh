@@ -4,6 +4,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Pick up operator port overrides from .env (NT_V3_MANAGER_PORT, …)
+[[ -f .env ]] && set -a && source .env && set +a
+
 GRN='\033[0;32m'; YEL='\033[0;33m'; RED='\033[0;31m'; BLU='\033[0;34m'; RST='\033[0m'
 log() { echo -e "${BLU}[start]${RST} $*"; }
 

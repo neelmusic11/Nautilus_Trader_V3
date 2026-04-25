@@ -4,6 +4,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Match start.sh — load operator overrides so compose project name + ports resolve
+[[ -f .env ]] && set -a && source .env && set +a
+
 # Same compose -f set as start.sh — platform + all strategy overlays
 COMPOSE_ARGS=(-f docker-compose.yml)
 shopt -s nullglob
