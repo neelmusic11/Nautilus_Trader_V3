@@ -914,7 +914,32 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, p.age), /*#__PURE__*/
       React.createElement("td", { className: "r" }, /*#__PURE__*/
       React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
-      React.createElement("button", { className: "ibtn", title: "Modify stop loss", onClick: () => onAction({ title: "Modify stop", scope: s.code + " · " + p.sym, severity: "med", _strategyId: s.id, _tradeId: p._nt_position_id || p._iid || p.sym, description: "Adjust this leg's stop loss level. Will cancel + replace the stop order.", effects: ["Current SL " + (p.stop || "—") + " (" + (slDistPct != null ? slDistPct.toFixed(2) + "%" : "—") + " from LTP)", "ATR(14) = " + p.atr, "Stop order cancel+replace via Actor"] }) }, "Stop"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", title: "Modify stop loss", onClick: () => onAction({
+          title: "Modify stop",
+          scope: s.code + " · " + p.sym,
+          severity: "med",
+          _strategyId: s.id,
+          _tradeId: p._nt_position_id || p._iid || p.sym,
+          description: "Adjust this leg's stop loss level. Will cancel + replace the stop order.",
+          inputs: [{
+            key: "new_sl", kind: "number", label: "New stop loss (USDT)",
+            step: 0.01, default: p.stop || p.ltp,
+            hint: (v) => {
+              if (v == null || isNaN(+v)) return "Enter a stop price";
+              const dist = (+v - p.ltp) / p.ltp * 100 * (p.dir === "long" ? 1 : -1);
+              const tighter = p.stop && (p.dir === "long" && +v > p.stop || p.dir === "short" && +v < p.stop);
+              return "LTP " + p.ltp + " · " + (dist >= 0 ? "+" : "") + dist.toFixed(2) + "% from mark" + (
+              p.stop ? " · " + (tighter ? "tighter" : "looser") + " than current " + p.stop : "");
+            }
+          }],
+          effects: (vals) => [
+          "Current SL " + (p.stop || "—") + " → " + (vals.new_sl != null ? vals.new_sl : "(not set)"),
+          "Distance from LTP " + p.ltp + ": " + (vals.new_sl != null ? ((vals.new_sl - p.ltp) / p.ltp * 100 * (p.dir === "long" ? 1 : -1)).toFixed(2) + "%" : "—"),
+          "ATR(14) = " + p.atr,
+          "Stop order cancel+replace via Actor"],
+
+          confirmLabel: "Modify stop"
+        }) }, "Stop"), /*#__PURE__*/
       React.createElement("button", { className: "ibtn", title: "Modify size (reduce only)", onClick: () => onAction({
           title: "Reduce size",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
