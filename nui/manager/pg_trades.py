@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
@@ -111,10 +112,21 @@ _PG_COLS = (
 
 
 def _iso(ts) -> str | None:
+    """Serialize a PG timestamp as ISO 8601 with explicit UTC marker.
+
+    PG ``TIMESTAMPTZ`` columns come back as timezone-aware ``datetime``s.
+    Stripping the tz (the prior ``strftime("%Y-%m-%dT%H:%M:%S")`` form) makes
+    JS ``Date.parse`` interpret the value as the browser's LOCAL time —
+    which silently shifts every timestamp by the operator's UTC offset
+    (e.g. UTC+4 → every ts looks 4h stale on the dashboard). Always emit
+    a ``Z`` suffix or ``+00:00`` so the consumer parses UTC unambiguously.
+    """
     if ts is None:
         return None
     try:
-        return ts.strftime("%Y-%m-%dT%H:%M:%S")
+        if getattr(ts, "tzinfo", None) is not None:
+            return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
     except Exception:
         return str(ts)
 
