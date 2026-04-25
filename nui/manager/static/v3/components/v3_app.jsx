@@ -1611,7 +1611,7 @@ function ReportsTable(){
   const [kind,setKind] = useState("all");
   const [strat,setStrat] = useState("all");
   const [q,setQ] = useState("");
-  const rows = useMemo(()=>NTStore.fills.filter(f => (kind==="all"||f.kind===kind) && (strat==="all"||f.strat===strat) && (!q||f.sym.toLowerCase().includes(q.toLowerCase()))),[kind,strat,q]);
+  const rows = useMemo(()=>NTStore.fills.filter(f => (kind==="all"||f.kind===kind) && (strat==="all"||f.strat===strat) && (!q||f.sym.toLowerCase().includes(q.toLowerCase()))),[kind,strat,q,NTStore.fills]);
   return (<>
     <div className="filter-bar">
       <span className="lbl">type</span>

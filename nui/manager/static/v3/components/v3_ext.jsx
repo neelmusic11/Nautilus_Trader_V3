@@ -858,7 +858,7 @@
     const rows = useMemo(()=>NTStore.audit.filter(a =>
       (sev==="all" || a.severity===sev) &&
       (!q || a.user.includes(q) || a.action.includes(q) || a.target.toLowerCase().includes(q.toLowerCase()))
-    ),[sev,q]);
+    ),[sev,q,NTStore.audit]);
     return (<>
       <div className="filter-bar">
         <span className="lbl">severity</span>
@@ -895,10 +895,14 @@
     const [strat,setStrat] = useState("all");
     const [q,setQ] = useState("");
     const [expanded,setExpanded] = useState(null);  // key = `${strat}|${sym}`
+    // NTStore.positions is reassigned to a new array on every fetchAllData
+    // (see nt_data._applyPortfolio), so including it in deps invalidates the
+    // memo on data refresh. Without the dep the table body stays frozen at
+    // whatever it filtered on first mount (typically the empty initial array).
     const rows = useMemo(()=>NTStore.positions.filter(p =>
       (strat==="all" || p.strat===strat) &&
       (!q || p.sym.toLowerCase().includes(q.toLowerCase()))
-    ),[strat,q]);
+    ),[strat,q,NTStore.positions]);
     const clickable = typeof onJump === "function";
     return (<>
       <div className="filter-bar">
