@@ -638,7 +638,39 @@ function PortfolioPage({ setRoute, onAction }) {
   })
   )
   )
-  ), /*#__PURE__*/
+  ),
+
+
+
+  NTStore.positions.length > 0 && (() => {
+    const all = NTStore.positions;
+    const fresh = all.filter((p) => p.staleSecs != null && p.staleSecs <= 60).length;
+    const slow = all.filter((p) => p.staleSecs != null && p.staleSecs > 60 && p.staleSecs <= 600).length;
+    const stale = all.length - fresh - slow;
+    const maxStale = all.reduce((m, p) => p.staleSecs != null && p.staleSecs > m ? p.staleSecs : m, 0);
+    const nullN = all.filter((p) => p.staleSecs == null).length;
+    const overall = stale > 0 ? "neg" : slow > 0 ? "warn" : "pos";
+    const overallLabel = stale > 0 ? "STALE" : slow > 0 ? "SLOW" : "OK";
+    const fmtSecs = (s) => s == null ? "—" : s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${(s / 60).toFixed(0)} min` : `${(s / 3600).toFixed(1)} h`;
+    const stratsAffected = new Set(all.filter((p) => p.staleSecs == null || p.staleSecs > 60).map((p) => p.strat)).size;
+    return (/*#__PURE__*/
+      React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
+      React.createElement("span", null, "Data flow health"), /*#__PURE__*/
+      React.createElement("span", { className: "chip " + overall, style: { fontSize: 10 }, title:
+        stale > 0 ? `${stale} position(s) > 10 min stale across ${stratsAffected} strateg${stratsAffected === 1 ? "y" : "ies"} — bridge actor not receiving ticks. Check NUIBridgeActor 'Seeded mark price subs' line in the affected containers.` :
+        slow > 0 ? `${slow} position(s) 1–10 min stale — recovering or low-volume symbol` :
+        "All positions receiving ticks within 60s" },
+      overallLabel), /*#__PURE__*/
+      React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)", fontWeight: 400, textTransform: "none", letterSpacing: 0 } }, /*#__PURE__*/
+      React.createElement("span", { style: { color: "var(--pos)" } }, fresh, " fresh"),
+      slow > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--warn)" } }, slow, " slow")),
+      stale > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, stale, " stale")),
+      nullN > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", nullN, " never received"),
+      " · max staleness ", fmtSecs(maxStale)
+      )
+      ));
+
+  })(), /*#__PURE__*/
 
   React.createElement("div", { className: "sect" }, "All open positions ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, NTStore.positions.length, " legs across ", NTStore.strategies.filter((s) => s.openPositions > 0).length, " strategies \xB7 click any row to jump to that strategy with the position highlighted")), /*#__PURE__*/
   React.createElement(V3.PositionsReport, { onJump: (strat, sym) => setRoute("strategy:" + NTStore.strategies.find((s) => s.code === strat)?.id + ":pos=" + encodeURIComponent(sym)) })

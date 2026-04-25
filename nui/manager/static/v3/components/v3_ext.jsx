@@ -949,7 +949,25 @@
                 <td data-label="Dir"><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
                 <td data-label="Qty" className="r mono">{p.qty}</td>
                 <td data-label="Entry" className="r mono">{p.entry}<div className="dim" style={{fontSize:10}}>stop {p.stop!=null?$fmt.usd(p.stop):"—"}</div></td>
-                <td data-label="LTP" className="r mono">{p.ltp}<div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.num(p.atr):"—"}</div></td>
+                <td data-label="LTP" className="r mono">
+                  {(() => {
+                    // Staleness dot (synced with StrategyOverview): green ≤30s,
+                    // amber 30–120s, red >120s, grey if no price ever received.
+                    // Source: live_trades.last_price_ts from NUIBridgeActor's
+                    // on_mark_price / on_trade_tick handlers.
+                    const ss = p.staleSecs;
+                    let cls = "neg", tip = "No price ever received";
+                    if (ss != null) {
+                      if (ss <= 30)       { cls = "pos";  tip = `Fresh · ${ss.toFixed(0)}s ago`; }
+                      else if (ss <= 120) { cls = "warn"; tip = `Slow · ${ss.toFixed(0)}s ago`; }
+                      else                { cls = "neg";  tip = `Stale · ${(ss/60).toFixed(0)} min ago`; }
+                    }
+                    return <span className={"chip "+cls} title={tip}
+                      style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
+                  })()}
+                  {p.ltp}
+                  <div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.num(p.atr):"—"}</div>
+                </td>
                 <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
                 <td data-label="Recon"><span className={"chip "+({confirmed:"pos",pending:"warn",conflict:"neg",unmanaged:"info"}[p.recon])} style={{fontSize:10}}>{p.recon.toUpperCase()}</span></td>
                 <td data-label="Age" className="mono dim" style={{fontSize:11}}>{p.age}</td>

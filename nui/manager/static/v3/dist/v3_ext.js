@@ -949,7 +949,25 @@
       React.createElement("td", { "data-label": "Dir" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (p.dir === "long" ? "pos" : "neg"), style: { fontSize: 10 } }, p.dir.toUpperCase())), /*#__PURE__*/
       React.createElement("td", { "data-label": "Qty", className: "r mono" }, p.qty), /*#__PURE__*/
       React.createElement("td", { "data-label": "Entry", className: "r mono" }, p.entry, /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "stop ", p.stop != null ? $fmt.usd(p.stop) : "—")), /*#__PURE__*/
-      React.createElement("td", { "data-label": "LTP", className: "r mono" }, p.ltp, /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.num(p.atr) : "—")), /*#__PURE__*/
+      React.createElement("td", { "data-label": "LTP", className: "r mono" },
+      (() => {
+        // Staleness dot (synced with StrategyOverview): green ≤30s,
+        // amber 30–120s, red >120s, grey if no price ever received.
+        // Source: live_trades.last_price_ts from NUIBridgeActor's
+        // on_mark_price / on_trade_tick handlers.
+        const ss = p.staleSecs;
+        let cls = "neg",tip = "No price ever received";
+        if (ss != null) {
+          if (ss <= 30) {cls = "pos";tip = `Fresh · ${ss.toFixed(0)}s ago`;} else
+          if (ss <= 120) {cls = "warn";tip = `Slow · ${ss.toFixed(0)}s ago`;} else
+          {cls = "neg";tip = `Stale · ${(ss / 60).toFixed(0)} min ago`;}
+        }
+        return /*#__PURE__*/React.createElement("span", { className: "chip " + cls, title: tip,
+          style: { display: "inline-block", width: 6, height: 6, borderRadius: "50%", marginRight: 6, padding: 0, verticalAlign: "middle" } });
+      })(),
+      p.ltp, /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.num(p.atr) : "—")
+      ), /*#__PURE__*/
       React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
       React.createElement("td", { "data-label": "Recon" }, /*#__PURE__*/React.createElement("span", { className: "chip " + { confirmed: "pos", pending: "warn", conflict: "neg", unmanaged: "info" }[p.recon], style: { fontSize: 10 } }, p.recon.toUpperCase())), /*#__PURE__*/
       React.createElement("td", { "data-label": "Age", className: "mono dim", style: { fontSize: 11 } }, p.age),
