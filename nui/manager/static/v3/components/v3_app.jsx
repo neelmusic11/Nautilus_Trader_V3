@@ -827,7 +827,7 @@ function StrategyKpi({s, view}){
   const compact = view==="compact";
   return (
     <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns: compact? "repeat(5, 1fr)" : "repeat(6, 1fr)"}}>
-      <div className="kpi"><div className="k-l">Equity</div><div className="k-v tnum">{$fmt.usd(s.equity,0)}</div><div className="k-s">init {$fmt.usd(s.initEquity,0)}</div></div>
+      <div className="kpi"><div className="k-l">Equity</div><div className="k-v tnum">{$fmt.usd(s.equity,0)}</div><div className="k-s">live + open uPnL</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(s.pnlRealisedToday)} · unreal {$fmt.signedUsd(s.pnlUnrealised)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</div><div className="k-s">{$fmt.pct(s.pnl7dPct)}</div></div>
       <div className="kpi"><div className="k-l">Positions</div><div className="k-v tnum">{s.openPositions}</div><div className="k-s">max {s.maxLong}L / {s.maxShort}S</div></div>

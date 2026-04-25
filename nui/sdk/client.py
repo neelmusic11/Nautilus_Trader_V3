@@ -842,9 +842,18 @@ class NautilusUIClient:
             # If equity_peak is NULL (first boot or post-reconcile reset), this
             # call seeds the peak and stamps peak_seeded_at so the kill switch
             # daemon knows the baseline was just re-established.
+            #
+            # PG-COMPAT 2026-04-26: previous SQL used SQLite's row-wise
+            # MAX(a, b) and floated the equity arg directly — both wrong on
+            # Postgres. PG's MAX is aggregate-only (use GREATEST), and
+            # equity_peak is NUMERIC so a plain float param raised
+            # `function max(double precision, numeric) does not exist`. Result:
+            # every report_equity() call silently failed across all strategies,
+            # equity_snapshots got the INSERT but the UPDATE rolled back the
+            # whole txn — net zero rows in equity_snapshots and nui_logs.
             conn.execute("""
                 UPDATE strategies
-                   SET equity_peak    = MAX(COALESCE(equity_peak, ?), ?),
+                   SET equity_peak    = GREATEST(COALESCE(equity_peak, CAST(? AS NUMERIC)), CAST(? AS NUMERIC)),
                        peak_seeded_at = COALESCE(peak_seeded_at, ?)
                  WHERE id = ?
             """, (equity, equity, now, self.strategy_id))
