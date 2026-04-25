@@ -535,6 +535,16 @@ window.NTStore = {
       if (pnl != null && entry != null && qty != null && entry > 0 && qty > 0) {
         pnlPct = (pnl / (entry * qty)) * 100;
       }
+      // Last-price freshness: parse ISO last_price_ts → epoch ms → seconds-old.
+      // Used by positions table to render a small dot next to LTP indicating
+      // whether the bridge actor's mark/trade tick pipeline is alive for this
+      // symbol. null/missing → permanent stale (no data ever received).
+      var lastPriceMs = null;
+      if (t.last_price_ts) {
+        var parsed = Date.parse(t.last_price_ts);
+        if (!isNaN(parsed)) lastPriceMs = parsed;
+      }
+      var staleSecs = lastPriceMs != null ? Math.max(0, (Date.now() - lastPriceMs) / 1000) : null;
       return {
         sym:   String(t.symbol || t.instrument_id || "—"),
         strat: _codeForStrategy(t.strategy_id),
@@ -553,6 +563,8 @@ window.NTStore = {
         recon: _mapRecon(t.recon_status),
         tif:   String(t.tif || "GTC"),
         age:   _ageFromTs(t.entry_time),
+        lastPriceMs: lastPriceMs,
+        staleSecs:   staleSecs,
         _iid:  t.instrument_id || "",
         _nt_position_id: t.nt_position_id || "",
       };

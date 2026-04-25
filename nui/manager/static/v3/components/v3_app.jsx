@@ -911,6 +911,39 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
       )}
     </div>
 
+    {/* Data flow health — derived from positions[].staleSecs (set by
+        nt_data._transformPositions from live_trades.last_price_ts).
+        Surfaces whether the bridge actor's mark/trade-tick pipeline is
+        delivering for every open position; stale rows usually mean the
+        symbol never got a subscription or the upstream stream is silent. */}
+    {positions.length > 0 && (() => {
+      const fresh = positions.filter(p => p.staleSecs != null && p.staleSecs <= 60).length;
+      const slow  = positions.filter(p => p.staleSecs != null && p.staleSecs > 60 && p.staleSecs <= 600).length;
+      const stale = positions.length - fresh - slow;
+      const maxStale = positions.reduce((m, p) => p.staleSecs != null && p.staleSecs > m ? p.staleSecs : m, 0);
+      const nullN = positions.filter(p => p.staleSecs == null).length;
+      const overall = stale > 0 ? "neg" : slow > 0 ? "warn" : "pos";
+      const overallLabel = stale > 0 ? "STALE" : slow > 0 ? "SLOW" : "OK";
+      const fmtSecs = (s) => s == null ? "—" : s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${(s/60).toFixed(0)} min` : `${(s/3600).toFixed(1)} h`;
+      return (
+        <div className="sect" style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",marginTop:18}}>
+          <span>Data flow health</span>
+          <span className={"chip "+overall} style={{fontSize:10}} title={
+            stale > 0 ? `${stale} position(s) > 10 min stale — bridge actor may not be receiving ticks for these symbols. Check container logs for 'Seeded mark price subs' line.`
+            : slow > 0 ? `${slow} position(s) 1–10 min stale — recovering or low-volume symbol`
+            : "All positions receiving ticks within 60s"
+          }>{overallLabel}</span>
+          <span className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)",fontWeight:400,textTransform:"none",letterSpacing:0}}>
+            <span style={{color:"var(--pos)"}}>{fresh} fresh</span>
+            {slow > 0 && <> · <span style={{color:"var(--warn)"}}>{slow} slow</span></>}
+            {stale > 0 && <> · <span style={{color:"var(--neg)"}}>{stale} stale</span></>}
+            {nullN > 0 && <> · {nullN} never received</>}
+            {" · max staleness "}{fmtSecs(maxStale)}
+          </span>
+        </div>
+      );
+    })()}
+
     <div className="sect">Open positions <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{positions.length} legs · LTP / PnL / SL / ATR update every tick · click a row to modify</span></div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
       <table className="row-tbl">
@@ -947,7 +980,23 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
               <td><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
               <td className="r mono">{p.qty}</td>
               <td className="r mono">{p.entry}</td>
-              <td className="r mono" style={{fontWeight:500}}>{p.ltp}</td>
+              <td className="r mono" style={{fontWeight:500}}>
+                {(() => {
+                  // Staleness dot: green ≤30s, amber 30–120s, red >120s, grey null.
+                  // Source: live_trades.last_price_ts written by NUIBridgeActor's
+                  // on_mark_price / on_trade_tick handlers.
+                  const ss = p.staleSecs;
+                  let cls = "neg", tip = "No price ever received";
+                  if (ss != null) {
+                    if (ss <= 30)       { cls = "pos";  tip = `Fresh · ${ss.toFixed(0)}s ago`; }
+                    else if (ss <= 120) { cls = "warn"; tip = `Slow · ${ss.toFixed(0)}s ago`; }
+                    else                { cls = "neg";  tip = `Stale · ${(ss/60).toFixed(0)} min ago`; }
+                  }
+                  return <span className={"chip "+cls} title={tip}
+                    style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
+                })()}
+                {p.ltp}
+              </td>
               <td className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>
                 {$fmt.signedUsd(p.pnl)}
                 <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75}}>{$fmt.pct(p.pnlPct)}</div>

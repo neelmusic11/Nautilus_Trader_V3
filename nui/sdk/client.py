@@ -940,9 +940,15 @@ class NautilusUIClient:
         with self._lock:
             conn = self._conn()
             try:
+                # RECON-ADOPT (2026-04-25): commands that mutate NT cache must
+                # be handled by NUIBridgeActor (which has self.cache access),
+                # NOT by the SDK (which runs in a separate context). Skip them
+                # at the SQL level so the SDK never claims the lease — the
+                # bridge actor's poller will pick them up.
                 rows = conn.execute("""
                     SELECT id, command, payload FROM nui_commands
                     WHERE strategy_id = ? AND status = 'pending'
+                      AND command NOT IN ('recon_adopt')
                     ORDER BY issued_at
                 """, (self.strategy_id,)).fetchall()
 

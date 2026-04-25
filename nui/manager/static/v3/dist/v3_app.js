@@ -909,7 +909,40 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   )
   )
 
-  ), /*#__PURE__*/
+  ),
+
+
+
+
+
+
+  positions.length > 0 && (() => {
+    const fresh = positions.filter((p) => p.staleSecs != null && p.staleSecs <= 60).length;
+    const slow = positions.filter((p) => p.staleSecs != null && p.staleSecs > 60 && p.staleSecs <= 600).length;
+    const stale = positions.length - fresh - slow;
+    const maxStale = positions.reduce((m, p) => p.staleSecs != null && p.staleSecs > m ? p.staleSecs : m, 0);
+    const nullN = positions.filter((p) => p.staleSecs == null).length;
+    const overall = stale > 0 ? "neg" : slow > 0 ? "warn" : "pos";
+    const overallLabel = stale > 0 ? "STALE" : slow > 0 ? "SLOW" : "OK";
+    const fmtSecs = (s) => s == null ? "—" : s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${(s / 60).toFixed(0)} min` : `${(s / 3600).toFixed(1)} h`;
+    return (/*#__PURE__*/
+      React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 18 } }, /*#__PURE__*/
+      React.createElement("span", null, "Data flow health"), /*#__PURE__*/
+      React.createElement("span", { className: "chip " + overall, style: { fontSize: 10 }, title:
+        stale > 0 ? `${stale} position(s) > 10 min stale — bridge actor may not be receiving ticks for these symbols. Check container logs for 'Seeded mark price subs' line.` :
+        slow > 0 ? `${slow} position(s) 1–10 min stale — recovering or low-volume symbol` :
+        "All positions receiving ticks within 60s" },
+      overallLabel), /*#__PURE__*/
+      React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)", fontWeight: 400, textTransform: "none", letterSpacing: 0 } }, /*#__PURE__*/
+      React.createElement("span", { style: { color: "var(--pos)" } }, fresh, " fresh"),
+      slow > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--warn)" } }, slow, " slow")),
+      stale > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, stale, " stale")),
+      nullN > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " \xB7 ", nullN, " never received"),
+      " · max staleness ", fmtSecs(maxStale)
+      )
+      ));
+
+  })(), /*#__PURE__*/
 
   React.createElement("div", { className: "sect" }, "Open positions ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, positions.length, " legs \xB7 LTP / PnL / SL / ATR update every tick \xB7 click a row to modify")), /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
@@ -947,7 +980,23 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (p.dir === "long" ? "pos" : "neg"), style: { fontSize: 10 } }, p.dir.toUpperCase())), /*#__PURE__*/
       React.createElement("td", { className: "r mono" }, p.qty), /*#__PURE__*/
       React.createElement("td", { className: "r mono" }, p.entry), /*#__PURE__*/
-      React.createElement("td", { className: "r mono", style: { fontWeight: 500 } }, p.ltp), /*#__PURE__*/
+      React.createElement("td", { className: "r mono", style: { fontWeight: 500 } },
+      (() => {
+        // Staleness dot: green ≤30s, amber 30–120s, red >120s, grey null.
+        // Source: live_trades.last_price_ts written by NUIBridgeActor's
+        // on_mark_price / on_trade_tick handlers.
+        const ss = p.staleSecs;
+        let cls = "neg",tip = "No price ever received";
+        if (ss != null) {
+          if (ss <= 30) {cls = "pos";tip = `Fresh · ${ss.toFixed(0)}s ago`;} else
+          if (ss <= 120) {cls = "warn";tip = `Slow · ${ss.toFixed(0)}s ago`;} else
+          {cls = "neg";tip = `Stale · ${(ss / 60).toFixed(0)} min ago`;}
+        }
+        return /*#__PURE__*/React.createElement("span", { className: "chip " + cls, title: tip,
+          style: { display: "inline-block", width: 6, height: 6, borderRadius: "50%", marginRight: 6, padding: 0, verticalAlign: "middle" } });
+      })(),
+      p.ltp
+      ), /*#__PURE__*/
       React.createElement("td", { className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } },
       $fmt.signedUsd(p.pnl), /*#__PURE__*/
       React.createElement("div", { style: { fontSize: 10, fontFamily: "var(--font-mono)", opacity: .75 } }, $fmt.pct(p.pnlPct))

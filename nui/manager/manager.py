@@ -1570,6 +1570,20 @@ def get_health(sid: str, _=Depends(require_auth)):
     return _derive_strategy_health(row)
 
 
+@app.get("/api/v1/strategies/{sid}/data_flow_health")
+def get_data_flow_health(
+    sid: str,
+    fresh_window_secs: int = Query(60, ge=5, le=3600),
+    _=Depends(_check_strategy_exists),
+):
+    """Per-strategy mark/trade-tick freshness summary derived from
+    live_trades.last_price_ts. Used by the NUI 'Data flow health' tile to
+    tell the operator whether the bridge actor's price-persist pipeline is
+    actually delivering for every open position.
+    """
+    return pg_trades.data_flow_health(sid, fresh_window_secs=fresh_window_secs)
+
+
 @app.get("/api/v1/strategies/{sid}/metadata")
 def get_metadata(sid: str, _=Depends(_check_strategy_exists)):
     with get_db() as db:

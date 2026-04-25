@@ -695,6 +695,71 @@ def open_trade_count(strategy_id: str) -> int:
     return int(rows[0]["n"]) if rows else 0
 
 
+def data_flow_health(strategy_id: str, fresh_window_secs: int = 60) -> dict:
+    """Per-strategy data flow health derived from live_trades.last_price_ts.
+
+    Surfaces whether the bridge actor is actually receiving and persisting
+    mark/trade ticks for every open position. A healthy strategy has
+    fresh_count == open_count and max_stale_secs <= fresh_window_secs.
+
+    Stale positions (last_price_ts > fresh_window_secs old, or NULL) almost
+    always indicate one of:
+      - bridge actor never subscribed to the symbol's data stream
+        (e.g. cache empty + symbol absent from open live_trades at seed time)
+      - upstream Binance demo endpoint silent
+      - nt_position_id mismatch causing the UPDATE to no-op (legacy bug,
+        fixed 2026-04-25)
+    """
+    rows = _query(
+        """
+        SELECT
+            COUNT(*)::int AS open_count,
+            COUNT(*) FILTER (WHERE last_price_ts > NOW() - (%s || ' seconds')::interval)::int AS fresh_count,
+            COUNT(*) FILTER (WHERE last_price_ts IS NULL)::int AS null_ts_count,
+            EXTRACT(EPOCH FROM (NOW() - MIN(last_price_ts)))::int AS max_stale_secs,
+            COUNT(DISTINCT symbol)::int AS open_symbols
+        FROM live_trades
+        WHERE strategy_id = %s AND status = 'open'
+        """,
+        (str(fresh_window_secs), strategy_id),
+    )
+    base = dict(rows[0]) if rows else {
+        "open_count": 0, "fresh_count": 0, "null_ts_count": 0,
+        "max_stale_secs": None, "open_symbols": 0,
+    }
+    base["stale_count"] = (base["open_count"] or 0) - (base["fresh_count"] or 0)
+    base["fresh_window_secs"] = fresh_window_secs
+
+    # Per-symbol breakdown (which symbols are stale and how stale)
+    sym_rows = _query(
+        """
+        SELECT
+            symbol,
+            COUNT(*)::int AS legs,
+            EXTRACT(EPOCH FROM (NOW() - MIN(last_price_ts)))::int AS stale_secs,
+            COUNT(*) FILTER (WHERE last_price_ts IS NULL)::int AS null_legs
+        FROM live_trades
+        WHERE strategy_id = %s AND status = 'open' AND symbol IS NOT NULL
+        GROUP BY symbol
+        ORDER BY symbol
+        """,
+        (strategy_id,),
+    )
+    base["symbols"] = [
+        {
+            "symbol": r["symbol"],
+            "legs": int(r["legs"]),
+            "stale_secs": int(r["stale_secs"]) if r.get("stale_secs") is not None else None,
+            "null_legs": int(r["null_legs"]),
+            "fresh": (r.get("stale_secs") is not None and int(r["stale_secs"]) <= fresh_window_secs and int(r["null_legs"]) == 0),
+        }
+        for r in sym_rows
+    ]
+    base["fresh_symbols"] = sum(1 for s in base["symbols"] if s["fresh"])
+    base["stale_symbols_list"] = [s["symbol"] for s in base["symbols"] if not s["fresh"]]
+    return base
+
+
 def summary_stats(strategy_ids: list[str]) -> dict[str, dict]:
     """Per-strategy summary for the /summary endpoint.
 
