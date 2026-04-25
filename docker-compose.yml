@@ -207,6 +207,55 @@ services:
         max-size: "5m"
         max-file: "2"
 
+  # ── Telegram Relay — events → Telegram + bot commands + kill switch ───────
+  # Listens on PG NOTIFY `nautilus_events`, formats + sends to Telegram, accepts
+  # operator commands via Telegram bot polling, and runs the kill switch daemon.
+  # No socket mount — talks to Docker via the Strict-mode proxy by DOCKER_HOST env.
+  telegram-relay:
+    build:
+      context: ./ops/telegram-relay
+      dockerfile: Dockerfile
+    image: nt-v3-telegram-relay:latest
+    container_name: nt-v3-telegram-relay
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docker-socket-proxy:
+        condition: service_healthy
+    secrets:
+      - telegram_bot_token
+      - telegram_chat_id
+      - pg_dsn
+    environment:
+      # Telegram credentials (file paths, not values — relay reads at startup)
+      TELEGRAM_BOT_TOKEN_FILE:    /run/secrets/telegram_bot_token
+      TELEGRAM_CHAT_ID_FILE:      /run/secrets/telegram_chat_id
+      # PG DSN (single nt_trading DB serves trading_ops + nui state)
+      TRADING_OPS_DSN_FILE:       /run/secrets/pg_dsn
+      POSTGRES_DSN_FILE:          /run/secrets/pg_dsn
+      # Docker API via Strict-mode proxy
+      DOCKER_HOST:                "tcp://docker-socket-proxy:2375"
+      # Persisted relay state (chat_id, etc.) — bind-mounted writable dir
+      TELEGRAM_CHAT_ID_WRITE_PATH: /relay_state/telegram_chat_id.secret
+    volumes:
+      - ./relay_state:/relay_state:rw
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 256m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # ── Health Monitor — watches platform + auto-discovered strategies ─────────
   # Reaches Docker via the Strict-mode docker-socket-proxy (no privileged mount
   # in this container). Reads PG via psycopg2 over the network — no `docker exec`.

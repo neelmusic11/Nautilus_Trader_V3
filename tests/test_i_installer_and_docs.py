@@ -91,9 +91,24 @@ def test_user_guide_has_troubleshooting_quick_table():
 # ─────────── Cross-references ───────────
 
 def test_every_committed_doc_referenced_in_readme():
-    """Soft regression: if you add a top-level doc, link it from README."""
-    readme = (REPO_ROOT / "README.md").read_text()
+    """Soft regression: if you commit a top-level doc, link it from README.
+    Only inspects git-tracked files — local scratch/.gitignored docs don't trip
+    this. Run from repo root with git available; otherwise the test skips."""
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "docs/"],
+            cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=15, check=True,
+        )
+    except Exception:
+        import pytest
+        pytest.skip("git not available — cannot enumerate tracked docs")
+
     EXEMPT = {"OPERATIONS.md"}  # legacy doc, deferred merge into USER_GUIDE
-    docs = {p.name for p in DOCS_DIR.glob("*.md")}
-    unreferenced = [d for d in sorted(docs) if d not in readme and d not in EXEMPT]
-    assert not unreferenced, f"docs/ files not referenced in README: {unreferenced}"
+    tracked_md = {
+        Path(line).name for line in out.stdout.splitlines()
+        if line.endswith(".md") and not line.startswith("docs/nautilus_core_docs/")
+    }
+    readme = (REPO_ROOT / "README.md").read_text()
+    unreferenced = [d for d in sorted(tracked_md) if d not in readme and d not in EXEMPT]
+    assert not unreferenced, f"committed docs/ files not linked in README: {unreferenced}"

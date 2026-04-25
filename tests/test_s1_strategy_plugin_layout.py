@@ -53,7 +53,7 @@ def test_compose_has_no_strategy_services():
         "binance-data-updater",   # B3
         "health-monitor",         # B2
         "docker-socket-proxy",    # B4
-        # "telegram-relay",       # B1 (pending)
+        "telegram-relay",         # B1
     }
     extras = set(service_names) - PLATFORM_SERVICES
     assert not extras, (

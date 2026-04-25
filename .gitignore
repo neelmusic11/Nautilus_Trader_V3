@@ -13,6 +13,15 @@ secrets/*.pem
 strategies.d/*.yml
 !strategies.d/*.yml.example
 
+# ── Local working / session docs (not part of the shipped manual) ────────────
+# These are scratch notes/checklists generated during a working session;
+# the canonical operator-facing docs are committed individually.
+docs/INTEGRATION_CHECKLIST.md
+docs/NUI_INTEGRATION_MAP.md
+docs/OPEN_QUESTIONS.md
+docs/SESSION_STATE.md
+relay_state/
+
 # ── Python ───────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]

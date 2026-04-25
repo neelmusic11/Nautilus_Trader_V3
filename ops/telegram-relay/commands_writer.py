@@ -1,0 +1,343 @@
+"""
+commands_writer.py — Write operator commands to V3's PostgreSQL command queue.
+
+V2 → V3 conversion (B1 port): replaces the SQLite NUI database writes with
+direct psycopg2 access to V3's PG schema. The strategy-facing command queue
+is `nui_commands` (V2-compatible columns: command, status, issued_at REAL).
+Audit + lifecycle records land in `nui_audit_log` and `command_log` (added
+in postgres/init/28_telegram_relay_tables.sql).
+
+Strategy `_command_poll_loop()` already polls `nui_commands` via the V3 SDK.
+This module is the relay-side writer; strategies pick up commands within one
+poll interval (default 1800 s).
+
+Supported commands (handled by strategy_runtime._execute_command):
+  PAUSE_ENTRIES   — block new entries
+  RESUME_ENTRIES  — unblock entries
+  FORCE_EXIT      — close position(s); payload: {"symbol": "BTC"} or "all"
+  CLOSE_ALL       — alias for FORCE_EXIT all
+  RESET_CIRCUIT_BREAKER — reset the halted flag
+  TRIGGER_CALIBRATION   — re-calibrate on next bar
+  RELOAD_CONFIG   — re-read YAML and apply config
+  SET_PARAM       — change one runtime parameter
+  BLACKLIST       — add symbol to exclusion list
+  BLACKLIST_DELETE— remove symbol from exclusion
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+import psycopg2
+import psycopg2.extras
+
+log = logging.getLogger(__name__)
+
+
+# ── DSN resolution ───────────────────────────────────────────────────────────
+# Order: POSTGRES_DSN env, POSTGRES_DSN_FILE secret, PG_NUI_DSN_FILE secret
+# (the third is the V2 name; supported for compatibility with operator
+# configs migrated from V2's telegram-relay).
+
+def _resolve_dsn() -> str:
+    dsn = os.environ.get("POSTGRES_DSN", "").strip()
+    if dsn:
+        return dsn
+    for env_var in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
+        path = os.environ.get(env_var, "").strip()
+        if path:
+            try:
+                return Path(path).read_text().strip()
+            except Exception as exc:
+                log.warning(f"[cmd_writer] Cannot read {env_var}={path}: {exc}")
+    raise RuntimeError(
+        "PostgreSQL DSN not configured. Set POSTGRES_DSN or POSTGRES_DSN_FILE."
+    )
+
+
+@contextmanager
+def _pg_conn() -> Iterator[psycopg2.extensions.connection]:
+    """Short-lived PG connection with auto-commit on clean exit, rollback on error."""
+    dsn = _resolve_dsn()
+    conn = psycopg2.connect(dsn, connect_timeout=5)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+# ── Strategy command queue (nui_commands) ────────────────────────────────────
+
+def write_command(
+    strategy_id: str,
+    command:     str,
+    payload:     dict | None = None,
+    source:      str = "telegram",
+    actor:       str = "",
+    **_legacy,                           # tolerate V2 callers passing nui_db=
+) -> int | None:
+    """
+    Insert one command row into V3's `nui_commands` queue. Strategies poll this
+    table and execute pending commands within one poll interval.
+
+    Returns the new row id on success, None on failure. Audit log + command_log
+    rows are written in the same transaction so a relay crash post-INSERT
+    leaves a consistent forensic trail.
+    """
+    payload_json = json.dumps(payload or {})
+    now = time.time()
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO nui_commands
+                      (strategy_id, command, payload, issued_at, status)
+                    VALUES (%s, %s, %s, %s, 'pending')
+                    RETURNING id
+                    """,
+                    (strategy_id, command, payload_json, now),
+                )
+                row = cur.fetchone()
+                row_id = int(row[0]) if row else None
+
+                _write_audit(
+                    cur, ts=now, source=source, actor=actor,
+                    strategy_id=strategy_id, action=command,
+                    payload_json=payload_json, result="pending",
+                    detail=None, command_id=row_id,
+                )
+                _write_command_log(
+                    cur, strategy_id=strategy_id, command=command,
+                    params=payload_json, source=source, actor=actor,
+                    state="sent", created_ts=now, sent_ts=now,
+                    commands_row_id=row_id, error_msg=None,
+                )
+        log.info(f"[cmd_writer] Issued {command!r} → {strategy_id!r} (id={row_id})")
+        return row_id
+    except Exception as exc:
+        log.warning(f"[cmd_writer] Failed to write command {command!r}: {exc}")
+        # Best-effort failure record on a separate connection
+        try:
+            with _pg_conn() as conn:
+                with conn.cursor() as cur:
+                    _write_command_log(
+                        cur, strategy_id=strategy_id, command=command,
+                        params=payload_json, source=source, actor=actor,
+                        state="failed", created_ts=now, sent_ts=None,
+                        commands_row_id=None, error_msg=str(exc)[:500],
+                    )
+        except Exception:
+            pass
+        return None
+
+
+def write_command_all_strategies(
+    command:      str,
+    payload:      dict | None = None,
+    strategy_ids: list[str] | None = None,
+    **_legacy,
+) -> int:
+    """
+    Issue the same command to every given strategy_id (or every registered
+    strategy if None). Returns the number of rows successfully written.
+    """
+    targets = strategy_ids if strategy_ids is not None else _get_all_strategy_ids()
+    count = 0
+    for sid in targets:
+        if write_command(sid, command, payload) is not None:
+            count += 1
+    return count
+
+
+def _get_all_strategy_ids() -> list[str]:
+    """Return all registered strategy IDs from V3's strategies table."""
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM strategies ORDER BY id")
+                return [r[0] for r in cur.fetchall()]
+    except Exception as exc:
+        log.debug(f"[cmd_writer] strategy_ids query failed: {exc}")
+        return []
+
+
+# ── Audit log (nui_audit_log) — V2-identical schema in V3 ────────────────────
+
+def _write_audit(
+    cur,                                  # active psycopg2 cursor
+    ts:           float,
+    source:       str,
+    actor:        str,
+    strategy_id:  str,
+    action:       str,
+    payload_json: str | None = None,
+    result:       str = "success",
+    detail:       str | None = None,
+    command_id:   int | None = None,
+) -> None:
+    """Write one nui_audit_log row. Never raises — callers must not depend on
+    audit success; the calling transaction continues."""
+    try:
+        cur.execute(
+            """
+            INSERT INTO nui_audit_log
+              (ts, source, actor, strategy_id, action, payload, result, detail, command_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (ts, source, actor or None, strategy_id or None, action,
+             payload_json, result, detail, command_id),
+        )
+    except Exception as exc:
+        log.debug(f"[cmd_writer] nui_audit_log write failed: {exc}")
+
+
+def write_audit(
+    action:      str,
+    source:      str = "telegram",
+    actor:       str = "",
+    strategy_id: str = "",
+    payload:     dict | None = None,
+    result:      str = "success",
+    detail:      str = "",
+    command_id:  int | None = None,
+    **_legacy,
+) -> None:
+    """
+    Public audit-log writer — callable from bot_handler.py for non-command
+    actions (e.g. /status command, mute/unmute, etc.).
+    """
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                _write_audit(
+                    cur, ts=time.time(), source=source, actor=actor,
+                    strategy_id=strategy_id, action=action,
+                    payload_json=json.dumps(payload) if payload else None,
+                    result=result, detail=detail or None,
+                    command_id=command_id,
+                )
+    except Exception as exc:
+        log.debug(f"[cmd_writer] write_audit failed: {exc}")
+
+
+# ── command_log (NTI-062) — durable command lifecycle ────────────────────────
+
+def _write_command_log(
+    cur,
+    strategy_id:     str,
+    command:         str,
+    params:          str,
+    source:          str,
+    actor:           str,
+    state:           str,           # 'sent' | 'failed' | 'acked' | 'completed'
+    created_ts:      float,
+    sent_ts:         float | None = None,
+    commands_row_id: int | None = None,
+    error_msg:       str | None = None,
+) -> None:
+    """Insert a command_log row. Idempotent on the surface — never raises."""
+    try:
+        cur.execute(
+            """
+            INSERT INTO command_log
+              (strategy_id, command, params, source, actor, state,
+               created_ts, sent_ts, commands_row_id, error_msg)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (strategy_id or None, command, params, source, actor or None,
+             state, created_ts, sent_ts, commands_row_id, error_msg),
+        )
+    except Exception as exc:
+        log.debug(f"[cmd_writer] command_log write failed: {exc}")
+
+
+# ── Telegram getUpdates offset persistence (NTI-073: replay protection) ─────
+
+def read_update_offset(**_legacy) -> int:
+    """Return the last persisted Telegram update_id offset (0 if not set)."""
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT value FROM relay_state WHERE key='telegram_update_offset'")
+                row = cur.fetchone()
+                return int(row[0]) if row else 0
+    except Exception as exc:
+        log.debug(f"[cmd_writer] read_update_offset failed: {exc}")
+        return 0
+
+
+def write_update_offset(offset: int, **_legacy) -> None:
+    """
+    Persist the current Telegram update_id offset. Called after each
+    successful getUpdates batch. Fire-and-forget — never raises.
+    """
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO relay_state(key, value)
+                    VALUES ('telegram_update_offset', %s)
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+                    """,
+                    (str(offset),),
+                )
+    except Exception as exc:
+        log.debug(f"[cmd_writer] write_update_offset failed: {exc}")
+
+
+# ── Outbound notification log (notification_events) ──────────────────────────
+# V3 uses notification_events (V3 native — see 27_manager_tables.sql).
+# The V2 relay carried separate `severity` and `error_msg` columns; here they
+# travel inside the payload JSON so we don't need to extend V3's table.
+
+def write_notification_log(
+    event_type:  str,
+    strategy_id: str = "system",
+    severity:    str = "info",
+    payload:     dict | None = None,
+    state:       str = "sent",         # V2 'state' → V3 'status' on insert
+    error_msg:   str | None = None,
+    **_legacy,
+) -> None:
+    """
+    Persist one outbound notification delivery record.
+
+    state: 'sent' | 'failed' | 'muted' | 'rate_limited'
+    """
+    body = dict(payload or {})
+    body.setdefault("severity", severity)
+    if error_msg:
+        body["error_msg"] = error_msg
+    payload_json = json.dumps(body)
+    now = time.time()
+    sent = now if state in ("sent", "failed") else None
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO notification_events
+                      (strategy_id, event_type, payload, created_at, sent_at, status, retry_count)
+                    VALUES (%s, %s, %s, %s, %s, %s, 1)
+                    """,
+                    (strategy_id, event_type, payload_json, now, sent, state),
+                )
+    except Exception as exc:
+        log.debug(f"[cmd_writer] notification_events write failed: {exc}")

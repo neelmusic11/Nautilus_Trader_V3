@@ -1,0 +1,5 @@
+# telegram-relay — minimal dependencies (V3 native, no SQLite)
+aiohttp>=3.9.0          # Docker Unix-socket / TCP HTTP streaming + Telegram bot polling
+PyYAML>=6.0             # strategy config YAML parsing (queries.get_strategy_config)
+psycopg2-binary>=2.9.9  # PG LISTEN subscriber + every state read (V3 native)
+requests>=2.31.0        # Telegram API (sender.py)
