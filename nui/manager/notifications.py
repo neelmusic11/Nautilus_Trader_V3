@@ -204,11 +204,43 @@ _RETRY_BACKOFF = 60
 
 # ── Dispatch loop ─────────────────────────────────────────────────────────────
 
+def _ensure_retry_column(conn) -> None:
+    """Idempotent live-migration: add retry_count column if missing.
+
+    Restored from V2 (NTI-072) 2026-04-26. The V3 cutover dropped this
+    helper assuming initdb scripts were always current, but a stale PG
+    schema (e.g. a long-running instance) could be missing the column,
+    causing the dispatch loop's UPDATE / SELECT on `retry_count` to fail
+    silently and stop telegram retries forever. PG version uses
+    information_schema rather than V2's PRAGMA table_info.
+    """
+    try:
+        row = conn.execute(
+            """SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'notification_events'
+                 AND column_name = 'retry_count'"""
+        ).fetchone()
+    except Exception as exc:
+        log.debug(f"[notifications] retry_count probe failed: {exc}")
+        return
+    if row is None:
+        try:
+            conn.execute("ALTER TABLE notification_events ADD COLUMN retry_count INTEGER DEFAULT 0")
+            conn.commit()
+            log.info("[notifications] live-migration: added notification_events.retry_count column")
+        except Exception as exc:
+            log.warning(f"[notifications] retry_count ADD COLUMN failed: {exc}")
+
+
 def _dispatch_loop():
     log.info("Notification dispatch loop started")
+    _schema_ready = False
     while True:
         try:
             with get_db() as conn:
+                if not _schema_ready:
+                    _ensure_retry_column(conn)
+                    _schema_ready = True
                 now = time.time()
 
                 conn.execute(
