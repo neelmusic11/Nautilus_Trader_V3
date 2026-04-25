@@ -261,12 +261,13 @@ function AlertBanner({onNotif}){
   const [dismissed,setDismissed] = useState(false);
   const alerts = NTStore.alerts;
   useEffect(()=>{
-    if (dismissed) return;
+    if (dismissed || !alerts.length) return;
     const id = setInterval(()=>setIdx(i=>(i+1)%alerts.length), 6000);
     return ()=>clearInterval(id);
   },[dismissed, alerts.length]);
   if (dismissed || !alerts.length) return null;
-  const a = alerts[idx % alerts.length];
+  const safeIdx = (Number.isFinite(idx) ? idx : 0) % alerts.length;
+  const a = alerts[safeIdx];
   return (
     <div className={"alert-banner "+a.level} role="status" aria-live="polite">
       <span className={"chip "+(a.level==="warn"?"warn":"info")} style={{fontSize:10}}>{a.level.toUpperCase()}</span>
@@ -275,7 +276,7 @@ function AlertBanner({onNotif}){
       <span className="dim v2-hide-sm" style={{fontSize:12}}>· {a.body}</span>
       <span className="mono dim v2-hide-sm" style={{fontSize:11,marginLeft:"auto"}}>{$fmt.ago(a.t)}</span>
       <span className="v2-hide-md" style={{display:"flex",gap:4,alignItems:"center"}}>
-        {alerts.map((_,i)=><span key={i} className={"dot-pg "+(i===idx?"on":"")} onClick={()=>setIdx(i)}/>)}
+        {alerts.map((_,i)=><span key={i} className={"dot-pg "+(i===safeIdx?"on":"")} onClick={()=>setIdx(i)}/>)}
       </span>
       <button className="ibtn" style={{height:24,padding:"0 8px",fontSize:10}} onClick={onNotif}>View all · {alerts.length}</button>
       <button className="ibtn" style={{height:24,padding:"0 6px",fontSize:12,border:"none"}} onClick={()=>setDismissed(true)} title="Dismiss">×</button>
