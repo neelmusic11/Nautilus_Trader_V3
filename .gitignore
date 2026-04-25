@@ -6,6 +6,13 @@ secrets/*.pem
 .env.*
 !.env.example
 
+# ── Strategy plugin overlays (operator-specific, not shipped) ────────────────
+# Each operator's strategies.d/*.yml maps their own strategy code into the
+# platform. The README and *.yml.example files are committed; actual
+# operator overlays are not.
+strategies.d/*.yml
+!strategies.d/*.yml.example
+
 # ── Python ───────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]

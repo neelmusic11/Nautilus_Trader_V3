@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# start.sh — bring up the production stack with health-wait + smoke check
+# start.sh — bring up the production platform + auto-include strategy overlays.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -11,9 +11,25 @@ log() { echo -e "${BLU}[start]${RST} $*"; }
 log "Running preflight..."
 ./scripts/preflight.sh || { echo -e "${RED}preflight failed — fix above and retry${RST}"; exit 1; }
 
+# ── Compose -f arguments: platform + every strategy overlay ─────────────────
+COMPOSE_ARGS=(-f docker-compose.yml)
+shopt -s nullglob
+OVERLAYS=()
+for f in strategies.d/*.yml; do
+  COMPOSE_ARGS+=(-f "$f")
+  OVERLAYS+=("$(basename "$f")")
+done
+shopt -u nullglob
+
+if [[ ${#OVERLAYS[@]} -gt 0 ]]; then
+  log "Strategy overlays: ${OVERLAYS[*]}"
+else
+  log "No strategy overlays in strategies.d/ — starting platform only."
+fi
+
 # ── Build + up ──────────────────────────────────────────────────────────────
-log "docker compose up -d --build"
-docker compose -f docker-compose.yml up -d --build
+log "docker compose ${COMPOSE_ARGS[*]} up -d --build"
+docker compose "${COMPOSE_ARGS[@]}" up -d --build
 
 # ── Wait for health ─────────────────────────────────────────────────────────
 PORT="${NT_V3_MANAGER_PORT:-8095}"
@@ -31,7 +47,7 @@ while true; do
   if [[ $ELAPSED -ge $TIMEOUT ]]; then
     echo -e "${RED}✗ Manager did not become healthy within ${TIMEOUT}s${RST}"
     echo "Last 20 lines of manager logs:"
-    docker compose -f docker-compose.yml logs --tail 20 manager
+    docker compose "${COMPOSE_ARGS[@]}" logs --tail 20 manager
     exit 1
   fi
   sleep 2
@@ -42,6 +58,6 @@ echo ""
 echo -e "${GRN}NT-V3 is up.${RST}"
 echo "  Dashboard:  http://localhost:${PORT}"
 echo "  Login:      Use the password from secrets/nautilus_ui_password.secret"
-echo "  Logs:       make logs    (or: docker compose -f docker-compose.yml logs -f manager)"
+echo "  Logs:       make logs    (or: docker compose ${COMPOSE_ARGS[*]} logs -f manager)"
 echo "  Status:     make ps"
 echo "  Stop:       make down"

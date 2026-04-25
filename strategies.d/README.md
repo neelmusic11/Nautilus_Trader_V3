@@ -1,0 +1,114 @@
+# strategies.d/ — strategy plugin overlays
+
+This directory holds **per-strategy Docker Compose overlay files**. Each overlay
+is a `services:` definition that the platform merges with `docker-compose.yml`
+at runtime via `docker compose -f docker-compose.yml -f strategies.d/<name>.yml ...`.
+
+The platform itself ships with **zero strategy services**. Strategies are plugins
+that you, the operator, plug in here.
+
+## Directory contract
+
+- `*.yml` files in this directory **are gitignored** by default — they're operator-specific.
+- This `README.md` is committed.
+- An empty `_TEMPLATE_DO_NOT_RUN.yml.example` may be added as a copy-paste starter
+  (see [examples/strategies/](../examples/strategies/) once Section S3 lands).
+
+## Adding a new strategy — minimum viable overlay
+
+Create `strategies.d/my_btc_long.yml`:
+
+```yaml
+services:
+  my_btc_long:
+    image: nautilus-runner:latest          # or ghcr.io/<org>/nautilus-runner:vX.Y.Z
+    container_name: nt-v3-my_btc_long
+    restart: unless-stopped
+    networks: [nautilus-net, strategy-net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >-
+      python /app/strategies/run.py
+      --config /app/strategies/my_strategies/my_btc_long.yaml
+    volumes:
+      - ${STRATEGIES_DIR}:/app/strategies:ro    # path to YOUR strategy code
+      - ./nui/sdk:/app/sdk:ro                   # platform SDK (do not change)
+      - ./logs/my_btc_long:/app/logs:rw
+    tmpfs:
+      - /tmp:size=64m
+      - /app/nui_db:size=16m
+    environment:
+      PYTHONPATH:              /app
+      PYTHONUNBUFFERED:        "1"
+      NAUTILUS_UI_STRATEGY_ID: my_btc_long       # unique key — also used in PG `strategies` table
+      STRATEGY_MODE:           ${BINANCE_MODE:-demo}
+      POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
+      TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
+    secrets:
+      - source: binance_${BINANCE_MODE:-demo}_api_key
+        target: binance_api_key
+      - source: binance_${BINANCE_MODE:-demo}_api_secret
+        target: binance_api_secret
+      - source: pg_dsn
+        target: pg_strategy_dsn
+      - pg_dsn
+      - trading_ops_dsn
+      - telegram_bot_token
+    labels:
+      nautilus.monitor:     "true"
+      nautilus.strategy_id: "my_btc_long"
+      nautilus.venue:       "BINANCE"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+```
+
+Then start it:
+
+```bash
+docker compose -f docker-compose.yml -f strategies.d/my_btc_long.yml up -d my_btc_long
+```
+
+Or use the convenience script which auto-discovers all overlays:
+
+```bash
+./scripts/start.sh
+```
+
+## What the platform provides (the contract)
+
+| Platform provides | Strategy provides |
+|---|---|
+| `nautilus-runner` Docker image | Your strategy `.py` files |
+| `./nui/sdk/` mount (Python package) | Strategy YAML config |
+| Postgres networks (`nautilus-net`) | Unique `NAUTILUS_UI_STRATEGY_ID` |
+| Docker secrets: `pg_dsn`, `trading_ops_dsn`, `telegram_bot_token`, `binance_{demo,live}_api_*` | Compose overlay using this template |
+| Manager API for lifecycle commands | — |
+| Telegram alert routing (auto, via PG `notification_log`) | — |
+| Market data in PG `candles` / `funding_rates` | — |
+
+The strategy registers itself in the PG `strategies` table on first boot via the
+NUI SDK, and the manager UI auto-discovers it.
+
+## Demo vs live trading
+
+Set `BINANCE_MODE=demo` (default) or `BINANCE_MODE=live` in `.env`. Every overlay
+that uses the templated `binance_${BINANCE_MODE:-demo}_api_*` secret references will
+pick up the right keys without any compose edit.
+
+Only `BINANCE_MODE=live` if `./secrets/binance_live_api_key.secret` and
+`binance_live_api_secret.secret` are populated and you have read+understood the
+production checklist in [DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+
+## Lifecycle
+
+- **Start a strategy**: `./scripts/start.sh` (auto-includes all overlays) or
+  `docker compose -f docker-compose.yml -f strategies.d/foo.yml up -d foo`
+- **Stop a strategy gracefully**: send a stop command via the manager API or
+  Telegram bot — the strategy reads the PG `commands` table and exits cleanly,
+  flushing positions. Docker's `restart: unless-stopped` does NOT bring it back
+  if the strategy exits cleanly via command.
+- **Force-stop a strategy**: `docker compose -f docker-compose.yml -f strategies.d/foo.yml stop foo`
+  (only use for stuck containers — bypasses graceful shutdown)
+- **Remove a strategy**: stop it, then delete `strategies.d/foo.yml`.

@@ -3,7 +3,16 @@
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+
+# Same compose -f set as start.sh — platform + all strategy overlays
+COMPOSE_ARGS=(-f docker-compose.yml)
+shopt -s nullglob
+for f in strategies.d/*.yml; do
+  COMPOSE_ARGS+=(-f "$f")
+done
+shopt -u nullglob
+
 echo "Stopping NT-V3 stack..."
-docker compose -f docker-compose.yml down
-echo "Stopped. Data preserved under volumes nt-v3-postgres-data + nt-v3-manager-data."
-echo "To wipe data too: docker compose -f docker-compose.yml down -v"
+docker compose "${COMPOSE_ARGS[@]}" down
+echo "Stopped. Data preserved under volume nt-v3-postgres-data."
+echo "To wipe data too: docker compose ${COMPOSE_ARGS[*]} down -v"
