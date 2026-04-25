@@ -1,0 +1,36 @@
+# docker-compose.prod.yml — production override that flips local builds
+# to GHCR-pulled images.
+#
+# Use:
+#   GHCR_OWNER=your-github-org NT_V3_VERSION=v3.0.0 \
+#     docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Env vars:
+#   GHCR_OWNER     GitHub org/user that owns the published images.
+#                  Required. There is no default — leaving it as the literal
+#                  string would cause a confusing pull error.
+#   NT_V3_VERSION  Image tag to pull. Defaults to `stable`. Use a pinned
+#                  vX.Y.Z for reproducible deploys; `stable` or `develop`
+#                  for rolling channels.
+#
+# What this override removes vs. main compose:
+#   - Every `build:` block is replaced with `image:` only.
+#   - Layer cache is irrelevant (you're pulling pre-built images).
+#
+# Power users / contributors who want to patch source: just don't include
+# this override. The default `docker-compose.yml` builds locally.
+
+services:
+
+  manager:
+    build: !reset null
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-manager:${NT_V3_VERSION:-stable}
+
+  binance-data-updater:
+    build: !reset null
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-binance-data-updater:${NT_V3_VERSION:-stable}
+
+  health-monitor:
+    build: !reset null
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-health-monitor:${NT_V3_VERSION:-stable}
