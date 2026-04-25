@@ -1,0 +1,1262 @@
+// V3 extensions: new tabs + sections that augment v2_app.jsx without
+// rewriting it. Loaded AFTER v2_app.jsx so `window` has its components.
+// Exports onto `window.V3` for use from the root app shim.
+(() => {
+  const { useState, useEffect, useMemo, useRef } = React;
+
+  // ===== Unified system-status chip (one indicator, popover lists every service) =====
+  function SystemStatus() {
+    const [open, setOpen] = useState(false);
+    const ref = useRef(null);
+    useEffect(() => {
+      const h = (e) => {if (ref.current && !ref.current.contains(e.target)) setOpen(false);};
+      document.addEventListener("mousedown", h);
+      return () => document.removeEventListener("mousedown", h);
+    }, []);
+    const dp = NTStore.dataPipeline;
+    const fresh = dp.upnlStream.freshS;
+    const ch = NTData._componentHealth || {};
+    const liveServices = Object.entries(ch).map(([k, v]) => ({ k, state: v.state || "unknown", note: v.note || "" }));
+    const services = liveServices.length > 0 ? [
+    { k: "SSE / uPnL stream", state: fresh < 1 ? "running" : fresh < 5 ? "degraded" : "stopped", note: "fresh " + fresh.toFixed(1) + "s · " + dp.sseClients.length + " client(s) · " + dp.upnlStream.inEvtS.toFixed(1) + " evt/s" },
+    ...liveServices] :
+    [
+    { k: "SSE / uPnL stream", state: fresh < 1 ? "running" : fresh < 5 ? "degraded" : "stopped", note: "fresh " + fresh.toFixed(1) + "s · " + dp.sseClients.length + " client(s)" },
+    { k: "Manager process", state: "running", note: "awaiting component health data…" }];
+
+    const degraded = services.filter((s) => s.state === "degraded").length;
+    const down = services.filter((s) => s.state === "stopped").length;
+    const tone = down > 0 ? "error" : degraded > 0 ? "paused" : "running";
+    const label = down > 0 ? "ISSUES" : degraded > 0 ? "DEGRADED" : "ALL SYSTEMS";
+    const okCount = services.filter((s) => s.state === "running").length;
+    return (/*#__PURE__*/
+      React.createElement("div", { ref: ref, style: { position: "relative" } }, /*#__PURE__*/
+      React.createElement("button", {
+        className: "chip",
+        onClick: () => setOpen((v) => !v),
+        title: "Live system status \xB7 click for details",
+        style: { fontSize: 10, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", background: "var(--bg-3)", border: "1px solid var(--line)", height: 30 } }, /*#__PURE__*/
+
+      React.createElement("span", { className: "s-dot " + tone, style: { width: 6, height: 6 } }), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { letterSpacing: "0.06em", fontWeight: 500 } }, label), /*#__PURE__*/
+      React.createElement("span", { className: "dim", style: { fontFamily: "var(--font-mono)", fontSize: 10 } }, okCount, "/", services.length)
+      ),
+      open && /*#__PURE__*/
+      React.createElement("div", { style: { position: "absolute", right: 0, top: "calc(100% + 8px)", width: 320, background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", padding: "10px 0", zIndex: 120, boxShadow: "0 12px 32px rgba(0,0,0,0.22)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { padding: "4px 14px 10px", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid var(--line)" } }, /*#__PURE__*/
+      React.createElement("div", null, /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 12, fontWeight: 600 } }, "System status"), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)", marginTop: 2 } },
+      okCount, " ok \xB7 ", degraded, " degraded \xB7 ", down, " down"
+      )
+      ), /*#__PURE__*/
+      React.createElement("span", { className: "chip", style: { fontSize: 9, padding: "2px 6px" } }, "LIVE \xB7 Binance Demo")
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { maxHeight: 360, overflow: "auto" } },
+      services.map((svc, i) => /*#__PURE__*/
+      React.createElement("div", { key: i, style: { display: "flex", alignItems: "flex-start", gap: 10, padding: "8px 14px", borderBottom: i < services.length - 1 ? "1px dashed color-mix(in oklab, var(--line) 60%, transparent)" : "none" } }, /*#__PURE__*/
+      React.createElement("span", { className: "s-dot " + (svc.state === "running" ? "running" : svc.state === "degraded" ? "paused" : "error"), style: { width: 6, height: 6, flexShrink: 0, marginTop: 5 } }), /*#__PURE__*/
+      React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /*#__PURE__*/
+      React.createElement("div", { className: "mono", style: { fontSize: 12, fontWeight: 500 } }, svc.k), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 10.5, marginTop: 1, lineHeight: 1.4 } }, svc.note)
+      ), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { fontSize: 10, color: svc.state === "running" ? "var(--pos)" : svc.state === "degraded" ? "var(--warn)" : "var(--neg)", textTransform: "uppercase", letterSpacing: "0.04em", flexShrink: 0, marginTop: 1 } }, svc.state === "running" ? "ok" : svc.state)
+      )
+      )
+      )
+      )
+
+      ));
+
+  }
+
+  // ===== SSE status dot (global freshness indicator) =====
+  function SSEDot() {
+    const dp = NTStore.dataPipeline;
+    const fresh = dp.upnlStream.freshS;
+    const tone = fresh < 1 ? "pos" : fresh < 5 ? "warn" : "neg";
+    const comp = dp.upnlStream.compStates;
+    const label = tone === "pos" ? "LIVE" : tone === "warn" ? "LAG" : "STALE";
+    return (/*#__PURE__*/
+      React.createElement("span", {
+        className: "chip",
+        title: `SSE clients ${dp.sseClients.length} · uPnL stream fresh ${fresh.toFixed(1)}s ago · components ${comp.running}/${comp.running + comp.degraded + comp.stopped} running`,
+        style: { fontSize: 10, padding: "2px 7px", display: "inline-flex", alignItems: "center", gap: 6, cursor: "help" } }, /*#__PURE__*/
+
+      React.createElement("span", { className: "s-dot " + (tone === "pos" ? "running" : tone === "warn" ? "paused" : "error") }), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { letterSpacing: "0.06em" } }, label), /*#__PURE__*/
+      React.createElement("span", { className: "dim", style: { fontFamily: "var(--font-mono)" } }, "\xB7 ", dp.sseClients.length, " cli")
+      ));
+
+  }
+
+  // ===== Component states chip strip (condensed summary + popover on click) =====
+  function CompStatesChips() {
+    const [open, setOpen] = useState(false);
+    const ref = useRef(null);
+    const liveHealth = NTData._componentHealth || {};
+    const states = Object.keys(liveHealth).length > 0 ? liveHealth : {
+      NUIBridge: { state: "unknown", note: "awaiting data…" },
+      ExecEngine: { state: "unknown", note: "awaiting data…" },
+      RiskEngine: { state: "unknown", note: "awaiting data…" },
+      DataEngine: { state: "unknown", note: "awaiting data…" },
+      MessageBus: { state: "unknown", note: "awaiting data…" }
+    };
+    useEffect(() => {
+      const h = (e) => {if (ref.current && !ref.current.contains(e.target)) setOpen(false);};
+      document.addEventListener("mousedown", h);
+      return () => document.removeEventListener("mousedown", h);
+    }, []);
+    const entries = Object.entries(states);
+    const degraded = entries.filter(([, v]) => v.state === "degraded").length;
+    const running = entries.filter(([, v]) => v.state === "running").length;
+    const tone = degraded > 0 ? "paused" : "running";
+    return (/*#__PURE__*/
+      React.createElement("div", { ref: ref, style: { position: "relative" } }, /*#__PURE__*/
+      React.createElement("button", {
+        className: "chip",
+        title: "NT components \xB7 click for details",
+        onClick: () => setOpen((v) => !v),
+        style: { fontSize: 10, padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", background: "var(--bg-3)", border: "1px solid var(--line)" } }, /*#__PURE__*/
+
+      React.createElement("span", { className: "s-dot " + tone, style: { width: 5, height: 5 } }), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { letterSpacing: "0.04em" } }, running, "/", entries.length, " comp")
+      ),
+      open && /*#__PURE__*/
+      React.createElement("div", { style: { position: "absolute", right: 0, top: "calc(100% + 6px)", width: 260, background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", padding: 10, zIndex: 120, boxShadow: "0 8px 28px rgba(0,0,0,0.20)" } }, /*#__PURE__*/
+      React.createElement("div", { className: "uc dim mb", style: { fontSize: 10, marginBottom: 8 } }, "NT components"),
+      entries.map(([k, v]) => /*#__PURE__*/
+      React.createElement("div", { key: k, style: { display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: "1px dashed color-mix(in oklab, var(--line) 50%, transparent)" } }, /*#__PURE__*/
+      React.createElement("span", { className: "s-dot " + (v.state === "running" ? "running" : v.state === "degraded" ? "paused" : "error"), style: { width: 6, height: 6, flexShrink: 0 } }), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { fontSize: 11, fontWeight: 500, minWidth: 80 } }, k), /*#__PURE__*/
+      React.createElement("span", { className: "dim", style: { fontSize: 10, fontFamily: "var(--font-mono)" } }, v.note)
+      )
+      )
+      )
+
+      ));
+
+  }
+
+  // ===== Performance tab (merges Profit · Stats · PnL periods · Execution quality) =====
+  // Combined per the user direction: "combine where necessary".
+  function PerformanceTab({ s }) {
+    const [period, setPeriod] = useState("daily"); // daily | weekly | monthly
+    const daily = NTStore.pnlPeriods[s.id] || [];
+    const aggregated = useMemo(() => {
+      if (period === "daily") return daily;
+      const grp = period === "weekly" ? 7 : 30;
+      const out = [];let bucket = [];
+      for (let i = 0; i < daily.length; i++) {
+        bucket.push(daily[i]);
+        if (bucket.length === grp || i === daily.length - 1) {
+          const sum = bucket.reduce((a, x) => a + x.v, 0);
+          out.push({ t: bucket[0].t, v: sum });
+          bucket = [];
+        }
+      }
+      return out;
+    }, [daily, period]);
+    const winN = daily.filter((d) => d.v > 0).length;
+    const lossN = daily.filter((d) => d.v <= 0).length;
+    const winRate = winN / Math.max(1, daily.length);
+    const avgWin = daily.filter((d) => d.v > 0).reduce((a, x) => a + x.v, 0) / Math.max(1, winN);
+    const avgLoss = daily.filter((d) => d.v <= 0).reduce((a, x) => a + x.v, 0) / Math.max(1, lossN);
+    const eq = NTStore.execQuality.find((e) => e.strat === s.code) || NTStore.execQuality[0];
+
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+
+    React.createElement("div", { className: "kpi-strip", style: { gridTemplateColumns: "repeat(6, 1fr)" } }, /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Sharpe \xB7 30d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, s.sharpe.toFixed(2)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "calmar ", s.calmar.toFixed(2))), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Max drawdown"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: "var(--neg)" } }, s.mdd.toFixed(2), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "from peak ", $fmt.usd(s.peakEquity, 0))), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Win rate \xB7 daily"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, (winRate * 100).toFixed(0), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, winN, " up \xB7 ", lossN, " down")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Avg win / loss"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { fontSize: 17 } }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, $fmt.signedUsd(avgWin, 0)), " / ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, $fmt.signedUsd(avgLoss, 0))), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "payoff ", (Math.abs(avgWin / avgLoss) || 0).toFixed(2), "\xD7")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, s.trades), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "since deploy")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "MTD"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: s.pnlMtd >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(s.pnlMtd, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "pct ", (s.pnlMtd / s.initEquity * 100).toFixed(2), "%"))
+    ), /*#__PURE__*/
+
+
+    React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /*#__PURE__*/
+    React.createElement("span", null, "PnL by period"), /*#__PURE__*/
+    React.createElement("div", { className: "view-seg" },
+    ["daily", "weekly", "monthly"].map((p) => /*#__PURE__*/
+    React.createElement("button", { key: p, className: period === p ? "on" : "", onClick: () => setPeriod(p) }, p[0].toUpperCase() + p.slice(1))
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement(PnlBars, { rows: aggregated, period: period }), /*#__PURE__*/
+
+
+    React.createElement("div", { className: "sect" }, "Execution quality \xB7 last 24h"), /*#__PURE__*/
+    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg slippage"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: eq.slippageBps > 3 ? "var(--warn)" : "var(--text)" } }, eq.slippageBps.toFixed(1), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " bps")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 ", eq.slippageP95Bps.toFixed(1), " bps")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg fill latency"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, eq.fillLatMs, /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " ms")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 ", eq.fillLatP95Ms, " ms")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg spread"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, eq.avgSpreadBps.toFixed(1), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " bps")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "quote-to-quote")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Universe"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, eq.symN, /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " sym")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, eq.rejections, " rejects / 24h"))
+    ),
+
+
+    (() => {
+      const all = window.NTData && NTData._portfolioStatsAll || {};
+      const bucket = all[s.id] || all[s.code] || null;
+      if (!bucket) return null;
+      const rs = bucket.returns_stats || {};
+      const ps = bucket.pnl_stats || {};
+      const statRows = [...Object.entries(rs), ...Object.entries(ps)].
+      sort((a, b) => a[0].localeCompare(b[0]));
+      if (!statRows.length) return null;
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+      React.createElement("div", { className: "sect" }, "Statistics \xB7 portfolio_stats table"), /*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", maxHeight: 260 } }, /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Statistic"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Value"), /*#__PURE__*/React.createElement("th", null, "Calculated at"))), /*#__PURE__*/
+      React.createElement("tbody", null,
+      statRows.map(([name, row]) => /*#__PURE__*/
+      React.createElement("tr", { key: name }, /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontSize: 11 } }, name), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, Number.isFinite(+row.value) ? (+row.value).toFixed(4) : row.value), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, row.calculated_at)
+      )
+      )
+      )
+      )
+      )
+      );
+    })(), /*#__PURE__*/
+
+
+    React.createElement("div", { className: "sect" }, "Peer comparison \xB7 all strategies"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Sharpe"), /*#__PURE__*/React.createElement("th", { className: "r" }, "MDD"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Calmar"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Slippage"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fill latency"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Rejects"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    NTStore.strategies.map((x) => {
+      const e = NTStore.execQuality.find((q) => q.strat === x.code);
+      const hilite = x.code === s.code ? { background: "var(--bg-3)" } : {};
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: x.id, style: hilite }, /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code, " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11, fontWeight: 400 } }, "\xB7 ", x.name)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.sharpe.toFixed(2)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, x.mdd.toFixed(1), "%"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.calmar.toFixed(2)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e ? e.slippageBps.toFixed(1) : "—", " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, "bps")), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e ? e.fillLatMs : "—", " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, "ms")), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e ? e.rejections : "—")
+        ));
+
+    })
+    )
+    )
+    )
+    );
+  }
+
+  function PnlBars({ rows, period }) {
+    const w = 900,h = 140,pad = 4;
+    if (!rows || rows.length === 0) return /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: 20 } }, "No data.");
+    const vals = rows.map((r) => r.v);
+    const max = Math.max(...vals, 1),min = Math.min(...vals, -1);
+    const range = max - min;
+    const barW = (w - pad * 2) / rows.length - 1.5;
+    const zeroY = pad + max / range * (h - pad * 2);
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "14px 16px" } }, /*#__PURE__*/
+      React.createElement("svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none", style: { display: "block", width: "100%", height: h } }, /*#__PURE__*/
+      React.createElement("line", { x1: pad, x2: w - pad, y1: zeroY, y2: zeroY, stroke: "var(--line-2)", strokeWidth: "0.5" }),
+      rows.map((r, i) => {
+        const x = pad + i * ((w - pad * 2) / rows.length) + 1;
+        const valFromZero = r.v;
+        const barH = Math.abs(valFromZero / range) * (h - pad * 2);
+        const y = r.v >= 0 ? zeroY - barH : zeroY;
+        const color = r.v >= 0 ? "var(--pos)" : "var(--neg)";
+        return /*#__PURE__*/React.createElement("rect", { key: i, x: x, y: y, width: Math.max(1, barW), height: Math.max(1, barH), fill: color, opacity: 0.85 }, /*#__PURE__*/
+        React.createElement("title", null, new Date(r.t).toISOString().slice(0, 10), " \xB7 ", r.v >= 0 ? "+" : "", r.v.toFixed(0))
+        );
+      })
+      ), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)", display: "flex", justifyContent: "space-between", marginTop: 6 } }, /*#__PURE__*/
+      React.createElement("span", null, new Date(rows[0].t).toISOString().slice(0, 10)), /*#__PURE__*/
+      React.createElement("span", null, rows.length, " ", period === "daily" ? "days" : period === "weekly" ? "weeks" : "months", " \xB7 \u03A3 ", $fmt.signedUsd(rows.reduce((a, x) => a + x.v, 0), 0)), /*#__PURE__*/
+      React.createElement("span", null, new Date(rows[rows.length - 1].t).toISOString().slice(0, 10))
+      )
+      ));
+
+  }
+
+  // ===== Commands tab (expanded action surface — all 9 controls + Locks embed) =====
+  function CommandsTab({ s, onAction }) {
+    const locks = NTStore.locks.filter((l) => l.strat === s.code);
+    const A = (opts) => () => onAction(opts);
+    const controls = [
+    { k: "start", label: "Start strategy", desc: "Boot the container if it isn't running. State → RUNNING.",
+      tone: "", btn: "Start", sev: "med", scope: s.code,
+      eff: ["docker start " + s.container, "Actor reconnects to MessageBus", "State rehydrated from PG"],
+      enabled: s.status === "stopped" },
+    { k: "stop", label: "Stop strategy", desc: "Stop the container. Positions remain on Binance.",
+      tone: "neg", btn: "Stop", sev: "high", scope: s.code,
+      eff: ["docker stop " + s.container, "Strategy process killed", "Open positions NOT closed"],
+      confirmWord: "STOP", enabled: s.status !== "stopped" },
+    { k: "pause", label: "Pause entries", desc: "Block new entries; existing legs keep running.",
+      tone: "warn", btn: "Pause", sev: "med", scope: s.code,
+      eff: ["New signals → rejected", "Exits + stops → still active"],
+      enabled: s.status === "running" },
+    { k: "resume", label: "Resume entries", desc: "Re-enable new signals.",
+      tone: "", btn: "Resume", sev: "med", scope: s.code,
+      eff: ["New signals accepted", "Strategy state → RUNNING"],
+      enabled: s.status !== "running" },
+    { k: "force-exit", label: "Force-exit all", desc: "Flatten every open leg on this strategy. Choose market or limit — unfilled limit legs escalate to market after 30s.",
+      tone: "neg", btn: "Force exit", sev: "high", scope: s.code + " · " + s.openPositions + " legs",
+      eff: (v) => [s.openPositions + " positions → " + (v.orderType === "limit" ? "post at mark (30s timeout)" : "market-close"), "Unrealised " + $fmt.signedUsd(s.pnlUnrealised) + " realised", "Entries paused after"],
+      inputs: [{
+        key: "orderType", kind: "radio", label: "Order type", default: "market",
+        options: [{ value: "market", label: "Market · all legs" }, { value: "limit", label: "Limit @ mark · 30s" }],
+        hint: (v) => v === "limit" ? "Each leg posts at its own LTP. Unfilled legs escalate to market after 30s." : "All " + s.openPositions + " legs hit market simultaneously."
+      }],
+      confirmWord: "EXIT " + s.code, enabled: s.openPositions > 0 },
+    { k: "kill", label: "Kill strategy", desc: "Emergency halt — force-exit (market, all legs) + pause + flag.",
+      tone: "neg", btn: "Kill", sev: "high", scope: s.code,
+      eff: ["Force-exit all legs at MARKET", "Entries halted", "kill flag set in nui_metadata", "No container restart"],
+      confirmWord: "KILL " + s.code },
+    { k: "reset-halt", label: "Reset drawdown halt", desc: "Clear a tripped drawdown halt. Entries resume after cooldown.",
+      tone: "warn", btn: "Reset halt", sev: "high", scope: s.code,
+      eff: ["halt_tripped flag → false", "Cooldown timer starts (15m)", "Audit entry written"],
+      confirmWord: "RESET" },
+    { k: "reload", label: "Reload config (hot)", desc: "Re-read strategy YAML; apply runtime-safe keys only.",
+      tone: "", btn: "Reload", sev: "med", scope: s.code,
+      eff: ["YAML reparsed", "Hot-reload keys applied", "Restart-required keys ignored with warning"] },
+    { k: "reconcile", label: "Force reconciliation", desc: "Run a reconciliation cycle against Binance positionRisk now.",
+      tone: "", btn: "Reconcile", sev: "low", scope: s.code,
+      eff: ["Fetch positions from Binance", "Compare vs PG live_trades", "Drift → reconciliation_log"] }];
+
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "Controls ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, "9 actions \xB7 severity-gated \xB7 every click lands in the audit log")), /*#__PURE__*/
+    React.createElement("div", { className: "ctl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/
+    React.createElement("h4", null, "Runtime"),
+    controls.slice(0, 4).map((c) => /*#__PURE__*/
+    React.createElement("div", { key: c.k, className: "ctl-row" }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, c.label), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, c.desc)), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn " + c.tone, disabled: c.enabled === false,
+      onClick: A({ title: c.label, scope: c.scope, severity: c.sev, description: c.desc, effects: c.eff, confirmWord: c.confirmWord, confirmLabel: c.btn, inputs: c.inputs }) }, c.btn)
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/
+    React.createElement("h4", null, "Recovery & emergency"),
+    controls.slice(4, 7).map((c) => /*#__PURE__*/
+    React.createElement("div", { key: c.k, className: "ctl-row" }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, c.label), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, c.desc)), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn " + c.tone, disabled: c.enabled === false,
+      onClick: A({ title: c.label, scope: c.scope, severity: c.sev, description: c.desc, effects: c.eff, confirmWord: c.confirmWord, confirmLabel: c.btn, inputs: c.inputs }) }, c.btn)
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "ctl-card", style: { gridColumn: "1 / -1" } }, /*#__PURE__*/
+    React.createElement("h4", null, "Configuration"),
+    controls.slice(7).map((c) => /*#__PURE__*/
+    React.createElement("div", { key: c.k, className: "ctl-row" }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, c.label), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, c.desc)), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn " + c.tone,
+      onClick: A({ title: c.label, scope: c.scope, severity: c.sev, description: c.desc, effects: c.eff, confirmWord: c.confirmWord, confirmLabel: c.btn, inputs: c.inputs }) }, c.btn)
+    )
+    )
+    )
+    ), /*#__PURE__*/
+
+
+    React.createElement("div", { className: "sect" }, "Instrument locks & cooldowns ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, locks.length, " symbol", locks.length === 1 ? "" : "s", " currently gated for this strategy")), /*#__PURE__*/
+    React.createElement(LocksTable, { rows: locks, onAction: onAction })
+    );
+  }
+
+  // ===== Locks table (per-symbol gates) =====
+  function LocksTable({ rows, onAction, showStrat = false }) {
+    if (!rows || rows.length === 0) {
+      return /*#__PURE__*/React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 24, textAlign: "center", color: "var(--text-3)" } }, "No active locks \xB7 all symbols tradeable.");
+    }
+    const stateMap = {
+      LOCKED: { cls: "neg", tip: "Entries blocked" },
+      WATCH: { cls: "warn", tip: "Flagged · entries still allowed" },
+      COOLDOWN: { cls: "info", tip: "Auto-clears when timer expires" }
+    };
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+      React.createElement("th", null, "Symbol"), showStrat && /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/
+      React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", null, "Reason"), /*#__PURE__*/React.createElement("th", null, "Since"), /*#__PURE__*/React.createElement("th", null, "Until"), /*#__PURE__*/React.createElement("th", null, "Note"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Action")
+      )), /*#__PURE__*/
+      React.createElement("tbody", null,
+      rows.map((l, i) => {
+        const sm = stateMap[l.state] || stateMap.WATCH;
+        const untilMs = l.until ? l.until - Date.now() : null;
+        return (/*#__PURE__*/
+          React.createElement("tr", { key: i }, /*#__PURE__*/
+          React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, l.sym),
+          showStrat && /*#__PURE__*/React.createElement("td", { className: "mono", style: { fontSize: 12 } }, l.strat), /*#__PURE__*/
+          React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + sm.cls, style: { fontSize: 10 }, title: sm.tip }, l.state)), /*#__PURE__*/
+          React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, l.reason), /*#__PURE__*/
+          React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(l.since)), /*#__PURE__*/
+          React.createElement("td", { className: "mono dim", style: { fontSize: 11 } },
+          untilMs == null ? /*#__PURE__*/React.createElement("span", null, "manual") : untilMs < 0 ? /*#__PURE__*/React.createElement("span", { className: "pos" }, "clearing\u2026") : fmtDur(untilMs)
+          ), /*#__PURE__*/
+          React.createElement("td", { className: "dim", style: { fontSize: 12 } }, l.note), /*#__PURE__*/
+          React.createElement("td", { className: "r" }, /*#__PURE__*/
+          React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
+          React.createElement("button", { className: "ibtn warn", onClick: () => onAction && onAction({ title: "Clear lock", scope: l.strat + " · " + l.sym, severity: "med", description: "Manually clear this lock and allow entries immediately.", effects: ["Lock " + l.state + " → cleared", "Next signal on " + l.sym + " will be accepted", "Audit entry written"], confirmLabel: "Clear" }) }, "Clear"),
+          l.state !== "LOCKED" && /*#__PURE__*/React.createElement("button", { className: "ibtn", title: "Force-lock this symbol" }, "Lock")
+          )
+          )
+          ));
+
+      })
+      )
+      )
+      ));
+
+  }
+  function fmtDur(ms) {
+    const s = Math.round(ms / 1000);
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.round(s / 60) + "m";
+    if (s < 86400) return Math.round(s / 3600) + "h " + Math.round(s % 3600 / 60) + "m";
+    return Math.round(s / 86400) + "d";
+  }
+
+  // ===== Metadata tab =====
+  function MetadataTab({ s }) {
+    const md = s.metadata || {};
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "Strategy metadata"), /*#__PURE__*/
+    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Class"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontFamily: "var(--font-mono)", fontSize: 14 } }, md.class), /*#__PURE__*/React.createElement("div", { className: "h-s" }, s.container)), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Git SHA"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontFamily: "var(--font-mono)", fontSize: 14 } }, md.gitSha), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "YAML hash ", md.ymlHash)), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Deployed"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.ago(md.deployedAt)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "by ", md.deployer)), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Bar period"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, md.barPeriod), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "universe ", md.universeSize, " sym"))
+    ), /*#__PURE__*/
+
+    React.createElement("div", { className: "sect" }, "nui_metadata (system-wide k-v)"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Key"), /*#__PURE__*/React.createElement("th", null, "Value"), /*#__PURE__*/React.createElement("th", null, "Scope"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Updated"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Edit"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    NTStore.nuiMetadata.map((m, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, m.k), /*#__PURE__*/
+    React.createElement("td", { className: "mono" }, m.v), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip", style: { fontSize: 10 } }, m.scope)), /*#__PURE__*/
+    React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, $fmt.ago(m.updated)), /*#__PURE__*/
+    React.createElement("td", { className: "r" }, m.editable ? /*#__PURE__*/React.createElement("button", { className: "ibtn" }, "Edit") : /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, "read-only"))
+    )
+    )
+    )
+    )
+    )
+    );
+  }
+
+  // ===== Orders tab (extends original — adds order_events stream) =====
+  function OrdersTab({ s }) {
+    const myFills = NTStore.fills.filter((f) => f.strat === s.code);
+    const myEvents = NTStore.orderEvents.filter((e) => e.strat === s.code);
+    const [view, setView] = useState("fills"); // fills | events
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 10 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim" }, "Order activity"), /*#__PURE__*/
+    React.createElement("div", { className: "view-seg" }, /*#__PURE__*/
+    React.createElement("button", { className: view === "fills" ? "on" : "", onClick: () => setView("fills") }, "Fills"), /*#__PURE__*/
+    React.createElement("button", { className: view === "events" ? "on" : "", onClick: () => setView("events") }, "Event stream")
+    )
+    ),
+    view === "fills" && /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Side"), /*#__PURE__*/React.createElement("th", null, "Kind"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Px"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fee"), /*#__PURE__*/React.createElement("th", null, "Status"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    myFills.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "8", style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, "No recent fills.")),
+    myFills.map((f, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(f.t)), /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, f.sym), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side.includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, f.side)), /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, f.kind), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, f.px), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
+    React.createElement("td", { className: "r mono dim" }, f.fee.toFixed(3)), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip pos", style: { fontSize: 10 } }, "FILLED"))
+    )
+    )
+    )
+    )
+    ),
+
+    view === "events" && /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Order id"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Side"), /*#__PURE__*/React.createElement("th", null, "Type"), /*#__PURE__*/React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Filled"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Avg px"), /*#__PURE__*/React.createElement("th", null, "Note"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    myEvents.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "10", style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, "No events.")),
+    myEvents.map((e, i) => {
+      const stTone = e.state === "FILLED" ? "pos" : e.state === "REJECTED" || e.state === "CANCELLED" ? "neg" : e.state === "PARTIAL" ? "warn" : "info";
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: i }, /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(e.t)), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, e.orderId), /*#__PURE__*/
+        React.createElement("td", { className: "mono" }, e.sym), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (e.side === "buy" ? "pos" : "neg"), style: { fontSize: 10 } }, e.side)), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, e.type), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stTone, style: { fontSize: 10 } }, e.state)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e.qty), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e.filled, e.filled > 0 && /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, " \xB7 ", Math.round(e.filled / e.qty * 100), "%")), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e.avg ?? /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")), /*#__PURE__*/
+        React.createElement("td", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, e.reason || (e.kind === "stop" ? "SL" : ""))
+        ));
+
+    })
+    )
+    )
+    )
+
+    );
+  }
+
+  // ===== Data pipeline section (folded into Health) =====
+  function DataPipelineSection() {
+    const dp = NTStore.dataPipeline;
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect" }, "Data pipeline \xB7 SSE / uPnL / PG subscribers"), /*#__PURE__*/
+    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "uPnL stream freshness"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: dp.upnlStream.freshS < 1 ? "var(--pos)" : "var(--warn)" } }, dp.upnlStream.freshS.toFixed(1), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " s")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 lag ", dp.upnlStream.lagP95Ms, "ms")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Event throughput"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, Number.isFinite(dp.upnlStream.inEvtS) ? dp.upnlStream.inEvtS.toFixed(1) : "—", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " /s in")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, Number.isFinite(dp.upnlStream.outEvtS) ? dp.upnlStream.outEvtS.toFixed(1) : "—", " /s out \xB7 fan-out ", dp.upnlStream.inEvtS > 0 ? (dp.upnlStream.outEvtS / dp.upnlStream.inEvtS).toFixed(2) + "×" : "—")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "SSE clients"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, dp.sseClients.length), /*#__PURE__*/React.createElement("div", { className: "h-s" }, dp.sseClients.map((c) => c.id).join(" · "))), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Portfolio stats"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, dp.portfolioStats.lastPublishS.toFixed(1), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " s")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "compute ", dp.portfolioStats.computeMs, "ms \xB7 ", dp.portfolioStats.clientsReceiving, " rx"))
+    ), /*#__PURE__*/
+
+    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 0, border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { padding: 14, borderRight: "1px solid var(--line)" } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "SSE topics"), /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl", style: { marginTop: 4 } }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Topic"), /*#__PURE__*/React.createElement("th", { className: "r" }, "evt/s"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Last"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Clients"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    dp.sseTopics.map((t, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 12, fontWeight: 500 } }, t.topic), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, t.evtPerS.toFixed(2)), /*#__PURE__*/
+    React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, $fmt.ago(t.lastEvt)), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, t.clients)
+    )
+    )
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "PostgreSQL subscribers"), /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl", style: { marginTop: 4 } }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Writer"), /*#__PURE__*/React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Last write"), /*#__PURE__*/React.createElement("th", { className: "r" }, "rows/min"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    dp.pgSubs.map((p, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 12, fontWeight: 500 } }, p.name), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip pos", style: { fontSize: 10 } }, p.state.toUpperCase())), /*#__PURE__*/
+    React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, p.lastWriteS, "s ago"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, p.rowsPerMin)
+    )
+    )
+    )
+    )
+    )
+    )
+    );
+  }
+
+  // ===== Recon panel (expanded) =====
+  function ReconPanel({ onAction }) {
+    const recon = NTStore.systemHealth.recon;
+    const perStrat = NTStore.strategies.map((s) => ({
+      code: s.code, name: s.name, r: s.reconcile
+    }));
+    const stateTone = (st) => ({ clean: "pos", pending: "warn", drift: "warn", conflict: "neg" })[st] || "info";
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect" }, "Reconciliation \xB7 Binance as source of truth"), /*#__PURE__*/
+    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Last cycle"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, recon.lastRunS, /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " s ago")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "next in ", Math.max(0, 60 - recon.lastRunS), "s \xB7 every 60s")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Symbols checked"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, recon.symbolsChecked), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Conflicts"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: recon.conflicts > 0 ? "var(--warn)" : "var(--pos)" } }, recon.conflicts), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "drift > tolerance")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "State"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { textTransform: "capitalize" } }, recon.state), /*#__PURE__*/React.createElement("div", { className: "h-s" }, recon.detail))
+    ), /*#__PURE__*/
+
+    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "2fr 1fr", gap: 0, border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { padding: 0, borderRight: "1px solid var(--line)" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Confirmed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Pending"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Conflict"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Unmanaged"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Last run"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    perStrat.map((x, i) => {
+      if (!x.r) return null;
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: i }, /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stateTone(x.r.state), style: { fontSize: 10 } }, x.r.state.toUpperCase())), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.r.confirmed), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.r.pending > 0 ? /*#__PURE__*/React.createElement("span", { className: "warn" }, x.r.pending) : x.r.pending), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.r.conflict > 0 ? /*#__PURE__*/React.createElement("span", { className: "neg" }, x.r.conflict) : x.r.conflict), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, x.r.unmanaged > 0 ? /*#__PURE__*/React.createElement("span", { className: "warn" }, x.r.unmanaged) : x.r.unmanaged), /*#__PURE__*/
+        React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, x.r.lastRunS, "s ago")
+        ));
+
+    })
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb", style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /*#__PURE__*/
+    React.createElement("span", null, "Action queue"), /*#__PURE__*/
+    React.createElement("span", { className: "mono dim", style: { fontSize: 10, textTransform: "none", letterSpacing: 0 } },
+    (window.NTData && NTData._actionQueue || []).length, " items"
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { fontSize: 12, lineHeight: 1.6, marginTop: 4 } },
+    (window.NTData && NTData._actionQueue || []).length === 0 && /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { padding: "14px 4px", textAlign: "center", fontSize: 12 } }, "No reconciliation actions pending \xB7 all positions confirmed"
+
+    ),
+
+    (window.NTData && NTData._actionQueue || []).map((q, i, arr) => {
+      const toneCls = q.state === "UNMG" ? "warn" :
+      q.state === "CONF" ? "neg" :
+      q.state === "ALERT" ? "neg" : "warn";
+      const actionLabel = q._recon === "unmanaged" ? "Adopt" :
+      q._recon === "conflict" ? "Accept" :
+      q._recon === "pending" ? "Inspect" :
+      "Inspect";
+      const actionTitle = q._recon === "unmanaged" ? "Adopt unmanaged position" :
+      q._recon === "conflict" ? "Accept exchange size" :
+      "Inspect recon diff";
+      return (/*#__PURE__*/
+        React.createElement("div", { key: q.sym + "|" + (q.strat || "") + "|" + i,
+          style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 0",
+            borderBottom: i < arr.length - 1 ? "1px dashed var(--line)" : "none" } }, /*#__PURE__*/
+        React.createElement("span", { className: "chip " + toneCls, style: { fontSize: 10 } }, q.state), /*#__PURE__*/
+        React.createElement("span", { className: "mono" }, q.sym), /*#__PURE__*/
+        React.createElement("span", { className: "dim", style: { fontSize: 11 } }, q.strat, " \xB7 ", q.note), /*#__PURE__*/
+        React.createElement("button", { className: "ibtn", style: { marginLeft: "auto" }, onClick: () => onAction({
+            title: actionTitle,
+            scope: q.strat + " · " + q.sym,
+            severity: q._recon === "conflict" ? "high" : "med",
+            _strategyId: q.strategy_id,
+            _symbol: q.sym,
+            _direction: q.dir,
+            _qty: q.qty,
+            _entry: q.entry,
+            description: actionTitle + " for " + q.sym + " on " + q.strat + ".",
+            effects: q._recon === "unmanaged" ?
+            ["Position added to live_trades", "Recon state → CONFIRMED", "Strategy begins managing exits"] :
+            q._recon === "conflict" ?
+            ["PG live_trades updated to match exchange", "Recon state → CONFIRMED"] :
+            ["Show the full diff: exchange vs PG vs expected"],
+            confirmLabel: actionLabel,
+            inputs: q._recon === "unmanaged" ? [
+            { key: "qty", kind: "number", label: "Quantity", step: 0.000001, default: q.qty || 0 },
+            { key: "entry_price", kind: "number", label: "Entry price", step: 0.01, default: q.entry || 0 }] :
+            q._recon === "conflict" ? [
+            { key: "qty", kind: "number", label: "Exchange quantity (accept)", step: 0.000001, default: q.qty || 0 }] :
+            null
+          }) }, actionLabel)
+        ));
+
+    })
+    ), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn", style: { marginTop: 14, width: "100%" }, onClick: () => onAction({ title: "Reconcile all strategies", scope: (NTStore.strategies || []).length + " strategies · " + (NTStore.positions || []).length + " legs", severity: "low", description: "Run an on-demand reconciliation cycle across every strategy against Binance.", effects: ["Fetch all positions", "Diff vs PG", "Write any drift to reconciliation_log"], confirmLabel: "Run reconciliation" }) }, "Run reconciliation now")
+    )
+    ),
+
+    (() => {
+      const extOrders = window.NTData && NTData._externalOrders || [];
+      if (!extOrders.length) return null;
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+      React.createElement("div", { className: "sect", style: { marginTop: 14 } }, "External orders detected ", /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 10, marginLeft: 6 } }, extOrders.length)), /*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--neg)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Instrument"), /*#__PURE__*/React.createElement("th", null, "Side"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Price"), /*#__PURE__*/React.createElement("th", null, "Strategy"))), /*#__PURE__*/
+      React.createElement("tbody", null,
+      extOrders.slice(0, 10).map((o, i) => {
+        const tsMs = o.ts_event ? Math.floor(o.ts_event / 1e6) : o.ts ? o.ts : Date.now();
+        const agoS = Math.max(0, (Date.now() - tsMs) / 1000);
+        const agoStr = agoS < 3600 ? Math.floor(agoS / 60) + "m ago" : Math.floor(agoS / 3600) + "h ago";
+        const sym = (o.instrument_id || o.symbol || "—").replace(/\..*$/, "");
+        return (/*#__PURE__*/
+          React.createElement("tr", { key: i, style: { background: "color-mix(in oklab,var(--neg) 5%,transparent)" } }, /*#__PURE__*/
+          React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, agoStr), /*#__PURE__*/
+          React.createElement("td", { className: "mono" }, sym), /*#__PURE__*/
+          React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (o.side === "buy" || o.side === "SELL" ? "pos" : "neg"), style: { fontSize: 9 } }, (o.side || "—").toUpperCase())), /*#__PURE__*/
+          React.createElement("td", { className: "r mono" }, o.quantity || o.qty || "—"), /*#__PURE__*/
+          React.createElement("td", { className: "r mono" }, o.price ? "$" + Number(o.price).toFixed(2) : "—"), /*#__PURE__*/
+          React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, o.strategy_id || "unknown")
+          ));
+
+      })
+      )
+      )
+      )
+      );
+    })()
+    );
+  }
+
+  // ===== Bell popover (notifications inline) =====
+  function BellPopover({ open, onClose, setRoute, readIds, onMarkRead, onMarkAllRead }) {
+    const [tab, setTab] = useState("feed"); // feed | config
+    const [enabled, setEnabled] = useState(() => {
+      const o = {};
+      Object.entries(NTStore.notifSettings).forEach(([k, v]) => {o[k] = v.enabled;});
+      return o;
+    });
+    const handleClick = (n) => {
+      onMarkRead(n.id || n.t);
+      if (n.strat && setRoute) {setRoute("strategy:" + n.strat);onClose && onClose();}
+    };
+    const toggle = (k) => setEnabled((v) => {
+      const next = !v[k];
+      if (window.NTBus && NTBus.setNotifConfig) {
+        NTBus.setNotifConfig(k, next).catch((e) => console.warn("[notif-config]", e));
+      }
+      return { ...v, [k]: next };
+    });
+    if (!open) return null;
+    const unread = NTStore.notifFeed.filter((n) => !readIds.has(n.id || n.t)).length;
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 200 }, onClick: onClose }, /*#__PURE__*/
+      React.createElement("div", { style: { position: "absolute", right: 14, top: 60, width: 400, maxWidth: "calc(100vw - 24px)", maxHeight: "calc(100vh - 80px)", background: "var(--bg-2)", border: "1px solid var(--line)", borderRadius: "var(--radius)", display: "flex", flexDirection: "column", boxShadow: "0 14px 40px rgba(0,0,0,0.24)" }, onClick: (e) => e.stopPropagation() }, /*#__PURE__*/
+      React.createElement("div", { style: { padding: "10px 14px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 600, fontSize: 13, display: "flex", alignItems: "center", gap: 8 } }, "Notifications",
+
+      unread > 0 && /*#__PURE__*/React.createElement("span", { className: "chip warn", style: { fontSize: 9, padding: "1px 6px", fontFamily: "var(--font-mono)" } }, unread, " new")
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+      tab === "feed" && unread > 0 && /*#__PURE__*/React.createElement("button", { className: "ibtn", onClick: onMarkAllRead, style: { height: 24, fontSize: 10, padding: "0 8px" } }, "Mark all read"), /*#__PURE__*/
+      React.createElement("div", { className: "view-seg" }, /*#__PURE__*/
+      React.createElement("button", { className: tab === "feed" ? "on" : "", onClick: () => setTab("feed") }, "Feed"), /*#__PURE__*/
+      React.createElement("button", { className: tab === "config" ? "on" : "", onClick: () => setTab("config") }, "Config")
+      )
+      )
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { flex: 1, overflow: "auto", padding: tab === "feed" ? "4px 0" : "10px 14px" } },
+      tab === "feed" && NTStore.notifFeed.map((n, i) => {
+        const isRead = readIds.has(n.id || n.t);
+        const isClickable = !!n.strat;
+        return (/*#__PURE__*/
+          React.createElement("div", {
+            key: i,
+            onClick: isClickable ? () => handleClick(n) : undefined,
+            style: { padding: "10px 14px", borderBottom: "1px solid var(--line)", cursor: isClickable ? "pointer" : "default", position: "relative", opacity: isRead ? 0.62 : 1, transition: "opacity 120ms, background 120ms" },
+            onMouseEnter: (e) => {if (isClickable) e.currentTarget.style.background = "var(--bg-3)";},
+            onMouseLeave: (e) => {if (isClickable) e.currentTarget.style.background = "transparent";} },
+
+          !isRead && /*#__PURE__*/React.createElement("span", { style: { position: "absolute", left: 5, top: 16, width: 4, height: 4, borderRadius: "50%", background: "var(--info)" } }), /*#__PURE__*/
+          React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 3, flexWrap: "wrap" } }, /*#__PURE__*/
+          React.createElement("span", { className: "chip " + (n.kind.includes("halt") || n.kind === "reject" ? "warn" : n.kind.includes("fill") ? "pos" : "info"), style: { fontSize: 10, fontFamily: "var(--font-mono)" } }, n.kind),
+          n.strat && /*#__PURE__*/React.createElement("span", { className: "mono", style: { fontSize: 11, color: "var(--text-2)" } }, n.strat),
+          n.sym && /*#__PURE__*/React.createElement("span", { className: "mono", style: { fontSize: 11, color: "var(--text-2)" } }, "\xB7 ", n.sym), /*#__PURE__*/
+          React.createElement("span", { className: "mono dim", style: { fontSize: 10, marginLeft: "auto" } }, $fmt.ago(n.t))
+          ), /*#__PURE__*/
+          React.createElement("div", { style: { fontSize: 12.5, fontWeight: 500 } }, n.title), /*#__PURE__*/
+          React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 2 } }, n.body), /*#__PURE__*/
+          React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 5, alignItems: "center" } },
+          n.sent.map((c) => /*#__PURE__*/React.createElement("span", { key: c, className: "chip", style: { fontSize: 9, padding: "1px 5px" } }, c)),
+          n.sent.length === 0 && /*#__PURE__*/React.createElement("span", { className: "chip dim", style: { fontSize: 9, padding: "1px 5px" } }, "skipped"),
+          isClickable && /*#__PURE__*/React.createElement("span", { className: "mono dim", style: { fontSize: 10, marginLeft: "auto" } }, "open \u2192")
+          )
+          ));
+
+      }),
+      tab === "config" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, marginBottom: 10, lineHeight: 1.5 } }, "Per-event-type toggles. Changes apply immediately to the Telegram relay."),
+      Object.entries(NTStore.notifSettings).map(([k, v]) => /*#__PURE__*/
+      React.createElement("div", { key: k, style: { display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: "1px solid color-mix(in oklab, var(--line) 60%, transparent)" } }, /*#__PURE__*/
+      React.createElement("label", { style: { position: "relative", width: 32, height: 18, flexShrink: 0, cursor: "pointer" } }, /*#__PURE__*/
+      React.createElement("input", { type: "checkbox", checked: !!enabled[k], onChange: () => toggle(k), style: { position: "absolute", inset: 0, opacity: 0, cursor: "pointer", margin: 0 } }), /*#__PURE__*/
+      React.createElement("span", { style: { position: "absolute", inset: 0, background: enabled[k] ? "var(--pos)" : "var(--bg-4)", borderRadius: 9, border: "1px solid var(--line-2)", transition: "background 120ms" } }), /*#__PURE__*/
+      React.createElement("span", { style: { position: "absolute", top: 2, left: enabled[k] ? 16 : 2, width: 12, height: 12, background: "var(--bg)", borderRadius: "50%", transition: "left 120ms" } })
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { flex: 1 } }, /*#__PURE__*/
+      React.createElement("div", { className: "mono", style: { fontSize: 12, fontWeight: 500 } }, k), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11 } }, v.desc)
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", gap: 4 } },
+      v.chan.map((c) => /*#__PURE__*/React.createElement("span", { key: c, className: "chip", style: { fontSize: 9, padding: "1px 5px" } }, c))
+      )
+      )
+      )
+      )
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { padding: "8px 14px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" } }, /*#__PURE__*/
+      React.createElement("span", { className: "mono dim", style: { fontSize: 10 } }, NTStore.notifFeed.length, " recent \xB7 ", NTStore.notifFeed.filter((n) => n.state === "delivered").length, " delivered"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: onClose }, "Close")
+      )
+      )
+      ));
+
+  }
+
+  // ===== Session chip (user + timeout) =====
+  function SessionChip() {
+    const [open, setOpen] = useState(false);
+    const ref = useRef(null);
+    useEffect(() => {
+      const h = (e) => {if (ref.current && !ref.current.contains(e.target)) setOpen(false);};
+      document.addEventListener("mousedown", h);
+      return () => document.removeEventListener("mousedown", h);
+    }, []);
+    const s = NTStore.session;
+    const timeoutH = Math.round(s.sessionTimeoutMin / 60);
+    const sessionExpires = Date.now() + s.sessionTimeoutMin * 60_000 - (Date.now() - s.lastActivity);
+    return (/*#__PURE__*/
+      React.createElement("div", { ref: ref, style: { position: "relative" } }, /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: () => setOpen((v) => !v), style: { height: 30, padding: "0 10px", display: "inline-flex", alignItems: "center", gap: 6 }, title: s.user + " · role " + s.role }, /*#__PURE__*/
+      React.createElement("span", { className: "s-dot running", style: { width: 5, height: 5 } }), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { fontSize: 10, textTransform: "none", letterSpacing: 0 } }, s.user.split("@")[0])
+      ),
+      open && /*#__PURE__*/
+      React.createElement("div", { style: { position: "absolute", right: 0, top: "calc(100% + 6px)", width: 280, background: "var(--bg-2)", border: "1px solid var(--line)", borderRadius: "var(--radius)", padding: 14, zIndex: 100, boxShadow: "0 8px 32px rgba(0,0,0,0.18)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 12 } }, /*#__PURE__*/
+      React.createElement("div", { style: { width: 36, height: 36, background: "var(--bg-3)", border: "1px solid var(--line-2)", display: "grid", placeItems: "center", fontFamily: "var(--font-display)", fontSize: 14, fontWeight: 600 } }, "O"), /*#__PURE__*/
+      React.createElement("div", { style: { flex: 1 } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 13, fontWeight: 500 } }, s.user), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, "role \xB7 ", s.role)
+      )
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 11, color: "var(--text-2)", fontFamily: "var(--font-mono)", lineHeight: 1.7 } }, /*#__PURE__*/
+      React.createElement("div", null, "logged in ", /*#__PURE__*/React.createElement("span", { className: "dim" }, $fmt.ago(s.loginAt))), /*#__PURE__*/
+      React.createElement("div", null, "last active ", /*#__PURE__*/React.createElement("span", { className: "dim" }, $fmt.ago(s.lastActivity))), /*#__PURE__*/
+      React.createElement("div", null, "timeout ", /*#__PURE__*/React.createElement("span", { className: "dim" }, timeoutH, "h (long session)")), /*#__PURE__*/
+      React.createElement("div", null, "session expires ", /*#__PURE__*/React.createElement("span", { className: "dim" }, Math.round(sessionExpires / 3600_000), "h ", Math.round(sessionExpires % 3600_000 / 60_000), "m from now")), /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 4 } }, /*#__PURE__*/
+      React.createElement("span", { className: s.csrfOk ? "pos" : "neg" }, "\u25CF csrf ", s.csrfOk ? "ok" : "fail"), /*#__PURE__*/
+      React.createElement("span", { className: s.mfaOk ? "pos" : "neg" }, "\u25CF mfa ", s.mfaOk ? "ok" : "—")
+      )
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 14 } }, /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", style: { flex: 1 }, onClick: () => {
+          if (window.NTBus && NTBus.refreshData) NTBus.refreshData();
+          if (window.NTBus && NTBus.toast) NTBus.toast("Session refreshed", "Token will auto-renew on activity", "info");
+          setOpen(false);
+        } }, "Extend session"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn warn", style: { flex: 1 }, onClick: () => {
+          if (window.NTBus && NTBus.logout) NTBus.logout();
+          setOpen(false);
+        } }, "Log out")
+      )
+      )
+
+      ));
+
+  }
+
+  // ===== Audit log table =====
+  function AuditLog() {
+    const [q, setQ] = useState("");
+    const [sev, setSev] = useState("all");
+    const rows = useMemo(() => NTStore.audit.filter((a) =>
+    (sev === "all" || a.severity === sev) && (
+    !q || a.user.includes(q) || a.action.includes(q) || a.target.toLowerCase().includes(q.toLowerCase()))
+    ), [sev, q]);
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
+    React.createElement("span", { className: "lbl" }, "severity"),
+    ["all", "low", "med", "high"].map((x) => /*#__PURE__*/
+    React.createElement("button", { key: x, className: "chipf" + (sev === x ? " on" : ""), onClick: () => setSev(x) }, x)
+    ), /*#__PURE__*/
+    React.createElement("input", { className: "input search", placeholder: "user / action / target\u2026", value: q, onChange: (e) => setQ(e.target.value) }), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn" }, "Export CSV")
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "User"), /*#__PURE__*/React.createElement("th", null, "IP"), /*#__PURE__*/React.createElement("th", null, "Action"), /*#__PURE__*/React.createElement("th", null, "Target"), /*#__PURE__*/React.createElement("th", null, "Severity"), /*#__PURE__*/React.createElement("th", null, "Note"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    rows.map((a, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(a.t)), /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 12 } }, a.user), /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, a.ip), /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 12, fontWeight: 500 } }, a.action), /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 12 } }, a.target), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (a.severity === "high" ? "neg" : a.severity === "med" ? "warn" : "info"), style: { fontSize: 10 } }, a.severity.toUpperCase())), /*#__PURE__*/
+    React.createElement("td", { className: "dim", style: { fontSize: 12 } }, a.note)
+    )
+    ),
+    rows.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "7", style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, "No audit entries match."))
+    )
+    )
+    )
+    );
+  }
+
+  // ===== Positions table (for Reports merge) =====
+  function PositionsReport({ onJump }) {
+    const [strat, setStrat] = useState("all");
+    const [q, setQ] = useState("");
+    const [expanded, setExpanded] = useState(null); // key = `${strat}|${sym}`
+    const rows = useMemo(() => NTStore.positions.filter((p) =>
+    (strat === "all" || p.strat === strat) && (
+    !q || p.sym.toLowerCase().includes(q.toLowerCase()))
+    ), [strat, q]);
+    const clickable = typeof onJump === "function";
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
+    React.createElement("span", { className: "lbl" }, "strategy"),
+    [{ id: "all", code: "all" }, ...(NTStore.strategies || []).map((s) => ({ id: s.id, code: s.code }))].map((x) => /*#__PURE__*/
+    React.createElement("button", { key: x.id, className: "chipf" + (strat === x.code ? " on" : ""), onClick: () => setStrat(x.code) }, x.code)
+    ), /*#__PURE__*/
+    React.createElement("input", { className: "input search", placeholder: "symbol\u2026", value: q, onChange: (e) => setQ(e.target.value) }), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn" }, "Export CSV")
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" }, "aria-live": "polite", "aria-atomic": "false" }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", { style: { width: 1 } }), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Dir"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/React.createElement("th", { className: "r" }, "LTP"), /*#__PURE__*/React.createElement("th", { className: "r" }, "PnL \xB7 %"), /*#__PURE__*/React.createElement("th", null, "Recon"), /*#__PURE__*/React.createElement("th", null, "Age"), clickable && /*#__PURE__*/React.createElement("th", { className: "r", style: { width: 1 } }))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    rows.map((p, i) => {
+      const rowKey = p.strat + "|" + p.sym;
+      const isExp = expanded === rowKey;
+      const fills = isExp ?
+      (NTStore.orderEvents || []).filter((e) =>
+      e.sym && p._iid && e.sym.indexOf(p._iid) !== -1 && e.strat === p.strat
+      ).slice(0, 20) :
+      [];
+      return /*#__PURE__*/React.createElement(React.Fragment, { key: rowKey }, /*#__PURE__*/
+      React.createElement("tr", {
+        className: clickable ? "clickable" : "",
+        title: clickable ? "Open " + p.strat + " with " + p.sym + " highlighted" : "",
+        onClick: clickable ? () => onJump(p.strat, p.sym) : undefined }, /*#__PURE__*/
+      React.createElement("td", { style: { width: 1 } }, /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", "aria-label": isExp ? "Collapse fills" : "Expand fills",
+        style: { fontSize: 10, padding: "0 6px", height: 20 },
+        onClick: (e) => {e.stopPropagation();setExpanded(isExp ? null : rowKey);} }, isExp ? "▾" : "▸")
+      ), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Symbol", className: "mono", style: { fontWeight: 500 } },
+      p.sym,
+      (() => {
+        const sym = (p.sym || "").replace("-", "").toUpperCase();
+        const al = (window.NTData && NTData._instrumentAlerts || []).find((a) =>
+        (a.instrument_id || "").toUpperCase().includes(sym)
+        );
+        if (!al) return null;
+        const st = (al.status || al.trading_state || "").toUpperCase();
+        if (st === "HALT" || st === "HALTED") return /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 9, marginLeft: 4 } }, "HALT");
+        if (st === "SUSPEND" || st === "PRE_DELIVERING") return /*#__PURE__*/React.createElement("span", { className: "chip warn", style: { fontSize: 9, marginLeft: 4 } }, "SUSPEND");
+        return null;
+      })()
+      ), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Strategy", className: "mono", style: { fontSize: 12 } }, p.strat), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Dir" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (p.dir === "long" ? "pos" : "neg"), style: { fontSize: 10 } }, p.dir.toUpperCase())), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Qty", className: "r mono" }, p.qty), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Entry", className: "r mono" }, p.entry, /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "stop ", p.stop != null ? $fmt.usd(p.stop) : "—")), /*#__PURE__*/
+      React.createElement("td", { "data-label": "LTP", className: "r mono" }, p.ltp, /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.num(p.atr) : "—")), /*#__PURE__*/
+      React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Recon" }, /*#__PURE__*/React.createElement("span", { className: "chip " + { confirmed: "pos", pending: "warn", conflict: "neg", unmanaged: "info" }[p.recon], style: { fontSize: 10 } }, p.recon.toUpperCase())), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Age", className: "mono dim", style: { fontSize: 11 } }, p.age),
+      clickable && /*#__PURE__*/React.createElement("td", { className: "r dim", style: { fontSize: 14, width: 1, whiteSpace: "nowrap" } }, "\u2192")
+      ),
+      isExp && /*#__PURE__*/
+      React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: clickable ? 11 : 10, style: { background: "var(--bg)", padding: "8px 14px" } }, /*#__PURE__*/
+      React.createElement("div", { className: "uc dim mb", style: { fontSize: 10 } }, "Fills \xB7 ", fills.length, " order event", fills.length === 1 ? "" : "s", " matched"),
+      fills.length === 0 ? /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, padding: 4 } }, "No matching order events in the current 200-event window.") : /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl", style: { fontSize: 11 } }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", null, "Side"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Filled"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Avg px"), /*#__PURE__*/React.createElement("th", null, "Order id"))), /*#__PURE__*/
+      React.createElement("tbody", null,
+      fills.map((f, j) => /*#__PURE__*/
+      React.createElement("tr", { key: j }, /*#__PURE__*/
+      React.createElement("td", { className: "mono dim" }, $fmt.ago(f.t)), /*#__PURE__*/
+      React.createElement("td", { className: "mono" }, f.state), /*#__PURE__*/
+      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side === "buy" ? "pos" : "neg"), style: { fontSize: 9 } }, f.side.toUpperCase())), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, f.filled), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, f.avg != null ? $fmt.usd(f.avg) : "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, f.orderId.slice(0, 12), "\u2026")
+      )
+      )
+      )
+      )
+      ))
+
+      );
+    })
+    )
+    )
+    )
+    );
+  }
+
+  // ===== Account report (balances) =====
+  function AccountReport() {
+    const a = NTStore.account;
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.total, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "as of ", $fmt.ago(a.asOf))), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Free"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.free, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.free / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Used (margin)"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.used, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.used / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: a.marginRatio > 0.5 ? "var(--warn)" : "var(--text)" } }, (a.marginRatio * 100).toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "healthy < 50%"))
+    ), /*#__PURE__*/
+
+    React.createElement("div", { className: "sect" }, "Asset balances"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Asset"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Total"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Free"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Used"), /*#__PURE__*/React.createElement("th", { className: "r" }, "USD value"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    a.balances.map((b, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontWeight: 600 } }, b.asset), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.total.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.free.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.used.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.usd != null ? $fmt.usd(b.usd, 0) : $fmt.usd(b.total, 0))
+    )
+    )
+    )
+    )
+    ), /*#__PURE__*/
+
+    React.createElement("div", { className: "sect" }, "Transfers \xB7 last 30d"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Asset"), /*#__PURE__*/React.createElement("th", null, "Direction"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Amount"), /*#__PURE__*/React.createElement("th", null, "Note"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    a.transfers.map((x, i) => /*#__PURE__*/
+    React.createElement("tr", { key: i }, /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(x.t)), /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, x.asset), /*#__PURE__*/
+    React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (x.dir === "in" ? "pos" : "neg"), style: { fontSize: 10 } }, x.dir.toUpperCase())), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, x.amt.toLocaleString()), /*#__PURE__*/
+    React.createElement("td", { className: "dim", style: { fontSize: 12 } }, x.note)
+    )
+    )
+    )
+    )
+    )
+    );
+  }
+
+  // ===== Tweaks: density + layout toggles =====
+  function V3TweaksPanel() {
+    const [active, setActive] = useState(false);
+    const [tweaks, setTweaks] = useState({
+      density: "cozy", // cozy | compact
+      tableLines: "full", // full | faint
+      kpiAccent: "off", // off | left-bar | underline
+      mono: "default" // default | tabular
+    });
+    useEffect(() => {
+      const onMsg = (e) => {
+        // Accept only messages from the same origin or a parent iframe on the
+        // same origin. The tweaks panel never needs cross-origin activation.
+        if (e.origin !== window.location.origin && e.origin !== "null") return;
+        if (e.source !== window.parent && e.source !== window) return;
+        if (e.data?.type === "__activate_edit_mode") setActive(true);
+        if (e.data?.type === "__deactivate_edit_mode") setActive(false);
+      };
+      window.addEventListener("message", onMsg);
+      // Only announce availability to the parent if we are actually embedded
+      if (window.parent && window.parent !== window) {
+        try {window.parent.postMessage({ type: "__edit_mode_available" }, window.location.origin);} catch (e) {}
+      }
+      return () => window.removeEventListener("message", onMsg);
+    }, []);
+    useEffect(() => {
+      document.documentElement.setAttribute("data-density", tweaks.density);
+      document.documentElement.setAttribute("data-table-lines", tweaks.tableLines);
+      document.documentElement.setAttribute("data-kpi-accent", tweaks.kpiAccent);
+      document.documentElement.setAttribute("data-mono", tweaks.mono);
+    }, [tweaks]);
+    if (!active) return null;
+    const opt = (k, label, vals) => /*#__PURE__*/
+    React.createElement("div", { style: { marginBottom: 12 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb", style: { fontSize: 10 } }, label), /*#__PURE__*/
+    React.createElement("div", { className: "view-seg", style: { display: "flex", flexWrap: "wrap" } },
+    vals.map((v) => /*#__PURE__*/
+    React.createElement("button", { key: v, className: tweaks[k] === v ? "on" : "", onClick: () => setTweaks((t) => ({ ...t, [k]: v })), style: { textTransform: "capitalize" } }, v.replace("-", " "))
+    )
+    )
+    );
+
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { position: "fixed", right: 14, bottom: 14, width: 280, background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", padding: 14, zIndex: 150, boxShadow: "0 8px 32px rgba(0,0,0,0.24)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 600, fontSize: 13 } }, "Tweaks"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: () => {setActive(false);window.parent.postMessage({ type: "__edit_mode_dismissed" }, "*");} }, "\xD7")
+      ), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, marginBottom: 12, lineHeight: 1.5 } }, "Layout + density knobs. Try these alongside any of the 8 themes."),
+      opt("density", "Density", ["cozy", "compact"]),
+      opt("tableLines", "Table rules", ["full", "faint"]),
+      opt("kpiAccent", "KPI accent", ["off", "left-bar", "underline"]),
+      opt("mono", "Numerals", ["default", "tabular"])
+      ));
+
+  }
+
+  // ===== P3-4 · Orphan control panel (HealthPage) =====
+  function OrphanPanel({ onAction }) {
+    const [rows, setRows] = useState([]);
+    const [picked, setPicked] = useState(new Set());
+    const [busy, setBusy] = useState(false);
+    const [stale, setStale] = useState(24);
+    const refresh = () => {
+      if (!window.NTBus || !NTBus.listOrphans) return;
+      setBusy(true);
+      NTBus.listOrphans(stale).then((d) => {
+        setRows(d && d.orphans || []);
+        setPicked(new Set());
+      }).finally(() => setBusy(false));
+    };
+    useEffect(() => {refresh();}, [stale]);
+    if (!rows.length && !busy) {
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+      React.createElement("div", { className: "sect" }, "Orphan live_trades \xB7 operator review"), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { padding: 14, border: "1px solid var(--line)", background: "var(--bg-2)", fontSize: 12 } }, "No orphan candidates. Clean state. ", /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", style: { marginLeft: 8 }, onClick: refresh }, "Refresh")
+      )
+      );
+    }
+    const pickedIds = Array.from(picked);
+    const closedPicks = pickedIds.filter((id) =>
+    (rows.find((r) => r.id === id) || {}).status === "closed_orphan");
+    const openPicks = pickedIds.filter((id) =>
+    (rows.find((r) => r.id === id) || {}).status === "open");
+    const toggle = (id) => setPicked((p) => {
+      const next = new Set(p);
+      if (next.has(id)) next.delete(id);else next.add(id);
+      return next;
+    });
+    const kindTone = (k) => k === "closed_orphan" ? "info" :
+    k === "legacy_null" ? "warn" : "neg";
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "baseline", gap: 10 } }, /*#__PURE__*/
+    React.createElement("span", null, "Orphan live_trades \xB7 operator review ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 6, textTransform: "none", letterSpacing: 0 } }, rows.length, " candidate", rows.length === 1 ? "" : "s")), /*#__PURE__*/
+    React.createElement("span", { style: { flex: 1 } }), /*#__PURE__*/
+    React.createElement("span", { className: "dim", style: { fontSize: 11, textTransform: "none", letterSpacing: 0 } }, "stale threshold"),
+    [6, 12, 24, 72].map((h) => /*#__PURE__*/
+    React.createElement("button", { key: h, className: "chipf" + (stale === h ? " on" : ""), onClick: () => setStale(h) }, h, "h")
+    ), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn", onClick: refresh, disabled: busy }, busy ? "…" : "Refresh")
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+    React.createElement("th", { style: { width: 1 } }), /*#__PURE__*/React.createElement("th", null, "Kind"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/
+    React.createElement("th", null, "Dir"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/
+    React.createElement("th", null, "Entry ts"), /*#__PURE__*/React.createElement("th", null, "Exit ts"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", { className: "mono" }, "nt_position_id")
+    )), /*#__PURE__*/
+    React.createElement("tbody", null,
+    rows.map((r) => {
+      const on = picked.has(r.id);
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: r.id }, /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("input", { type: "checkbox", checked: on, onChange: () => toggle(r.id), "aria-label": "select row " + r.id })), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + kindTone(r.orphan_kind), style: { fontSize: 9 } }, r.orphan_kind.replace("_", " ").toUpperCase())), /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontSize: 12 } }, r.strategy_id), /*#__PURE__*/
+        React.createElement("td", { className: "mono" }, r.symbol || "—"), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim" }, r.pos_dir || "—"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, r.qty != null ? r.qty : "—"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, r.entry_price != null ? $fmt.usd(+r.entry_price) : "—"), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.entry_ts ? $fmt.ago(new Date(r.entry_ts).getTime()) : "—"), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.exit_ts ? $fmt.ago(new Date(r.exit_ts).getTime()) : "—"), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.status), /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, (r.nt_position_id || "").slice(0, 16) || "null")
+        ));
+
+    })
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 10, fontSize: 12 } }, /*#__PURE__*/
+    React.createElement("span", { className: "dim", style: { alignSelf: "center" } }, picked.size, " selected \xB7 ", openPicks.length, " open \xB7 ", closedPicks.length, " closed_orphan"), /*#__PURE__*/
+    React.createElement("span", { style: { flex: 1 } }), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn warn",
+      disabled: !openPicks.length,
+      onClick: () => onAction({
+        title: "Mark orphans closed",
+        scope: openPicks.length + " live_trades row(s)",
+        severity: "med",
+        description: "UPDATE live_trades SET status='closed_orphan', exit_ts=now() for the selected open rows.",
+        effects: ["Rows marked closed_orphan", "exit_ts set to now()", "Reversible via DB UPDATE"],
+        confirmLabel: "Mark closed",
+        _orphanIds: openPicks,
+        _orphanAction: "mark-closed"
+      }) }, "Mark closed (",
+    openPicks.length, ")"
+    ), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn neg",
+      disabled: !closedPicks.length,
+      onClick: () => onAction({
+        title: "Purge orphans",
+        scope: closedPicks.length + " closed_orphan row(s)",
+        severity: "high",
+        description: "DELETE FROM live_trades WHERE id IN (...) AND status='closed_orphan'. Irreversible.",
+        effects: ["Rows permanently removed", "No rollback", "Audit log entry written"],
+        confirmWord: "PURGE",
+        confirmLabel: "Purge forever",
+        _orphanIds: closedPicks,
+        _orphanAction: "purge"
+      }) }, "Purge (",
+    closedPicks.length, ")"
+    )
+    )
+    );
+  }
+
+  // ===== P2-5 · Runbooks page (Logs & Reports → Runbooks sub-tab) =====
+  function RunbooksPage() {
+    const [open, setOpen] = useState(null); // expanded RB code
+    const rbs = NTStore.runbooks || [];
+    const tone = (sev) => sev === "high" ? "neg" : sev === "med" ? "warn" : "info";
+    if (!rbs.length) {
+      return /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: 20 } }, "No runbooks loaded.");
+    }
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "On-call runbooks ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, rbs.length, " playbooks \xB7 click to expand")), /*#__PURE__*/
+    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 10 } },
+    rbs.map((rb) => {
+      const isOpen = open === rb.code;
+      return (/*#__PURE__*/
+        React.createElement("div", { key: rb.code,
+          style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "12px 14px", cursor: "pointer" },
+          onClick: () => setOpen(isOpen ? null : rb.code) }, /*#__PURE__*/
+        React.createElement("div", { style: { display: "flex", alignItems: "baseline", gap: 8 } }, /*#__PURE__*/
+        React.createElement("span", { className: "mono", style: { fontSize: 11, fontWeight: 600, color: "var(--text-2)" } }, rb.code), /*#__PURE__*/
+        React.createElement("span", { style: { fontSize: 14, fontWeight: 500, flex: 1 } }, rb.title), /*#__PURE__*/
+        React.createElement("span", { className: "chip " + tone(rb.severity), style: { fontSize: 9 } }, rb.severity.toUpperCase()), /*#__PURE__*/
+        React.createElement("span", { className: "mono dim", style: { fontSize: 10 } }, rb.rto)
+        ),
+        isOpen && /*#__PURE__*/
+        React.createElement("div", { style: { marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--line)", fontSize: 12, lineHeight: 1.6 } }, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 10, marginBottom: 4 } }, "Symptoms"), /*#__PURE__*/
+        React.createElement("ul", { style: { margin: "0 0 10px 0", paddingLeft: 18 } },
+        (rb.symptoms || []).map((s, i) => /*#__PURE__*/React.createElement("li", { key: i }, s))
+        ), /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 10, marginBottom: 4 } }, "Steps"), /*#__PURE__*/
+        React.createElement("ol", { style: { margin: "0 0 10px 0", paddingLeft: 20 } },
+        (rb.steps || []).map((s, i) => /*#__PURE__*/React.createElement("li", { key: i }, s))
+        ),
+        rb.escalate && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 10, marginBottom: 4 } }, "Escalate"), /*#__PURE__*/
+        React.createElement("div", { style: { color: "var(--warn)" } }, rb.escalate)
+        )
+        )
+
+        ));
+
+    })
+    )
+    );
+  }
+
+  // Export
+  window.V3 = {
+    SSEDot, CompStatesChips, SystemStatus,
+    PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
+    DataPipelineSection, ReconPanel, OrphanPanel,
+    RunbooksPage,
+    BellPopover, SessionChip,
+    AuditLog, PositionsReport, AccountReport,
+    LocksTable,
+    V3TweaksPanel
+  };
+})();

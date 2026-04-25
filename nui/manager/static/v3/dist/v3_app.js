@@ -1410,7 +1410,7 @@ function LogsTable({ defaultStrat } = {}) {
   const [q, setQ] = useState("");
   const liveRows = NTData._logBuffer && NTData._logBuffer.length ? NTData._logBuffer : LOG_LINES;
   const rows = useMemo(() => liveRows.filter((r) => (lv === "all" || r.lv === lv) && (strat === "all" || r.strat === strat) && (!q || r.msg.toLowerCase().includes(q.toLowerCase()))), [lv, strat, q, liveRows]);
-  const stratCodes = ["all", "sys", ...(NTStore.strategies || []).map((s) => s.code)];
+  const stratCodes = ["all", "sys", ...new Set((NTStore.strategies || []).map((s) => s.code))];
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
   React.createElement("span", { className: "lbl" }, "level"),
@@ -1445,7 +1445,7 @@ function ReportsTable() {
   React.createElement("span", { className: "lbl" }, "type"),
   ["all", "entry", "exit", "stop"].map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (kind === x ? " on" : ""), onClick: () => setKind(x) }, x)), /*#__PURE__*/
   React.createElement("span", { className: "lbl", style: { marginLeft: 12 } }, "strategy"),
-  ["all", ...(NTStore.strategies || []).map((s) => s.code)].map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (strat === x ? " on" : ""), onClick: () => setStrat(x) }, x)), /*#__PURE__*/
+  ["all", ...new Set((NTStore.strategies || []).map((s) => s.code))].map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (strat === x ? " on" : ""), onClick: () => setStrat(x) }, x)), /*#__PURE__*/
   React.createElement("input", { className: "input search", placeholder: "symbol\u2026", value: q, onChange: (e) => setQ(e.target.value) }), /*#__PURE__*/
   React.createElement("button", { className: "ibtn" }, "Download CSV")
   ), /*#__PURE__*/

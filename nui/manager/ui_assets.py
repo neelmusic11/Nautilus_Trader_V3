@@ -38,6 +38,7 @@ def _get_dashboard_html_v3() -> str:
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Nautilus Trader · v3</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230a0b0d'/><text y='24' x='4' font-size='22' font-family='monospace' fill='%23e2e3e7'>N</text></svg>"/>
 <link rel="stylesheet" href="/static/v3/styles.css"/>
 <style>
   /* Hard-coded dark baseline — active before CSS variables resolve.

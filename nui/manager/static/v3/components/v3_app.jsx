@@ -1410,7 +1410,7 @@ function LogsTable({defaultStrat}={}){
   const [q,setQ] = useState("");
   const liveRows = (NTData._logBuffer && NTData._logBuffer.length) ? NTData._logBuffer : LOG_LINES;
   const rows = useMemo(()=>liveRows.filter(r => (lv==="all"||r.lv===lv) && (strat==="all"||r.strat===strat) && (!q||r.msg.toLowerCase().includes(q.toLowerCase()))),[lv,strat,q,liveRows]);
-  const stratCodes = ["all","sys",...(NTStore.strategies||[]).map(s=>s.code)];
+  const stratCodes = ["all","sys",...new Set((NTStore.strategies||[]).map(s=>s.code))];
   return (<>
     <div className="filter-bar">
       <span className="lbl">level</span>
@@ -1445,7 +1445,7 @@ function ReportsTable(){
       <span className="lbl">type</span>
       {["all","entry","exit","stop"].map(x=><button key={x} className={"chipf"+(kind===x?" on":"")} onClick={()=>setKind(x)}>{x}</button>)}
       <span className="lbl" style={{marginLeft:12}}>strategy</span>
-      {["all",...(NTStore.strategies||[]).map(s=>s.code)].map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
+      {["all",...new Set((NTStore.strategies||[]).map(s=>s.code))].map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
       <input className="input search" placeholder="symbol…" value={q} onChange={e=>setQ(e.target.value)}/>
       <button className="ibtn">Download CSV</button>
     </div>
