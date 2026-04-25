@@ -848,14 +848,57 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   React.createElement("div", { className: "uc dim mb" }, "Description"), /*#__PURE__*/
   React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65 } }, s.description), /*#__PURE__*/
 
-  React.createElement("div", { className: "uc dim mb", style: { marginTop: 16 } }, "How it trades"), /*#__PURE__*/
-  React.createElement("div", { style: { fontSize: 12.5, lineHeight: 1.65, color: "var(--text-2)" } }, "Runs on ", /*#__PURE__*/
-  React.createElement("span", { className: "mono", style: { color: "var(--text)" } }, s.venue), " in",
-  " ", /*#__PURE__*/React.createElement("span", { className: "mono", style: { color: "var(--text)" } }, s.mode), " mode. Entries are sized at a fixed fraction of strategy equity (5% default, 20% cap per signal) and routed through the risk-engine pre-trade checks \u2014 margin headroom, max-notional, symbol whitelist. Exits are managed automatically by a trailing ATR(14) stop set at entry, updated every tick against Binance best-bid/ask; the stop cancel+replace goes through the same Actor as entries so fills always reconcile. BTC-regime gate (state ",
+  React.createElement("div", { className: "uc dim mb", style: { marginTop: 16 } }, "How it trades"),
 
 
-  NTStore.regime && NTStore.regime.state || "—", ") scales long / short exposure; regime changes trigger a one-shot re-evaluation of all open legs."
-  ), /*#__PURE__*/
+  (() => {
+    const cfgs = (NTStore.config || []).filter((c) => c.scope === s.code);
+    const pickV = (...keys) => {
+      const row = cfgs.find((c) => keys.includes(String(c.key || "").toLowerCase()));
+      return row ? String(row.value) : null;
+    };
+    const adpt = window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies || {};
+    const a = adpt[s.id] || adpt[s.code] || {};
+    const r = NTStore.regime || {};
+    const re = (NTStore.riskEngine && NTStore.riskEngine.perStrategy || []).find((x) => x.strat === s.code) || {};
+    const stake = pickV("stake_pct", "stake_fraction", "stake_amount", "position_size");
+    const cap = re.maxNotional > 0 ? "$" + re.maxNotional.toLocaleString() : null;
+    const atrP = pickV("atr_period", "wilder_period");
+    const atrM = pickV("atr_mult", "atr_multiplier", "stop_mult");
+    const tf = pickV("timeframe", "tf", "bar_interval");
+    const univ = pickV("universe_size", "universe", "symbols_count");
+    const haltDD = re.haltThresh != null ? Math.abs(re.haltThresh) * 100 : null;
+    const seg = (label, val) => val != null ? /*#__PURE__*/
+    React.createElement("span", null, /*#__PURE__*/React.createElement("span", { className: "dim" }, label, ": "), /*#__PURE__*/React.createElement("span", { className: "mono", style: { color: "var(--text)" } }, val)) : /*#__PURE__*/
+    React.createElement("span", { className: "dim" }, label, ": ", /*#__PURE__*/React.createElement("span", { className: "mono" }, "\u2014"));
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 12.5, lineHeight: 1.65, color: "var(--text-2)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { marginBottom: 6 } }, /*#__PURE__*/
+      React.createElement("span", { className: "dim" }, "Runs on "), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { color: "var(--text)" } }, s.venue), /*#__PURE__*/
+      React.createElement("span", { className: "dim" }, " in "), /*#__PURE__*/
+      React.createElement("span", { className: "mono", style: { color: "var(--text)" } }, s.mode), /*#__PURE__*/
+      React.createElement("span", { className: "dim" }, " mode"),
+      a.account_type ? /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", a.account_type) : null
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", rowGap: 4, columnGap: 14, fontSize: 11.5 } },
+      seg("position size", stake),
+      seg("max notional/signal", cap),
+      seg("ATR period", atrP),
+      seg("ATR multiplier", atrM),
+      seg("timeframe", tf),
+      seg("universe size", univ ? univ + " symbols" : null),
+      seg("drawdown halt", haltDD != null ? "−" + haltDD.toFixed(0) + "%" : null),
+      seg("regime state", r.state ? r.state + (r.stateLabel ? " · " + r.stateLabel : "") : null)
+      ),
+      stake == null && cap == null && atrP == null && atrM == null && tf == null && univ == null && /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { marginTop: 8, fontSize: 11, fontStyle: "italic" } }, "No config keys published yet \u2014 run \"Reload\" or wait for first show_config response."
+
+      )
+
+      ));
+
+  })(), /*#__PURE__*/
 
   React.createElement("div", { className: "uc dim mb", style: { marginTop: 16 } }, "Process"), /*#__PURE__*/
   React.createElement("div", { className: "hl-grid", style: { gridTemplateColumns: "1fr 1fr", gap: 0 } }, /*#__PURE__*/

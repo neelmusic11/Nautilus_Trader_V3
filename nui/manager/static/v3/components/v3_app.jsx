@@ -849,13 +849,56 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
           <div style={{fontSize:13,lineHeight:1.65}}>{s.description}</div>
 
           <div className="uc dim mb" style={{marginTop:16}}>How it trades</div>
-          <div style={{fontSize:12.5,lineHeight:1.65,color:"var(--text-2)"}}>
-            Runs on <span className="mono" style={{color:"var(--text)"}}>{s.venue}</span> in
-            {" "}<span className="mono" style={{color:"var(--text)"}}>{s.mode}</span> mode.
-            Entries are sized at a fixed fraction of strategy equity (5% default, 20% cap per signal) and routed through the risk-engine pre-trade checks — margin headroom, max-notional, symbol whitelist.
-            Exits are managed automatically by a trailing ATR(14) stop set at entry, updated every tick against Binance best-bid/ask; the stop cancel+replace goes through the same Actor as entries so fills always reconcile.
-            BTC-regime gate (state {(NTStore.regime&&NTStore.regime.state)||"—"}) scales long / short exposure; regime changes trigger a one-shot re-evaluation of all open legs.
-          </div>
+          {/* INT-010: composed from real /show_config rows + adapter_config + risk-engine
+              limits. Falls back to "—" segments when a key has not been published. */}
+          {(()=>{
+            const cfgs    = (NTStore.config || []).filter(c => c.scope === s.code);
+            const pickV   = (...keys) => {
+              const row = cfgs.find(c => keys.includes(String(c.key||"").toLowerCase()));
+              return row ? String(row.value) : null;
+            };
+            const adpt    = (window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies) || {};
+            const a       = adpt[s.id] || adpt[s.code] || {};
+            const r       = NTStore.regime || {};
+            const re      = (NTStore.riskEngine && NTStore.riskEngine.perStrategy || []).find(x => x.strat === s.code) || {};
+            const stake   = pickV("stake_pct","stake_fraction","stake_amount","position_size");
+            const cap     = re.maxNotional > 0 ? "$"+re.maxNotional.toLocaleString() : null;
+            const atrP    = pickV("atr_period","wilder_period");
+            const atrM    = pickV("atr_mult","atr_multiplier","stop_mult");
+            const tf      = pickV("timeframe","tf","bar_interval");
+            const univ    = pickV("universe_size","universe","symbols_count");
+            const haltDD  = re.haltThresh != null ? Math.abs(re.haltThresh)*100 : null;
+            const seg     = (label, val) => val != null
+              ? <span><span className="dim">{label}: </span><span className="mono" style={{color:"var(--text)"}}>{val}</span></span>
+              : <span className="dim">{label}: <span className="mono">—</span></span>;
+            return (
+              <div style={{fontSize:12.5,lineHeight:1.65,color:"var(--text-2)"}}>
+                <div style={{marginBottom:6}}>
+                  <span className="dim">Runs on </span>
+                  <span className="mono" style={{color:"var(--text)"}}>{s.venue}</span>
+                  <span className="dim"> in </span>
+                  <span className="mono" style={{color:"var(--text)"}}>{s.mode}</span>
+                  <span className="dim"> mode</span>
+                  {a.account_type ? <span className="dim"> · {a.account_type}</span> : null}
+                </div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",rowGap:4,columnGap:14,fontSize:11.5}}>
+                  {seg("position size", stake)}
+                  {seg("max notional/signal", cap)}
+                  {seg("ATR period", atrP)}
+                  {seg("ATR multiplier", atrM)}
+                  {seg("timeframe", tf)}
+                  {seg("universe size", univ ? univ + " symbols" : null)}
+                  {seg("drawdown halt", haltDD != null ? "−"+haltDD.toFixed(0)+"%" : null)}
+                  {seg("regime state", r.state ? r.state + (r.stateLabel?" · "+r.stateLabel:"") : null)}
+                </div>
+                {(stake==null && cap==null && atrP==null && atrM==null && tf==null && univ==null) && (
+                  <div className="dim" style={{marginTop:8,fontSize:11,fontStyle:"italic"}}>
+                    No config keys published yet — run "Reload" or wait for first show_config response.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="uc dim mb" style={{marginTop:16}}>Process</div>
           <div className="hl-grid" style={{gridTemplateColumns:"1fr 1fr",gap:0}}>
