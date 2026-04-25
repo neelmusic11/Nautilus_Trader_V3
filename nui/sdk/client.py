@@ -46,6 +46,8 @@ class NautilusUIClient:
     # db_path accepts a postgresql:// DSN for backward compat.
     # If empty or not a DSN, DSN is read from POSTGRES_DSN / POSTGRES_DSN_FILE env.
     db_path:         str  = ""
+    # trades_db_path: V2 compat field — ignored in V3 (PG is authoritative for all trade writes).
+    trades_db_path:  str  = ""
     log_buffer_size: int  = 1000
     poll_interval_s: int  = 1800               # expected heartbeat interval (staleness detection)
     data_interval_s: Optional[int] = None      # expected market-data cadence in seconds

@@ -33,7 +33,7 @@ def _get_dashboard_html_v3() -> str:
     """V3 shell — all JS/CSS loaded from /static/v3/ with cache-bust query param."""
     v = _v3_cache_bust()
     html = r"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -415,7 +415,7 @@ docker compose -f docker-compose.dev.yml up -d --force-recreate manager</div>
 
 def _get_dashboard_html_v2() -> str:
     return r"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="paper-dark">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
