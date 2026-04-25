@@ -94,7 +94,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5433:5432"
+      - "${NT_V3_POSTGRES_HOST_BIND:-127.0.0.1}:${NT_V3_POSTGRES_PORT:-5433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nt_trading_ops -d nt_trading"]
       interval: 10s
@@ -144,7 +144,7 @@ services:
       NAUTILUS_UI_UPNL_STREAM_ENABLED: "true"
       NAUTILUS_UI_UPNL_SSE_HZ:   "1"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8095/api/v1/ping"]
+      test: ["CMD", "curl", "-f", "http://localhost:8095/api/v1/health"]
       interval: 30s
       timeout: 5s
       start_period: 15s

@@ -55,7 +55,9 @@ check_port() {
   fi
 }
 PORT_MGR="${NT_V3_MANAGER_PORT:-8095}"
+PORT_PG="${NT_V3_POSTGRES_PORT:-5433}"
 check_port "$PORT_MGR" "manager"
+check_port "$PORT_PG"  "postgres"
 
 # ── Secrets ─────────────────────────────────────────────────────────────────
 echo ""

@@ -547,6 +547,23 @@ def version():
     return {"version": API_VER}
 
 
+@app.get("/api/v1/health")
+def health():
+    """Public liveness probe (no auth). Used by:
+      * Docker HEALTHCHECK
+      * External monitors / load balancers
+      * Smoke tests
+
+    Authoritative subsystem health snapshot is at /api/v1/admin/health
+    (auth-gated, returns per-subsystem detail).
+    """
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "version": API_VER,
+    }
+
+
 @app.get("/api/v1/debug/msgbus")
 def debug_msgbus():
     """AL-P3-MSGBUS-001: MessageBus subscription diagnostic.
