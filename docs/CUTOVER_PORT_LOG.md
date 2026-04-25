@@ -1,0 +1,221 @@
+# V2 → V3 Cutover Port Log
+
+> Forensic record of every regression introduced by the NUI V3 cutover and every fix applied to restore parity with the V2 stable state.
+
+**Authoritative dates.** Audit and restoration: 2026-04-25 → 2026-04-26.
+**Trigger.** Operator-visible symptoms (KPI tiles stuck at $0, dashboard tables empty, "BTC not present in real account" mismatch) led to a forensic comparison against the last stable V2 codebase at `/home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/`. The audit revealed that the cutover had stripped roughly 1064 lines from `nui_bridge_actor.py`, dropped 5 shared modules entirely, removed operator force_exit handlers from all production strategies, and replaced honest-failure responses with fake-success ACKs in 8 SDK command paths.
+
+**Reference trees.**
+- V2 stable: `/home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/`
+- V3 dev (3603-line bridge): `/home/neelesh/NT-V3/strategy_actor/shared/nui_bridge_actor.py` (was never copied to deployed mount)
+- V3 deployed (mounted into runner containers): `/home/neelesh/Nautilus_Strategies/strategies/shared/`
+- V3 manager + SDK: `/home/neelesh/NT-V3/nui/`
+
+---
+
+## Index of restorations
+
+| # | Item | Severity | Commit |
+|---|---|---|---|
+| 1 | SDK `_iso()` UTC marker | P1 | `9d0b244` |
+| 2 | NUI useMemo deps for table bodies | P1 | `99ebb90` |
+| 3 | StrategyOverview ATR null-guard | P1 | `404b5c7` |
+| 4 | Total Equity slice aggregation (not summed wallets) | P0 | `74de6bc` |
+| 5 | SDK `_resolve_account_type` auto-probe | P0 | `950b95c` |
+| 6 | Bridge writes `config_account` from YAML | P0 | `9459ff3` |
+| 7 | Operator `force_exit` handler restored across S6/S11/S1V12 | **P0** | `ffa0759` |
+| 8 | SDK `_dispatch_command` returns FAILURE (not fake success) for V3 commands without handler | **P0** | `e8f1526` |
+| 9 | 3-way merge: full reconciliation engine + telemetry publishers + shared modules | **P0** | `56b7dde` |
+| 10 | NUI Data flow health tile + per-position staleness dot | P2 | `3a98d0a`, `05bef6e` |
+| 11 | Bridge `on_trade_tick` symbol-fallback persist (spot strategies) | P1 | `2611e73` |
+| 12 | Bridge zombie-mark-price subscription seed | P1 | `5ba2295` |
+| 13 | Strategy YAMLs: `reconciliation_lookback_mins=0`, `position_check_lookback_mins=14400` | P1 | `5ba2295` |
+
+---
+
+## How V3 broke each surface
+
+### A. SDK (`nui/sdk/`)
+
+| Loss | V2 location | V3 status before fix | Fix |
+|---|---|---|---|
+| Account state never published | `_publish_nui_account_state` in S6/S11 (was per-strategy method) | Removed during cutover; SDK `_maybe_report_account_state` silently early-exited because `account_type` was unresolved | (5) SDK auto-probes Binance futures then spot when `account_type` is empty; (6) bridge actor writes `config_account` from YAML's top-level `account` field at on_start so the SDK metadata lookup wins authoritatively |
+| `_iso()` stripped UTC marker | `nautilus_ui/manager/pg_trades.py` returned `strftime("%Y-%m-%dT%H:%M:%S")` (no tz) | JS `Date.parse` interpreted as browser local time → every staleness reading off by operator UTC offset (4h for Dubai). Made the new staleness dot read STALE on rows that were actually fresh | (1) `_iso()` now emits `…Z` suffix |
+| 8 commands silently ack as success when no callback | `_dispatch_command` lines 1357-1369 | Returned `(True, "<cmd> acknowledged (no handler)")` for force_exit, modify_stop, reduce_position, resubmit_order, reload_config, recon_adopt, cancel_order, reload_trade. Audit log showed ✅ EXECUTED while the strategy did nothing — silent execution failure masquerading as success | (8) Returns `(False, "<cmd> rejected — no handler registered")` for all 8 (recon_adopt remains success at SDK level since bridge actor handles it) |
+
+### B. Strategy code (S6 AdaptiveTrendV11, S11 ns4dca, S1V12 VisionDonchian)
+
+V3 strategy files were 344 lines shorter than V2 equivalents. Methods removed from each:
+
+| Method | Strategies | V3 status before fix | Fix |
+|---|---|---|---|
+| `_handle_force_exit_command` | all 3 | Removed entirely | (7) Restored from V2; payload-compatible with V3 `_submit_exit` / `_close_position` / `_exit_position` signatures |
+| `_resolve_operator_exit_price` | all 3 | Removed entirely | (7) Restored from V2 |
+| `set_command_callback("force_exit", ...)` registration | all 3 | Removed | (7) Restored after `register()` call |
+| `cap_force_exit_all` capability metadata | all 3 | S6 still set, S11+S1V12 dropped | (7) Restored across S11+S1V12 |
+| `_publish_nui_account_state` | S6+S11 | Removed entirely | Replaced by SDK auto-probe (5) instead of restoring per-strategy method |
+
+**P0 lossy replacements (NOT yet restored):**
+
+| Replacement | Lossy in | Impact |
+|---|---|---|
+| `_submit_exit(qty_override=…)` → `_submit_exit(sym, exit_price, bar_ts, reason)` | S6 | Operator partial-close button silently full-closes |
+| `_close_position(qty, reduce_only, tag, ...)` → `_close_position(sym, price, reason)` | S11 | Same partial-close silent failure on spot |
+| `_compute_effective_sl(...)` removed | S11 | SL re-arming on DCA legs uses different (entry-merged) formula — silent behaviour change between backtest and live |
+
+These three remain on the P0 follow-up list — they require widening the V3 signatures and re-validating against backtests.
+
+### C. Shared modules (`strategies/shared/`)
+
+V2 had 5 modules absent from the deployed V3 mount:
+
+| Module | V2 lines | V3 deployed | Fix |
+|---|---|---|---|
+| `position_reconciler.py` | 359 | Missing | (9) Copied verbatim from V2 — pure-Python module, no NT deps, drop-in safe |
+| `symbol_normalization.py` | 42 | Missing — but `nui/sdk/venue_binance.py:31` and `ops/binance-data-updater/scripts/binance_fetcher.py:42` import from it — **latent ImportError** | (9) Copied verbatim from V2 |
+| `order_lifecycle_mixin.py` | 160 | Missing | Not yet restored — strategies subclass NT `Strategy` directly. Defer until a strategy reaches for it. |
+| `catalog_utils.py` | 311 | Missing | Not yet restored — Parquet catalog persistence offline. Defer until backtest replay path is exercised. |
+| `custom_statistics.py` | 114 | Missing | Not yet restored — `FundingAdjustedSharpe` / `RegimeConditionalSharpe` PortfolioStatistic classes will require restoration before regime-conditional Sharpe panels populate again. |
+
+### D. `circuit_breaker.py`
+
+| Function | V2 | V3 before fix | Fix |
+|---|---|---|---|
+| `reduce_trading(reason)` | line 135 | Removed → two-stage breaker (halted → reducing → resumed) collapsed to halted/resumed only | (9) Restored from V2 |
+| `get_max_notionals()` | line 263 | Removed → fed `_publish_max_notionals` (also removed) | (9) Restored from V2 |
+| `get_rate_stats()` | line 280 | Removed → fed `_publish_rate_stats` (also removed) | (9) Restored from V2 |
+
+### E. `nui_bridge_actor.py` (the big one)
+
+V3 deployed copy was 2539 lines vs. dev tree's 3603 lines vs. final post-merge 3970 lines. 28 methods were missing from deployed. Three-way merge approach: dev tree → deployed (gives full V2 functionality), then re-apply today's V3-only deltas.
+
+**Reconciliation engine** (P0):
+- `_run_reconciliation_cycle` — periodic 60s timer
+- `_run_reconciliation_history_replay` — startup replay
+- `_trigger_reconciliation` — manual trigger
+- `_apply_reconciliation_actions` — effect applier
+- `_prepare_reconciliation_open_rows` — pre-cycle snapshot
+- `_replay_recent_fills` — fill replay after restart (prevents missed/double-counted fills)
+- `_fetch_pg_open_trades` — PG truth side
+- `_snapshot_nt_positions` — NT cache snapshot
+- `_should_suppress_reconciliation_log` — log de-dup
+- `_insert_reconciliation_log` — PG audit trail
+
+**Telemetry publishers** (P1):
+- `_publish_rate_stats` — Binance rate-limit usage
+- `_publish_max_notionals` — margin headroom
+- `_publish_emulator_stats` — emulator stats
+- `_publish_adapter_config` — adapter config snapshot
+
+**Stats / regime** (P1):
+- `_persist_stat_rows`, `_insert_portfolio_stats_batch`
+- `_normalize_regime_bucket`, `_load_regime_pnl_buckets`, `_load_total_funding_pnl`
+
+**Safety** (P1):
+- `_detect_duplicate_order_ids` — duplicate order-id detection across strategies
+- `_fetch_other_strategy_symbols` — symbol-collision detection
+- `_handle_ws_component_health` — WS component health alerts
+
+**Replaced lossy** (P2):
+- `_persist_mark_price_to_pg` (instrument_id-keyed) replaced today's symbol-keyed reimplementation. Dev tree's version is more complete (3-way symbol match, normalize_symbol import, NOTIFY emission for SSE) — kept dev's, dropped today's `_persist_mark_price_to_pg_by_symbol`.
+
+**V3 deltas re-applied on top of dev tree base:**
+- RECON-ADOPT block (5 methods + timer + identifier imports)
+- `_capture_nt_strategy_id` wired into `_on_order_event` and `_on_position_event`
+- `_last_seen_nt_strategy_id` field
+- on_mark_price cache-hit symbol-fallback (when per-position UPDATE matches 0 rows due to legacy `nt_position_id` placeholders)
+- on_start `config_account` write
+- force_exit response.status `EXECUTED` → `FORWARDED` (honest)
+
+---
+
+## Verification
+
+After restoration:
+- Bridge actor running on all 4 strategies (`nt-v3-at-v11-ho`, `nt-v3-ns4dca-ctl`, `nt-v3-s1-vd`, `nt-v3-s1-vd-v12-bidir`)
+- All containers `healthy`
+- `metadata.config_account`: `at_v11_ho_binance_nt=futures`, `ns4dca_ctl_binance_nt=spot`, `s1_vd*=futures`
+- Account state telemetry publishing every 3 min for 3 futures strategies (~$5,011 wallet balance, ~$184 used, ~+$1.5 uPnL)
+- Reconciliation log writing rows: `s1_vd` correctly tags BNB/APT/PEPE as `OTHER_STRATEGY_OWNED INFO`; `ns4dca` correctly issues `QTY_CORRECTED WARN` for API3 and `EXTERNAL_FLAGGED WARN` for FIL — exactly the V2 behaviour
+- Force_exit pipeline: `[SDK] Command callback registered: force_exit` logged in all 3 production strategies
+- NUI Total Equity tile sums per-strategy slices (matches operator's mental model of YAML-allocated capital), Free/Used/Margin Ratio show wallet truth deduplicated by `(account_type, account_source)`
+
+---
+
+## Operational follow-ups required after restoration
+
+1. **PG sequence reset** — Restored telemetry publishers hit `UniqueViolation` on `reconciliation_log` and `portfolio_stats` because the SERIAL sequences were left behind during V3 cutover (max id ~17,155 / ~803,024 vs sequence at ~5). Reset:
+   ```
+   SELECT setval('reconciliation_log_id_seq', (SELECT MAX(id) FROM reconciliation_log));
+   SELECT setval('portfolio_stats_id_seq',     (SELECT MAX(id) FROM portfolio_stats));
+   ```
+2. **NT API mismatch** — `CalmarRatio.calculate_from_positions` AttributeError fires every 15 min in `_calc_portfolio_stats`. Pre-existing bug from NT version upgrade; not introduced by merge. Skip the failing stat or update the NT API call.
+
+---
+
+## P0 items still pending
+
+| # | Item | Why deferred |
+|---|---|---|
+| 14 | Restore `_submit_exit(qty_override)` for S6 | Requires widening V3 signature + backtest validation |
+| 15 | Restore `_close_position(qty, reduce_only, tag)` for S11 | Same |
+| 16 | Restore `_compute_effective_sl` for S11 | Same — SL formula change is silent behaviour drift; needs backtest comparison before re-enabling |
+| 17 | Investigate Binance demo spot data feed silence (ns4dca position freshness blocked upstream) | External — Binance demo limitation, not our bug |
+| 18 | Decide live vs demo for production strategies | Operator decision — affects whether reconciliation surfaces real account state |
+
+---
+
+## P1 items still pending
+
+| # | Item |
+|---|---|
+| 19 | Restore `cap_pause_entries` flag on S11 + S1V12 (UI Pause button greyed out) |
+| 20 | Restore `cap_force_exit_all` + `cap_pause_entries` on S1V1C |
+| 21 | Restore `custom_statistics.py` — `FundingAdjustedSharpe`, `RegimeConditionalSharpe` |
+| 22 | Restore `order_lifecycle_mixin.py` if any new strategy needs centralized order hooks |
+| 23 | Restore `catalog_utils.py` Parquet API when backtest replay path is exercised |
+| 24 | Restore `notifications._ensure_retry_column` (live-migration helper for telegram retry column) |
+| 25 | Move `nt-v3-at-v11-ho` and others to live trading, or seed demo account with current real-account positions for parity |
+
+---
+
+## Files touched during restoration
+
+```
+Nautilus_Strategies (deployed strategies repo, bind-mounted into runners):
+  strategies/shared/nui_bridge_actor.py             [merged: 2539 → 3970 lines]
+  strategies/shared/position_reconciler.py          [restored from V2]
+  strategies/shared/symbol_normalization.py         [restored from V2]
+  strategies/shared/circuit_breaker.py              [+3 functions from V2]
+  strategies/S6/.../AdaptiveTrendV11_NT.py          [+force_exit handler + cap flag]
+  strategies/S11/.../Newstrategy4dcaCTL_NT.py       [+force_exit handler + cap flag]
+  strategies/S1/.../VisionDonchianV1_2_NT.py        [+force_exit handler + cap flag]
+  strategies/S6/.../at_v11_ho_nt_config.yaml        [+lookback config]
+  strategies/S11/.../ns4dca_ctl_nt_config.yaml      [+lookback config]
+  strategies/S1/.../s1_vd_nt_config.yaml            [+lookback config]
+  strategies/S1/.../s1_vd_v12_config.yaml           [+lookback config]
+  strategies/run.py                                 [+account_type wiring to bridge]
+
+NT-V3 (manager + SDK + frontend):
+  nui/sdk/client.py                                 [_resolve_account_type auto-probe + _dispatch_command honest failure]
+  nui/sdk/db.py                                     [created today — strategy-side PG shim]
+  nui/manager/manager.py                            [+data_flow_health endpoint]
+  nui/manager/pg_trades.py                          [_iso UTC marker + data_flow_health fn]
+  nui/manager/static/v3/components/v3_app.jsx       [Data flow health tile + ATR null-guard + AggKpi slice math + useMemo deps]
+  nui/manager/static/v3/components/v3_ext.jsx       [PositionsReport staleness dot + useMemo deps]
+  nui/manager/static/v3/data/nt_data.js             [staleSecs/lastPriceMs in position transform]
+  nui/manager/static/v3/dist/v3_app.js              [babel build]
+  nui/manager/static/v3/dist/v3_ext.js              [babel build]
+```
+
+---
+
+## Audit methodology (for future cutovers)
+
+Lessons from the post-cutover gap, captured so this doesn't recur:
+
+1. **Diff method counts before any cutover declares victory.** A simple `comm -23 <(grep def v2) <(grep def v3)` would have surfaced every missing public/private method in seconds.
+2. **Treat "ack acknowledged (no handler)" as a failure mode.** A successful audit log row for a command that did nothing is more dangerous than an honest failure row. Default SDK behaviour for unhandled commands must be `(False, …)`.
+3. **PG sequences are state too.** When migrating tables across instances, the SERIAL sequences must be reset to `MAX(id) + 1` or every restored writer hits `UniqueViolation`.
+4. **Maintain one source of truth per file.** Having both `NT-V3/strategy_actor/shared/nui_bridge_actor.py` AND `Nautilus_Strategies/strategies/shared/nui_bridge_actor.py` allowed silent divergence. Pick one canonical location and have the other be an explicit symlink or build-time copy.
+5. **Capability flags must be co-changed with handlers.** Removing `cap_force_exit_all` is OK if the handler is also removed; removing the handler without dropping the flag (or vice versa) creates a UI lie.
