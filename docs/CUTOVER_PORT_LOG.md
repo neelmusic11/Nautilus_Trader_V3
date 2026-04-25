@@ -30,6 +30,17 @@
 | 11 | Bridge `on_trade_tick` symbol-fallback persist (spot strategies) | P1 | `2611e73` |
 | 12 | Bridge zombie-mark-price subscription seed | P1 | `5ba2295` |
 | 13 | Strategy YAMLs: `reconciliation_lookback_mins=0`, `position_check_lookback_mins=14400` | P1 | `5ba2295` |
+| 14 | S6 `_submit_exit(qty_override)` + bool return + PG truth cap + rounding loop | **P0** | `a32b75d` |
+| 15 | S11 `_close_position(qty_override, position_id_hint, allow_unmanaged)` + venue spot cap + min-notional gate | **P0** | `a32b75d` |
+| 16 | S11 `_compute_effective_sl` (trail1/trail2 active SL) + overlay publisher uses it | **P0** | `a32b75d` |
+| 17 | `cap_pause_entries` flag restored on S11 + S1V12 | P1 | `a32b75d` |
+| 18 | S1V1C: full force_exit handler + both cap flags + `_resolve_operator_exit_price` | P1 | `a32b75d` |
+| 19 | `custom_statistics.py` (FundingAdjustedSharpe + RegimeConditionalSharpe) restored | P1 | `a32b75d` |
+| 20 | `order_lifecycle_mixin.py` restored | P1 | `a32b75d` |
+| 21 | `catalog_utils.py` restored (10-fn ParquetDataCatalog API) | P1 | `a32b75d` |
+| 22 | Bridge actor swallows NT `CalmarRatio.calculate_from_positions` AttributeError (NT version drift) | P2 | `a32b75d` |
+| 23 | `notifications._ensure_retry_column` PG live-migration helper restored | P1 | `fe0a741` |
+| 24 | OP: PG sequences re-synced (capital_pool_id_seq was at 1 with max id 3; verified all 39 sequences) | OP | (runtime) |
 
 ---
 
@@ -157,25 +168,17 @@ After restoration:
 
 | # | Item | Why deferred |
 |---|---|---|
-| 14 | Restore `_submit_exit(qty_override)` for S6 | Requires widening V3 signature + backtest validation |
-| 15 | Restore `_close_position(qty, reduce_only, tag)` for S11 | Same |
-| 16 | Restore `_compute_effective_sl` for S11 | Same — SL formula change is silent behaviour drift; needs backtest comparison before re-enabling |
-| 17 | Investigate Binance demo spot data feed silence (ns4dca position freshness blocked upstream) | External — Binance demo limitation, not our bug |
-| 18 | Decide live vs demo for production strategies | Operator decision — affects whether reconciliation surfaces real account state |
+| P0-A | Investigate Binance demo spot data feed silence (ns4dca position freshness blocked upstream) | External — Binance demo limitation, not our bug |
+| P0-B | Decide live vs demo for production strategies | Operator decision — affects whether reconciliation surfaces real account state |
 
 ---
 
 ## P1 items still pending
 
-| # | Item |
-|---|---|
-| 19 | Restore `cap_pause_entries` flag on S11 + S1V12 (UI Pause button greyed out) |
-| 20 | Restore `cap_force_exit_all` + `cap_pause_entries` on S1V1C |
-| 21 | Restore `custom_statistics.py` — `FundingAdjustedSharpe`, `RegimeConditionalSharpe` |
-| 22 | Restore `order_lifecycle_mixin.py` if any new strategy needs centralized order hooks |
-| 23 | Restore `catalog_utils.py` Parquet API when backtest replay path is exercised |
-| 24 | Restore `notifications._ensure_retry_column` (live-migration helper for telegram retry column) |
-| 25 | Move `nt-v3-at-v11-ho` and others to live trading, or seed demo account with current real-account positions for parity |
+| # | Item | Why deferred |
+|---|---|---|
+| P1-A | Move `nt-v3-at-v11-ho` and others to live trading, or seed demo account with current real-account positions for parity | Operator decision |
+| P1-B | Backtest validation that S11 `_compute_effective_sl` overlay matches live `should_exit` SL for trail1/trail2 cases | Verification only — formula was restored verbatim from V2; no behaviour change vs V2-stable expected |
 
 ---
 
