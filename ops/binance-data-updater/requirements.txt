@@ -1,0 +1,8 @@
+# binance-data-updater — minimal deps for data fetch scripts
+# fetch_data.py uses stdlib urllib — zero deps for API calls.
+pandas==2.3.3
+numpy==1.26.4
+requests>=2.31
+
+# PostgreSQL writes (candles, candles_5m, funding_rates, market_caps)
+psycopg2-binary>=2.9.9

@@ -24,14 +24,42 @@ def _read(p: Path) -> str:
 
 
 def test_compose_has_no_strategy_services():
-    """Only postgres and manager should be in services: section."""
+    """Shipped compose must contain only platform services (no strategies).
+
+    Strategies are characterized by the nt-v3-nautilus-runner image, the
+    /app/strategies mount, or the nautilus.strategy_id label. None of these
+    may appear in the shipped compose (they belong in strategies.d/*.yml).
+    """
     text = _read(COMPOSE)
     services_section = text.split("\nservices:", 1)[1].split("\nvolumes:", 1)[0]
-    # Each top-level service is `^  <name>:` after the services: header.
+    assert "nt-v3-nautilus-runner" not in services_section, (
+        "Shipped compose references the strategy runner image — strategies belong in strategies.d/"
+    )
+    assert "/app/strategies" not in services_section, (
+        "Shipped compose mounts /app/strategies — strategies belong in strategies.d/"
+    )
+    assert "nautilus.strategy_id" not in services_section, (
+        "Shipped compose carries a strategy_id label — strategies belong in strategies.d/"
+    )
+
+    # Whitelist: only the known platform services may be present. Update this
+    # list as new platform services land (B1 telegram-relay, B2 health-monitor,
+    # B4 docker-socket-proxy).
     import re
     service_names = re.findall(r"^  ([a-z][a-z0-9_-]*):\s*$", services_section, flags=re.M)
-    assert set(service_names) == {"postgres", "manager"}, (
-        f"Shipped compose must have only postgres+manager services. Found: {service_names}"
+    PLATFORM_SERVICES = {
+        "postgres",
+        "manager",
+        "binance-data-updater",   # B3
+        # "telegram-relay",       # B1 (pending)
+        # "health-monitor",       # B2 (pending)
+        # "docker-socket-proxy",  # B4 (pending)
+    }
+    extras = set(service_names) - PLATFORM_SERVICES
+    assert not extras, (
+        f"Unknown service(s) in shipped compose: {extras}. If these are platform "
+        f"services, add them to PLATFORM_SERVICES whitelist. If strategies, move "
+        f"them to strategies.d/."
     )
 
 

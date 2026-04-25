@@ -1,0 +1,152 @@
+"""
+B3 + S2 — Every build context is purely relative; fresh clone at any path
+must produce all images.
+
+Verifies:
+  - ops/binance-data-updater/ exists and is self-contained
+  - runner/Dockerfile exists (S2)
+  - All build contexts in docker-compose.yml use repo-relative paths
+  - All strategy overlays reference the V3-named runner image
+  - scripts/start.sh builds the runner image before bring-up
+  - No /home/ references in any build context (data-updater, runner)
+"""
+from pathlib import Path
+import subprocess
+
+import pytest
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+COMPOSE = REPO_ROOT / "docker-compose.yml"
+
+
+# ──────────────────────────────────── B3 ────────────────────────────────────
+
+def test_b3_data_updater_dir_self_contained():
+    d = REPO_ROOT / "ops" / "binance-data-updater"
+    assert d.is_dir(), "ops/binance-data-updater/ missing"
+    assert (d / "Dockerfile").exists()
+    assert (d / "requirements.txt").exists()
+    assert (d / "scripts").is_dir()
+    for required in (
+        "binance_fetcher.py", "fetch_data.py", "pg_sync.py",
+        "fetch_daily_mcap.py", "fetch_daily_mcap_cg.py",
+        "fetch_live_mcap_cmc.py", "import_mcap.py", "pg_backfill.py",
+        "binance_data_refresh_loop.sh",
+    ):
+        assert (d / "scripts" / required).exists(), f"missing {required}"
+
+
+def test_b3_dockerfile_uses_only_relative_paths():
+    """No COPY/ADD instruction may reference paths outside the build context."""
+    df = (REPO_ROOT / "ops" / "binance-data-updater" / "Dockerfile").read_text()
+    for line in df.splitlines():
+        if line.strip().startswith(("COPY ", "ADD ")):
+            # Source must not start with / or ..
+            parts = line.split()
+            src = parts[1] if len(parts) >= 3 else ""
+            assert not src.startswith("/"), f"absolute path in: {line}"
+            assert not src.startswith(".."), f"escaping context: {line}"
+
+
+def test_b3_requirements_no_redis():
+    """Audit decision: Redis not ported (zero active consumers post Q1 2026)."""
+    req = (REPO_ROOT / "ops" / "binance-data-updater" / "requirements.txt").read_text()
+    for line in req.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            assert not line.lower().startswith("redis"), (
+                f"Redis dep in requirements.txt — should be dropped per audit: {line}"
+            )
+
+
+def test_b3_compose_service_present():
+    text = COMPOSE.read_text()
+    assert "binance-data-updater:" in text, "binance-data-updater service missing from compose"
+    assert "image: nt-v3-binance-data-updater:latest" in text
+
+
+def test_b3_compose_build_context_is_relative():
+    """Compose must build from a path inside the repo (./ops/binance-data-updater)."""
+    text = COMPOSE.read_text()
+    # The exact line:  context: ./ops/binance-data-updater
+    assert "context: ./ops/binance-data-updater" in text, (
+        "binance-data-updater build context should be ./ops/binance-data-updater (repo-relative)"
+    )
+
+
+# ──────────────────────────────────── S2 ────────────────────────────────────
+
+def test_s2_runner_dockerfile_exists():
+    df = REPO_ROOT / "runner" / "Dockerfile"
+    assert df.exists(), "runner/Dockerfile missing — required for fresh-clone build"
+
+
+def test_s2_runner_dockerfile_uses_only_relative_paths():
+    df = (REPO_ROOT / "runner" / "Dockerfile").read_text()
+    for line in df.splitlines():
+        if line.strip().startswith(("COPY ", "ADD ")):
+            parts = line.split()
+            src = parts[1] if len(parts) >= 3 else ""
+            assert not src.startswith("/"), f"absolute path in: {line}"
+            assert not src.startswith(".."), f"escaping context: {line}"
+
+
+def test_s2_runner_no_v2_path_references():
+    """Runner image source has zero V2 path references."""
+    df = (REPO_ROOT / "runner" / "Dockerfile").read_text()
+    assert "/home/neelesh" not in df
+    assert "Nautilus_Trader_V2" not in df
+    assert "nautilus_ui/sdk" not in df, (
+        "Should reference V3 path nui/sdk, not V2 path nautilus_ui/sdk"
+    )
+
+
+def test_s2_overlays_use_v3_image_name():
+    """Every strategies.d/*.yml must use the V3-named runner image."""
+    strat_d = REPO_ROOT / "strategies.d"
+    overlays = list(strat_d.glob("*.yml"))
+    assert overlays, "no strategies.d/*.yml overlays present"
+    for f in overlays:
+        text = f.read_text()
+        assert "image: nt-v3-nautilus-runner:latest" in text, (
+            f"{f.name} should use image: nt-v3-nautilus-runner:latest"
+        )
+        # Make sure the un-prefixed name isn't lingering
+        for line in text.splitlines():
+            if line.strip().startswith("image:"):
+                assert "nt-v3-nautilus-runner" in line, f"{f.name}: stale image ref: {line}"
+
+
+def test_s2_start_script_builds_runner_first():
+    """start.sh must build the runner image before docker compose up."""
+    s = (REPO_ROOT / "scripts" / "start.sh").read_text()
+    assert "docker build -t nt-v3-nautilus-runner:latest" in s, (
+        "scripts/start.sh must build nt-v3-nautilus-runner before compose up — "
+        "otherwise fresh clones can't start strategies"
+    )
+
+
+# ──────────────────────────── Build-from-anywhere ───────────────────────────
+
+def test_compose_no_absolute_paths_in_build_contexts():
+    """Sanity: no build: context: under services may use absolute paths."""
+    text = COMPOSE.read_text()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("context:"):
+            ctx = stripped.split(":", 1)[1].strip()
+            assert not ctx.startswith("/"), (
+                f"compose build context is absolute (breaks portability): {line}"
+            )
+
+
+def test_compose_config_resolves_at_repo_root():
+    """`docker compose config` must succeed from repo root with no shell tricks."""
+    result = subprocess.run(
+        ["docker", "compose", "config", "--quiet"],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, (
+        f"compose config failed:\n{result.stdout}\n{result.stderr}"
+    )

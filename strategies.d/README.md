@@ -21,7 +21,7 @@ Create `strategies.d/my_btc_long.yml`:
 ```yaml
 services:
   my_btc_long:
-    image: nautilus-runner:latest          # or ghcr.io/<org>/nautilus-runner:vX.Y.Z
+    image: nt-v3-nautilus-runner:latest          # built by ./scripts/start.sh, or ghcr.io/<org>/nt-v3-nautilus-runner:vX.Y.Z post-L1
     container_name: nt-v3-my_btc_long
     restart: unless-stopped
     networks: [nautilus-net, strategy-net]
@@ -80,7 +80,7 @@ Or use the convenience script which auto-discovers all overlays:
 
 | Platform provides | Strategy provides |
 |---|---|
-| `nautilus-runner` Docker image | Your strategy `.py` files |
+| `nt-v3-nautilus-runner` Docker image (built locally from runner/Dockerfile) | Your strategy `.py` files |
 | `./nui/sdk/` mount (Python package) | Strategy YAML config |
 | Postgres networks (`nautilus-net`) | Unique `NAUTILUS_UI_STRATEGY_ID` |
 | Docker secrets: `pg_dsn`, `trading_ops_dsn`, `telegram_bot_token`, `binance_{demo,live}_api_*` | Compose overlay using this template |

@@ -1,0 +1,37 @@
+FROM python:3.12-slim-bookworm
+
+# gcc: numpy C extensions
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ── Python deps ───────────────────────────────────────────────────────────────
+COPY requirements.txt requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ── Data scripts (zero ccxt deps; fetch_data.py uses stdlib urllib) ──────────
+COPY scripts/ /app/scripts/
+RUN chmod +x /app/scripts/binance_data_refresh_loop.sh
+
+# ── Non-root user ─────────────────────────────────────────────────────────────
+RUN useradd -m -u 1000 strategy \
+    && mkdir -p /app/logs \
+    && chown -R strategy:strategy /app
+USER strategy
+
+ENV PYTHONPATH=/app/scripts
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+# ── Health: refresh loop writes /tmp/data_updater_health each cycle ───────────
+# OHLCV runs 4×/day (01:30, 06:30, 12:30, 18:30 UTC). Health stamps written after
+# every sub-step. Max gap between stamps = 5h (01:30→06:30). TTL=21600s (6h)
+# catches any stalled intraday run within 1h of the next expected stamp.
+HEALTHCHECK --interval=30m --start-period=5m --timeout=10s \
+    CMD python3 -c "import time,pathlib; f=pathlib.Path('/tmp/data_updater_health'); \
+    assert (time.time()-float(f.read_text().strip()))<21600" || exit 1
+
+# ── Entry: scheduled refresh loop ─────────────────────────────────────────────
+CMD ["bash", "/app/scripts/binance_data_refresh_loop.sh"]

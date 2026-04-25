@@ -68,6 +68,11 @@ secrets:
     file: ./secrets/binance_live_api_key.secret
   binance_live_api_secret:
     file: ./secrets/binance_live_api_secret.secret
+  # Market-cap API keys — both optional. Empty file = skip those fetch steps.
+  cmc_api_key:
+    file: ./secrets/cmc_api_key.secret
+  cg_api_key:
+    file: ./secrets/cg_api_key.secret
 
 services:
 
@@ -157,6 +162,45 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # ── Binance Data Updater — keeps PG candles/funding fresh on UTC schedule ──
+  binance-data-updater:
+    build:
+      context: ./ops/binance-data-updater
+      dockerfile: Dockerfile
+    image: nt-v3-binance-data-updater:latest
+    container_name: nt-v3-binance-data-updater
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - pg_dsn
+      - cmc_api_key
+      - cg_api_key
+    environment:
+      # PG_MARKETDATA_DSN_FILE points to V3's pg_dsn (single nt_trading DB).
+      # pg_sync.py tries this first, then PG_STRATEGY_DSN_FILE, then POSTGRES_DSN_FILE.
+      PG_MARKETDATA_DSN_FILE: /run/secrets/pg_dsn
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=20m,mode=1777
+      # fetch_live_mcap_cmc.py writes a local CSV cache; ephemeral, PG is canonical.
+      - /app/data:size=32m,mode=0755
+    volumes:
+      - ./logs/binance-data-updater:/app/logs:rw
+    mem_limit: 1g
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
 
 volumes:
   postgres_data:

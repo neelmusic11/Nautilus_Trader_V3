@@ -11,6 +11,11 @@ log() { echo -e "${BLU}[start]${RST} $*"; }
 log "Running preflight..."
 ./scripts/preflight.sh || { echo -e "${RED}preflight failed — fix above and retry${RST}"; exit 1; }
 
+# ── Build the shared nautilus-runner image (every strategy uses this) ───────
+# Always rebuild — fast on no-change because Docker layer cache hits.
+log "Building nt-v3-nautilus-runner image (used by every strategy in strategies.d/)..."
+docker build -t nt-v3-nautilus-runner:latest -f runner/Dockerfile runner/
+
 # ── Compose -f arguments: platform + every strategy overlay ─────────────────
 COMPOSE_ARGS=(-f docker-compose.yml)
 shopt -s nullglob
