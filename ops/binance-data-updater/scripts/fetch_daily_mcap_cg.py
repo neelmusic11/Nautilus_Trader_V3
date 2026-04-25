@@ -42,7 +42,7 @@ import requests
 # V3-P1-SEC02 (2026-03-17): hardcoded fallback key removed; explicit fail if missing.
 # Previously defaulted to the literal demo key — if CG_API_KEY was unset in the
 # environment, the script silently used the hardcoded key (which could be revoked).
-# Set CG_API_KEY in /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/.env or /etc/environment.
+# CG_API_KEY is loaded from the cg_api_key Docker secret by the refresh loop.
 CG_API_KEY   = os.environ.get("CG_API_KEY", "")
 if not CG_API_KEY:
     import sys as _sys

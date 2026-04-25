@@ -19,8 +19,8 @@ Usage:
     # Run manually:
     python scripts/fetch_daily_mcap.py
 
-    # Cron (daily at 00:05 UTC):
-    5 0 * * * cd /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration && python scripts/fetch_daily_mcap.py >> logs/mcap_cron.log 2>&1
+    # Inside the binance-data-updater container, the refresh loop calls this on schedule.
+    # No host-side cron is needed — the container handles its own UTC scheduling.
 """
 
 from __future__ import annotations
