@@ -43,6 +43,21 @@
 
 These must complete before V3 can run on a fresh machine. Until A is done, V3 is not portable.
 
+### Sprint 0 status (Apr 25, 2026)
+- [x] **A1** ✅ Apr 25 — commit be73497 (V2 secret paths decoupled, dual demo/live)
+- [ ] A2 — superseded by S1 ✅ Apr 25 — commit 592287c (strategies as plugins)
+- [ ] A3 — frontend auth flow (TBD)
+- [ ] A4 — V3_ROOT path independence
+- [ ] A5 — final V2-path scan (will pass after S1 + A4)
+- [ ] A6 — `/api/v1/health` endpoint
+- [ ] A7 — port configurability
+- [x] **S1** ✅ Apr 25 — strategies.d/ overlays, BYOS pattern (commit 592287c)
+- [ ] S2 — nautilus-runner image build (now becomes priority — needed for ghcr publishing in L1)
+
+### Operational state notes (as of S1 completion)
+- V3 PG **has no data updater** — every strategy restart will hit the 4h candle-freshness safety gate until **B3** ships. Workaround: manual `\copy` from V2 PG to refresh (1593 rows synced for 1h candles during S1 commit work).
+- **V2-leftover Binance demo positions** (APTUSDT 132.1, 1000PEPEUSDT 32496, BNBUSDT 0.87, BTCUSDT 0.0016) are visible to V3 strategies but not in V3 PG; strategies abandon reconciliation after 3 attempts and continue. **Section C** data migration will resolve.
+
 - [x] **A1** `Launch-Blocker` — **Decouple V3 secrets from V2 + dual demo/live binance keys** ✅ COMPLETE 2026-04-25
       Commit: be73497
       Files modified: docker-compose.yml, .env.example, scripts/init-secrets.sh, tests/test_a1_no_v2_paths.py (new)
