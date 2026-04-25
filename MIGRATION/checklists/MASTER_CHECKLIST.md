@@ -55,9 +55,15 @@ These must complete before V3 can run on a fresh machine. Until A is done, V3 is
 - [x] **A7** ✅ Apr 25 — commit 762c842 (postgres host port + bind env-driven)
 - [x] **A4** ✅ implicitly satisfied — portability test suite proves V3_ROOT independence
 - [x] **A5** ✅ implicitly satisfied — portability test guarantees zero V2 paths in non-test files
-- [ ] A3 — frontend auth flow (deferred; needs browser debugging)
-- [ ] B1 — telegram-relay (largest remaining)
-- [ ] L1–L3 — release engineering
+- [x] **C** ✅ Apr 25 — commit 27f92f0 (migrate-v2-data.sh + MIGRATING_FROM_V2 doc)
+- [x] **L1+L2+L3** ✅ Apr 25 — commit c1eb282 (GHCR CI workflow + prod compose override + RELEASING)
+- [x] **E** ✅ Apr 25 — commit aeb2f71 (6 ops scripts: watchdog/backup/restore/daily-health/security-audit/emergency-restart)
+- [x] **H** ✅ Apr 25 — commit 20e8e41 (22 schema rollback files + README)
+- [x] **I** ✅ Apr 25 — commit f0c6f92 (README rewrite + USER_GUIDE)
+- [x] **J** ✅ Apr 25 — commit 8fbd6dc (public-endpoint smoke + CI workflow + tests/README)
+- [x] **K** ✅ Apr 25 — commit 29e980d (cutover-from-v2 gate + decommission-v2 + CUTOVER_PLAYBOOK)
+- [ ] **A3** — frontend auth flow (queued at end per operator directive)
+- [ ] **B1** — telegram-relay (queued at end per operator directive)
 
 ### Operational state notes (as of B3 + S2 completion)
 - V3 PG **now self-refreshes** via nt-v3-binance-data-updater (4× daily 6h, 8× daily 1h, 8× daily 5m, daily funding rates). Strategy restarts no longer hit 4h freshness gate.
