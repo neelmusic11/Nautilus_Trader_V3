@@ -50,13 +50,13 @@ These must complete before V3 can run on a fresh machine. Until A is done, V3 is
 - [x] **S2** ✅ Apr 25 — commit 15483a0 (nt-v3-nautilus-runner image; fresh-clone build works)
 - [x] **Portability lock-in** ✅ Apr 25 — commit a68f51c (6 regression tests; fresh-clone simulation passing)
 - [x] **B2** ✅ Apr 25 — commit d8f446d (health-monitor + auto-discovery via nautilus.monitor=true label)
+- [x] **B4** ✅ Apr 25 — commit 9b1227d (docker-socket-proxy Strict mode + B2 refactor onto proxy + psycopg2)
 - [ ] A3 — frontend auth flow (TBD)
 - [ ] A4 — V3_ROOT path independence
 - [ ] A5 — final V2-path scan (passes after A4)
 - [ ] A6 — `/api/v1/health` endpoint
 - [ ] A7 — port configurability
 - [ ] B1 — telegram-relay (largest remaining)
-- [ ] B4 — docker-socket-proxy (Strict mode)
 - [ ] L1–L3 — release engineering
 
 ### Operational state notes (as of B3 + S2 completion)
