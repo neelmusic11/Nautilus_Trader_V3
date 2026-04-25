@@ -1348,25 +1348,37 @@ class NautilusUIClient:
             self._cmd_callbacks[command](payload)
             return True, f"{command} handled by strategy callback"
 
-        # ── V3 extended commands — ack system-wide; execution requires callback ─
-        # These commands are dispatched by the V3 dashboard and are valid for all
-        # strategies. If a strategy registers a set_command_callback for the command
-        # the callback above already ran. When no callback is registered, ack the
-        # command (prevents spurious "failed" audit entries) and log a warning so
-        # operators know the strategy has not implemented the handler yet.
+        # ── V3 extended commands — must FAIL when no callback registered ──
+        # Prior behaviour returned (True, "<cmd> acknowledged (no handler)")
+        # which wrote a SUCCESS row to the audit log even though the command
+        # did nothing. In live trading that's a silent execution failure
+        # masquerading as success — operator clicks Force-exit, sees ✅,
+        # but the position stays open and capital keeps burning. Always
+        # return failure now so the audit log + UI show real status.
+        # Strategies that wish to handle these commands must register via
+        # set_command_callback(command, handler).
         _V3_COMMANDS = {
-            "force_exit":       "force_exit received — no handler registered; register via set_command_callback('force_exit', fn)",
-            "modify_stop":      "modify_stop received — no handler registered; register via set_command_callback('modify_stop', fn)",
-            "reduce_position":  "reduce_position received — no handler registered; register via set_command_callback('reduce_position', fn)",
-            "resubmit_order":   "resubmit_order received — no handler registered; register via set_command_callback('resubmit_order', fn)",
-            "reload_config":    "reload_config received — no handler registered; register via set_command_callback('reload_config', fn)",
-            "recon_adopt":      "recon_adopt received — no handler registered; register via set_command_callback('recon_adopt', fn)",
-            "cancel_order":     "cancel_order received — no handler registered; register via set_command_callback('cancel_order', fn)",
-            "reload_trade":     "reload_trade received — no handler registered; register via set_command_callback('reload_trade', fn)",
+            "force_exit":       "force_exit",
+            "modify_stop":      "modify_stop",
+            "reduce_position":  "reduce_position",
+            "resubmit_order":   "resubmit_order",
+            "reload_config":    "reload_config",
+            "cancel_order":     "cancel_order",
+            "reload_trade":     "reload_trade",
         }
         if command in _V3_COMMANDS:
-            self.log("WARN", f"[CMD] {_V3_COMMANDS[command]}")
-            return True, f"{command} acknowledged (no handler)"
+            msg = (
+                f"{command} rejected — no handler registered on this strategy. "
+                f"Register via set_command_callback('{command}', fn)."
+            )
+            self.log("ERROR", f"[CMD] {msg}")
+            return False, msg
+
+        # recon_adopt is bridge-actor handled — see NUIBridgeActor poll loop.
+        # SDK returning False would cause a duplicate failure log; ack as
+        # success at SDK level since the bridge owns execution.
+        if command == "recon_adopt":
+            return True, "recon_adopt deferred to NUIBridgeActor"
 
         # reconcile_now: SDK-level ack + notification; strategy/actor performs actual recon.
         if command == "reconcile_now":
