@@ -194,6 +194,23 @@ class NautilusUIClient:
             conn.commit()
 
     def _resolve_account_type(self) -> str:
+        """Return 'spot' or 'futures' (or '' if undetermined).
+
+        Resolution order:
+          1. Explicit ``self.account_type`` set at construction or by a prior
+             auto-detect call.
+          2. ``config_account`` metadata key (written by the strategy via
+             ``set_config({"account": ...})``).
+          3. Auto-probe via ``venue_binance.fetch_account_summary`` against
+             futures first, then spot. Whichever returns a valid summary wins
+             and is cached on the instance so subsequent calls don't re-probe.
+
+        Step 3 (added 2026-04-25) closes the silent-failure case where neither
+        the runner nor the strategy ever wrote ``account_type`` — the prior
+        impl returned "" and ``_maybe_report_account_state`` early-exited,
+        leaving ``/api/v1/account-state`` empty and every Portfolio KPI tile
+        stuck at $0.
+        """
         account_type = str(self.account_type or "").strip().lower()
         if account_type in {"spot", "futures"}:
             return account_type
@@ -211,6 +228,28 @@ class NautilusUIClient:
                     return value
         except Exception:  # noqa: BLE001 — metadata lookup is advisory only
             pass
+
+        venue = str(self.venue or "").strip().upper()
+        if venue == "BINANCE":
+            try:
+                try:
+                    from .venue_binance import fetch_account_summary
+                except ImportError:
+                    from venue_binance import fetch_account_summary
+                for candidate in ("futures", "spot"):
+                    try:
+                        summary = fetch_account_summary(account_type=candidate)
+                        if isinstance(summary, dict) and summary.get("net_capital_usdt") is not None:
+                            self.account_type = candidate
+                            try:
+                                self.set_metadata("config_account", candidate)
+                            except Exception:  # noqa: BLE001 — caching only
+                                pass
+                            return candidate
+                    except Exception:  # noqa: BLE001 — this account_type probably not enabled on this key
+                        continue
+            except Exception:  # noqa: BLE001 — venue_binance unavailable; fall through
+                pass
 
         return ""
 
