@@ -47,6 +47,7 @@ window.$fmt = {
 // Tiny sparkline / line path generator.
 window.$sparkPath = function(values, w, h, pad = 2) {
   if (!values || !values.length) return "";
+  if (values.length === 1) return `M${pad.toFixed(2)} ${(h / 2).toFixed(2)} L${(w - pad).toFixed(2)} ${(h / 2).toFixed(2)}`;
   const min = Math.min(...values), max = Math.max(...values);
   const rng = max - min || 1;
   const n = values.length;
@@ -63,6 +64,7 @@ window.$sparkPath = function(values, w, h, pad = 2) {
 // Build an area path too.
 window.$areaPath = function(values, w, h, pad = 2) {
   if (!values || !values.length) return "";
+  if (values.length === 1) return "";
   const min = Math.min(...values), max = Math.max(...values);
   const rng = max - min || 1;
   const n = values.length;

@@ -3305,15 +3305,18 @@ def _docker_request(method: str, path: str, timeout: int = 5) -> tuple[int, byte
     except urllib.error.HTTPError as e:
         return e.code, (e.read() or b"")
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"docker proxy unreachable: {e}")
+        raise HTTPException(status_code=503, detail=f"docker proxy unreachable: {e}")
 
 
 @app.get("/api/v1/admin/containers")
 def list_containers(_=Depends(require_auth)):
     """List docker containers with status, image, uptime, CPU, mem (when available)."""
-    code, body = _docker_request("GET", "/containers/json?all=1")
+    try:
+        code, body = _docker_request("GET", "/containers/json?all=1")
+    except HTTPException:
+        return {"containers": [], "unavailable": True, "reason": "docker-socket-proxy not configured"}
     if code != 200:
-        raise HTTPException(status_code=502, detail=f"docker proxy returned {code}")
+        return {"containers": [], "unavailable": True, "reason": f"docker proxy returned {code}"}
     try:
         arr = json.loads(body or "[]")
     except Exception as e:
