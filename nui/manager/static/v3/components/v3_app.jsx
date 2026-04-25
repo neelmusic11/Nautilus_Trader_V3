@@ -654,6 +654,15 @@ function StrategyPage({sid, setRoute, onAction}){
     }, 120);
     return ()=>clearTimeout(id);
   },[highlightSym]);
+
+  if (!s) return (
+    <div style={{padding:"48px 32px",color:"var(--text-2)",fontFamily:"var(--font-mono)",fontSize:13}}>
+      <div style={{marginBottom:8,color:"var(--text-3)",fontSize:11,textTransform:"uppercase",letterSpacing:"0.08em"}}>Strategy</div>
+      <div>Loading strategies…</div>
+      <div style={{marginTop:16}}><a style={{cursor:"pointer",color:"var(--text-2)"}} onClick={()=>setRoute("portfolio")}>← Back to Portfolio</a></div>
+    </div>
+  );
+
   const positions = NTStore.positions.filter(p=>p.strat===s.code);
   const stratAlerts = NTStore.alerts.filter(a=>a.strat===s.code);
 
