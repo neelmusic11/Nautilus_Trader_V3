@@ -51,8 +51,8 @@ def test_compose_has_no_strategy_services():
         "postgres",
         "manager",
         "binance-data-updater",   # B3
+        "health-monitor",         # B2
         # "telegram-relay",       # B1 (pending)
-        # "health-monitor",       # B2 (pending)
         # "docker-socket-proxy",  # B4 (pending)
     }
     extras = set(service_names) - PLATFORM_SERVICES

@@ -163,6 +163,68 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # ── Health Monitor — watches platform + auto-discovered strategies ─────────
+  # Reports container failures and stale PG market data via Telegram. Has
+  # read-only Docker socket access (PRIVILEGED EXCEPTION) for inspection only.
+  # No write access (no exec, no run, no create).
+  health-monitor:
+    build:
+      context: ./ops/health-monitor
+      dockerfile: Dockerfile
+    image: nt-v3-health-monitor:latest
+    container_name: nt-v3-health-monitor
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      manager:
+        condition: service_healthy
+    volumes:
+      # PRIVILEGED EXCEPTION: read-only docker socket. Allows list/inspect of
+      # all containers (including reading their env-passed values), nothing more.
+      # Mitigations: container runs as non-root, cap_drop ALL, no-new-privileges,
+      # read_only rootfs. All credentials in this stack are file-mounted secrets,
+      # never env vars, so socket inspection cannot leak them.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    secrets:
+      - telegram_bot_token
+      - telegram_chat_id
+    environment:
+      TELEGRAM_BOT_TOKEN:    /run/secrets/telegram_bot_token
+      TELEGRAM_CHAT_ID:      /run/secrets/telegram_chat_id
+      CHECK_INTERVAL_SECS:   "30"
+      # Comma-separated platform containers to watch. Strategies are auto-
+      # discovered via the `nautilus.monitor=true` label that every overlay sets.
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater"
+      POSTGRES_CONTAINER_NAME: "nt-v3-postgres"
+      POSTGRES_DB_NAME:        "nt_trading"
+      POSTGRES_USER_NAME:      "nt_trading_ops"
+    # Join the host's docker group so the non-root user can read the socket.
+    # Auto-set by ./scripts/start.sh; falls back to 984 (Linux default).
+    group_add:
+      - "${DOCKER_GID:-984}"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/health_monitor_alive'); assert f.exists() and (time.time()-float(f.read_text().strip()))<90\" || exit 1"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 128m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # ── Binance Data Updater — keeps PG candles/funding fresh on UTC schedule ──
   binance-data-updater:
     build:
