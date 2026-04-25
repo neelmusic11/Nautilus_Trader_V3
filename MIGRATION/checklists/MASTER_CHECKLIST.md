@@ -62,8 +62,8 @@ These must complete before V3 can run on a fresh machine. Until A is done, V3 is
 - [x] **I** ✅ Apr 25 — commit f0c6f92 (README rewrite + USER_GUIDE)
 - [x] **J** ✅ Apr 25 — commit 8fbd6dc (public-endpoint smoke + CI workflow + tests/README)
 - [x] **K** ✅ Apr 25 — commit 29e980d (cutover-from-v2 gate + decommission-v2 + CUTOVER_PLAYBOOK)
-- [ ] **A3** — frontend auth flow (queued at end per operator directive)
-- [ ] **B1** — telegram-relay (queued at end per operator directive)
+- [x] **B1** ✅ Apr 25 — commit 0a30d5f (V3-native telegram-relay: zero SQLite, Strict proxy, full features)
+- [ ] **A3** — frontend auth flow (operator-deferred)
 
 ### Operational state notes (as of B3 + S2 completion)
 - V3 PG **now self-refreshes** via nt-v3-binance-data-updater (4× daily 6h, 8× daily 1h, 8× daily 5m, daily funding rates). Strategy restarts no longer hit 4h freshness gate.
