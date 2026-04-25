@@ -416,12 +416,18 @@ function BtcRegimePanel() {
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
   const acct = NTStore.account;
+  const r = NTStore.regime || {};
   const unreal = NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
   const real = NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   const mrPct = acct.marginRatio * 100;
   const mrTone = mrPct > 50 ? "var(--neg)" : mrPct > 25 ? "var(--warn)" : "var(--text)";
+  // INT-007: BTC regime KPI card now reads from live NTStore.regime (was hardcoded "A · Bull+Stable")
+  const regimeMain = r.state ? `${r.state} · ${r.stateLabel || "—"}` : "—";
+  const btcSub = r.btcPrice > 0 ?
+  `BTC ${$fmt.usd(r.btcPrice, 0)} · ATR rank ${Number.isFinite(r.atrRank) ? (r.atrRank * 100).toFixed(0) : "—"}%` :
+  "awaiting regime data…";
   return (/*#__PURE__*/
     React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), "aria-live": "polite", "aria-atomic": "false" }, /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(acct.total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
@@ -431,7 +437,7 @@ function AggKpi({ compact = false }) {
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL today"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnlToday >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnlToday)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realised ", $fmt.signedUsd(real), " \xB7 unreal ", $fmt.signedUsd(unreal))), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL 7d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "rolling window")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Open positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, openN), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "BTC regime"), /*#__PURE__*/React.createElement("div", { className: "k-v", style: { fontFamily: "var(--font-mono)" } }, "A \xB7 Bull+Stable"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "BTC 68,120 \xB7 ATR rank 28%"))
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "BTC regime"), /*#__PURE__*/React.createElement("div", { className: "k-v", style: { fontFamily: "var(--font-mono)" } }, regimeMain), /*#__PURE__*/React.createElement("div", { className: "k-s" }, btcSub))
     ));
 
 }

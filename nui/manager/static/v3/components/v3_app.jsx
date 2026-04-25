@@ -416,12 +416,18 @@ function BtcRegimePanel(){
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
   const acct = NTStore.account;
+  const r = NTStore.regime || {};
   const unreal = NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
   const real = NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   const mrPct = acct.marginRatio*100;
   const mrTone = mrPct>50 ? "var(--neg)" : mrPct>25 ? "var(--warn)" : "var(--text)";
+  // INT-007: BTC regime KPI card now reads from live NTStore.regime (was hardcoded "A · Bull+Stable")
+  const regimeMain = r.state ? `${r.state} · ${r.stateLabel || "—"}` : "—";
+  const btcSub = (r.btcPrice > 0)
+    ? `BTC ${$fmt.usd(r.btcPrice,0)} · ATR rank ${(Number.isFinite(r.atrRank)?(r.atrRank*100).toFixed(0):"—")}%`
+    : "awaiting regime data…";
   return (
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
       <div className="kpi"><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(acct.total,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
@@ -431,7 +437,7 @@ function AggKpi({compact=false}){
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
       <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
-      <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>A · Bull+Stable</div><div className="k-s">BTC 68,120 · ATR rank 28%</div></div>
+      <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>{regimeMain}</div><div className="k-s">{btcSub}</div></div>
     </div>
   );
 }
