@@ -1041,9 +1041,12 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                   </div>
                 </> : <span className="dim">—</span>}
               </td>
-              <td className="r mono dim" title={p.stop ? `Stop is ${atrMult.toFixed(2)}× ATR from LTP` : "No stop · spot or SL managed externally"}>
-                {p.atr < 0.01 ? p.atr.toFixed(4) : p.atr < 1 ? p.atr.toFixed(3) : p.atr.toFixed(2)}
-                {p.stop && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
+              <td className="r mono dim" title={p.stop && p.atr ? `Stop is ${atrMult.toFixed(2)}× ATR from LTP` : "No stop · spot or SL managed externally"}>
+                {p.atr == null ? <span className="dim">—</span>
+                  : p.atr < 0.01 ? p.atr.toFixed(4)
+                  : p.atr < 1    ? p.atr.toFixed(3)
+                  :                p.atr.toFixed(2)}
+                {p.stop && p.atr != null && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
               </td>
               <td className="r mono" style={{color: p.liq ? (liqDistPct<20 ? "var(--warn)" : "inherit") : "var(--text-3)"}}>
                 {p.liq ? <>
