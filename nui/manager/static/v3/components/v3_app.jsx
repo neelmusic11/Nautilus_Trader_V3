@@ -445,6 +445,17 @@ function AggKpi({compact=false}){
 // ===== Portfolio page =====
 function PortfolioPage({setRoute, onAction}){
   const failedEntries = NTStore.failedEntries || [];
+  // INT-008: derive heart-beat / recon chip from live NTStore (was hardcoded
+  // "all heart-beats green · last recon 42s ago")
+  const staleN     = (NTStore.manager && NTStore.manager.staleHeartbeats || []).length;
+  const reconAgoS  = (NTStore.systemHealth && NTStore.systemHealth.recon && NTStore.systemHealth.recon.lastRunS);
+  const hbDot      = staleN === 0 ? "pos" : staleN <= 2 ? "warn" : "neg";
+  const hbLabel    = staleN === 0
+    ? "all heart-beats green"
+    : `${staleN} stale heart-beat${staleN > 1 ? "s" : ""}`;
+  const reconLabel = reconAgoS != null && Number.isFinite(reconAgoS)
+    ? `last recon ${reconAgoS}s ago`
+    : "recon — pending";
   return (<>
     <div className="page-head">
       <div>
@@ -452,7 +463,9 @@ function PortfolioPage({setRoute, onAction}){
         <div className="page-title">Portfolio</div>
       </div>
       <div style={{display:"flex",gap:8,alignItems:"center"}}>
-        <span className="chip"><span className="dot pos"></span>all heart-beats green · last recon 42s ago</span>
+        <span className="chip" title={staleN > 0 ? `${staleN} strategies missed heartbeat (>120s)` : "All strategies reporting healthy heartbeats"}>
+          <span className={"dot "+hbDot}></span>{hbLabel} · {reconLabel}
+        </span>
       </div>
     </div>
     <AggKpi/>
