@@ -41,6 +41,10 @@
 | 22 | Bridge actor swallows NT `CalmarRatio.calculate_from_positions` AttributeError (NT version drift) | P2 | `a32b75d` |
 | 23 | `notifications._ensure_retry_column` PG live-migration helper restored | P1 | `fe0a741` |
 | 24 | OP: PG sequences re-synced (capital_pool_id_seq was at 1 with max id 3; verified all 39 sequences) | OP | (runtime) |
+| 25 | SDK `report_equity` PG-incompatible SQL: `MAX(a,b)` → `GREATEST(a,b)` + numeric cast on equity param | **P0** | `35cbc6d` |
+| 26 | S6 strategy: thread `initial_equity` from YAML into `NautilusUIClient` (was missing — only S6 was the holdout) | P1 | `905cb2e` |
+| 27 | StrategyKpi: removed "init $X" assigned-capital sub-text from Equity tile | P3 | `35cbc6d` |
+| 28 | OP: purged `test-s1` test fixture from PG (7 rows across 7 tables: strategies, equity_snapshots, metadata, nui_audit_log, nui_commands, nui_logs, nui_strategy_events) | OP | (runtime) |
 
 ---
 
