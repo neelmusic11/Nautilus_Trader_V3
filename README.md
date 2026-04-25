@@ -94,6 +94,7 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Production deploy (TLS, HA) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | Day-2 runbooks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Migrating from V2 | [docs/MIGRATING_FROM_V2.md](docs/MIGRATING_FROM_V2.md) |
+| V2 → V3 cutover playbook | [docs/CUTOVER_PLAYBOOK.md](docs/CUTOVER_PLAYBOOK.md) |
 | Cutting a release (GHCR pipeline) | [docs/RELEASING.md](docs/RELEASING.md) |
 | REST + SSE API | [docs/API.md](docs/API.md) |
 | Python SDK | [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) |

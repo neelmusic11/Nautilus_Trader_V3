@@ -103,10 +103,16 @@ def test_s2_runner_no_v2_path_references():
 
 
 def test_s2_overlays_use_v3_image_name():
-    """Every strategies.d/*.yml must use the V3-named runner image."""
+    """Every strategies.d/*.yml must use the V3-named runner image.
+
+    Skips on fresh clones where strategies.d/ contains only the README —
+    overlays are operator-supplied and gitignored.
+    """
     strat_d = REPO_ROOT / "strategies.d"
     overlays = list(strat_d.glob("*.yml"))
-    assert overlays, "no strategies.d/*.yml overlays present"
+    if not overlays:
+        import pytest
+        pytest.skip("no strategies.d/*.yml overlays present (operator hasn't added any yet)")
     for f in overlays:
         text = f.read_text()
         assert "image: nt-v3-nautilus-runner:latest" in text, (
