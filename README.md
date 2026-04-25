@@ -1,154 +1,119 @@
 # NT-V3
 
-> Production-ready operations dashboard for [NautilusTrader](https://nautilustrader.io) —
-> real-time P&L, risk monitoring, and remote command gateway via a React 18 web interface.
+> Self-hosted operations platform for [NautilusTrader](https://nautilustrader.io)
+> crypto strategies — real-time P&L, risk monitoring, command gateway, and
+> ops/observability stack as a single docker-compose deployment.
 
 ---
 
 ## What is this?
 
-NT-V3 is a **self-hosted dashboard** for NautilusTrader crypto futures strategies.
-It provides:
+NT-V3 is a **plug-in trading platform**: you supply your strategies, the
+platform supplies everything else.
 
-- **Live P&L** — positions update every 250 ms via Server-Sent Events
+- **Live P&L + dashboard** — React 18 SPA backed by FastAPI + Postgres,
+  positions update at 1 Hz via Server-Sent Events
+- **Strategy plugins** — drop a Docker Compose overlay into `strategies.d/`,
+  the platform discovers it via label
+- **Market-data autopilot** — the Binance data-updater keeps Postgres fresh
+  on a UTC schedule, no manual cron required
+- **Observability** — health-monitor watches every container + auto-discovered
+  strategies; routes alerts to Telegram if configured
 - **Risk circuit breaker** — armed/tripped states with portfolio-level stop
-- **Remote commands** — force exit, modify stop, reduce position from the browser
-- **Strategy management** — start/stop, heartbeat monitoring, orphan reconciliation
-- **Analytics** — Sharpe, drawdown, daily/weekly PnL, equity curve
+  via the PG `commands` queue (graceful, no `docker kill`)
+- **Remote commands** — force-exit, modify SL, reduce position from the UI
 - **Python SDK** — automate any dashboard action from external scripts
+- **Hardened by default** — non-root containers, read-only rootfs, cap-drop
+  ALL, no-new-privileges; only one container holds the docker socket
+  (Strict mode tecnativa proxy — read-only API)
 
-The stack is two Docker containers (manager + postgres) plus your existing
-NautilusTrader strategy processes.
+## Platform services (5 containers)
 
-**Where is the NUI (dashboard)?**
+| Container | Image | Purpose |
+|---|---|---|
+| `nt-v3-postgres` | postgres:16-alpine | Authoritative trade/event store |
+| `nt-v3-manager` | nt-v3-manager (built / pulled) | FastAPI dashboard + REST API + SSE stream |
+| `nt-v3-binance-data-updater` | nt-v3-binance-data-updater | UTC-scheduled candle/funding refresh |
+| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies; Telegram alerts |
+| `nt-v3-docker-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Strict-mode read-only Docker API gateway |
 
-```
-nui/
-├── manager/       ← FastAPI backend (REST API + SSE stream)
-│   └── static/v3/ ← React 18 frontend (JSX → precompiled JS)
-└── sdk/
-    └── client.py  ← Python SDK (wraps all REST endpoints)
-```
-
----
+Plus your strategies (defined in `strategies.d/*.yml`, share the
+`nt-v3-nautilus-runner` image).
 
 ## Quick start
 
 ```bash
-git clone https://github.com/your-org/NT-V3.git
+git clone https://github.com/<your-org>/NT-V3.git
 cd NT-V3
-./scripts/bootstrap.sh        # install Docker (Linux)
-./scripts/preflight.sh        # verify requirements
-./scripts/init-secrets.sh     # generate JWT + postgres secrets
-./scripts/start.sh            # pull images, build, start
+./scripts/bootstrap.sh        # install Docker (Linux) — skip if already installed
+./scripts/init-secrets.sh     # interactive: passwords, optional Telegram, optional Binance keys
+./scripts/preflight.sh        # verify hosts ports + secret files
+./scripts/start.sh            # build, bring platform up, auto-include strategies.d/*.yml
 ```
 
-Open **http://localhost:8095** → log in with the password from
-`secrets/nautilus_ui_password.secret`.
+Open **http://localhost:${NT_V3_MANAGER_PORT:-8095}** → log in with the
+password you set in `init-secrets.sh`.
 
-Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md)
+Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
----
+## Adding a strategy (BYOS)
+
+V3 ships with **zero strategy services**. Add yours by dropping a
+docker-compose overlay into `strategies.d/`:
+
+```bash
+cp examples/strategies/strategy_compose_template.yml.example strategies.d/my_btc_long.yml
+$EDITOR strategies.d/my_btc_long.yml      # set strategy_id, config path, secrets
+echo 'STRATEGIES_DIR=/abs/path/to/your/strategies' >> .env
+./scripts/start.sh                         # automatically picks it up
+```
+
+The platform/strategy contract, sample overlay, and lifecycle commands are
+in [strategies.d/README.md](strategies.d/README.md).
 
 ## Requirements
 
 | Requirement | Minimum |
-|-------------|---------|
-| OS | Ubuntu 20.04 / Debian 11 / Fedora 37 / macOS 13 / Windows 10 (WSL2) |
+|---|---|
+| OS | Linux (Debian/Ubuntu/Fedora/RHEL), macOS 13+, Windows 10/11 (WSL2) |
 | Docker | 24+ with Compose plugin |
+| Architectures | amd64, arm64 (Raspberry Pi 4/5 supported) |
 | Free disk | 20 GB |
-| RAM | 4 GB |
+| RAM | 4 GB (2 GB for platform + ~1 GB per strategy) |
 | CPU | 2 cores |
-| Port | 8095 (configurable via `.env`) |
-
----
+| Network ports | 8095 (manager), 5433 (postgres, optional) — both configurable |
 
 ## Documentation
 
-| Document | Contents |
-|----------|----------|
-| [docs/QUICKSTART.md](docs/QUICKSTART.md) | 0 → running in 10 minutes |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Component map, data flows, trust zones |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production deploy: TLS, reverse proxy, HA |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Day-2 ops: runbooks, backups, upgrades |
-| [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) | Python SDK + bridge actor guide |
-| [docs/API.md](docs/API.md) | Full REST + SSE endpoint reference |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptom → fix reference |
-| [docs/DOCKER_COMMANDS.md](docs/DOCKER_COMMANDS.md) | Docker / Compose quick reference |
-| [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) | Vendored NT core: rationale + upgrade |
+| Topic | Document |
+|---|---|
+| 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
+| Strategy plugin pattern (BYOS) | [strategies.d/README.md](strategies.d/README.md) |
+| Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
+| Architecture, trust zones | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Production deploy (TLS, HA) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+| Day-2 runbooks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
+| Migrating from V2 | [docs/MIGRATING_FROM_V2.md](docs/MIGRATING_FROM_V2.md) |
+| Cutting a release (GHCR pipeline) | [docs/RELEASING.md](docs/RELEASING.md) |
+| REST + SSE API | [docs/API.md](docs/API.md) |
+| Python SDK | [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) |
+| Symptom → fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| Docker / compose ref | [docs/DOCKER_COMMANDS.md](docs/DOCKER_COMMANDS.md) |
+| Vendored NT core | [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) |
+| Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
 
----
+## Two install paths
 
-## Integration
-
-### Connect your NautilusTrader strategy
-
-Add `nui_bridge_actor.py` to your strategy's actors list:
-
-```python
-from shared.nui_bridge_actor import NuiBridgeActor, NuiBridgeActorConfig
-
-bridge_config = NuiBridgeActorConfig(
-    pg_dsn="postgresql://nautilus:password@localhost:5432/nautilus",
-    strategy_id="my_strategy",
-    heartbeat_interval_secs=30,
-)
-
-# Add to TradingNodeConfig:
-node_config = TradingNodeConfig(
-    actors=[bridge_config],
-    ...
-)
-```
-
-The bridge actor publishes live P&L, heartbeats, and risk state to the
-dashboard via PostgreSQL NOTIFY. See [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md).
-
-### Automate with the Python SDK
-
-```python
-from nui.sdk.client import NTClient
-
-client = NTClient(base_url="http://localhost:8095", password="your_password")
-
-# Read state
-strategies = client.list_strategies()
-trades = client.get_trades("my_strategy-001")
-
-# Issue commands
-client.modify_stop("my_strategy-001", "trade_abc123", new_sl=42000.0)
-client.force_exit("my_strategy-001", "trade_abc123")
-
-# Stream events
-for event_type, payload in client.stream_events():
-    if event_type == "upnl_tick":
-        print(payload["upnl_usdt"])
-```
-
-Full example: [examples/integration_example.py](examples/integration_example.py)  
-Minimal runnable strategy: [examples/minimal_strategy.py](examples/minimal_strategy.py)
-
----
-
-## Vendored NautilusTrader
-
-This repo includes NautilusTrader **v1.224.0** in `nautilus_core/` (Python
-source, no `.git`). Strategies install it via:
-
-```bash
-pip install -e ./nautilus_core
-```
-
-To check for and apply upstream updates:
-
-```bash
-./scripts/check-upstream.sh         # shows latest available version
-./scripts/upgrade-nautilus-core.sh 1.225.0  # upgrades with auto-rollback
-```
-
-See [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) for details.
-
----
+1. **Build from source (default)** — `./scripts/start.sh` builds every image
+   locally from the cloned repo. Best for hackers and small deploys.
+2. **Pull pre-built (production)** — once your fork has cut a tagged release
+   via GitHub Actions (see [docs/RELEASING.md](docs/RELEASING.md)), operators
+   pull from GHCR:
+   ```bash
+   GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.0 \
+     docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+   ```
 
 ## Make targets
 
@@ -167,27 +132,83 @@ make shell-manager   # bash shell in manager
 make shell-postgres  # psql shell in postgres
 ```
 
----
+Plus operational scripts under `scripts/`:
+
+```bash
+./scripts/watchdog.sh           # cron-friendly liveness check
+./scripts/backup.sh             # pg_dump + retention
+./scripts/restore.sh            # interactive restore from backup
+./scripts/daily-health.sh       # DBA-style daily snapshot
+./scripts/security-audit.sh     # per-container hardening check
+./scripts/emergency-restart.sh  # graceful full-stack restart
+./scripts/migrate-v2-data.sh    # one-shot V2 → V3 historical import
+```
+
+## Connect your NautilusTrader strategy
+
+Add `nui_bridge_actor.py` to your strategy's actors list:
+
+```python
+from shared.nui_bridge_actor import NuiBridgeActor, NuiBridgeActorConfig
+
+bridge_config = NuiBridgeActorConfig(
+    pg_dsn=os.environ["POSTGRES_DSN"],     # or POSTGRES_DSN_FILE
+    strategy_id="my_strategy",
+    heartbeat_interval_secs=30,
+)
+
+node_config = TradingNodeConfig(
+    actors=[bridge_config],
+    ...
+)
+```
+
+The bridge actor publishes live P&L, heartbeats, and risk state via
+PostgreSQL NOTIFY. See [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md).
+
+## Automate with the Python SDK
+
+```python
+from nui.sdk.client import NTClient
+
+client = NTClient(base_url="http://localhost:8095", password="your_password")
+
+strategies = client.list_strategies()
+trades = client.get_trades("my_strategy-001")
+client.force_exit("my_strategy-001", "trade_abc123")
+
+for event_type, payload in client.stream_events():
+    if event_type == "upnl_tick":
+        print(payload["upnl_usdt"])
+```
 
 ## Project structure
 
 ```
 NT-V3/
-├── nui/                      ← Dashboard (manager + SDK)
-├── strategy_actor/shared/    ← 22 shared Python modules including bridge actor
-├── nautilus_core/            ← Vendored NautilusTrader 1.224.0
-├── postgres/init/            ← 21 SQL migrations
-├── scripts/                  ← Operational scripts
-├── installer/                ← Cross-platform install wrappers
-├── examples/                 ← integration_example.py, minimal_strategy.py
-├── tests/                    ← pytest test suite
-├── docs/                     ← All documentation
-├── docker-compose.yml        ← Production stack
-├── Makefile                  ← Operational shortcuts
-└── VERSION                   ← 3.0.0
+├── nui/                       ← Dashboard manager + SDK
+├── runner/                    ← nt-v3-nautilus-runner Dockerfile (shared by strategies)
+├── ops/
+│   ├── binance-data-updater/  ← B3: market-data autopilot
+│   └── health-monitor/        ← B2: container + PG-freshness watcher
+├── strategy_actor/shared/     ← Shared Python modules (bridge actor, mixins)
+├── strategies.d/              ← Operator strategy plugins (gitignored)
+├── nautilus_core/             ← Vendored NautilusTrader 1.224.0
+├── postgres/
+│   ├── init/                  ← 22 forward migrations
+│   └── rollback/              ← 22 reverse migrations + README
+├── scripts/                   ← start, stop, init-secrets, watchdog, backup, …
+├── installer/                 ← Cross-platform install wrappers
+├── examples/                  ← integration_example.py, minimal_strategy.py
+├── tests/                     ← pytest suite (90+ tests)
+├── docs/                      ← All documentation
+├── .github/workflows/         ← release.yml (GHCR multi-arch CI)
+├── docker-compose.yml         ← Platform services (no strategies)
+├── docker-compose.prod.yml    ← Override: GHCR-pull instead of local-build
+├── docker-compose.dev.yml     ← Override: dev-port + extra logging
+├── Makefile
+└── VERSION
 ```
-
----
 
 ## License
 
