@@ -2151,7 +2151,7 @@ function App(){
     <ConfirmDialog action={pending} onConfirm={onConfirmWrapped} onCancel={()=>setPending(null)}/>
     <V3.BellPopover open={notif} onClose={()=>setNotif(false)} setRoute={setRoute}
       readIds={readIds} onMarkRead={markRead} onMarkAllRead={markAllRead}/>
-    <V3.V3TweaksPanel/>
+    {/* INT-005: V3TweaksPanel mount removed (design-only feature dropped) */}
   </>);
 }
 

@@ -2150,8 +2150,8 @@ function App() {
   React.createElement(MobileBottomNav, { route: route, setRoute: setRoute, onNotif: () => setNotif(true), onKill: handleKill, unreadCount: unreadCount }), /*#__PURE__*/
   React.createElement(ConfirmDialog, { action: pending, onConfirm: onConfirmWrapped, onCancel: () => setPending(null) }), /*#__PURE__*/
   React.createElement(V3.BellPopover, { open: notif, onClose: () => setNotif(false), setRoute: setRoute,
-    readIds: readIds, onMarkRead: markRead, onMarkAllRead: markAllRead }), /*#__PURE__*/
-  React.createElement(V3.V3TweaksPanel, null)
+    readIds: readIds, onMarkRead: markRead, onMarkAllRead: markAllRead })
+
   );
 }
 

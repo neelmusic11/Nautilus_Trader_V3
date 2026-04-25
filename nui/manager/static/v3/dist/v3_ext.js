@@ -1035,62 +1035,12 @@
     );
   }
 
-  // ===== Tweaks: density + layout toggles =====
-  function V3TweaksPanel() {
-    const [active, setActive] = useState(false);
-    const [tweaks, setTweaks] = useState({
-      density: "cozy", // cozy | compact
-      tableLines: "full", // full | faint
-      kpiAccent: "off", // off | left-bar | underline
-      mono: "default" // default | tabular
-    });
-    useEffect(() => {
-      const onMsg = (e) => {
-        // Accept only messages from the same origin or a parent iframe on the
-        // same origin. The tweaks panel never needs cross-origin activation.
-        if (e.origin !== window.location.origin && e.origin !== "null") return;
-        if (e.source !== window.parent && e.source !== window) return;
-        if (e.data?.type === "__activate_edit_mode") setActive(true);
-        if (e.data?.type === "__deactivate_edit_mode") setActive(false);
-      };
-      window.addEventListener("message", onMsg);
-      // Only announce availability to the parent if we are actually embedded
-      if (window.parent && window.parent !== window) {
-        try {window.parent.postMessage({ type: "__edit_mode_available" }, window.location.origin);} catch (e) {}
-      }
-      return () => window.removeEventListener("message", onMsg);
-    }, []);
-    useEffect(() => {
-      document.documentElement.setAttribute("data-density", tweaks.density);
-      document.documentElement.setAttribute("data-table-lines", tweaks.tableLines);
-      document.documentElement.setAttribute("data-kpi-accent", tweaks.kpiAccent);
-      document.documentElement.setAttribute("data-mono", tweaks.mono);
-    }, [tweaks]);
-    if (!active) return null;
-    const opt = (k, label, vals) => /*#__PURE__*/
-    React.createElement("div", { style: { marginBottom: 12 } }, /*#__PURE__*/
-    React.createElement("div", { className: "uc dim mb", style: { fontSize: 10 } }, label), /*#__PURE__*/
-    React.createElement("div", { className: "view-seg", style: { display: "flex", flexWrap: "wrap" } },
-    vals.map((v) => /*#__PURE__*/
-    React.createElement("button", { key: v, className: tweaks[k] === v ? "on" : "", onClick: () => setTweaks((t) => ({ ...t, [k]: v })), style: { textTransform: "capitalize" } }, v.replace("-", " "))
-    )
-    )
-    );
-
-    return (/*#__PURE__*/
-      React.createElement("div", { style: { position: "fixed", right: 14, bottom: 14, width: 280, background: "var(--bg-2)", border: "1px solid var(--line-2)", borderRadius: "var(--radius)", padding: 14, zIndex: 150, boxShadow: "0 8px 32px rgba(0,0,0,0.24)" } }, /*#__PURE__*/
-      React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 } }, /*#__PURE__*/
-      React.createElement("div", { style: { fontWeight: 600, fontSize: 13 } }, "Tweaks"), /*#__PURE__*/
-      React.createElement("button", { className: "ibtn", onClick: () => {setActive(false);window.parent.postMessage({ type: "__edit_mode_dismissed" }, "*");} }, "\xD7")
-      ), /*#__PURE__*/
-      React.createElement("div", { className: "dim", style: { fontSize: 11, marginBottom: 12, lineHeight: 1.5 } }, "Layout + density knobs. Try these alongside any of the 8 themes."),
-      opt("density", "Density", ["cozy", "compact"]),
-      opt("tableLines", "Table rules", ["full", "faint"]),
-      opt("kpiAccent", "KPI accent", ["off", "left-bar", "underline"]),
-      opt("mono", "Numerals", ["default", "tabular"])
-      ));
-
-  }
+  // INT-005 (2026-04-25): V3TweaksPanel intentionally removed from deployment.
+  // Operator decision: design-only feature, dropped permanently. The CSS rules
+  // that read data-density/data-table-lines/data-kpi-accent/data-mono attrs
+  // (defined in ui_assets.py inline <style>) are preserved but never trigger
+  // since nothing sets those attrs anymore. See docs/INTEGRATION_CHECKLIST.md
+  // INT-005 + nui/manager/static/v3/components/README.md.
 
   // ===== P3-4 · Orphan control panel (HealthPage) =====
   function OrphanPanel({ onAction }) {
@@ -1248,7 +1198,7 @@
     );
   }
 
-  // Export
+  // Export — V3TweaksPanel removed per INT-005 (operator decision)
   window.V3 = {
     SSEDot, CompStatesChips, SystemStatus,
     PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
@@ -1256,7 +1206,6 @@
     RunbooksPage,
     BellPopover, SessionChip,
     AuditLog, PositionsReport, AccountReport,
-    LocksTable,
-    V3TweaksPanel
+    LocksTable
   };
 })();
