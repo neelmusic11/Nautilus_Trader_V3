@@ -71,6 +71,16 @@ write_secret trading_ops_dsn   "$PG_DSN_OPS"
 prompt_secret telegram_bot_token "Telegram bot token (for alerts)" blank-ok
 prompt_secret telegram_chat_id   "Telegram chat ID (for alerts)"   blank-ok
 
+# Binance API keys
+# Single-line keys can be pasted at the prompt. For multi-line PEM (Ed25519)
+# keys, press Enter to skip and write the file directly:
+#   cat ~/Downloads/binance_demo_key.pem > ./secrets/binance_demo_api_key.secret
+#   chmod 600 ./secrets/binance_demo_api_key.secret
+prompt_secret binance_demo_api_key    "Binance DEMO API key (paper trading)"             blank-ok
+prompt_secret binance_demo_api_secret "Binance DEMO API secret"                          blank-ok
+prompt_secret binance_live_api_key    "Binance LIVE API key (REAL FUNDS — blank = skip)" blank-ok
+prompt_secret binance_live_api_secret "Binance LIVE API secret"                          blank-ok
+
 # .env from .env.example
 if [[ ! -f .env ]]; then
   cp .env.example .env

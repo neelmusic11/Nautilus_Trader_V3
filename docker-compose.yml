@@ -54,11 +54,18 @@ secrets:
   # Strategy secrets — pg_strategy_dsn points to V3 postgres (same DB as manager)
   pg_strategy_dsn:
     file: ./secrets/pg_strategy_dsn.secret
-  # Binance Demo API keys (Ed25519 PEM private key)
+  # Binance API keys (Ed25519 PEM private key for Binance, HMAC string for legacy)
+  # Demo for paper trading, live for production. Strategy compose templates pick
+  # the right pair via BINANCE_MODE in .env (default: demo). Live files exist as
+  # empty placeholders until you populate them via ./scripts/init-secrets.sh.
   binance_demo_api_key:
-    file: /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/secrets/binance_demo_api_key.secret
+    file: ./secrets/binance_demo_api_key.secret
   binance_demo_api_secret:
-    file: /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/secrets/binance_demo_api_secret.secret
+    file: ./secrets/binance_demo_api_secret.secret
+  binance_live_api_key:
+    file: ./secrets/binance_live_api_key.secret
+  binance_live_api_secret:
+    file: ./secrets/binance_live_api_secret.secret
 
 services:
 
