@@ -40,6 +40,14 @@ def _get_dashboard_html_v3() -> str:
 <title>Nautilus Trader · v3</title>
 <link rel="stylesheet" href="/static/v3/styles.css"/>
 <style>
+  /* Hard-coded dark baseline — active before CSS variables resolve.
+     Prevents blank-white flash if styles.css loads late or theme vars
+     take a tick to apply. These are intentionally NOT var()-based. */
+  html, body { margin: 0; padding: 0; background: #0a0b0d; color: #e2e3e7; }
+  #login-overlay { background: #0a0b0d; }
+  .login-card { background: #101217; border: 1px solid #232834; border-radius: 10px; }
+  #root { background: #0a0b0d; min-height: 100vh; }
+
   /* P3-8: self-hosted fonts — no CDN dependency. Files under /static/v3/fonts/. */
   @font-face { font-family: "Inter Tight"; src: url("/static/v3/fonts/inter-tight-var.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
   @font-face { font-family: "JetBrains Mono"; src: url("/static/v3/fonts/jetbrains-mono-var.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
@@ -382,7 +390,7 @@ docker compose -f docker-compose.dev.yml up -d --force-recreate manager</div>
   </div>
 </div>
 
-<div id="root" style="display:none"></div>
+<div id="root" style="display:none"><div id="nt-loading" style="display:flex;align-items:center;justify-content:center;min-height:100vh;color:#555;font-size:13px;font-family:monospace;">Loading…</div></div>
 
 <!-- Toast container (populated by NTBus.toast) -->
 <div id="nt-toasts" role="alert" aria-live="assertive" aria-atomic="false"></div>
