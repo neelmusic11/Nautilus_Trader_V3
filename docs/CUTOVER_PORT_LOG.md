@@ -55,12 +55,12 @@
 | 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | pending |
 | 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
 | 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | `f6ec71d` |
-| 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | pending |
+| 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | `44b8e1f` |
 | 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | `1f47b00` |
 | 41 | BTC regime panel: "recent cycles" timeline missing + carry multiplier value not displayed | P1 | `ce5e3cd` |
-| 42 | Paper white theme: backgrounds incorrect; check theme assets | P2 | pending |
+| 42 | Paper white theme: backgrounds incorrect; check theme assets | P2 | `44b8e1f` |
 | 43 | Strategy page charts blank (not updating) — equity curve / sparkline / drawdown panels show no data | **P0** | `edf083d` |
-| 44 | Strategy descriptions missing logic info (regime model, entry rules, exit rules per strategy) | P2 | pending |
+| 44 | Strategy descriptions missing logic info (regime model, entry rules, exit rules per strategy) | P2 | `b552f28` |
 | 45 | Compounding capital: AUDIO realized PnL ($238) not added to strategy equity / margin / NUI tiles / broker view; capital is dynamic per compounding model, not static initial_equity. SDK now snapshots PG live_trades realized PnL at register() and adds to every report_equity. NS4 equity went from $4,097 → $4,569.38; total dashboard equity $7,591 → $8,064. | **P0** | `4ed370d` |
 | 46 | Strategy page logs panel empty / no live logs being populated; cross-check log streaming pipeline | **P0** | `8118426` |
 | 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | split into 47-A/B/C |
@@ -69,7 +69,7 @@
 | 52 | Implement modify_stop strategy handlers in S6/S11/S1V12 (NEW V3 feature — V2 never had it; needs NT modify_order API integration per strategy SL model) | P1 | deferred |
 | 53 | Add "capital blocked" column (per-leg notional + cumulative slice utilization) to ALL positions tables: dashboard Open Positions, strategy Overview Positions, Health Orphan candidates. Lets the operator see at a glance how much of each strategy's slice is locked in each open trade. | P1 | `f6ec71d` |
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | `8118426` |
-| 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | pending |
+| 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | `44b8e1f` |
 | 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | `bad3413` |
 | 51 | Health page audit: cross-check every button + function vs backend wiring; verify all tables show real data (no mock / modified); when in doubt refer to NT core engine source AND V2 stable deployment behaviour for pre-existing features | **P0** | split into 51-A/B/C |
 | 51-A | Risk envelopes table populates: publish_risk_state SQLite→PG migration + restore V2 runtime binding (bind_risk_engine + bind_nui_metadata + publish_risk_state) lost during V3 cutover | **P0** | `4940518` (Nautilus_Strategies) |
