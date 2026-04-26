@@ -581,11 +581,15 @@ window.NTStore = {
         ltp:   ltp || 0,
         pnl:   pnl || 0,
         pnlPct: pnlPct,
-        // Forward-compatible: picks up PositionMetadataMixin fields once PG surfaces them.
-        // Until then, all three stay null and render as "—".
+        // Items 38 + 53: pg_trades.fetch_open_trades enriches each row with
+        // stop_price/atr (from metadata.{SYM}_{dir}_{sl,atr}) and
+        // notional_usd/slice_pct so SL · dist / ATR(14) / Capital blocked
+        // columns render real values instead of "—".
         stop:  _firstNum(t.stop_price, t.sl_price, t.hard_floor_stop),
         atr:   _firstNum(t.atr, t.atr_value, t.metadata_atr),
         liq:   _firstNum(t.liq_price, t.liquidation_price),
+        notional: _num(t.notional_usd) || 0,
+        slicePct: _firstNum(t.slice_pct),
         recon: _mapRecon(t.recon_status),
         tif:   String(t.tif || "GTC"),
         age:   _ageFromTs(t.entry_time),

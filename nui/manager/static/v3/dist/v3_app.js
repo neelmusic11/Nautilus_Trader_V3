@@ -1088,6 +1088,11 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   React.createElement("th", { className: "r", title: "Unrealized PnL in quote currency and % of entry" }, "PnL \xB7 %"), /*#__PURE__*/
   React.createElement("th", { className: "r", title: "Stop-loss price and distance from LTP" }, "SL \xB7 dist"), /*#__PURE__*/
   React.createElement("th", { className: "r", title: "Wilder-14 ATR, quote units \u2014 used to size the stop" }, "ATR", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400 } }, "(14)")), /*#__PURE__*/
+
+
+
+
+  React.createElement("th", { className: "r", title: "Notional locked in this leg (qty \xD7 LTP) and percent of strategy's allocated slice" }, "Capital \xB7 slice"), /*#__PURE__*/
   React.createElement("th", { className: "r", title: "Liquidation price (perps only)" }, "Liq"), /*#__PURE__*/
   React.createElement("th", { className: "c", title: "Reconciliation state vs exchange" }, "Recon"), /*#__PURE__*/
   React.createElement("th", null, "Age"), /*#__PURE__*/
@@ -1148,6 +1153,16 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       p.atr < 1 ? p.atr.toFixed(3) :
       p.atr.toFixed(2),
       p.stop && p.atr != null && /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, atrMult.toFixed(1), "\xD7")
+      ), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" },
+      p.notional > 0 ? /*#__PURE__*/React.createElement(React.Fragment, null,
+      $fmt.usd(p.notional, 0), /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 10, fontFamily: "var(--font-mono)", opacity: .75,
+          color: p.slicePct != null && p.slicePct > 50 ? "var(--warn)" : "inherit" },
+        title: p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable" },
+      p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"
+      )
+      ) : /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")
       ), /*#__PURE__*/
       React.createElement("td", { className: "r mono", style: { color: p.liq ? liqDistPct < 20 ? "var(--warn)" : "inherit" : "var(--text-3)" } },
       p.liq ? /*#__PURE__*/React.createElement(React.Fragment, null,

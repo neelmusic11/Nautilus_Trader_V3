@@ -915,7 +915,18 @@
       </div>
       <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}} aria-live="polite" aria-atomic="false">
         <table className="row-tbl">
-          <thead><tr><th style={{width:1}}></th><th>Symbol</th><th>Strategy</th><th>Dir</th><th className="r">Qty</th><th className="r">Entry</th><th className="r">LTP</th><th className="r">PnL · %</th><th>Recon</th><th>Age</th>{clickable && <th className="r" style={{width:1}}></th>}</tr></thead>
+          <thead><tr>
+            <th style={{width:1}}></th>
+            <th>Symbol</th><th>Strategy</th><th>Dir</th>
+            <th className="r">Qty</th>
+            <th className="r">Entry</th>
+            <th className="r">LTP</th>
+            <th className="r">PnL · %</th>
+            {/* Item 53: capital blocked per leg + slice utilization. */}
+            <th className="r" title="Notional locked in this leg (qty × LTP) and percent of strategy slice">Capital · slice</th>
+            <th>Recon</th><th>Age</th>
+            {clickable && <th className="r" style={{width:1}}></th>}
+          </tr></thead>
           <tbody>
             {rows.map((p,i)=>{
               const rowKey = p.strat+"|"+p.sym;
@@ -973,12 +984,22 @@
                   <div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.qty(p.atr):"—"}</div>
                 </td>
                 <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
+                <td data-label="Capital · slice" className="r mono">
+                  {p.notional > 0 ? <>
+                    {$fmt.usd(p.notional, 0)}
+                    <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,
+                                   color: (p.slicePct != null && p.slicePct > 50) ? "var(--warn)" : "inherit"}}
+                         title={p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable"}>
+                      {p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"}
+                    </div>
+                  </> : <span className="dim">—</span>}
+                </td>
                 <td data-label="Recon"><span className={"chip "+({confirmed:"pos",pending:"warn",conflict:"neg",unmanaged:"info"}[p.recon])} style={{fontSize:10}}>{p.recon.toUpperCase()}</span></td>
                 <td data-label="Age" className="mono dim" style={{fontSize:11}}>{p.age}</td>
                 {clickable && <td className="r dim" style={{fontSize:14,width:1,whiteSpace:"nowrap"}}>→</td>}
               </tr>
               {isExp && (
-                <tr><td colSpan={clickable?11:10} style={{background:"var(--bg)",padding:"8px 14px"}}>
+                <tr><td colSpan={clickable?12:11} style={{background:"var(--bg)",padding:"8px 14px"}}>
                   <div className="uc dim mb" style={{fontSize:10}}>Fills · {fills.length} order event{fills.length===1?"":"s"} matched</div>
                   {fills.length === 0
                     ? <div className="dim" style={{fontSize:11,padding:4}}>No matching order events in the current 200-event window.</div>

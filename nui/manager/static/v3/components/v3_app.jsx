@@ -1088,6 +1088,11 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
           <th className="r" title="Unrealized PnL in quote currency and % of entry">PnL · %</th>
           <th className="r" title="Stop-loss price and distance from LTP">SL · dist</th>
           <th className="r" title="Wilder-14 ATR, quote units — used to size the stop">ATR<span className="dim" style={{fontWeight:400}}>(14)</span></th>
+          {/* Item 53: capital blocked per leg = qty × current_price.
+              Slice % shows how much of the strategy's YAML initial_equity
+              this leg is locking up so the operator can see at a glance
+              when a strategy is over-deployed. */}
+          <th className="r" title="Notional locked in this leg (qty × LTP) and percent of strategy's allocated slice">Capital · slice</th>
           <th className="r" title="Liquidation price (perps only)">Liq</th>
           <th className="c" title="Reconciliation state vs exchange">Recon</th>
           <th>Age</th>
@@ -1148,6 +1153,16 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                   : p.atr < 1    ? p.atr.toFixed(3)
                   :                p.atr.toFixed(2)}
                 {p.stop && p.atr != null && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
+              </td>
+              <td className="r mono">
+                {p.notional > 0 ? <>
+                  {$fmt.usd(p.notional, 0)}
+                  <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,
+                                 color: (p.slicePct != null && p.slicePct > 50) ? "var(--warn)" : "inherit"}}
+                       title={p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable"}>
+                    {p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"}
+                  </div>
+                </> : <span className="dim">—</span>}
               </td>
               <td className="r mono" style={{color: p.liq ? (liqDistPct<20 ? "var(--warn)" : "inherit") : "var(--text-3)"}}>
                 {p.liq ? <>

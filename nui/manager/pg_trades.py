@@ -339,14 +339,98 @@ def _query(sql: str, params: tuple = ()) -> list[dict]:
 # ── Public API ───────────────────────────────────────────────────────────────
 
 def fetch_open_trades(strategy_id: str | None = None) -> list[dict]:
-    """Open trades — all strategies (strategy_id=None) or one."""
+    """Open trades — all strategies (strategy_id=None) or one.
+
+    Items 38 + 53: enriches each row with the per-leg stop_price and atr
+    that strategies publish to metadata (`{SYM}_{dir}_sl` / `_atr`) plus
+    derived notional_usd and slice_pct so the dashboard's Open Positions
+    table can render the SL · dist / ATR(14) / Capital blocked columns
+    without falling back to "—".
+    """
     if strategy_id is None:
         sql = f"SELECT {_PG_COLS} FROM live_trades WHERE status='open' ORDER BY entry_ts"
         rows = _query(sql)
     else:
         sql = f"SELECT {_PG_COLS} FROM live_trades WHERE strategy_id=%s AND status='open' ORDER BY entry_ts"
         rows = _query(sql, (strategy_id,))
-    return [_pg_row_to_sqlite_shape(r) for r in rows]
+    shaped = [_pg_row_to_sqlite_shape(r) for r in rows]
+    if not shaped:
+        return shaped
+
+    sids = {row["strategy_id"] for row in shaped if row.get("strategy_id")}
+    sids_list = list(sids)
+    overlay: dict = {}
+    initial_equity_by_sid: dict = {}
+    if sids_list:
+        placeholders = ",".join(["%s"] * len(sids_list))
+        meta_rows = _query(
+            f"SELECT strategy_id, key, value FROM metadata "
+            f"WHERE strategy_id IN ({placeholders}) "
+            f"AND (key LIKE '%%_sl' OR key LIKE '%%_atr')",
+            tuple(sids_list),
+        )
+        for r in meta_rows:
+            key = str(r.get("key") or "").strip()
+            if "_" not in key:
+                continue
+            # key form: "{SYMBOL}_{long|short}_{sl|atr}"
+            parts = key.rsplit("_", 2)
+            if len(parts) != 3:
+                continue
+            sym, direction, kind = parts
+            if direction not in ("long", "short") or kind not in ("sl", "atr"):
+                continue
+            try:
+                val = float(r.get("value") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            overlay.setdefault(r["strategy_id"], {}).setdefault((sym.upper(), direction), {})[kind] = val
+        eq_rows = _query(
+            f"SELECT id, initial_equity FROM strategies WHERE id IN ({placeholders})",
+            tuple(sids_list),
+        )
+        for r in eq_rows:
+            try:
+                initial_equity_by_sid[r["id"]] = float(r.get("initial_equity") or 0.0)
+            except (TypeError, ValueError):
+                pass
+
+    for row in shaped:
+        sid = row.get("strategy_id")
+        sym = (row.get("symbol") or "").upper().split(".")[0]
+        # Live spot symbols sometimes carry the BASE only (e.g. "AUDIO"); the
+        # metadata keys use the BASE without the USDT/quote suffix. Strategies
+        # using PERP IDs (BNBUSDT-PERP.BINANCE) end up with sym like "BNBUSDT-PERP"
+        # — strip "USDT" / "USDT-PERP" to match the strategy's metadata convention.
+        sym_norm = sym
+        for suffix in ("USDT-PERP", "USDT", "USD-PERP", "USD"):
+            if sym_norm.endswith(suffix) and sym_norm != suffix:
+                sym_norm = sym_norm[: -len(suffix)]
+                break
+        direction = row.get("direction") or "long"
+        keymap = (overlay.get(sid) or {})
+        leg = keymap.get((sym, direction)) or keymap.get((sym_norm, direction)) or {}
+        stop_val = leg.get("sl")
+        atr_val = leg.get("atr")
+        if stop_val is not None:
+            row["stop_price"] = stop_val
+        if atr_val is not None:
+            row["atr"] = atr_val
+        # Capital blocked: live notional from current_price × qty (falls back
+        # to entry_price). slice_pct uses initial_equity as the denominator
+        # so the operator can see how much of the YAML-allocated slice each
+        # leg is locking up.
+        ref_price = row.get("current_price") or row.get("entry_price") or 0.0
+        qty = row.get("amount") or 0.0
+        try:
+            notional = abs(float(qty) * float(ref_price))
+        except (TypeError, ValueError):
+            notional = 0.0
+        row["notional_usd"] = notional
+        slice_eq = initial_equity_by_sid.get(sid) or 0.0
+        row["slice_pct"] = (notional / slice_eq * 100.0) if slice_eq > 0 else None
+
+    return shaped
 
 
 def fetch_trades(

@@ -915,7 +915,18 @@
     ), /*#__PURE__*/
     React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" }, "aria-live": "polite", "aria-atomic": "false" }, /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
-    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", { style: { width: 1 } }), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Dir"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/React.createElement("th", { className: "r" }, "LTP"), /*#__PURE__*/React.createElement("th", { className: "r" }, "PnL \xB7 %"), /*#__PURE__*/React.createElement("th", null, "Recon"), /*#__PURE__*/React.createElement("th", null, "Age"), clickable && /*#__PURE__*/React.createElement("th", { className: "r", style: { width: 1 } }))), /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+    React.createElement("th", { style: { width: 1 } }), /*#__PURE__*/
+    React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Dir"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "LTP"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "PnL \xB7 %"), /*#__PURE__*/
+
+    React.createElement("th", { className: "r", title: "Notional locked in this leg (qty \xD7 LTP) and percent of strategy slice" }, "Capital \xB7 slice"), /*#__PURE__*/
+    React.createElement("th", null, "Recon"), /*#__PURE__*/React.createElement("th", null, "Age"),
+    clickable && /*#__PURE__*/React.createElement("th", { className: "r", style: { width: 1 } })
+    )), /*#__PURE__*/
     React.createElement("tbody", null,
     rows.map((p, i) => {
       const rowKey = p.strat + "|" + p.sym;
@@ -973,12 +984,22 @@
       React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.qty(p.atr) : "—")
       ), /*#__PURE__*/
       React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Capital \xB7 slice", className: "r mono" },
+      p.notional > 0 ? /*#__PURE__*/React.createElement(React.Fragment, null,
+      $fmt.usd(p.notional, 0), /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 10, fontFamily: "var(--font-mono)", opacity: .75,
+          color: p.slicePct != null && p.slicePct > 50 ? "var(--warn)" : "inherit" },
+        title: p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable" },
+      p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"
+      )
+      ) : /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")
+      ), /*#__PURE__*/
       React.createElement("td", { "data-label": "Recon" }, /*#__PURE__*/React.createElement("span", { className: "chip " + { confirmed: "pos", pending: "warn", conflict: "neg", unmanaged: "info" }[p.recon], style: { fontSize: 10 } }, p.recon.toUpperCase())), /*#__PURE__*/
       React.createElement("td", { "data-label": "Age", className: "mono dim", style: { fontSize: 11 } }, p.age),
       clickable && /*#__PURE__*/React.createElement("td", { className: "r dim", style: { fontSize: 14, width: 1, whiteSpace: "nowrap" } }, "\u2192")
       ),
       isExp && /*#__PURE__*/
-      React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: clickable ? 11 : 10, style: { background: "var(--bg)", padding: "8px 14px" } }, /*#__PURE__*/
+      React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: clickable ? 12 : 11, style: { background: "var(--bg)", padding: "8px 14px" } }, /*#__PURE__*/
       React.createElement("div", { className: "uc dim mb", style: { fontSize: 10 } }, "Fills \xB7 ", fills.length, " order event", fills.length === 1 ? "" : "s", " matched"),
       fills.length === 0 ? /*#__PURE__*/
       React.createElement("div", { className: "dim", style: { fontSize: 11, padding: 4 } }, "No matching order events in the current 200-event window.") : /*#__PURE__*/
