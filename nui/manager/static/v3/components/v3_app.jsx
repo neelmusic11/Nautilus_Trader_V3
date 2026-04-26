@@ -1911,29 +1911,69 @@ function HealthPage({onAction}){
       </table>
     </div>
 
-    <div className="sect">Risk engine · recent rejections <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>last 10 · from risk_rejections table</span></div>
-    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
-      <table className="row-tbl">
-        <thead><tr>
-          <th>When</th><th>Strategy</th><th>Symbol</th><th>Reason</th><th>Detail</th>
-        </tr></thead>
-        <tbody>
-          {re.rejections.map((r,i)=>{
-            const tone = r.reason==="CIRCUIT_BREAKER"||r.reason==="INSUFFICIENT_BAL" ? "neg" : "warn";
-            return (
-              <tr key={i}>
-                <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(r.t)}</td>
-                <td className="mono" style={{fontSize:12}}>{r.strat}</td>
-                <td className="mono">{r.sym}</td>
-                <td><span className={"chip "+tone} style={{fontSize:10,fontFamily:"var(--font-mono)"}}>{r.reason}</span></td>
-                <td className="dim" style={{fontSize:12}}>{r.detail}</td>
-              </tr>
-            );
-          })}
-          {re.rejections.length===0 && <tr><td colSpan="5" style={{padding:24,textAlign:"center",color:"var(--text-3)"}}>No rejections in the last 24h.</td></tr>}
-        </tbody>
-      </table>
-    </div>
+    {/* Item 50: dedup the risk-engine rejections feed by (strategy, symbol,
+        reason-prefix) with an occurrence counter — same shape the Failed
+        Entries panel uses. Without this every poll cycle stamps a fresh
+        row for the same NOTIONAL_EXCEEDS_FREE_BALANCE on AXSUSDT,
+        burying the actually-distinct items. Refresh button forces a
+        re-fetch so the operator can pull fresh state without waiting for
+        the 30s poll cadence. */}
+    {(() => {
+      const grouped = {};
+      const order = [];
+      (re.rejections || []).forEach(r => {
+        // Reason often carries the dynamic balance ("free=3.41…") — strip
+        // those numerics so identical-shaped failures collapse together.
+        const reasonKey = String(r.reason || "")
+          .split(":")[0]
+          .replace(/\b\d+\.\d+\b/g, "*")
+          .trim();
+        const k = (r.strat||"?") + "|" + (r.sym||"?") + "|" + reasonKey;
+        if (!(k in grouped)) {
+          grouped[k] = {...r, _occurrences: 1, _firstT: r.t};
+          order.push(k);
+        } else {
+          grouped[k]._occurrences += 1;
+          if ((r.t || 0) > (grouped[k].t || 0)) {
+            const c = grouped[k]._occurrences, first = grouped[k]._firstT;
+            grouped[k] = {...r, _occurrences: c, _firstT: first};
+          }
+        }
+      });
+      const dedup = order.map(k => grouped[k]);
+      return (<>
+        <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+          <span>Risk engine · recent rejections <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{dedup.length} unique · {(re.rejections || []).length} occurrences · last 24h</span></span>
+          <button className="ibtn" style={{textTransform:"none",letterSpacing:0,fontSize:11}}
+            onClick={() => { if (window.NTBus && NTBus.refreshData) NTBus.refreshData(); }}>Refresh</button>
+        </div>
+        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+          <table className="row-tbl">
+            <thead><tr>
+              <th>Last seen</th><th className="r">Count</th><th>Strategy</th><th>Symbol</th><th>Reason</th><th>Detail</th>
+            </tr></thead>
+            <tbody>
+              {dedup.map((r,i)=>{
+                const reasonStr = String(r.reason || "");
+                const tone = reasonStr==="CIRCUIT_BREAKER"||reasonStr==="INSUFFICIENT_BAL" ? "neg" : "warn";
+                const reasonShort = reasonStr.split(":")[0] || reasonStr;
+                return (
+                  <tr key={i}>
+                    <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(r.t)}</td>
+                    <td className="r mono"><span className={"chip "+(r._occurrences>1?"warn":"info")} style={{fontSize:10}}>{r._occurrences}×</span></td>
+                    <td className="mono" style={{fontSize:12}}>{r.strat}</td>
+                    <td className="mono">{r.sym}</td>
+                    <td><span className={"chip "+tone} style={{fontSize:10,fontFamily:"var(--font-mono)"}}>{reasonShort}</span></td>
+                    <td className="dim" style={{fontSize:12}}>{r.detail}</td>
+                  </tr>
+                );
+              })}
+              {dedup.length===0 && <tr><td colSpan="6" style={{padding:24,textAlign:"center",color:"var(--text-3)"}}>No rejections in the last 24h.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </>);
+    })()}
 
     <div className="sect" style={{marginTop:0}}>System overview</div>
     {(()=>{

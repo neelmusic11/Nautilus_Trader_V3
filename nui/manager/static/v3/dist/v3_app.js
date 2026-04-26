@@ -1909,31 +1909,71 @@ function HealthPage({ onAction }) {
   })
   )
   )
-  ), /*#__PURE__*/
+  ),
 
-  React.createElement("div", { className: "sect" }, "Risk engine \xB7 recent rejections ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, "last 10 \xB7 from risk_rejections table")), /*#__PURE__*/
-  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
-  React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
-  React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
-  React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Reason"), /*#__PURE__*/React.createElement("th", null, "Detail")
-  )), /*#__PURE__*/
-  React.createElement("tbody", null,
-  re.rejections.map((r, i) => {
-    const tone = r.reason === "CIRCUIT_BREAKER" || r.reason === "INSUFFICIENT_BAL" ? "neg" : "warn";
-    return (/*#__PURE__*/
-      React.createElement("tr", { key: i }, /*#__PURE__*/
-      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(r.t)), /*#__PURE__*/
-      React.createElement("td", { className: "mono", style: { fontSize: 12 } }, r.strat), /*#__PURE__*/
-      React.createElement("td", { className: "mono" }, r.sym), /*#__PURE__*/
-      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + tone, style: { fontSize: 10, fontFamily: "var(--font-mono)" } }, r.reason)), /*#__PURE__*/
-      React.createElement("td", { className: "dim", style: { fontSize: 12 } }, r.detail)
-      ));
 
-  }),
-  re.rejections.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "5", style: { padding: 24, textAlign: "center", color: "var(--text-3)" } }, "No rejections in the last 24h."))
-  )
-  )
-  ), /*#__PURE__*/
+
+
+
+
+
+
+  (() => {
+    const grouped = {};
+    const order = [];
+    (re.rejections || []).forEach((r) => {
+      // Reason often carries the dynamic balance ("free=3.41…") — strip
+      // those numerics so identical-shaped failures collapse together.
+      const reasonKey = String(r.reason || "").
+      split(":")[0].
+      replace(/\b\d+\.\d+\b/g, "*").
+      trim();
+      const k = (r.strat || "?") + "|" + (r.sym || "?") + "|" + reasonKey;
+      if (!(k in grouped)) {
+        grouped[k] = { ...r, _occurrences: 1, _firstT: r.t };
+        order.push(k);
+      } else {
+        grouped[k]._occurrences += 1;
+        if ((r.t || 0) > (grouped[k].t || 0)) {
+          const c = grouped[k]._occurrences,first = grouped[k]._firstT;
+          grouped[k] = { ...r, _occurrences: c, _firstT: first };
+        }
+      }
+    });
+    const dedup = order.map((k) => grouped[k]);
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } }, /*#__PURE__*/
+    React.createElement("span", null, "Risk engine \xB7 recent rejections ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, dedup.length, " unique \xB7 ", (re.rejections || []).length, " occurrences \xB7 last 24h")), /*#__PURE__*/
+    React.createElement("button", { className: "ibtn", style: { textTransform: "none", letterSpacing: 0, fontSize: 11 },
+      onClick: () => {if (window.NTBus && NTBus.refreshData) NTBus.refreshData();} }, "Refresh")
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+    React.createElement("th", null, "Last seen"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Count"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Reason"), /*#__PURE__*/React.createElement("th", null, "Detail")
+    )), /*#__PURE__*/
+    React.createElement("tbody", null,
+    dedup.map((r, i) => {
+      const reasonStr = String(r.reason || "");
+      const tone = reasonStr === "CIRCUIT_BREAKER" || reasonStr === "INSUFFICIENT_BAL" ? "neg" : "warn";
+      const reasonShort = reasonStr.split(":")[0] || reasonStr;
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: i }, /*#__PURE__*/
+        React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, $fmt.ago(r.t)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (r._occurrences > 1 ? "warn" : "info"), style: { fontSize: 10 } }, r._occurrences, "\xD7")), /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontSize: 12 } }, r.strat), /*#__PURE__*/
+        React.createElement("td", { className: "mono" }, r.sym), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + tone, style: { fontSize: 10, fontFamily: "var(--font-mono)" } }, reasonShort)), /*#__PURE__*/
+        React.createElement("td", { className: "dim", style: { fontSize: 12 } }, r.detail)
+        ));
+
+    }),
+    dedup.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "6", style: { padding: 24, textAlign: "center", color: "var(--text-3)" } }, "No rejections in the last 24h."))
+    )
+    )
+    )
+    );
+  })(), /*#__PURE__*/
 
   React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "System overview"),
   (() => {
