@@ -428,9 +428,27 @@ function AggKpi({compact=false}){
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
   const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);
-  const allocFree   = NTStore.strategies.reduce((a,s)=>a + Math.max(0, (s.equity || s.initEquity || 0) - (s.pnlUnrealised || 0)), 0);
-  // Wallet truth deduplicated by account_source — surfaces real Binance state
-  // for context without double-counting shared wallets.
+  // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
+  // per strategy so the three top tiles are internally consistent (Total =
+  // Free + Used). Prior version mixed slice math (Total) with futures-wallet
+  // truth (Free/Used), so $4,633 + $185 ≠ $7,593 — the operator caught it.
+  // Per-strategy used = sum of |qty × ltp| for that strategy's open legs.
+  // Per-strategy free = max(0, slice − used). Aggregated across strategies.
+  const usedByStrat = {};
+  (NTStore.positions || []).forEach(p => {
+    const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
+    usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
+  });
+  let allocUsed = 0, allocFree = 0;
+  NTStore.strategies.forEach(s => {
+    const slice = s.equity || s.initEquity || 0;
+    const used  = usedByStrat[s.code] || 0;
+    allocUsed += used;
+    allocFree += Math.max(0, slice - used);
+  });
+  // Wallet truth deduplicated by account_source — kept as a sub-line for
+  // per-account margin ratio context (futures uses leveraged margin so
+  // wallet's "used" is far smaller than position notional).
   const walletSeen = {};
   let walletTotal = 0, walletFree = 0, walletUsed = 0;
   Object.keys((NTData && NTData._accountState && NTData._accountState.strategies) || {}).forEach(sid => {
@@ -442,12 +460,11 @@ function AggKpi({compact=false}){
     walletFree  += Number(a.balance_free)  || 0;
     walletUsed  += Number(a.margin_used)   || 0;
   });
-  const usedMargin = NTStore.strategies.reduce((a,s)=>a + Math.max(0, (s.equity || 0) - ((s.equity || 0) - (s.pnlUnrealised || 0))), 0);
   const marginRatio = walletTotal > 0 ? walletUsed / walletTotal : 0;
   const mrPct = marginRatio * 100;
   const mrTone = mrPct>50 ? "var(--neg)" : mrPct>25 ? "var(--warn)" : "var(--text)";
   const walletTip = walletTotal > 0
-    ? `Binance wallet (deduped by account): total ${$fmt.usd(walletTotal,0)} · free ${$fmt.usd(walletFree,0)} · used ${$fmt.usd(walletUsed,0)}`
+    ? `Binance futures wallet (deduped by account): total ${$fmt.usd(walletTotal,0)} · free ${$fmt.usd(walletFree,0)} · used ${$fmt.usd(walletUsed,0)}`
     : "Wallet truth not yet published — waiting on first heartbeat";
   // INT-007: BTC regime KPI card now reads from live NTStore.regime (was hardcoded "A · Bull+Stable")
   const regimeMain = r.state ? `${r.state} · ${r.stateLabel || "—"}` : "—";
@@ -456,10 +473,10 @@ function AggKpi({compact=false}){
     : "awaiting regime data…";
   return (
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
-      <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running · wallet {$fmt.usd(walletTotal,0)}</div></div>
-      <div className="kpi" title={walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(walletFree,0)}</div><div className="k-s">{walletTotal>0?((walletFree/walletTotal)*100).toFixed(0)+"% of wallet":"—"} · deployable</div></div>
-      <div className="kpi" title={walletTip}><div className="k-l">Used margin</div><div className="k-v tnum">{$fmt.usd(walletUsed,0)}</div><div className="k-s">{walletTotal>0?((walletUsed/walletTotal)*100).toFixed(0)+"% of wallet":"—"} · in positions</div></div>
-      <div className="kpi"><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{mrPct<25?"healthy":mrPct<50?"elevated":"at risk"} · liquidation &gt;80%</div></div>
+      <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+      <div className="kpi" title={"Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+      <div className="kpi" title={"Sum of |qty × LTP| across all open positions. " + walletTip}><div className="k-l">In positions</div><div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div><div className="k-s">{allocEquity>0?((allocUsed/allocEquity)*100).toFixed(0)+"% of total":"—"} · open notional</div></div>
+      <div className="kpi" title={walletTip}><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
       <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
@@ -471,6 +488,27 @@ function AggKpi({compact=false}){
 // ===== Portfolio page =====
 function PortfolioPage({setRoute, onAction}){
   const failedEntries = NTStore.failedEntries || [];
+  // Dedup by (strategy, symbol) — same NOTIONAL_EXCEEDS_FREE_BALANCE
+  // on AXSUSDT firing every poll cycle was spamming the panel with N copies
+  // of the same row. Group, keep newest, expose occurrence count.
+  const dedupedFailedEntries = useMemo(() => {
+    const grouped = {};
+    const order = [];
+    failedEntries.forEach(e => {
+      const k = (e.strat || "?") + "|" + (e.sym || "?");
+      if (!(k in grouped)) {
+        grouped[k] = {...e, _occurrences: 1};
+        order.push(k);
+      } else {
+        grouped[k]._occurrences += 1;
+        if ((e.t || 0) > (grouped[k].t || 0)) {
+          const prev_count = grouped[k]._occurrences;
+          grouped[k] = {...e, _occurrences: prev_count};
+        }
+      }
+    });
+    return order.map(k => grouped[k]);
+  }, [failedEntries]);
   // INT-008: derive heart-beat / recon chip from live NTStore (was hardcoded
   // "all heart-beats green · last recon 42s ago")
   const staleN     = (NTStore.manager && NTStore.manager.staleHeartbeats || []).length;
@@ -496,21 +534,29 @@ function PortfolioPage({setRoute, onAction}){
     </div>
     <AggKpi/>
 
-    {failedEntries.length > 0 && <>
-      <div className="sect">Failed entries · action required <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{failedEntries.length} rejected · exchange gave a reason · one-click retry, retry-with-modifications, or skip</span></div>
+    <BtcRegimePanel/>
+
+    {/* FAILED ENTRIES (moved below BTC regime per operator request 2026-04-26).
+        Deduped by (strategy, symbol) — same NOTIONAL_EXCEEDS_FREE_BALANCE
+        on AXSUSDT was firing every poll cycle, spamming the panel with
+        50+ identical rows. Now shows ONE row per (strategy, symbol) with
+        an occurrences count + age of the most recent occurrence. */}
+    {dedupedFailedEntries.length > 0 && <>
+      <div className="sect">Failed entries · action required <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{dedupedFailedEntries.length} unique · {failedEntries.length} total occurrences · one-click retry, retry-with-modifications, or skip</span></div>
       <div style={{border:"1px solid color-mix(in oklab, var(--warn) 30%, var(--line))",background:"var(--bg-2)",overflow:"auto"}}>
         <table className="row-tbl">
           <thead><tr>
-            <th>When</th><th>Strategy</th><th>Symbol</th><th>Side</th>
+            <th>Last seen</th><th className="r">Count</th><th>Strategy</th><th>Symbol</th><th>Side</th>
             <th className="r">Qty</th><th className="r">Px</th><th>Error</th><th className="r">Actions</th>
           </tr></thead>
           <tbody>
-            {failedEntries.map(e=>(
+            {dedupedFailedEntries.map(e=>(
               <tr key={e.id}>
-                <td data-label="When" className="mono dim" style={{fontSize:11}}>{$fmt.ago(e.t)}</td>
+                <td data-label="Last seen" className="mono dim" style={{fontSize:11}}>{$fmt.ago(e.t)}</td>
+                <td data-label="Count" className="r mono"><span className={"chip "+(e._occurrences>1?"warn":"info")} style={{fontSize:10}}>{e._occurrences}×</span></td>
                 <td data-label="Strategy" className="mono" style={{fontSize:12}}>{e.strat}</td>
                 <td data-label="Symbol" className="mono">{e.sym}</td>
-                <td data-label="Side"><span className={"chip "+(e.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{e.side}</span></td>
+                <td data-label="Side"><span className={"chip "+(String(e.side||"").includes("sell")?"neg":"pos")} style={{fontSize:10}}>{e.side||"—"}</span></td>
                 <td data-label="Qty" className="r mono">{e.qty}</td>
                 <td data-label="Px" className="r mono">{e.px}</td>
                 <td data-label="Error"><div style={{fontSize:12,color:"var(--warn)",fontFamily:"var(--font-mono)"}}>{e.err}</div><div className="dim" style={{fontSize:11,marginTop:2}}>{e.hint}</div></td>
@@ -568,8 +614,6 @@ function PortfolioPage({setRoute, onAction}){
       </div>
     </>}
 
-    <BtcRegimePanel/>
-
     <div className="sect">Strategies</div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
       <table className="row-tbl">
@@ -624,7 +668,15 @@ function PortfolioPage({setRoute, onAction}){
                 <td data-label="PnL today" className="r mono tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</td>
                 <td data-label="Unreal" className="r mono tnum dim">{$fmt.signedUsd(s.pnlUnrealised)}</td>
                 <td data-label="7d" className="r mono tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</td>
-                <td data-label="Positions" className="r mono">{s.openPositions}<span className="dim"> · {s.maxLong}L/{s.maxShort}S</span></td>
+                <td data-label="Positions" className="r mono">{(() => {
+                  // ACTUAL long/short count from open_trades — was previously
+                  // showing s.maxLong/s.maxShort which are config caps
+                  // (hardcoded to 0 in _transformStrategies, never enriched).
+                  const stratPos = (NTStore.positions || []).filter(p => p.strat === s.code);
+                  const longN = stratPos.filter(p => p.dir === "long").length;
+                  const shortN = stratPos.filter(p => p.dir === "short").length;
+                  return <>{stratPos.length}<span className="dim"> · {longN}L/{shortN}S</span></>;
+                })()}</td>
                 <td data-label="Trend" className="c"><div style={{display:"inline-block",color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}><Spark values={curve.slice(-30)} w={90} h={22}/></div></td>
                 <td data-label="Actions" className="r" onClick={e=>e.stopPropagation()}>
                   <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
@@ -830,7 +882,12 @@ function StrategyKpi({s, view}){
       <div className="kpi"><div className="k-l">Equity</div><div className="k-v tnum">{$fmt.usd(s.equity,0)}</div><div className="k-s">live + open uPnL</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(s.pnlRealisedToday)} · unreal {$fmt.signedUsd(s.pnlUnrealised)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</div><div className="k-s">{$fmt.pct(s.pnl7dPct)}</div></div>
-      <div className="kpi"><div className="k-l">Positions</div><div className="k-v tnum">{s.openPositions}</div><div className="k-s">max {s.maxLong}L / {s.maxShort}S</div></div>
+      <div className="kpi">{(() => {
+        const stratPos = (NTStore.positions || []).filter(p => p.strat === s.code);
+        const longN = stratPos.filter(p => p.dir === "long").length;
+        const shortN = stratPos.filter(p => p.dir === "short").length;
+        return <><div className="k-l">Positions</div><div className="k-v tnum">{stratPos.length}</div><div className="k-s">{longN}L / {shortN}S open</div></>;
+      })()}</div>
       <div className="kpi"><div className="k-l">Last signal</div><div className="k-v" style={{fontFamily:"var(--font-mono)",fontSize:17}}>{$fmt.ago(s.lastSignal)}</div><div className="k-s">{s.trades} trades total</div></div>
       {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{s.mdd.toFixed(1)}%</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
     </div>
@@ -1036,8 +1093,8 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
               <td className="mono dim" style={{fontSize:11}}>{String(i+1).padStart(2,"0")}</td>
               <td className="mono" style={{fontWeight:500}}>{p.sym}</td>
               <td><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
-              <td className="r mono">{p.qty}</td>
-              <td className="r mono">{p.entry}</td>
+              <td className="r mono">{$fmt.qty(p.qty)}</td>
+              <td className="r mono">{$fmt.qty(p.entry)}</td>
               <td className="r mono" style={{fontWeight:500}}>
                 {(() => {
                   // Staleness dot: green ≤30s, amber 30–120s, red >120s, grey null.
@@ -1053,7 +1110,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                   return <span className={"chip "+cls} title={tip}
                     style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
                 })()}
-                {p.ltp}
+                {$fmt.qty(p.ltp)}
               </td>
               <td className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>
                 {$fmt.signedUsd(p.pnl)}

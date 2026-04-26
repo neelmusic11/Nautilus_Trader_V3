@@ -25,6 +25,22 @@ window.$fmt = {
     if (!Number.isFinite(n)) return "—";
     return n.toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
   },
+  // Smart 3-decimal price/qty rounding requested 2026-04-26.
+  // Default 3 dp, but preserve significance for sub-0.001 values
+  // (PEPE-class tokens) by widening to whatever significant digits
+  // the value actually carries. Uses comma grouping for large numbers.
+  qty(n, maxDp = 3) {
+    if (!Number.isFinite(n)) return "—";
+    const abs = Math.abs(n);
+    let dp = maxDp;
+    if (abs > 0 && abs < 0.001) {
+      // Preserve at least 4 significant digits even for sub-millimal values.
+      const exp = Math.floor(Math.log10(abs));
+      dp = Math.max(maxDp, -exp + 3);
+      dp = Math.min(dp, 12);
+    }
+    return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: dp });
+  },
   ago(t) {
     if (!t || !Number.isFinite(t)) return "—";
     const s = Math.max(0, (Date.now() - t) / 1000);

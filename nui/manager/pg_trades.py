@@ -424,10 +424,17 @@ def counts(strategy_id: str) -> dict[str, int]:
 
 
 def fetch_closed_pnl_series(strategy_id: str) -> list[dict]:
-    """Closed trades' pnl metrics for performance endpoints."""
+    """Closed trades' pnl metrics for performance endpoints.
+
+    STATUS-WIDEN 2026-04-26: include 'reconciled_closed' alongside 'closed'.
+    The V2 migration left ~42 rows in `reconciled_closed` state — without
+    them the /profit endpoint missed all pre-cutover trades, so the dashboard
+    7d / MTD PnL tiles silently undercounted.
+    """
     rows = _query(
         f"SELECT {_PG_COLS} FROM live_trades "
-        "WHERE strategy_id=%s AND status='closed' ORDER BY entry_ts",
+        "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
+        "ORDER BY entry_ts",
         (strategy_id,),
     )
     return [_pg_row_to_sqlite_shape(r) for r in rows]

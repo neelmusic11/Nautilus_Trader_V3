@@ -1357,6 +1357,16 @@ def get_profit(sid: str, _=Depends(_check_strategy_exists)):
     else:
         sharpe = 0.0
 
+    # PERIOD-PNL 2026-04-26: bucket pnl_abs by exit time so the dashboard's
+    # PnL today / 7d / MTD tiles populate. Frontend already reads these
+    # field names — they were just missing from the response.
+    today_start_utc = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    seven_d_ago     = (datetime.utcnow() - timedelta(days=7)).isoformat()
+    mtd_start_utc   = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    profit_today = sum((r["pnl_abs"] or 0) for r in closed if (r.get("exit_time") or "") >= today_start_utc)
+    profit_7d    = sum((r["pnl_abs"] or 0) for r in closed if (r.get("exit_time") or "") >= seven_d_ago)
+    profit_mtd   = sum((r["pnl_abs"] or 0) for r in closed if (r.get("exit_time") or "") >= mtd_start_utc)
+
     return {
         "trade_count":      len(pnls),
         "closed_count":     len(pnls),
@@ -1373,6 +1383,11 @@ def get_profit(sid: str, _=Depends(_check_strategy_exists)):
         "sharpe":           round(sharpe, 3),
         "best_pair":        _best_pair(closed),
         "worst_pair":       _worst_pair(closed),
+        # Frontend strategies-table aliases (drive PnL today / 7d / MTD tiles).
+        "profit_today":           round(profit_today, 4),
+        "profit_today_realized":  round(profit_today, 4),
+        "profit_7d":              round(profit_7d, 4),
+        "profit_mtd":             round(profit_mtd, 4),
     }
 
 

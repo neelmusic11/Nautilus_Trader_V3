@@ -951,8 +951,8 @@
                 </td>
                 <td data-label="Strategy" className="mono" style={{fontSize:12}}>{p.strat}</td>
                 <td data-label="Dir"><span className={"chip "+(p.dir==="long"?"pos":"neg")} style={{fontSize:10}}>{p.dir.toUpperCase()}</span></td>
-                <td data-label="Qty" className="r mono">{p.qty}</td>
-                <td data-label="Entry" className="r mono">{p.entry}<div className="dim" style={{fontSize:10}}>stop {p.stop!=null?$fmt.usd(p.stop):"—"}</div></td>
+                <td data-label="Qty" className="r mono">{$fmt.qty(p.qty)}</td>
+                <td data-label="Entry" className="r mono">{$fmt.qty(p.entry)}<div className="dim" style={{fontSize:10}}>stop {p.stop!=null?$fmt.qty(p.stop):"—"}</div></td>
                 <td data-label="LTP" className="r mono">
                   {(() => {
                     // Staleness dot (synced with StrategyOverview): green ≤30s,
@@ -969,8 +969,8 @@
                     return <span className={"chip "+cls} title={tip}
                       style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
                   })()}
-                  {p.ltp}
-                  <div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.num(p.atr):"—"}</div>
+                  {$fmt.qty(p.ltp)}
+                  <div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.qty(p.atr):"—"}</div>
                 </td>
                 <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
                 <td data-label="Recon"><span className={"chip "+({confirmed:"pos",pending:"warn",conflict:"neg",unmanaged:"info"}[p.recon])} style={{fontSize:10}}>{p.recon.toUpperCase()}</span></td>
