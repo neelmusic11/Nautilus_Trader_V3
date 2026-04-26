@@ -598,3 +598,21 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
 :root[data-theme="pebble"] .topbar { background: rgba(255,255,255,0.8); backdrop-filter: blur(12px); }
 :root[data-theme="pebble"] .nav-item.active { background: var(--bg-2); }
 :root[data-theme="pebble"] .tbl th { background: var(--bg-4); }
+
+/* Item 39: brief flash on the row matching the symbol the operator
+   navigated from. The highlight stays applied as long as the URL
+   carries the pos= segment, so the operator can re-anchor by clicking
+   the link again; the keyframe animation is a one-shot pulse on
+   first paint so the row is impossible to miss. */
+@keyframes posPulse {
+    0%   { background: color-mix(in oklab, var(--accent) 36%, transparent); box-shadow: inset 3px 0 0 0 var(--accent); }
+    100% { background: color-mix(in oklab, var(--accent) 8%,  transparent); box-shadow: inset 3px 0 0 0 var(--accent); }
+}
+.row-tbl tr.pos-highlight {
+    background: color-mix(in oklab, var(--accent) 8%, transparent);
+    box-shadow: inset 3px 0 0 0 var(--accent);
+    animation: posPulse 1.6s ease-out 1;
+}
+.row-tbl tr.pos-highlight td {
+    background: transparent;
+}
