@@ -71,7 +71,10 @@
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | `8118426` |
 | 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | pending |
 | 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | pending |
-| 51 | Health page audit: cross-check every button + function vs backend wiring; verify all tables show real data (no mock / modified); when in doubt refer to NT core engine source AND V2 stable deployment behaviour for pre-existing features | **P0** | pending |
+| 51 | Health page audit: cross-check every button + function vs backend wiring; verify all tables show real data (no mock / modified); when in doubt refer to NT core engine source AND V2 stable deployment behaviour for pre-existing features | **P0** | split into 51-A/B/C |
+| 51-A | Risk envelopes table populates: publish_risk_state SQLite→PG migration + restore V2 runtime binding (bind_risk_engine + bind_nui_metadata + publish_risk_state) lost during V3 cutover | **P0** | `4940518` (Nautilus_Strategies) |
+| 51-B | /api/v1/risk/rejections translates NT actor name → manager sid (mirrors item 29 fix on /reports/failed-entries) | **P0** | `0d477b2` |
+| 51-C | Remaining environmental Health-page items: KILL SWITCH cap_reset_halt missing, container RESTART/STOP 502 (docker-socket-proxy permission), BACKUP 503 (pg_dump unavailable), DOWNLOAD LOGS / RUN NOW silent (covered by Fix #7/#8). DEFERRED — operator-decision items, not regressions. | P1 | deferred |
 
 ---
 
