@@ -538,7 +538,13 @@ class NautilusUIClient:
         now_str = datetime.utcfromtimestamp(now).strftime("%Y-%m-%d %H:%M")
 
         try:
-            self.heartbeat(status="online")
+            # Fix #3: previously hardcoded status="online" overwrote the
+            # "paused" state every poll cycle (3 min). The pause command
+            # set _paused=True + wrote status="paused" once, then the next
+            # heartbeat reset it back to "online" — operator's PAUSE click
+            # appeared to never take effect on the dashboard, and the
+            # action button never toggled to RESUME. Honour _paused.
+            self.heartbeat(status="paused" if self._paused else "online")
         except Exception:  # noqa: BLE001 — heartbeat is fire-and-forget; never block the strategy poll loop
             pass
         try:
