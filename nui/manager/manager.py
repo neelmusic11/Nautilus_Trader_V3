@@ -3686,12 +3686,16 @@ def get_failed_entries(
     since_ns = int((datetime.now(timezone.utc) - timedelta(hours=hours)).timestamp() * 1e9)
     try:
         with get_db() as db:
+            # Item 40: dismissed_at column added by 30_order_events_dismissal.sql.
+            # Operator-cleared rows drop out of the panel here, server-side, so
+            # the queue stays clean across browser reloads + multiple operators.
             rows = db.execute("""
-                SELECT event_type, strategy_id, instrument_id, client_order_id,
+                SELECT id, event_type, strategy_id, instrument_id, client_order_id,
                        side, order_type, quantity, avg_px, reason, ts_event
                 FROM order_events
                 WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
                   AND ts_event >= ?
+                  AND dismissed_at IS NULL
                 ORDER BY ts_event DESC
                 LIMIT ?
             """, (since_ns, limit)).fetchall()
@@ -3712,9 +3716,12 @@ def get_failed_entries(
         nt_actor = r.get("strategy_id")
         manager_sid = actor_to_sid.get(str(nt_actor), nt_actor)
         entries.append({
-            "id":     r.get("client_order_id") or f"evt-{int(time.time()*1e6)}",
-            "strat":  manager_sid,
-            "sym":    r.get("instrument_id"),
+            "id":         r.get("client_order_id") or f"evt-{int(time.time()*1e6)}",
+            # Item 40: row id needed by the dismiss endpoint so the
+            # operator can clear individual rows or the whole panel.
+            "row_id":     r.get("id"),
+            "strat":      manager_sid,
+            "sym":        r.get("instrument_id"),
             "side":   str(r.get("side") or "").lower(),
             "qty":    float(r.get("quantity") or 0),
             "px":     float(r.get("avg_px") or 0),
@@ -3726,6 +3733,74 @@ def get_failed_entries(
             "order_type": r.get("order_type"),
         })
     return {"entries": entries, "count": len(entries)}
+
+
+@app.post("/api/v1/reports/failed-entries/dismiss")
+def dismiss_failed_entries(
+    body: dict,
+    _=Depends(require_auth),
+    _csrf=Depends(require_csrf_token),
+):
+    """Item 40: dismiss one or more rows from the Failed Entries panel.
+
+    Operator-clearable, server-side, durable across browser reloads and
+    visible to every operator (not localStorage-private). Two payload
+    shapes accepted:
+
+      {"row_ids": [123, 456, ...]}        # exact rows
+      {"strategy": "ns4...", "symbol": "AXSUSDT.BINANCE"}   # whole group
+      {"all": true}                       # bulk-clear every visible
+                                          # rejection in the last 24h
+
+    "Dismissal" sets order_events.dismissed_at = now(); the row stays in
+    the audit log forever, just stops appearing in the panel. There is
+    no undo from the UI; an operator who wants to resurface a row can
+    UPDATE order_events SET dismissed_at = NULL directly.
+    """
+    row_ids = body.get("row_ids") or []
+    strategy = (body.get("strategy") or body.get("strategy_id") or "").strip()
+    symbol   = (body.get("symbol") or "").strip()
+    clear_all = bool(body.get("all"))
+
+    if not (row_ids or (strategy and symbol) or clear_all):
+        raise HTTPException(400, "Provide row_ids, (strategy, symbol), or all=true")
+
+    # Translate manager sid → NT actor name for the WHERE clause (order_events
+    # stores the NT runtime StrategyId — same direction as item 51-B).
+    sid_to_actor: dict = {}
+    with get_db() as db:
+        if strategy:
+            map_rows = db.execute(
+                "SELECT strategy_id, value FROM metadata WHERE key=?",
+                ("nt_strategy_id",),
+            ).fetchall()
+            sid_to_actor = {str(r["strategy_id"]): str(r["value"]) for r in map_rows}
+            actor = sid_to_actor.get(strategy, strategy)
+
+        if row_ids:
+            placeholders = ",".join(["?"] * len(row_ids))
+            db.execute(
+                f"UPDATE order_events SET dismissed_at = now() "
+                f"WHERE id IN ({placeholders}) AND dismissed_at IS NULL",
+                list(row_ids),
+            )
+        elif strategy and symbol:
+            db.execute(
+                "UPDATE order_events SET dismissed_at = now() "
+                "WHERE strategy_id = ? AND instrument_id = ? AND dismissed_at IS NULL "
+                "AND event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')",
+                (actor, symbol),
+            )
+        elif clear_all:
+            since_ns = int((datetime.now(timezone.utc) - timedelta(hours=24)).timestamp() * 1e9)
+            db.execute(
+                "UPDATE order_events SET dismissed_at = now() "
+                "WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED') "
+                "AND ts_event >= ? AND dismissed_at IS NULL",
+                (since_ns,),
+            )
+        db.commit()
+    return {"status": "ok"}
 
 
 # ═════════════════════════════════════════════════════════════════════════════

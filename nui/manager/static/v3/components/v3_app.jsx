@@ -542,7 +542,20 @@ function PortfolioPage({setRoute, onAction}){
         50+ identical rows. Now shows ONE row per (strategy, symbol) with
         an occurrences count + age of the most recent occurrence. */}
     {dedupedFailedEntries.length > 0 && <>
-      <div className="sect">Failed entries · action required <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{dedupedFailedEntries.length} unique · {failedEntries.length} total occurrences · one-click retry, retry-with-modifications, or skip</span></div>
+      <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+        <span>Failed entries · action required <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{dedupedFailedEntries.length} unique · {failedEntries.length} total occurrences · one-click retry, retry-with-modifications, or skip</span></span>
+        {/* Item 40: bulk-clear the whole panel after the underlying issue
+            is fixed. Server-side dismissal (durable across reloads). */}
+        <button className="ibtn warn" style={{textTransform:"none",letterSpacing:0,fontSize:11}}
+          onClick={()=>onAction({
+            title:"Clear failed-entries queue",
+            scope:`${dedupedFailedEntries.length} unique · ${failedEntries.length} occurrences`,
+            severity:"low",
+            description:"Mark every visible rejection as dismissed. Use after the underlying cause (margin, whitelist, stale price) is resolved and the panel should reset.",
+            effects:[`${failedEntries.length} order_events rows: dismissed_at = now()`,"Panel clears immediately","Audit trail preserved (dismissed rows still in PG)","No undo via UI"],
+            confirmLabel:"Clear all",
+          })}>Clear queue</button>
+      </div>
       <div style={{border:"1px solid color-mix(in oklab, var(--warn) 30%, var(--line))",background:"var(--bg-2)",overflow:"auto"}}>
         <table className="row-tbl">
           <thead><tr>
@@ -601,8 +614,13 @@ function PortfolioPage({setRoute, onAction}){
                       scope:e.strat+" · "+e.sym,
                       severity:"low",
                       _id: e.id,
-                      description:"Drop this rejection from the action-required queue. The signal was already lost; this only clears the row so it stops demanding attention.",
-                      effects:["Row removed from failed-entries","Logged to audit as 'skipped by operator'","Strategy state unchanged"],
+                      // Item 40: thread row_id + symbol + sid so the dispatch
+                      // can dismiss server-side via /reports/failed-entries/dismiss.
+                      _row_id: e._row_id,
+                      _symbol: e.sym,
+                      _strategyId: e._strategyId,
+                      description:"Drop this (strategy, symbol) group from the action-required queue. Server-side dismissal — visible to every operator and durable across browser reloads.",
+                      effects:["Row(s) removed from failed-entries panel","order_events.dismissed_at set to now()","Strategy state unchanged","No undo via UI"],
                       confirmLabel:"Skip"
                     })}>Skip</button>
                   </div>
@@ -2282,17 +2300,38 @@ function _dispatchAction(action) {
       });
     }
     if (title === "skip failed entry") {
-      // Client-side dismiss only — persisted per-user via localStorage
-      try {
-        const key = "v3.failed.dismissed";
-        const cur = new Set(JSON.parse(localStorage.getItem(key) || "[]"));
-        if (action._id) cur.add(action._id);
-        localStorage.setItem(key, JSON.stringify([...cur]));
-      } catch (e) {}
-      NTBus.toast("Dismissed", "Entry hidden from view", "info");
-      // Re-filter the table without a round-trip
-      if (NTBus.refreshFailedEntries) NTBus.refreshFailedEntries();
+      // Item 40: server-side durable dismissal so all operators see the
+      // same cleared queue and the dismissal survives browser reloads.
+      // Falls back to localStorage if the dismiss endpoint isn't reachable
+      // so a stale frontend can still hide rows transiently.
+      const rowId = action._row_id;
+      const sym   = action._symbol;
+      const sid   = action._strategyId;
+      const dismissBody = rowId != null
+        ? { row_ids: [rowId] }
+        : (sid && sym ? { strategy: sid, symbol: sym } : null);
+      if (dismissBody && NTBus.dismissFailedEntries) {
+        return NTBus.dismissFailedEntries(dismissBody)
+          .then(() => { NTBus.toast("Dismissed", "Entry cleared from queue", "info"); })
+          .catch((e) => {
+            // Local-only fallback — preserves prior behaviour on backend outage
+            try {
+              const key = "v3.failed.dismissed";
+              const cur = new Set(JSON.parse(localStorage.getItem(key) || "[]"));
+              if (action._id) cur.add(action._id);
+              localStorage.setItem(key, JSON.stringify([...cur]));
+            } catch (_e) {}
+            NTBus.toast("Dismiss (local only)", String(e && e.message || e), "warn");
+          });
+      }
+      NTBus.toast("Dismiss failed", "Missing row id and (sid, symbol)", "warn");
       return;
+    }
+    if (title === "clear failed-entries queue") {
+      if (!NTBus.dismissFailedEntries) return;
+      return NTBus.dismissFailedEntries({ all: true })
+        .then(() => { NTBus.toast("Queue cleared", "All visible failed entries dismissed", "info"); })
+        .catch((e) => { NTBus.toast("Clear failed", String(e && e.message || e), "neg"); });
     }
 
     // ── Container ops ─────────────────────────────────────────────────────

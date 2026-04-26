@@ -1135,6 +1135,21 @@ window.NTStore = {
     // Item 46/48: re-seed the live-logs buffer (e.g. on Logs page mount).
     refreshLogs: function () { return _seedLogBuffer(); },
 
+    // Item 40: server-side durable dismissal for the Failed Entries panel.
+    // body shapes: {row_ids:[...]}, {strategy, symbol}, or {all:true}.
+    dismissFailedEntries: function (body) {
+      return apiFetch("/api/v1/reports/failed-entries/dismiss", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body || {}),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (NTBus.refreshFailedEntries) return NTBus.refreshFailedEntries().then(function () { return d; });
+          return d;
+        });
+    },
+
     // ── Per-position: modify stop / reduce / resubmit ────────────────────
     modifyStop: function (sid, tradeId, newSl) {
       return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) +
@@ -1275,6 +1290,9 @@ window.NTStore = {
               .map(function (e) {
                 return {
                   id:   e.id,
+                  // Item 40: row_id is the order_events PK, threaded through
+                  // so Skip can call /reports/failed-entries/dismiss.
+                  _row_id: e.row_id,
                   strat: e.strat ? (window.NTData && NTData._sidToCode && NTData._sidToCode[e.strat]) || e.strat : "—",
                   sym:  e.sym || "—",
                   side: e.side || "—",
