@@ -500,6 +500,10 @@ window.NTStore = {
         openPositions:      0,
         maxLong:            0,
         maxShort:           0,
+        // Item 47-B: surface capability flags so the UI can hide actions
+        // the strategy hasn't implemented (modify_stop currently has no
+        // handler in any V3 strategy — see CUTOVER_PORT_LOG item 52).
+        caps:               (s.caps && typeof s.caps === "object") ? s.caps : {},
         lastSignal:         _parseTs(s.last_heartbeat ? s.last_heartbeat * 1000 : null) || Date.now(),
         description:        s.version ? ("v" + s.version) : "",
         color:              "emerald",

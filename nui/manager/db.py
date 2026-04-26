@@ -332,6 +332,24 @@ def _decorate_strategy_row(row, now: float | None = None) -> dict:
         "status_reason": health["status_reason"],
         "action_hint": health["action_hint"],
     })
+    # Item 47-B: surface per-strategy capability flags so the UI can gate
+    # action buttons it shouldn't show. Missing key reads as false (fail
+    # closed). Mirrors _strategy_capability_enabled in commands.py.
+    sid = out.get("id")
+    caps: dict = {}
+    if sid:
+        try:
+            with get_db() as db:
+                cap_rows = db.execute(
+                    "SELECT key, value FROM metadata WHERE strategy_id=? AND key LIKE 'cap_%'",
+                    (sid,),
+                ).fetchall()
+            for r in cap_rows:
+                val = str(r["value"] or "").strip().lower()
+                caps[str(r["key"])] = val in ("1", "true", "yes", "on", "enabled")
+        except Exception:
+            caps = {}
+    out["caps"] = caps
     return out
 
 

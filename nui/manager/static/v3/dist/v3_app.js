@@ -1142,8 +1142,12 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       ), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, p.age), /*#__PURE__*/
       React.createElement("td", { className: "r" }, /*#__PURE__*/
-      React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
-      React.createElement("button", { className: "ibtn", title: "Modify stop loss", onClick: () => onAction({
+      React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } },
+
+
+
+
+      s.caps && s.caps.cap_modify_stop && /*#__PURE__*/React.createElement("button", { className: "ibtn", title: "Modify stop loss", onClick: () => onAction({
           title: "Modify stop",
           scope: s.code + " · " + p.sym,
           severity: "med",

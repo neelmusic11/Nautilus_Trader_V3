@@ -1143,7 +1143,11 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
               <td className="mono dim" style={{fontSize:11}}>{p.age}</td>
               <td className="r">
                 <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
-                  <button className="ibtn" title="Modify stop loss" onClick={()=>onAction({
+                  {/* Item 47-B: hide Stop button until the strategy
+                      registers a modify_stop handler (cap_modify_stop=true
+                      in metadata). Currently no V3 strategy ships one —
+                      tracked as item 52 in CUTOVER_PORT_LOG. */}
+                  {(s.caps && s.caps.cap_modify_stop) && <button className="ibtn" title="Modify stop loss" onClick={()=>onAction({
                     title:"Modify stop",
                     scope:s.code+" · "+p.sym,
                     severity:"med",
@@ -1168,7 +1172,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                       "Stop order cancel+replace via Actor",
                     ],
                     confirmLabel:"Modify stop"
-                  })}>Stop</button>
+                  })}>Stop</button>}
                   <button className="ibtn" title="Modify size (reduce only)" onClick={()=>onAction({
                     title:"Reduce size",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
