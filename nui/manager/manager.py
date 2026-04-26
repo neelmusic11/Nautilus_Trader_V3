@@ -1650,6 +1650,34 @@ def show_config(sid: str, _=Depends(_check_strategy_exists)):
 
 _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
 
+@app.get("/api/v1/logs")
+def get_logs_combined(
+    limit: int = Query(200, ge=1, le=1000),
+    level: Optional[str] = Query(None),
+    _=Depends(require_auth),
+):
+    """Item 46/48: aggregate log feed for the Live logs panel.
+
+    The panel previously relied entirely on SSE pushes which arrive only
+    AFTER mount, so navigating into the page from cold or refreshing
+    showed an empty buffer until the next strategy heartbeat. Returning
+    the most recent N rows here lets the frontend seed the buffer at
+    mount time so historical context is preserved across navigation.
+    """
+    if level is not None and level.upper() not in _LOG_LEVELS:
+        raise HTTPException(422, f"Invalid level '{level}'. Valid: {sorted(_LOG_LEVELS)}")
+    sql    = "SELECT id, strategy_id, ts, level, message FROM nui_logs"
+    params: list = []
+    if level and level.upper() not in ("ALL", ""):
+        sql += " WHERE level=?"
+        params.append(level.upper())
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    with get_db() as db:
+        rows = db.execute(sql, params).fetchall()
+    return {"logs": [dict(r) for r in rows], "log_count": len(rows)}
+
+
 @app.get("/api/v1/strategies/{sid}/logs")
 def get_logs(
     sid: str,

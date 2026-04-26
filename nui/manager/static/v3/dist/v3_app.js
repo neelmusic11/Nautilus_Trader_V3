@@ -1670,6 +1670,12 @@ function LogsTable({ defaultStrat } = {}) {
   const [lv, setLv] = useState("all");
   const [strat, setStrat] = useState(defaultStrat || "all");
   const [q, setQ] = useState("");
+  // Item 46/48: re-seed the buffer on mount so navigating to Logs from
+  // another tab shows historical context, not an empty list waiting for
+  // the next SSE push (3-min gap between heartbeats).
+  useEffect(() => {
+    if (window.NTBus && NTBus.refreshLogs) NTBus.refreshLogs();
+  }, []);
   const liveRows = NTData._logBuffer || [];
   const rows = useMemo(() => liveRows.filter((r) => (lv === "all" || r.lv === lv) && (strat === "all" || r.strat === strat) && (!q || r.msg.toLowerCase().includes(q.toLowerCase()))), [lv, strat, q, liveRows]);
   const stratCodes = ["all", "sys", ...new Set((NTStore.strategies || []).map((s) => s.code))];

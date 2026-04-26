@@ -459,6 +459,28 @@ window.NTStore = {
     return _sidToCode[sid] || sid;
   }
 
+  // Item 46/48: normalize a PG nui_logs row {id, strategy_id, ts, level,
+  // message} into the LogsTable shape {t, lv, strat, msg, _id}. Lowercase
+  // level so the level chip filters work; map sid → short code so the
+  // strategy filter and visible label match the rest of the UI.
+  function _normalizeLogRow(row) {
+    if (!row || typeof row !== "object") return null;
+    var ts = row.ts || row.t;
+    var tMs = (typeof ts === "number" && ts < 1e12) ? ts * 1000 : ts;
+    var sid = row.strategy_id || row.strat || "sys";
+    var lvl = String(row.level || row.lv || "info").toLowerCase();
+    if (lvl === "warning") lvl = "warn";
+    if (lvl === "error")   lvl = "err";
+    if (lvl === "debug")   lvl = "dbg";
+    return {
+      _id:   row.id,
+      t:     tMs,
+      strat: _sidToCode[sid] || sid,
+      lv:    lvl,
+      msg:   row.message || row.msg || "",
+    };
+  }
+
   // ─── Transforms ─────────────────────────────────────────────────────────
   // Each transform reads from backend response shape and writes to NTStore shape,
   // mutating NTStore.* arrays in place so V3 components pick up new data.
@@ -1109,6 +1131,9 @@ window.NTStore = {
     },
 
     refreshData: function () { return fetchAllData(); },
+
+    // Item 46/48: re-seed the live-logs buffer (e.g. on Logs page mount).
+    refreshLogs: function () { return _seedLogBuffer(); },
 
     // ── Per-position: modify stop / reduce / resubmit ────────────────────
     modifyStop: function (sid, tradeId, newSl) {
@@ -2089,12 +2114,17 @@ window.NTStore = {
       try { var d = JSON.parse(e.data); NTData._externalOrders.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
 
-    // Log events (append to last-200 rolling buffer)
+    // Log events (append to last-200 rolling buffer).
+    // Item 46/48: PG row shape is {id, strategy_id, ts, level, message}; the
+    // LogsTable component reads {t, lv, strat, msg}. Without this mapping
+    // every log push crashed the render (.toUpperCase on undefined), which
+    // is why the panel rendered empty until refresh and looked like it
+    // crashed on back-navigation.
     _sseSource.addEventListener("log", function (e) {
       try {
         var d = JSON.parse(e.data);
         NTData._logBuffer = NTData._logBuffer || [];
-        NTData._logBuffer.unshift(d);
+        NTData._logBuffer.unshift(_normalizeLogRow(d));
         if (NTData._logBuffer.length > 200) NTData._logBuffer.length = 200;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
@@ -2116,10 +2146,30 @@ window.NTStore = {
     _sseSource.addEventListener("venue_positions_snapshot", function () { fetchAllData(); });
   }
 
+  // Item 46/48: seed _logBuffer with historical rows so the Live logs
+  // panel has content immediately on first paint AND after route nav,
+  // not only after the next SSE log push.
+  function _seedLogBuffer() {
+    return apiFetch("/api/v1/logs?limit=200").then(function (r) { return r.json(); })
+      .then(function (d) {
+        var rows = (d && d.logs) || [];
+        // /api/v1/logs returns most-recent-first; LogsTable also expects
+        // newest-first (it unshift()s on each SSE push) so we keep order.
+        NTData._logBuffer = rows.map(_normalizeLogRow).filter(Boolean);
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      })
+      .catch(function (_e) { /* non-fatal: SSE will populate */ });
+  }
+  // Expose for components to call on mount.
+  window.NTBus = window.NTBus || {};
+  // (NTBus is fully initialised below; we just stash the helper now and
+  //  re-export it properly in the main NTBus block to keep it in sync.)
+
   // ─── Boot ──────────────────────────────────────────────────────────────────
   function bootApp() {
     fetchAllData().then(function () {
       connectSSE();
+      _seedLogBuffer();
       setInterval(fetchAllData, 30000);
     });
   }
