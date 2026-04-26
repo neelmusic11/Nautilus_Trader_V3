@@ -63,7 +63,10 @@
 | 44 | Strategy descriptions missing logic info (regime model, entry rules, exit rules per strategy) | P2 | pending |
 | 45 | Compounding capital: AUDIO realized PnL ($238) not added to strategy equity / margin / NUI tiles / broker view; capital is dynamic per compounding model, not static initial_equity | **P0** | pending |
 | 46 | Strategy page logs panel empty / no live logs being populated; cross-check log streaming pipeline | **P0** | pending |
-| 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | pending |
+| 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | split into 47-A/B/C |
+| 47-A | Telegram NOTIFY on every operator command outcome via nui_audit_log trigger + OPERATOR_COMMAND formatter + chat_id bootstrap | **P0** | `b70894c` |
+| 47-B | UI gates modify-stop button on cap_modify_stop capability flag (currently false on all strategies — button hidden) | **P0** | `924fff7` |
+| 52 | Implement modify_stop strategy handlers in S6/S11/S1V12 (NEW V3 feature — V2 never had it; needs NT modify_order API integration per strategy SL model) | P1 | deferred |
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | pending |
 | 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | pending |
 | 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | pending |
