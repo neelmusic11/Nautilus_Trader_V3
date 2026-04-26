@@ -2927,31 +2927,127 @@ def get_btc_regime(_=Depends(require_auth)):
     except Exception as exc:
         log.warning(f"[REGIME] BTC regime query failed (symbols={btc_symbol_candidates}, venue={venue}): {exc}")
 
-    # Minimal regime classifier (trend vs SMA200). A/B/C/D mapping is a UI
-    # convention; we map to A (bull) and D (bear) until the full ATR-rank
-    # classifier is wired.
+    # Item 41: read live regime classification + multipliers from regime_log
+    # (every strategy's regime classifier writes here). Falls back to the
+    # SMA200 sniff above if regime_log is empty (cold-boot or pre-strategy).
+    state_labels = {
+        "A": "State A (Bull + Stable)",
+        "B": "State B (Bull + Vol)",
+        "C": "State C (Bear + Stable)",
+        "D": "State D (Bear + Vol)",
+    }
     state = "—"
     label = "Loading…"
-    if btc_price > 0 and sma200 > 0:
+    long_mult = 0.0
+    short_mult = 0.0
+    history: list = []
+    try:
+        with get_db() as db:
+            latest = db.execute(
+                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            if latest:
+                state = str(latest["state"] or "—")
+                long_mult = float(latest["long_mult"] or 0.0)
+                short_mult = float(latest["short_mult"] or 0.0)
+                label = state_labels.get(state, f"State {state}")
+            cycle_rows = db.execute(
+                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "ORDER BY ts DESC LIMIT 12"
+            ).fetchall()
+            history = [
+                {
+                    "state": str(r["state"] or "—"),
+                    "long":  float(r["long_mult"] or 0.0),
+                    "short": float(r["short_mult"] or 0.0),
+                    "t":     _iso_string(r["ts"]) if r.get("ts") is not None else None,
+                }
+                for r in reversed(cycle_rows)
+            ]
+    except Exception as exc:
+        log.warning(f"[REGIME] regime_log read failed: {exc}")
+
+    if state == "—" and btc_price > 0 and sma200 > 0:
+        # Cold-boot fallback: classify from SMA200 only (B/C unreachable
+        # until the volatility classifier publishes ATR rank).
         if btc_price >= sma200:
             state = "A"
-            label = "State A (Bull)"
+            label = state_labels["A"]
         else:
             state = "D"
-            label = "State D (Bear)"
+            label = state_labels["D"]
+
+    # ATR rank: rank current 14-day TR vs the trailing 100-day distribution
+    # so the panel shows where today's volatility sits historically. 0 means
+    # the calmest quintile, 1 means the most volatile.
+    atr_rank = 0.0
+    vol_threshold = 0.6
+    try:
+        with pg.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                for symbol in btc_symbol_candidates:
+                    cur.execute(
+                        "SELECT high, low, close FROM candles WHERE symbol=%s AND venue=%s "
+                        "AND timeframe='1d' ORDER BY ts DESC LIMIT 115",
+                        (symbol, venue),
+                    )
+                    rows = cur.fetchall()
+                    if len(rows) < 30:
+                        continue
+                    closes = [float(r[2]) for r in rows if r and r[2] is not None]
+                    highs = [float(r[0]) for r in rows if r and r[0] is not None]
+                    lows = [float(r[1]) for r in rows if r and r[1] is not None]
+                    if len(closes) < 30 or len(highs) != len(closes) or len(lows) != len(closes):
+                        continue
+                    # Rows are newest-first: build TR series then Wilder-smooth.
+                    trs = []
+                    for i in range(len(closes) - 1):
+                        h, l, prev_c = highs[i], lows[i], closes[i + 1]
+                        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
+                    if len(trs) < 14:
+                        continue
+                    # 14-day Wilder ATR for the most recent 100 days.
+                    atr_series = []
+                    atr = sum(trs[:14]) / 14.0
+                    atr_series.append(atr)
+                    for tr in trs[14:114]:
+                        atr = (atr * 13 + tr) / 14.0
+                        atr_series.append(atr)
+                    if not atr_series:
+                        continue
+                    current_atr = atr_series[0]
+                    # Rank current ATR within the trailing window (high-to-low order
+                    # gives 0..1 percentile).
+                    sorted_window = sorted(atr_series)
+                    pos = sum(1 for v in sorted_window if v <= current_atr)
+                    atr_rank = pos / float(len(sorted_window))
+                    break
+    except Exception as exc:
+        log.warning(f"[REGIME] ATR rank computation failed: {exc}")
 
     return {
         "state": state,
         "stateLabel": label,
         "btcPrice": btc_price,
         "btcSma200": sma200,
-        "atrRank": 0.0,
-        "volThreshold": 0.0,
-        "longMult": 0.0,
-        "shortMult": 0.0,
+        "atrRank": atr_rank,
+        "volThreshold": vol_threshold,
+        "longMult": long_mult,
+        "shortMult": short_mult,
         "asOf": as_of_ms,
-        "history": [],
+        "history": history,
     }
+
+
+def _iso_string(value) -> Optional[str]:
+    """Best-effort ISO8601 stringification for tz-aware datetimes."""
+    if value is None:
+        return None
+    try:
+        return value.isoformat()
+    except Exception:
+        return str(value)
 
 
 @app.get("/api/v1/instrument-status")
