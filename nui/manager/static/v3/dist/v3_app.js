@@ -2061,7 +2061,12 @@ function HealthPage({ onAction }) {
     return (/*#__PURE__*/
       React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/React.createElement("h4", null, "Reconciliation \xB7 last cycle ", lastS, "s ago"), /*#__PURE__*/
       React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "All positions"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, symCount, " symbols checked \xB7 ", conflicts, " conflict", conflicts !== 1 ? "s" : "")), /*#__PURE__*/React.createElement("span", { className: "chip " + chipCls, style: { fontSize: 10 } }, chipLbl)), /*#__PURE__*/
-      React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Next auto cycle"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "in ", nextS, "s \xB7 every 60s")), /*#__PURE__*/React.createElement("button", { className: "ibtn", onClick: () => onAction({ title: "Reconcile now", scope: "all strategies", severity: "low", description: "Run reconciliation cycle against Binance." }) }, "Run now")), /*#__PURE__*/
+
+
+
+
+
+      React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Next auto cycle"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "in ", nextS, "s \xB7 every 60s")), /*#__PURE__*/React.createElement("button", { className: "ibtn", onClick: () => onAction({ title: "Reconcile all strategies", scope: "all strategies", severity: "low", description: "Run reconciliation cycle against Binance positionRisk + openOrders for every strategy.", effects: ["Fetch all open positions from exchange", "Diff vs PG live_trades snapshot", "Any drift written to reconciliation_log"], confirmLabel: "Run reconciliation" }) }, "Run now")), /*#__PURE__*/
       React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Reconciliation log"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "via PG reconciliation_log table")), /*#__PURE__*/React.createElement("button", { className: "ibtn" }, "View"))
       ));
 

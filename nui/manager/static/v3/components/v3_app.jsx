@@ -2061,7 +2061,12 @@ function HealthPage({onAction}){
         return (
           <div className="ctl-card"><h4>Reconciliation · last cycle {lastS}s ago</h4>
             <div className="ctl-row"><div><div className="ctl-t">All positions</div><div className="ctl-d">{symCount} symbols checked · {conflicts} conflict{conflicts !== 1 ? "s" : ""}</div></div><span className={"chip " + chipCls} style={{fontSize:10}}>{chipLbl}</span></div>
-            <div className="ctl-row"><div><div className="ctl-t">Next auto cycle</div><div className="ctl-d">in {nextS}s · every 60s</div></div><button className="ibtn" onClick={()=>onAction({title:"Reconcile now",scope:"all strategies",severity:"low",description:"Run reconciliation cycle against Binance."})}>Run now</button></div>
+            {/* Fix #8: title was "Reconcile now" — that branch in
+                _dispatchAction requires sid, but this button is scoped
+                to all strategies. The action fell through silently to
+                "Not yet wired". Use "Reconcile all strategies" to hit
+                the no-sid handler instead. */}
+            <div className="ctl-row"><div><div className="ctl-t">Next auto cycle</div><div className="ctl-d">in {nextS}s · every 60s</div></div><button className="ibtn" onClick={()=>onAction({title:"Reconcile all strategies",scope:"all strategies",severity:"low",description:"Run reconciliation cycle against Binance positionRisk + openOrders for every strategy.",effects:["Fetch all open positions from exchange","Diff vs PG live_trades snapshot","Any drift written to reconciliation_log"],confirmLabel:"Run reconciliation"})}>Run now</button></div>
             <div className="ctl-row"><div><div className="ctl-t">Reconciliation log</div><div className="ctl-d">via PG reconciliation_log table</div></div><button className="ibtn">View</button></div>
           </div>
         );
