@@ -45,6 +45,83 @@
 | 26 | S6 strategy: thread `initial_equity` from YAML into `NautilusUIClient` (was missing — only S6 was the holdout) | P1 | `905cb2e` |
 | 27 | StrategyKpi: removed "init $X" assigned-capital sub-text from Equity tile | P3 | `35cbc6d` |
 | 28 | OP: purged `test-s1` test fixture from PG (7 rows across 7 tables: strategies, equity_snapshots, metadata, nui_audit_log, nui_commands, nui_logs, nui_strategy_events) | OP | (runtime) |
+| 29 | Failed-entry RETRY/MODIFY uses NT actor name (`Newstrategy4dcaCTL_NTStrategy-000`) as sid → POST `/orders/resubmit` 404 | **P0** | pending |
+| 30 | EXIT ALL sends `trade_id:"all"` to `/forceexit` → 400 (endpoint expects integer trade_id) | **P0** | pending |
+| 31 | Strategy paused-state never reflected in dashboard (`s.status` stays `"running"` after `pause` cmd processed); operator can't tell if pause took effect, can repeat-pause | **P0** | pending |
+| 32 | Qty rounding fix incomplete — 7 raw `.qty`/`.px` cells across 4 tables (Logs/fills + Health unmatched-positions); only dashboard Open Positions got `$fmt.qty()` | P1 | pending |
+| 33 | `/profit` endpoint omits `profit_today/7d/mtd` fields when `trade_count==0` (early-return at [manager.py:1330](nui/manager/manager.py#L1330)) — frontend coerces to "+$0" but contract is inconsistent | P1 | pending |
+| 34 | 401 race on first paint — SPA fires `/api/v1/strategies` before login cookie applies; subsequent polls succeed but one console error per session | P2 | pending |
+| 35 | `DOWNLOAD LOGS` button silent — no backend call fires; `NTBus.downloadLogArchive(24)` is a no-op | P2 | pending |
+| 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | pending |
+| 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
+
+---
+
+## Playwright verification findings (2026-04-26 03:30 UTC)
+
+A full Playwright verification pass was run against the deployed manager at `http://localhost:8096/` after items 1-28 landed. Methodology: scripted browser drove every dashboard surface, every action button (read-only smoke + confirmation modal flow), and validated each fix end-to-end against PG truth (`live_trades`, `equity_snapshots`, `nui_commands`).
+
+### Verified WORKING (matches the fixes in items 1-28)
+
+| Surface | Evidence |
+|---|---|
+| Failed Entries panel placed below BTC Regime | DOM order: KPIs → BTC Regime → Failed Entries → Strategies → Open Positions |
+| Failed Entries deduped by `(strategy, symbol)` with COUNT | 50 raw rows → 4 rendered (`16×`, `11×`, `12×`, `11×`) |
+| Strategies-table Positions column shows actual L/S | NS4 `7 · 7L/0S`, V11 `3 · 3L/0S`, both V1 `0 · 0L/0S` — matches PG `live_trades.pos_dir` |
+| Open Positions qty rendered via `$fmt.qty()` | AUDIO `78,338.98`; zero raw decimals across all 10 rows |
+| 7D PnL column populated for ns4dca | UI shows `+$472`; `/profit` returns `profit_7d=472.3751`, `trade_count=4` |
+| AUDIO `+$238.39` closed trade backfilled and surfaces | PG: `pnl_usdt=238.39`, `exit_ts=2026-04-23 12:43`; visible in Logs & Reports → Recent reports |
+| KPI tile values internally derived | Total $7,593 = sum(equity), Free $2,942 = sum(max(0, slice−notional)), In positions $5,248 = sum(\|qty×LTP\|) |
+| 22 read-only buttons clicked OK across Portfolio/Logs/Health | Tab nav, theme toggle, strategy filters (V1/V11/NS4), log-level filters (info/warn/err/dbg), Logs sub-tabs (Live/Orders/Account/Audit/Runbooks), Health windows (6h/12h/24h/72h), REFRESH, EXPORT CSV, row expand, container LOGS dialog |
+| 7 of 18 action buttons fire backend successfully | PAUSE 200 (cmd id=19,28 done), Resume 200 (id=29 done), RECONCILE ALL 200 (×8 ids 20-27 done), CLEAR STALE 200, RESTART MANAGER 202, MIGRATE 200, VACUUM 200 |
+
+### Action button audit (commits #29-#36 above will fix these)
+
+| Action | Endpoint | HTTP | Root cause |
+|---|---|---|---|
+| RETRY failed entry | `POST /strategies/Newstrategy4dcaCTL_NTStrategy-000/orders/resubmit` | **404** | Frontend sends NT actor name as sid; manager keyed by `ns4dca_ctl_binance_nt`. Source: [v3_app.jsx:565-573](nui/manager/static/v3/components/v3_app.jsx#L565) `_strategy_id` field threaded from failed-entries row |
+| MODIFY failed entry | same | **404** | Same actor/sid mapping bug |
+| EXIT ALL strategy | `POST /strategies/{sid}/forceexit` body `{"trade_id":"all"}` | **400** | Endpoint expects integer `trade_id`. Frontend at [v3_app.jsx:688](nui/manager/static/v3/components/v3_app.jsx#L688) sends literal `"all"`; backend must iterate per-leg, or frontend must do so |
+| Strategy paused-status not reflected | n/a | 200 (cmd succeeds) | After `pause` cmd processed (status=done in nui_commands), dashboard `s.status` stays `"running"`. Operator cannot tell pause took effect; risk of double-pause. Frontend reads stale field; backend may not be publishing `state=paused` event |
+| KILL SWITCH | 4× `POST /risk/set-state {"state":"HALTED"}` | **409** | All 4 strategies lack `cap_reset_halt` capability flag in `metadata` (manager.py:1742 hard-rejects) |
+| RESET FLAG (cron) | 4× `POST /risk/set-state {"state":"ACTIVE"}` | **409** | Same `cap_reset_halt` capability gap |
+| RESTART container | `POST /admin/container/{name}/restart` | **502** | `nt-v3-docker-socket-proxy` cannot restart the manager itself (would suicide); proxy may also lack permission |
+| STOP container | `POST /admin/container/{name}/stop` | **502** | Same docker-socket-proxy gap |
+| BACKUP pg | `POST /admin/pg/backup` | **503** | Backup service not configured; `pg_dump` unavailable in manager image |
+| SKIP failed entry | n/a | by design | Adds to `localStorage["v3.failed.dismissed"]`; no backend call ([v3_app.jsx:2287](nui/manager/static/v3/components/v3_app.jsx#L2287)) |
+| DOWNLOAD LOGS | n/a | silent | Modal closes, no fetch fires; `NTBus.downloadLogArchive(24)` is a no-op |
+| RUN NOW (cron) | n/a | silent | Title `"run now"` doesn't match any handler in `_dispatchAction`; falls through to "Not yet wired" toast |
+
+### Test side-effects (cleaned up)
+
+- `s1_vd_binance_nt` paused (cmd id=19, 28) and resumed (cmd id=29) — back to running ✅
+- Manager container restarted via test (Up 2min at audit close) — recovered cleanly ✅
+- 8 reconciliation runs queued + processed against all 4 strategies ✅
+- No positions closed (all EXIT ALL clicks 400'd) ✅
+
+### Fix-gap inventory (raw `.qty`/`.px` cells)
+
+| File | Line | Cell | Visible value |
+|---|---|---|---|
+| [v3_app.jsx](nui/manager/static/v3/components/v3_app.jsx#L560) | 560 | Failed Entries `e.qty` | raw |
+| [v3_app.jsx](nui/manager/static/v3/components/v3_app.jsx#L1373) | 1373 | fills `f.px` | raw |
+| [v3_app.jsx](nui/manager/static/v3/components/v3_app.jsx#L1374) | 1374 | fills `f.qty` | raw |
+| [v3_app.jsx](nui/manager/static/v3/components/v3_app.jsx#L1721) | 1721 | Recent reports `f.px` | `0.0224`, `91.85`, `0.3012` |
+| [v3_app.jsx](nui/manager/static/v3/components/v3_app.jsx#L1722) | 1722 | Recent reports `f.qty` | `78417.3974`, `2.95994`, `1166.49234` |
+| [v3_ext.jsx](nui/manager/static/v3/components/v3_ext.jsx#L484) | 484 | unmatched positions `f.qty` | raw |
+| [v3_ext.jsx](nui/manager/static/v3/components/v3_ext.jsx#L509) | 509 | unmatched positions `e.qty` | raw |
+| [v3_ext.jsx](nui/manager/static/v3/components/v3_ext.jsx#L993) | 993 | Health unmatched table `f.qty` | `78338.9801`, `4651.98336`, `5347.07846` |
+
+### Verification artifacts
+
+```
+/tmp/pwverify/
+  01_login_snapshot.js  02_verify_ui.js  03_kpi_math.js  04_buttons_inventory.js
+  05_api_truth.js  06_button_smoke.js  07_other_tabs_qty.js  08_actions_test.js
+  09_actions_v2.js  10_debug_modal.js  11_actions_v3.js  resume3.js  util.js
+  out/01_state.json … out/11_actions.json
+  screenshots/ (10 PNGs across all tabs + modals)
+```
 
 ---
 
