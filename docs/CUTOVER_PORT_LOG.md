@@ -56,7 +56,7 @@
 | 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
 | 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | pending |
 | 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | pending |
-| 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | pending |
+| 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | `1f47b00` |
 | 41 | BTC regime panel: "recent cycles" timeline missing + carry multiplier value not displayed | P1 | pending |
 | 42 | Paper white theme: backgrounds incorrect; check theme assets | P2 | pending |
 | 43 | Strategy page charts blank (not updating) — equity curve / sparkline / drawdown panels show no data | **P0** | `edf083d` |
