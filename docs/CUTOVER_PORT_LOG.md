@@ -61,7 +61,7 @@
 | 42 | Paper white theme: backgrounds incorrect; check theme assets | P2 | pending |
 | 43 | Strategy page charts blank (not updating) — equity curve / sparkline / drawdown panels show no data | **P0** | pending |
 | 44 | Strategy descriptions missing logic info (regime model, entry rules, exit rules per strategy) | P2 | pending |
-| 45 | Compounding capital: AUDIO realized PnL ($238) not added to strategy equity / margin / NUI tiles / broker view; capital is dynamic per compounding model, not static initial_equity | **P0** | pending |
+| 45 | Compounding capital: AUDIO realized PnL ($238) not added to strategy equity / margin / NUI tiles / broker view; capital is dynamic per compounding model, not static initial_equity. SDK now snapshots PG live_trades realized PnL at register() and adds to every report_equity. NS4 equity went from $4,097 → $4,569.38; total dashboard equity $7,591 → $8,064. | **P0** | `4ed370d` |
 | 46 | Strategy page logs panel empty / no live logs being populated; cross-check log streaming pipeline | **P0** | pending |
 | 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | split into 47-A/B/C |
 | 47-A | Telegram NOTIFY on every operator command outcome via nui_audit_log trigger + OPERATOR_COMMAND formatter + chat_id bootstrap | **P0** | `b70894c` |
