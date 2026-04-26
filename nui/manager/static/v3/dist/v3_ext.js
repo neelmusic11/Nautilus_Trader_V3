@@ -858,7 +858,7 @@
     const rows = useMemo(() => NTStore.audit.filter((a) =>
     (sev === "all" || a.severity === sev) && (
     !q || a.user.includes(q) || a.action.includes(q) || a.target.toLowerCase().includes(q.toLowerCase()))
-    ), [sev, q]);
+    ), [sev, q, NTStore.audit]);
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
     React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
     React.createElement("span", { className: "lbl" }, "severity"),
@@ -895,10 +895,14 @@
     const [strat, setStrat] = useState("all");
     const [q, setQ] = useState("");
     const [expanded, setExpanded] = useState(null); // key = `${strat}|${sym}`
+    // NTStore.positions is reassigned to a new array on every fetchAllData
+    // (see nt_data._applyPortfolio), so including it in deps invalidates the
+    // memo on data refresh. Without the dep the table body stays frozen at
+    // whatever it filtered on first mount (typically the empty initial array).
     const rows = useMemo(() => NTStore.positions.filter((p) =>
     (strat === "all" || p.strat === strat) && (
     !q || p.sym.toLowerCase().includes(q.toLowerCase()))
-    ), [strat, q]);
+    ), [strat, q, NTStore.positions]);
     const clickable = typeof onJump === "function";
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
     React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
@@ -947,8 +951,8 @@
       ), /*#__PURE__*/
       React.createElement("td", { "data-label": "Strategy", className: "mono", style: { fontSize: 12 } }, p.strat), /*#__PURE__*/
       React.createElement("td", { "data-label": "Dir" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (p.dir === "long" ? "pos" : "neg"), style: { fontSize: 10 } }, p.dir.toUpperCase())), /*#__PURE__*/
-      React.createElement("td", { "data-label": "Qty", className: "r mono" }, p.qty), /*#__PURE__*/
-      React.createElement("td", { "data-label": "Entry", className: "r mono" }, p.entry, /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "stop ", p.stop != null ? $fmt.usd(p.stop) : "—")), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Qty", className: "r mono" }, $fmt.qty(p.qty)), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Entry", className: "r mono" }, $fmt.qty(p.entry), /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "stop ", p.stop != null ? $fmt.qty(p.stop) : "—")), /*#__PURE__*/
       React.createElement("td", { "data-label": "LTP", className: "r mono" },
       (() => {
         // Staleness dot (synced with StrategyOverview): green ≤30s,
@@ -965,8 +969,8 @@
         return /*#__PURE__*/React.createElement("span", { className: "chip " + cls, title: tip,
           style: { display: "inline-block", width: 6, height: 6, borderRadius: "50%", marginRight: 6, padding: 0, verticalAlign: "middle" } });
       })(),
-      p.ltp, /*#__PURE__*/
-      React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.num(p.atr) : "—")
+      $fmt.qty(p.ltp), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.qty(p.atr) : "—")
       ), /*#__PURE__*/
       React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
       React.createElement("td", { "data-label": "Recon" }, /*#__PURE__*/React.createElement("span", { className: "chip " + { confirmed: "pos", pending: "warn", conflict: "neg", unmanaged: "info" }[p.recon], style: { fontSize: 10 } }, p.recon.toUpperCase())), /*#__PURE__*/
