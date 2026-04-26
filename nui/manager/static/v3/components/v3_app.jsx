@@ -470,9 +470,28 @@ function AggKpi({compact=false}){
     : "awaiting regime data…";
   return (
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
-      <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-      <div className="kpi" title={"Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
-      <div className="kpi" title={"Sum of |qty × LTP| across all open positions. " + walletTip}><div className="k-l">In positions</div><div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div><div className="k-s">{allocEquity>0?((allocUsed/allocEquity)*100).toFixed(0)+"% of total":"—"} · open notional</div></div>
+      {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
+          the per-strategy free clamps to 0, so Total < Free + In positions
+          by exactly the over-leveraged amount. Surface that delta as an
+          OVER-LEVERAGED badge on the In Positions tile so the operator
+          sees the breach instead of just a math inconsistency. */}
+      {(() => {
+        const overLeveraged = Math.max(0, allocUsed - allocEquity);
+        return (<>
+          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Sum of |qty × LTP| across all open positions. " + walletTip}>
+            <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
+              In positions
+              {overLeveraged > 0 && <span className="chip neg" style={{fontSize:9,padding:"1px 5px",letterSpacing:"0.04em"}}
+                title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Total ≠ Free + In positions until rebalance.`}
+              >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
+            </div>
+            <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
+            <div className="k-s">{allocEquity>0?((allocUsed/allocEquity)*100).toFixed(0)+"% of total":"—"} · open notional</div>
+          </div>
+        </>);
+      })()}
       <div className="kpi" title={walletTip}><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
@@ -1183,36 +1202,14 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
               <td className="mono dim" style={{fontSize:11}}>{p.age}</td>
               <td className="r">
                 <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
-                  {/* Item 47-B: hide Stop button until the strategy
-                      registers a modify_stop handler (cap_modify_stop=true
-                      in metadata). Currently no V3 strategy ships one —
-                      tracked as item 52 in CUTOVER_PORT_LOG. */}
-                  {(s.caps && s.caps.cap_modify_stop) && <button className="ibtn" title="Modify stop loss" onClick={()=>onAction({
-                    title:"Modify stop",
-                    scope:s.code+" · "+p.sym,
-                    severity:"med",
-                    _strategyId:s.id,
-                    _tradeId:p._nt_position_id||p._iid||p.sym,
-                    description:"Adjust this leg's stop loss level. Will cancel + replace the stop order.",
-                    inputs:[{
-                      key:"new_sl", kind:"number", label:"New stop loss (USDT)",
-                      step:0.01, default: p.stop || p.ltp,
-                      hint:(v)=>{
-                        if (v==null||isNaN(+v)) return "Enter a stop price";
-                        const dist = ((+v-p.ltp)/p.ltp*100) * (p.dir==="long"?1:-1);
-                        const tighter = p.stop && ((p.dir==="long" && +v>p.stop) || (p.dir==="short" && +v<p.stop));
-                        return "LTP "+p.ltp+" · "+(dist>=0?"+":"")+dist.toFixed(2)+"% from mark"
-                          + (p.stop ? " · "+(tighter?"tighter":"looser")+" than current "+p.stop : "");
-                      }
-                    }],
-                    effects:(vals)=>[
-                      "Current SL "+(p.stop||"—")+" → "+(vals.new_sl!=null?vals.new_sl:"(not set)"),
-                      "Distance from LTP "+p.ltp+": "+(vals.new_sl!=null?(((vals.new_sl-p.ltp)/p.ltp*100)*(p.dir==="long"?1:-1)).toFixed(2)+"%":"—"),
-                      "ATR(14) = "+p.atr,
-                      "Stop order cancel+replace via Actor",
-                    ],
-                    confirmLabel:"Modify stop"
-                  })}>Stop</button>}
+                  {/* Item 52 (deferred future feature): operator-side
+                      modify-stop UI removed 2026-04-26 per operator decision.
+                      Will return when per-strategy modify_stop handlers
+                      are implemented (S6 ATR-trail, S1V12 Donchian; ns4dca
+                      excluded — no per-leg SLs). The cap_modify_stop gate
+                      is also gone — re-add the button alongside the
+                      strategy handlers when development resumes. For
+                      now, ad-hoc SL changes happen on the venue UI. */}
                   <button className="ibtn" title="Modify size (reduce only)" onClick={()=>onAction({
                     title:"Reduce size",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
@@ -2017,8 +2014,19 @@ function HealthPage({onAction}){
                 <td className="r">
                   <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
                     <button className="ibtn" onClick={()=>{ if(window.NTBus) NTBus.showContainerLogs(c.name); }}>Logs</button>
-                    <button className="ibtn" onClick={()=>onAction({title:"Restart container",scope:c.name,severity:"high",description:"docker restart "+c.name,confirmWord:"RESTART",_container:c.name})}>Restart</button>
-                    <button className="ibtn neg" onClick={()=>onAction({title:"Stop container",scope:c.name,severity:"high",description:"docker stop "+c.name,confirmWord:"STOP",_container:c.name})}>Stop</button>
+                    {/* Item 51-C/b (2026-04-26): hide Restart/Stop on the
+                        manager itself — the action would always 502
+                        because the manager talks to docker-socket-proxy
+                        from inside the container, and restarting itself
+                        kills the request mid-flight. Operator should
+                        restart the manager from the host: docker compose
+                        restart manager. The "Restart Manager" button at
+                        the top of the Health page already handles this
+                        via supervisor-style cooperative shutdown. */}
+                    {c.name !== "nt-v3-manager" && <>
+                      <button className="ibtn" onClick={()=>onAction({title:"Restart container",scope:c.name,severity:"high",description:"docker restart "+c.name,confirmWord:"RESTART",_container:c.name})}>Restart</button>
+                      <button className="ibtn neg" onClick={()=>onAction({title:"Stop container",scope:c.name,severity:"high",description:"docker stop "+c.name,confirmWord:"STOP",_container:c.name})}>Stop</button>
+                    </>}
                   </div>
                 </td>
               </tr>
@@ -2348,10 +2356,10 @@ function _dispatchAction(action) {
     }
 
     // ── Per-position ──────────────────────────────────────────────────────
-    if (title === "modify stop" && sid && action._tradeId) {
-      if (vals.new_sl == null) { NTBus.toast("Modify stop", "Missing new SL price", "warn"); return; }
-      return NTBus.modifyStop(sid, action._tradeId, Number(vals.new_sl));
-    }
+    // Item 52 (deferred future feature): "modify stop" dispatch handler
+    // removed alongside the UI button. Re-add when per-strategy
+    // handlers ship. NTBus.modifyStop helper kept in nt_data.js for
+    // when the feature returns.
     if (title === "reduce size" && sid && action._tradeId) {
       const pct = vals.reducePct || vals.reduce_pct;
       if (!pct) { NTBus.toast("Reduce size", "Missing percentage", "warn"); return; }

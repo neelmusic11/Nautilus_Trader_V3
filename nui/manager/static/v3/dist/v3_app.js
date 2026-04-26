@@ -469,10 +469,29 @@ function AggKpi({ compact = false }) {
   `BTC ${$fmt.usd(r.btcPrice, 0)} · ATR rank ${Number.isFinite(r.atrRank) ? (r.atrRank * 100).toFixed(0) : "—"}%` :
   "awaiting regime data…";
   return (/*#__PURE__*/
-    React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), "aria-live": "polite", "aria-atomic": "false" }, /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocEquity, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Free equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocFree / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions. " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "In positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocUsed / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), "aria-live": "polite", "aria-atomic": "false" },
+
+
+
+
+
+    (() => {
+      const overLeveraged = Math.max(0, allocUsed - allocEquity);
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+      React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocEquity, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
+      React.createElement("div", { className: "kpi", title: "Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Free equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocFree / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+      React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions. " + walletTip }, /*#__PURE__*/
+      React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "In positions",
+
+      overLeveraged > 0 && /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 9, padding: "1px 5px", letterSpacing: "0.04em" },
+        title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Total ≠ Free + In positions until rebalance.` },
+      "OVER-LEV ", $fmt.usd(overLeveraged, 0))
+      ), /*#__PURE__*/
+      React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/
+      React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocUsed / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")
+      )
+      );
+    })(), /*#__PURE__*/
     React.createElement("div", { className: "kpi", title: walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, mrPct.toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL today"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnlToday >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnlToday)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realised ", $fmt.signedUsd(real), " \xB7 unreal ", $fmt.signedUsd(unreal))), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL 7d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "rolling window")), /*#__PURE__*/
@@ -1182,37 +1201,15 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       ), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, p.age), /*#__PURE__*/
       React.createElement("td", { className: "r" }, /*#__PURE__*/
-      React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } },
+      React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
 
 
 
 
-      s.caps && s.caps.cap_modify_stop && /*#__PURE__*/React.createElement("button", { className: "ibtn", title: "Modify stop loss", onClick: () => onAction({
-          title: "Modify stop",
-          scope: s.code + " · " + p.sym,
-          severity: "med",
-          _strategyId: s.id,
-          _tradeId: p._nt_position_id || p._iid || p.sym,
-          description: "Adjust this leg's stop loss level. Will cancel + replace the stop order.",
-          inputs: [{
-            key: "new_sl", kind: "number", label: "New stop loss (USDT)",
-            step: 0.01, default: p.stop || p.ltp,
-            hint: (v) => {
-              if (v == null || isNaN(+v)) return "Enter a stop price";
-              const dist = (+v - p.ltp) / p.ltp * 100 * (p.dir === "long" ? 1 : -1);
-              const tighter = p.stop && (p.dir === "long" && +v > p.stop || p.dir === "short" && +v < p.stop);
-              return "LTP " + p.ltp + " · " + (dist >= 0 ? "+" : "") + dist.toFixed(2) + "% from mark" + (
-              p.stop ? " · " + (tighter ? "tighter" : "looser") + " than current " + p.stop : "");
-            }
-          }],
-          effects: (vals) => [
-          "Current SL " + (p.stop || "—") + " → " + (vals.new_sl != null ? vals.new_sl : "(not set)"),
-          "Distance from LTP " + p.ltp + ": " + (vals.new_sl != null ? ((vals.new_sl - p.ltp) / p.ltp * 100 * (p.dir === "long" ? 1 : -1)).toFixed(2) + "%" : "—"),
-          "ATR(14) = " + p.atr,
-          "Stop order cancel+replace via Actor"],
 
-          confirmLabel: "Modify stop"
-        }) }, "Stop"), /*#__PURE__*/
+
+
+
       React.createElement("button", { className: "ibtn", title: "Modify size (reduce only)", onClick: () => onAction({
           title: "Reduce size",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
@@ -2016,9 +2013,20 @@ function HealthPage({ onAction }) {
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.img), /*#__PURE__*/
       React.createElement("td", { className: "r" }, /*#__PURE__*/
       React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
-      React.createElement("button", { className: "ibtn", onClick: () => {if (window.NTBus) NTBus.showContainerLogs(c.name);} }, "Logs"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: () => {if (window.NTBus) NTBus.showContainerLogs(c.name);} }, "Logs"),
+
+
+
+
+
+
+
+
+
+      c.name !== "nt-v3-manager" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
       React.createElement("button", { className: "ibtn", onClick: () => onAction({ title: "Restart container", scope: c.name, severity: "high", description: "docker restart " + c.name, confirmWord: "RESTART", _container: c.name }) }, "Restart"), /*#__PURE__*/
       React.createElement("button", { className: "ibtn neg", onClick: () => onAction({ title: "Stop container", scope: c.name, severity: "high", description: "docker stop " + c.name, confirmWord: "STOP", _container: c.name }) }, "Stop")
+      )
       )
       )
       ));
@@ -2348,10 +2356,10 @@ function _dispatchAction(action) {
     }
 
     // ── Per-position ──────────────────────────────────────────────────────
-    if (title === "modify stop" && sid && action._tradeId) {
-      if (vals.new_sl == null) {NTBus.toast("Modify stop", "Missing new SL price", "warn");return;}
-      return NTBus.modifyStop(sid, action._tradeId, Number(vals.new_sl));
-    }
+    // Item 52 (deferred future feature): "modify stop" dispatch handler
+    // removed alongside the UI button. Re-add when per-strategy
+    // handlers ship. NTBus.modifyStop helper kept in nt_data.js for
+    // when the feature returns.
     if (title === "reduce size" && sid && action._tradeId) {
       const pct = vals.reducePct || vals.reduce_pct;
       if (!pct) {NTBus.toast("Reduce size", "Missing percentage", "warn");return;}

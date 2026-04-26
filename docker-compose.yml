@@ -149,6 +149,14 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
+    # Item 51-C/c (2026-04-26): writable bind-mount for pg_dump output.
+    # Manager FS is read-only; backups need a persistent home so the
+    # operator can fetch them off-host. Created under ./backups/ — the
+    # postgres-side pg_dump is invoked via docker exec on nt-v3-postgres
+    # (manager image doesn't ship pg_dump itself), then the dump bytes
+    # are written here from the manager process.
+    volumes:
+      - ./backups:/backups:rw
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -187,11 +195,17 @@ services:
       BUILD:      0
       COMMIT:     0
       SWARM:      0
-      POST:       0        # NO write methods
-      EXEC:       0        # NO code execution inside containers
-      ALLOW_RESTARTS: 0
-      ALLOW_START:    0
-      ALLOW_STOP:     0
+      # NT-V3 item 51-C/b (2026-04-26): allow lifecycle ops so the Health
+      # page's RESTART/STOP buttons work. EXEC stays off — no shell access
+      # inside containers — and NETWORKS/VOLUMES/IMAGES/BUILD stay off so
+      # the proxy can't be used to attach external mounts or pull images.
+      # The manager itself will always 502 on its own restart (correct —
+      # it would suicide); UI hides that button via item 51-C/b-ui.
+      POST:       1        # required for restart/start/stop endpoints
+      EXEC:       0        # NO shell execution
+      ALLOW_RESTARTS: 1
+      ALLOW_START:    1
+      ALLOW_STOP:     1
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:2375/_ping || exit 1"]
       interval: 30s
