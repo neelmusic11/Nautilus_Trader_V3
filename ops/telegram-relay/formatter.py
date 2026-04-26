@@ -718,9 +718,52 @@ def format_diagnostic(diag: dict) -> str:
     return "\n".join(lines)
 
 
+# ── Operator commands (item 47-A in CUTOVER_PORT_LOG.md) ─────────────────────
+# Emitted from PG trigger trg_nui_audit_log_notify on cmd_executed:* rows so
+# the operator gets confirmation of every command they issue (success AND
+# failure — failures previously vanished silently).
+
+_CMD_LABEL = {
+    "force_exit":     "Force exit",
+    "modify_stop":    "Modify stop",
+    "reduce_position": "Reduce position",
+    "resubmit_order": "Retry failed entry",
+    "cancel_order":   "Cancel order",
+    "reload_trade":   "Reload trade",
+    "pause":          "Pause entries",
+    "resume":         "Resume entries",
+    "reset_halt":     "Reset halt",
+    "set_risk_state": "Set risk state",
+    "reconcile_now":  "Reconcile now",
+    "add_lock":       "Add pair lock",
+    "delete_lock":    "Delete pair lock",
+    "reload_config":  "Reload config",
+    "recon_adopt":    "Adopt unmanaged position",
+}
+
+
+def _fmt_operator_command(d: dict) -> str:
+    sid     = str(d.get("strategy_id") or "?")
+    action  = str(d.get("action") or "?")
+    result  = str(d.get("result") or "?").lower()
+    detail  = (d.get("detail") or "").strip()
+    actor   = (d.get("actor") or d.get("source") or "operator").strip() or "operator"
+    label   = _CMD_LABEL.get(action, action)
+    icon    = "[OK]" if result == "success" else "[FAIL]" if result == "failed" else "[..]"
+    head    = f"{icon} <b>{_esc(label)}</b> · <code>{_esc(sid)}</code>"
+    body    = []
+    if actor and actor != "operator":
+        body.append(f"  by: <code>{_esc(actor)}</code>")
+    body.append(f"  result: <b>{_esc(result.upper())}</b>")
+    if detail:
+        body.append(f"  detail: {_esc(detail[:300])}")
+    return head + "\n" + "\n".join(body)
+
+
 # ── Dispatcher map ─────────────────────────────────────────────────────────────
 
 _FORMATTERS: dict[str, Any] = {
+    "OPERATOR_COMMAND":    _fmt_operator_command,
     "ONLINE":              _fmt_online,
     "OFFLINE":             _fmt_offline,
     "UNHEALTHY":           _fmt_unhealthy,
