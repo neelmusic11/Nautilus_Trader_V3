@@ -480,8 +480,8 @@
                   <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
                   <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
                   <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
-                  <td className="r mono">{f.px}</td>
-                  <td className="r mono">{f.qty}</td>
+                  <td className="r mono">{$fmt.qty(f.px)}</td>
+                  <td className="r mono">{$fmt.qty(f.qty)}</td>
                   <td className="r mono dim">{f.fee.toFixed(3)}</td>
                   <td><span className="chip pos" style={{fontSize:10}}>FILLED</span></td>
                 </tr>
@@ -506,9 +506,9 @@
                     <td><span className={"chip "+(e.side==="buy"?"pos":"neg")} style={{fontSize:10}}>{e.side}</span></td>
                     <td className="mono dim" style={{fontSize:11}}>{e.type}</td>
                     <td><span className={"chip "+stTone} style={{fontSize:10}}>{e.state}</span></td>
-                    <td className="r mono">{e.qty}</td>
-                    <td className="r mono">{e.filled}{e.filled>0 && <span className="dim" style={{fontSize:10}}> · {Math.round(e.filled/e.qty*100)}%</span>}</td>
-                    <td className="r mono">{e.avg ?? <span className="dim">—</span>}</td>
+                    <td className="r mono">{$fmt.qty(e.qty)}</td>
+                    <td className="r mono">{$fmt.qty(e.filled)}{e.filled>0 && <span className="dim" style={{fontSize:10}}> · {Math.round(e.filled/e.qty*100)}%</span>}</td>
+                    <td className="r mono">{e.avg!=null?$fmt.qty(e.avg):<span className="dim">—</span>}</td>
                     <td className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>{e.reason || (e.kind==="stop" ? "SL" : "")}</td>
                   </tr>
                 );
@@ -990,9 +990,9 @@
                               <td className="mono dim">{$fmt.ago(f.t)}</td>
                               <td className="mono">{f.state}</td>
                               <td><span className={"chip "+(f.side==="buy"?"pos":"neg")} style={{fontSize:9}}>{f.side.toUpperCase()}</span></td>
-                              <td className="r mono">{f.qty}</td>
-                              <td className="r mono">{f.filled}</td>
-                              <td className="r mono">{f.avg!=null?$fmt.usd(f.avg):"—"}</td>
+                              <td className="r mono">{$fmt.qty(f.qty)}</td>
+                              <td className="r mono">{$fmt.qty(f.filled)}</td>
+                              <td className="r mono">{f.avg!=null?$fmt.qty(f.avg):"—"}</td>
                               <td className="mono dim" style={{fontSize:10}}>{f.orderId.slice(0,12)}…</td>
                             </tr>
                           ))}
@@ -1126,7 +1126,7 @@
                   <td className="mono" style={{fontSize:12}}>{r.strategy_id}</td>
                   <td className="mono">{r.symbol||"—"}</td>
                   <td className="mono dim">{r.pos_dir||"—"}</td>
-                  <td className="r mono">{r.qty!=null?r.qty:"—"}</td>
+                  <td className="r mono">{r.qty!=null?$fmt.qty(+r.qty):"—"}</td>
                   <td className="r mono">{r.entry_price!=null?$fmt.usd(+r.entry_price):"—"}</td>
                   <td className="mono dim" style={{fontSize:11}}>{r.entry_ts ? $fmt.ago(new Date(r.entry_ts).getTime()) : "—"}</td>
                   <td className="mono dim" style={{fontSize:11}}>{r.exit_ts  ? $fmt.ago(new Date(r.exit_ts).getTime())  : "—"}</td>

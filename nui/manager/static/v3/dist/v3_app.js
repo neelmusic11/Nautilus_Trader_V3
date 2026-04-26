@@ -557,8 +557,8 @@ function PortfolioPage({ setRoute, onAction }) {
   React.createElement("td", { "data-label": "Strategy", className: "mono", style: { fontSize: 12 } }, e.strat), /*#__PURE__*/
   React.createElement("td", { "data-label": "Symbol", className: "mono" }, e.sym), /*#__PURE__*/
   React.createElement("td", { "data-label": "Side" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (String(e.side || "").includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, e.side || "—")), /*#__PURE__*/
-  React.createElement("td", { "data-label": "Qty", className: "r mono" }, e.qty), /*#__PURE__*/
-  React.createElement("td", { "data-label": "Px", className: "r mono" }, e.px), /*#__PURE__*/
+  React.createElement("td", { "data-label": "Qty", className: "r mono" }, $fmt.qty(e.qty)), /*#__PURE__*/
+  React.createElement("td", { "data-label": "Px", className: "r mono" }, $fmt.qty(e.px)), /*#__PURE__*/
   React.createElement("td", { "data-label": "Error" }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: "var(--warn)", fontFamily: "var(--font-mono)" } }, e.err), /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 2 } }, e.hint)), /*#__PURE__*/
   React.createElement("td", { "data-label": "Actions", className: "r" }, /*#__PURE__*/
   React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
@@ -1370,8 +1370,8 @@ function StrategyOrders({ s }) {
     React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, f.sym), /*#__PURE__*/
     React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side.includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, f.side)), /*#__PURE__*/
     React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, f.kind), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, f.px), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, $fmt.qty(f.px)), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, $fmt.qty(f.qty)), /*#__PURE__*/
     React.createElement("td", { className: "r mono dim" }, f.fee.toFixed(3)), /*#__PURE__*/
     React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip pos", style: { fontSize: 10 } }, "FILLED"))
     )
@@ -1718,8 +1718,8 @@ function ReportsTable() {
   React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, f.sym), /*#__PURE__*/
   React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side.includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, f.side)), /*#__PURE__*/
   React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, f.kind), /*#__PURE__*/
-  React.createElement("td", { className: "r mono" }, f.px), /*#__PURE__*/
-  React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
+  React.createElement("td", { className: "r mono" }, $fmt.qty(f.px)), /*#__PURE__*/
+  React.createElement("td", { className: "r mono" }, $fmt.qty(f.qty)), /*#__PURE__*/
   React.createElement("td", { className: "r mono" }, $fmt.usd(f.px * f.qty, 0)), /*#__PURE__*/
   React.createElement("td", { className: "r mono dim" }, f.fee.toFixed(3))
   )

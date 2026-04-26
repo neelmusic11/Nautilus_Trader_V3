@@ -557,8 +557,8 @@ function PortfolioPage({setRoute, onAction}){
                 <td data-label="Strategy" className="mono" style={{fontSize:12}}>{e.strat}</td>
                 <td data-label="Symbol" className="mono">{e.sym}</td>
                 <td data-label="Side"><span className={"chip "+(String(e.side||"").includes("sell")?"neg":"pos")} style={{fontSize:10}}>{e.side||"—"}</span></td>
-                <td data-label="Qty" className="r mono">{e.qty}</td>
-                <td data-label="Px" className="r mono">{e.px}</td>
+                <td data-label="Qty" className="r mono">{$fmt.qty(e.qty)}</td>
+                <td data-label="Px" className="r mono">{$fmt.qty(e.px)}</td>
                 <td data-label="Error"><div style={{fontSize:12,color:"var(--warn)",fontFamily:"var(--font-mono)"}}>{e.err}</div><div className="dim" style={{fontSize:11,marginTop:2}}>{e.hint}</div></td>
                 <td data-label="Actions" className="r">
                   <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
@@ -1370,8 +1370,8 @@ function StrategyOrders({s}){
               <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
               <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
               <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
-              <td className="r mono">{f.px}</td>
-              <td className="r mono">{f.qty}</td>
+              <td className="r mono">{$fmt.qty(f.px)}</td>
+              <td className="r mono">{$fmt.qty(f.qty)}</td>
               <td className="r mono dim">{f.fee.toFixed(3)}</td>
               <td><span className="chip pos" style={{fontSize:10}}>FILLED</span></td>
             </tr>
@@ -1718,8 +1718,8 @@ function ReportsTable(){
               <td className="mono" style={{fontWeight:500}}>{f.sym}</td>
               <td><span className={"chip "+(f.side.includes("sell")?"neg":"pos")} style={{fontSize:10}}>{f.side}</span></td>
               <td className="mono dim" style={{fontSize:11}}>{f.kind}</td>
-              <td className="r mono">{f.px}</td>
-              <td className="r mono">{f.qty}</td>
+              <td className="r mono">{$fmt.qty(f.px)}</td>
+              <td className="r mono">{$fmt.qty(f.qty)}</td>
               <td className="r mono">{$fmt.usd(f.px*f.qty,0)}</td>
               <td className="r mono dim">{f.fee.toFixed(3)}</td>
             </tr>

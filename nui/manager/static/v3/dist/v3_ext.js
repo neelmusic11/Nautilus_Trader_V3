@@ -480,8 +480,8 @@
     React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, f.sym), /*#__PURE__*/
     React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side.includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, f.side)), /*#__PURE__*/
     React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, f.kind), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, f.px), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, $fmt.qty(f.px)), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, $fmt.qty(f.qty)), /*#__PURE__*/
     React.createElement("td", { className: "r mono dim" }, f.fee.toFixed(3)), /*#__PURE__*/
     React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip pos", style: { fontSize: 10 } }, "FILLED"))
     )
@@ -506,9 +506,9 @@
         React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (e.side === "buy" ? "pos" : "neg"), style: { fontSize: 10 } }, e.side)), /*#__PURE__*/
         React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, e.type), /*#__PURE__*/
         React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stTone, style: { fontSize: 10 } }, e.state)), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e.qty), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e.filled, e.filled > 0 && /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, " \xB7 ", Math.round(e.filled / e.qty * 100), "%")), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e.avg ?? /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, $fmt.qty(e.qty)), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, $fmt.qty(e.filled), e.filled > 0 && /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, " \xB7 ", Math.round(e.filled / e.qty * 100), "%")), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, e.avg != null ? $fmt.qty(e.avg) : /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")), /*#__PURE__*/
         React.createElement("td", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, e.reason || (e.kind === "stop" ? "SL" : ""))
         ));
 
@@ -990,9 +990,9 @@
       React.createElement("td", { className: "mono dim" }, $fmt.ago(f.t)), /*#__PURE__*/
       React.createElement("td", { className: "mono" }, f.state), /*#__PURE__*/
       React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (f.side === "buy" ? "pos" : "neg"), style: { fontSize: 9 } }, f.side.toUpperCase())), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, f.qty), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, f.filled), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, f.avg != null ? $fmt.usd(f.avg) : "—"), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.qty(f.qty)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.qty(f.filled)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, f.avg != null ? $fmt.qty(f.avg) : "—"), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, f.orderId.slice(0, 12), "\u2026")
       )
       )
@@ -1126,7 +1126,7 @@
         React.createElement("td", { className: "mono", style: { fontSize: 12 } }, r.strategy_id), /*#__PURE__*/
         React.createElement("td", { className: "mono" }, r.symbol || "—"), /*#__PURE__*/
         React.createElement("td", { className: "mono dim" }, r.pos_dir || "—"), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, r.qty != null ? r.qty : "—"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono" }, r.qty != null ? $fmt.qty(+r.qty) : "—"), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, r.entry_price != null ? $fmt.usd(+r.entry_price) : "—"), /*#__PURE__*/
         React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.entry_ts ? $fmt.ago(new Date(r.entry_ts).getTime()) : "—"), /*#__PURE__*/
         React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.exit_ts ? $fmt.ago(new Date(r.exit_ts).getTime()) : "—"), /*#__PURE__*/
