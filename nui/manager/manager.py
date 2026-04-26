@@ -3648,13 +3648,25 @@ def get_failed_entries(
                 ORDER BY ts_event DESC
                 LIMIT ?
             """, (since_ns, limit)).fetchall()
+            # Item 29: order_events.strategy_id stores the NT actor name
+            # (e.g. "Newstrategy4dcaCTL_NTStrategy-000"), but operator action
+            # endpoints (RETRY/MODIFY → /orders/resubmit) are keyed by the
+            # manager sid (e.g. "ns4dca_ctl_binance_nt"). The bridge actor
+            # writes the mapping to metadata.nt_strategy_id on first capture.
+            map_rows = db.execute(
+                "SELECT strategy_id, value FROM metadata WHERE key=?",
+                ("nt_strategy_id",),
+            ).fetchall()
+            actor_to_sid = {str(r.get("value")): str(r.get("strategy_id")) for r in map_rows}
     except Exception as e:
         raise HTTPException(500, f"failed-entries query failed: {e}")
     entries = []
     for r in rows:
+        nt_actor = r.get("strategy_id")
+        manager_sid = actor_to_sid.get(str(nt_actor), nt_actor)
         entries.append({
             "id":     r.get("client_order_id") or f"evt-{int(time.time()*1e6)}",
-            "strat":  r.get("strategy_id"),
+            "strat":  manager_sid,
             "sym":    r.get("instrument_id"),
             "side":   str(r.get("side") or "").lower(),
             "qty":    float(r.get("quantity") or 0),
