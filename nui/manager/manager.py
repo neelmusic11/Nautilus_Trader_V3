@@ -1327,7 +1327,11 @@ def get_profit(sid: str, _=Depends(_check_strategy_exists)):
     open_cnt = pg_trades.open_trade_count(sid)
 
     if not closed:
-        return {"trade_count": 0, "closed_count": 0, "open_count": open_cnt}
+        return {
+            "trade_count": 0, "closed_count": 0, "open_count": open_cnt,
+            "profit_today": 0.0, "profit_today_realized": 0.0,
+            "profit_7d": 0.0, "profit_mtd": 0.0,
+        }
 
     pnls    = [r["pnl_pct"] for r in closed if r["pnl_pct"] is not None]
     pnl_abs = [r["pnl_abs"] for r in closed if r["pnl_abs"] is not None]
