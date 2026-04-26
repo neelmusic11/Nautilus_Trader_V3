@@ -54,7 +54,7 @@
 | 35 | `DOWNLOAD LOGS` button silent — no backend call fires; `NTBus.downloadLogArchive(24)` is a no-op | P2 | pending |
 | 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | pending |
 | 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
-| 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | pending |
+| 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | `f6ec71d` |
 | 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | pending |
 | 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | `1f47b00` |
 | 41 | BTC regime panel: "recent cycles" timeline missing + carry multiplier value not displayed | P1 | pending |
@@ -67,7 +67,7 @@
 | 47-A | Telegram NOTIFY on every operator command outcome via nui_audit_log trigger + OPERATOR_COMMAND formatter + chat_id bootstrap | **P0** | `b70894c` |
 | 47-B | UI gates modify-stop button on cap_modify_stop capability flag (currently false on all strategies — button hidden) | **P0** | `924fff7` |
 | 52 | Implement modify_stop strategy handlers in S6/S11/S1V12 (NEW V3 feature — V2 never had it; needs NT modify_order API integration per strategy SL model) | P1 | deferred |
-| 53 | Add "capital blocked" column (per-leg notional + cumulative slice utilization) to ALL positions tables: dashboard Open Positions, strategy Overview Positions, Health Orphan candidates. Lets the operator see at a glance how much of each strategy's slice is locked in each open trade. | P1 | pending |
+| 53 | Add "capital blocked" column (per-leg notional + cumulative slice utilization) to ALL positions tables: dashboard Open Positions, strategy Overview Positions, Health Orphan candidates. Lets the operator see at a glance how much of each strategy's slice is locked in each open trade. | P1 | `f6ec71d` |
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | `8118426` |
 | 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | pending |
 | 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | pending |
