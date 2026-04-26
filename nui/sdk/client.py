@@ -69,6 +69,13 @@ class NautilusUIClient:
     _last_account_summary_ts: float = field(default=0.0, init=False, repr=False)
     # W2-004: Internal PgTradeWriter for trade writes (initialized in register())
     _pg_writer:       "Any"          = field(default=None,                   init=False, repr=False)
+    # Item 45: realized PnL booked BEFORE this strategy session started
+    # (queried from PG live_trades on register). Added to every reported
+    # equity so compounding survives strategy restarts — NT cache evicts
+    # closed positions across restarts so cache.realized_pnl alone misses
+    # them. Intra-session closes still flow through cache, so no double-
+    # count: this snapshot is taken once at register() and never updated.
+    _pre_session_realized_pnl: float = field(default=0.0,                   init=False, repr=False)
 
     # ── Internal DB helpers ──────────────────────────────────────────────────
 
@@ -400,6 +407,31 @@ class NautilusUIClient:
 
         # W2-004: Initialize internal PgTradeWriter for trade writes
         self._init_pg_writer()
+
+        # Item 45: snapshot pre-session realized PnL so report_equity can
+        # compound across restarts. NT cache loses closed positions on
+        # restart, so cache.realized_pnl alone returns 0 for trades that
+        # closed in earlier sessions. PG live_trades is the durable source.
+        try:
+            with self._lock:
+                conn = self._conn()
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(pnl_usdt), 0) AS s FROM live_trades "
+                    "WHERE strategy_id = ? AND status IN ('closed','reconciled_closed') "
+                    "AND pnl_usdt IS NOT NULL",
+                    (self.strategy_id,),
+                ).fetchone()
+            self._pre_session_realized_pnl = float(row["s"] or 0.0) if row else 0.0
+            if self._pre_session_realized_pnl != 0.0:
+                self.log(
+                    "INFO",
+                    f"[EQUITY] Pre-session realized PnL carryover: "
+                    f"${self._pre_session_realized_pnl:+,.2f} "
+                    f"(banked across previous sessions, will compound into reported equity)"
+                )
+        except Exception as exc:
+            _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")
+            self._pre_session_realized_pnl = 0.0
 
         # Publish an initial exchange-truth account snapshot when the strategy
         # opts into account telemetry and before the first UI poll lands.
@@ -828,7 +860,15 @@ class NautilusUIClient:
         drawdown_pct:   Optional[float] = None,
         open_positions: int           = 0,
     ):
-        """Call each poll cycle to build the equity curve and update peak."""
+        """Call each poll cycle to build the equity curve and update peak.
+
+        Item 45: adds the pre-session realized PnL carryover so dashboard
+        equity reflects compounding across strategy restarts. The
+        carryover is queried once at register() and never updated, so
+        intra-session closes (which the strategy's _current_equity already
+        captures via NT cache.realized_pnl) are NOT double-counted.
+        """
+        equity = float(equity) + self._pre_session_realized_pnl
         now = time.time()
         now_ns = int(now * 1_000_000_000)
         with self._lock:
