@@ -2,6 +2,18 @@
 
 > Forensic record of every regression introduced by the NUI V3 cutover and every fix applied to restore parity with the V2 stable state.
 
+---
+
+## 🔭 Future feature work (not regressions, scoped here for visibility)
+
+These are features the operator wants but were never built (V2 didn't ship them either). Parked at the top so they're not buried in the regression log.
+
+| ID | Title | Why deferred | Estimated effort | Notes |
+|---|---|---|---|---|
+| **52** | **Modify-stop from UI** — operator-side per-leg stop-loss adjustment via the dashboard. Per-strategy handlers needed in S6 (ATR-trail bookkeeping), S1V12 (Donchian channel rebind). ns4dca excluded — DCA basket has no per-leg stops. | Operator decision (2026-04-26) — not currently a workflow priority; ad-hoc SL changes go through the venue UI for now. UI button + dispatcher removed in commit `[item 52 UI removal]`. The cap_modify_stop capability gate stays in the codebase so re-enabling is a one-line change once handlers ship. | 8-12h: handler code + 90-day backtest replay + ≥95% PnL alignment + verification | NT API: `self.modify_order(order, ..., trigger_price=Price(new_sl, precision))`. V2 cross-check confirmed this was never built — pure new feature work. |
+
+---
+
 **Authoritative dates.** Audit and restoration: 2026-04-25 → 2026-04-26.
 **Trigger.** Operator-visible symptoms (KPI tiles stuck at $0, dashboard tables empty, "BTC not present in real account" mismatch) led to a forensic comparison against the last stable V2 codebase at `/home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/`. The audit revealed that the cutover had stripped roughly 1064 lines from `nui_bridge_actor.py`, dropped 5 shared modules entirely, removed operator force_exit handlers from all production strategies, and replaced honest-failure responses with fake-success ACKs in 8 SDK command paths.
 
@@ -53,7 +65,7 @@
 | 34 | ~~401 race on first paint~~ — RECLASSIFIED as expected behavior (item not a bug). `autoLogin` at [nt_data.js:2122-2133](nui/manager/static/v3/data/nt_data.js#L2122) deliberately probes `/api/v1/strategies` to detect auth state; 401 on unauthenticated first-visit is the intended trigger for the login overlay. Verified with `check_401.js`: 0 401s after login + 0 on authenticated refresh | n/a | n/a |
 | 35 | `DOWNLOAD LOGS` button silent — no backend call fires; `NTBus.downloadLogArchive(24)` is a no-op | P2 | **not a bug** — Playwright audit filtered non-GET only; the synthesized `<a download>` click is a GET. Verified browser receives 662 KB gzip via `/api/v1/admin/logs/archive`. |
 | 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | `028bc25` |
-| 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
+| 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | `45d54be` (Option B per operator: red OVER-LEV chip on In Positions tile when sum(notional) > sum(equity)) |
 | 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | `f6ec71d` |
 | 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | `44b8e1f` |
 | 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | `1f47b00` |
@@ -66,7 +78,7 @@
 | 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | split into 47-A/B/C |
 | 47-A | Telegram NOTIFY on every operator command outcome via nui_audit_log trigger + OPERATOR_COMMAND formatter + chat_id bootstrap | **P0** | `b70894c` |
 | 47-B | UI gates modify-stop button on cap_modify_stop capability flag (currently false on all strategies — button hidden) | **P0** | `924fff7` |
-| 52 | Implement modify_stop strategy handlers in S6/S11/S1V12 (NEW V3 feature — V2 never had it; needs NT modify_order API integration per strategy SL model) | P1 | deferred |
+| 52 | Implement modify_stop strategy handlers in S6/S11/S1V12 (NEW V3 feature — V2 never had it; needs NT modify_order API integration per strategy SL model) | P1 | **deferred — see Future Features section at top of file**. UI button + dispatcher removed 2026-04-26 per operator decision. |
 | 53 | Add "capital blocked" column (per-leg notional + cumulative slice utilization) to ALL positions tables: dashboard Open Positions, strategy Overview Positions, Health Orphan candidates. Lets the operator see at a glance how much of each strategy's slice is locked in each open trade. | P1 | `f6ec71d` |
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | `8118426` |
 | 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | `44b8e1f` |
@@ -74,7 +86,11 @@
 | 51 | Health page audit: cross-check every button + function vs backend wiring; verify all tables show real data (no mock / modified); when in doubt refer to NT core engine source AND V2 stable deployment behaviour for pre-existing features | **P0** | split into 51-A/B/C |
 | 51-A | Risk envelopes table populates: publish_risk_state SQLite→PG migration + restore V2 runtime binding (bind_risk_engine + bind_nui_metadata + publish_risk_state) lost during V3 cutover | **P0** | `4940518` (Nautilus_Strategies) |
 | 51-B | /api/v1/risk/rejections translates NT actor name → manager sid (mirrors item 29 fix on /reports/failed-entries) | **P0** | `0d477b2` |
-| 51-C | Remaining environmental Health-page items: KILL SWITCH cap_reset_halt missing, container RESTART/STOP 502 (docker-socket-proxy permission), BACKUP 503 (pg_dump unavailable), DOWNLOAD LOGS / RUN NOW silent (covered by Fix #7/#8). DEFERRED — operator-decision items, not regressions. | P1 | deferred |
+| 51-C | Remaining environmental Health-page items: KILL SWITCH cap_reset_halt missing, container RESTART/STOP 502 (docker-socket-proxy permission), BACKUP 503 (pg_dump unavailable), DOWNLOAD LOGS / RUN NOW silent. | P1 | resolved |
+| 51-C/a | KILL SWITCH `cap_reset_halt` missing on all 4 strategies → `set_metadata("cap_reset_halt","true")` in S6/S11/S1V12 + restart. End-to-end: POST `/risk/set-state {"state":"HALTED"}` queues a command that the bridge actor routes into `circuit_breaker.halt_trading`. | P1 | `e021c3a` (Nautilus_Strategies) |
+| 51-C/b | Container RESTART/STOP 502 → docker-socket-proxy `POST + ALLOW_RESTARTS + ALLOW_START + ALLOW_STOP=1` (EXEC stays 0). Manager's self-restart button hidden in UI (would always 502 — restarting the manager from inside itself kills the request mid-flight). | P1 | `45d54be` |
+| 51-C/c | BACKUP 503 → install postgresql-client-16 in manager image (PG's apt repo, signed key) + bind-mount `./backups:/backups:rw` so dumps persist + auth-DSN resolved from secret file. Verified: 468 MB `nautilus_pg_*.dump` written. | P1 | `0036b02` |
+| 51-C/d | DOWNLOAD LOGS + RUN NOW silent → resolved earlier (`028bc25`, item 36; item 35 reclassified as not-a-bug). | P2 | `028bc25` |
 
 ---
 
