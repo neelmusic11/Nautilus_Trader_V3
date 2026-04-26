@@ -70,7 +70,7 @@
 | 53 | Add "capital blocked" column (per-leg notional + cumulative slice utilization) to ALL positions tables: dashboard Open Positions, strategy Overview Positions, Health Orphan candidates. Lets the operator see at a glance how much of each strategy's slice is locked in each open trade. | P1 | `f6ec71d` |
 | 48 | Live logs page renders but live-queue JSON table empty; some log rows missing from table; navigating away from page N back to page 1 renders empty (likely state crash); refresh recovers | **P0** | `8118426` |
 | 49 | Theme cleanup: retain only sakura-dusk, paper, paper-black; remove all other themes from picker + assets | P2 | pending |
-| 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | pending |
+| 50 | Risk engine notifications have many duplicates — apply Failed Entries-style dedup by (component, message) with occurrence counter + last-seen update; add refresh button | P1 | `[item 50 commit]` |
 | 51 | Health page audit: cross-check every button + function vs backend wiring; verify all tables show real data (no mock / modified); when in doubt refer to NT core engine source AND V2 stable deployment behaviour for pre-existing features | **P0** | split into 51-A/B/C |
 | 51-A | Risk envelopes table populates: publish_risk_state SQLite→PG migration + restore V2 runtime binding (bind_risk_engine + bind_nui_metadata + publish_risk_state) lost during V3 cutover | **P0** | `4940518` (Nautilus_Strategies) |
 | 51-B | /api/v1/risk/rejections translates NT actor name → manager sid (mirrors item 29 fix on /reports/failed-entries) | **P0** | `0d477b2` |
