@@ -284,23 +284,20 @@ function AlertBanner({onNotif}){
   );
 }
 
-// ===== Theme menu (8 themes) =====
+// ===== Theme menu (item 49: cut to 3 — sakura-dusk, paper, paper-black) =====
+// Operator dropped the rest 2026-04-26: maintenance overhead + bg issues
+// on the half-finished light themes. The CSS for the dropped themes
+// stays in styles.css as dead code (keeps git diff small) but isn't
+// reachable from the picker. Stale localStorage values get coerced to
+// paper-dark on next mount via the THEMES_VALID guard below.
 const THEMES = [
-  { group:"Standard", items:[
-    { id:"paper-dark", label:"Paper Dark", tone:"dark" },
-    { id:"paper",      label:"Paper",      tone:"light" },
-  ]},
-  { group:"Japanese minimalist", items:[
-    { id:"sumi",  label:"Sumi",  tone:"dark",  sub:"ink on washi" },
-    { id:"washi", label:"Washi", tone:"light", sub:"paper" },
-  ]},
-  { group:"Japanese artistic", items:[
-    { id:"shoji",    label:"Shoji",       tone:"light", sub:"rice-paper · lattice" },
-    { id:"aizome",   label:"Aizome",      tone:"dark",  sub:"indigo · vermillion" },
-    { id:"sakura",   label:"Sakura Dusk", tone:"dark",  sub:"charcoal · muted pink" },
-    { id:"kintsugi", label:"Kintsugi",    tone:"dark",  sub:"lacquer · gold veins" },
+  { group:"Themes", items:[
+    { id:"paper-dark", label:"Paper Black", tone:"dark",  sub:"editorial dark" },
+    { id:"paper",      label:"Paper",       tone:"light", sub:"editorial light" },
+    { id:"sakura",     label:"Sakura Dusk", tone:"dark",  sub:"charcoal · muted pink" },
   ]},
 ];
+const THEMES_VALID = new Set(THEMES.flatMap(g => g.items.map(t => t.id)));
 function ThemeMenu({theme, setTheme}){
   const [open,setOpen] = useState(false);
   const ref = useRef(null);
@@ -2418,7 +2415,12 @@ function _dispatchAction(action) {
 }
 
 function App(){
-  const [theme,setTheme] = useState(()=>localStorage.getItem("v2.theme")||"paper-dark");
+  const [theme,setTheme] = useState(()=>{
+    // Item 49: clamp stale theme ids (sumi/washi/shoji/aizome/kintsugi/etc)
+    // back to paper-dark so the picker stays in sync with what's offered.
+    const stored = localStorage.getItem("v2.theme") || "paper-dark";
+    return THEMES_VALID.has(stored) ? stored : "paper-dark";
+  });
   const [route,setRoute] = useState(()=>localStorage.getItem("v2.route")||"portfolio");
   const [pending,setPending] = useState(null); // confirm dialog
   const [notif,setNotif] = useState(false);

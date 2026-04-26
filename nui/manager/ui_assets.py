@@ -41,13 +41,16 @@ def _get_dashboard_html_v3() -> str:
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230a0b0d'/><text y='24' x='4' font-size='22' font-family='monospace' fill='%23e2e3e7'>N</text></svg>"/>
 <link rel="stylesheet" href="/static/v3/styles.css"/>
 <style>
-  /* Hard-coded dark baseline — active before CSS variables resolve.
-     Prevents blank-white flash if styles.css loads late or theme vars
-     take a tick to apply. These are intentionally NOT var()-based. */
-  html, body { margin: 0; padding: 0; background: #0a0b0d; color: #e2e3e7; }
-  #login-overlay { background: #0a0b0d; }
-  .login-card { background: #101217; border: 1px solid #232834; border-radius: 10px; }
-  #root { background: #0a0b0d; min-height: 100vh; }
+  /* Item 42: FOUC-safe baseline. Falls back to dark when theme vars
+     haven't loaded yet, but defers to var(--bg)/var(--text) once
+     styles.css applies. The previous version hardcoded #0a0b0d which
+     beat the theme CSS via cascade source-order — Paper Black, Paper
+     and Sakura Dusk all rendered the wrong body background until this
+     was switched to var(...) with fallback. */
+  html, body { margin: 0; padding: 0; background: var(--bg, #0a0b0d); color: var(--text, #e2e3e7); }
+  #login-overlay { background: var(--bg, #0a0b0d); }
+  .login-card { background: var(--bg-2, #101217); border: 1px solid var(--line, #232834); border-radius: 10px; }
+  #root { background: var(--bg, #0a0b0d); min-height: 100vh; }
 
   /* P3-8: self-hosted fonts — no CDN dependency. Files under /static/v3/fonts/. */
   @font-face { font-family: "Inter Tight"; src: url("/static/v3/fonts/inter-tight-var.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
