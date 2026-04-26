@@ -157,6 +157,16 @@ while true; do
   _run_critical "6h futures candles" scripts/fetch_data.py candles --venue binance -t 6h --all
   _stamp_health
 
+  # 01:45 — 1d futures candles (critical for BTC regime SMA200 + ATR rank).
+  # Item 51-D (2026-04-26): added because BTC regime endpoint reads 1d
+  # closes for SMA200 and Wilder-14 ATR rank; previously no step in
+  # the loop fetched 1d, so the regime classifier was reading 18-day
+  # stale data. Once daily is enough — daily closes settle at 00:00
+  # UTC and don't move intraday.
+  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 45)"; else sleep "$(_sleep_until_next_utc 1 45)"; fi
+  _run_critical "1d futures candles" scripts/fetch_data.py candles --venue binance -t 1d --all --days 365
+  _stamp_health
+
   # Intraday scheduling:
   # If the first cycle runs long (e.g. cold start backfills), some intraday times
   # (03:10, 03:15, ...) may already have passed by the time we reach them.

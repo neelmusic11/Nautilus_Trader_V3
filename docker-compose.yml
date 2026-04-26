@@ -250,6 +250,13 @@ services:
       # PG DSN (single nt_trading DB serves trading_ops + nui state)
       TRADING_OPS_DSN_FILE:       /run/secrets/pg_dsn
       POSTGRES_DSN_FILE:          /run/secrets/pg_dsn
+      # Item 51-D (2026-04-26): data_staleness_poller reads
+      # PG_MARKETDATA_DSN_FILE for the candle-freshness queries. Without
+      # it the poller logged "PG DSN missing (source=missing)" and fired
+      # bogus STALE_DATA(age_hours=999) every cycle. nt_trading DB
+      # holds both trading_ops AND marketdata (single-DB layout), so
+      # point at pg_dsn.
+      PG_MARKETDATA_DSN_FILE:     /run/secrets/pg_dsn
       # Docker API via Strict-mode proxy
       DOCKER_HOST:                "tcp://docker-socket-proxy:2375"
       # Persisted relay state (chat_id, etc.) — bind-mounted writable dir

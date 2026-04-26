@@ -167,8 +167,13 @@ def _evaluate_event_locked(
     # ── R2: STALE_DATA → restart data-updater ───────────────────────────
     elif event_type == "STALE_DATA":
         age_h = data.get("age_hours", 0.0)
-        if age_h >= 0.5 and _state.can_act("at-binance-data-updater", cooldown_s=3600):
-            ok = _do_restart("at-binance-data-updater")
+        # Item 51-D (2026-04-26): container name was the V2 ATvN-era
+        # "at-binance-data-updater"; V3 names it "nt-v3-binance-data-updater"
+        # so the auto-remediation always failed with "Container not
+        # found". Updated to match the V3 deploy.
+        target = "nt-v3-binance-data-updater"
+        if age_h >= 0.5 and _state.can_act(target, cooldown_s=3600):
+            ok = _do_restart(target)
             if ok and send_fn:
                 send_fn(
                     f"[AUTO] Restarted <b>data-updater</b> "
