@@ -54,6 +54,16 @@
 | 35 | `DOWNLOAD LOGS` button silent — no backend call fires; `NTBus.downloadLogArchive(24)` is a no-op | P2 | pending |
 | 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | pending |
 | 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
+| 38 | Open Positions table missing per-leg ATR + SL columns (operator can't see risk envelope per row) | P1 | pending |
+| 39 | Row-click on position should briefly highlight the matching entry on the strategy page (visual locate) | P2 | pending |
+| 40 | Failed Entries actions: audit backend wiring per action + provide a way to clear the queue once handled | **P0** | pending |
+| 41 | BTC regime panel: "recent cycles" timeline missing + carry multiplier value not displayed | P1 | pending |
+| 42 | Paper white theme: backgrounds incorrect; check theme assets | P2 | pending |
+| 43 | Strategy page charts blank (not updating) — equity curve / sparkline / drawdown panels show no data | **P0** | pending |
+| 44 | Strategy descriptions missing logic info (regime model, entry rules, exit rules per strategy) | P2 | pending |
+| 45 | Compounding capital: AUDIO realized PnL ($238) not added to strategy equity / margin / NUI tiles / broker view; capital is dynamic per compounding model, not static initial_equity | **P0** | pending |
+| 46 | Strategy page logs panel empty / no live logs being populated; cross-check log streaming pipeline | **P0** | pending |
+| 47 | Modify-stop: operator did it on 2 strategies — verify backend executed (PG nui_commands + strategy log + actual SL change on venue) + missing telegram notifications for these commands | **P0** | pending |
 
 ---
 
