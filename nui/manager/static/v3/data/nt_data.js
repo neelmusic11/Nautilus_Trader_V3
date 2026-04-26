@@ -926,7 +926,9 @@ window.NTStore = {
     resetHalt:     function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reset_halt",    {method: "POST"}).then(_afterCmd(sid, "reset halt")); },
 
     forceExit: function (sid, tradeId, orderType) {
-      var payload = {trade_id: tradeId || "all", order_type: orderType || "market"};
+      // Backend uses Freqtrade-compatible field names (no underscore):
+      // tradeid (int|"all"), ordertype. See manager.py:1058-1061.
+      var payload = {tradeid: tradeId || "all", ordertype: orderType || "market"};
       return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/forceexit", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
