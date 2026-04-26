@@ -324,6 +324,36 @@ def _derive_strategy_health(row, now: float | None = None) -> dict:
     }
 
 
+_STRATEGY_LOGIC_DEFAULTS = {
+    # Item 44: per-strategy logic blurbs surfaced on the Strategy Detail
+    # description card. Strategies that publish metadata.logic_summary
+    # override this — these defaults make sure the operator always sees
+    # something even before a strategy ships its own description.
+    "s1_vd_binance_nt": (
+        "VisionDonchian V1 — Donchian channel breakout on BTC futures. "
+        "Goes long on N-bar high break, exits on opposite Donchian flip "
+        "or trailing ATR stop. No shorts. Single position, no pyramiding."
+    ),
+    "s1_vd_v12_bidir_binance_nt": (
+        "VisionDonchian V1.2 Bidir — bidirectional Donchian breakout. "
+        "Long on upper-band break, short on lower-band break, with ATR "
+        "trailing stop. Regime gate suppresses entries in chop."
+    ),
+    "at_v11_ho_binance_nt": (
+        "AdaptiveTrend V11 HO — multi-symbol regime-conditioned trend "
+        "follower (S6 family). Per-symbol stop = ATR × multiplier; "
+        "exits on adverse trend break or stop hit. Position sizing scaled "
+        "by BTC regime state (A/B/C/D × long/short multipliers)."
+    ),
+    "ns4dca_ctl_binance_nt": (
+        "ns4dca CTL Spot — 4-leg DCA on Binance spot. Triggers on "
+        "concentration signal; adds legs on adverse moves with widening "
+        "spacing. Exits the basket when realized + uPnL clears the "
+        "configured profit target. No per-leg stops; basket-level halt only."
+    ),
+}
+
+
 def _decorate_strategy_row(row, now: float | None = None) -> dict:
     out = dict(row)
     health = _derive_strategy_health(row, now=now)
@@ -337,6 +367,7 @@ def _decorate_strategy_row(row, now: float | None = None) -> dict:
     # closed). Mirrors _strategy_capability_enabled in commands.py.
     sid = out.get("id")
     caps: dict = {}
+    logic_summary: str = ""
     if sid:
         try:
             with get_db() as db:
@@ -344,12 +375,24 @@ def _decorate_strategy_row(row, now: float | None = None) -> dict:
                     "SELECT key, value FROM metadata WHERE strategy_id=? AND key LIKE 'cap_%'",
                     (sid,),
                 ).fetchall()
+                # Item 44: prefer strategy-published logic_summary metadata
+                # so each strategy controls its own blurb. Fall back to the
+                # canonical catalogue if not published yet.
+                logic_row = db.execute(
+                    "SELECT value FROM metadata WHERE strategy_id=? AND key=?",
+                    (sid, "logic_summary"),
+                ).fetchone()
+                if logic_row and logic_row["value"]:
+                    logic_summary = str(logic_row["value"]).strip()
             for r in cap_rows:
                 val = str(r["value"] or "").strip().lower()
                 caps[str(r["key"])] = val in ("1", "true", "yes", "on", "enabled")
         except Exception:
             caps = {}
     out["caps"] = caps
+    if not logic_summary:
+        logic_summary = _STRATEGY_LOGIC_DEFAULTS.get(sid, "")
+    out["logic_summary"] = logic_summary
     return out
 
 

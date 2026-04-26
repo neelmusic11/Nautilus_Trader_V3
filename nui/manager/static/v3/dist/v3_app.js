@@ -975,8 +975,18 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   ),
   view === "detailed" && /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 16 } }, /*#__PURE__*/
-  React.createElement("div", { className: "uc dim mb" }, "Description"), /*#__PURE__*/
-  React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65 } }, s.description), /*#__PURE__*/
+  React.createElement("div", { className: "uc dim mb" }, "Description"),
+
+
+
+  s.logic ? /*#__PURE__*/
+  React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65 } }, s.logic) : /*#__PURE__*/
+  React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65, color: "var(--text-2)", fontStyle: "italic" } }, "No logic summary published \u2014 strategy can publish one via", /*#__PURE__*/
+
+  React.createElement("code", { style: { margin: "0 4px" } }, "set_metadata(\"logic_summary\", \"...\")"), "or it can be added to db._STRATEGY_LOGIC_DEFAULTS for the catalogue fallback."
+
+  ),
+  s.description && /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6, fontFamily: "var(--font-mono)" } }, s.description), /*#__PURE__*/
 
   React.createElement("div", { className: "uc dim mb", style: { marginTop: 16 } }, "How it trades"),
 

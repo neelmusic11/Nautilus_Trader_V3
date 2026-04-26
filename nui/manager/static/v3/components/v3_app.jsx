@@ -976,7 +976,17 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
       {view==="detailed" && (
         <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16}}>
           <div className="uc dim mb">Description</div>
-          <div style={{fontSize:13,lineHeight:1.65}}>{s.description}</div>
+          {/* Item 44: prefer the backend logic blurb (catalogue or metadata-
+              published) so the description explains the strategy's approach.
+              Version string moves into a small dim line below. */}
+          {s.logic
+            ? <div style={{fontSize:13,lineHeight:1.65}}>{s.logic}</div>
+            : <div style={{fontSize:13,lineHeight:1.65,color:"var(--text-2)",fontStyle:"italic"}}>
+                No logic summary published — strategy can publish one via
+                <code style={{margin:"0 4px"}}>set_metadata("logic_summary", "...")</code>
+                or it can be added to db._STRATEGY_LOGIC_DEFAULTS for the catalogue fallback.
+              </div>}
+          {s.description && <div className="dim" style={{fontSize:11,marginTop:6,fontFamily:"var(--font-mono)"}}>{s.description}</div>}
 
           <div className="uc dim mb" style={{marginTop:16}}>How it trades</div>
           {/* INT-010: composed from real /show_config rows + adapter_config + risk-engine

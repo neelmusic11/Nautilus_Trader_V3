@@ -527,6 +527,11 @@ window.NTStore = {
         // handler in any V3 strategy — see CUTOVER_PORT_LOG item 52).
         caps:               (s.caps && typeof s.caps === "object") ? s.caps : {},
         lastSignal:         _parseTs(s.last_heartbeat ? s.last_heartbeat * 1000 : null) || Date.now(),
+        // Item 44: backend-computed logic_summary (metadata override + catalogue
+        // fallback in db._STRATEGY_LOGIC_DEFAULTS). Kept separate from the
+        // version string so the Strategy Detail "Description" card can show the
+        // actual algorithmic approach instead of just "v1.0.0".
+        logic:              String(s.logic_summary || ""),
         description:        s.version ? ("v" + s.version) : "",
         color:              "emerald",
         metadata: {
