@@ -50,7 +50,7 @@
 | 31 | Strategy paused-state never reflected in dashboard (`s.status` stays `"running"` after `pause` cmd processed); operator can't tell if pause took effect, can repeat-pause | **P0** | pending |
 | 32 | Qty rounding fix incomplete — 7 raw `.qty`/`.px` cells across 4 tables (Logs/fills + Health unmatched-positions); only dashboard Open Positions got `$fmt.qty()` | P1 | pending |
 | 33 | `/profit` endpoint omits `profit_today/7d/mtd` fields when `trade_count==0` (early-return at [manager.py:1330](nui/manager/manager.py#L1330)) — frontend coerces to "+$0" but contract is inconsistent | P1 | pending |
-| 34 | 401 race on first paint — SPA fires `/api/v1/strategies` before login cookie applies; subsequent polls succeed but one console error per session | P2 | pending |
+| 34 | ~~401 race on first paint~~ — RECLASSIFIED as expected behavior (item not a bug). `autoLogin` at [nt_data.js:2122-2133](nui/manager/static/v3/data/nt_data.js#L2122) deliberately probes `/api/v1/strategies` to detect auth state; 401 on unauthenticated first-visit is the intended trigger for the login overlay. Verified with `check_401.js`: 0 401s after login + 0 on authenticated refresh | n/a | n/a |
 | 35 | `DOWNLOAD LOGS` button silent — no backend call fires; `NTBus.downloadLogArchive(24)` is a no-op | P2 | pending |
 | 36 | `RUN NOW` (cron) button silent — title `"run now"` doesn't match any handler in `_dispatchAction`, falls through to "Not yet wired" toast | P2 | pending |
 | 37 | KPI Total $7,593 ≠ Free $2,942 + In positions $5,248 (Δ=$597); NS4 over-deployed ($5,157 notional vs $4,097 slice), free clamps to 0 leaving visual mismatch | P3 (op-decision) | deferred |
