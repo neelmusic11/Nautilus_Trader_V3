@@ -1677,8 +1677,15 @@ window.NTStore = {
             .then(function (r) { return r.json(); })
             .then(function (arr) {
               if (!Array.isArray(arr) || !arr.length) return;
-              // Returned in DESC order; flip to ASC for chart rendering
-              var values = arr.slice().reverse().map(function (x) { return _num(x.equity) || 0; });
+              // Item 43: backend (manager.py:1479) already returns rows in
+              // ASC time order (queries DESC then reverses server-side).
+              // The previous .reverse() here flipped them back to DESC,
+              // so the chart plotted newest-on-left / oldest-on-right while
+              // the dated x-axis labelled left-edge as oldest. Operator saw
+              // a curve sloping the wrong way and called the chart "blank /
+              // not updating" because the latest equity value sat at the
+              // beginning of the rendered series instead of the right edge.
+              var values = arr.map(function (x) { return _num(x.equity) || 0; });
               window.NTStore.equity = window.NTStore.equity || {};
               window.NTStore.equity[sid] = values;
               // Also map by code (NTStore.equity access uses s.id in PortfolioPage)
