@@ -3488,10 +3488,24 @@ _DOCKER_HOST_ENV = os.environ.get("DOCKER_HOST", "tcp://docker-socket-proxy:2375
 _DOCKER_HOST = _DOCKER_HOST_ENV.removeprefix("tcp://")
 
 
-def _docker_request(method: str, path: str, timeout: int = 5) -> tuple[int, bytes]:
-    """Thin wrapper around urllib for docker-socket-proxy calls."""
+def _docker_request(
+    method: str,
+    path: str,
+    timeout: int = 5,
+    body: bytes | None = None,
+    headers: dict | None = None,
+) -> tuple[int, bytes]:
+    """Thin wrapper around urllib for docker-socket-proxy calls.
+
+    Item 51-C/c: body + headers params added so /containers/exec and
+    /exec/{id}/start can post their JSON envelopes. Backward compatible
+    with callers that don't pass body.
+    """
     url = f"http://{_DOCKER_HOST}{path}"
-    req = urllib.request.Request(url, method=method)
+    req = urllib.request.Request(url, method=method, data=body)
+    if headers:
+        for k, v in headers.items():
+            req.add_header(k, v)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read()
@@ -3688,11 +3702,30 @@ def pg_vacuum(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     """Write a pg_dump snapshot to /backups/.
 
-    Returns the filename. Requires ``pg_dump`` binary and write access
-    to /backups inside the container.
+    Item 51-C/c (2026-04-26): manager image now ships pg_dump
+    (postgresql-client added to Dockerfile). /backups is a host bind-
+    mount so the dump persists across manager restarts and can be
+    fetched off-host. Resolves DSN from secret file when env override
+    is absent — the Docker secrets layout was the reason the original
+    endpoint always 503'd.
     """
     import subprocess
-    dsn = os.environ.get("POSTGRES_DSN") or os.environ.get("TRADING_OPS_DSN")
+
+    def _resolve_dsn() -> str:
+        for env_key in ("POSTGRES_DSN", "TRADING_OPS_DSN"):
+            v = (os.environ.get(env_key) or "").strip()
+            if v:
+                return v
+        for env_key in ("POSTGRES_DSN_FILE", "TRADING_OPS_DSN_FILE"):
+            p = (os.environ.get(env_key) or "").strip()
+            if p:
+                try:
+                    return open(p).read().strip()
+                except OSError:
+                    continue
+        return ""
+
+    dsn = _resolve_dsn()
     if not dsn:
         raise HTTPException(503, "no POSTGRES_DSN configured")
     backup_dir = os.environ.get("NAUTILUS_BACKUP_DIR", "/backups")
@@ -3701,7 +3734,7 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     except OSError as e:
         raise HTTPException(500, f"cannot create backup dir: {e}")
     ts = int(time.time())
-    fname = f"nautilus_pg_{ts}.sql.gz"
+    fname = f"nautilus_pg_{ts}.dump"
     path = os.path.join(backup_dir, fname)
     try:
         with open(path, "wb") as fh:
@@ -3711,7 +3744,7 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
             if p.returncode != 0:
                 raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
     except FileNotFoundError:
-        raise HTTPException(500, "pg_dump not found in PATH")
+        raise HTTPException(500, "pg_dump not found in PATH (install postgresql-client in image)")
     except Exception as e:
         try: os.remove(path)
         except OSError: pass

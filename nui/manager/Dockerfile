@@ -18,7 +18,16 @@ FROM python:3.12-slim-bookworm AS base
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# Item 51-C/c (2026-04-26): postgresql-client-16 provides pg_dump for
+# the /admin/pg/backup endpoint. Pulled from PostgreSQL's official
+# apt repo because Debian 12's stock postgresql-client is v15 and
+# pg_dump rejects servers newer than itself ("server version: 16.13;
+# pg_dump version: 15.16"). Server is PG 16; client must match.
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release \
+    && install -d -m 0755 /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-16 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 nautilusui
 
