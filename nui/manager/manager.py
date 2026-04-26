@@ -2438,6 +2438,15 @@ def get_risk_rejections(
     try:
         with _pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Item 51-B: build the NT-actor → manager-sid lookup so
+                # the dashboard's risk envelope and Failed Entries panels
+                # show the same sid the operator's commands use. Mirrors
+                # the translation applied to /reports/failed-entries
+                # (item 29).
+                cur.execute(
+                    "SELECT strategy_id, value FROM metadata WHERE key='nt_strategy_id'"
+                )
+                actor_to_sid = {str(r["value"]): str(r["strategy_id"]) for r in cur.fetchall()}
                 sql = """
                     SELECT event_type, strategy_id, instrument_id,
                            client_order_id, reason, side, order_type,
@@ -2447,13 +2456,23 @@ def get_risk_rejections(
                 """
                 params: list = []
                 if strategy:
+                    # Accept either the manager sid or the NT actor name as
+                    # filter input — pick whichever is stored in PG.
+                    sid_to_actor = {v: k for k, v in actor_to_sid.items()}
+                    pg_value = sid_to_actor.get(strategy, strategy)
                     sql += " AND strategy_id = %s"
-                    params.append(strategy)
+                    params.append(pg_value)
                 sql += " ORDER BY ts_event DESC LIMIT %s"
                 params.append(limit)
                 cur.execute(sql, params)
                 rows = cur.fetchall()
-        return {"rejections": [dict(r) for r in rows]}
+        out = []
+        for r in rows:
+            row = dict(r)
+            actor = row.get("strategy_id")
+            row["strategy_id"] = actor_to_sid.get(str(actor), actor)
+            out.append(row)
+        return {"rejections": out}
     except Exception as exc:
         log.error(f"[RISK] rejection query failed: {exc}")
         raise HTTPException(status_code=500, detail="Rejection query failed")
