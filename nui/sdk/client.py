@@ -100,8 +100,20 @@ class NautilusUIClient:
         )
 
     def _conn(self):
-        """Return a thread-local PGConnection, opening one on first call per thread."""
+        """Return a thread-local PGConnection, opening one on first call per thread.
+
+        Validates the cached connection on every call (zero-I/O — just inspects
+        psycopg2's `closed` flag and `status` field). If the cached handle is
+        closed or in error state, it's dropped and a fresh one is opened. This
+        is the robust permanent fix for the long-running command-poll loop:
+        idle timeouts on the PG server, network blips, or a PG container
+        recreate would otherwise leave every strategy stuck on a dead handle
+        emitting "connection already closed" warnings every poll interval.
+        """
         pg_conn = getattr(self._thread_local, "nui_conn", None)
+        if pg_conn is not None and not self._conn_alive(pg_conn):
+            self._close_thread_connections()
+            pg_conn = None
         if pg_conn is None:
             raw = psycopg2.connect(self._get_dsn(), connect_timeout=10)
             # Use DictCursor as default so row['key'] access works
@@ -113,7 +125,32 @@ class NautilusUIClient:
                 from db import PGConnection  # type: ignore
             pg_conn = PGConnection(raw)
             self._thread_local.nui_conn = pg_conn
+            _log.info("[SDK] Opened PG connection (thread=%s)", threading.current_thread().name)
         return pg_conn
+
+    @staticmethod
+    def _conn_alive(pg_conn) -> bool:
+        """True iff the wrapped psycopg2 connection is still usable.
+
+        Inspects `closed` (non-zero == permanently closed) and `status`
+        (STATUS_BAD == 3, meaning the connection is broken / in an
+        unrecoverable error state). Both checks are zero-I/O — no SELECT-1
+        round-trip on every call. The actual query in the caller will
+        surface any breakage that slipped past these checks, which the
+        poll loop catches and forces a reconnect.
+        """
+        raw = getattr(pg_conn, "_conn", None)
+        if raw is None:
+            return False
+        try:
+            if raw.closed != 0:
+                return False
+            # psycopg2.extensions.STATUS_BAD == 3 — broken connection
+            if getattr(raw, "status", 0) == 3:
+                return False
+        except Exception:
+            return False
+        return True
 
     def _close_thread_connections(self) -> None:
         conn = getattr(self._thread_local, "nui_conn", None)
@@ -1254,16 +1291,53 @@ class NautilusUIClient:
         self._cmd_thread = None
 
     def _command_poll_loop(self, interval_s: int) -> None:
-        """Background thread: poll commands and dispatch."""
+        """Background thread: poll commands and dispatch.
+
+        On connection-shaped errors, drops the thread-local PG handle so the
+        next iteration's `_conn()` opens a fresh one. Without this, a single
+        PG idle-timeout or container recreate would wedge the strategy into
+        an indefinite warning storm (one error every interval_s seconds).
+        """
         try:
             while not self._cmd_stop.is_set():
                 try:
                     self._poll_and_dispatch()
                 except Exception as exc:  # noqa: BLE001 — poll-loop must not die; log and retry next cycle
                     _log.warning(f"[SDK] Command poll error: {exc}")
+                    if self._is_connection_error(exc):
+                        self._close_thread_connections()
+                        _log.info("[SDK] Dropped stale PG connection — will reopen next cycle")
                 self._cmd_stop.wait(interval_s)
         finally:
             self._close_thread_connections()
+
+    @staticmethod
+    def _is_connection_error(exc: Exception) -> bool:
+        """Heuristic: does `exc` indicate a broken DB connection that warrants
+        forcing a reconnect on the next call? Catches the psycopg2 string
+        signatures we see in the wild ('connection already closed', 'server
+        closed the connection unexpectedly', 'SSL connection has been closed
+        unexpectedly', 'OperationalError', etc.) plus the explicit exception
+        types where they're imported."""
+        msg = str(exc).lower()
+        for kw in ("connection already closed",
+                   "server closed",
+                   "ssl connection",
+                   "operationalerror",
+                   "interfaceerror",
+                   "could not translate host",
+                   "could not connect",
+                   "terminating connection",
+                   "broken pipe"):
+            if kw in msg:
+                return True
+        try:
+            import psycopg2
+            if isinstance(exc, (psycopg2.OperationalError, psycopg2.InterfaceError)):
+                return True
+        except Exception:
+            pass
+        return False
 
     def _poll_and_dispatch(self) -> None:
         """Check for pending commands, execute, and audit-log each one."""
