@@ -90,9 +90,39 @@ services:
       PGDATA:                 /var/lib/postgresql/data/pgdata
     secrets:
       - pg_password
+    # Item A1 (2026-04-27): PG data lives on a host bind-mount instead of
+    # a Docker named volume. Survives `docker volume rm`, makes filesystem-
+    # level snapshots / backups trivial. Path is RELATIVE so any deployment
+    # gets the same layout — see scripts/setup-host-dirs.sh which creates
+    # the dirs with the right UID (70:70 — postgres user inside the
+    # timescale image) before first `docker compose up`.
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./data/postgres-wal:/var/lib/postgresql/wal-archive
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    # Item A4 (2026-04-27): WAL archiving for point-in-time recovery.
+    # Every committed transaction's WAL segment is copied to
+    # /var/lib/postgresql/wal-archive (host bind ./data/postgres-wal).
+    # Combined with periodic pg_dump (item A3) this gives us
+    # restore-to-any-second-since-last-dump capability — not just
+    # restore-to-last-dump-time.
+    #   wal_level=replica is already PG 16 default but set explicitly so
+    #     a config change can't disable archiving silently.
+    #   archive_mode=on enables the archiver subprocess.
+    #   archive_command uses test+cp so existing files are not overwritten
+    #     (PG's contract: archive_command must fail if dest exists).
+    #   archive_timeout=300 forces a WAL switch every 5 min so low-traffic
+    #     periods don't leave a half-filled segment unarchived.
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
+      - "-c"
+      - "archive_timeout=300"
     ports:
       - "${NT_V3_POSTGRES_HOST_BIND:-127.0.0.1}:${NT_V3_POSTGRES_PORT:-5433}:5432"
     healthcheck:
@@ -370,6 +400,8 @@ services:
         max-size: "20m"
         max-file: "5"
 
-volumes:
-  postgres_data:
-    name: nt-v3-postgres-data
+# Item A1 (2026-04-27): postgres_data named volume retired in favour of
+# host bind-mount at ./data/postgres/. Rollback: re-add `volumes:` block
+# with `postgres_data: { name: nt-v3-postgres-data }` and swap the
+# postgres service's mount line back.
+

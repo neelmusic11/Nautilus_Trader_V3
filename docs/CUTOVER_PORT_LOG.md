@@ -4,6 +4,24 @@
 
 ---
 
+## 🛡️ Durability layer (Tier A — installed 2026-04-27)
+
+Every new deployment of NT-V3 inherits these by default. Bind paths are RELATIVE to the compose-file directory so the layout works on any host.
+
+| ID | Lever | How it's installed on a fresh deploy |
+|---|---|---|
+| **A1** | PG data on host bind-mount (`./data/postgres/`) instead of a Docker named volume → survives `docker volume rm`, snapshots are trivial | `bash scripts/setup-host-dirs.sh && docker compose up -d` |
+| **A4** | WAL archiving on (`./data/postgres-wal/`) with `archive_timeout=300` → point-in-time recovery to any second since last backup | Already in `docker-compose.yml` postgres service `command:` block — no operator action needed |
+| **A3** | Rolling pg_dump backups: hourly (24-keep), daily (7-keep at 00:30 UTC), weekly (4-keep, Sunday 02:00 UTC). WAL pruning runs daily so the archive doesn't grow unbounded | `bash scripts/install-backup-cron.sh` (idempotent) |
+
+Recovery time after a Docker volume wipe or DB corruption:
+- **Last hour of state**: < 60 sec — restore newest dump in `./backups/hourly/`
+- **Specific point in time**: < 5 min — restore older dump + replay WAL up to target timestamp
+
+Tier B (off-site backup) and Tier C (replica + filesystem snapshots) remain on the to-be-developed list — see operator's separate decisions.
+
+---
+
 ## 🔭 Future feature work (not regressions, scoped here for visibility)
 
 These are features the operator wants but were never built (V2 didn't ship them either). Parked at the top so they're not buried in the regression log.

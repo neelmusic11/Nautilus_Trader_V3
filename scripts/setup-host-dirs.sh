@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# setup-host-dirs.sh — bootstrap host bind-mount dirs + ownership for first-deploy.
+# Idempotent. Run before `docker compose up` on a fresh host.
+#
+# Why: the docker-compose.yml uses bind-mounts (./data/postgres, ./backups,
+# etc.) for durability and operator convenience. On a fresh deploy these dirs
+# either don't exist (compose auto-creates as root → wrong UID for postgres)
+# or have wrong perms. This script creates each dir with the correct UID:GID.
+#
+# Tier-A items 1, 3, 4 in CUTOVER_PORT_LOG.md. Run from anywhere — script
+# resolves its own location.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$SCRIPT_DIR"
+
+# UID:GID of postgres user inside the timescale image.
+PG_UID=70
+PG_GID=70
+
+# UID:GID for the manager user. Image uses 1000:1000 (nautilusui).
+MGR_UID=1000
+MGR_GID=1000
+
+_create_owned() {
+    local path="$1" uid="$2" gid="$3" mode="$4"
+    mkdir -p "$path"
+    docker run --rm -v "$(realpath "$path"):/v" alpine sh -c "chown -R ${uid}:${gid} /v && chmod ${mode} /v"
+    echo "  ok: $path  ${uid}:${gid}  mode=${mode}"
+}
+
+echo "Creating host bind-mount dirs..."
+
+# A1: PG data dir
+_create_owned ./data/postgres            "$PG_UID"  "$PG_GID"  700
+
+# A4: WAL archive dir
+_create_owned ./data/postgres-wal        "$PG_UID"  "$PG_GID"  700
+
+# A3: Backup dirs
+_create_owned ./backups                  "$MGR_UID" "$MGR_GID" 750
+_create_owned ./backups/hourly           "$MGR_UID" "$MGR_GID" 750
+_create_owned ./backups/daily            "$MGR_UID" "$MGR_GID" 750
+_create_owned ./backups/weekly           "$MGR_UID" "$MGR_GID" 750
+
+# Telegram-relay state
+_create_owned ./relay_state              "$MGR_UID" "$MGR_GID" 750
+
+# Strategy log dirs
+for s in s1-vd s1-vd-v12-bidir at-v11-ho ns4dca; do
+    _create_owned "./logs/$s"            "$MGR_UID" "$MGR_GID" 755
+done
+
+echo ""
+echo "✓ Host dirs ready. Next:"
+echo "    docker compose up -d"
+echo "    bash scripts/install-backup-cron.sh   # registers hourly/daily/weekly cron"
