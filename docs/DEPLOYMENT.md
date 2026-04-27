@@ -5,6 +5,16 @@
 > with [QUICKSTART.md](QUICKSTART.md) instead — this document assumes you have
 > already walked the quickstart at least once.
 
+> **Recent updates (3.1.0, 2026-04-27):** Tier-A durability is on by default.
+> PG data and WAL archive live on host bind-mounts (`./data/postgres/`,
+> `./data/postgres-wal/`) — no more named volumes for primary data. The
+> manager image ships `postgresql-client-16` so `/api/v1/admin/pg/backup`
+> works without `docker exec`. New deploy step: run
+> `bash scripts/setup-host-dirs.sh` after secrets, before `start.sh`.
+> Backup/DR section (§12) has been rewritten around the rolling
+> hourly/daily/weekly cron driver. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 This document covers the full journey from bare hardware to a production-grade
 NT-V3 dashboard: hardware sizing, a pre-deploy checklist, the standard
 procedure, reverse-proxy examples (Caddy / Nginx / Traefik), secrets
@@ -274,7 +284,25 @@ The compose file reads `NT_V3_MANAGER_HOST_BIND` and `NT_V3_MANAGER_PORT` at
 docker compose config | grep -A1 '^\s*ports:' | head -4
 ```
 
-### 4f. Preflight + Start
+### 4f. Bootstrap Host Bind-Mount Dirs (3.1.0+)
+
+```bash
+bash scripts/setup-host-dirs.sh
+```
+
+Idempotent. Creates `./data/postgres/` (chowned UID 70 via a throwaway
+Docker container so no host root needed), `./data/postgres-wal/` (UID 70),
+`./backups/{hourly,daily,weekly}/` (UID 1000), `./relay_state/` (UID 1000),
+`./logs/` (UID 1000). Re-run safely if perms drifted.
+
+All paths are RELATIVE to the compose project root → identical layout on
+any deployment host. No host-specific paths in `docker-compose.yml`.
+
+**If this step is skipped**, `docker compose up -d` will still create the
+directories, but Postgres will fail with "permission denied on data
+directory" because the container's UID 70 won't match the host owner.
+
+### 4g. Preflight + Start
 
 ```bash
 ./scripts/preflight.sh          # refuses if anything is wrong
@@ -297,7 +325,25 @@ returns 200 or 60 s elapses.
 code 1" failures 45 s into boot. Preflight gives named failures you can fix
 in seconds.
 
-### 4g. Post-Start Validation
+### 4h. Install Backup Cron (3.1.0+)
+
+```bash
+bash scripts/install-backup-cron.sh
+```
+
+Registers three host crontab entries (tagged `# nt-v3-pg-backup`):
+
+| Schedule (UTC) | Tier | Retention |
+|----------------|------|-----------|
+| `0 * * * *` | hourly | 24 |
+| `30 0 * * *` | daily | 7 |
+| `0 2 * * 0` | weekly | 4 |
+
+Idempotent — re-running replaces tagged lines, never duplicates. Logs at
+`./logs/backups/{pg-backup.log, cron.log}`. Full design in
+[ARCHITECTURE.md §9](ARCHITECTURE.md#9-durability-layer-tier-a).
+
+### 4i. Post-Start Validation
 
 ```bash
 # 1. Smoke test — exercises ping, login, SSE, a PG round-trip
@@ -819,82 +865,99 @@ strategies, trade-ledger insert rate) on top.
 
 ### What to back up
 
-| Artifact                          | Location                              | RPO target |
-|-----------------------------------|---------------------------------------|------------|
-| `./secrets/`                      | Host filesystem (encrypted backup)    | On change  |
-| Docker volume `nt-v3-postgres-data` | `/var/lib/docker/volumes/nt-v3-postgres-data` | 1 hour |
-| Docker volume `nt-v3-manager-data`  | `/var/lib/docker/volumes/nt-v3-manager-data`  | 24 hours |
-| `.env`                            | Host filesystem                       | On change  |
-| `docker-compose*.yml` + overrides | Version control                       | On commit  |
+| Artifact                          | Location                              | Tier-A handles | RPO target |
+|-----------------------------------|---------------------------------------|----------------|------------|
+| `./data/postgres/`                | Host bind-mount (3.1.0+)              | survives `docker volume rm` | n/a |
+| `./data/postgres-wal/`            | Host bind-mount, archived WAL segments | RPO ≤ 5 min via PITR | 5 min |
+| `./backups/{hourly,daily,weekly}/`| Rolling pg_dump output, host          | RPO ≤ 1 h via dump | 1 h |
+| `./secrets/`                      | Host filesystem (encrypted off-site)  | not durable; you ship | On change |
+| `.env`                            | Host filesystem                       | not durable; you ship | On change |
+| `docker-compose*.yml` + overrides | Version control                       | git              | On commit |
 
-### Backup commands
+### Tier-A backup pipeline (3.1.0+, default)
 
-**Postgres (logical, recommended nightly):**
+`scripts/install-backup-cron.sh` registers three host crontab entries that
+invoke `scripts/pg-backup.sh hourly|daily|weekly`. The script auths against
+the manager via the dashboard password file → CSRF cookie →
+`POST /api/v1/admin/pg/backup`, then moves the dump into the right tier dir
+and rotates. The daily run additionally prunes WAL archive segments older
+than the oldest daily dump.
 
 ```bash
-# pg_dump to a timestamped file in /srv/backups/
-TS=$(date +%Y%m%dT%H%M%S)
-docker compose exec -T postgres \
-    pg_dump -U nt_trading_ops -d nt_trading --format=custom --compress=9 \
-    > /srv/backups/nt_trading_${TS}.dump
-# Keep 14 daily + 12 monthly
-find /srv/backups/ -name 'nt_trading_*.dump' -mtime +14 -delete
+# Manual on-demand:
+bash scripts/pg-backup.sh hourly       # → ./backups/hourly/, rotates 24
+bash scripts/pg-backup.sh daily        # → ./backups/daily/, rotates 7
+bash scripts/pg-backup.sh weekly       # → ./backups/weekly/, rotates 4
 ```
 
-**Manager SQLite (hot copy is safe, WAL-journal mode):**
+Verify the cron is healthy after deploy:
 
 ```bash
-docker compose exec manager \
-    sqlite3 /data/nautilus_ui.sqlite ".backup /data/nautilus_ui.sqlite.bak"
-docker cp nt-v3-manager:/data/nautilus_ui.sqlite.bak \
-    /srv/backups/nautilus_ui_${TS}.sqlite
+crontab -l | grep nt-v3-pg-backup        # 3 entries expected
+tail -50 logs/backups/cron.log           # most recent run output
+ls -lh backups/hourly/ | tail -5         # sized dumps present
 ```
 
-**Secrets (encrypted off-host):**
+### Tier B (off-site backup — deferred design)
+
+Out of the box Tier A is local-only. For off-site DR, ship `./backups/` and
+`./secrets/` (encrypted) to S3/B2/GCS via rclone on cron:
 
 ```bash
-tar czf - secrets/ | age -r age1...pubkey... > /srv/backups/secrets_${TS}.tar.gz.age
+# Encrypt secrets and ship to S3
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+tar czf - secrets/ .env | age -r age1...pubkey... \
+    > /tmp/secrets_${TS}.tar.gz.age
+aws s3 cp /tmp/secrets_${TS}.tar.gz.age s3://your-bucket/nt-v3/secrets/
+rm /tmp/secrets_${TS}.tar.gz.age
+
+# Mirror backups (already encrypted dumps are fine via rclone server-side)
+rclone sync ./backups/ b2:your-bucket/nt-v3/backups/
 ```
 
-Ship all `/srv/backups/*` to S3/B2/GCS via `rclone` or `aws s3 sync` on a
-cron. Encrypt in flight and at rest.
+### Restore procedure (3.1.0+)
 
-### Restore procedure
+Three named paths — use the one matching the failure:
+
+#### Path A — container died, data dir intact
 
 ```bash
-# 1. Stop the stack
-make down
+docker compose up -d postgres        # ~30 s; PG replays WAL
+docker compose restart manager
+```
 
-# 2. Restore secrets + .env to repo root
-age -d -i key.txt /srv/backups/secrets_20260424T020000.tar.gz.age | tar xzf -
+#### Path B — data dir lost, restore newest dump (≤1 h loss)
 
-# 3. Remove + recreate PG volume
-docker volume rm nt-v3-postgres-data
+```bash
+docker compose down
+sudo rm -rf data/postgres/*          # if dir is corrupted
+bash scripts/setup-host-dirs.sh      # re-create bind-mount perms
 docker compose up -d postgres
-# Wait until healthy (10-30s)
-until docker compose exec -T postgres pg_isready -U nt_trading_ops; do sleep 2; done
 
-# 4. Restore logical dump
-cat /srv/backups/nt_trading_20260424T020000.dump | \
-  docker compose exec -T postgres pg_restore -U nt_trading_ops -d nt_trading --clean --if-exists
+LATEST=$(ls -1t backups/hourly/*.dump | head -1)
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$LATEST"
 
-# 5. Restore SQLite
-docker cp /srv/backups/nautilus_ui_20260424T020000.sqlite \
-    nt-v3-manager:/data/nautilus_ui.sqlite
-
-# 6. Start manager + smoke
-make up
+docker compose up -d
 make test
 ```
 
-### RPO/RTO assumptions
+#### Path C — point-in-time recovery (≤5 min loss)
+
+Restore an older dump + replay WAL archive up to the target timestamp.
+Full procedure in [OPERATIONS.md §4 Path C](OPERATIONS.md#path-c--point-in-time-recovery).
+
+### RPO/RTO assumptions (3.1.0+)
 
 | Scenario              | RPO | RTO |
 |-----------------------|-----|-----|
 | Manager crash         | 0 (PG durable) | <1 min (`restart: unless-stopped`) |
-| PG container crash    | 0 (on-disk WAL) | <1 min |
-| Host loss (full DR)   | ≤24 h (last backup) | ≤60 min practiced / ≤4 h cold |
-| Region loss (AWS/GCP) | ≤24 h | ≤4 h with cross-region backup mirror |
+| PG container crash    | 0 (on-disk WAL) | <1 min, Path A |
+| PG named-volume removed | 0 (3.1.0 host bind-mount) | <1 min, Path A |
+| Data dir corrupted    | ≤1 h (newest hourly dump) | ~2-5 min, Path B |
+| Need specific point-in-time | ≤5 min (`archive_timeout=300`) | ~5 min, Path C |
+| Host loss (full DR)   | ≤1 h (Tier A) / ≤24 h (Tier B off-site) | ≤60 min practiced |
+| Region loss           | ≤24 h (Tier B off-site) | ≤4 h with cross-region mirror |
 
 **Cost of not practicing the restore:** You discover during the incident
 that `pg_restore` needs `--clean --if-exists` against an already-initialized

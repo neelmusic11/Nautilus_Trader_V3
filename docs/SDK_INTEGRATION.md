@@ -4,6 +4,17 @@
 > Python SDK (`nui/sdk/client.py`) from external processes, or embedding
 > `nui_bridge_actor.py` inside a NautilusTrader strategy.
 
+> **Recent updates (3.1.0, 2026-04-27):** SDK now compounds across restarts —
+> `register()` queries already-realized PnL from `live_trades` and adds it to
+> every subsequent `report_equity` call. `report_status_full` now honours the
+> strategy's `_paused` flag instead of hard-coding `online`, so the
+> dashboard PAUSE → RESUME toggle works. Strategies should publish capability
+> flags (`cap_force_exit_all`, `cap_pause_entries`, `cap_reset_halt`,
+> `cap_modify_stop`) so the dashboard hides UI buttons that aren't backed by
+> a handler. `forceexit` body uses `tradeid` / `ordertype` (Freqtrade
+> convention) — `trade_id` / `order_type` will return 400. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Table of Contents
@@ -143,6 +154,50 @@ print(perf["sharpe_ratio"], perf["max_drawdown_pct"])
 comparison = client.get_comparison()
 ```
 
+### Compounding capital + restart semantics (3.1.0+)
+
+Live strategies often run for weeks and accumulate realized PnL across many
+process restarts. The SDK now preserves that history transparently.
+
+**Contract:**
+
+1. At `register()`, the SDK queries
+   `SELECT COALESCE(SUM(pnl_usdt), 0) FROM live_trades
+    WHERE strategy_id=? AND status IN ('closed','reconciled_closed')`
+   and stores the result as `_pre_session_realized_pnl`.
+
+2. Every subsequent `report_equity(equity)` call sends:
+
+   ```
+   reported_equity = float(equity) + _pre_session_realized_pnl
+   ```
+
+3. Intra-session closes flow through the NT cache as before — no
+   double-count, because the carryover is queried *once* at register and
+   only contains rows from prior sessions.
+
+This makes the dashboard's "current equity" a true compounding measure:
+`initial_equity + closed_pnl_across_all_sessions + uPnL`.
+
+**No code change required in your strategy** — the bridge actor / SDK does
+this automatically. If your strategy was pre-3.1.0 you may see equity jump
+on first restart as the carryover is picked up; that's expected.
+
+### Paused-state contract (3.1.0+)
+
+The bridge actor exposes a `_paused` flag toggled by the dashboard's
+PAUSE / RESUME button. `report_status_full` now propagates this:
+
+```python
+self.heartbeat(status="paused" if self._paused else "online")
+```
+
+Pre-3.1.0 every 3-min status cycle hard-coded `online`, overwriting the
+paused state set by a PAUSE click and breaking the toggle.
+
+If you've custom-extended the bridge actor, mirror this pattern in your
+own status emitters.
+
 ### Issuing commands
 
 All commands are **async** from the caller's perspective. They return
@@ -157,9 +212,11 @@ client.start_strategy("my_strategy_id")
 client.stop_strategy("my_strategy_id")
 
 # Force-exit a specific trade
+# (body uses Freqtrade convention: `tradeid` / `ordertype`, no underscores)
 client.force_exit("my_strategy_id", "trade_abc123")
 
 # Force-exit all open trades on a strategy
+# (sends tradeid:"all" — same /forceexit endpoint)
 client.force_exit_all("my_strategy_id")
 
 # Modify stop loss on an open trade
@@ -327,6 +384,36 @@ The bridge actor listens on the `manager_command` channel and dispatches by
 | Reconcile | `reconcile` | position reconciliation |
 
 You can extend command handling in `_on_manager_command()` for custom actions.
+
+### Capability flags (3.1.0+)
+
+Strategies advertise which dashboard actions they actually implement so the
+UI can hide buttons that would 409. Set capability flags in metadata at
+strategy startup:
+
+```python
+self.set_metadata("cap_force_exit_all", "true")
+self.set_metadata("cap_pause_entries", "true")
+self.set_metadata("cap_reset_halt", "true")
+self.set_metadata("cap_modify_stop", "false")  # if you don't ship a handler
+```
+
+These surface on `GET /api/v1/strategies` as the `caps` object. The
+dashboard hides buttons whose corresponding cap is `false`. As of 3.1.0 the
+modify-stop UI is removed entirely (no V3 strategy implements it; deferred
+to future feature item 52). The cap-gate logic is preserved in the
+frontend so re-enabling once handlers exist is a one-line change.
+
+### NT actor name → manager sid mapping (3.1.0+)
+
+The bridge actor's `_capture_nt_strategy_id` upserts the actor name into
+`metadata.nt_strategy_id` once per session. The manager uses this reverse
+lookup to translate NT actor names back to manager `sid` when serving
+`/risk/rejections` and `/reports/failed-entries`. Without this, RETRY /
+MODIFY actions on those rows would 404.
+
+If you fork the bridge actor and remove this code path, surface those
+features will break — re-add the upsert.
 
 ### Shared modules
 

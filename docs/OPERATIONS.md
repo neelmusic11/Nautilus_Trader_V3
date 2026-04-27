@@ -3,6 +3,13 @@
 > **Audience:** operators running NT-V3 day-to-day. Covers scheduled tasks,
 > runbooks for common incidents, upgrade procedures, and monitoring setup.
 
+> **Recent updates (3.1.0, 2026-04-27):** Tier-A durability is on by default
+> — host bind-mount, WAL archiving, rolling pg_dump via cron. The PG recovery
+> runbook (§4) now has three named paths (A/B/C). The backups section (§8) is
+> rewritten around `scripts/pg-backup.sh` and `scripts/install-backup-cron.sh`.
+> Telegram staleness thresholds were bumped +15 min. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 Cross-references:
 
 | Doc | When to read |
@@ -26,6 +33,7 @@ Cross-references:
 8. [Backups](#8-backups)
 9. [Upgrades](#9-upgrades)
 10. [Log Management](#10-log-management)
+11. [Telegram-relay Alerting](#11-telegram-relay-alerting)
 
 ---
 
@@ -193,28 +201,74 @@ sleep 10
 docker compose restart manager   # manager reconnects LISTEN thread
 ```
 
-### Resolution — data corruption (worst case)
+### Three recovery paths (3.1.0+)
+
+The Tier-A layer gives three named paths. Pick the one matching the failure:
+
+| Path | Data loss | Time | When to use |
+|------|-----------|------|-------------|
+| A | 0 | ~30 s | Container died, `./data/postgres/` intact |
+| B | ≤ 1 h | ~2-5 min | Data dir corrupted; restore newest hourly dump |
+| C | ≤ 5 min | ~5 min | Specific point-in-time required (replay WAL to target) |
+
+#### Path A — container died, data intact (most common)
 
 ```bash
-# 1. Stop manager
-docker compose stop manager
+docker compose up -d postgres
+# PG replays its own WAL on boot. Wait ~30 s.
+docker compose restart manager
+```
 
-# 2. Restore from backup (see §8)
-./scripts/restore-backup.sh backups/postgres_20260424_020000.sql.gz
+#### Path B — data dir lost or corrupted
 
-# 3. Restart everything
+```bash
+docker compose down
+sudo rm -rf data/postgres/*           # only if dir is corrupted
+bash scripts/setup-host-dirs.sh       # re-creates with right perms (UID 70)
+docker compose up -d postgres
+
+# Restore newest hourly dump
+LATEST=$(ls -1t backups/hourly/*.dump | head -1)
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$LATEST"
+
 docker compose up -d
-
-# 4. Smoke test
 ./scripts/smoke-test.sh
+```
+
+You lose at most 1 hour of data (the gap since the last hourly dump).
+
+#### Path C — point-in-time recovery
+
+Restore from a dump older than your target time, then replay WAL up to the
+target timestamp.
+
+```bash
+# 1. Pick the most-recent backup BEFORE your target moment
+TARGET="2026-04-26 14:00:00 UTC"
+DUMP=$(ls -1 backups/{hourly,daily,weekly}/*.dump | xargs -I{} stat -c '%Y {}' {} \
+       | awk -v t="$(date -u -d "$TARGET" +%s)" '$1<=t' | sort -n | tail -1 \
+       | cut -d' ' -f2-)
+echo "Restoring from: $DUMP"
+
+# 2. Restore the dump
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$DUMP"
+
+# 3. Configure recovery_target_time + restart PG (full procedure: see
+#    PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery").
+#    Archived WAL segments live at ./data/postgres-wal/.
 ```
 
 ### Prevention
 
+- Cron entries from `scripts/install-backup-cron.sh` keep hourly/daily/weekly
+  pg_dumps rolling automatically (24/7/4 retention).
+- Postgres data is on a host bind-mount (`./data/postgres/`) — surviving
+  `docker volume rm` and accidental compose teardowns.
+- `archive_timeout=300` forces a WAL segment switch every 5 min so PITR RPO
+  is at worst 5 min even at low write volume.
 - Run `make pg-vacuum` weekly.
-- Never `docker rm nt-v3-postgres-1` without first backing up the volume.
-- Postgres data lives in the `postgres_data` named volume —
-  `docker volume rm postgres_data` is irreversible.
 
 ---
 
@@ -355,66 +409,86 @@ Notify all dashboard users to log in again.
 
 ## 8. Backups
 
-### Automated backup
+The backup pipeline is the A3 pillar of the Tier-A durability layer. See
+[ARCHITECTURE.md §9](ARCHITECTURE.md#9-durability-layer-tier-a) for the
+overall design.
+
+### Tiered rolling backups
+
+`scripts/pg-backup.sh` is a single driver invoked by host cron with a tier
+arg. It authenticates against the manager via the dashboard password file
+→ CSRF cookie → `POST /api/v1/admin/pg/backup`, then moves the resulting
+`pg_dump --format=custom --compress=6` output into the appropriate tier dir
+and rotates.
+
+| Tier | Schedule (UTC) | Retention | Path |
+|------|----------------|-----------|------|
+| hourly | `0 * * * *` | newest 24 | `./backups/hourly/` |
+| daily  | `30 0 * * *` | newest 7 | `./backups/daily/` |
+| weekly | `0 2 * * 0` | newest 4 | `./backups/weekly/` |
+
+Daily run also prunes WAL archive segments older than the oldest daily dump.
+
+### Install the cron entries
 
 ```bash
-# Manual on-demand backup:
-make pg-backup
-
-# Adds file: backups/postgres_YYYYMMDD_HHMMSS.sql.gz
+bash scripts/install-backup-cron.sh
 ```
 
-**Recommended cron (on the host machine):**
+Idempotent — re-running replaces the three tagged lines (`# nt-v3-pg-backup`),
+never duplicates. Logs at `./logs/backups/{pg-backup.log, cron.log}`.
 
-```cron
-0 2 * * *  /home/<user>/NT-V3/scripts/pg-backup.sh >> /var/log/nt-v3-backup.log 2>&1
-```
-
-### Retention policy
-
-| Frequency | Keep |
-|-----------|------|
-| Daily | 7 backups |
-| Weekly (Sunday) | 4 backups |
-| Monthly (1st) | 12 backups |
-
-Implement by adding a rotation command after the backup:
+### Manual on-demand backup
 
 ```bash
-# Keep last 7 daily backups
-ls -t backups/postgres_*.sql.gz | tail -n +8 | xargs rm -f
+bash scripts/pg-backup.sh hourly        # writes to ./backups/hourly/, rotates 24
+bash scripts/pg-backup.sh daily         # writes to ./backups/daily/, rotates 7
+bash scripts/pg-backup.sh weekly        # writes to ./backups/weekly/, rotates 4
+bash scripts/pg-backup.sh test          # writes to ./backups/test/, no rotation
 ```
+
+The script logs to `./logs/backups/pg-backup.log` and mirrors to stdout.
+
+### Verify backups are healthy
+
+```bash
+# Cron entries registered?
+crontab -l | grep nt-v3-pg-backup
+
+# Most recent run output:
+tail -50 logs/backups/cron.log
+
+# Tier dirs:
+ls -lh backups/hourly/ | tail -5
+ls -lh backups/daily/ | tail -5
+ls -lh backups/weekly/
+
+# Aggregate disk used:
+du -sh data/postgres data/postgres-wal backups/
+```
+
+Expected steady-state sizes:
+- `data/postgres/` — grows with write volume (~50 MB/day under typical load)
+- `data/postgres-wal/` — under ~2 GB (daily prune trims old segments)
+- `backups/` — under ~10 GB (24×~450 MB hourly + 7 daily + 4 weekly)
 
 ### Restore procedure
 
-```bash
-# 1. Stop manager (keeps Postgres running for drop/restore)
-docker compose stop manager
+See [§4 Path B](#path-b--data-dir-lost-or-corrupted) above.
 
-# 2. Drop and recreate schema
-docker exec -i nt-v3-postgres-1 psql -U nautilus -d postgres \
-    -c "DROP DATABASE nautilus;" \
-    -c "CREATE DATABASE nautilus OWNER nautilus;"
-
-# 3. Restore
-gunzip -c backups/postgres_20260424_020000.sql.gz | \
-    docker exec -i nt-v3-postgres-1 psql -U nautilus -d nautilus
-
-# 4. Restart manager
-docker compose start manager
-
-# 5. Smoke test
-./scripts/smoke-test.sh
-```
-
-### Off-site backup
+### Off-site backup (Tier B — deferred)
 
 Copy `backups/` to S3 or a remote host:
 
 ```bash
-# Example: rclone to S3 (install rclone, configure remote named "backup")
+# Example: rclone to B2/S3
 rclone sync backups/ backup:my-bucket/nt-v3-backups/
 ```
+
+Tier B (off-site backup, trade-shadow JSON, warm-standby replica) and
+Tier C (filesystem snapshots, off-site PG replica, pgBackRest) are
+designed but not yet built — see CUTOVER_PORT_LOG.md "Durability layer"
+for the design notes.
 
 ---
 
@@ -452,25 +526,35 @@ Quick summary:
 ### Postgres upgrade
 
 Postgres major version upgrades (e.g., 16 → 17) require a dump/restore cycle.
-**Do not use `docker pull postgres:17` without a dump.**
+**Do not just bump the image tag and restart — that fails with "incompatible
+data directory version".**
 
 ```bash
-# 1. Backup current data
-make pg-backup
+# 1. Take a fresh dump
+bash scripts/pg-backup.sh weekly
 
-# 2. Update docker-compose.yml: image: postgres:17-alpine
-# 3. Stop postgres
+# 2. Update docker-compose.yml: image: postgres:17-alpine.
+#    Also update postgresql-client-16 → postgresql-client-17 in
+#    nui/manager/Dockerfile.
+
+# 3. Stop postgres + clear data dir (dump is safe)
 docker compose stop postgres
+sudo rm -rf data/postgres/*
 
-# 4. Remove old volume (data already backed up)
-docker volume rm nt-v3_postgres_data
+# 4. Re-create the bind-mount perms for the new PG image
+bash scripts/setup-host-dirs.sh
 
-# 5. Start new Postgres version
+# 5. Start new PG version
 docker compose up -d postgres
 
-# 6. Restore backup
-gunzip -c backups/latest.sql.gz | \
-    docker exec -i nt-v3-postgres-1 psql -U nautilus -d nautilus
+# 6. Restore the latest dump
+LATEST=$(ls -1t backups/weekly/*.dump | head -1)
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$LATEST"
+
+# 7. Rebuild manager (new pg client) and verify
+docker compose build manager && docker compose up -d
+./scripts/smoke-test.sh
 ```
 
 ---
@@ -527,3 +611,58 @@ Add to `/etc/logrotate.d/docker-nt-v3`:
     notifempty
 }
 ```
+
+---
+
+## 11. Telegram-relay Alerting
+
+The telegram-relay container subscribes to PG NOTIFY channels and forwards
+operator-relevant events to a Telegram chat.
+
+### Event types broadcast
+
+| Event | Source | Trigger |
+|-------|--------|---------|
+| `STALE_DATA` | `data_staleness_poller.py` | candles/funding rows older than threshold |
+| `OPERATOR_COMMAND` | `nui_audit_log` NOTIFY trigger (3.1.0+) | `cmd_executed:*` audit row |
+| `RISK_STATE_CHANGE` | bridge actor | strategy circuit changes ACTIVE↔HALTED↔REDUCING |
+| `HEARTBEAT_MISSING` | manager | strategy stops heartbeating past grace |
+
+### Staleness thresholds (3.1.0+)
+
+`ops/telegram-relay/data_staleness_poller.py` watches max age of newest row in
+each `candles_*` and `funding_rates` partition:
+
+| Data | Max age before alert | Notes |
+|------|----------------------|-------|
+| 1h candles | 4 h 15 min | Fetched hourly + 15 min buffer |
+| 6h candles | 12 h 15 min | |
+| 1d candles | 25 h 15 min | Fetched at 01:45 UTC daily (3.1.0+) |
+| funding rates | 1 h 15 min | |
+
+The +15 min buffer = 5 min operator-perception-grace + 10 min realistic
+fetch latency. Reduces flap (alert fires → 3 min later "OK" follow-up) that
+the original tight thresholds caused.
+
+### Container troubleshooting
+
+```bash
+# Is the relay container up?
+docker ps | grep telegram-relay
+
+# Recent activity
+docker logs --tail 100 nt-v3-telegram-relay
+
+# Verify PG NOTIFY connectivity (should print events)
+docker exec -it nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "LISTEN nautilus_events;"
+```
+
+### Common alerting issues
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| "STALE_DATA age_hours=999" | `PG_MARKETDATA_DSN_FILE` env not set in compose | Verify compose has the env (3.1.0+ default) |
+| Alert + 3 min later "OK" | Threshold too tight | Already +15 min in 3.1.0; bump further if your fetch infra is slower |
+| No alerts at all | `chat_id_store` empty + secret bootstrap missing | `secrets/telegram_chat_id.secret` should be populated; relay falls back to it on empty writable store (3.1.0+) |
+| 3× message per command | Old NOTIFY trigger firing on every audit row | `29_nui_audit_log_notify.sql` filters to `cmd_executed:*` only (3.1.0+) |

@@ -4,6 +4,17 @@ Day-2 operations playbook. For first-time install see
 [QUICKSTART.md](QUICKSTART.md). For production hardening see
 [DEPLOYMENT.md](DEPLOYMENT.md).
 
+> **Recent updates (3.1.0, 2026-04-27):** dashboard surfaces several new
+> operator affordances — OVER-LEV badge on the In-positions KPI tile, per-leg
+> SL · dist + ATR(14) + Capital · slice columns on positions tables, server-
+> side durable Failed-Entries dismissal with a Clear queue button, deduped
+> Risk-engine table with a Refresh button, populated BTC Regime panel,
+> populated Live Logs panel (no longer blank), strategy descriptions
+> sourced from algorithmic logic blurbs. Theme picker reduced to three
+> (paper-dark, paper, sakura). Modify-stop UI removed (deferred). Backups
+> are now tiered (hourly/daily/weekly) under `./backups/`. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Common workflows
@@ -67,32 +78,68 @@ live trades.**
 
 ---
 
-## Backups
+## Backups (3.1.0+)
 
-### Schedule daily backups (cron)
+The Tier-A durability layer installs a tiered backup pipeline. PG data and
+WAL archive live on host bind-mounts (`./data/postgres/`,
+`./data/postgres-wal/`) so they survive `docker volume rm`.
 
-```cron
-0 3 * * *  /home/operator/NT-V3/scripts/backup.sh >> /home/operator/NT-V3/logs/backup.log 2>&1
-```
-
-Defaults: writes to `./backups/nt_trading_<UTC-iso>.sql.gz`, keeps the last
-7. Override via `NT_V3_BACKUP_DIR` and `NT_V3_BACKUP_RETAIN`.
-
-### Restore from backup
+### Install the backup cron (one-time)
 
 ```bash
-./scripts/restore.sh                     # picks latest backup
-./scripts/restore.sh path/to/backup.sql.gz
+bash scripts/install-backup-cron.sh
 ```
 
-The script:
-1. Stops manager + monitoring + every strategy
-2. Drops + recreates `nt_trading` schema
-3. Loads the backup
-4. Calls `./scripts/start.sh` to bring everything back
+Registers three host crontab entries (UTC):
 
-You will be prompted to type `restore` to confirm — DESTROYS current DB
-state.
+| Schedule | Tier | Retention |
+|----------|------|-----------|
+| `0 * * * *` | hourly | newest 24 |
+| `30 0 * * *` | daily | newest 7 |
+| `0 2 * * 0` | weekly | newest 4 |
+
+Idempotent — re-running replaces tagged lines, never duplicates. Logs land
+in `./logs/backups/{pg-backup.log, cron.log}`.
+
+### Manual on-demand backup
+
+```bash
+bash scripts/pg-backup.sh hourly
+bash scripts/pg-backup.sh daily
+bash scripts/pg-backup.sh weekly
+```
+
+The script auths against the manager via the dashboard password file →
+CSRF cookie → `POST /api/v1/admin/pg/backup`, then moves the resulting
+`pg_dump --format=custom --compress=6` file into the appropriate tier
+dir and rotates.
+
+### Restore — three named paths
+
+| Path | Loss | Time | When |
+|------|------|------|------|
+| A | 0 | ~30 s | Container died, `./data/postgres/` intact |
+| B | ≤ 1 h | ~2-5 min | Data dir corrupted, restore newest hourly dump |
+| C | ≤ 5 min | ~5 min | Specific point-in-time required (replay WAL) |
+
+Quick Path B (most common):
+
+```bash
+docker compose down
+sudo rm -rf data/postgres/*           # only if dir is corrupted
+bash scripts/setup-host-dirs.sh       # re-create with right perms
+docker compose up -d postgres
+
+LATEST=$(ls -1t backups/hourly/*.dump | head -1)
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$LATEST"
+
+docker compose up -d
+./scripts/smoke-test.sh
+```
+
+Full procedures (including Path C point-in-time recovery) in
+[OPERATIONS.md §4](OPERATIONS.md#4-runbook-postgres-recovery).
 
 ---
 
@@ -219,15 +266,61 @@ Full table: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ---
 
-## Where everything lives
+## Where everything lives (3.1.0+)
 
 | Concern | Path |
 |---|---|
 | Platform code | `nui/`, `ops/`, `runner/` |
 | Operator strategies | `${STRATEGIES_DIR}` (host), `strategies.d/*.yml` (mount config) |
 | Secrets | `secrets/*.secret` (gitignored, mode 600) |
-| PG data | docker volume `nt-v3-postgres-data` |
-| Backups | `./backups/nt_trading_*.sql.gz` |
+| PG cluster data | `./data/postgres/` (host bind-mount, UID 70) |
+| WAL archive | `./data/postgres-wal/` (host bind-mount, UID 70) |
+| Rolling backups | `./backups/{hourly,daily,weekly}/` (host bind-mount, UID 1000) |
 | Logs | `./logs/<service>/`, container logs via `docker logs` |
-| Schema migrations | `postgres/init/`, `postgres/rollback/` |
+| Backup logs | `./logs/backups/{pg-backup.log, cron.log}` |
+| Schema migrations | `postgres/init/` (31 files in 3.1.0), `postgres/rollback/` |
 | Test suite | `tests/` (pytest) |
+
+All paths are RELATIVE to the compose project root → identical layout on
+any deployment host.
+
+---
+
+## Dashboard tour — what's new in 3.1.0
+
+| Feature | Where | What it does |
+|---------|-------|--------------|
+| OVER-LEV $X badge | KPI tile "In positions" | Red chip when `sum(notional) > sum(equity)` — surfaces leverage drift |
+| Capital · slice column | Open Positions tables | Shows `\|qty × LTP\|` notional + % of strategy equity (warns yellow > 50%) |
+| SL · dist + ATR(14) | Open Positions tables | Per-leg stop distance and Wilder-14 ATR populated from metadata |
+| Failed Entries → Skip | Failed Entries panel | Server-side durable dismissal (survives reload, cross-browser) |
+| Failed Entries → Clear queue | Failed Entries panel | Bulk-dismiss every visible row in one click |
+| BTC Regime panel | Right rail | Live state + long/short multipliers + 12-cycle history + ATR-rank percentile |
+| Risk Engine table | Health page | Deduped by (strategy, symbol, reason); occurrence chip + Refresh button |
+| Live Logs panel | Bottom strip | Now seeded from `/api/v1/logs?limit=200` on boot — has history immediately |
+| Strategy descriptions | Strategy header | Algorithmic blurb sourced from `metadata.logic_summary` (was just version string) |
+| EXIT ALL action | Strategy actions | Sends `tradeid:"all"` (Freqtrade convention) — works against backend |
+| KILL SWITCH reset | Strategy actions | Functional now that strategies advertise `cap_reset_halt=true` |
+| Position row highlight | Strategy page navigation | "Jump from positions" click now visually pulses the matching row |
+| Themes | Settings | Three options: Paper Black (paper-dark), Paper, Sakura |
+
+### Removed / deferred in 3.1.0
+
+- **Modify-stop button** — UI removed because no V3 strategy ships a handler. Cap-gate logic preserved so re-enabling is a one-line change once handlers exist (item 52, deferred).
+- **Manager self-restart button** — hidden because the manager's own restart would always 502 the request that asked for it.
+
+---
+
+## Operator alerting (Telegram)
+
+If `secrets/telegram_bot_token.secret` and `secrets/telegram_chat_id.secret`
+are populated, the relay container forwards:
+
+| Event | Trigger |
+|-------|---------|
+| `OPERATOR_COMMAND` | Every `cmd_executed:*` audit row (PAUSE, RESUME, EXIT ALL, etc.) — 3.1.0+ |
+| `STALE_DATA` | Candles/funding rows older than threshold (3.1.0 thresholds bumped +15 min for buffer) |
+| `RISK_STATE_CHANGE` | Strategy circuit transitions ACTIVE↔HALTED↔REDUCING |
+| `HEARTBEAT_MISSING` | Strategy stops heartbeating past startup grace |
+
+Relay troubleshooting: see [OPERATIONS.md §11](OPERATIONS.md#11-telegram-relay-alerting).

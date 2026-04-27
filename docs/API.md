@@ -4,6 +4,18 @@
 > **Auth:** All `/api/v1/*` endpoints require `Authorization: Bearer <token>`  
 > **Exceptions:** `/api/v1/ping`, `/api/v1/token/login`
 
+> **Recent updates (3.1.0, 2026-04-27):** new endpoints —
+> `POST /api/v1/reports/failed-entries/dismiss`,
+> `GET /api/v1/logs?limit=N`. Updated shapes —
+> `/api/v1/regime` is now live (state + multipliers + 12-cycle history),
+> `/api/v1/strategies` and `/api/v1/portfolio` now include `caps` and
+> `logic_summary`, `/api/v1/reports/failed-entries` adds `row_id` and only
+> returns rows where `dismissed_at IS NULL`, `/api/v1/strategies/{sid}/profit`
+> always returns `profit_today/7d/mtd` even with `trade_count=0`, and
+> `/api/v1/admin/pg/backup` is wired end-to-end. `/forceexit` body uses
+> Freqtrade-convention field names `tradeid` / `ordertype`. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Table of Contents
@@ -16,6 +28,8 @@
 6. [Admin Endpoints](#6-admin-endpoints)
 7. [SSE Stream](#7-sse-stream)
 8. [Common Response Shapes](#8-common-response-shapes)
+9. [Aggregate Endpoints](#9-aggregate-endpoints)
+10. [Regime Endpoint](#10-regime-endpoint)
 
 ---
 
@@ -131,10 +145,24 @@ Authorization: Bearer <token>
     "open_trade_count": 3,
     "total_profit_usdt": 1204.55,
     "win_rate": 0.61,
-    "last_heartbeat": "2026-04-24T18:00:00Z"
+    "last_heartbeat": "2026-04-24T18:00:00Z",
+    "caps": {
+      "cap_force_exit_all": true,
+      "cap_pause_entries": true,
+      "cap_reset_halt": true,
+      "cap_modify_stop": false
+    },
+    "logic_summary": "Bidirectional NS4 with regime-aware sizing; …"
   }
 ]
 ```
+
+`caps` (3.1.0+) — per-strategy capability flags. The dashboard hides UI
+buttons whose corresponding flag is `false`.
+
+`logic_summary` (3.1.0+) — short algorithmic blurb sourced from
+`metadata.logic_summary` or, if absent, the `db._STRATEGY_LOGIC_DEFAULTS`
+catalogue.
 
 ---
 
@@ -265,8 +293,13 @@ Authorization: Bearer <token>
 
 **Request (optional):**
 ```json
-{ "reason": "manual_exit" }
+{ "tradeid": "all", "ordertype": "market", "reason": "manual_exit" }
 ```
+
+> **Field naming (3.1.0):** the body uses Freqtrade-convention field names
+> `tradeid` and `ordertype` (no underscores). Sending `trade_id` or
+> `order_type` returns 400. Use `tradeid:"all"` to exit every open trade for
+> the strategy, or `tradeid:"<trade_id>"` for a single trade.
 
 ---
 
@@ -331,11 +364,21 @@ Authorization: Bearer <token>
     "stop_price": 42000.0,
     "atr": 850.0,
     "liq_price": 38000.0,
+    "notional_usd": 1014.3,
+    "slice_pct": 0.247,
     "open_date": "2026-04-24T12:00:00Z",
     "strategy_id": "my_strategy-001"
   }
 ]
 ```
+
+`stop_price` and `atr` (3.1.0+) — populated from `metadata.{SYM}_{dir}_sl/atr`
+that strategies publish; the backend now merges these into the open-trades
+response so per-leg SL · dist + ATR(14) columns render in the dashboard.
+
+`notional_usd` and `slice_pct` (3.1.0+) — `|qty × LTP|` notional in USD and
+its share of the strategy's `initial_equity`. Drives the Capital · slice
+column (warns yellow > 50%).
 
 ---
 
@@ -496,6 +539,65 @@ GET /api/v1/reports/failed-entries
 Authorization: Bearer <token>
 ```
 
+**Response 200 (3.1.0+):**
+```json
+[
+  {
+    "row_id": 8421,
+    "strategy": "my_strategy-001",
+    "symbol": "BTC/USDT:USDT",
+    "reason": "insufficient_margin",
+    "ts": "2026-04-26T14:23:00Z",
+    "qty": 0.023,
+    "price": 43200.0
+  }
+]
+```
+
+`row_id` (3.1.0+) — primary key into `order_events`; required for the
+dismiss endpoint below.
+
+The response **only includes rows where `dismissed_at IS NULL`** so once a
+row is dismissed it stops being returned.
+
+The backend translates NT actor names → manager `strategy` sid via
+`metadata.nt_strategy_id` so RETRY/MODIFY actions hit the correct
+`/forceexit` / `/strategies/{sid}/...` routes. Pre-3.1.0 these would 404.
+
+---
+
+### Dismiss failed entries (3.1.0+)
+
+```
+POST /api/v1/reports/failed-entries/dismiss
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+Server-side durable dismissal — replaces the per-browser localStorage
+dismissal that didn't survive page reloads or cross-browser sessions.
+Sets `order_events.dismissed_at = now()` for matching rows.
+
+Three body shapes accepted (mutually exclusive):
+
+```json
+{ "row_ids": [8421, 8422, 8423] }
+```
+```json
+{ "strategy": "my_strategy-001", "symbol": "BTC/USDT:USDT" }
+```
+```json
+{ "all": true }
+```
+
+**Response 200:**
+```json
+{ "dismissed": 3 }
+```
+
+The dashboard "Skip" buttons send `{"row_ids":[...]}`; the "Clear queue"
+button sends `{"all":true}`.
+
 ---
 
 ## 6. Admin Endpoints
@@ -651,6 +753,19 @@ POST /api/v1/admin/pg/migrate
 Authorization: Bearer <token>
 ```
 
+**`POST /api/v1/admin/pg/backup` (3.1.0 — wired end-to-end):**
+
+```json
+{ "ok": true, "path": "/backups/manual_20260427_034512.dump", "size": 482931620 }
+```
+
+Uses `pg_dump --format=custom --compress=6` against the live DB. Writes
+into the manager container's `/backups/` (host bind-mount
+`./backups/` → manager `:/backups:rw`). The host-side
+`scripts/pg-backup.sh` driver consumes this endpoint and rotates the
+result into `./backups/{hourly,daily,weekly}/`. The manager image now
+ships `postgresql-client-16` matching the PG server major version.
+
 ---
 
 ### Heartbeat management
@@ -778,6 +893,7 @@ data: {"type":"command_result","action":"force_exit","status":"success","trade_i
 | `venue_positions_snapshot` | `sid`, `positions[]` | Triggers full reload |
 | `regime_update` | `sid`, `regime`, `confidence` | |
 | `alert` | `sid`, `level`, `msg` | `level`: `info`/`warn`/`critical` |
+| `OPERATOR_COMMAND` | `command`, `actor`, `outcome`, `ts` | 3.1.0+; emitted by `nui_audit_log` NOTIFY trigger on `cmd_executed:*` rows. Picked up by telegram-relay; broadcast to operator chat. |
 
 ### Python example
 
@@ -837,3 +953,75 @@ All timestamps are **ISO 8601 UTC**: `"2026-04-24T18:00:00Z"`
 
 All monetary values are in **USDT** (or the configured quote currency) unless
 the field name specifies otherwise (e.g., `profit_btc`).
+
+---
+
+## 9. Aggregate Endpoints
+
+### Live logs aggregate (3.1.0+)
+
+```
+GET /api/v1/logs?limit=200
+Authorization: Bearer <token>
+```
+
+Aggregate seed for the dashboard's Live Logs panel — returns the most
+recent N rows from the strategy/manager log unionized so the panel has
+historical context on first paint and after page navigation.
+
+**Response 200:**
+```json
+[
+  {
+    "id": 41203,
+    "strategy_id": "my_strategy-001",
+    "ts": "2026-04-27T03:14:22Z",
+    "level": "INFO",
+    "message": "Order placed: BTC/USDT:USDT long 0.023 @ 43200"
+  }
+]
+```
+
+`limit` defaults to 200 if omitted; capped at 1000.
+
+The dashboard's `_normalizeLogRow` helper translates this PG row shape
+into the renderer's `{t, lv, strat, msg}` shape used by the live SSE
+feed — same payload for the seed and the stream so the panel never sees
+shape drift.
+
+---
+
+## 10. Regime Endpoint
+
+### Live BTC regime (3.1.0+)
+
+```
+GET /api/v1/regime
+Authorization: Bearer <token>
+```
+
+Replaces hardcoded zeros that previously rendered an empty BTC Regime
+panel. Reads live state from `regime_log` and computes ATR-rank percentile
+from `candles_1d` (Wilder-14 over the trailing 100 days).
+
+**Response 200:**
+```json
+{
+  "state": "bull_trend",
+  "longMult": 1.0,
+  "shortMult": 0.0,
+  "atr_rank_pct": 0.42,
+  "history": [
+    { "cycle": 1,  "state": "bull_trend",     "longMult": 1.0, "shortMult": 0.0 },
+    { "cycle": 2,  "state": "neutral",        "longMult": 0.5, "shortMult": 0.5 },
+    { "cycle": 3,  "state": "bear_trend",     "longMult": 0.0, "shortMult": 1.0 },
+    "..."
+  ]
+}
+```
+
+`history[]` is the last 12 regime cycles in oldest→newest order.
+
+`atr_rank_pct` is the percentile rank of today's Wilder-14 ATR within
+the trailing 100-day distribution — feeds the regime panel's volatility
+indicator.

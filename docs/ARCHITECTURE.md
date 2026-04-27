@@ -4,6 +4,13 @@
 > before adding features, debugging production incidents, or evaluating the
 > system for integration.
 
+> **Recent updates (3.1.0, 2026-04-27):** durability layer (Tier A) is now part
+> of the default architecture — see [§4 Persistence Model](#4-persistence-model)
+> and [§9 Durability Layer](#9-durability-layer-tier-a). Strategy API responses
+> gained `caps` (capability flags) and `logic_summary`. Two new init migrations
+> (`29_*`, `30_*`) bring schema to 31 files. Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Table of Contents
@@ -16,6 +23,7 @@
 6. [Build Pipeline](#6-build-pipeline)
 7. [Trust Zones and Security Boundary](#7-trust-zones-and-security-boundary)
 8. [Failure Modes and Resilience](#8-failure-modes-and-resilience)
+9. [Durability Layer (Tier A)](#9-durability-layer-tier-a)
 
 ---
 
@@ -262,9 +270,35 @@ Key tables (owned by NautilusTrader schema):
 | `nui_heartbeats` | NT-V3 | Actor heartbeat log |
 | `nui_command_log` | NT-V3 | Command audit trail |
 | `nui_risk_state` | NT-V3 | Per-strategy risk circuit state |
+| `nui_audit_log` | NT-V3 | Operator command outcomes (`cmd_executed:*`) |
+| `order_events` (`dismissed_at`) | NT-V3 | Failed-entry rows; `NULL` = visible to operator |
 
-The 21 init scripts in `postgres/init/` create the NT-V3 tables and set up
-NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`).
+The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
+NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
+were added in 3.1.0:
+
+- `29_nui_audit_log_notify.sql` — PG NOTIFY trigger that emits an
+  `OPERATOR_COMMAND` envelope on every `cmd_executed:*` audit row, picked up
+  by telegram-relay.
+- `30_order_events_dismissal.sql` — `order_events.dismissed_at TIMESTAMPTZ`
+  column + partial index `idx_order_events_undismissed_rejections` for
+  server-side durable Failed-Entries dismissal.
+
+**Storage layout (host bind-mount, 3.1.0+).** PG's data directory and the WAL
+archive live on the host filesystem under the compose project root, not in a
+Docker named volume:
+
+```
+./data/
+  postgres/        ← PG cluster data (UID 70 inside container)
+  postgres-wal/    ← archived WAL segments (UID 70)
+./backups/
+  hourly/   daily/   weekly/    ← rolling pg_dump output (UID 1000)
+```
+
+This survives `docker volume rm`, `docker compose down -v`, and the named
+volume's accidental removal in general. See
+[§9 Durability Layer](#9-durability-layer-tier-a) for the full recovery model.
 
 ### 4.2 SQLite WAL (manager-local state)
 
@@ -498,6 +532,93 @@ deploy.
   default behaviour on cache backend errors).
 - Monitor: `scripts/preflight.sh` checks free disk; set up a cron or
   alerting rule on `df -h`.
+
+### 8.6 PG named volume / data directory lost
+
+Three recovery paths, ranked by data loss tolerance:
+
+| Path | Loss | Time | When |
+|------|------|------|------|
+| A | 0 | ~30 s | Container died, `./data/postgres/` intact — `docker compose up -d postgres` and PG replays its own WAL on boot. |
+| B | ≤ 1 h | ~2-5 min | Data dir corrupted — restore newest hourly `pg_dump` from `./backups/hourly/`. |
+| C | ≤ 5 min | ~5 min | Point-in-time recovery — restore older dump + replay WAL archive up to target timestamp. |
+
+See [§9 Durability Layer](#9-durability-layer-tier-a) and
+[OPERATIONS.md](OPERATIONS.md) for the full procedures.
+
+---
+
+## 9. Durability Layer (Tier A)
+
+Installed by default since 3.1.0. Three pillars; all paths relative to compose
+project root so the layout is identical on every deployment host.
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  Strategy / Manager writes                                           │
+│         │                                                            │
+│         ▼                                                            │
+│  PostgreSQL 16  ─── archive_command ──►  ./data/postgres-wal/        │
+│         │                                  (archived WAL segments,   │
+│         │                                   archive_timeout=300)     │
+│         ▼                                                            │
+│  ./data/postgres/                                                    │
+│  (host bind-mount, survives docker volume rm)                        │
+│         ▲                                                            │
+│         │ pg_dump --format=custom --compress=6                       │
+│         │                                                            │
+│  Host cron (every hour / day / week)                                 │
+│   scripts/pg-backup.sh hourly|daily|weekly                           │
+│         │                                                            │
+│         ▼                                                            │
+│  ./backups/hourly/  ./backups/daily/  ./backups/weekly/              │
+│  (24-keep / 7-keep / 4-keep, daily run prunes WAL older than         │
+│   the oldest daily dump)                                             │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**Pillar A1 — host bind-mount.** Postgres data directory mounted from the host:
+
+```yaml
+postgres:
+  volumes:
+    - ./data/postgres:/var/lib/postgresql/data
+    - ./data/postgres-wal:/var/lib/postgresql/wal-archive
+```
+
+**Pillar A4 — WAL archiving.** Set in compose `command:` block:
+
+```
+postgres -c wal_level=replica -c archive_mode=on \
+         -c archive_command='test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f' \
+         -c archive_timeout=300
+```
+
+`archive_timeout=300` forces a segment switch every 5 minutes so RPO is at
+worst 5 minutes even at low write volume.
+
+**Pillar A3 — rolling pg_dump.** Three host-side cron entries
+(`scripts/install-backup-cron.sh` registers them, idempotent):
+
+| Schedule (UTC) | Tier | Retention |
+|----------------|------|-----------|
+| `0 * * * *` | hourly | newest 24 |
+| `30 0 * * *` | daily | newest 7 |
+| `0 2 * * 0` | weekly | newest 4 |
+
+`scripts/pg-backup.sh` authenticates against the manager via the dashboard
+password file → CSRF cookie → POST `/api/v1/admin/pg/backup`, then moves the
+written dump into the appropriate tier dir. Daily run also prunes WAL
+segments older than the oldest daily dump (the archive only needs to cover
+from the oldest kept dump to now).
+
+**Why through the manager and not direct `pg_dump`?** The cron path shares
+the same auth code path the operator uses interactively. No DB credentials in
+crontab; one place to rotate the password.
+
+**Tier B / Tier C are deferred design** (off-site backup, ZFS/Btrfs
+snapshots, warm-standby replica, pgBackRest). When implemented they layer
+on top of Tier A without replacing it.
 
 ---
 

@@ -7,6 +7,111 @@ Dates: UTC
 
 ---
 
+## [3.1.0] — 2026-04-26 → 2026-04-27
+
+Operator-driven UI/audit pass. Closes 25 distinct issues spanning durability, dashboard correctness, command-pipeline wiring, telegram alerting, and disk-space hygiene. Splits a few large items (51, 52) into sub-items so each lands in its own commit.
+
+### Durability — Tier A installed, location-agnostic
+
+- **A1** PG data on host bind-mount (`./data/postgres/`) instead of Docker named volume — survives `docker volume rm`, enables filesystem-level snapshots. Old `nt-v3-postgres-data` volume retired; row counts verified identical pre/post (12/12 tables match). `ce8ef92`
+- **A4** WAL archiving enabled (`archive_mode=on`, `archive_timeout=300`, archive dir `./data/postgres-wal/`) — point-in-time recovery to any second since last dump. `ce8ef92`
+- **A3** Rolling pg_dump via host cron (`scripts/pg-backup.sh` + `scripts/install-backup-cron.sh`) — hourly/24, daily/7, weekly/4 with WAL pruning. `ce8ef92`
+- New `scripts/setup-host-dirs.sh` bootstraps every bind-mount dir with correct UIDs (70 for PG, 1000 for manager) on a fresh deploy.
+- Bind-mount paths are RELATIVE to the compose file → identical layout on any host.
+- Quickstart updated to fold the durability layer into the 9-step path. `a26a7ac`
+
+### Compose / image / infrastructure
+
+- Manager image gains `postgresql-client-16` (PG's apt repo) so `/admin/pg/backup` works without docker-exec privileges. `0036b02`
+- Manager bind-mount `./backups:/backups:rw` for backup persistence. `0036b02`
+- docker-socket-proxy: `POST + ALLOW_RESTARTS + ALLOW_START + ALLOW_STOP=1`, `EXEC=0` (no shell-into-container) — Health-page RESTART/STOP buttons now functional. Manager's self-restart button hidden in UI (would always 502). `45d54be`
+- Telegram-relay env `PG_MARKETDATA_DSN_FILE` added — staleness poller can now query PG instead of firing bogus 999-hour alerts. `8005420`
+- Binance data updater: new `1d futures candles` step at 01:45 UTC — BTC regime endpoint's SMA200 + ATR rank were reading 18-day-stale daily closes. `8005420`
+
+### Backend / API
+
+- New `POST /api/v1/reports/failed-entries/dismiss` — server-side durable dismissal (replaces per-browser localStorage). Accepts `{row_ids:[…]}`, `{strategy, symbol}`, or `{all:true}`. New migration `30_order_events_dismissal.sql` adds `order_events.dismissed_at` column + partial index. `1f47b00`
+- New `GET /api/v1/logs?limit=200` — aggregate seed for the Live logs panel so it has historical context on first paint and after navigation. `8118426`
+- `/api/v1/risk-status` reads `metadata.risk_trading_state` populated by the bridge actor via the restored `circuit_breaker.publish_risk_state` (was emitting 1/2/3 ints; now emits `ACTIVE`/`HALTED`/`REDUCING` names). `4940518` (Nautilus_Strategies)
+- `/api/v1/risk/rejections` translates NT actor name → manager sid via `metadata.nt_strategy_id` reverse lookup. `0d477b2`
+- `/api/v1/reports/failed-entries` adds `dismissed_at IS NULL` filter and includes `row_id` in response shape; same actor→sid translation. `2533bcf`, `1f47b00`
+- `/api/v1/regime` reads live state + multipliers + 12-cycle history from `regime_log` table; computes ATR-rank percentile from `candles` (Wilder-14 over trailing 100 days). `ce5e3cd`
+- `/api/v1/strategies` and `/api/v1/portfolio` now surface `caps` (per-strategy capability flags) and `logic_summary` (algorithmic blurb from metadata or db catalogue). `924fff7`, `b552f28`
+- `/api/v1/strategies/{sid}/profit` always returns `profit_today/7d/mtd` even with `trade_count=0` (was early-returning, leaving frontend with `undefined`). `8f92092`
+- `/api/v1/admin/pg/backup` works end-to-end (postgresql-client-16, DSN-from-secret-file, host bind-mount). `0036b02`
+- `/forceexit` body field names: backend already accepts `tradeid`/`ordertype` (Freqtrade convention); frontend was sending `trade_id`/`order_type` → 400. Frontend fixed. `91f57dc`
+- New PG NOTIFY trigger on `nui_audit_log` (`30_order_events_dismissal.sql` companion: `29_nui_audit_log_notify.sql`) emits `OPERATOR_COMMAND` envelopes for `cmd_executed:*` rows so telegram-relay can broadcast every command outcome. `b70894c`
+
+### SDK
+
+- `report_equity` adds `_pre_session_realized_pnl` carryover queried from `live_trades` at `register()` time → compounding survives strategy restarts. NS4 equity went from $4,097 → $4,569.38 ($472 banked AUDIO + AAVE PnL now visible). `4ed370d`
+- `report_status_full` heartbeat honours `_paused` state — was hard-coded `online`, overwriting the paused state on every 3-min cycle and breaking the dashboard PAUSE → RESUME toggle. `2469350`
+- `_pre_session_realized_pnl` is queried once at register; intra-session closes still flow through NT cache so no double-count. `4ed370d`
+
+### Strategy code (Nautilus_Strategies repo)
+
+- All four strategies publish `cap_reset_halt=true` → KILL SWITCH `/risk/set-state` works (was 4×409 because no strategy advertised the cap). `e021c3a`
+- Bridge actor's `_capture_nt_strategy_id` now persists the actor name to `metadata.nt_strategy_id` once per session → manager actor→sid translation has a permanent lookup table. `71d988a`
+- `circuit_breaker.publish_risk_state` migrated from SQLite (dead path post-cutover) to PG via psycopg2 with DSN-from-env-or-secret-file resolution. `4940518`
+- `circuit_breaker.get_trading_state_str` handles both NT enum int (1/2/3) and "TradingState.NAME" string forms. `4940518`
+- `run.py` restores the V2 binding block: `bind_risk_engine` → `bind_nui_metadata` → `publish_risk_state` once after `node.build()`. `4940518`
+
+### Dashboard (NUI V3)
+
+- **Live logs panel** completely fixed:
+  - SSE handler maps PG row shape `{id, strategy_id, ts, level, message}` → render shape `{t, lv, strat, msg}` (was crashing render via `.toUpperCase()` on undefined). `8118426`
+  - Buffer seeded on boot + on Logs page mount via `/api/v1/logs` aggregate fetch. `8118426`
+- **Strategy page chart** temporal order fixed — was double-reversing the equity series, plotting newest at left edge while the dated x-axis labelled it as oldest. `edf083d`
+- **Failed Entries panel**:
+  - Server-side durable dismissal (Skip → `/dismiss` API; Clear queue button for bulk). `1f47b00`
+  - Backend translates NT actor name → manager sid so RETRY/MODIFY hit the correct endpoint (was 404'ing). `2533bcf`
+- **Open Positions tables** (dashboard + strategy page):
+  - Per-leg SL · dist + ATR(14) columns now populated from `metadata.{SYM}_{dir}_sl/atr` (strategies were publishing; backend wasn't merging into open_trades response). `f6ec71d`
+  - New "Capital · slice" column: `|qty × LTP|` notional + percent of strategy initial_equity (warns yellow > 50%). `f6ec71d`
+- **BTC regime panel** populated:
+  - Current state + `longMult`/`shortMult` from `regime_log` (was hardcoded zeros). `ce5e3cd`
+  - 12-cycle history strip filled. `ce5e3cd`
+  - ATR-rank percentile computed from candles 1d. `ce5e3cd`
+- **Risk engine rejections** deduped by (strategy, symbol, reason-prefix) with occurrence chip + Refresh button. `bad3413`
+- **KPI tile** "In positions" gains a red **OVER-LEV $X** chip when `sum(notional) > sum(equity)` so the math discrepancy is surfaced not hidden. `45d54be`
+- **Themes** reduced to three (`paper-dark` aka "Paper Black", `paper`, `sakura`). Stale localStorage values clamp to paper-dark. Inline FOUC baseline switched to `var(--bg, #0a0b0d)` so `paper` actually renders cream (was beating theme CSS via cascade source-order). `44b8e1f`
+- **Position row highlight CSS**: `.pos-highlight` rule now defined — pulse keyframe + persistent inset 3 px accent stripe so the "jump from positions" click is visible. `ed2191e`, `44b8e1f`
+- **Strategy descriptions** surface algorithmic logic from `metadata.logic_summary` or `db._STRATEGY_LOGIC_DEFAULTS` catalogue (was just rendering version string). `b552f28`
+- **Modify-stop UI removed** per operator decision (no V3 strategy ships a handler — V2 never had it either; deferred to future feature 52). `cap_modify_stop` gate logic preserved in code so re-enabling is a one-line change once handlers exist. `[item 52 UI removal commit]`
+- **Qty rounding** `$fmt.qty()` applied to remaining 9 cells across 5 tables (Logs/fills, Health unmatched-positions, Failed Entries qty/px). `6a86b74`
+- **EXIT ALL** action button — frontend now sends `tradeid:"all"` (Freqtrade convention) instead of `trade_id` so backend route matches. `91f57dc`
+- **Capability gating** of UI buttons — `s.caps.cap_modify_stop`, `cap_pause_entries`, etc. surfaced from backend so dashboard hides actions strategies don't support. `924fff7`
+
+### Telegram-relay
+
+- New `OPERATOR_COMMAND` formatter + 15-key `_CMD_LABEL` map → operator gets a telegram message on every command outcome (success or failure). `b70894c`
+- `chat_id_store` falls back to `/run/secrets/telegram_chat_id` bootstrap when the writable path is empty → deploy-time secret is honoured without forcing operator `/start`. `b70894c`
+- New PG NOTIFY trigger `trg_nui_audit_log_notify` emits `OPERATOR_COMMAND` envelopes only for `cmd_executed:*` rows (3-per-command spam avoided). `b70894c`
+- Staleness poller thresholds bumped by **+15 min** (5 min operator buffer + 10 min realistic fetch latency). `ddea944`
+- `auto_remediation` target container name corrected from V2-era `at-binance-data-updater` to V3 `nt-v3-binance-data-updater`. `8005420`
+- New env `PG_MARKETDATA_DSN_FILE=/run/secrets/pg_dsn` so the staleness poller can query PG (was reporting `db_type=candles_6h, age_hours=999, detail="PG DSN missing"`). `8005420`
+
+### Disk hygiene
+
+- 35 GB reclaimed via Docker prune + V2 PG container/volumes + V2 SQLite removal:
+  - Docker build cache + unused images + stopped containers: ~16 GB
+  - V2 `nautilus-postgres` container + 14 V2 volumes + bind data: ~9 GB
+  - V2 SQLite at `Nautilus_Trader_V2_Dev_nt_core_integration/user_data/db/`: ~10 GB
+- Cross-verified V3 ⊇ V2 before V2 PG removal: 39/39 live_trades IDs in V3, 313/313 order_events IDs, 100/100 sampled reconciliation_log IDs, MD5-equal market_caps, V3 time range strictly extends V2 for candles + funding_rates.
+- `Downloads/Strategy League/` (50 GB) consolidated into `research_NTC/strategy_league/_raw_downloads/from_downloads_20260427/`.
+
+### Future features (parked at top of CUTOVER_PORT_LOG.md)
+
+- **Item 52** — modify-stop strategy handlers in S6/S11/S1V12. New V3 feature work (V2 never had it). 8-12h estimate including 90-day backtest replay + ≥95% PnL alignment validation.
+
+### Deferred (operator decision)
+
+- Tier B durability — off-site backup (rclone/restic to B2/S3), trade-shadow JSON files, local PG warm-standby.
+- Tier C durability — ZFS/Btrfs filesystem snapshots, off-site PG replica, pgBackRest.
+- Live vs demo migration for production strategies (P0-A/B, P1-A in CUTOVER_PORT_LOG.md).
+
+---
+
 ## [3.0.0] — 2026-04-24
 
 Initial production release.

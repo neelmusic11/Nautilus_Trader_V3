@@ -4,6 +4,15 @@
 > Most common operations have `make` shortcuts — prefer those over raw Docker
 > commands to avoid typos.
 
+> **Recent updates (3.1.0, 2026-04-27):** PG data is on a host bind-mount
+> (`./data/postgres/`), not a Docker named volume. `docker compose down -v`
+> no longer deletes PG data. New section
+> [Tier-A durability operations](#tier-a-durability-operations-310) covers the
+> backup pipeline. Container names are now `nt-v3-postgres`,
+> `nt-v3-manager`, `nt-v3-telegram-relay`, `nt-v3-binance-data-updater`
+> (no `-1` suffix from older compose). Full delta in
+> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Make shortcuts (preferred)
@@ -66,11 +75,24 @@ docker compose restart manager   # restart manager only (no downtime for PG)
 docker compose down
 ```
 
-### Remove containers AND volumes (DESTRUCTIVE — data lost)
+### Remove containers AND volumes (DESTRUCTIVE — but PG data is safe in 3.1.0+)
 
 ```bash
-docker compose down -v     # WARNING: deletes postgres_data volume
+docker compose down -v     # removes ephemeral named volumes only
 ```
+
+**3.1.0+ behavior:** PG cluster data lives at `./data/postgres/` (host
+bind-mount), so `down -v` does NOT delete it. To actually wipe PG data:
+
+```bash
+docker compose down
+sudo rm -rf data/postgres data/postgres-wal     # IRREVERSIBLE
+bash scripts/setup-host-dirs.sh                 # re-create with right perms
+docker compose up -d
+```
+
+Backups in `./backups/` are also unaffected by any `docker` command — they
+are pure host files.
 
 ---
 
@@ -196,21 +218,28 @@ LISTEN manager_command;
 -- Then wait and watch for notifications.
 ```
 
-### Backup and restore
+### Backup and restore (3.1.0+)
 
 ```bash
-# Backup (via make):
-make pg-backup
-# Output: backups/postgres_YYYYMMDD_HHMMSS.sql.gz
+# Backup via the tiered driver (preferred):
+bash scripts/pg-backup.sh hourly       # → ./backups/hourly/, rotates 24
+bash scripts/pg-backup.sh daily        # → ./backups/daily/,  rotates 7
+bash scripts/pg-backup.sh weekly       # → ./backups/weekly/, rotates 4
+bash scripts/pg-backup.sh test         # → ./backups/test/, no rotation
 
-# Backup (manual):
-docker exec nt-v3-postgres-1 pg_dump -U nautilus nautilus | \
-    gzip > backups/manual_backup.sql.gz
+# Backup via the API directly (what the script wraps):
+curl -s -b cookies.txt -X POST \
+    -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{}' \
+    http://localhost:8096/api/v1/admin/pg/backup
 
-# Restore:
-gunzip -c backups/manual_backup.sql.gz | \
-    docker exec -i nt-v3-postgres-1 psql -U nautilus -d nautilus
+# Restore newest hourly dump (Path B in OPERATIONS.md §4):
+LATEST=$(ls -1t backups/hourly/*.dump | head -1)
+docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
+    --clean --if-exists < "$LATEST"
 ```
+
+The backup pipeline writes `pg_dump --format=custom --compress=6` files. The
+manager image ships `postgresql-client-16` matching the PG server.
 
 ### VACUUM
 
@@ -373,3 +402,107 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 # Or the shortcut:
 make dev
 ```
+
+---
+
+## Tier-A durability operations (3.1.0+)
+
+### Bootstrap host bind-mount directories
+
+```bash
+bash scripts/setup-host-dirs.sh
+```
+
+Creates and chowns (no host root needed; uses a throwaway alpine container):
+- `./data/postgres/` — UID 70 (PG container)
+- `./data/postgres-wal/` — UID 70
+- `./backups/{hourly,daily,weekly}/` — UID 1000 (manager)
+- `./relay_state/` — UID 1000
+- `./logs/` — UID 1000
+
+Idempotent.
+
+### Install and verify backup cron
+
+```bash
+# Install (idempotent):
+bash scripts/install-backup-cron.sh
+
+# Verify entries are registered (3 expected, tagged `# nt-v3-pg-backup`):
+crontab -l | grep nt-v3-pg-backup
+
+# View most recent run output:
+tail -50 logs/backups/cron.log
+tail -50 logs/backups/pg-backup.log
+
+# Test the script without rotation:
+bash scripts/pg-backup.sh test
+```
+
+### Inspect storage layout
+
+```bash
+# Aggregate sizes:
+du -sh data/postgres data/postgres-wal backups/
+
+# Backup tier contents (newest 5):
+ls -lh backups/hourly/ | tail -5
+ls -lh backups/daily/  | tail -5
+ls -lh backups/weekly/
+
+# WAL archive segment count:
+ls data/postgres-wal/ | wc -l
+```
+
+### Verify PG is using the host bind-mount (not a named volume)
+
+```bash
+docker inspect nt-v3-postgres \
+    --format='{{range .Mounts}}{{.Type}} {{.Source}} → {{.Destination}}{{"\n"}}{{end}}'
+```
+
+Expected:
+```
+bind /home/<you>/NT-V3/data/postgres → /var/lib/postgresql/data
+bind /home/<you>/NT-V3/data/postgres-wal → /var/lib/postgresql/wal-archive
+```
+
+If you see `volume <hash>` instead of `bind`, the compose isn't applying the
+3.1.0 bind-mount config — check `docker-compose.yml` for the `postgres:`
+service `volumes:` block.
+
+### Verify WAL archiving is on
+
+```bash
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -tAc "SHOW archive_mode"          # expect: on
+
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -tAc "SHOW archive_command"       # expect: test ! -f ... && cp %p ...
+
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -tAc "SHOW archive_timeout"       # expect: 300 (5 min)
+```
+
+### Durability checklist (run before walking away)
+
+```bash
+# 1. Bind-mount in use
+docker inspect nt-v3-postgres --format='{{range .Mounts}}{{.Type}} {{.Source}}{{"\n"}}{{end}}' \
+    | grep -E "bind .*data/postgres$" && echo "✓ A1" || echo "✗ A1"
+
+# 2. WAL archiving on
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -tAc "SHOW archive_mode" \
+    | grep -q "^on$" && echo "✓ A4" || echo "✗ A4"
+
+# 3. Manual backup writes a real file
+bash scripts/pg-backup.sh hourly && \
+    ls -1t backups/hourly/*.dump | head -1 | xargs ls -lh \
+    | grep -q "[0-9]M" && echo "✓ A3" || echo "✗ A3"
+
+# 4. Cron entries registered
+crontab -l 2>/dev/null | grep -c "nt-v3-pg-backup" \
+    | grep -q "^[34]$" && echo "✓ cron" || echo "✗ cron"
+```
+
+All four `✓` = durability layer is live.

@@ -4,6 +4,14 @@
 > diagnosis steps, apply the fix. If nothing here matches, check the logs
 > (`make logs-manager`) and search for the error string.
 
+> **Recent updates (3.1.0, 2026-04-27):** new section
+> [§11 Durability + backup issues](#11-durability--backup-issues) covers
+> setup-host-dirs perms, cron not firing, pg-backup auth failures, and
+> postgresql-client version mismatches. New section
+> [§12 Telegram-relay issues](#12-telegram-relay-issues) covers
+> staleness-alert flap, 999-hour bogus alerts, command-broadcast spam.
+> Full delta in [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+
 ---
 
 ## Table of Contents
@@ -18,6 +26,8 @@
 8. [Command issues](#8-command-issues)
 9. [SDK issues](#9-sdk-issues)
 10. [Log reference](#10-log-reference)
+11. [Durability + backup issues](#11-durability--backup-issues)
+12. [Telegram-relay issues](#12-telegram-relay-issues)
 
 ---
 
@@ -522,3 +532,223 @@ Then: `docker compose up -d manager && make logs-manager`
 
 Debug mode logs every SQL query, every SSE broadcast, and every NOTIFY event.
 Use only for troubleshooting — it is very verbose.
+
+---
+
+## 11. Durability + backup issues
+
+### `setup-host-dirs.sh` fails: "permission denied"
+
+The script chowns directories via a throwaway Docker container so it doesn't
+need host root. If Docker isn't running yet:
+
+```bash
+sudo systemctl start docker
+bash scripts/setup-host-dirs.sh
+```
+
+If you ran `docker compose up -d` *before* `setup-host-dirs.sh`, PG already
+created `data/postgres/` owned by UID 70 inside the volume. Fix:
+
+```bash
+docker compose down
+sudo chown -R 70:70 data/postgres data/postgres-wal
+sudo chown -R 1000:1000 backups relay_state logs
+docker compose up -d
+```
+
+### Postgres fails to start: "permission denied on data directory"
+
+The `./data/postgres/` bind-mount has the wrong owner. PG inside the
+container runs as UID 70.
+
+```bash
+docker compose down
+sudo chown -R 70:70 data/postgres data/postgres-wal
+docker compose up -d postgres
+```
+
+Re-running `bash scripts/setup-host-dirs.sh` does the same thing without
+needing `sudo`.
+
+### `pg_dump` fails with "server version mismatch"
+
+Symptom in `logs/backups/pg-backup.log`:
+
+```
+pg_dump: server version: 16.x; pg_dump version: 15.x
+pg_dump: aborting because of server version mismatch
+```
+
+The manager image must include `postgresql-client-16` matching the PG server.
+3.1.0+ ships this by default. If you've customised the Dockerfile and dropped
+it, restore the install block:
+
+```dockerfile
+RUN install -d -m 0755 /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+       -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+       > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-16
+```
+
+Then `docker compose build manager && docker compose up -d`.
+
+### `pg-backup.sh` fails: "ERROR: login failed HTTP 401"
+
+The script reads the dashboard password from
+`secrets/nautilus_ui_password.secret`. Check it matches the value the
+manager actually accepts:
+
+```bash
+# Test login by hand
+PASS=$(cat secrets/nautilus_ui_password.secret)
+curl -s -X POST http://localhost:8096/api/v1/token/login \
+     -H 'Content-Type: application/json' \
+     -d "{\"password\":\"$PASS\"}" | python3 -m json.tool
+```
+
+If 403: the secret file doesn't match what the manager has hashed. Either
+regenerate via `./scripts/init-secrets.sh` (resets all secrets — only safe
+during initial deploy) or update `nautilus_ui_password.secret` to match the
+real password and `docker compose restart manager`.
+
+### `pg-backup.sh` fails: "ERROR: backup endpoint returned no path"
+
+The manager's `/api/v1/admin/pg/backup` endpoint failed. Most common cause is
+the manager can't write to `/backups/` because the bind-mount isn't there.
+Verify:
+
+```bash
+docker compose exec manager ls -la /backups
+# Expected: drwxr-xr-x  hourly  daily  weekly  ...
+```
+
+If `/backups/` doesn't exist, your compose is missing
+`./backups:/backups:rw` for the manager service. 3.1.0+ ships this by
+default; check you haven't dropped it in a local override.
+
+### Cron entries from `install-backup-cron.sh` not firing
+
+```bash
+crontab -l | grep nt-v3-pg-backup        # 3 entries expected
+tail -50 logs/backups/cron.log           # last run output
+ps aux | grep cron                       # is cron daemon running?
+sudo systemctl status cron               # Linux — should be "active (running)"
+```
+
+On macOS use `sudo launchctl list | grep cron`.
+
+If cron is running but the entries don't fire: the `crontab -l` output
+shows the entries but cron silently swallows them when the user has no
+`MAILTO` and stderr can't write. The 3.1.0 installer redirects to
+`logs/backups/cron.log` so this should be visible.
+
+### Disk filling up faster than expected
+
+```bash
+du -sh data/postgres data/postgres-wal backups/
+```
+
+Expected steady-state:
+- `data/postgres-wal/` < ~2 GB (daily prune trims old segments)
+- `backups/` < ~10 GB (24×~450 MB hourly + 7 daily + 4 weekly)
+- `data/postgres/` grows with write volume (~50 MB/day typical)
+
+If `data/postgres-wal/` is bloated: the daily pruner isn't running. Check
+`logs/backups/pg-backup.log` for daily-tier output and re-run manually:
+
+```bash
+bash scripts/pg-backup.sh daily
+```
+
+### "docker volume rm" accidentally removed PG data
+
+In 3.1.0+ this is harmless — PG data is on a host bind-mount
+(`./data/postgres/`), not in a Docker named volume. `docker volume rm` only
+affects unrelated tmpfs-style volumes.
+
+If you're upgrading from 3.0.x and your data is still in the old
+`nt-v3-postgres-data` named volume, see
+[OPERATIONS.md §4 Path B](OPERATIONS.md#path-b--data-dir-lost-or-corrupted)
+for the migration path.
+
+---
+
+## 12. Telegram-relay issues
+
+### "STALE_DATA age_hours=999" alerts on every cycle
+
+The poller can't reach PG to read the freshness timestamps and falls back
+to a sentinel. Check the relay has the DSN:
+
+```bash
+docker compose exec telegram-relay env | grep PG_MARKETDATA_DSN
+```
+
+Should print `PG_MARKETDATA_DSN_FILE=/run/secrets/pg_dsn`. If empty, your
+compose is missing the env (3.1.0+ default) — restore and
+`docker compose up -d telegram-relay`.
+
+### Staleness alert + "OK" follow-up 3 minutes later
+
+Threshold flap. The 3.1.0 thresholds bump max-age by +15 min (5 min
+operator-perception buffer + 10 min realistic fetch latency). If your fetch
+infra is slower than that, raise further in
+`ops/telegram-relay/data_staleness_poller.py`:
+
+```python
+_MAX_AGE_1H = timedelta(hours=4, minutes=15)   # bump as needed
+_MAX_AGE_6H = timedelta(hours=12, minutes=15)
+_MAX_AGE_1D = timedelta(hours=25, minutes=15)
+_MAX_AGE_FUNDING = timedelta(hours=1, minutes=15)
+```
+
+Then `docker compose restart telegram-relay`.
+
+### 1d candles always "stale"
+
+In 3.0.x the data-updater loop never fetched 1d candles, so the staleness
+poller would alert every cycle once the seed data aged past 25 h. 3.1.0
+adds a 01:45 UTC step:
+
+```bash
+grep "1d futures candles" ops/binance-data-updater/scripts/binance_data_refresh_loop.sh
+```
+
+If missing, you're on a stale loop script — re-pull or apply the patch
+from the 3.1.0 commit.
+
+### No alerts at all (relay seems alive)
+
+`chat_id_store` is empty. 3.1.0+ falls back to a deploy-time secret bootstrap:
+
+```bash
+echo "<your_telegram_chat_id>" > secrets/telegram_chat_id.secret
+docker compose restart telegram-relay
+```
+
+Without the bootstrap fallback, the operator has to `/start` the bot from
+their Telegram client to populate the writable store.
+
+### Three Telegram messages per command
+
+Old compose was emitting `OPERATOR_COMMAND` for every audit row, including
+intermediate states. 3.1.0 narrows the trigger to `cmd_executed:*` rows
+only via `postgres/init/29_nui_audit_log_notify.sql`. Verify:
+
+```bash
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "\d+ trg_nui_audit_log_notify" | head -20
+```
+
+If the trigger isn't there, run `./scripts/db-migrate.sh` to apply
+migrations 29 + 30.
+
+### Container `nt-v3-binance-data-updater` not restarting via auto-remediation
+
+Auto-remediation was looking for V2-era container name
+`at-binance-data-updater`. Fixed in 3.1.0
+(`ops/telegram-relay/auto_remediation.py`). If you've forked the file,
+update the constant.
