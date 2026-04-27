@@ -3139,7 +3139,11 @@ def get_orders_report(
     try:
         with _pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = """
+                # DISTINCT ON (client_order_id) requires ORDER BY client_order_id
+                # first, which makes a naive LIMIT N return the alphabetically-
+                # first N orders rather than the most-recent ones. Wrap in an
+                # outer ORDER BY ts_event DESC so the LIMIT clips to recency.
+                inner_sql = """
                     SELECT DISTINCT ON (client_order_id)
                         client_order_id, venue_order_id, strategy_id,
                         instrument_id, side, order_type, quantity, price,
@@ -3149,9 +3153,13 @@ def get_orders_report(
                 """
                 params: list = []
                 if strategy:
-                    sql += " WHERE strategy_id = %s"
+                    inner_sql += " WHERE strategy_id = %s"
                     params.append(strategy)
-                sql += " ORDER BY client_order_id, ts_event DESC LIMIT %s"
+                inner_sql += " ORDER BY client_order_id, ts_event DESC"
+                sql = (
+                    f"SELECT * FROM ({inner_sql}) latest "
+                    f"ORDER BY ts_event DESC LIMIT %s"
+                )
                 params.append(limit)
                 cur.execute(sql, params)
                 rows = cur.fetchall()

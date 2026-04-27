@@ -112,6 +112,33 @@ Operator-driven UI/audit pass. Closes 25 distinct issues spanning durability, da
 
 ---
 
+## [3.1.1] — 2026-04-27
+
+Default V3 command handlers + dashboard row-action fixes.
+
+### SDK
+
+- **`register()` now accepts `actor=self`** as a one-call opt-in to default V3 handlers — new strategies inherit working dashboard row actions out of the box without per-strategy plumbing. Legacy `register()` (no actor) keeps working unchanged.
+- New `NautilusUIClient.set_actor_ref(strategy)` (also called automatically from `register(actor=...)`) — strategies pass `self` once and inherit default handlers for `force_exit`, `reduce_position`, `resubmit_order`. Defaults close over the actor and call NT primitives (`cache.positions_open`, `actor.close_position`, `actor.order_factory.market`, `actor.submit_order`). Registered via `setdefault` so existing custom callbacks win; `set_command_callback()` still overwrites.
+- `set_actor_ref()` advertises `cap_force_exit_all`, `cap_reduce_position`, `cap_resubmit_order` so the dashboard enables the matching row buttons.
+- `_default_force_exit` — market close for matching open positions; supports `tradeid: "all"` and per-position via id or symbol.
+- `_default_reduce_position` — opposite-side market with `reduce_only=True`; accepts backend's `reduce_pct` (1..100), legacy `pct` (0..1), or absolute `reduce_qty`. Falls back to non-reduce-only if the order factory rejects the kwarg.
+- `_default_resubmit_order` — market or limit via `actor.order_factory`; resolves the instrument from `cache.instruments()` by short-symbol match. `order_event_id` resolution intentionally not implemented in default — strategies that need it register a custom callback.
+
+### Strategy code (Nautilus_Strategies repo)
+
+- All four deployed strategies (S1 V1.2, S1 V1C, S6 V11_HO, S11 ns4dca) consolidated to `self._nui_client.register(actor=self)` (one call replaces register + set_actor_ref). Existing `_handle_force_exit_command` callbacks are preserved (they overwrite the default after register runs); `reduce_position` and `resubmit_order` now resolve through the SDK defaults.
+
+### Dashboard (NUI V3)
+
+- Open Positions table: Reduce button now sets `_tradeId` from `_nt_position_id` / `_iid` / `sym` (was undefined → handler bailed silently with no error toast and no audit row). The Exit button already had this; Reduce now matches.
+
+### Documentation
+
+- `docs/SDK_INTEGRATION.md` §3 — new "Default V3 command handlers (3.1.x+)" subsection covering `set_actor_ref()` semantics, override rules, payload table, and "do not call this if your actor isn't a Strategy" caveat.
+
+---
+
 ## [3.0.0] — 2026-04-24
 
 Initial production release.

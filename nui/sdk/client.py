@@ -76,6 +76,13 @@ class NautilusUIClient:
     # them. Intra-session closes still flow through cache, so no double-
     # count: this snapshot is taken once at register() and never updated.
     _pre_session_realized_pnl: float = field(default=0.0,                   init=False, repr=False)
+    # Optional NT Strategy actor ref — set via set_actor_ref(self) from
+    # the strategy's on_start. Default V3 command handlers (force_exit,
+    # reduce_position, resubmit_order) close over this ref to call NT
+    # primitives (cache, order_factory, submit_order, close_position).
+    # None means defaults are not auto-wired and the strategy must
+    # register its own handlers via set_command_callback().
+    _actor:           "Any"          = field(default=None,                  init=False, repr=False)
 
     # ── Internal DB helpers ──────────────────────────────────────────────────
 
@@ -373,9 +380,18 @@ class NautilusUIClient:
             return True
         return abs(float(stored) - cfg_initial) > 1e-9
 
-    def register(self):
+    def register(self, actor: "Any" = None):
         """
         Call once at strategy startup. Upserts registration row.
+
+        ``actor`` (optional, recommended for new strategies): the NT
+        Strategy instance. Passing ``actor=self`` automatically wires
+        default V3 command handlers (force_exit, reduce_position,
+        resubmit_order) and advertises the matching capability flags so
+        the dashboard's row actions work out of the box. Equivalent to
+        calling ``set_actor_ref(self)`` after ``register()``. Pre-existing
+        strategy callbacks registered with ``set_command_callback()``
+        before this call are preserved.
 
         Capital truth-source reconciliation (see ``_reconcile_equity_peak``):
           * If the caller passes ``initial_equity`` (truth source from the
@@ -484,6 +500,16 @@ class NautilusUIClient:
             result="success",
             detail=f"{self.display_name} v{self.version} ({self.mode})",
         )
+
+        # Auto-wire default V3 command handlers when the caller passes
+        # the NT Strategy instance. Strategies that have already called
+        # set_command_callback(...) for a given command keep their custom
+        # handler (setdefault preserves prior registrations).
+        if actor is not None:
+            try:
+                self.set_actor_ref(actor)
+            except Exception as exc:
+                _log.warning(f"[SDK] set_actor_ref failed during register: {exc}")
 
     def set_pre_exit_hook(self, fn) -> None:
         """
@@ -1157,11 +1183,21 @@ class NautilusUIClient:
                         "UPDATE nui_commands SET status=?, completed_at=?, error_detail=? WHERE id=?",
                         (status, time.time(), error or None, command_id),
                     )
+                # Audit-log rows are historical records, NOT mutable state —
+                # cmd_received reflects "pending at receipt", web_ui reflects
+                # "submitted by operator", and cmd_executed/cmd_failed (written
+                # separately after dispatch) carries the resolution. Updating
+                # all three by command_id makes every row look like it failed
+                # at the moment of receipt. Scope strictly to the cmd_received
+                # row written by THIS SDK so the receipt status flips from
+                # 'pending' to the final outcome without touching web_ui or
+                # the cmd_executed/cmd_failed rows.
                 try:
                     conn.execute(
                         "UPDATE nui_audit_log SET result=?, detail=? "
-                        "WHERE strategy_id=? AND command_id=?",
-                        (status, error or None, self.strategy_id, command_id),
+                        "WHERE strategy_id=? AND command_id=? "
+                        "AND source=? AND action LIKE 'cmd_received:%'",
+                        (status, error or None, self.strategy_id, command_id, "strategy"),
                     )
                 except Exception:
                     pass
@@ -1263,6 +1299,444 @@ class NautilusUIClient:
         """
         self._cmd_callbacks[command] = callback
         _log.info(f"[SDK] Command callback registered: {command}")
+
+    def set_actor_ref(self, actor: Any) -> None:
+        """
+        Provide a reference to the owning NT Strategy actor so the SDK can
+        auto-register default handlers for V3 dashboard actions that need
+        NT primitives (cache, order_factory, submit_order, close_position).
+
+        After this call, force_exit / reduce_position / resubmit_order are
+        wired to generic NT-API implementations unless the strategy already
+        registered a custom callback (setdefault preserves explicit
+        registrations). Strategies that need leg-aware or limit-priced
+        exits should call set_command_callback(...) BEFORE set_actor_ref()
+        so their custom logic wins, OR after to override.
+
+        Capability flags (cap_force_exit_all, cap_reduce_position,
+        cap_resubmit_order) are advertised so the dashboard enables the
+        corresponding row actions.
+        """
+        self._actor = actor
+
+        defaults = {
+            "force_exit":      self._default_force_exit,
+            "reduce_position": self._default_reduce_position,
+            "resubmit_order":  self._default_resubmit_order,
+        }
+        for cmd, fn in defaults.items():
+            self._cmd_callbacks.setdefault(cmd, fn)
+
+        try:
+            self.set_metadata("cap_force_exit_all", "true")
+            self.set_metadata("cap_reduce_position", "true")
+            self.set_metadata("cap_resubmit_order", "true")
+        except Exception as exc:
+            _log.debug(f"[SDK] cap flag advertise failed: {exc}")
+
+        _log.info(
+            "[SDK] Actor ref set — default handlers wired for: "
+            + ", ".join(c for c, fn in defaults.items() if self._cmd_callbacks.get(c) is fn)
+        )
+
+    # ── Default V3 command handlers (used when set_actor_ref() is called) ──
+
+    @staticmethod
+    def _normalize_symbol(raw: str) -> str:
+        """BTCUSDT-PERP.BINANCE → BTCUSDT. Idempotent."""
+        s = str(raw or "").upper().strip()
+        if "." in s:
+            s = s.split(".", 1)[0]
+        if s.endswith("-PERP"):
+            s = s[:-5]
+        return s
+
+    def _resolve_open_positions(self, payload: dict) -> list:
+        """Pick open NT positions matching tradeid/symbol payload."""
+        actor = self._actor
+        if actor is None:
+            raise RuntimeError("set_actor_ref() not called — default handler unavailable")
+
+        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
+        raw_tid_lc = raw_tid.lower()
+        symbol = self._normalize_symbol(payload.get("symbol", ""))
+
+        positions = list(actor.cache.positions_open(strategy_id=actor.id))
+        if raw_tid_lc == "all" and not symbol:
+            return positions
+
+        matched = []
+        for pos in positions:
+            pos_id = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
+            pos_sym = self._normalize_symbol(str(pos.instrument_id))
+            if raw_tid_lc != "all" and pos_id == raw_tid:
+                matched.append(pos)
+                continue
+            if symbol and pos_sym == symbol:
+                matched.append(pos)
+        return matched
+
+    def _lookup_pg_open_trade(self, nt_position_id: str) -> Optional[dict]:
+        """Fetch an open live_trades row by nt_position_id.
+
+        Returned shape: {trade_id, symbol, venue, qty, pos_dir, instrument_id}
+        where instrument_id is reconstructed from the nt_position_id prefix
+        (NT PositionId format: ``<INSTRUMENT_ID>-<actor>-<counter>``).
+
+        Used by default reduce/force-exit handlers to resolve spot positions
+        that don't appear in NT's cache (NT only tracks futures positions).
+        """
+        if not nt_position_id:
+            return None
+        try:
+            with self._lock:
+                conn = self._conn()
+                row = conn.execute(
+                    "SELECT id, symbol, venue, qty, pos_dir FROM live_trades "
+                    "WHERE strategy_id = ? AND nt_position_id = ? "
+                    "AND status = 'open' LIMIT 1",
+                    (self.strategy_id, nt_position_id),
+                ).fetchone()
+        except Exception as exc:
+            _log.warning(f"[SDK] live_trades lookup failed for {nt_position_id}: {exc}")
+            return None
+        if not row:
+            return None
+        instrument_id = nt_position_id.split("-", 1)[0] if "-" in nt_position_id else None
+        return {
+            "trade_id":      int(row["id"]),
+            "symbol":        row["symbol"],
+            "venue":         row["venue"],
+            "qty":           float(row["qty"]),
+            "pos_dir":       int(row["pos_dir"]) if row["pos_dir"] is not None else 1,
+            "instrument_id": instrument_id,
+        }
+
+    def _default_force_exit(self, payload: dict) -> None:
+        """
+        Generic operator force-exit — submits a market close for each
+        matching open position.
+
+        Resolution priority (PG live_trades is the truth source for
+        direction; NT cache can mis-model spot strategies as SHORT when
+        the entry order side was SELL — see Apr 2026 ns4dca incident
+        where NT-cache routing produced an inverted close):
+
+          1. ``tradeid`` is a specific NT PositionId → look up
+             live_trades.nt_position_id. If found, submit a market order
+             in the opposite direction of ``live_trades.pos_dir`` via
+             ``actor.order_factory.market(...)``. NT cache is consulted
+             only for the instrument + qty precision.
+          2. ``tradeid="all"`` and no symbol filter → close every NT
+             position in cache via ``Strategy.close_position()`` (the
+             futures-friendly fast path).
+          3. Symbol filter → fall through to NT cache iteration.
+
+        Strategies that need limit-priced exits or per-leg semantics
+        register a custom force_exit callback (overrides this default).
+        """
+        actor = self._actor
+        if actor is None:
+            raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
+
+        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
+
+        # Path 1: specific tradeid → trust PG live_trades for direction
+        if raw_tid and raw_tid.lower() != "all":
+            pg_target = self._lookup_pg_open_trade(raw_tid)
+            if pg_target is not None:
+                self._submit_close_via_pg(pg_target, fraction=1.0, reduce_only=False)
+                self.log("INFO", f"[CMD] force_exit submitted=1/1 (PG-routed) tradeid={raw_tid}")
+                return
+            # PG miss — fall through to NT cache lookup (likely futures
+            # position whose row in live_trades hasn't propagated yet,
+            # or a custom strategy that doesn't write to live_trades).
+
+        nt_targets = self._resolve_open_positions(payload)
+        if not nt_targets:
+            self.log("WARN", f"[CMD] force_exit: no matching open positions payload={payload}")
+            return
+
+        submitted = 0
+        for pos in nt_targets:
+            try:
+                actor.close_position(pos)
+                submitted += 1
+            except Exception as exc:
+                self.log("ERROR", f"[CMD] force_exit close_position({pos.id}) failed: {exc}")
+
+        self.log("INFO", f"[CMD] force_exit submitted={submitted}/{len(nt_targets)} (NT-cache-routed)")
+        if submitted == 0:
+            raise RuntimeError(
+                f"force_exit could not submit close for any of {len(nt_targets)} target(s)"
+            )
+
+    @staticmethod
+    def _resolve_reduce_fraction(payload: dict, total_qty: float) -> float:
+        """Translate reduce_qty / reduce_pct / pct payload keys into a
+        fraction in (0, 1]. ``total_qty`` is the absolute open quantity.
+        Raises on invalid inputs.
+        """
+        if payload.get("reduce_qty") is not None:
+            try:
+                rq = float(payload["reduce_qty"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"reduce_qty must be numeric: {exc}")
+            if rq <= 0.0 or total_qty <= 0.0:
+                raise ValueError(f"reduce_qty/total_qty invalid: rq={rq} total={total_qty}")
+            frac = min(rq / total_qty, 1.0)
+            if frac <= 0.0:
+                raise ValueError("reduce_qty resolves to zero fraction")
+            return frac
+        pct = 0.0
+        if payload.get("reduce_pct") is not None:
+            try:
+                pct = float(payload["reduce_pct"]) / 100.0
+            except (TypeError, ValueError):
+                pct = 0.0
+        elif payload.get("pct") is not None:
+            try:
+                pct = float(payload["pct"])
+            except (TypeError, ValueError):
+                pct = 0.0
+        if not (0.0 < pct <= 1.0):
+            raise ValueError(
+                f"reduce_position: pct must be in (0, 1] (or reduce_pct in (0, 100]), got pct={pct}"
+            )
+        return pct
+
+    def _submit_close_via_pg(self, pg_row: dict, *, fraction: float, reduce_only: bool) -> None:
+        """Build + submit a market close from a live_trades PG row.
+
+        ``fraction`` is in (0, 1]; reduce-only is recommended on futures
+        but useless on spot. Quantity is snapped to the instrument's
+        ``make_qty()`` precision.
+        """
+        actor = self._actor
+        try:
+            from nautilus_trader.model.enums import OrderSide
+            from nautilus_trader.model.identifiers import InstrumentId
+        except ImportError as exc:
+            raise RuntimeError(f"NT model imports failed: {exc}")
+
+        if not pg_row.get("instrument_id"):
+            raise RuntimeError(
+                f"PG-fallback close: cannot reconstruct instrument_id from "
+                f"nt_position_id (expected '<INSTRUMENT>-<actor>-<n>' format)"
+            )
+
+        instrument_id = InstrumentId.from_str(pg_row["instrument_id"])
+        instrument = actor.cache.instrument(instrument_id)
+        if instrument is None:
+            raise RuntimeError(
+                f"PG-fallback close: instrument {pg_row['instrument_id']} not in cache"
+            )
+
+        if not (0.0 < fraction <= 1.0):
+            raise ValueError(f"fraction must be in (0, 1], got {fraction}")
+        close_qty_raw = abs(float(pg_row["qty"])) * fraction
+        qty = instrument.make_qty(close_qty_raw)
+        if float(qty) <= 0.0:
+            raise ValueError(f"PG-fallback close: qty<=0 raw={close_qty_raw} after rounding")
+
+        # pos_dir: 1=LONG → SELL to close; -1=SHORT → BUY to close
+        opposite_side = OrderSide.SELL if int(pg_row["pos_dir"]) == 1 else OrderSide.BUY
+
+        order_kwargs: dict[str, Any] = dict(
+            instrument_id=instrument_id,
+            order_side=opposite_side,
+            quantity=qty,
+        )
+        if reduce_only:
+            try:
+                order_kwargs["reduce_only"] = True
+                order = actor.order_factory.market(**order_kwargs)
+            except TypeError:
+                order_kwargs.pop("reduce_only", None)
+                order = actor.order_factory.market(**order_kwargs)
+        else:
+            order = actor.order_factory.market(**order_kwargs)
+
+        actor.submit_order(order)
+        self.log(
+            "INFO",
+            f"[CMD] PG-fallback close: {pg_row['symbol']} {opposite_side} qty={qty} "
+            f"frac={fraction:.2%} reduce_only={reduce_only}",
+        )
+
+    def _default_reduce_position(self, payload: dict) -> None:
+        """
+        Generic operator partial-close — submits a market order in the
+        opposite direction for the requested fraction of the position.
+
+        Payload (from manager.py reduce_position route):
+          * ``trade_id``    — NT position id (str), or symbol/instrument
+                              fallback when no nt_position_id exists
+          * ``reduce_pct``  — 1..100 percent (preferred, matches backend)
+          * ``pct``         — 0.0..1.0 (legacy fraction; accepted)
+          * ``reduce_qty``  — absolute base-asset qty (overrides pct)
+
+        For futures, sets ``reduce_only=True`` so the order cannot flip
+        the position. For spot or when reduce_only is not accepted by
+        the order factory, falls back to a plain market order — the
+        caller is responsible for not over-reducing.
+        """
+        actor = self._actor
+        if actor is None:
+            raise RuntimeError("set_actor_ref() not called — default reduce_position unavailable")
+
+        try:
+            from nautilus_trader.model.enums import OrderSide, PositionSide
+        except ImportError as exc:
+            raise RuntimeError(f"NT enums not importable: {exc}")
+
+        raw_tid = str(payload.get("trade_id", payload.get("tradeid", ""))).strip()
+        if not raw_tid:
+            raise ValueError("reduce_position: missing trade_id")
+
+        # Resolution order: PG live_trades is the truth source for direction.
+        # NT cache can mis-model spot positions (e.g. ns4dca enters with a
+        # SELL order so NT records side=SHORT, but live_trades.pos_dir=1
+        # because the dashboard's notion of LONG is "we own the asset").
+        # Trusting NT cache there inverted a real reduce — see Apr 2026
+        # incident where a 25% Reduce on API3 spot submitted a BUY 334
+        # API3 (increasing the position by 8%) instead of a SELL.
+        pg_row = self._lookup_pg_open_trade(raw_tid)
+        if pg_row is not None:
+            fraction = self._resolve_reduce_fraction(payload, abs(pg_row["qty"]))
+            self._submit_close_via_pg(pg_row, fraction=fraction, reduce_only=True)
+            return
+
+        # No PG row → fall back to NT cache. Used by futures-only strategies
+        # that don't write to live_trades (rare; nearly all strategies do).
+        target = None
+        for pos in actor.cache.positions_open(strategy_id=actor.id):
+            pos_id = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
+            if pos_id == raw_tid:
+                target = pos
+                break
+        if target is None:
+            tid_norm = self._normalize_symbol(raw_tid)
+            for pos in actor.cache.positions_open(strategy_id=actor.id):
+                if self._normalize_symbol(str(pos.instrument_id)) == tid_norm:
+                    target = pos
+                    break
+        if target is None:
+            raise RuntimeError(f"reduce_position: no open position matching trade_id={raw_tid}")
+
+        instrument = actor.cache.instrument(target.instrument_id)
+        if instrument is None:
+            raise RuntimeError(f"reduce_position: instrument {target.instrument_id} not in cache")
+
+        fraction = self._resolve_reduce_fraction(payload, abs(float(target.quantity)))
+        reduce_qty_raw = abs(float(target.quantity)) * fraction
+        qty = instrument.make_qty(reduce_qty_raw)
+        if float(qty) <= 0.0:
+            raise ValueError(f"reduce_position: computed qty<=0 raw={reduce_qty_raw} after rounding")
+
+        opposite_side = OrderSide.SELL if target.side == PositionSide.LONG else OrderSide.BUY
+
+        order_kwargs: dict[str, Any] = dict(
+            instrument_id=target.instrument_id,
+            order_side=opposite_side,
+            quantity=qty,
+        )
+        try:
+            order_kwargs["reduce_only"] = True
+            order = actor.order_factory.market(**order_kwargs)
+        except TypeError:
+            order_kwargs.pop("reduce_only", None)
+            order = actor.order_factory.market(**order_kwargs)
+
+        actor.submit_order(order)
+        self.log(
+            "INFO",
+            f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache-routed)",
+        )
+
+    def _default_resubmit_order(self, payload: dict) -> None:
+        """
+        Generic resubmit for a previously failed entry.
+
+        Payload (from manager.py resubmit_order route):
+          * ``symbol`` (BTCUSDT) + ``side`` (buy|sell) + ``qty``
+          * ``order_type`` (market|limit) — defaults to market
+          * ``limit_price`` — required when order_type=limit
+
+        ``order_event_id`` is accepted by the backend but reconstructing
+        the failed order from PG is not yet implemented in the default —
+        strategies that need this should register a custom callback.
+        """
+        actor = self._actor
+        if actor is None:
+            raise RuntimeError("set_actor_ref() not called — default resubmit_order unavailable")
+
+        if "order_event_id" in payload and not (
+            payload.get("symbol") and payload.get("side") and payload.get("qty") is not None
+        ):
+            raise NotImplementedError(
+                "resubmit_order via order_event_id is not implemented in the default handler. "
+                "Register a custom resubmit_order callback or pass explicit symbol+side+qty."
+            )
+
+        try:
+            from nautilus_trader.model.enums import OrderSide
+        except ImportError as exc:
+            raise RuntimeError(f"NT enums not importable: {exc}")
+
+        symbol = self._normalize_symbol(payload.get("symbol", ""))
+        side_raw = str(payload.get("side", "")).strip().lower()
+        order_type = str(payload.get("order_type", "market")).strip().lower()
+        try:
+            qty_raw = float(payload.get("qty", 0.0))
+        except (TypeError, ValueError):
+            qty_raw = 0.0
+
+        if not symbol:
+            raise ValueError("resubmit_order: missing symbol")
+        if side_raw not in ("buy", "long", "sell", "short"):
+            raise ValueError(f"resubmit_order: invalid side={side_raw}")
+        if qty_raw <= 0.0:
+            raise ValueError(f"resubmit_order: qty must be > 0, got {qty_raw}")
+
+        side = OrderSide.BUY if side_raw in ("buy", "long") else OrderSide.SELL
+
+        instrument = None
+        for inst in actor.cache.instruments():
+            if self._normalize_symbol(str(inst.id)) == symbol:
+                instrument = inst
+                break
+        if instrument is None:
+            raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
+
+        qty = instrument.make_qty(qty_raw)
+
+        if order_type == "limit":
+            try:
+                limit_px_raw = float(payload.get("limit_price", 0.0))
+            except (TypeError, ValueError):
+                limit_px_raw = 0.0
+            if limit_px_raw <= 0.0:
+                raise ValueError("resubmit_order: limit order requires limit_price > 0")
+            price = instrument.make_price(limit_px_raw)
+            order = actor.order_factory.limit(
+                instrument_id=instrument.id,
+                order_side=side,
+                quantity=qty,
+                price=price,
+            )
+        else:
+            order = actor.order_factory.market(
+                instrument_id=instrument.id,
+                order_side=side,
+                quantity=qty,
+            )
+
+        actor.submit_order(order)
+        self.log(
+            "INFO",
+            f"[CMD] resubmit_order {symbol} {side_raw} qty={qty} type={order_type}",
+        )
 
     def start_command_poller(self, interval_s: Optional[int] = None) -> None:
         """
@@ -1474,8 +1948,13 @@ class NautilusUIClient:
 
         # ── Strategy-specific via callbacks ────────────────────────────
         if command in self._cmd_callbacks:
-            self._cmd_callbacks[command](payload)
-            return True, f"{command} handled by strategy callback"
+            cb = self._cmd_callbacks[command]
+            cb(payload)
+            # Differentiate default-handler dispatch (bound method on SDK) from
+            # strategy-supplied callback so the audit log makes the source clear.
+            is_default = getattr(cb, "__self__", None) is self
+            origin = "SDK default" if is_default else "strategy callback"
+            return True, f"{command} handled by {origin}"
 
         # ── V3 extended commands — must FAIL when no callback registered ──
         # Prior behaviour returned (True, "<cmd> acknowledged (no handler)")

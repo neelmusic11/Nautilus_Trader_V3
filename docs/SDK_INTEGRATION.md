@@ -404,6 +404,50 @@ modify-stop UI is removed entirely (no V3 strategy implements it; deferred
 to future feature item 52). The cap-gate logic is preserved in the
 frontend so re-enabling once handlers exist is a one-line change.
 
+### Default V3 command handlers (3.1.x+)
+
+Open-positions row actions (`Reduce`, `Exit`) and the failed-entries
+`Retry` action ship default implementations in the SDK. **New strategies
+get them automatically by passing `actor=self` to `register()`** — no
+other wiring needed:
+
+```python
+self._nui_client.register(actor=self)   # one call: registration + defaults
+
+# Optional: register a custom handler that overrides a default
+self._nui_client.set_command_callback("force_exit", self._handle_force_exit_command)
+```
+
+Internally, `register(actor=...)` calls `set_actor_ref(actor)` which
+registers defaults via `setdefault` — so any callback registered
+before `register()` is preserved, and `set_command_callback()` after
+`register()` overwrites the default in the normal way.
+`register(actor=...)` also advertises `cap_force_exit_all`,
+`cap_reduce_position`, and `cap_resubmit_order` so the dashboard enables
+the corresponding row actions.
+
+Legacy strategies that omit `actor=` keep working with the old
+no-default behaviour and can opt in later by adding `set_actor_ref(self)`
+manually after `register()`.
+
+| Default | NT primitives used | Payload (from manager.py route) |
+|---------|--------------------|----------------------------------|
+| `force_exit` | `cache.positions_open(strategy_id=actor.id)` → `actor.close_position(pos)` (market) | `{tradeid: "all"\|<id>, symbol?: <str>}` |
+| `reduce_position` | resolves position by id (then symbol fallback), opposite-side market with `reduce_only=True` via `actor.order_factory.market(...)` → `actor.submit_order(...)` | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
+| `resubmit_order` | resolves instrument from `cache.instruments()`; market or limit via `actor.order_factory` → `actor.submit_order(...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
+
+The defaults are deliberately minimal. Strategies that need limit-priced
+exits, PG nt_position_id correlation hints, leg-aware fills, or
+`order_event_id` resolution should register their own callbacks — those
+will overwrite the defaults. The four currently deployed strategies
+(S1 V1.2, S1 V1C, S6 V11_HO, S11 ns4dca) keep their custom
+`_handle_force_exit_command` for richer behaviour and inherit the
+defaults for `reduce_position` + `resubmit_order`.
+
+If your strategy has no `order_factory` / `cache` / `submit_order` APIs
+(non-Strategy actors), do not call `set_actor_ref()` — the defaults will
+fail at first command with a clear error.
+
 ### NT actor name → manager sid mapping (3.1.0+)
 
 The bridge actor's `_capture_nt_strategy_id` upserts the actor name into

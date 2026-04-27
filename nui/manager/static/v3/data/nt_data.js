@@ -1550,6 +1550,46 @@ window.NTStore = {
           window.NTStore.dataPipeline = dp;
         }).catch(function (e) { console.warn("[NTData] pg_subs:", e.message); }),
 
+      // ── Recent fills (REAL — every FILLED order_event, includes today's
+      // operator reduces / partial closes that never reach the closed-trade
+      // journal). NTStore.fills is consumed by the Orders & Fills tab and
+      // the per-strategy view; per-strategy closed-trade data still flows
+      // into NTData._perStrategyFills below for legacy code paths.
+      apiFetch("/api/v1/reports/fills?limit=200").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && d.fills) || [];
+          var codeMap = (window.NTData && NTData._sidToCode) || {};
+          window.NTStore.fills = rows.map(function (f) {
+            var tsMs = _num(f.ts_event);
+            if (tsMs && tsMs >= 1e15) tsMs = Math.floor(tsMs / 1e6);
+            else if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+            else if (typeof f.ts_event === "string") tsMs = _parseTs(f.ts_event);
+            var px  = _num(f.last_px) || _num(f.avg_px) || 0;
+            var qty = _num(f.last_qty) || _num(f.cum_qty) || 0;
+            var sideRaw = String(f.side || "").toUpperCase();
+            // PG stores side as text 'BUY'/'SELL' OR enum int '1'/'2'.
+            var side = (sideRaw === "BUY" || sideRaw === "1" || sideRaw === "1.0")
+              ? "buy"
+              : (sideRaw === "SELL" || sideRaw === "2" || sideRaw === "2.0") ? "sell" : sideRaw.toLowerCase();
+            return {
+              t:    tsMs || 0,
+              strat: codeMap[f.strategy_id] || f.strategy_id || "—",
+              sym:  String(f.instrument_id || "").split(".")[0],
+              side: side,
+              px:   px,
+              qty:  qty,
+              fee:  _num(f.commission) || 0,
+              // Map fill type from liquidity side: maker/taker is more useful
+              // than entry/exit (which we can't infer from a single fill row).
+              // The existing filter chips (entry/exit/stop) lose meaning for
+              // the raw-fills view, but "all" still shows everything and the
+              // operator can search/sort by symbol or strategy.
+              kind: String(f.liquidity_side || "fill").toLowerCase(),
+              orderId: f.client_order_id || f.venue_order_id || "",
+            };
+          }).sort(function (a, b) { return b.t - a.t; });
+        }).catch(function (e) { console.warn("[NTData] reports/fills:", e.message); }),
+
       // ── Order events (real, not NTStore.orderEvents) ───────────────────
       apiFetch("/api/v1/reports/order-events?limit=200").then(function (r) { return r.json(); })
         .then(function (d) {
@@ -1557,8 +1597,14 @@ window.NTStore = {
           if (!evts.length) return;
           var codeMap = (window.NTData && NTData._sidToCode) || {};
           window.NTStore.orderEvents = evts.map(function (e) {
+            // ts_event is BIGINT nanoseconds in PG (~1.7e18 in 2026), but
+            // the frontend renders milliseconds. Detect and convert:
+            //   < 1e12 → seconds (legacy)              → *1000 → ms
+            //   1e12..1e15 → already ms                → unchanged
+            //   >= 1e15 → nanoseconds (PG default)     → /1e6 → ms
             var tsMs = _num(e.ts_event);
-            if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+            if (tsMs && tsMs >= 1e15) tsMs = Math.floor(tsMs / 1e6);
+            else if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
             else if (typeof e.ts_event === "string") tsMs = _parseTs(e.ts_event);
             return {
               t:        tsMs || 0,
@@ -1674,13 +1720,12 @@ window.NTStore = {
             .then(function (r) { return r.json(); })
             .then(function (p) {
               NTData._perStrategyFills[sid] = _transformFills(p, sid);
-              // Aggregate into NTStore.fills (combine across strategies)
-              var all = [];
-              Object.keys(NTData._perStrategyFills).forEach(function (k) {
-                all = all.concat(NTData._perStrategyFills[k] || []);
-              });
-              all.sort(function (a, b) { return b.t - a.t; });
-              window.NTStore.fills = all.slice(0, 200);
+              // NOTE: NTStore.fills is sourced from /api/v1/reports/fills
+              // (every FILLED order_event), not the closed-trade journal —
+              // partial reduces and operator force-exits never appear in
+              // closed-trades until the position fully exits. Closed-trade
+              // entry/exit pairs remain available in NTData._perStrategyFills
+              // for any legacy consumer that wants the trade-pair view.
             })
             .catch(function () {})
         );
