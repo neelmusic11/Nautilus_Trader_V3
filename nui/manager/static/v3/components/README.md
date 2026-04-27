@@ -14,7 +14,8 @@ them with `@babel/preset-react` into `../dist/*.js`. The Dockerfile rebuilds
 
 ### `tweaks-panel.jsx` — DO NOT PORT (operator decision 2026-04-25, INT-005)
 
-The Anthropic Design source bundle (`/home/neelesh/Downloads/Nautilus Trader UI V3/components/tweaks-panel.jsx`)
+The Anthropic Design source bundle (`tweaks-panel.jsx` in the design-tool
+export)
 contains a 419-line `TweaksPanel` component with four density / layout
 toggles (density, table-lines, kpi-accent, mono). This file is a
 **design-only feature** intended for use inside the Anthropic Design tool's
