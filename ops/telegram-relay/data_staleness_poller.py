@@ -37,10 +37,21 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 # ── Thresholds ───────────────────────────────────────────────────────────────
-_MAX_AGE_1H: timedelta = timedelta(hours=4)
-_MAX_AGE_5M: timedelta = timedelta(hours=4)
-_MCAP_THRESHOLD: timedelta = timedelta(hours=48)
-_GRACE_6H: timedelta = timedelta(hours=2)
+# Item 51-D follow-up (2026-04-27): added 15-min buffer on every threshold so
+# the alert doesn't fire during the natural fetch latency window.
+# Operator's complaint: "I keep getting data staleness alert from telegram and
+# after few mins another message about data being okay."
+# Anatomy of the false alert: 1h fetch runs every 3h on the X:10 schedule. The
+# 21:10 → 01:10 gap is 4h00m; just before 01:10 the data is 4h+epsilon stale,
+# crossing the 4h threshold → STALE_DATA fires. Fetch lands ~01:12 → STALE_DATA_
+# RECOVERED a few minutes later. Operator sees a useless ping pair.
+# Fix: threshold = max-fetch-gap + ~10 min fetch latency + 5 min user buffer.
+# (Operator explicitly asked for 5 min buffer "after the update has worked";
+#  the extra 10 min covers the actual download/insert window.)
+_MAX_AGE_1H: timedelta = timedelta(hours=4, minutes=15)
+_MAX_AGE_5M: timedelta = timedelta(hours=4, minutes=15)
+_MCAP_THRESHOLD: timedelta = timedelta(hours=48, minutes=15)
+_GRACE_6H: timedelta = timedelta(hours=2, minutes=15)
 
 
 def _read_text_file(path: Path) -> str:
