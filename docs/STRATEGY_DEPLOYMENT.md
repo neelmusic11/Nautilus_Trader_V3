@@ -514,6 +514,26 @@ Each is fully independent — separate PG, separate dashboard, separate
 secrets. Useful for green/blue deploys or for keeping a permanent staging
 environment alongside production.
 
+> **Health-page container scoping (multi-deploy hosts):** the dashboard's
+> `/api/v1/admin/containers` endpoint queries the host's Docker daemon
+> via the docker-socket-proxy — the daemon shows every container on the
+> machine. To prevent prod and test from leaking into each other's Health
+> page, the manager **filters by Compose project label**: it auto-detects
+> its own `com.docker.compose.project` value at first call and only
+> returns containers carrying the same label. The compose project comes
+> from the `name:` field at the top of [docker-compose.yml](../docker-compose.yml)
+> — set it to a unique value per clone (e.g. `name: nt-v3-prod` and
+> `name: nt-v3-test`). Each dashboard then sees only its own deployment.
+>
+> Restart/stop buttons inherit this scoping — clicking restart on a
+> container from another deployment is impossible because it's not in
+> the list.
+>
+> **Override** (single-host operator who wants to see everything in one
+> dashboard): set `NT_V3_COMPOSE_PROJECT=` (empty string) in the manager
+> service environment to disable the filter. The endpoint response always
+> includes a `compose_project` field so the active scope is visible.
+
 ---
 
 ## 14. Reference — environment variables your strategy can read

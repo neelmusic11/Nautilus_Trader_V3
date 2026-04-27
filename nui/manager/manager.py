@@ -3515,9 +3515,62 @@ def _docker_request(
         raise HTTPException(status_code=503, detail=f"docker proxy unreachable: {e}")
 
 
+# Cached compose-project name for the manager's own deployment.
+# Resolved once on first call to list_containers() — the daemon's project
+# label doesn't change after boot. None = couldn't determine (fall back to
+# unfiltered list).
+_compose_project_cache: str | None = None
+_compose_project_resolved: bool = False
+
+
+def _resolve_compose_project(arr: list) -> str | None:
+    """Return the compose project that owns this manager container, so the
+    Health page only lists containers from this NT-V3 deployment instead of
+    every container on the host's Docker daemon.
+
+    Resolution order:
+      1. NT_V3_COMPOSE_PROJECT env var (operator escape hatch)
+      2. The manager's own entry in `arr`, matched by HOSTNAME → its
+         `com.docker.compose.project` label
+      3. None → caller falls back to unfiltered list
+    """
+    global _compose_project_cache, _compose_project_resolved
+    if _compose_project_resolved:
+        return _compose_project_cache
+    _compose_project_resolved = True
+
+    override = os.environ.get("NT_V3_COMPOSE_PROJECT", "").strip()
+    if override:
+        _compose_project_cache = override
+        return override
+
+    hostname = os.environ.get("HOSTNAME", "").strip()
+    if hostname and arr:
+        for c in arr:
+            cid = c.get("Id") or ""
+            names = c.get("Names") or []
+            if cid.startswith(hostname) or any(
+                n.lstrip("/") == hostname for n in names
+            ):
+                project = (c.get("Labels") or {}).get("com.docker.compose.project")
+                if project:
+                    _compose_project_cache = project
+                    log.info(f"[admin] auto-detected compose project: {project}")
+                    return project
+                break
+    return None
+
+
 @app.get("/api/v1/admin/containers")
 def list_containers(_=Depends(require_auth)):
-    """List docker containers with status, image, uptime, CPU, mem (when available)."""
+    """List docker containers with status, image, uptime, CPU, mem (when available).
+
+    Filtered to the manager's own compose project — i.e. this NT-V3
+    deployment's containers — so a sibling NT-V3 stack on the same host
+    (testing alongside production) doesn't bleed into this dashboard.
+    Set `NT_V3_COMPOSE_PROJECT=` (empty) in the manager env to disable the
+    filter and see every container on the host's Docker daemon.
+    """
     try:
         code, body = _docker_request("GET", "/containers/json?all=1")
     except HTTPException:
@@ -3528,9 +3581,14 @@ def list_containers(_=Depends(require_auth)):
         arr = json.loads(body or "[]")
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"docker parse error: {e}")
+    project = _resolve_compose_project(arr)
     out = []
     now = time.time()
     for c in arr:
+        if project:
+            c_proj = (c.get("Labels") or {}).get("com.docker.compose.project")
+            if c_proj != project:
+                continue
         names = c.get("Names") or []
         name = (names[0] if names else "").lstrip("/")
         created = c.get("Created") or 0
@@ -3543,7 +3601,12 @@ def list_containers(_=Depends(require_auth)):
             "uptime_s": uptime_s,
             "id":     (c.get("Id") or "")[:12],
         })
-    return {"containers": out, "count": len(out), "docker_host": _DOCKER_HOST}
+    return {
+        "containers": out,
+        "count": len(out),
+        "docker_host": _DOCKER_HOST,
+        "compose_project": project,
+    }
 
 
 @app.post("/api/v1/admin/container/{name}/restart")
