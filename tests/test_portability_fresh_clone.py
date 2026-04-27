@@ -23,9 +23,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 
-# Files / dirs allowed to mention the V2 path (audit notes, regression tests, examples)
+# Files / dirs allowed to mention the V2 path. Docs/ is exempt because the
+# 3.1.0 cutover-port-log and migration playbook intentionally reference V2
+# locations as historical context — they're operator-facing audit trail, not
+# shipped runtime code. MIGRATION/ + tests/ + nautilus_core/ are exempt for
+# the same reason (audit, regression tests, vendored upstream).
 V2_TOKEN = "/home/neelesh/Nautilus_Trader_V2"
-ALLOWED_V2_TOKEN_DIRS = ("MIGRATION", "tests", ".git", "nautilus_core", "logs", ".backups")
+ALLOWED_V2_TOKEN_DIRS = ("MIGRATION", "tests", "docs", ".git", "nautilus_core", "logs", ".backups")
 
 
 def _iter_committed_files():

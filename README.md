@@ -88,6 +88,7 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Topic | Document |
 |---|---|
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
+| **Fresh-deploy inputs checklist** (every credential + env var an operator supplies) | [docs/FRESH_DEPLOY_INPUTS.md](docs/FRESH_DEPLOY_INPUTS.md) |
 | Strategy plugin pattern (BYOS) | [strategies.d/README.md](strategies.d/README.md) |
 | Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
 | Architecture, trust zones | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |

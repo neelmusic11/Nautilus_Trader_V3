@@ -81,6 +81,13 @@ prompt_secret binance_demo_api_secret "Binance DEMO API secret"                 
 prompt_secret binance_live_api_key    "Binance LIVE API key (REAL FUNDS — blank = skip)" blank-ok
 prompt_secret binance_live_api_secret "Binance LIVE API secret"                          blank-ok
 
+# Market-data API keys (used by binance-data-updater for daily market-cap snapshots)
+# Both optional — if blank, the data-updater skips that fetch step. Get keys at:
+#   https://coinmarketcap.com/api/   (CMC)
+#   https://www.coingecko.com/en/api  (CG)
+prompt_secret cmc_api_key             "CoinMarketCap API key (market caps; optional)"    blank-ok
+prompt_secret cg_api_key              "CoinGecko API key (market caps fallback; optional)" blank-ok
+
 # .env from .env.example
 if [[ ! -f .env ]]; then
   cp .env.example .env
@@ -89,6 +96,40 @@ else
   warn ".env already exists — keeping existing"
 fi
 
+# STRATEGIES_DIR — required for any strategy plugin to start. Prompt only if
+# .env doesn't already have a non-empty value. STRATEGIES_DIR is in .env (not
+# a secret) because it's a host filesystem path, not a credential.
+if ! grep -q '^STRATEGIES_DIR=.\+' .env 2>/dev/null; then
+  echo ""
+  echo -e "${BLU}Strategy code path${RST}"
+  echo "STRATEGIES_DIR points at YOUR strategy code on the host. The platform"
+  echo "mounts it read-only into every strategy container at /app/strategies."
+  echo "Required before any strategies.d/*.yml overlay can start. Leave blank"
+  echo "to skip — you can set it later by editing .env."
+  read -rp "? Strategies repo absolute path (e.g. /home/me/my-strategies): " strat_dir
+  if [[ -n "$strat_dir" ]]; then
+    if grep -q '^STRATEGIES_DIR=' .env; then
+      sed -i "s|^STRATEGIES_DIR=.*|STRATEGIES_DIR=${strat_dir}|" .env
+    else
+      echo "STRATEGIES_DIR=${strat_dir}" >> .env
+    fi
+    ok "Set STRATEGIES_DIR=${strat_dir} in .env"
+  else
+    warn "STRATEGIES_DIR left empty — set in .env before starting any strategy"
+  fi
+fi
+
 echo ""
 ok "Secret setup complete."
-echo "Next:  ./scripts/preflight.sh && ./scripts/start.sh"
+echo ""
+echo "What you provided (existing files preserved):"
+ls -1 secrets/ 2>/dev/null | awk -F.secret '/.secret/{
+  cmd="stat -c %s secrets/" $1 ".secret 2>/dev/null"
+  cmd | getline size; close(cmd)
+  printf "  %-32s %s\n", $1, (size>0 ? "set" : "(empty — opt-out)")
+}'
+echo ""
+echo "Next steps:"
+echo "  ./scripts/setup-host-dirs.sh   # creates ./data/postgres, ./backups, ./logs with right perms"
+echo "  ./scripts/preflight.sh         # validates ports + secrets + compose"
+echo "  ./scripts/start.sh             # builds + brings up the platform"

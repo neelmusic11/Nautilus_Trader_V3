@@ -29,27 +29,41 @@ def test_proxy_uses_pinned_tecnativa_image():
     assert "tecnativa/docker-socket-proxy:latest" not in text
 
 
-def test_proxy_strict_mode_env_flags():
-    """Strict mode: read endpoints ON, every write surface OFF."""
+def test_proxy_lifecycle_mode_env_flags():
+    """Operator chose lifecycle mode (item 51-C/b, 2026-04-26): allow
+    POST + start/stop/restart so the dashboard's Health-page lifecycle
+    buttons work, but keep EXEC + BUILD + COMMIT + IMAGES + NETWORKS +
+    VOLUMES off so the proxy can't be used to attach mounts, pull
+    images, or open a shell inside containers.
+
+    Original Strict mode (POST=0) was tightened too far — operators
+    couldn't restart a wedged strategy from the UI, defeating the
+    dashboard's purpose. The non-negotiable invariant is EXEC=0:
+    no shell access via the proxy, ever.
+    """
     text = _services_section()
-    # Carve out just the proxy block to isolate flags
-    proxy_block = text.split("docker-socket-proxy:", 1)[1].split("\n  ", 1)[0]
-    # However, the block ends at the next service marker; use a wider grab.
-    # Simpler: grep on full services section.
-    must_be_one = ("CONTAINERS: 1", "INFO:       1", "EVENTS:     1")
+    must_be_one = (
+        "CONTAINERS: 1",       # /containers/* read
+        "INFO:       1",       # /info, /version
+        "EVENTS:     1",       # /events stream
+        "POST:       1",       # restart/start/stop
+        "ALLOW_RESTARTS: 1",
+        "ALLOW_START:    1",
+        "ALLOW_STOP:     1",
+    )
     must_be_zero = (
-        "POST:       0",
-        "EXEC:       0",
-        "ALLOW_RESTARTS: 0",
-        "ALLOW_START:    0",
-        "ALLOW_STOP:     0",
+        "EXEC:       0",       # NON-NEGOTIABLE — no shell exec via proxy
         "BUILD:      0",
         "COMMIT:     0",
+        "NETWORKS:   0",
+        "VOLUMES:    0",
+        "IMAGES:     0",
+        "SWARM:      0",
     )
     for ok in must_be_one:
-        assert ok in text, f"Strict mode requires `{ok}` set in proxy env"
+        assert ok in text, f"docker-socket-proxy must have `{ok}` set"
     for off in must_be_zero:
-        assert off in text, f"Strict mode requires `{off}` set in proxy env"
+        assert off in text, f"docker-socket-proxy must have `{off}` set"
 
 
 def test_proxy_socket_mount_is_readonly():
