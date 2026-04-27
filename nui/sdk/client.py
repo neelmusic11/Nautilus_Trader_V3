@@ -720,6 +720,8 @@ class NautilusUIClient:
         stake_amount:    Optional[float] = None,
         amount:          Optional[float] = None,
         nt_position_id:  Optional[str]   = None,   # RR-W2-001: NT PositionId for cache correlation
+        reason:          Optional[str]   = None,
+        opening_order_id: Optional[str]  = None,
     ) -> int:
         """
         W2-004: Insert an open trade row into PG live_trades via PgTradeWriter.
@@ -750,6 +752,8 @@ class NautilusUIClient:
                     nt_position_id=nt_position_id,
                     entry_tag=entry_tag,
                     stake_amount=stake_amount,
+                    reason=reason,
+                    opening_order_id=opening_order_id,
                 )
                 if pg_id is not None:
                     trade_id = pg_id
@@ -1470,6 +1474,22 @@ class NautilusUIClient:
             s = s[:-5]
         return s
 
+    def _resolve_cached_instrument_id(self, symbol: str) -> Optional[str]:
+        """Return a cached NT InstrumentId string matching a logical symbol."""
+        actor = self._actor
+        if actor is None:
+            return None
+        target = self._normalize_symbol(symbol)
+        try:
+            instruments = actor.cache.instruments()
+        except Exception:
+            return None
+        for inst in instruments:
+            inst_id = str(getattr(inst, "id", inst))
+            if self._normalize_symbol(inst_id) == target:
+                return inst_id
+        return None
+
     def _resolve_open_positions(self, payload: dict) -> list:
         """Pick open NT positions matching tradeid/symbol payload."""
         actor = self._actor
@@ -1511,7 +1531,7 @@ class NautilusUIClient:
             with self._lock:
                 conn = self._conn()
                 row = conn.execute(
-                    "SELECT id, symbol, venue, qty, pos_dir FROM live_trades "
+                    "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
                     "WHERE strategy_id = ? AND nt_position_id = ? "
                     "AND status = 'open' LIMIT 1",
                     (self.strategy_id, nt_position_id),
@@ -1521,13 +1541,16 @@ class NautilusUIClient:
             return None
         if not row:
             return None
-        instrument_id = nt_position_id.split("-", 1)[0] if "-" in nt_position_id else None
+        instrument_id = self._resolve_cached_instrument_id(str(row["symbol"] or ""))
+        if instrument_id is None:
+            instrument_id = nt_position_id.split("-", 1)[0] if "-" in nt_position_id else None
         return {
             "trade_id":      int(row["id"]),
             "symbol":        row["symbol"],
             "venue":         row["venue"],
             "qty":           float(row["qty"]),
             "pos_dir":       int(row["pos_dir"]) if row["pos_dir"] is not None else 1,
+            "nt_position_id": row["nt_position_id"],
             "instrument_id": instrument_id,
         }
 
@@ -1571,7 +1594,7 @@ class NautilusUIClient:
                 symbol=payload.get("symbol"),
             )
             if n == 0:
-                self.log("WARN", f"[CMD] force_exit all: no open positions to close")
+                self.log("WARN", "[CMD] force_exit all: no open positions to close")
             return
 
         # Specific tradeid: try PG-routed close (the central helper handles
@@ -1663,14 +1686,14 @@ class NautilusUIClient:
         actor = self._actor
         try:
             from nautilus_trader.model.enums import OrderSide
-            from nautilus_trader.model.identifiers import InstrumentId
+            from nautilus_trader.model.identifiers import InstrumentId, PositionId
         except ImportError as exc:
             raise RuntimeError(f"NT model imports failed: {exc}")
 
         if not pg_row.get("instrument_id"):
             raise RuntimeError(
-                f"close_position: cannot reconstruct instrument_id from "
-                f"nt_position_id (expected '<INSTRUMENT>-<actor>-<n>' format)"
+                "close_position: cannot reconstruct instrument_id from "
+                "nt_position_id (expected '<INSTRUMENT>-<actor>-<n>' format)"
             )
 
         instrument_id = InstrumentId.from_str(pg_row["instrument_id"])
@@ -1689,6 +1712,25 @@ class NautilusUIClient:
 
         # pos_dir: 1=LONG → SELL to close; -1=SHORT → BUY to close
         opposite_side = OrderSide.SELL if int(pg_row["pos_dir"]) == 1 else OrderSide.BUY
+
+        # reduce_only is a futures concept (Binance perp). On spot, the venue
+        # ignores it and NT's RiskEngine consults cache.side to validate the
+        # flag — but for spot DCA strategies cache.side reads SHORT (because
+        # entry orders were SELLs) while pg_row["pos_dir"]=1 (LONG). A SELL
+        # with reduce_only=True is then DENIED with "Reduce only order would
+        # increase position" because NT thinks SHORT + SELL = bigger short.
+        # Detect spot by absence of -PERP suffix in the instrument id and
+        # downgrade to a plain order. Confirmed Apr 27 2026: AUDIO/API3
+        # 75% reduces all denied with that exact RiskEngine reason.
+        iid_text = str(instrument_id).upper()
+        is_spot = "-PERP" not in iid_text
+        if reduce_only and is_spot:
+            self.log(
+                "DEBUG",
+                f"[CLOSE] spot {pg_row['symbol']}: dropping reduce_only=True "
+                "(NT cache side mis-modelling would deny the order)",
+            )
+            reduce_only = False
 
         order_kwargs: dict[str, Any] = dict(
             instrument_id=instrument_id,
@@ -1722,11 +1764,19 @@ class NautilusUIClient:
             else:
                 order = actor.order_factory.market(**order_kwargs)
 
-        actor.submit_order(order)
+        managed_position_id = str(pg_row.get("nt_position_id") or "").strip()
+        if not managed_position_id:
+            raise RuntimeError(
+                "close_position: PG-routed close requires nt_position_id so NT "
+                "does not model the close as a new opposite-side spot position"
+            )
+
+        actor.submit_order(order, position_id=PositionId(managed_position_id))
         self.log(
             "INFO",
             f"[CMD] close: {pg_row['symbol']} {opposite_side} qty={qty} "
-            f"type={order_type_norm} frac={fraction:.2%} reduce_only={reduce_only}",
+            f"type={order_type_norm} frac={fraction:.2%} reduce_only={reduce_only} "
+            f"position_id={managed_position_id}",
         )
 
     def _default_reduce_position(self, payload: dict) -> None:
@@ -1794,11 +1844,18 @@ class NautilusUIClient:
             order_side=opposite_side,
             quantity=qty,
         )
-        try:
-            order_kwargs["reduce_only"] = True
-            order = actor.order_factory.market(**order_kwargs)
-        except TypeError:
-            order_kwargs.pop("reduce_only", None)
+        # Skip reduce_only on spot — RiskEngine denies with "Reduce only
+        # order would increase position" when cache.side disagrees with
+        # the actual venue position (see _submit_close_via_pg comment).
+        is_spot = "-PERP" not in str(target.instrument_id).upper()
+        if not is_spot:
+            try:
+                order_kwargs["reduce_only"] = True
+                order = actor.order_factory.market(**order_kwargs)
+            except TypeError:
+                order_kwargs.pop("reduce_only", None)
+                order = actor.order_factory.market(**order_kwargs)
+        else:
             order = actor.order_factory.market(**order_kwargs)
         actor.submit_order(order)
         self.log(
@@ -1833,8 +1890,9 @@ class NautilusUIClient:
 
         try:
             from nautilus_trader.model.enums import OrderSide
+            from nautilus_trader.model.identifiers import PositionId
         except ImportError as exc:
-            raise RuntimeError(f"NT enums not importable: {exc}")
+            raise RuntimeError(f"NT model imports failed: {exc}")
 
         symbol = self._normalize_symbol(payload.get("symbol", ""))
         side_raw = str(payload.get("side", "")).strip().lower()
@@ -1851,7 +1909,8 @@ class NautilusUIClient:
         if qty_raw <= 0.0:
             raise ValueError(f"resubmit_order: qty must be > 0, got {qty_raw}")
 
-        side = OrderSide.BUY if side_raw in ("buy", "long") else OrderSide.SELL
+        direction = "long" if side_raw in ("buy", "long") else "short"
+        side = OrderSide.BUY if direction == "long" else OrderSide.SELL
 
         instrument = None
         for inst in actor.cache.instruments():
@@ -1862,6 +1921,11 @@ class NautilusUIClient:
             raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
 
         qty = instrument.make_qty(qty_raw)
+        position_suffix = "LONG" if direction == "long" else "SHORT"
+        operator_position_id = PositionId(
+            f"{instrument.id}-{actor.id}-OPERATOR_RETRY-{uuid.uuid4().hex[:10]}-{position_suffix}"
+        )
+        entry_price = 0.0
 
         if order_type == "limit":
             try:
@@ -1870,6 +1934,7 @@ class NautilusUIClient:
                 limit_px_raw = 0.0
             if limit_px_raw <= 0.0:
                 raise ValueError("resubmit_order: limit order requires limit_price > 0")
+            entry_price = limit_px_raw
             price = instrument.make_price(limit_px_raw)
             order = actor.order_factory.limit(
                 instrument_id=instrument.id,
@@ -1883,25 +1948,35 @@ class NautilusUIClient:
                 order_side=side,
                 quantity=qty,
             )
+            for key in ("entry_price", "price", "last_price"):
+                try:
+                    candidate = float(payload.get(key, 0.0))
+                except (TypeError, ValueError):
+                    candidate = 0.0
+                if candidate > 0.0:
+                    entry_price = candidate
+                    break
 
-        actor.submit_order(order)
+        managed_trade_id = self.report_open_trade(
+            symbol=symbol,
+            direction=direction,
+            entry_price=entry_price,
+            entry_tag="operator_retry",
+            amount=float(qty),
+            nt_position_id=str(operator_position_id),
+            reason="operator_retry",
+            opening_order_id=str(order.client_order_id),
+        )
+        if not managed_trade_id:
+            raise RuntimeError(
+                "resubmit_order: operator_retry live_trades row was not recorded; "
+                "refusing to submit an unmanaged retry order"
+            )
+        actor.submit_order(order, position_id=operator_position_id)
         self.log(
             "INFO",
-            f"[CMD] resubmit_order {symbol} {side_raw} qty={qty} type={order_type}",
-        )
-        # Operator-injected positions are not part of the strategy's plan, so
-        # the strategy's reconciliation cycle may classify them as orphan
-        # positions and auto-close within minutes (confirmed Apr 27 2026:
-        # LDOUSDT/SNXUSDT operator buys at 11:26-11:27 → reconciler closed
-        # at 11:31 with small realised losses). Strategies that want operator
-        # retry to be durable must register a custom resubmit_order callback
-        # that updates the strategy's internal state so reconciliation
-        # recognises the new position as managed.
-        self.log(
-            "WARN",
-            f"[CMD] resubmit_order: operator-injected position may be "
-            f"reverted by the strategy's reconciliation cycle (orphan-close). "
-            f"Register a custom resubmit_order callback for managed retries.",
+            f"[CMD] resubmit_order {symbol} {side_raw} qty={qty} type={order_type} "
+            f"position_id={operator_position_id} entry_tag=operator_retry",
         )
 
     def start_command_poller(self, interval_s: Optional[int] = None) -> None:
