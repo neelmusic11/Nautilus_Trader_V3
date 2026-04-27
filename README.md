@@ -52,7 +52,8 @@ cd NT-V3
 ```
 
 Open **http://localhost:${NT_V3_MANAGER_PORT:-8095}** → log in with the
-password you set in `init-secrets.sh`.
+password you set when prompted by `start.sh` (default: `admin`, which
+`start.sh` nags you to change on every run until you do).
 
 Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 

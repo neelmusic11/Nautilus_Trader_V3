@@ -61,11 +61,63 @@ while true; do
   sleep 2
 done
 
+# ── Default-password nag (only triggers if password is still 'admin') ───────
+# init-secrets.sh writes 'admin' as the default for usability on demo deploys.
+# We refuse to leave it in place silently — prompt to change every time
+# start.sh runs while the password is still the default. Skip if no TTY (CI).
+PWFILE="secrets/nautilus_ui_password.secret"
+if [[ -s "$PWFILE" ]] && [[ "$(cat "$PWFILE")" == "admin" ]]; then
+  if [[ -t 0 && -t 1 ]]; then
+    echo ""
+    echo -e "${YEL}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RST}"
+    echo -e "${YEL}⚠  Dashboard password is still the default 'admin'.${RST}"
+    echo -e "${YEL}   Anyone who can reach http://localhost:${PORT} can log in.${RST}"
+    echo -e "${YEL}   Change it now (recommended) or skip with N (NOT for production).${RST}"
+    echo -e "${YEL}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RST}"
+    read -rp "Change password now? [Y/n]: " yn
+    yn="${yn:-Y}"
+    if [[ "$yn" =~ ^[Yy]$ ]]; then
+      while true; do
+        read -rsp "  New password (min 8 chars, hidden): " pw1; echo
+        if [[ ${#pw1} -lt 8 ]]; then
+          echo -e "${RED}  Too short — at least 8 characters.${RST}"
+          continue
+        fi
+        if [[ "$pw1" == "admin" ]]; then
+          echo -e "${RED}  'admin' is the default — pick something else.${RST}"
+          continue
+        fi
+        read -rsp "  Confirm password: " pw2; echo
+        [[ "$pw1" == "$pw2" ]] || { echo -e "${RED}  Mismatch — try again.${RST}"; continue; }
+        printf '%s' "$pw1" > "$PWFILE"
+        chmod 600 "$PWFILE"
+        echo -e "${GRN}  ✓ Password updated. Restarting manager to load it...${RST}"
+        docker compose "${COMPOSE_ARGS[@]}" restart manager >/dev/null
+        # Re-wait for health so the closing message reflects the new state
+        for _ in {1..30}; do
+          curl -sSf "$URL" >/dev/null 2>&1 && break
+          sleep 1
+        done
+        break
+      done
+    else
+      echo -e "${YEL}  Keeping 'admin' — re-run ./scripts/start.sh any time to change it.${RST}"
+    fi
+  else
+    echo -e "${YEL}[start] Default password 'admin' in use (non-interactive shell — not prompting).${RST}"
+    echo -e "${YEL}        Change with: echo 'NEWPASS' > ${PWFILE} && chmod 600 ${PWFILE} && docker compose restart manager${RST}"
+  fi
+fi
+
 # ── Show endpoints ──────────────────────────────────────────────────────────
 echo ""
 echo -e "${GRN}NT-V3 is up.${RST}"
 echo "  Dashboard:  http://localhost:${PORT}"
-echo "  Login:      Use the password from secrets/nautilus_ui_password.secret"
+if [[ -s "$PWFILE" ]] && [[ "$(cat "$PWFILE")" == "admin" ]]; then
+  echo -e "  Login:      ${YEL}admin${RST}  (default — change with ./scripts/start.sh next time)"
+else
+  echo "  Login:      password from ${PWFILE}"
+fi
 echo "  Logs:       make logs    (or: docker compose ${COMPOSE_ARGS[*]} logs -f manager)"
 echo "  Status:     make ps"
 echo "  Stop:       make down"

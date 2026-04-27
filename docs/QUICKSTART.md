@@ -56,7 +56,7 @@ default for any prompt. Every value lands either in `./secrets/<name>.secret`
 
 | # | Prompt | Required? | Default | Where to get it / write file |
 |---|---|---|---|---|
-| 1 | Dashboard password | **required** | random hex (Enter) | you choose, or accept random — write it down to log into the UI |
+| 1 | Dashboard password | **required** | `admin` (Enter) | accept the default `admin` for fast first-login, or set your own. **`./scripts/start.sh` will prompt you to change `admin` before the stack is exposed** — the nag re-fires on every start until you pick something else. |
 | 2 | JWT signing secret | **required** | random hex (Enter) | accept random — invalidates active sessions when regenerated |
 | 3 | Postgres password | **required** | random hex (Enter) | accept random — DSNs (pg_dsn, pg_marketdata_dsn, trading_ops_dsn) are auto-built from it |
 | 4 | Telegram bot token | optional | blank | create a bot via [@BotFather](https://t.me/BotFather) → `/newbot` → paste the token |
@@ -397,10 +397,32 @@ When complete:
 ```
 ✓ Manager healthy after 8s
 
+⚠  Dashboard password is still the default 'admin'.
+   Anyone who can reach http://localhost:8095 can log in.
+   Change it now (recommended) or skip with N (NOT for production).
+Change password now? [Y/n]:
+```
+
+Press **Y** (default), then enter a new password twice. Manager restarts
+automatically and reloads it. After that:
+
+```
 NT-V3 is up.
   Dashboard:  http://localhost:8095
-  Login:      Use the password from secrets/nautilus_ui_password.secret
+  Login:      password from secrets/nautilus_ui_password.secret
 ```
+
+If you skipped (N), you'll see:
+```
+  Login:      admin  (default — change with ./scripts/start.sh next time)
+```
+The prompt re-fires every time you run `./scripts/start.sh` until you pick a
+real password. **Do not leave `admin` in place for any deploy reachable by
+anyone but yourself on a private machine.**
+
+> **Non-interactive shell (CI / ansible / `nohup`)?** start.sh skips the
+> prompt and prints a one-liner you can run instead:
+> `echo 'NEWPASS' > secrets/nautilus_ui_password.secret && chmod 600 secrets/nautilus_ui_password.secret && docker compose restart manager`
 
 ## Step 7 — Install the host backup cron (10 s, one-time)
 

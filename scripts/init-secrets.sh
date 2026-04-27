@@ -27,7 +27,7 @@ write_secret() {
 }
 
 prompt_secret() {
-  local name="$1" desc="$2" default_action="$3"  # "random" | "blank-ok"
+  local name="$1" desc="$2" default_action="$3"  # "random" | "blank-ok" | "admin"
   local file="secrets/${name}.secret"
   if [[ -s "$file" ]]; then
     warn "${file} already exists — skipping prompt (delete + rerun to regenerate)"
@@ -37,11 +37,14 @@ prompt_secret() {
   case "$default_action" in
     random)   prompt+=" [press Enter for random]: " ;;
     blank-ok) prompt+=" [optional, blank to skip]: " ;;
+    admin)    prompt+=" [press Enter for default 'admin' — you'll be asked to change it on first start]: " ;;
   esac
   read -rsp "$prompt" value; echo
   if [[ -z "$value" ]]; then
     case "$default_action" in
       random)   value="$(openssl rand -hex 32)" ;;
+      admin)    value="admin"
+                warn "Using default password 'admin' — start.sh will prompt to change it." ;;
       blank-ok) write_secret "$name" ""; return ;;
     esac
   fi
@@ -54,7 +57,10 @@ echo "Pre-existing secrets are kept as-is. Delete a file first to regenerate it.
 echo ""
 
 # Required
-prompt_secret nautilus_ui_password    "Dashboard password (set a strong one)" random
+# Dashboard password defaults to 'admin' for fast first-login on demo deploys.
+# start.sh detects this and prompts the operator to change it before the
+# stack is exposed to anyone else.
+prompt_secret nautilus_ui_password    "Dashboard password (default 'admin' — change at start.sh)" admin
 prompt_secret nautilus_ui_secret      "JWT signing secret (32-byte hex)"      random
 prompt_secret pg_password             "Postgres password"                     random
 

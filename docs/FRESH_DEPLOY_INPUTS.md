@@ -13,7 +13,7 @@ the affected feature.
 | # | Field | Required? | Where to get it | What breaks if missing |
 |---|---|---|---|---|
 | **Dashboard** | | | | |
-| 1.1 | `nautilus_ui_password` | required | press Enter at the prompt for a random 32-byte hex; or set your own | dashboard login disabled |
+| 1.1 | `nautilus_ui_password` | required | press Enter for **default `admin`** (start.sh nags to change), or paste your own | dashboard login disabled |
 | 1.2 | `nautilus_ui_secret` (JWT signing) | required | press Enter for random | sessions invalidated on every restart |
 | **Postgres** | | | | |
 | 1.3 | `pg_password` | required | press Enter for random | DB won't start |
@@ -34,6 +34,15 @@ the affected feature.
 > Telegram is **only** for alerts and operator commands. Strategies trade fine without it.
 > CMC + CG are only for daily market-cap rows in PG; nothing else uses them.
 > Binance demo keys are required to trade in paper mode (which is the default `BINANCE_MODE=demo`).
+
+> **About the default `admin` password (1.1):** `init-secrets.sh` writes
+> `admin` when the operator presses Enter so the very first dashboard login
+> is friction-free. `start.sh` then refuses to leave it in place silently —
+> on every run it detects `admin` in the secret file and **prompts**
+> ("Change password now? [Y/n]"), restarting the manager once the operator
+> sets a real one. The nag re-fires on every start until a non-default
+> value is in the file. In a non-interactive shell (CI / ansible / nohup),
+> start.sh prints the one-line replacement command instead of prompting.
 
 ---
 
