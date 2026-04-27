@@ -10,6 +10,13 @@
 > gained `caps` (capability flags) and `logic_summary`. Two new init migrations
 > (`29_*`, `30_*`) bring schema to 31 files. Full delta in
 > [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+>
+> **Recent updates (3.1.x, 2026-04-27):** SDK now exposes a central
+> `close_position` / `reduce_position` / `close_all_positions` API that
+> all strategies route through. Direction is resolved from PG
+> `live_trades.pos_dir` so spot LONGs close with SELL and futures SHORTs
+> close with BUY — strategy-side direction logic is no longer in the
+> operator close path. See [§3.2.1 Position close / reduce flow](#321-position-close--reduce-flow-31x-sdk-central-api).
 
 ---
 
@@ -207,6 +214,61 @@ Browser toast notification
 Round-trip latency on localhost: typically **< 50 ms**. The manager does
 **not** block on the command result — it returns `{"status":"queued"}` and the
 result arrives asynchronously via SSE.
+
+### 3.2.1 Position close / reduce flow (3.1.x SDK central API)
+
+`force_exit` and `reduce_position` commands flow through a single
+PG-routed path so direction logic is centralized in the SDK and never
+reimplemented per strategy. The strategy's local position view (NT
+cache) is intentionally **not** consulted for direction — NT cache
+mis-models spot LONG as SHORT when the entry order side was SELL,
+which inverted operator close intents on Apr 27 2026 (ns4dca BUY 334
+API3 instead of SELL). PG `live_trades.pos_dir` is the truth source.
+
+```
+Dashboard click
+     │
+     ▼
+POST /api/v1/strategies/{sid}/forceexit
+     │
+     ▼
+nui_commands queue
+     │
+     ▼
+SDK command poller
+     │
+     ▼
+_default_force_exit         ← thin shim, no direction logic
+     │
+     ▼
+client.close_position /     ← CENTRAL, PG-routed
+client.close_all_positions
+     │
+     ▼
+_submit_close_via_pg        ← single place that knows pos_dir → side mapping
+     │
+     ▼
+actor.order_factory.market(...) → actor.submit_order(...)
+```
+
+Strategies that need pre-/post-logic register a custom callback that
+**delegates** to `client.close_position(...)` rather than rolling its
+own close — the four deployed strategies' `_handle_force_exit_command`
+were migrated to this pattern in `e4f0feb` (Apr 27 2026). The
+`reduce_position` and `resubmit_order` commands flow through the
+same shim → central-helper layering.
+
+Public SDK surface (any strategy or operator-callback can invoke):
+
+| Method | Use |
+|--------|-----|
+| `client.close_position(trade_id, *, order_type, limit_price, fraction, reduce_only)` | Close (or partial-close) one position |
+| `client.reduce_position(trade_id, fraction)` | Convenience wrapper |
+| `client.close_all_positions(*, order_type, symbol)` | Flatten every open `live_trades` row for the strategy |
+
+See [SDK_INTEGRATION.md §3](SDK_INTEGRATION.md) for the contract and
+[`examples/minimal_strategy.py`](../examples/minimal_strategy.py) for
+the canonical wiring pattern.
 
 ### 3.3 REST data load (page navigation)
 
