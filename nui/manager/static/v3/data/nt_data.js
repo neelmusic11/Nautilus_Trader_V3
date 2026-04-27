@@ -1360,6 +1360,28 @@ window.NTStore = {
     if (!portfolio) return;
     var strategies = _transformStrategies(portfolio);
     var positions = _transformPositions(portfolio);
+    // Preserve per-strategy fields populated by separate fetches
+    // (/profit, /equity, /execution_quality, /daily). _transformStrategies
+    // resets these to 0 because /portfolio doesn't carry them, but they're
+    // hydrated 50-200ms later by the perStratJobs loop. Without this merge,
+    // every 30s fetchAllData tick wipes pnl7d/pnlMtd/sharpe/calmar to 0
+    // until the per-strategy refetch lands — the UI flickered between $0
+    // and the real $472 once per cycle (Apr 27 2026 report).
+    var prev = (window.NTStore.strategies || []).reduce(function (m, s) {
+      m[s.id] = s; return m;
+    }, {});
+    var preservedKeys = [
+      "pnlToday", "pnlTodayPct", "pnlRealisedToday",
+      "pnl7d", "pnl7dPct", "pnlMtd",
+      "sharpe", "mdd", "calmar", "trades",
+    ];
+    strategies.forEach(function (s) {
+      var p = prev[s.id];
+      if (!p) return;
+      preservedKeys.forEach(function (k) {
+        if ((s[k] == null || s[k] === 0) && p[k]) s[k] = p[k];
+      });
+    });
     window.NTStore.strategies = strategies;
     window.NTStore.positions = positions;
     // Summary aggregates

@@ -100,6 +100,8 @@ def _get_dashboard_html_v3() -> str:
   .ibtn { height: 26px; min-width: 26px; padding: 0 8px; background: transparent; border: 1px solid var(--line); color: var(--text-2); border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; font-family: var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; }
   .ibtn:hover { color: var(--text); border-color: var(--line-2); }
   .ibtn:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  .ibtn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .ibtn.on:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
   .ibtn.neg:hover { color: var(--neg); border-color: var(--neg); }
   .ibtn.warn:hover { color: var(--warn); border-color: var(--warn); }
   .ibtn-row { display:inline-flex; gap: 4px; }
@@ -727,6 +729,8 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
 .ibtn { height: 26px; min-width: 26px; padding: 0 8px; background: transparent; border: 1px solid var(--line); color: var(--text-2); border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; font-family: var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; }
 .ibtn:hover { color: var(--text); border-color: var(--line-2); }
 .ibtn:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.ibtn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.ibtn.on:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
 .ibtn.neg:hover { color: var(--neg); border-color: var(--neg); }
 .ibtn.warn:hover { color: var(--warn); border-color: var(--warn); }
 .ibtn-row { display:inline-flex; gap: 4px; }
@@ -1633,6 +1637,8 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
   .ibtn { height: 26px; min-width: 26px; padding: 0 8px; background: transparent; border: 1px solid var(--line); color: var(--text-2); border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; font-family: var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; }
   .ibtn:hover { color: var(--text); border-color: var(--line-2); }
   .ibtn:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  .ibtn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .ibtn.on:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
   .ibtn.neg:hover { color: var(--neg); border-color: var(--neg); }
   .ibtn.warn:hover { color: var(--warn); border-color: var(--warn); }
   .ibtn-row { display:inline-flex; gap: 4px; }
