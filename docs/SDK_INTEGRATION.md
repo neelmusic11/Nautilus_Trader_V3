@@ -444,6 +444,18 @@ will overwrite the defaults. The four currently deployed strategies
 `_handle_force_exit_command` for richer behaviour and inherit the
 defaults for `reduce_position` + `resubmit_order`.
 
+> **Reconciliation caveat for `resubmit_order`.** The default opens a
+> position that the strategy didn't decide to take. Strategies running a
+> reconciliation cycle (e.g. via `NUIBridgeActor`) will see that position
+> as an orphan and force-close it within minutes — confirmed Apr 27 2026
+> on ns4dca, where operator BUYs of LDOUSDT/SNXUSDT at 11:26-11:27 were
+> closed by the strategy's own reconciler at 11:31. If you want operator
+> retries to be durable, register a custom `resubmit_order` callback
+> that adds the position to the strategy's internal state so reconciliation
+> recognises it as managed (e.g. write a `live_trades` row with `status='open'`
+> + `entry_tag='operator_retry'` and add the symbol to the strategy's
+> `_open_positions` dict before submitting).
+
 If your strategy has no `order_factory` / `cache` / `submit_order` APIs
 (non-Strategy actors), do not call `set_actor_ref()` — the defaults will
 fail at first command with a clear error.

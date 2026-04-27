@@ -1737,6 +1737,20 @@ class NautilusUIClient:
             "INFO",
             f"[CMD] resubmit_order {symbol} {side_raw} qty={qty} type={order_type}",
         )
+        # Operator-injected positions are not part of the strategy's plan, so
+        # the strategy's reconciliation cycle may classify them as orphan
+        # positions and auto-close within minutes (confirmed Apr 27 2026:
+        # LDOUSDT/SNXUSDT operator buys at 11:26-11:27 → reconciler closed
+        # at 11:31 with small realised losses). Strategies that want operator
+        # retry to be durable must register a custom resubmit_order callback
+        # that updates the strategy's internal state so reconciliation
+        # recognises the new position as managed.
+        self.log(
+            "WARN",
+            f"[CMD] resubmit_order: operator-injected position may be "
+            f"reverted by the strategy's reconciliation cycle (orphan-close). "
+            f"Register a custom resubmit_order callback for managed retries.",
+        )
 
     def start_command_poller(self, interval_s: Optional[int] = None) -> None:
         """

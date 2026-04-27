@@ -2403,6 +2403,18 @@ function _dispatchAction(action) {
         symbol: action._symbol, side: sideRaw, qty: qtyRaw,
         order_type: otype,
         ...(limitPx ? {limit_price: limitPx} : {}),
+      }).then(function () {
+        // Auto-dismiss every (strategy, symbol) failure on the panel since
+        // a successful resubmit makes the queued denial obsolete. Without
+        // this, the same row reappears on every refresh until the operator
+        // hits Skip — confusing because the order DID go through.
+        return NTBus.dismissFailedEntries({
+          strategy: sid,
+          symbol:   action._symbol,
+        }).catch(function () { /* non-fatal: row stays until next Skip */ });
+      }).then(function () {
+        // Refresh the panel so the cleared rows disappear immediately.
+        return NTBus.refreshFailedEntries().catch(function () {});
       });
     }
     if (title === "skip failed entry") {
