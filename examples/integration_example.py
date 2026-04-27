@@ -217,6 +217,20 @@ def on_cycle(equity: float, open_pnl: float, open_positions: int,
 
 
 # ── Stub handlers — REPLACE with your real implementations ──────────────────
+#
+# IMPORTANT: for force_exit and reduce_position, the recommended pattern is to
+# pass ``actor=self`` to ``_UI.register()`` in your Strategy.on_start, which
+# auto-wires the SDK default handlers. They use ``NautilusUIClient.close_position``
+# and ``close_all_positions`` internally — direction is routed via PG
+# ``live_trades.pos_dir`` (the truth source — NT cache mis-models spot positions
+# as SHORT). If you want pre-/post-logic, register a callback that delegates:
+#
+#   def _on_force_exit(self, payload):
+#       log.info("operator force_exit: %s", payload)
+#       _UI.close_position(payload["tradeid"], order_type=payload.get("ordertype","market"))
+#
+# Never query NT cache for direction yourself — that's how spot positions get
+# closed in the wrong direction (Apr 27 2026 ns4dca incident).
 def _your_force_exit_handler(trade_id: Any): raise NotImplementedError
 def _your_reload_config_handler():           raise NotImplementedError
 def _your_modify_stop_handler(trade_id: int, new_sl: float):   raise NotImplementedError

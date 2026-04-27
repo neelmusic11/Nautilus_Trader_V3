@@ -404,6 +404,50 @@ modify-stop UI is removed entirely (no V3 strategy implements it; deferred
 to future feature item 52). The cap-gate logic is preserved in the
 frontend so re-enabling once handlers exist is a one-line change.
 
+### Central position-management API (3.1.x+) — **call these, don't reinvent**
+
+The SDK exposes three public helpers for closing/reducing positions.
+**Strategies that need to flatten or partial-close should call these
+directly — never roll your own "submit market order in opposite direction"
+logic.** Direction is resolved from PG `live_trades.pos_dir`, which is
+the truth source. NT cache is intentionally not consulted because it
+mis-models spot positions as SHORT when the entry order side was SELL,
+which inverts the close direction (confirmed Apr 27 2026 ns4dca incident
+where a force_exit on API3 spot LONG submitted a BUY instead of a SELL).
+
+```python
+# All three methods require ``register(actor=self)`` (or ``set_actor_ref(self)``).
+
+# Full close, market order
+ok = client.close_position("BTCUSDT.BINANCE-MyStrategy-000")
+
+# Partial close (50%), reduce_only on futures
+ok = client.close_position(trade_id, fraction=0.5)
+
+# Limit-priced full close (post-only at your price)
+ok = client.close_position(trade_id, order_type="limit", limit_price=42_500.0)
+
+# Convenience wrapper for partial close
+ok = client.reduce_position(trade_id, fraction=0.25)
+
+# Flatten everything for this strategy (returns count submitted)
+n = client.close_all_positions(order_type="market")
+
+# Flatten one symbol across legs
+n = client.close_all_positions(symbol="BTCUSDT")
+```
+
+These are also available to operators via custom command callbacks:
+register a callback for `force_exit`, `reduce_position` etc. and call
+the helper from inside it — the SDK default handlers are themselves
+just thin shims that translate the dashboard payload into one of these
+calls.
+
+The mock strategy at [`examples/minimal_strategy.py`](../examples/minimal_strategy.py)
+demonstrates the pattern: a custom `_on_operator_force_exit` callback
+that logs + audits the request and then delegates to `close_position`
+or `close_all_positions` for the actual execution.
+
 ### Default V3 command handlers (3.1.x+)
 
 Open-positions row actions (`Reduce`, `Exit`) and the failed-entries

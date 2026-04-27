@@ -1339,6 +1339,125 @@ class NautilusUIClient:
             + ", ".join(c for c, fn in defaults.items() if self._cmd_callbacks.get(c) is fn)
         )
 
+    # ── Public position-management API (central, PG-routed) ──────────────
+    #
+    # close_position / reduce_position / close_all_positions are the
+    # canonical helpers strategies should call when they want to flatten
+    # or partially close a position. Direction is resolved from
+    # ``live_trades.pos_dir`` (the truth source — NT cache is intentionally
+    # not consulted for spot strategies because it can mis-model long
+    # spot holdings as SHORT, which inverts the close direction).
+    #
+    # Operators can call these directly from a custom command callback
+    # (e.g. ``self._nui_client.close_position(payload["tradeid"], ...)``)
+    # to get correct direction routing for free, while keeping any
+    # strategy-specific pre-/post-logic. The default V3 handlers wired
+    # by ``register(actor=self)`` are thin shims that translate the
+    # dashboard payload into a call to these methods.
+
+    def close_position(
+        self,
+        trade_id: str,
+        *,
+        order_type: str = "market",
+        limit_price: Optional[float] = None,
+        fraction: float = 1.0,
+        reduce_only: bool = True,
+    ) -> bool:
+        """Close (or partially close) an open position by NT PositionId.
+
+        Looks up the trade in PG ``live_trades`` and submits a market or
+        limit order in the opposite direction of ``live_trades.pos_dir``.
+        Returns True if an order was submitted, False if the position
+        couldn't be resolved.
+
+        ``trade_id``       — NT PositionId, e.g. ``"BTCUSDT.BINANCE-MyStrategy-000"``.
+        ``order_type``     — ``"market"`` or ``"limit"``.
+        ``limit_price``    — required when ``order_type="limit"``.
+        ``fraction``       — (0, 1]; ``1.0`` = full close, ``0.25`` = reduce 25%.
+        ``reduce_only``    — sent on futures, silently dropped on spot.
+
+        Raises on bad arguments (zero qty, missing limit price, etc.).
+        Requires ``set_actor_ref()`` (typically via ``register(actor=self)``).
+        """
+        if self._actor is None:
+            raise RuntimeError(
+                "close_position: actor ref not set — call register(actor=self) "
+                "or set_actor_ref(self) first"
+            )
+        pg_row = self._lookup_pg_open_trade(str(trade_id))
+        if pg_row is None:
+            self.log("WARN", f"[CLOSE] no open live_trades row for trade_id={trade_id}")
+            return False
+        self._submit_close_via_pg(
+            pg_row,
+            fraction=fraction,
+            reduce_only=reduce_only,
+            order_type=order_type,
+            limit_price=limit_price,
+        )
+        return True
+
+    def reduce_position(self, trade_id: str, fraction: float) -> bool:
+        """Convenience: ``close_position(trade_id, fraction=fraction, reduce_only=True)``.
+
+        ``fraction`` is in (0, 1]. For spot strategies, reduce_only is
+        ignored by the venue but the order quantity is still capped at
+        the open position size, so it can't go short.
+        """
+        return self.close_position(trade_id, fraction=fraction, reduce_only=True)
+
+    def close_all_positions(
+        self,
+        *,
+        order_type: str = "market",
+        symbol: Optional[str] = None,
+    ) -> int:
+        """Close every open ``live_trades`` row owned by this strategy.
+
+        ``symbol`` (optional, e.g. ``"BTCUSDT"``) filters to a single
+        instrument. Returns the number of orders submitted. Failures on
+        individual symbols are logged and skipped — the loop never
+        raises so a single bad row can't block the rest of the flatten.
+        """
+        if self._actor is None:
+            raise RuntimeError(
+                "close_all_positions: actor ref not set — call register(actor=self)"
+            )
+        sym_filter = self._normalize_symbol(symbol) if symbol else None
+        try:
+            with self._lock:
+                conn = self._conn()
+                rows = conn.execute(
+                    "SELECT id, symbol, venue, qty, pos_dir, nt_position_id "
+                    "FROM live_trades WHERE strategy_id = ? AND status = 'open'",
+                    (self.strategy_id,),
+                ).fetchall()
+        except Exception as exc:
+            self.log("ERROR", f"[CLOSE_ALL] live_trades fetch failed: {exc}")
+            return 0
+
+        submitted = 0
+        for row in rows:
+            sym_norm = self._normalize_symbol(str(row["symbol"] or ""))
+            if sym_filter and sym_norm != sym_filter:
+                continue
+            nt_pos_id = str(row["nt_position_id"] or "").strip()
+            if not nt_pos_id:
+                self.log(
+                    "WARN",
+                    f"[CLOSE_ALL] skipping {sym_norm}: no nt_position_id "
+                    f"(unmanaged row id={row['id']})",
+                )
+                continue
+            try:
+                if self.close_position(nt_pos_id, order_type=order_type):
+                    submitted += 1
+            except Exception as exc:
+                self.log("ERROR", f"[CLOSE_ALL] {sym_norm} failed: {exc}")
+        self.log("INFO", f"[CLOSE_ALL] submitted={submitted} rows={len(rows)}")
+        return submitted
+
     # ── Default V3 command handlers (used when set_actor_ref() is called) ──
 
     @staticmethod
@@ -1413,59 +1532,75 @@ class NautilusUIClient:
         }
 
     def _default_force_exit(self, payload: dict) -> None:
-        """
-        Generic operator force-exit — submits a market close for each
-        matching open position.
+        """Default ``force_exit`` callback — thin shim that translates the
+        dashboard payload into ``close_position`` / ``close_all_positions``
+        calls. All direction-routing logic lives in those public helpers
+        (PG ``live_trades.pos_dir`` is the truth source).
 
-        Resolution priority (PG live_trades is the truth source for
-        direction; NT cache can mis-model spot strategies as SHORT when
-        the entry order side was SELL — see Apr 2026 ns4dca incident
-        where NT-cache routing produced an inverted close):
+        Payload (from the manager.py forceexit route):
+          * ``tradeid``      — ``"all"`` or a specific NT PositionId
+          * ``symbol``       — optional filter when ``tradeid="all"``
+          * ``ordertype``    — ``"market"`` or ``"limit"``
+          * ``price``        — limit price (required when ordertype=limit)
 
-          1. ``tradeid`` is a specific NT PositionId → look up
-             live_trades.nt_position_id. If found, submit a market order
-             in the opposite direction of ``live_trades.pos_dir`` via
-             ``actor.order_factory.market(...)``. NT cache is consulted
-             only for the instrument + qty precision.
-          2. ``tradeid="all"`` and no symbol filter → close every NT
-             position in cache via ``Strategy.close_position()`` (the
-             futures-friendly fast path).
-          3. Symbol filter → fall through to NT cache iteration.
-
-        Strategies that need limit-priced exits or per-leg semantics
-        register a custom force_exit callback (overrides this default).
+        Strategies that want richer behaviour (per-leg limit pricing,
+        operator price resolution, audit hooks) register a custom
+        callback that calls ``self._nui_client.close_position(...)`` or
+        ``close_all_positions(...)`` directly. The central method
+        handles the spot/futures direction correctly so the strategy
+        code never needs to second-guess NT's position side.
         """
         actor = self._actor
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
 
         raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
+        order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
+        try:
+            limit_price = (
+                float(payload["price"]) if payload.get("price") is not None
+                else float(payload["limit_price"]) if payload.get("limit_price") is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            limit_price = None
 
-        # Path 1: specific tradeid → trust PG live_trades for direction
-        if raw_tid and raw_tid.lower() != "all":
-            pg_target = self._lookup_pg_open_trade(raw_tid)
-            if pg_target is not None:
-                self._submit_close_via_pg(pg_target, fraction=1.0, reduce_only=False)
-                self.log("INFO", f"[CMD] force_exit submitted=1/1 (PG-routed) tradeid={raw_tid}")
-                return
-            # PG miss — fall through to NT cache lookup (likely futures
-            # position whose row in live_trades hasn't propagated yet,
-            # or a custom strategy that doesn't write to live_trades).
-
-        nt_targets = self._resolve_open_positions(payload)
-        if not nt_targets:
-            self.log("WARN", f"[CMD] force_exit: no matching open positions payload={payload}")
+        if raw_tid.lower() == "all":
+            n = self.close_all_positions(
+                order_type=order_type,
+                symbol=payload.get("symbol"),
+            )
+            if n == 0:
+                self.log("WARN", f"[CMD] force_exit all: no open positions to close")
             return
 
+        # Specific tradeid: try PG-routed close (the central helper handles
+        # both spot and futures correctly via live_trades.pos_dir).
+        if self.close_position(
+            raw_tid,
+            order_type=order_type,
+            limit_price=limit_price,
+            reduce_only=False,
+        ):
+            return
+
+        # PG miss: fall back to NT cache iteration. Used when a strategy
+        # doesn't write to live_trades or a position is in NT but not
+        # yet persisted (rare). Direction comes from NT cache here, so
+        # this path can mis-route for spot — but it only triggers when
+        # PG has no record at all.
+        nt_targets = self._resolve_open_positions(payload)
+        if not nt_targets:
+            self.log("WARN", f"[CMD] force_exit: no matching positions payload={payload}")
+            return
         submitted = 0
         for pos in nt_targets:
             try:
                 actor.close_position(pos)
                 submitted += 1
             except Exception as exc:
-                self.log("ERROR", f"[CMD] force_exit close_position({pos.id}) failed: {exc}")
-
-        self.log("INFO", f"[CMD] force_exit submitted={submitted}/{len(nt_targets)} (NT-cache-routed)")
+                self.log("ERROR", f"[CMD] force_exit NT-cache close({pos.id}) failed: {exc}")
+        self.log("INFO", f"[CMD] force_exit submitted={submitted}/{len(nt_targets)} (NT-cache fallback)")
         if submitted == 0:
             raise RuntimeError(
                 f"force_exit could not submit close for any of {len(nt_targets)} target(s)"
@@ -1505,12 +1640,25 @@ class NautilusUIClient:
             )
         return pct
 
-    def _submit_close_via_pg(self, pg_row: dict, *, fraction: float, reduce_only: bool) -> None:
-        """Build + submit a market close from a live_trades PG row.
+    def _submit_close_via_pg(
+        self,
+        pg_row: dict,
+        *,
+        fraction: float,
+        reduce_only: bool,
+        order_type: str = "market",
+        limit_price: Optional[float] = None,
+    ) -> None:
+        """Build + submit a close from a live_trades PG row.
 
-        ``fraction`` is in (0, 1]; reduce-only is recommended on futures
-        but useless on spot. Quantity is snapped to the instrument's
-        ``make_qty()`` precision.
+        Direction is resolved from ``pg_row["pos_dir"]`` (1=LONG, -1=SHORT)
+        — PG live_trades is the authoritative source. NT cache is intentionally
+        not consulted because it can mis-model spot positions as SHORT when
+        the entry order side was SELL.
+
+        ``fraction`` is in (0, 1]; ``order_type`` is "market" or "limit"
+        (limit requires ``limit_price``). ``reduce_only`` is recommended on
+        futures, silently dropped on spot if the factory rejects it.
         """
         actor = self._actor
         try:
@@ -1521,7 +1669,7 @@ class NautilusUIClient:
 
         if not pg_row.get("instrument_id"):
             raise RuntimeError(
-                f"PG-fallback close: cannot reconstruct instrument_id from "
+                f"close_position: cannot reconstruct instrument_id from "
                 f"nt_position_id (expected '<INSTRUMENT>-<actor>-<n>' format)"
             )
 
@@ -1529,7 +1677,7 @@ class NautilusUIClient:
         instrument = actor.cache.instrument(instrument_id)
         if instrument is None:
             raise RuntimeError(
-                f"PG-fallback close: instrument {pg_row['instrument_id']} not in cache"
+                f"close_position: instrument {pg_row['instrument_id']} not in cache"
             )
 
         if not (0.0 < fraction <= 1.0):
@@ -1537,7 +1685,7 @@ class NautilusUIClient:
         close_qty_raw = abs(float(pg_row["qty"])) * fraction
         qty = instrument.make_qty(close_qty_raw)
         if float(qty) <= 0.0:
-            raise ValueError(f"PG-fallback close: qty<=0 raw={close_qty_raw} after rounding")
+            raise ValueError(f"close_position: qty<=0 raw={close_qty_raw} after rounding")
 
         # pos_dir: 1=LONG → SELL to close; -1=SHORT → BUY to close
         opposite_side = OrderSide.SELL if int(pg_row["pos_dir"]) == 1 else OrderSide.BUY
@@ -1547,68 +1695,74 @@ class NautilusUIClient:
             order_side=opposite_side,
             quantity=qty,
         )
-        if reduce_only:
-            try:
-                order_kwargs["reduce_only"] = True
-                order = actor.order_factory.market(**order_kwargs)
-            except TypeError:
-                order_kwargs.pop("reduce_only", None)
-                order = actor.order_factory.market(**order_kwargs)
+
+        order_type_norm = str(order_type or "market").lower().strip()
+        if order_type_norm == "limit":
+            if limit_price is None or float(limit_price) <= 0.0:
+                raise ValueError("close_position: limit order requires limit_price > 0")
+            price = instrument.make_price(float(limit_price))
+            order_kwargs["price"] = price
+            if reduce_only:
+                try:
+                    order_kwargs["reduce_only"] = True
+                    order = actor.order_factory.limit(**order_kwargs)
+                except TypeError:
+                    order_kwargs.pop("reduce_only", None)
+                    order = actor.order_factory.limit(**order_kwargs)
+            else:
+                order = actor.order_factory.limit(**order_kwargs)
         else:
-            order = actor.order_factory.market(**order_kwargs)
+            if reduce_only:
+                try:
+                    order_kwargs["reduce_only"] = True
+                    order = actor.order_factory.market(**order_kwargs)
+                except TypeError:
+                    order_kwargs.pop("reduce_only", None)
+                    order = actor.order_factory.market(**order_kwargs)
+            else:
+                order = actor.order_factory.market(**order_kwargs)
 
         actor.submit_order(order)
         self.log(
             "INFO",
-            f"[CMD] PG-fallback close: {pg_row['symbol']} {opposite_side} qty={qty} "
-            f"frac={fraction:.2%} reduce_only={reduce_only}",
+            f"[CMD] close: {pg_row['symbol']} {opposite_side} qty={qty} "
+            f"type={order_type_norm} frac={fraction:.2%} reduce_only={reduce_only}",
         )
 
     def _default_reduce_position(self, payload: dict) -> None:
-        """
-        Generic operator partial-close — submits a market order in the
-        opposite direction for the requested fraction of the position.
+        """Default ``reduce_position`` callback — translates the dashboard
+        payload into a ``reduce_position`` call. Direction routing lives
+        in the central helper (PG ``live_trades.pos_dir`` is truth).
 
         Payload (from manager.py reduce_position route):
-          * ``trade_id``    — NT position id (str), or symbol/instrument
-                              fallback when no nt_position_id exists
+          * ``trade_id``    — NT PositionId
           * ``reduce_pct``  — 1..100 percent (preferred, matches backend)
-          * ``pct``         — 0.0..1.0 (legacy fraction; accepted)
+          * ``pct``         — 0..1 (legacy fraction; accepted)
           * ``reduce_qty``  — absolute base-asset qty (overrides pct)
-
-        For futures, sets ``reduce_only=True`` so the order cannot flip
-        the position. For spot or when reduce_only is not accepted by
-        the order factory, falls back to a plain market order — the
-        caller is responsible for not over-reducing.
         """
         actor = self._actor
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default reduce_position unavailable")
 
+        raw_tid = str(payload.get("trade_id", payload.get("tradeid", ""))).strip()
+        if not raw_tid:
+            raise ValueError("reduce_position: missing trade_id")
+
+        pg_row = self._lookup_pg_open_trade(raw_tid)
+        if pg_row is not None:
+            fraction = self._resolve_reduce_fraction(payload, abs(pg_row["qty"]))
+            self.reduce_position(raw_tid, fraction)
+            return
+
+        # No PG row → NT cache fallback (futures-only strategies that
+        # don't write to live_trades). Direction comes from cache here,
+        # so this path can mis-route on spot — only triggers when PG
+        # has no record at all.
         try:
             from nautilus_trader.model.enums import OrderSide, PositionSide
         except ImportError as exc:
             raise RuntimeError(f"NT enums not importable: {exc}")
 
-        raw_tid = str(payload.get("trade_id", payload.get("tradeid", ""))).strip()
-        if not raw_tid:
-            raise ValueError("reduce_position: missing trade_id")
-
-        # Resolution order: PG live_trades is the truth source for direction.
-        # NT cache can mis-model spot positions (e.g. ns4dca enters with a
-        # SELL order so NT records side=SHORT, but live_trades.pos_dir=1
-        # because the dashboard's notion of LONG is "we own the asset").
-        # Trusting NT cache there inverted a real reduce — see Apr 2026
-        # incident where a 25% Reduce on API3 spot submitted a BUY 334
-        # API3 (increasing the position by 8%) instead of a SELL.
-        pg_row = self._lookup_pg_open_trade(raw_tid)
-        if pg_row is not None:
-            fraction = self._resolve_reduce_fraction(payload, abs(pg_row["qty"]))
-            self._submit_close_via_pg(pg_row, fraction=fraction, reduce_only=True)
-            return
-
-        # No PG row → fall back to NT cache. Used by futures-only strategies
-        # that don't write to live_trades (rare; nearly all strategies do).
         target = None
         for pos in actor.cache.positions_open(strategy_id=actor.id):
             pos_id = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
@@ -1635,7 +1789,6 @@ class NautilusUIClient:
             raise ValueError(f"reduce_position: computed qty<=0 raw={reduce_qty_raw} after rounding")
 
         opposite_side = OrderSide.SELL if target.side == PositionSide.LONG else OrderSide.BUY
-
         order_kwargs: dict[str, Any] = dict(
             instrument_id=target.instrument_id,
             order_side=opposite_side,
@@ -1647,11 +1800,10 @@ class NautilusUIClient:
         except TypeError:
             order_kwargs.pop("reduce_only", None)
             order = actor.order_factory.market(**order_kwargs)
-
         actor.submit_order(order)
         self.log(
             "INFO",
-            f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache-routed)",
+            f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache fallback)",
         )
 
     def _default_resubmit_order(self, payload: dict) -> None:

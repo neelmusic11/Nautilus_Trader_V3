@@ -128,6 +128,22 @@ def _real_ntv_strategy_class():
             log.info("MinimalSmaStrategy.on_start — subscribing to %s", self.bar_type)
             self.subscribe_bars(self.bar_type)
 
+            # Register with the dashboard and pass `actor=self` so the SDK
+            # auto-wires default V3 command handlers (force_exit / reduce_position
+            # / resubmit_order). Direction routing is handled centrally via PG
+            # live_trades.pos_dir — strategies don't need their own close logic.
+            _UI.register(actor=self)
+
+            # ── Operator command callbacks (optional) ────────────────────
+            # The default SDK handlers cover the common cases. Strategies that
+            # want pre-/post-logic register a custom callback that delegates
+            # to the central helpers — never roll your own direction logic.
+            #
+            # Example: log every operator force-exit and delegate to
+            # NautilusUIClient.close_position() / close_all_positions()
+            # which route direction via PG (correct for both spot and futures).
+            _UI.set_command_callback("force_exit", self._on_operator_force_exit)
+
             # Publish strategy config to the dashboard
             _UI.set_config({
                 "strategy":      "MinimalSmaStrategy",
@@ -136,6 +152,57 @@ def _real_ntv_strategy_class():
                 "sma_period":    self.sma_period,
                 "trade_size":    str(self.trade_size),
             })
+
+        # ── § 3b-bis. Operator command callbacks ───────────────────────────
+        def _on_operator_force_exit(self, payload: dict) -> None:
+            """Custom force-exit handler that delegates to the central
+            ``NautilusUIClient.close_position`` / ``close_all_positions``
+            helpers.
+
+            This is the recommended pattern for strategies that want
+            additional logging, audit hooks, or pre-/post-flatten logic
+            but DO NOT want to reimplement direction routing themselves.
+            The central helpers read ``live_trades.pos_dir`` from PG so
+            spot LONGs are correctly closed with a SELL and futures
+            SHORTs are correctly closed with a BUY — your strategy code
+            never has to query NT cache for position side.
+
+            Payload (from the manager.py forceexit endpoint):
+              * ``tradeid``   — ``"all"`` or a specific NT PositionId
+              * ``ordertype`` — ``"market"`` or ``"limit"``
+              * ``price``     — limit price (when ordertype=limit)
+            """
+            log.info("[OPERATOR] force_exit received: %s", payload)
+            _UI.write_audit(
+                source="operator", action="force_exit_received",
+                payload=payload, result="pending",
+            )
+
+            tradeid = str(payload.get("tradeid", "all")).strip()
+            order_type = str(payload.get("ordertype") or "market")
+            limit_price = payload.get("price") or payload.get("limit_price")
+
+            if tradeid.lower() == "all":
+                # Flatten everything — close_all_positions iterates open
+                # PG live_trades rows and closes each via close_position.
+                n = _UI.close_all_positions(order_type=order_type)
+                log.info("[OPERATOR] force_exit ALL submitted=%d", n)
+            else:
+                # Single position — close_position resolves direction from
+                # PG and submits a market or limit order in the right side.
+                ok = _UI.close_position(
+                    tradeid,
+                    order_type=order_type,
+                    limit_price=float(limit_price) if limit_price else None,
+                    fraction=1.0,
+                )
+                log.info("[OPERATOR] force_exit %s submitted=%s", tradeid, ok)
+
+            # Reset our local "in_position" flag — the actual fill arrives
+            # via on_position_event (NT framework callback). We optimistically
+            # mark it here so the next on_bar doesn't try to re-enter while
+            # the close is in flight; on_position_event will re-confirm.
+            self._in_position = False
 
         def on_stop(self) -> None:
             log.info("MinimalSmaStrategy.on_stop")
