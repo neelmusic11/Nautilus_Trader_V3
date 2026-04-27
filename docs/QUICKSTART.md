@@ -43,13 +43,326 @@ Expected:
 [FAIL] secrets/*.secret missing  ← expected before step 4
 ```
 
-## Step 4 — Generate secrets (2 min, one-time)
+## Step 4 — Generate secrets + configure inputs (5–10 min, one-time)
 
 ```bash
 ./scripts/init-secrets.sh
 ```
 
-You'll be prompted for a dashboard password; press Enter to accept random defaults for JWT + Postgres. Optional: Telegram token for alerts.
+The script asks **13 questions** in this exact order. Press Enter to accept the
+default for any prompt. Every value lands either in `./secrets/<name>.secret`
+(mode 0600) or `./.env`. The full reference with what-breaks-if-missing is in
+[FRESH_DEPLOY_INPUTS.md](FRESH_DEPLOY_INPUTS.md).
+
+| # | Prompt | Required? | Default | Where to get it / write file |
+|---|---|---|---|---|
+| 1 | Dashboard password | **required** | random hex (Enter) | you choose, or accept random — write it down to log into the UI |
+| 2 | JWT signing secret | **required** | random hex (Enter) | accept random — invalidates active sessions when regenerated |
+| 3 | Postgres password | **required** | random hex (Enter) | accept random — DSNs (pg_dsn, pg_marketdata_dsn, trading_ops_dsn) are auto-built from it |
+| 4 | Telegram bot token | optional | blank | create a bot via [@BotFather](https://t.me/BotFather) → `/newbot` → paste the token |
+| 5 | Telegram chat ID | optional | blank | message your bot once, then `https://api.telegram.org/bot<TOKEN>/getUpdates` → copy the `"id"` from the first `chat` object |
+| 6 | Binance **demo** API key | **required to trade demo** | blank | https://testnet.binance.vision/ → Log in → API Management → Create HMAC API Key |
+| 7 | Binance **demo** API secret | **required to trade demo** | blank | (same as #6 — secret is shown once at creation) |
+| 8 | Binance **live** API key | optional | blank | https://www.binance.com/en/my/settings/api-management — **only set if `BINANCE_MODE=live`** |
+| 9 | Binance **live** API secret | optional | blank | (same as #8) |
+| 10 | CoinMarketCap API key | optional | blank | https://coinmarketcap.com/api/ → free Basic tier — only used by the data-updater for daily market-cap snapshots |
+| 11 | CoinGecko API key | optional | blank | https://www.coingecko.com/en/api → free demo tier — fallback for #10 |
+| 12 | (auto) `.env` created | — | copied from `.env.example` | edit later if you need to change ports, log level, or `BINANCE_MODE` |
+| 13 | `STRATEGIES_DIR` host path | **required for any strategy to start** | blank | absolute path to the directory holding YOUR strategy code (read-only mounted into every strategy container at `/app/strategies`) |
+
+> **Multi-line PEM keys** (Ed25519): if your Binance API key is a multi-line
+> PEM file rather than a single-line HMAC string, press Enter at the prompt to
+> skip, then write the file directly:
+> ```bash
+> cat ~/Downloads/binance_demo_key.pem > secrets/binance_demo_api_key.secret
+> chmod 600 secrets/binance_demo_api_key.secret
+> ```
+
+> **Idempotent**: existing files are kept as-is. Re-run `./scripts/init-secrets.sh`
+> any time to fill in slots you skipped — already-set fields are skipped silently.
+> To regenerate one slot: `rm secrets/<name>.secret && ./scripts/init-secrets.sh`.
+
+After the script completes, you'll see a summary listing every secret file with `set` or `(empty — opt-out)`.
+
+### Verify what you provided
+
+```bash
+# Required — non-empty:
+ls -lh secrets/nautilus_ui_password.secret \
+       secrets/nautilus_ui_secret.secret \
+       secrets/pg_password.secret \
+       secrets/pg_dsn.secret \
+       secrets/binance_demo_api_key.secret \
+       secrets/binance_demo_api_secret.secret
+
+# Required env:
+grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NT_V3_MANAGER_PORT)=' .env
+```
+
+### Mandatory minimum to start trading on demo
+
+Three inputs gate first trade: **#6 + #7 + #13**. Telegram, CMC, CG, and
+Binance live can stay blank and be added later by re-running
+`init-secrets.sh` or writing the file directly.
+
+## Step 4.5 — Add and deploy your strategies (5–15 min per strategy)
+
+NT-V3 ships with **zero strategies** — operator-supplied plugins live in
+`./strategies.d/*.yml`. Without an overlay the platform comes up but no
+strategy trades. Skip this step if you want platform-only first; you can
+add strategies later and re-run `./scripts/start.sh` — overlays are
+auto-discovered.
+
+The full reference (BYOS contract, lifecycle commands, debugging) is in
+[STRATEGY_DEPLOYMENT.md](STRATEGY_DEPLOYMENT.md). What follows is the
+minimum to ship a first strategy.
+
+### 4.5a — Where strategy code physically lives
+
+NT-V3 does not contain strategy code. Operators put their NautilusTrader
+strategy modules in **a directory of their choice** on the host, then point
+the platform at it via `STRATEGIES_DIR` in `.env` (set in step 4 question
+13). That directory is mounted **read-only** into every strategy container
+at `/app/strategies`.
+
+Required layout inside `${STRATEGIES_DIR}/`:
+
+```
+${STRATEGIES_DIR}/
+├── run.py                          ← universal runner (one file, shared by every strategy)
+├── _binance_error_classifier.py    ← shared helper (REQUIRED — every strategy that handles OrderDenied imports it)
+├── pg_marketdata.py                ← shared helper (REQUIRED — read PG candles)
+├── shared/                         ← shared mixins, gates, recovery (per-strategy directories import these)
+│   ├── __init__.py
+│   ├── nui_bridge_actor.py
+│   └── …
+└── <YourStrategy>/                 ← one directory per strategy
+    ├── YourStrategy_NT.py          ← Strategy + StrategyConfig classes
+    └── your_strategy_config.yaml   ← runner config (see 4.5c)
+```
+
+You can clone an existing strategy repo (e.g. the `Nautilus_Strategies`
+repo if you have one), or write your own. The minimum your strategy
+module needs to expose:
+
+- A class extending `nautilus_trader.trading.strategy.Strategy`
+- A class extending `nautilus_trader.config.StrategyConfig`
+- An `OrderDenied` handler that calls `notify_rejection` from
+  `strategies._binance_error_classifier` (or NT will terminate the
+  container on any RiskEngine deny — see `TROUBLESHOOTING.md` §X)
+
+A minimal working example:
+[../examples/minimal_strategy.py](../examples/minimal_strategy.py).
+
+### 4.5b — The universal runner (`run.py`)
+
+Every strategy container runs the same entry point:
+
+```bash
+python /app/strategies/run.py --config <path-to-yaml> --<mode>
+```
+
+Modes:
+
+| Flag | Trading | Data source | Use for |
+|---|---|---|---|
+| `--dry-run` | none — zero orders | Binance live websocket | Sanity check on fresh deploy, no API key needed |
+| `--demo` | testnet (paper) | testnet.binance.vision | Default — gated by `BINANCE_MODE=demo` |
+| `--live` | **REAL FUNDS** | api.binance.com | Production — gated by `BINANCE_MODE=live` |
+| `--testnet` | testnet | testnet | Same as `--demo` (legacy alias) |
+
+The mode flag in the overlay's `command:` should generally be omitted —
+let `BINANCE_MODE` in `.env` drive it via the secret-source switch (see
+4.5d).
+
+### 4.5c — Strategy config YAML structure
+
+The runner reads three top-level fields plus a free-form `strategy:` block.
+Place this file alongside your strategy `.py`:
+
+```yaml
+# ${STRATEGIES_DIR}/<YourStrategy>/your_strategy_config.yaml
+
+# Required runner fields
+strategy_path: "<YourStrategy>.YourStrategy_NT:YourStrategyNT"
+config_path:   "<YourStrategy>.YourStrategy_NT:YourStrategyNTConfig"
+account:       futures            # or 'spot' or 'dual'
+
+# NUI registration — used to register/identify the strategy in the V3 dashboard
+nui:
+  strategy_id:  "your_strategy_id"
+  display_name: "Your Strategy (display)"
+  version:      "1.0"
+
+# Strategy-specific params (whatever your StrategyConfig accepts)
+strategy:
+  symbols:    ["BTCUSDT", "ETHUSDT"]
+  timeframe:  "1h"
+  max_long_trades: 5
+  # … your params
+```
+
+`strategy_path` and `config_path` are Python `Module:Class` paths resolved
+relative to `/app/strategies` inside the container. So
+`"S11.S11_ns4dca_Binance.Newstrategy4dcaCTL_NT:Newstrategy4dcaCTL_NTStrategy"`
+loads the class from
+`${STRATEGIES_DIR}/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py`.
+
+### 4.5d — Wire it as a strategies.d/ overlay
+
+Create one Compose overlay file per strategy you want running. **The file
+name (minus `.yml`) is the operator-visible strategy alias**; it does not
+have to match `nui.strategy_id` but they're easier to track if they
+correspond.
+
+```bash
+$EDITOR strategies.d/your_strategy.yml
+```
+
+```yaml
+# strategies.d/your_strategy.yml
+services:
+  your-strategy:                      # service name — appears as the container name
+    image: nt-v3-nautilus-runner:latest
+    container_name: nt-v3-your-strategy
+    restart: unless-stopped
+    networks: [nautilus-net, strategy-net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >-
+      python /app/strategies/run.py
+      --config /app/strategies/<YourStrategy>/your_strategy_config.yaml
+      --demo                          # or omit and let env drive it
+    volumes:
+      - ${STRATEGIES_DIR}:/app/strategies:ro     # YOUR strategy code (read-only)
+      - ./nui/sdk:/app/sdk:ro                    # platform SDK (read-only)
+      - ./logs/your_strategy:/app/logs:rw        # writable log dir (created by setup-host-dirs.sh)
+    tmpfs:
+      - /tmp:size=64m
+      - /app/nui_db:size=16m
+    environment:
+      PYTHONPATH:              /app
+      PYTHONUNBUFFERED:        "1"
+      NAUTILUS_UI_STRATEGY_ID: your_strategy_id   # MUST match nui.strategy_id in the YAML
+      STRATEGY_MODE:           ${BINANCE_MODE:-demo}
+      POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
+      TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
+    secrets:
+      - source: binance_${BINANCE_MODE:-demo}_api_key
+        target: binance_api_key                  # strategy reads from /run/secrets/binance_api_key
+      - source: binance_${BINANCE_MODE:-demo}_api_secret
+        target: binance_api_secret
+      - pg_dsn
+      - trading_ops_dsn
+      - telegram_bot_token
+    labels:
+      nautilus.monitor:     "true"               # health-monitor + watchdog auto-discover
+      nautilus.strategy_id: "your_strategy_id"
+      nautilus.venue:       "BINANCE"
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 2048M }
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/your_strategy_health'); assert f.exists() and (time.time()-float(f.read_text().strip()))<7200\""]
+      interval: 15m
+      start_period: 15m
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options: { max-size: "20m", max-file: "5" }
+```
+
+The full annotated template — including how to wire kill switch, position
+lock recovery, telegram alert tags, etc. — is in
+[../strategies.d/README.md](../strategies.d/README.md).
+
+### 4.5e — Demo vs live (production) trading
+
+Switch globally via `.env`:
+
+```bash
+# in .env
+BINANCE_MODE=demo            # paper trading (testnet keys mounted)
+# or
+BINANCE_MODE=live            # REAL FUNDS (live keys mounted)
+```
+
+Every strategy overlay's `secrets:` block uses
+`binance_${BINANCE_MODE:-demo}_api_key` so all strategies switch atomically
+on next `./scripts/start.sh`. **No per-strategy edit needed.**
+
+For partial rollouts (e.g. test one strategy live while keeping others on
+demo), hard-code the secret source in that strategy's overlay:
+
+```yaml
+secrets:
+  - source: binance_live_api_key       # explicit, ignores BINANCE_MODE
+    target: binance_api_key
+  - source: binance_live_api_secret
+    target: binance_api_secret
+```
+
+> **Production safety**: leave `BINANCE_MODE=demo` until you have validated
+> the strategy on testnet for at least 1 week. The default
+> `${BINANCE_MODE:-demo}` ensures a misconfigured deploy never accidentally
+> places live trades.
+
+### 4.5f — Multiple strategies
+
+One overlay file per strategy. They run independently — no orchestration
+between them.
+
+```bash
+ls strategies.d/
+# README.md
+# strategy_a.yml
+# strategy_b.yml
+# strategy_c.yml
+```
+
+`./scripts/start.sh` includes them all automatically. Each gets its own
+container, its own log dir, and its own row in the `strategies` PG table.
+
+### 4.5g — Verify the strategy is alive after Step 6
+
+After the platform comes up, your strategy should:
+
+1. Appear in `docker compose ps`:
+   ```bash
+   docker ps --filter "label=nautilus.strategy_id=your_strategy_id"
+   ```
+2. Register in PG within ~30 s of boot:
+   ```bash
+   docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+     "SELECT id, status, last_heartbeat FROM strategies WHERE id='your_strategy_id';"
+   ```
+3. Show in the dashboard UI at `http://localhost:8095` (Strategies tab).
+4. Stream logs: `docker logs -f nt-v3-your-strategy`.
+
+If any of these fail, the recovery path + symptom→fix table is in
+[STRATEGY_DEPLOYMENT.md](STRATEGY_DEPLOYMENT.md#troubleshooting) and
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+### 4.5h — Updating strategy code in production
+
+`${STRATEGIES_DIR}` is bind-mounted **read-only** but **live** — Python
+import order means a code change requires only a container restart, no
+image rebuild:
+
+```bash
+# Edit strategy code in ${STRATEGIES_DIR}/...
+docker compose -f docker-compose.yml -f strategies.d/your_strategy.yml \
+  restart your-strategy
+```
+
+For YAML config changes, same restart picks them up. To roll back to the
+prior code: `git checkout` in `${STRATEGIES_DIR}` (it's the operator's
+own repo) + restart.
 
 ## Step 5 — Bootstrap host bind-mount dirs (10 s, one-time)
 
