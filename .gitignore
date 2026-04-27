@@ -97,3 +97,6 @@ Thumbs.db
 
 # ── Nautilus core upgrades (tmp clones) ──────────────────────────────────────
 /tmp/nautilus_trader_new/
+
+# A1: PG data bind-mount
+data/
