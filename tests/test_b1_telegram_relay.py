@@ -82,6 +82,22 @@ def test_queries_uses_psycopg2_only():
     assert "_open_trade_db" not in src
 
 
+def test_pg_live_trades_dsn_resolution_handles_v3_env_pattern():
+    """pg_live_trades._read_dsn must follow `*_DSN_FILE` env vars (the V3
+    native pattern compose wires) — not just hardcoded /run/secrets/<name>
+    paths. Regression: /status was reporting 0 positions because the relay
+    container has the secret mounted at /run/secrets/pg_dsn and exports
+    TRADING_OPS_DSN_FILE=/run/secrets/pg_dsn, but the resolver only knew
+    about the V2-style fixed paths."""
+    src = (RELAY_DIR / "pg_live_trades.py").read_text()
+    # Must check all four DSN file env vars
+    for env_var in ("TRADING_OPS_DSN_FILE", "PG_STRATEGY_DSN_FILE",
+                    "POSTGRES_DSN_FILE", "PG_MARKETDATA_DSN_FILE"):
+        assert env_var in src, f"_read_dsn must consult {env_var}"
+    # Must check /run/secrets/pg_dsn — V3's actual mount path
+    assert "/run/secrets/pg_dsn" in src
+
+
 def test_margin_poller_uses_pg():
     src = (RELAY_DIR / "margin_poller.py").read_text()
     assert "import psycopg2" in src
