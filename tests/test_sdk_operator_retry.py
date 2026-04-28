@@ -1,0 +1,185 @@
+from types import SimpleNamespace
+
+import pytest
+from nautilus_trader.model.enums import OrderSide
+
+from nui.sdk.client import NautilusUIClient
+
+
+class _Instrument:
+    def __init__(self, instrument_id="LDOUSDT.BINANCE"):
+        self.id = instrument_id
+
+    def make_qty(self, value):
+        return float(value)
+
+    def make_price(self, value):
+        return float(value)
+
+
+class _Cache:
+    def __init__(self, instrument_id="LDOUSDT.BINANCE"):
+        self._instrument = _Instrument(instrument_id)
+
+    def instruments(self):
+        return [self._instrument]
+
+    def instrument(self, instrument_id):
+        if str(instrument_id) == str(self._instrument.id):
+            return self._instrument
+        return None
+
+
+class _OrderFactory:
+    def __init__(self):
+        self.orders = []
+
+    def market(self, **kwargs):
+        order = SimpleNamespace(client_order_id="CID-OP-1", **kwargs)
+        self.orders.append(order)
+        return order
+
+
+class _Actor:
+    id = "S11"
+
+    def __init__(self):
+        self.cache = _Cache()
+        self.order_factory = _OrderFactory()
+        self.submitted = []
+        self.events = []
+
+    def submit_order(self, order, **kwargs):
+        self.events.append("submit_order")
+        self.submitted.append((order, kwargs))
+
+
+def test_default_resubmit_order_records_operator_retry_as_managed_trade(monkeypatch):
+    client = NautilusUIClient(
+        strategy_id="S11",
+        display_name="S11 ns4dca",
+        version="3.1.2",
+        venue="BINANCE",
+    )
+    actor = _Actor()
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+
+    recorded = []
+
+    def fake_report_open_trade(**kwargs):
+        actor.events.append("report_open_trade")
+        recorded.append(kwargs)
+        return 42
+
+    monkeypatch.setattr(client, "report_open_trade", fake_report_open_trade)
+
+    client._default_resubmit_order({
+        "symbol": "LDOUSDT",
+        "side": "buy",
+        "qty": 1500,
+        "order_type": "market",
+    })
+
+    assert len(actor.submitted) == 1
+    order, submit_kwargs = actor.submitted[0]
+    assert order.order_side == OrderSide.BUY
+    assert "position_id" in submit_kwargs
+    assert str(submit_kwargs["position_id"]).startswith("LDOUSDT.BINANCE-S11-OPERATOR_RETRY-")
+    assert str(submit_kwargs["position_id"]).endswith("-LONG")
+
+    assert recorded == [{
+        "symbol": "LDOUSDT",
+        "direction": "long",
+        "entry_price": 0.0,
+        "entry_tag": "operator_retry",
+        "amount": 1500.0,
+        "nt_position_id": str(submit_kwargs["position_id"]),
+        "reason": "operator_retry",
+        "opening_order_id": "CID-OP-1",
+    }]
+    assert actor.events == ["report_open_trade", "submit_order"]
+
+
+def test_default_resubmit_order_refuses_unmanaged_retry_when_pg_write_fails(monkeypatch):
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    actor = _Actor()
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(client, "report_open_trade", lambda **kwargs: 0)
+
+    with pytest.raises(RuntimeError, match="refusing to submit an unmanaged retry"):
+        client._default_resubmit_order({
+            "symbol": "LDOUSDT",
+            "side": "buy",
+            "qty": 1500,
+            "order_type": "market",
+        })
+
+    assert actor.submitted == []
+
+
+class _LookupCursor:
+    def __init__(self, row):
+        self._row = row
+
+    def fetchone(self):
+        return self._row
+
+
+class _LookupConn:
+    def __init__(self, row):
+        self._row = row
+
+    def execute(self, sql, params=()):
+        assert "FROM live_trades" in sql
+        return _LookupCursor(self._row)
+
+
+def test_lookup_pg_open_trade_resolves_futures_instrument_with_hyphen(monkeypatch):
+    client = NautilusUIClient(strategy_id="S6", display_name="S6")
+    client._actor = SimpleNamespace(cache=_Cache("BTCUSDT-PERP.BINANCE"))
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: _LookupConn({
+            "id": 7,
+            "symbol": "BTCUSDT",
+            "venue": "BINANCE",
+            "qty": 0.2,
+            "pos_dir": 1,
+            "nt_position_id": "BTCUSDT-PERP.BINANCE-S6-OPERATOR_RETRY-abc-LONG",
+        }),
+    )
+
+    row = client._lookup_pg_open_trade("BTCUSDT-PERP.BINANCE-S6-OPERATOR_RETRY-abc-LONG")
+
+    assert row is not None
+    assert row["instrument_id"] == "BTCUSDT-PERP.BINANCE"
+
+
+def test_pg_routed_reduce_submits_with_managed_position_id(monkeypatch):
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    actor = _Actor()
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+
+    client._submit_close_via_pg(
+        {
+            "trade_id": 42,
+            "symbol": "API3",
+            "venue": "BINANCE",
+            "qty": 3250.64,
+            "pos_dir": 1,
+            "instrument_id": "LDOUSDT.BINANCE",
+            "nt_position_id": "LDOUSDT.BINANCE-S11-OPERATOR_RETRY-abc-LONG",
+        },
+        fraction=0.75,
+        reduce_only=True,
+    )
+
+    assert len(actor.submitted) == 1
+    order, submit_kwargs = actor.submitted[0]
+    assert order.order_side == OrderSide.SELL
+    assert order.quantity == pytest.approx(2437.98)
+    assert str(submit_kwargs["position_id"]) == "LDOUSDT.BINANCE-S11-OPERATOR_RETRY-abc-LONG"

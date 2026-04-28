@@ -7,6 +7,26 @@ Dates: UTC
 
 ---
 
+## [3.1.2] — 2026-04-27
+
+### SDK
+
+- `_default_resubmit_order` now treats operator retries as managed entries: it mints an `OPERATOR_RETRY` PositionId, writes an open `live_trades` row tagged `entry_tag='operator_retry'` / `reason='operator_retry'`, then submits the order with `position_id=...`.
+- PG-routed `force_exit` / `reduce_position` now submit close orders with `position_id=live_trades.nt_position_id`; this prevents spot SELL reductions from filling correctly at Binance but being modeled by NT cache as fresh SHORT positions.
+- PG-routed closes now fail closed when `nt_position_id` is missing instead of submitting an unmanaged opposite-side order.
+- The retry path fails closed when the managed `live_trades` row cannot be recorded, preventing a fallback to naked operator orders.
+- Fixed the Apr 27 ns4dca LDO/SNX retry failure mode where dashboard Retry/Modify submitted BUYs that were not represented in PG, so reconciliation closed them as orphans roughly five minutes later with NT's `MARKET_EXIT` tag.
+- `report_open_trade` accepts `reason` and `opening_order_id` and forwards them to `PgTradeWriter`.
+- PG open-trade lookup now resolves the instrument from the actor cache by symbol before falling back to PositionId string parsing, so futures ids containing `-PERP` remain closeable.
+
+### Documentation
+
+- `docs/ARCHITECTURE.md` documents the operator retry ownership invariant: every operator-injected entry must share the same owner key in NT `position_id` and PG `live_trades.nt_position_id`.
+- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` document the matching close/reduce invariant: managed exits and reductions must submit with the PG row's `nt_position_id`.
+- `docs/SDK_INTEGRATION.md` replaces the old resubmit reconciliation caveat with the managed retry contract and custom-callback requirements.
+
+---
+
 ## [3.1.0] — 2026-04-26 → 2026-04-27
 
 Operator-driven UI/audit pass. Closes 25 distinct issues spanning durability, dashboard correctness, command-pipeline wiring, telegram alerting, and disk-space hygiene. Splits a few large items (51, 52) into sub-items so each lands in its own commit.

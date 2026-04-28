@@ -248,7 +248,7 @@ client.close_all_positions
 _submit_close_via_pg        ← single place that knows pos_dir → side mapping
      │
      ▼
-actor.order_factory.market(...) → actor.submit_order(...)
+actor.order_factory.market(...) → actor.submit_order(..., position_id=live_trades.nt_position_id)
 ```
 
 Strategies that need pre-/post-logic register a custom callback that
@@ -257,6 +257,55 @@ own close — the four deployed strategies' `_handle_force_exit_command`
 were migrated to this pattern in `e4f0feb` (Apr 27 2026). The
 `reduce_position` and `resubmit_order` commands flow through the
 same shim → central-helper layering.
+
+The `position_id` on PG-routed closes is part of the ownership contract,
+not just metadata. For spot reductions, submitting an opposite-side SELL
+without `position_id` lets NT model the fill as a new SHORT position even
+though the venue account correctly reduced a LONG asset balance. Therefore
+`_submit_close_via_pg` now fails closed unless the PG row has
+`nt_position_id`, and every managed close/reduce submits with that same
+`PositionId`. The invariant is:
+
+> PG `live_trades.nt_position_id` must be the NT `position_id` on both
+> operator entries and operator exits/reductions.
+
+### 3.2.2 Operator retry / resubmit ownership
+
+Operator retries are entries, not exits, so they must establish ownership
+before reconciliation sees the venue position. The default SDK
+`resubmit_order` path now performs three actions as one architectural unit:
+
+```
+Dashboard Retry / Modify
+     │
+     ▼
+nui_commands: resubmit_order {symbol, side, qty, ...}
+     │
+     ▼
+SDK _default_resubmit_order
+     │
+     ├─ resolve NT instrument from actor.cache.instruments()
+     ├─ mint PositionId:
+     │    <InstrumentId>-<StrategyId>-OPERATOR_RETRY-<uuid>-LONG|SHORT
+     ├─ report_open_trade(...,
+          entry_tag='operator_retry',
+          reason='operator_retry',
+          nt_position_id=<same PositionId>)
+     └─ actor.submit_order(order, position_id=...)
+```
+
+This closes the Apr 27 2026 LDO/SNX failure mode: the previous default
+submitted the BUY but did not create `live_trades` ownership, so the
+strategy reconciliation/orphan path closed the position about five minutes
+later with NT's `MARKET_EXIT` tag. The invariant is now:
+
+> Every operator-injected entry must have the same owner key in NT
+> (`position_id`) and PG (`live_trades.nt_position_id`) before the next
+> reconciliation cycle.
+
+If the PG row cannot be created, the SDK refuses to submit the retry order.
+Failing closed is intentional: a successful order without `live_trades`
+ownership is exactly the orphan-close class this path is designed to remove.
 
 Public SDK surface (any strategy or operator-callback can invoke):
 

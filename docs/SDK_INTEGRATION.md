@@ -4,7 +4,7 @@
 > Python SDK (`nui/sdk/client.py`) from external processes, or embedding
 > `nui_bridge_actor.py` inside a NautilusTrader strategy.
 
-> **Recent updates (3.1.0, 2026-04-27):** SDK now compounds across restarts —
+> **Recent updates (3.1.2, 2026-04-27):** SDK now compounds across restarts —
 > `register()` queries already-realized PnL from `live_trades` and adds it to
 > every subsequent `report_equity` call. `report_status_full` now honours the
 > strategy's `_paused` flag instead of hard-coding `online`, so the
@@ -12,8 +12,10 @@
 > flags (`cap_force_exit_all`, `cap_pause_entries`, `cap_reset_halt`,
 > `cap_modify_stop`) so the dashboard hides UI buttons that aren't backed by
 > a handler. `forceexit` body uses `tradeid` / `ordertype` (Freqtrade
-> convention) — `trade_id` / `order_type` will return 400. Full delta in
-> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+> convention) — `trade_id` / `order_type` will return 400. Operator retry
+> entries and PG-routed exits/reductions now share the same NT `position_id`
+> / PG `live_trades.nt_position_id` ownership key. Full delta in
+> [CHANGELOG.md §3.1.2](../CHANGELOG.md).
 
 ---
 
@@ -414,6 +416,9 @@ the truth source. NT cache is intentionally not consulted because it
 mis-models spot positions as SHORT when the entry order side was SELL,
 which inverts the close direction (confirmed Apr 27 2026 ns4dca incident
 where a force_exit on API3 spot LONG submitted a BUY instead of a SELL).
+PG-routed closes/reductions also submit with the row's
+`live_trades.nt_position_id` as the NT `position_id`; otherwise NT can
+record a spot SELL reduction as a new cache-side SHORT position.
 
 ```python
 # All three methods require ``register(actor=self)`` (or ``set_actor_ref(self)``).
@@ -476,9 +481,9 @@ manually after `register()`.
 
 | Default | NT primitives used | Payload (from manager.py route) |
 |---------|--------------------|----------------------------------|
-| `force_exit` | `cache.positions_open(strategy_id=actor.id)` → `actor.close_position(pos)` (market) | `{tradeid: "all"\|<id>, symbol?: <str>}` |
-| `reduce_position` | resolves position by id (then symbol fallback), opposite-side market with `reduce_only=True` via `actor.order_factory.market(...)` → `actor.submit_order(...)` | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
-| `resubmit_order` | resolves instrument from `cache.instruments()`; market or limit via `actor.order_factory` → `actor.submit_order(...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
+| `force_exit` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse via `actor.submit_order(..., position_id=...)`; NT-cache fallback only if PG has no row | `{tradeid: "all"\|<id>, symbol?: <str>}` |
+| `reduce_position` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse with `reduce_only=True` and `position_id=...`; NT-cache fallback only if PG has no row | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
+| `resubmit_order` | resolves instrument from `cache.instruments()`; mints an operator retry `PositionId`; writes `live_trades` with `entry_tag='operator_retry'`; market or limit via `actor.order_factory` → `actor.submit_order(..., position_id=...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
 
 The defaults are deliberately minimal. Strategies that need limit-priced
 exits, PG nt_position_id correlation hints, leg-aware fills, or
@@ -488,17 +493,31 @@ will overwrite the defaults. The four currently deployed strategies
 `_handle_force_exit_command` for richer behaviour and inherit the
 defaults for `reduce_position` + `resubmit_order`.
 
-> **Reconciliation caveat for `resubmit_order`.** The default opens a
-> position that the strategy didn't decide to take. Strategies running a
-> reconciliation cycle (e.g. via `NUIBridgeActor`) will see that position
-> as an orphan and force-close it within minutes — confirmed Apr 27 2026
-> on ns4dca, where operator BUYs of LDOUSDT/SNXUSDT at 11:26-11:27 were
-> closed by the strategy's own reconciler at 11:31. If you want operator
-> retries to be durable, register a custom `resubmit_order` callback
-> that adds the position to the strategy's internal state so reconciliation
-> recognises it as managed (e.g. write a `live_trades` row with `status='open'`
-> + `entry_tag='operator_retry'` and add the symbol to the strategy's
-> `_open_positions` dict before submitting).
+`resubmit_order` is now reconciliation-managed by default. The SDK mints a
+strategy-owned `PositionId` with an `OPERATOR_RETRY` marker and the required
+`LONG`/`SHORT` suffix, writes an open `live_trades` row tagged `entry_tag='operator_retry'` /
+`reason='operator_retry'`. This fixes the Apr 27 2026 ns4dca incident where
+operator BUYs of LDOUSDT/SNXUSDT at 11:26-11:27 were not represented in PG
+and were closed by the reconciliation/orphan path at 11:31. Futures rows are
+later enriched by NT position events; spot rows remain safely managed through
+PG `symbol + pos_dir` ownership even when NT has no durable spot position
+object.
+
+If the `live_trades` write fails, the default handler fails closed and does
+not submit the order. A retry without a managed row is explicitly unsafe
+because it recreates the orphan-close failure mode.
+
+`force_exit` and `reduce_position` preserve that same ownership key in the
+opposite direction: once the PG row is found, the SDK submits the close order
+with `position_id=live_trades.nt_position_id`. This prevents spot reductions
+from being correctly filled at the venue but misrepresented in NT cache as a
+new SHORT position.
+
+Strategies may still register a custom `resubmit_order` callback when they
+need richer order reconstruction from `order_event_id`, leg-aware sizing, or
+strategy-specific state updates. Custom callbacks should preserve the same
+ownership contract: submit with a deterministic `PositionId` and create or
+update the `live_trades` row before submitting the operator order.
 
 If your strategy has no `order_factory` / `cache` / `submit_order` APIs
 (non-Strategy actors), do not call `set_actor_ref()` — the defaults will
