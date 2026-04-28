@@ -1230,7 +1230,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                     title:"Reduce size",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
                     severity:"med",
-                    _tradeId: p._nt_position_id || p._iid || p.sym,
+                    _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
                     _strategyId: s.id,
                     description:"Reduce this leg with a reduce-only market order. Choose how much of the current position to close — the remainder stays open under the same stop.",
                     inputs:[{
@@ -1260,7 +1260,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                     title:"Force-exit leg",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
                     severity:"high",
-                    _tradeId: p._nt_position_id || p._iid || p.sym,
+                    _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
                     _strategyId: s.id,
                     description:"Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
                     inputs:[

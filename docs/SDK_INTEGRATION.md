@@ -429,7 +429,7 @@ prefix parsing.
 # All three methods require ``register(actor=self)`` (or ``set_actor_ref(self)``).
 
 # Full close, market order
-ok = client.close_position("BTCUSDT.BINANCE-MyStrategy-000")
+ok = client.close_position(400)  # preferred: live_trades.id
 
 # Partial close (50%), reduce_only on futures
 ok = client.close_position(trade_id, fraction=0.5)
@@ -486,8 +486,8 @@ manually after `register()`.
 
 | Default | NT primitives used | Payload (from manager.py route) |
 |---------|--------------------|----------------------------------|
-| `force_exit` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse via `actor.submit_order(..., position_id=...)`; NT-cache fallback only if PG has no row | `{tradeid: "all"\|<id>, symbol?: <str>}` |
-| `reduce_position` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse with `position_id=...`; keeps `reduce_only=True` on futures and drops it on spot; NT-cache fallback only if PG has no row | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
+| `force_exit` | resolves open `live_trades` by `live_trades.id` (preferred) or `nt_position_id`; submits the PG `pos_dir` inverse via `actor.submit_order(..., position_id=...)`; NT-cache fallback only if PG has no row | `{tradeid: "all"\|<row_id or nt_position_id>, trade_row_id?: <int>, symbol?: <str>}` |
+| `reduce_position` | resolves open `live_trades` by `live_trades.id` (preferred) or `nt_position_id`; submits the PG `pos_dir` inverse with `position_id=...`; keeps `reduce_only=True` on futures and drops it on spot; NT-cache fallback only if PG has no row | `{trade_id: <row_id or nt_position_id>, trade_row_id?: <int>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
 | `resubmit_order` | resolves instrument from `cache.instruments()`; mints an operator retry `PositionId`; writes `live_trades` with `entry_tag='operator_retry'`; market or limit via `actor.order_factory` → `actor.submit_order(..., position_id=...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
 
 The defaults are deliberately minimal. Strategies that need limit-priced
@@ -517,6 +517,15 @@ opposite direction: once the PG row is found, the SDK submits the close order
 with `position_id=live_trades.nt_position_id`. This prevents spot reductions
 from being correctly filled at the venue but misrepresented in NT cache as a
 new SHORT position.
+
+The command key and the execution ownership key are intentionally different:
+
+- Operator-facing per-position commands should use `live_trades.id`.
+- Strategy execution must submit with `position_id=live_trades.nt_position_id`.
+
+That split keeps custom strategy ownership keys such as `ATV11-BNB-1-LONG`
+out of UI routing and symbol resolution, while preserving the exact NT
+position owner for close/reduce execution.
 
 Spot is the one place where `position_id` and `reduce_only` must be
 handled differently. The correct contract is:

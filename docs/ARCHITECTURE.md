@@ -269,6 +269,23 @@ though the venue account correctly reduced a LONG asset balance. Therefore
 > PG `live_trades.nt_position_id` must be the NT `position_id` on both
 > operator entries and operator exits/reductions.
 
+There is a separate routing invariant one layer above execution:
+
+> Operator command routing uses `live_trades.id` as the stable per-position
+> identifier. `nt_position_id` is an execution ownership key, not a UI
+> command id.
+
+This split matters because strategies may use custom ownership keys that are
+not parseable NT `InstrumentId` prefixes (`ATV11-BNB-1-LONG`, etc.). The
+Apr 28 2026 systemwide contract is:
+
+- UI row actions send `live_trades.id`.
+- Manager resolves that row to `{trade_row_id, symbol, nt_position_id}`.
+- SDK resolves PG rows by `trade_row_id` first and falls back to
+  `nt_position_id` only for backward compatibility.
+- Actual close/reduce submission still binds
+  `position_id=live_trades.nt_position_id`.
+
 That invariant applies to strategy-native exits too. A spot strategy must
 not special-case away `position_id` when it submits its own SELL close.
 If it does, NT can open a phantom cache-side SHORT under the strategy,

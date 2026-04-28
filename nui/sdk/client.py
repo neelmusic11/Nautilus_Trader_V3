@@ -1361,21 +1361,22 @@ class NautilusUIClient:
 
     def close_position(
         self,
-        trade_id: str,
+        trade_id: str | int,
         *,
         order_type: str = "market",
         limit_price: Optional[float] = None,
         fraction: float = 1.0,
         reduce_only: bool = True,
     ) -> bool:
-        """Close (or partially close) an open position by NT PositionId.
+        """Close (or partially close) an open position by operator trade reference.
 
         Looks up the trade in PG ``live_trades`` and submits a market or
         limit order in the opposite direction of ``live_trades.pos_dir``.
         Returns True if an order was submitted, False if the position
         couldn't be resolved.
 
-        ``trade_id``       — NT PositionId, e.g. ``"BTCUSDT.BINANCE-MyStrategy-000"``.
+        ``trade_id``       — ``live_trades.id`` (preferred) or NT/custom
+                             ``nt_position_id``.
         ``order_type``     — ``"market"`` or ``"limit"``.
         ``limit_price``    — required when ``order_type="limit"``.
         ``fraction``       — (0, 1]; ``1.0`` = full close, ``0.25`` = reduce 25%.
@@ -1389,7 +1390,7 @@ class NautilusUIClient:
                 "close_position: actor ref not set — call register(actor=self) "
                 "or set_actor_ref(self) first"
             )
-        pg_row = self._lookup_pg_open_trade(str(trade_id))
+        pg_row = self._lookup_pg_open_trade(trade_id)
         if pg_row is None:
             self.log("WARN", f"[CLOSE] no open live_trades row for trade_id={trade_id}")
             return False
@@ -1402,7 +1403,7 @@ class NautilusUIClient:
         )
         return True
 
-    def reduce_position(self, trade_id: str, fraction: float) -> bool:
+    def reduce_position(self, trade_id: str | int, fraction: float) -> bool:
         """Convenience: ``close_position(trade_id, fraction=fraction, reduce_only=True)``.
 
         ``fraction`` is in (0, 1]. For spot strategies, reduce_only is
@@ -1481,6 +1482,16 @@ class NautilusUIClient:
             s = s[:-4]
         return s
 
+    @staticmethod
+    def _coerce_trade_row_id(trade_ref: Any) -> Optional[int]:
+        raw = str(trade_ref or "").strip()
+        if not raw or raw.lower() == "all":
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
     def _resolve_cached_instrument_id(self, symbol: str) -> Optional[str]:
         """Return a cached NT InstrumentId string matching a logical symbol."""
         actor = self._actor
@@ -1524,34 +1535,46 @@ class NautilusUIClient:
                 matched.append(pos)
         return matched
 
-    def _lookup_pg_open_trade(self, nt_position_id: str) -> Optional[dict]:
-        """Fetch an open live_trades row by nt_position_id.
+    def _lookup_pg_open_trade(self, trade_ref: str | int) -> Optional[dict]:
+        """Fetch an open ``live_trades`` row by trade-row id or ``nt_position_id``.
 
         Returned shape: {trade_id, symbol, venue, qty, pos_dir, instrument_id}
-        where instrument_id is reconstructed from the nt_position_id prefix
-        (NT PositionId format: ``<INSTRUMENT_ID>-<actor>-<counter>``).
+        where instrument_id is resolved from actor cache when possible and
+        otherwise reconstructed from the ``nt_position_id`` prefix when it
+        follows the NT ``<INSTRUMENT_ID>-<actor>-<counter>`` format.
 
         Used by default reduce/force-exit handlers to resolve spot positions
         that don't appear in NT's cache (NT only tracks futures positions).
         """
-        if not nt_position_id:
+        raw_ref = str(trade_ref or "").strip()
+        if not raw_ref:
             return None
+        trade_row_id = self._coerce_trade_row_id(raw_ref)
         try:
             with self._lock:
                 conn = self._conn()
-                row = conn.execute(
-                    "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
-                    "WHERE strategy_id = ? AND nt_position_id = ? "
-                    "AND status = 'open' LIMIT 1",
-                    (self.strategy_id, nt_position_id),
-                ).fetchone()
+                if trade_row_id is not None:
+                    row = conn.execute(
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "WHERE strategy_id = ? AND id = ? "
+                        "AND status = 'open' LIMIT 1",
+                        (self.strategy_id, trade_row_id),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "WHERE strategy_id = ? AND nt_position_id = ? "
+                        "AND status = 'open' LIMIT 1",
+                        (self.strategy_id, raw_ref),
+                    ).fetchone()
         except Exception as exc:
-            _log.warning(f"[SDK] live_trades lookup failed for {nt_position_id}: {exc}")
+            _log.warning(f"[SDK] live_trades lookup failed for {raw_ref}: {exc}")
             return None
         if not row:
             return None
         instrument_id = self._resolve_cached_instrument_id(str(row["symbol"] or ""))
         if instrument_id is None:
+            nt_position_id = str(row["nt_position_id"] or "")
             instrument_id = nt_position_id.split("-", 1)[0] if "-" in nt_position_id else None
         return {
             "trade_id":      int(row["id"]),
@@ -1570,7 +1593,8 @@ class NautilusUIClient:
         (PG ``live_trades.pos_dir`` is the truth source).
 
         Payload (from the manager.py forceexit route):
-          * ``tradeid``      — ``"all"`` or a specific NT PositionId
+          * ``tradeid``      — ``"all"`` or a specific ``live_trades.id``
+                               (preferred) / ``nt_position_id``
           * ``symbol``       — optional filter when ``tradeid="all"``
           * ``ordertype``    — ``"market"`` or ``"limit"``
           * ``price``        — limit price (required when ordertype=limit)
@@ -1586,7 +1610,12 @@ class NautilusUIClient:
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
 
-        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
+        raw_tid = str(
+            payload.get(
+                "trade_row_id",
+                payload.get("tradeid", payload.get("trade_id", "all")),
+            )
+        ).strip()
         order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
         try:
             limit_price = (
@@ -1794,7 +1823,7 @@ class NautilusUIClient:
         in the central helper (PG ``live_trades.pos_dir`` is truth).
 
         Payload (from manager.py reduce_position route):
-          * ``trade_id``    — NT PositionId
+          * ``trade_id``    — ``live_trades.id`` (preferred) or ``nt_position_id``
           * ``reduce_pct``  — 1..100 percent (preferred, matches backend)
           * ``pct``         — 0..1 (legacy fraction; accepted)
           * ``reduce_qty``  — absolute base-asset qty (overrides pct)
@@ -1803,7 +1832,12 @@ class NautilusUIClient:
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default reduce_position unavailable")
 
-        raw_tid = str(payload.get("trade_id", payload.get("tradeid", ""))).strip()
+        raw_tid = str(
+            payload.get(
+                "trade_row_id",
+                payload.get("trade_id", payload.get("tradeid", "")),
+            )
+        ).strip()
         if not raw_tid:
             raise ValueError("reduce_position: missing trade_id")
 

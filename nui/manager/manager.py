@@ -3364,9 +3364,33 @@ def reduce_position(sid: str, trade_id: str, body: dict,
     The strategy's reduce_position handler posts a reduce-only market order
     for the computed quantity and keeps the remainder + stop order intact.
     """
+    symbol = str(body.get("symbol") or "").strip().upper()
+    trade_row = None
+    trade_row_id = None
+    try:
+        trade_row_id = int(trade_id)
+        trade_row = pg_trades.fetch_trade(sid, trade_row_id)
+    except (TypeError, ValueError):
+        trade_row_id = None
+    if trade_row and trade_row_id is not None:
+        if not str(trade_row.get("nt_position_id") or "").strip():
+            raise HTTPException(
+                409,
+                (
+                    "Per-position reduce rejected: trade row is unmanaged "
+                    "(nt_position_id missing). Reconcile/match the live position first."
+                ),
+            )
+        if not symbol:
+            symbol = str(trade_row.get("symbol") or "").strip().upper()
+
     pct = body.get("reduce_pct")
     qty = body.get("reduce_qty")
     payload = {"trade_id": trade_id}
+    if trade_row_id is not None:
+        payload["trade_row_id"] = trade_row_id
+    if symbol:
+        payload["symbol"] = symbol
     if pct is not None:
         try:
             pct_f = float(pct)

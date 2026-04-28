@@ -133,6 +133,8 @@ class _LookupConn:
 
     def execute(self, sql, params=()):
         assert "FROM live_trades" in sql
+        self.sql = sql
+        self.params = params
         return _LookupCursor(self._row)
 
 
@@ -180,6 +182,28 @@ def test_lookup_pg_open_trade_resolves_custom_trade_key_via_symbol_cache(monkeyp
     assert row["instrument_id"] == "BNBUSDT-PERP.BINANCE"
 
 
+def test_lookup_pg_open_trade_resolves_integer_trade_row_id(monkeypatch):
+    client = NautilusUIClient(strategy_id="S6", display_name="S6")
+    lookup_conn = _LookupConn({
+        "id": 400,
+        "symbol": "BNB",
+        "venue": "BINANCE",
+        "qty": 0.48,
+        "pos_dir": 1,
+        "nt_position_id": "ATV11-BNB-1-LONG",
+    })
+    client._actor = SimpleNamespace(cache=_Cache("BNBUSDT-PERP.BINANCE"))
+    monkeypatch.setattr(client, "_conn", lambda: lookup_conn)
+
+    row = client._lookup_pg_open_trade("400")
+
+    assert row is not None
+    assert row["trade_id"] == 400
+    assert row["instrument_id"] == "BNBUSDT-PERP.BINANCE"
+    assert "id = ?" in lookup_conn.sql
+    assert lookup_conn.params == (client.strategy_id, 400)
+
+
 def test_pg_routed_reduce_submits_with_managed_position_id(monkeypatch):
     client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
     actor = _Actor()
@@ -206,3 +230,32 @@ def test_pg_routed_reduce_submits_with_managed_position_id(monkeypatch):
     assert order.quantity == pytest.approx(2437.98)
     assert str(submit_kwargs["position_id"]) == "LDOUSDT.BINANCE-S11-OPERATOR_RETRY-abc-LONG"
     assert not hasattr(order, "reduce_only")
+
+
+def test_close_position_accepts_trade_row_id_and_uses_managed_position_id(monkeypatch):
+    client = NautilusUIClient(strategy_id="S6", display_name="S6")
+    actor = _Actor()
+    actor.cache = _Cache("BNBUSDT-PERP.BINANCE")
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        client,
+        "_lookup_pg_open_trade",
+        lambda trade_ref: {
+            "trade_id": 400,
+            "symbol": "BNB",
+            "venue": "BINANCE",
+            "qty": 0.48,
+            "pos_dir": 1,
+            "instrument_id": "BNBUSDT-PERP.BINANCE",
+            "nt_position_id": "ATV11-BNB-1-LONG",
+        } if str(trade_ref) == "400" else None,
+    )
+
+    ok = client.close_position("400")
+
+    assert ok is True
+    assert len(actor.submitted) == 1
+    order, submit_kwargs = actor.submitted[0]
+    assert order.order_side == OrderSide.SELL
+    assert str(submit_kwargs["position_id"]) == "ATV11-BNB-1-LONG"

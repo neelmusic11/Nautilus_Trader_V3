@@ -19,11 +19,19 @@ Dates: UTC
 
 - `tests/test_sdk_operator_retry.py` now locks the spot reduce contract: PG-routed spot reductions keep `position_id` but do not pass `reduce_only` into the order factory.
 - `_resolve_cached_instrument_id()` now matches logical base symbols (`BNB`) to cached instrument ids like `BNBUSDT-PERP.BINANCE`. This fixes the Apr 28 2026 AT-V11 reduce failure where PG-owned futures rows used custom `nt_position_id` values such as `ATV11-BNB-1-LONG`, and the SDK previously fell back to the non-instrument `ATV11` prefix.
+- `close_position()` / `reduce_position()` now accept `live_trades.id` as the preferred operator key and resolve PG rows by row id before falling back to `nt_position_id`.
+- Added `tests/test_manager_operator_commands.py` to lock the manager-side contract: `/trades/{trade_id}/reduce` now resolves integer trade ids through `pg_trades.fetch_trade()`, rejects unmanaged rows, and forwards `trade_row_id` + `symbol` to the runtime command payload.
+
+### Manager / UI
+
+- The reduce endpoint now mirrors force-exit's managed-row resolution instead of blindly forwarding whatever string the UI sent.
+- The V3 positions table now sends `live_trades.id` for Reduce / Force-exit row actions instead of leaking `nt_position_id` or symbol fallbacks into operator command routing.
 
 ### Documentation
 
 - `docs/ARCHITECTURE.md` now documents the full spot ownership contract end to end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
 - `docs/SDK_INTEGRATION.md` now explicitly states the spot/futures split for `reduce_only` and the requirement that custom strategy exit helpers must not special-case away `position_id` on spot.
+- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` now also document the split between operator command identity (`live_trades.id`) and execution ownership (`live_trades.nt_position_id`).
 
 ---
 
