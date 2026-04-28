@@ -482,7 +482,7 @@ manually after `register()`.
 | Default | NT primitives used | Payload (from manager.py route) |
 |---------|--------------------|----------------------------------|
 | `force_exit` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse via `actor.submit_order(..., position_id=...)`; NT-cache fallback only if PG has no row | `{tradeid: "all"\|<id>, symbol?: <str>}` |
-| `reduce_position` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse with `reduce_only=True` and `position_id=...`; NT-cache fallback only if PG has no row | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
+| `reduce_position` | resolves open `live_trades` by `nt_position_id`; submits the PG `pos_dir` inverse with `position_id=...`; keeps `reduce_only=True` on futures and drops it on spot; NT-cache fallback only if PG has no row | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
 | `resubmit_order` | resolves instrument from `cache.instruments()`; mints an operator retry `PositionId`; writes `live_trades` with `entry_tag='operator_retry'`; market or limit via `actor.order_factory` → `actor.submit_order(..., position_id=...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
 
 The defaults are deliberately minimal. Strategies that need limit-priced
@@ -512,6 +512,23 @@ opposite direction: once the PG row is found, the SDK submits the close order
 with `position_id=live_trades.nt_position_id`. This prevents spot reductions
 from being correctly filled at the venue but misrepresented in NT cache as a
 new SHORT position.
+
+Spot is the one place where `position_id` and `reduce_only` must be
+handled differently. The correct contract is:
+
+- Spot: keep `position_id`, drop `reduce_only`.
+- Futures: keep `position_id`, keep `reduce_only=True`.
+
+Using `reduce_only=True` on spot causes NT's RiskEngine to validate the
+order against cache-side spot direction modelling and can deny a correct
+SELL reduce. Dropping `position_id` is worse: the venue balance reduces,
+but NT may open a phantom SHORT which the core `MARKET_EXIT_CHECK` timer
+later buys back.
+
+Custom strategy exit helpers must preserve that same contract. The Apr 28
+2026 S11 ns4dca fix corrected the last remaining local bypass: its
+strategy-native `_close_position()` now binds the managed `PositionId` on
+spot instead of suppressing it for non-`-PERP` instruments.
 
 Strategies may still register a custom `resubmit_order` callback when they
 need richer order reconstruction from `order_event_id`, leg-aware sizing, or

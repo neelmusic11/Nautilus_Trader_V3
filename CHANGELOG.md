@@ -7,6 +7,25 @@ Dates: UTC
 
 ---
 
+## [3.1.3] — 2026-04-28
+
+### Strategy ownership
+
+- Fixed the remaining ns4dca spot exit ownership gap: S11's strategy-native `_close_position()` no longer strips `position_id` on spot exits, so managed SELL closes/reductions stay attached to the existing NT position instead of opening phantom cache-side SHORTs.
+- S11 spot exits now fall back to PG `live_trades.nt_position_id` when NT cache is missing the position object, preserving managed ownership during cache/restart drift.
+- Added regression coverage for managed spot exits binding `PositionId` from both NT cache and PG fallback.
+
+### SDK / tests
+
+- `tests/test_sdk_operator_retry.py` now locks the spot reduce contract: PG-routed spot reductions keep `position_id` but do not pass `reduce_only` into the order factory.
+
+### Documentation
+
+- `docs/ARCHITECTURE.md` now documents the full spot ownership contract end to end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
+- `docs/SDK_INTEGRATION.md` now explicitly states the spot/futures split for `reduce_only` and the requirement that custom strategy exit helpers must not special-case away `position_id` on spot.
+
+---
+
 ## [3.1.2] — 2026-04-27
 
 ### SDK

@@ -269,6 +269,29 @@ though the venue account correctly reduced a LONG asset balance. Therefore
 > PG `live_trades.nt_position_id` must be the NT `position_id` on both
 > operator entries and operator exits/reductions.
 
+That invariant applies to strategy-native exits too. A spot strategy must
+not special-case away `position_id` when it submits its own SELL close.
+If it does, NT can open a phantom cache-side SHORT under the strategy,
+and the core `MARKET_EXIT_CHECK` timer will later BUY it back with the
+`MARKET_EXIT` tag. The permanent contract is:
+
+> Every managed spot exit keeps the same `nt_position_id` ownership key,
+> and only futures-style exits use `reduce_only=True`.
+
+The Apr 28 2026 ns4dca fix closed this gap in both layers:
+
+- SDK-managed operator closes/reduces keep `position_id` and drop
+  `reduce_only` on spot.
+- S11's local `_close_position()` now also binds the managed
+  `PositionId` on spot, including the PG fallback path when NT cache is
+  missing the position object.
+
+Operational cleanup (Path A) is intentionally simple because the bad
+state lives in the in-memory NT cache inside the strategy container:
+recreate the strategy container after deploying the ownership fix so any
+pre-existing phantom spot SHORTs disappear before `MARKET_EXIT_CHECK`
+can act on them again.
+
 ### 3.2.2 Operator retry / resubmit ownership
 
 Operator retries are entries, not exits, so they must establish ownership

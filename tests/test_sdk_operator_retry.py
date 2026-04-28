@@ -183,3 +183,4 @@ def test_pg_routed_reduce_submits_with_managed_position_id(monkeypatch):
     assert order.order_side == OrderSide.SELL
     assert order.quantity == pytest.approx(2437.98)
     assert str(submit_kwargs["position_id"]) == "LDOUSDT.BINANCE-S11-OPERATOR_RETRY-abc-LONG"
+    assert not hasattr(order, "reduce_only")
