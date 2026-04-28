@@ -419,6 +419,11 @@ where a force_exit on API3 spot LONG submitted a BUY instead of a SELL).
 PG-routed closes/reductions also submit with the row's
 `live_trades.nt_position_id` as the NT `position_id`; otherwise NT can
 record a spot SELL reduction as a new cache-side SHORT position.
+The helper does not require that `nt_position_id` itself start with an
+`InstrumentId` prefix: when strategies use custom ownership keys
+(`ATV11-BNB-1-LONG`, etc.), the SDK resolves the instrument from the row's
+logical `symbol` against the actor cache before falling back to any string
+prefix parsing.
 
 ```python
 # All three methods require ``register(actor=self)`` (or ``set_actor_ref(self)``).

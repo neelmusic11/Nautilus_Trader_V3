@@ -18,6 +18,7 @@ Dates: UTC
 ### SDK / tests
 
 - `tests/test_sdk_operator_retry.py` now locks the spot reduce contract: PG-routed spot reductions keep `position_id` but do not pass `reduce_only` into the order factory.
+- `_resolve_cached_instrument_id()` now matches logical base symbols (`BNB`) to cached instrument ids like `BNBUSDT-PERP.BINANCE`. This fixes the Apr 28 2026 AT-V11 reduce failure where PG-owned futures rows used custom `nt_position_id` values such as `ATV11-BNB-1-LONG`, and the SDK previously fell back to the non-instrument `ATV11` prefix.
 
 ### Documentation
 

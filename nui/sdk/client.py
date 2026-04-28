@@ -1474,19 +1474,28 @@ class NautilusUIClient:
             s = s[:-5]
         return s
 
+    @staticmethod
+    def _strip_quote_suffix(raw: str) -> str:
+        s = str(raw or "").upper().strip()
+        if s.endswith("USDT"):
+            s = s[:-4]
+        return s
+
     def _resolve_cached_instrument_id(self, symbol: str) -> Optional[str]:
         """Return a cached NT InstrumentId string matching a logical symbol."""
         actor = self._actor
         if actor is None:
             return None
         target = self._normalize_symbol(symbol)
+        target_base = self._strip_quote_suffix(target)
         try:
             instruments = actor.cache.instruments()
         except Exception:
             return None
         for inst in instruments:
             inst_id = str(getattr(inst, "id", inst))
-            if self._normalize_symbol(inst_id) == target:
+            inst_norm = self._normalize_symbol(inst_id)
+            if inst_norm == target or self._strip_quote_suffix(inst_norm) == target_base:
                 return inst_id
         return None
 

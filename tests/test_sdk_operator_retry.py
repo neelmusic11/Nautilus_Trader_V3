@@ -158,6 +158,28 @@ def test_lookup_pg_open_trade_resolves_futures_instrument_with_hyphen(monkeypatc
     assert row["instrument_id"] == "BTCUSDT-PERP.BINANCE"
 
 
+def test_lookup_pg_open_trade_resolves_custom_trade_key_via_symbol_cache(monkeypatch):
+    client = NautilusUIClient(strategy_id="S6", display_name="S6")
+    client._actor = SimpleNamespace(cache=_Cache("BNBUSDT-PERP.BINANCE"))
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: _LookupConn({
+            "id": 400,
+            "symbol": "BNB",
+            "venue": "BINANCE",
+            "qty": 0.48,
+            "pos_dir": 1,
+            "nt_position_id": "ATV11-BNB-1-LONG",
+        }),
+    )
+
+    row = client._lookup_pg_open_trade("ATV11-BNB-1-LONG")
+
+    assert row is not None
+    assert row["instrument_id"] == "BNBUSDT-PERP.BINANCE"
+
+
 def test_pg_routed_reduce_submits_with_managed_position_id(monkeypatch):
     client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
     actor = _Actor()
