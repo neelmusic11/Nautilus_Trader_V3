@@ -302,12 +302,32 @@ The Apr 28 2026 ns4dca fix closed this gap in both layers:
 - S11's local `_close_position()` now also binds the managed
   `PositionId` on spot, including the PG fallback path when NT cache is
   missing the position object.
+- Shared reconciliation now also repairs NT cache drift instead of only
+  correcting PG rows after the fact:
+  - `CACHE_MISSING`: Binance + PG agree a managed futures position exists,
+    but NT cache is flat. The bridge auto-adopts that position back into
+    cache using the existing `live_trades.nt_position_id`.
+  - `NT_ONLY_PHANTOM`: NT cache contains a position absent from both PG
+    and Binance. The bridge purges that cache-only phantom in-memory.
+  - Spot `PositionChanged(... side=SHORT ...)` events are ignored for PG
+    mutation so a phantom cache-side short cannot rewrite a managed spot
+    LONG row before reconciliation runs.
 
 Operational cleanup (Path A) is intentionally simple because the bad
 state lives in the in-memory NT cache inside the strategy container:
 recreate the strategy container after deploying the ownership fix so any
 pre-existing phantom spot SHORTs disappear before `MARKET_EXIT_CHECK`
 can act on them again.
+
+This keeps one execution path for retry / reduce / exit:
+
+1. Operator orders still route through the SDK and NT order factory.
+2. PG `live_trades` remains the ownership source of truth.
+3. Reconciliation repairs NT cache when cache truth drifts from PG + venue
+   truth.
+
+That is intentionally simpler than adding a second venue-native operator
+execution stack.
 
 ### 3.2.2 Operator retry / resubmit ownership
 

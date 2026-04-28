@@ -539,6 +539,17 @@ SELL reduce. Dropping `position_id` is worse: the venue balance reduces,
 but NT may open a phantom SHORT which the core `MARKET_EXIT_CHECK` timer
 later buys back.
 
+The shared runtime bridge now enforces the same contract after the fact:
+
+- `CACHE_MISSING`: PG + Binance agree a managed futures position exists,
+  but NT cache is flat. Reconciliation auto-adopts that position back into
+  cache using `live_trades.nt_position_id`.
+- `NT_ONLY_PHANTOM`: NT cache contains a position absent from both PG and
+  Binance. Reconciliation purges that cache-only position.
+- Spot `PositionChanged(... side=SHORT ...)` events do not mutate PG.
+  Phantom spot shorts are treated as cache corruption, not as legitimate
+  ownership updates.
+
 Custom strategy exit helpers must preserve that same contract. The Apr 28
 2026 S11 ns4dca fix corrected the last remaining local bypass: its
 strategy-native `_close_position()` now binds the managed `PositionId` on

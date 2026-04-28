@@ -7,6 +7,30 @@ Dates: UTC
 
 ---
 
+## [3.1.4] — 2026-04-28
+
+### Reconciliation / operator ownership
+
+- Added shared reconciliation detection for two previously unhandled cache-drift states:
+  - `CACHE_MISSING`: Binance + PG show a managed futures position, but NT cache is flat.
+  - `NT_ONLY_PHANTOM`: NT cache holds a position absent from both Binance and PG.
+- The shared bridge now auto-adopts `CACHE_MISSING` futures positions back into NT cache using the existing managed `live_trades.nt_position_id` instead of inventing a second ownership key.
+- The shared bridge now purges `NT_ONLY_PHANTOM` positions from NT cache with `cache.purge_position(..., purge_from_database=False)`.
+- Spot `PositionChanged(... side=SHORT ...)` events no longer rewrite `live_trades`; phantom spot shorts are treated as cache corruption and left for reconciliation/purge.
+
+### Exit / reduce / retry contract
+
+- The permanent contract is now consistent across retry, reduce, and force-exit: operator commands still flow through the SDK/NT execution path, PG `live_trades` remains the ownership source of truth, and reconciliation repairs NT cache drift instead of creating a second venue-native operator execution path.
+- Refactored bridge-side cache adoption into a reusable internal helper so manual `recon_adopt` commands and automatic reconciliation healing both use the same cache-injection path.
+
+### Tests / docs
+
+- Added `Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` to lock the new failure modes: cache-missing futures positions, NT-only phantom spot shorts, cache healing, and spot-short PG-mutation suppression.
+- `docs/ARCHITECTURE.md` and `docs/SDK_INTEGRATION.md` now document the reconciliation self-healing contract alongside the existing `position_id` / `reduce_only` ownership rules.
+- `STRATEGY_CHECKLIST.md` now explicitly requires shared reconciliation healing for live/demo strategies that rely on operator retry/reduce/exit.
+
+---
+
 ## [3.1.3] — 2026-04-28
 
 ### Strategy ownership
