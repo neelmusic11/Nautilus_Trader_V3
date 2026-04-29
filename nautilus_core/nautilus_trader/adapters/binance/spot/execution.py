@@ -14,6 +14,7 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+from decimal import Decimal
 
 import msgspec
 
@@ -37,11 +38,16 @@ from nautilus_trader.common.component import MessageBus
 from nautilus_trader.common.enums import LogColor
 from nautilus_trader.core.correctness import PyCondition
 from nautilus_trader.core.datetime import millis_to_nanos
+from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.execution.messages import BatchCancelOrders
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.model.enums import OrderType
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import order_type_to_str
 from nautilus_trader.model.enums import time_in_force_to_str
+from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.instruments import CurrencyPair
+from nautilus_trader.model.objects import Quantity
 from nautilus_trader.model.orders import Order
 
 
@@ -168,15 +174,140 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         self,
         symbol: str | None = None,
     ) -> list[PositionStatusReport]:
-        # Never cash positions
-        return []
+        if not self._binance_account_type.is_spot:
+            return []
+
+        instrument_id = self._get_cached_instrument_id(symbol) if symbol else None
+        return await self._generate_spot_position_reports_from_wallet(instrument_id)
 
     async def _get_binance_active_position_symbols(
         self,
         symbol: str | None = None,
     ) -> set[str]:
-        # Never cash positions
-        return set()
+        reports = await self._get_binance_position_status_reports(symbol=symbol)
+        return {report.instrument_id.symbol.value for report in reports if report.signed_decimal_qty != 0}
+
+    async def _generate_spot_position_reports_from_wallet(
+        self,
+        instrument_id: InstrumentId | None = None,
+    ) -> list[PositionStatusReport]:
+        account_info: BinanceSpotAccountInfo = await self._spot_http_account.query_spot_account_info(
+            recv_window=str(5000),
+        )
+        wallet_by_currency = self._wallet_balances_by_currency(account_info)
+
+        if instrument_id is not None:
+            instrument = self._cache.instrument(instrument_id)
+            if instrument is None:
+                raise RuntimeError(
+                    f"Cannot generate SPOT position report: instrument {instrument_id} not found in cache",
+                )
+            if not isinstance(instrument, CurrencyPair):
+                return []
+
+            return [
+                self._build_spot_position_report_from_wallet_balance(
+                    instrument=instrument,
+                    wallet_balance=wallet_by_currency.get(instrument.base_currency.code, Decimal(0)),
+                ),
+            ]
+
+        reports: list[PositionStatusReport] = []
+        for instrument in self._candidate_spot_report_instruments():
+            wallet_balance = wallet_by_currency.get(instrument.base_currency.code, Decimal(0))
+            if wallet_balance == 0:
+                continue
+
+            reports.append(
+                self._build_spot_position_report_from_wallet_balance(
+                    instrument=instrument,
+                    wallet_balance=wallet_balance,
+                ),
+            )
+
+        return reports
+
+    def _wallet_balances_by_currency(
+        self,
+        account_info: BinanceSpotAccountInfo,
+    ) -> dict[str, Decimal]:
+        wallet_by_currency: dict[str, Decimal] = {}
+        for balance in account_info.balances:
+            total = Decimal(balance.free or "0") + Decimal(balance.locked or "0")
+            if total == 0:
+                continue
+            wallet_by_currency[balance.asset] = wallet_by_currency.get(balance.asset, Decimal(0)) + total
+        return wallet_by_currency
+
+    def _candidate_spot_report_instruments(self) -> list[CurrencyPair]:
+        preferred: dict[str, CurrencyPair] = {}
+        ambiguous: set[str] = set()
+
+        for instrument in self._instrument_provider.get_all().values():
+            if not isinstance(instrument, CurrencyPair):
+                continue
+
+            base_code = instrument.base_currency.code
+            existing = preferred.get(base_code)
+            if existing is None:
+                preferred[base_code] = instrument
+                continue
+
+            # Prefer instruments the cache is actively tracking for this runtime.
+            existing_active = self._is_cached_spot_candidate(existing.id)
+            current_active = self._is_cached_spot_candidate(instrument.id)
+
+            if current_active and not existing_active:
+                preferred[base_code] = instrument
+            elif current_active == existing_active:
+                ambiguous.add(base_code)
+
+        reports: list[CurrencyPair] = []
+        for base_code, instrument in preferred.items():
+            if base_code in ambiguous and not self._is_cached_spot_candidate(instrument.id):
+                self._log.warning(
+                    f"Skipping ambiguous SPOT wallet balance mapping for base currency {base_code}",
+                )
+                continue
+            reports.append(instrument)
+
+        return reports
+
+    def _is_cached_spot_candidate(self, instrument_id: InstrumentId) -> bool:
+        return bool(
+            self._cache.positions_open(instrument_id=instrument_id)
+            or self._cache.orders_open(instrument_id=instrument_id)
+        )
+
+    def _build_spot_position_report_from_wallet_balance(
+        self,
+        instrument: CurrencyPair,
+        wallet_balance: Decimal,
+    ) -> PositionStatusReport:
+        try:
+            quantity = instrument.make_qty(str(abs(wallet_balance)), round_down=True)
+        except ValueError:
+            quantity = Quantity.zero(instrument.size_precision)
+
+        if quantity == 0:
+            return PositionStatusReport.create_flat(
+                account_id=self.account_id,
+                instrument_id=instrument.id,
+                size_precision=instrument.size_precision,
+                ts_init=self._clock.timestamp_ns(),
+                report_id=UUID4(),
+            )
+
+        return PositionStatusReport(
+            account_id=self.account_id,
+            instrument_id=instrument.id,
+            position_side=PositionSide.LONG,
+            quantity=quantity,
+            avg_px_open=None,
+            report_id=UUID4(),
+            ts_last=self._clock.timestamp_ns(),
+            ts_init=self._clock.timestamp_ns(),
+        )
 
     def _check_order_validity(self, order: Order) -> str | None:
         # Check order type valid

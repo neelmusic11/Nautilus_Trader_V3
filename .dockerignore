@@ -1,0 +1,5 @@
+*
+!runner/
+!runner/**
+!nautilus_core/
+!nautilus_core/**

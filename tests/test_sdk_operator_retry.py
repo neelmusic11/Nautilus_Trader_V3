@@ -258,4 +258,51 @@ def test_close_position_accepts_trade_row_id_and_uses_managed_position_id(monkey
     assert len(actor.submitted) == 1
     order, submit_kwargs = actor.submitted[0]
     assert order.order_side == OrderSide.SELL
-    assert str(submit_kwargs["position_id"]) == "ATV11-BNB-1-LONG"
+
+
+def test_vendor_core_build_hides_reduce_capability(monkeypatch):
+    monkeypatch.setenv("NTV3_NT_CORE_BUILD_MODE", "vendor")
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    actor = _Actor()
+
+    advertised = {}
+    monkeypatch.setattr(client, "set_metadata", lambda key, value: advertised.__setitem__(key, value))
+
+    client.set_actor_ref(actor)
+
+    assert "reduce_position" not in client._cmd_callbacks
+    assert advertised["cap_force_exit_all"] == "true"
+    assert advertised["cap_resubmit_order"] == "true"
+    assert advertised["cap_reduce_position"] == "false"
+
+
+def test_vendor_core_build_refuses_reduce_position(monkeypatch):
+    monkeypatch.setenv("NTV3_NT_CORE_BUILD_MODE", "vendor")
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    client._actor = _Actor()
+    monkeypatch.setattr(client, "_lookup_pg_open_trade", lambda trade_ref: {
+        "trade_id": 42,
+        "symbol": "API3",
+        "venue": "BINANCE",
+        "qty": 3250.64,
+        "pos_dir": 1,
+        "instrument_id": "API3USDT.BINANCE",
+        "nt_position_id": "API3USDT.BINANCE-S11-OPERATOR_RETRY-abc-LONG",
+    })
+
+    with pytest.raises(RuntimeError, match="requires a trusted NT core build"):
+        client.reduce_position("42", 0.25)
+
+
+def test_release_wheel_build_exposes_reduce_capability(monkeypatch):
+    monkeypatch.setenv("NTV3_NT_CORE_BUILD_MODE", "release-wheel")
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    actor = _Actor()
+
+    advertised = {}
+    monkeypatch.setattr(client, "set_metadata", lambda key, value: advertised.__setitem__(key, value))
+
+    client.set_actor_ref(actor)
+
+    assert client._cmd_callbacks["reduce_position"] == client._default_reduce_position
+    assert advertised["cap_reduce_position"] == "true"

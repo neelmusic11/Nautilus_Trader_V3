@@ -326,6 +326,96 @@ This keeps one execution path for retry / reduce / exit:
 3. Reconciliation repairs NT cache when cache truth drifts from PG + venue
    truth.
 
+There is now also a core-native Binance SPOT repair underneath that
+contract: NT's Binance spot execution client emits wallet-backed
+`PositionStatusReport`s for cash spot symbols instead of reporting no
+positions. That matters because the live execution engine already knows
+how to reconcile a cached cross-zero mismatch once it receives a real
+venue-side LONG quantity. The missing piece was venue truth for spot,
+not another wrapper around reduce/exit commands.
+
+So the permanent stack for Binance SPOT is now:
+
+1. SDK/strategy submits the managed SELL reduce with the existing
+   `PositionId`.
+2. Binance wallet balances become the venue truth source for spot.
+3. NT core generates spot `PositionStatusReport`s from those balances.
+4. NT live reconciliation can repair a phantom cache-side SHORT back to
+   the correct venue LONG without relying on PG-only after-the-fact fixes.
+
+The same universal rule applies to the database boundary:
+
+> `live_trades.qty` is venue/reconciliation owned.
+
+Heartbeat and mark-to-market refresh may update `current_price`,
+`upnl_usdt`, and `last_price_ts`, but they must not rewrite quantity.
+That keeps one source of truth for sizing and prevents PG churn where a
+later heartbeat overwrites a reconciled spot quantity from stale or
+corrupt NT cache state.
+
+This applies equally to bridge-level mark-price persistence. The bridge
+may persist mark/uPnL for UI/API freshness, but it must not synthesize,
+backfill, or "helpfully" preserve `qty` from cache snapshots.
+
+Apr 29 2026 hardening extends that same rule to the event boundary:
+
+> `PositionChanged` is local cache state, not venue truth.
+
+The bridge therefore no longer projects open-position size from
+`PositionChanged.quantity`. The authoritative path is:
+
+1. NT execution clients emit `PositionStatusReport`s.
+2. The live execution engine reconciles those reports and publishes native
+   `reports.execution.*` / `reports.execution.*.*` messages.
+3. `NUIBridgeActor` projects `live_trades.qty`, `direction`, `side`,
+   `pos_dir`, and `entry_price` from those native execution reports.
+4. `PositionChanged` may still refresh non-authoritative fields such as
+   `upnl_usdt`, but it does not own size.
+
+The periodic reconciliation timer follows the same rule. It requests
+NT-native execution mass status first and waits for a fresh native
+snapshot before applying PG reconciliation actions. Direct Binance
+position fetch is no longer the primary open-position truth writer.
+
+Apr 29 2026 tightens the native snapshot contract further:
+
+- `ExecutionMassStatus` with zero position reports is a valid flat venue
+  snapshot, not a missing snapshot.
+- The bridge clears its cached native position rows on each mass-status
+  event and timestamps the mass-status itself, so old positions cannot
+  survive a flat response.
+- `VENUE_POSITIONS_SNAPSHOT.available=True` now means "native snapshot was
+  received," even when `positions_total=0`.
+
+That distinction matters operationally because a flat venue snapshot
+should close the reconciliation loop, while a missing snapshot should
+leave the loop pending.
+
+The live execution engine now also uses NT-native position truth more
+aggressively during periodic consistency checks. For a netting-mode
+discrepancy it now:
+
+1. Requests a fresh instrument-specific `PositionStatusReport`.
+2. Reconciles that report immediately through NT's native netting
+   reconciliation path.
+3. Falls back to missing-fill history search only if the native repair
+   report is unavailable or the discrepancy remains unresolved.
+
+This gives one native repair path for the three important drift classes:
+
+- same-side qty mismatch
+- cache missing / venue open
+- NT-only phantom / venue flat
+
+Build/deploy contract:
+
+- The supported runtime is a runner image built from the local vendored
+  `nautilus_core/` tree.
+- GHCR images should be produced from that same local-core build path.
+- Vendor NT runtime fallback is intentionally fail-soft: managed
+  `reduce_position` and native execution reconciliation are disabled
+  rather than running on a partially compatible core.
+
 That is intentionally simpler than adding a second venue-native operator
 execution stack.
 

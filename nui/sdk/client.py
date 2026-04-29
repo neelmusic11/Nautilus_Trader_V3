@@ -86,6 +86,15 @@ class NautilusUIClient:
 
     # ── Internal DB helpers ──────────────────────────────────────────────────
 
+    @staticmethod
+    def _nt_core_build_mode() -> str:
+        raw = str(os.environ.get("NTV3_NT_CORE_BUILD_MODE", "vendor") or "vendor").strip().lower()
+        return raw or "vendor"
+
+    @classmethod
+    def _supports_managed_reduce_and_reconciliation(cls) -> bool:
+        return cls._nt_core_build_mode() in {"local", "release-wheel"}
+
     def _get_dsn(self) -> str:
         """Resolve PostgreSQL DSN: db_path field → POSTGRES_DSN env → POSTGRES_DSN_FILE secret."""
         if self.db_path and (
@@ -1325,18 +1334,29 @@ class NautilusUIClient:
 
         defaults = {
             "force_exit":      self._default_force_exit,
-            "reduce_position": self._default_reduce_position,
             "resubmit_order":  self._default_resubmit_order,
         }
+        if self._supports_managed_reduce_and_reconciliation():
+            defaults["reduce_position"] = self._default_reduce_position
         for cmd, fn in defaults.items():
             self._cmd_callbacks.setdefault(cmd, fn)
 
         try:
             self.set_metadata("cap_force_exit_all", "true")
-            self.set_metadata("cap_reduce_position", "true")
             self.set_metadata("cap_resubmit_order", "true")
+            self.set_metadata(
+                "cap_reduce_position",
+                "true" if self._supports_managed_reduce_and_reconciliation() else "false",
+            )
         except Exception as exc:
             _log.debug(f"[SDK] cap flag advertise failed: {exc}")
+
+        if not self._supports_managed_reduce_and_reconciliation():
+            _log.warning(
+                "[SDK] Managed reduce disabled: NTV3_NT_CORE_BUILD_MODE=%s. "
+                "Use a local or release-wheel NT core build for reduce/reconciliation support.",
+                self._nt_core_build_mode(),
+            )
 
         _log.info(
             "[SDK] Actor ref set — default handlers wired for: "
@@ -1410,6 +1430,11 @@ class NautilusUIClient:
         ignored by the venue but the order quantity is still capped at
         the open position size, so it can't go short.
         """
+        if not self._supports_managed_reduce_and_reconciliation():
+            raise RuntimeError(
+                "reduce_position requires a trusted NT core build (local or release-wheel). "
+                "Vendor NT runtime mode disables managed reduce/reconciliation."
+            )
         return self.close_position(trade_id, fraction=fraction, reduce_only=True)
 
     def close_all_positions(

@@ -196,6 +196,7 @@ git pull
 git pull
 # Optionally pin a specific version
 NT_V3_VERSION=v3.1.0
+NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.0
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -206,6 +207,7 @@ download. `up -d` then replaces containers one at a time, healthcheck-gated.
 ### Rollback
 
 ```bash
+NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.0.0 \
 NT_V3_VERSION=v3.0.0 \
   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d

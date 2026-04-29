@@ -33,6 +33,20 @@ def test_l1_workflow_builds_all_4_images():
         assert f"name: {img}" in wf, f"Workflow must build {img}"
 
 
+def test_l1_workflow_builds_and_publishes_nt_core_wheels():
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "build-nt-core-wheels:" in wf
+    assert "Dockerfile.ntcore-wheel" in wf
+    assert "softprops/action-gh-release" in wf
+    assert "SHA256SUMS.txt" in wf
+
+
+def test_l1_runner_image_uses_release_wheel_mode():
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "NT_CORE_BUILD_MODE=release-wheel" in wf
+    assert "context: ." in wf
+
+
 def test_l1_workflow_pushes_multiarch():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "linux/amd64" in wf
@@ -81,6 +95,7 @@ def test_l2_prod_override_uses_ghcr_for_every_buildable_service():
         assert f"  {svc}:" in text, f"prod override must remap {svc}"
     # Each service line points at ghcr.io
     assert text.count("ghcr.io/${GHCR_OWNER") >= 3
+    assert "NT_V3_RUNNER_IMAGE" in text
 
 
 def test_l2_prod_override_requires_ghcr_owner():

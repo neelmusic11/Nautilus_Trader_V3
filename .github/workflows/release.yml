@@ -1,27 +1,17 @@
-name: Release — build & push images
-
-# Triggers on a tag matching v* (e.g. v3.0.0, v3.1.0-rc1).
-# Builds all 4 platform images for amd64 + arm64 and pushes to GHCR with:
-#   - the exact version tag (vX.Y.Z)
-#   - the major-minor tag (vX.Y) [stable releases only]
-#   - the major tag (vX)         [stable releases only]
-#   - `stable`                    [stable releases only]
-#   - `develop`                   [pre-release tags, e.g. v3.0.0-rc1]
-#
-# Manual dispatch is also enabled so you can re-cut images without retagging.
+name: Release — build canonical NT core artifacts + push images
 
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag (e.g. v3.0.0). Must already exist on this commit.'
+        description: "Version tag (e.g. v3.1.0). Must already exist on this commit."
         required: true
 
 permissions:
-  contents: read
+  contents: write
   packages: write
   attestations: write
   id-token: write
@@ -30,9 +20,96 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  prepare:
+    name: Resolve release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+    steps:
+      - name: Resolve tag inputs
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VERSION="${{ inputs.tag }}"
+          else
+            VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" =~ -[a-z]+ ]]; then
+            echo "channel=develop" >> "$GITHUB_OUTPUT"
+          else
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-nt-core-wheels:
+    name: nt-core wheel (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU (multi-arch)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build canonical nt-core wheel
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./runner/Dockerfile.ntcore-wheel
+          platforms: ${{ matrix.platform }}
+          outputs: type=local,dest=/tmp/ntcore-wheel/${{ matrix.arch }}
+          cache-from: type=gha,scope=ntcore-wheel-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=ntcore-wheel-${{ matrix.arch }}
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ntcore-wheel-${{ matrix.arch }}
+          path: /tmp/ntcore-wheel/${{ matrix.arch }}/nautilus_trader-*.whl
+          if-no-files-found: error
+
+  publish-nt-core-wheels:
+    name: Publish nt-core wheels
+    runs-on: ubuntu-latest
+    needs: [prepare, build-nt-core-wheels]
+    steps:
+      - name: Download wheel artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ntcore-wheel-*
+          path: /tmp/ntcore-wheels
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd /tmp/ntcore-wheels
+          sha256sum nautilus_trader-*.whl > SHA256SUMS.txt
+
+      - name: Publish wheel assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.version }}
+          files: |
+            /tmp/ntcore-wheels/nautilus_trader-*.whl
+            /tmp/ntcore-wheels/SHA256SUMS.txt
+
   build:
     name: ${{ matrix.image.name }}
     runs-on: ubuntu-latest
+    needs: [prepare, build-nt-core-wheels]
     strategy:
       fail-fast: false
       matrix:
@@ -40,15 +117,24 @@ jobs:
           - name: nt-v3-manager
             context: ./nui
             dockerfile: ./nui/manager/Dockerfile
+            build_args: ""
+            needs_wheels: false
           - name: nt-v3-binance-data-updater
             context: ./ops/binance-data-updater
             dockerfile: ./ops/binance-data-updater/Dockerfile
+            build_args: ""
+            needs_wheels: false
           - name: nt-v3-health-monitor
             context: ./ops/health-monitor
             dockerfile: ./ops/health-monitor/Dockerfile
+            build_args: ""
+            needs_wheels: false
           - name: nt-v3-nautilus-runner
-            context: ./runner
+            context: .
             dockerfile: ./runner/Dockerfile
+            build_args: |
+              NT_CORE_BUILD_MODE=release-wheel
+            needs_wheels: true
 
     steps:
       - name: Checkout
@@ -60,6 +146,20 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Download amd64 nt-core wheel
+        if: matrix.image.needs_wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: ntcore-wheel-amd64
+          path: runner/wheelhouse/amd64
+
+      - name: Download arm64 nt-core wheel
+        if: matrix.image.needs_wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: ntcore-wheel-arm64
+          path: runner/wheelhouse/arm64
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -67,33 +167,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Resolve tag inputs
-        id: tags
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="${{ inputs.tag }}"
-          else
-            VERSION="${GITHUB_REF#refs/tags/}"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # Pre-releases (e.g. v3.0.0-rc1) are tagged `develop`; stable tags get
-          # the full v/v.Y/v.Y.Z + `stable` ladder.
-          if [[ "$VERSION" =~ -[a-z]+ ]]; then
-            echo "channel=develop" >> "$GITHUB_OUTPUT"
-          else
-            echo "channel=stable" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Compute Docker tags
         id: docker_tags
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
           tags: |
-            type=raw,value=${{ steps.tags.outputs.version }}
-            type=raw,value=${{ steps.tags.outputs.channel }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.tags.outputs.channel == 'stable' }}
-            type=semver,pattern={{major}},enable=${{ steps.tags.outputs.channel == 'stable' }}
+            type=raw,value=${{ needs.prepare.outputs.version }}
+            type=raw,value=${{ needs.prepare.outputs.channel }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.prepare.outputs.channel == 'stable' }}
+            type=semver,pattern={{major}},enable=${{ needs.prepare.outputs.channel == 'stable' }}
 
       - name: Build & push (multi-arch)
         id: push
@@ -105,8 +188,9 @@ jobs:
           push: true
           tags: ${{ steps.docker_tags.outputs.tags }}
           labels: ${{ steps.docker_tags.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: ${{ matrix.image.build_args }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
       - name: Generate provenance attestation
         uses: actions/attest-build-provenance@v1

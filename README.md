@@ -48,7 +48,7 @@ cd NT-V3
 ./scripts/bootstrap.sh        # install Docker (Linux) — skip if already installed
 ./scripts/init-secrets.sh     # interactive: passwords, optional Telegram, optional Binance keys
 ./scripts/preflight.sh        # verify hosts ports + secret files
-./scripts/start.sh            # build, bring platform up, auto-include strategies.d/*.yml
+./scripts/start.sh            # LOCAL NT core build by default; brings platform up and auto-includes strategies.d/*.yml
 ```
 
 Open **http://localhost:${NT_V3_MANAGER_PORT:-8095}** → log in with the
@@ -105,20 +105,34 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Symptom → fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | Docker / compose ref | [docs/DOCKER_COMMANDS.md](docs/DOCKER_COMMANDS.md) |
 | Vendored NT core | [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) |
+| Canonical NT core release checklist | [docs/NT_CORE_RELEASE_CHECKLIST.md](docs/NT_CORE_RELEASE_CHECKLIST.md) |
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
 
 ## Two install paths
 
-1. **Build from source (default)** — `./scripts/start.sh` builds every image
-   locally from the cloned repo. Best for hackers and small deploys.
+1. **Build from source (default, required for managed reduce/reconciliation)** —
+   `./scripts/start.sh` builds every image locally from the cloned repo,
+   including a source install of the vendored `nautilus_core/` into the
+   strategy runner image.
+   This is the only supported runtime for operator `reduce_position` and
+   native execution reconciliation.
 2. **Pull pre-built (production)** — once your fork has cut a tagged release
    via GitHub Actions (see [docs/RELEASING.md](docs/RELEASING.md)), operators
-   pull from GHCR:
+   pull the GHCR images that were built from this repo's canonical NT core
+   wheels:
    ```bash
    GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.0 \
+   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.0 \
      docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
    ```
+
+> **Critical checkpoint:** trusted runtimes are `local` and `release-wheel`.
+> If you bypass those and force a vendor NT runtime, managed
+> `reduce_position` and execution reconciliation are disabled by design. Do not
+> run live/demo operator reductions on a vendor NT runtime. If an operator
+> pulls a pre-built vendor image directly, they must leave
+> reduce/reconciliation workflows off until they return to a trusted runtime.
 
 ## Make targets
 

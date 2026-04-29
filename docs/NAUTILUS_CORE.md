@@ -42,14 +42,10 @@ nautilus_core/
 └── VENDORED_FROM.md          ← Provenance: source URL, commit hash, date
 ```
 
-The strategy's Docker image installs this via:
-
-```bash
-pip install -e /app/nautilus_core
-```
-
-This means strategies get exactly the version NT-V3 was tested against —
-not whatever `pip install nautilus-trader` resolves to at build time.
+The strategy runner now builds and installs the vendored NT core from local
+source by default. Strategies therefore get exactly the NT core version and fixes
+that NT-V3 was tested against — not whatever `pip install nautilus-trader`
+resolves to at build time.
 
 ---
 
@@ -59,18 +55,22 @@ not whatever `pip install nautilus-trader` resolves to at build time.
 |---------|-------------------|
 | PyPI releases lag behind bugfixes | Ship the exact tested commit |
 | `pip install` output changes over time | Reproducible: same bytes every build |
-| Rust extension wheels are pre-built in NT releases | Vendoring ships the Python layer; Rust extensions come from PyPI wheels |
+| Rust extension binaries are pre-built in NT releases | Vendoring builds the local NT core inside the runner image so Python and Rust changes stay in sync |
 | Network availability during image builds | Source is in the repo; no PyPI needed |
 | Audit trail | `VENDORED_FROM.md` records source URL, commit, and date |
 
-**Rust extensions:** NautilusTrader ships Rust-compiled `.so` extension
-modules. The vendored `nautilus_core/` is the Python layer only. The
-Dockerfile still installs the `nautilus-trader` PyPI wheel to obtain the
-pre-built Rust `.so` files, then overlays the vendored Python source on top.
+**Rust extensions:** the runner Docker build compiles and installs the local
+vendored `nautilus_core/` from source into the runner image, so Python and Rust
+changes ship together as one runtime artifact.
 
-This is the "best path" approach:
-1. `pip install nautilus-trader==1.224.0` — gets Rust `.so` extensions.
-2. `pip install -e /app/nautilus_core` — overlays vendored Python source.
+Vendor fallback still exists as an explicit emergency path, but it is not
+feature-equivalent. Trusted runtimes are:
+
+- `local` — local source build from vendored `nautilus_core/`
+- `release-wheel` — CI-built canonical wheel from vendored `nautilus_core/`
+
+In `vendor` mode the platform disables managed `reduce_position` and native
+execution reconciliation.
 
 ---
 
@@ -94,14 +94,17 @@ NautilusTrader is used by:
      are importable without a PyPI install.
 
 ```
-Strategy container (user-managed)
+Strategy runner image
   │
-  ├── pip install -e /app/nautilus_core   ← vendored Python layer
-  ├── pip install nautilus-trader==1.224.0 ← Rust .so extensions
-  │
-  └── from nautilus_trader.common.actor import Actor
-      from shared.nui_bridge_actor import NuiBridgeActor
+  ├── build local nautilus_core from this repo
+  ├── install it into the runtime image during docker build
+  └── run strategies against the exact vendored NT core
 ```
+
+> **Critical checkpoint:** if a user cannot use a trusted NT core runtime
+> (`local` or `release-wheel`) and explicitly falls back to a vendor NT
+> runtime, they must not expect managed `reduce_position` or native
+> reconciliation to work. NT-V3 disables those workflows in vendor mode.
 
 ---
 

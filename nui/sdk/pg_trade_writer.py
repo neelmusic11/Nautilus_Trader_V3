@@ -313,18 +313,22 @@ class PgTradeWriter:
 
     def update_open_upnl(
         self,
-        updates: list[tuple[str, float, float, float, str, str]],
+        updates: list[tuple[str, float, float, str, str]],
     ) -> None:
         """Batch-update open live_trades rows with current price + uPnL.
 
         ``updates`` is a list of tuples:
-            (nt_position_id, current_price, upnl_usdt, qty, symbol, side)
+            (nt_position_id, current_price, upnl_usdt, symbol, side)
 
         Primary match: (strategy_id, nt_position_id). Fallback: if the primary
         affects 0 rows AND there is exactly one NULL-pid open row for
         (strategy_id, symbol, side), backfill that row's nt_position_id and
         update it. This drains pre-C9.7 rows on first heartbeat after restart
         without spoofing duplicates.
+
+        Quantity is intentionally not updated here. `live_trades.qty` is
+        venue/reconciliation owned; mark-to-market refresh only updates price
+        and uPnL fields.
 
         Partial failures are logged but do not raise.
         """
@@ -333,7 +337,7 @@ class PgTradeWriter:
         now_ts = datetime.now(timezone.utc)
         try:
             with self._conn.cursor() as cur:
-                for nt_pid, current_price, upnl_usdt, qty, symbol, side in updates:
+                for nt_pid, current_price, upnl_usdt, symbol, side in updates:
                     if not nt_pid:
                         continue
                     # Normalize caller's side to PG's order-side convention.
@@ -345,14 +349,12 @@ class PgTradeWriter:
                         UPDATE live_trades
                            SET current_price = %s,
                                upnl_usdt     = %s,
-                              qty           = CASE
-                                  WHEN %s > 0 THEN %s ELSE qty END,
                                last_price_ts = %s
                          WHERE strategy_id    = %s
                            AND nt_position_id = %s
                            AND status         = 'open'
                         """,
-                        (current_price, upnl_usdt, qty, qty, now_ts,
+                        (current_price, upnl_usdt, now_ts,
                          self._strategy_id, nt_pid),
                     )
                     if cur.rowcount > 0:
@@ -379,8 +381,6 @@ class PgTradeWriter:
                            SET nt_position_id = %s,
                                current_price  = %s,
                                upnl_usdt      = %s,
-                              qty            = CASE
-                                  WHEN %s > 0 THEN %s ELSE qty END,
                                last_price_ts  = %s
                          WHERE strategy_id    = %s
                            AND symbol         = %s
@@ -388,7 +388,7 @@ class PgTradeWriter:
                            AND status         = 'open'
                            AND nt_position_id IS NULL
                         """,
-                        (nt_pid, current_price, upnl_usdt, qty, qty, now_ts,
+                        (nt_pid, current_price, upnl_usdt, now_ts,
                          self._strategy_id, symbol, pos_dir),
                     )
             self._conn.commit()

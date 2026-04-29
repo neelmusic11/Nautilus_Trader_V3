@@ -1609,7 +1609,8 @@ impl ExecutionClient for BinanceFuturesExecutionClient {
         &self,
         cmd: &GeneratePositionStatusReports,
     ) -> anyhow::Result<Vec<PositionStatusReport>> {
-        let symbol = cmd.instrument_id.map(|id| id.symbol.to_string());
+        let instrument_id = cmd.instrument_id;
+        let symbol = instrument_id.map(|id| id.symbol.to_string());
 
         let mut builder = BinancePositionRiskParamsBuilder::default();
 
@@ -1640,6 +1641,29 @@ impl ExecutionClient for BinanceFuturesExecutionClient {
             {
                 reports.push(report);
             }
+        }
+
+        if reports.is_empty()
+            && let Some(instrument_id) = instrument_id
+        {
+            let size_precision = self
+                .core
+                .cache()
+                .instrument(&instrument_id)
+                .map(|instrument| instrument.size_precision())
+                .unwrap_or(8);
+            let ts_now = self.clock.get_time_ns();
+            reports.push(PositionStatusReport::new(
+                self.core.account_id,
+                instrument_id,
+                PositionSideSpecified::Flat,
+                Quantity::zero(size_precision),
+                ts_now,
+                ts_now,
+                Some(UUID4::new()),
+                None,
+                None,
+            ));
         }
 
         Ok(reports)

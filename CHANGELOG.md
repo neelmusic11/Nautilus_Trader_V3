@@ -7,6 +7,151 @@ Dates: UTC
 
 ---
 
+## [3.1.7] — 2026-04-29
+
+### Local NT core build is now the default runner contract
+
+- `runner/Dockerfile` now builds and installs a local `nautilus_core` wheel by
+  default instead of installing the upstream wheel and overlaying a few Python
+  files.
+- Canonical release flow now builds `nautilus_trader` wheels from the vendored
+  `nautilus_core/` in CI, uploads them to GitHub Releases with checksums, and
+  builds the GHCR runner image from those exact wheels in `release-wheel` mode.
+- Trusted NT runtimes are now `local` and `release-wheel`; `vendor` remains an
+  explicit degraded fallback.
+- `scripts/start.sh` now passes `NT_CORE_BUILD_MODE=local` by default and
+  requires an explicit `NTV3_ALLOW_VENDOR_NT_CORE=1` acknowledgment before a
+  vendor NT runtime can be built.
+- Vendor NT runtime fallback is intentionally degraded: managed
+  `reduce_position` and execution reconciliation are disabled at runtime.
+
+### Native snapshot semantics
+
+- A native `ExecutionMassStatus` with zero position reports is now treated as
+  a valid flat venue snapshot, not as "no snapshot available."
+- `NUIBridgeActor` clears its cached native position snapshot on each mass
+  status, records a mass-status timestamp even when the venue is flat, and
+  publishes `VENUE_POSITIONS_SNAPSHOT.available=True` with
+  `positions_total=0` for flat snapshots.
+- This removes the stale-snapshot failure mode where an empty venue response
+  left old spot/futures positions resident in bridge memory and caused
+  restart-time reconciliation churn.
+
+### NT-core native netting repair
+
+- The live execution engine now attempts native per-instrument position repair
+  before falling back to missing-fill history search during periodic position
+  consistency checks.
+- For netting-mode discrepancies, the engine now queries a fresh native
+  `PositionStatusReport` for the instrument and reconciles it immediately for:
+  - same-side qty mismatch
+  - `CACHE_MISSING` / venue-open cache-flat
+  - `NT_ONLY_PHANTOM` / cache-open venue-flat
+- Missing-fill search remains the fallback path only when the native repair
+  report is unavailable or did not resolve the discrepancy.
+
+### Adapter contract hardening
+
+- Binance spot native execution now synthesizes wallet-backed
+  `PositionStatusReport`s directly in the native adapter path used by mass
+  status generation.
+- Binance futures instrument-specific position queries now emit an explicit
+  `FLAT` `PositionStatusReport` when the venue has no open position for the
+  requested instrument, instead of returning an empty list.
+- This standardizes the contract consumed by the live execution engine:
+  instrument-specific position queries must return venue truth, including flat.
+
+### Verification
+
+- `cargo check --manifest-path nautilus_core/Cargo.toml`
+- `uv run --active --no-sync build.py`
+- `python3 -m pytest -q Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` -> `8 passed`
+- Built-package tests with `-p no:rerunfailures`:
+  - `nautilus_core/tests/unit_tests/live/test_execution_recon.py` targeted native-repair regressions -> `3 passed`
+  - `nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py` targeted spot position-report regressions -> `3 passed`
+  - `nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py` targeted futures flat-report regression -> `1 passed`
+
+---
+
+## [3.1.6] — 2026-04-29
+
+### Native venue-truth projection
+
+- `NUIBridgeActor` no longer treats `PositionChanged` as authoritative for
+  open-position size. That event now refreshes only non-authoritative live
+  fields such as `upnl_usdt`.
+- Open-position `live_trades.qty`, `direction`, `side`, `pos_dir`, and
+  `entry_price` are now projected from NT-native `PositionStatusReport`
+  / `ExecutionMassStatus` data instead of from local cache-side position
+  mutations.
+- The bridge now subscribes to `reports.execution.*` and
+  `reports.execution.*.*`, captures native venue reports, updates PG from
+  those reports, and publishes venue snapshots for the manager/UI from the
+  same native report cache.
+
+### Native reconciliation trigger path
+
+- Periodic bridge reconciliation no longer fetches Binance position state
+  directly as its primary truth source.
+- The bridge now requests NT execution-engine reconciliation first and waits
+  for a fresh native mass-status snapshot before applying PG reconciliation
+  actions.
+- This prevents restart-time and post-reduce corrections from racing ahead of
+  venue truth and eliminates the PG churn loop where cache-side
+  `PositionChanged` could poison `live_trades` before reconciliation ran.
+
+### Verification
+
+- Added bridge regression coverage proving:
+  - `PositionChanged` does not mutate `live_trades.qty`
+  - native position reports do mutate `live_trades.qty`
+- Focused regression suite: `6 passed`
+- `ruff check` clean
+- `py_compile` clean on both bridge copies
+
+---
+
+## [3.1.5] — 2026-04-28
+
+### NT core / Binance spot reconciliation
+
+- Added a native NT-core fix for Binance `SPOT` account reconciliation: the
+  Binance spot execution client now generates `PositionStatusReport`s from
+  wallet balances instead of returning no spot positions.
+- Instrument-specific spot position queries now map the base-asset wallet
+  balance directly to the requested `CurrencyPair` and emit a LONG/FLAT
+  venue report at NT-core level.
+- Global spot position queries now emit wallet-backed reports for loaded
+  `CurrencyPair`s, with ambiguity protection when multiple loaded markets
+  share the same base asset and NT cache is not actively tracking one of
+  them.
+- This enables NT core's existing cross-zero reconciliation path to repair a
+  cached phantom spot SHORT back to the venue-reported LONG, instead of
+  leaving spot reconciliation blind and forcing PG-side correction loops.
+
+### Verification
+
+- Added Binance spot adapter regression tests covering:
+  - instrument-specific wallet-backed spot position reports
+  - global wallet-backed spot position reports for multiple spot symbols
+- Re-ran NT core's existing cross-zero reconciliation unit test to confirm
+  the execution engine path used by the new spot reports remains correct.
+
+### Universal state ownership hardening
+
+- `live_trades.qty` is now explicitly single-writer: mark-to-market / uPnL
+  refresh no longer mutates quantity in `PgTradeWriter.update_open_upnl()`.
+- Bridge mark-price persistence no longer backfills `live_trades.qty` from
+  cached NT position snapshots. Mark-price refresh updates only
+  `current_price`, `upnl_usdt`, and `last_price_ts`.
+- Venue truth and reconciliation remain the only legitimate writers of open
+  position quantity. This removes the PG churn loop where a heartbeat path
+  could rewrite a reconciled spot quantity back from corrupt NT cache state.
+- S11's PG hardening path now only forwards price/uPnL refresh updates; it
+  no longer sends quantity through the heartbeat update contract.
+
+---
+
 ## [3.1.4] — 2026-04-28
 
 ### Reconciliation / operator ownership

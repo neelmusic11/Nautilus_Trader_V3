@@ -480,6 +480,11 @@ before `register()` is preserved, and `set_command_callback()` after
 `cap_reduce_position`, and `cap_resubmit_order` so the dashboard enables
 the corresponding row actions.
 
+> **Build checkpoint:** `cap_reduce_position` is advertised only when the
+> runtime was built from a trusted NT core runtime
+> (`NTV3_NT_CORE_BUILD_MODE=local` or `release-wheel`). Vendor NT runtime
+> fallback disables managed reduce/reconciliation by design.
+
 Legacy strategies that omit `actor=` keep working with the old
 no-default behaviour and can opt in later by adding `set_actor_ref(self)`
 manually after `register()`.
@@ -549,6 +554,65 @@ The shared runtime bridge now enforces the same contract after the fact:
 - Spot `PositionChanged(... side=SHORT ...)` events do not mutate PG.
   Phantom spot shorts are treated as cache corruption, not as legitimate
   ownership updates.
+
+That shared guard is no longer the only safety net on Binance SPOT. NT
+core now supplies venue truth for spot reconciliation by generating
+wallet-backed `PositionStatusReport`s in the Binance spot execution
+client. Once those reports exist, the live execution engine's existing
+cross-zero reconciliation path can repair a cached phantom SHORT back to
+the venue-reported LONG. In other words, the durable fix is now native
+to NT's own reconciliation loop, not just PG-side suppression.
+
+The database contract is hardened the same way: PG mark/uPnL refresh is
+not allowed to mutate `live_trades.qty`. Quantity is venue/reconciliation
+owned. This prevents strategy heartbeat code from reintroducing stale
+cache sizing after NT core and reconciliation have already corrected the
+position.
+
+The same rule applies to bridge-side mark-price persistence. Bridge
+refresh paths may update price/uPnL timestamps, but they must not
+backfill `qty` from NT cache snapshots.
+
+Apr 29 2026 extends that contract to `PositionChanged` itself:
+
+- `PositionChanged` is treated as local cache state.
+- `live_trades.qty`, `direction`, `side`, `pos_dir`, and `entry_price`
+  are projected from NT-native `PositionStatusReport` /
+  `ExecutionMassStatus` messages on `reports.execution.*`.
+- The bridge now requests native execution reconciliation first and waits
+  for a fresh native mass-status snapshot before applying PG-side
+  reconciliation actions.
+
+Apr 29 2026 also hardens the native snapshot / repair contract:
+
+- A native `ExecutionMassStatus` with zero position reports is treated as a
+  valid flat snapshot, not as "no snapshot."
+- The bridge clears its cached native position map on each mass-status
+  event, so stale positions cannot survive a flat venue response.
+- `VENUE_POSITIONS_SNAPSHOT.available=True` therefore means "native venue
+  snapshot received," even when `positions_total=0`.
+
+The live execution engine now applies the same native-first rule during
+periodic position consistency checks:
+
+1. Detect discrepancy between cache and venue truth.
+2. Query a fresh instrument-specific native `PositionStatusReport`.
+3. Reconcile that report immediately through NT netting reconciliation.
+4. Only then fall back to missing-fill history search if the discrepancy
+   still remains.
+
+This is the universal repair order for:
+
+- same-side qty mismatch
+- `CACHE_MISSING` / venue open, cache flat
+- `NT_ONLY_PHANTOM` / cache open, venue flat
+
+The adapter contract underneath this is now explicit:
+
+- Spot adapters without native venue positions must synthesize
+  `PositionStatusReport`s from wallet truth.
+- Instrument-specific position queries must return an explicit `FLAT`
+  report when the venue has no open position for that instrument.
 
 Custom strategy exit helpers must preserve that same contract. The Apr 28
 2026 S11 ns4dca fix corrected the last remaining local bypass: its

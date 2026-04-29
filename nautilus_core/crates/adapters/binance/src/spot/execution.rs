@@ -16,6 +16,7 @@
 //! Live execution client implementation for the Binance Spot adapter.
 
 use std::{
+    collections::{HashMap, HashSet},
     future::Future,
     sync::Mutex,
     time::{Duration, Instant},
@@ -40,16 +41,18 @@ use nautilus_core::{
 use nautilus_live::{ExecutionClientCore, ExecutionEventEmitter};
 use nautilus_model::{
     accounts::AccountAny,
-    enums::OmsType,
+    enums::{OmsType, PositionSideSpecified},
     events::{
         AccountState, OrderAccepted, OrderCancelRejected, OrderCanceled, OrderEventAny,
         OrderModifyRejected, OrderRejected, OrderUpdated,
     },
     identifiers::{AccountId, ClientId, Venue, VenueOrderId},
+    instruments::{CurrencyPair, Instrument, InstrumentAny},
     orders::Order,
     reports::{ExecutionMassStatus, FillReport, OrderStatusReport, PositionStatusReport},
-    types::{AccountBalance, MarginBalance},
+    types::{AccountBalance, MarginBalance, Quantity},
 };
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -144,6 +147,130 @@ impl BinanceSpotExecutionClient {
         );
 
         Ok(())
+    }
+
+    fn wallet_balances_by_currency(
+        &self,
+        account_state: &AccountState,
+    ) -> HashMap<String, Decimal> {
+        let mut wallet_by_currency: HashMap<String, Decimal> = HashMap::new();
+        for balance in &account_state.balances {
+            let total = balance.total.as_decimal();
+            if total.is_zero() {
+                continue;
+            }
+            *wallet_by_currency
+                .entry(balance.currency.code.to_string())
+                .or_insert(Decimal::ZERO) += total;
+        }
+        wallet_by_currency
+    }
+
+    fn is_cached_spot_candidate(
+        &self,
+        instrument_id: &nautilus_model::identifiers::InstrumentId,
+    ) -> bool {
+        let cache = self.core.cache();
+        !cache
+            .positions_open(
+                None,
+                Some(instrument_id),
+                None,
+                Some(&self.core.account_id),
+                None,
+            )
+            .is_empty()
+            || !cache
+                .orders_open(
+                    None,
+                    Some(instrument_id),
+                    None,
+                    Some(&self.core.account_id),
+                    None,
+                )
+                .is_empty()
+    }
+
+    fn candidate_spot_report_instruments(&self) -> Vec<CurrencyPair> {
+        let cache = self.core.cache();
+        let mut preferred: HashMap<String, CurrencyPair> = HashMap::new();
+        let mut ambiguous: HashSet<String> = HashSet::new();
+
+        for instrument_any in cache.instruments(&BINANCE_VENUE, None) {
+            let InstrumentAny::CurrencyPair(instrument) = instrument_any else {
+                continue;
+            };
+            let instrument = instrument.clone();
+            let base_code = instrument
+                .base_currency()
+                .map(|currency| currency.code.to_string());
+            let Some(base_code) = base_code else {
+                continue;
+            };
+
+            let existing = preferred.get(&base_code).cloned();
+            if let Some(existing) = existing {
+                let existing_active = self.is_cached_spot_candidate(&existing.id());
+                let current_active = self.is_cached_spot_candidate(&instrument.id());
+                if current_active && !existing_active {
+                    preferred.insert(base_code.clone(), instrument);
+                } else if current_active == existing_active {
+                    ambiguous.insert(base_code);
+                }
+                continue;
+            }
+
+            preferred.insert(base_code, instrument);
+        }
+
+        let mut instruments = Vec::new();
+        for (base_code, instrument) in preferred {
+            if ambiguous.contains(&base_code) && !self.is_cached_spot_candidate(&instrument.id()) {
+                log::warn!(
+                    "Skipping ambiguous SPOT wallet balance mapping for base currency {base_code}"
+                );
+                continue;
+            }
+            instruments.push(instrument);
+        }
+        instruments
+    }
+
+    fn build_spot_position_report(
+        &self,
+        instrument: &CurrencyPair,
+        wallet_balance: Decimal,
+        ts_now: UnixNanos,
+    ) -> anyhow::Result<PositionStatusReport> {
+        let quantity = if wallet_balance.is_zero() {
+            Quantity::zero(instrument.size_precision())
+        } else {
+            instrument.make_qty(
+                wallet_balance
+                    .abs()
+                    .to_f64()
+                    .ok_or_else(|| anyhow::anyhow!("invalid wallet balance {wallet_balance}"))?,
+                Some(true),
+            )
+        };
+
+        let side = if quantity == Quantity::zero(instrument.size_precision()) {
+            PositionSideSpecified::Flat
+        } else {
+            PositionSideSpecified::Long
+        };
+
+        Ok(PositionStatusReport::new(
+            self.core.account_id,
+            instrument.id(),
+            side,
+            quantity,
+            ts_now,
+            ts_now,
+            Some(UUID4::new()),
+            None,
+            None,
+        ))
     }
 
     fn submit_order_internal(&self, cmd: &SubmitOrder) -> anyhow::Result<()> {
@@ -921,11 +1048,55 @@ impl ExecutionClient for BinanceSpotExecutionClient {
 
     async fn generate_position_status_reports(
         &self,
-        _cmd: &GeneratePositionStatusReports,
+        cmd: &GeneratePositionStatusReports,
     ) -> anyhow::Result<Vec<PositionStatusReport>> {
-        // Spot trading doesn't have positions in the traditional sense
-        // Returns empty for spot, could be extended for margin positions
-        Ok(Vec::new())
+        let account_state = self
+            .http_client
+            .request_account_state(self.core.account_id)
+            .await?;
+        let wallet_by_currency = self.wallet_balances_by_currency(&account_state);
+        let ts_now = self.clock.get_time_ns();
+        let cache = self.core.cache();
+
+        if let Some(instrument_id) = cmd.instrument_id {
+            let instrument_any = cache
+                .instrument(&instrument_id)
+                .ok_or_else(|| anyhow::anyhow!("Instrument not found in cache: {instrument_id}"))?;
+            let InstrumentAny::CurrencyPair(instrument) = instrument_any else {
+                return Ok(Vec::new());
+            };
+            let base_code = instrument
+                .base_currency()
+                .map(|currency| currency.code.to_string())
+                .unwrap_or_default();
+            let wallet_balance = wallet_by_currency
+                .get(&base_code)
+                .copied()
+                .unwrap_or(Decimal::ZERO);
+            return Ok(vec![self.build_spot_position_report(
+                instrument,
+                wallet_balance,
+                ts_now,
+            )?]);
+        }
+
+        let mut reports = Vec::new();
+        for instrument in self.candidate_spot_report_instruments() {
+            let base_code = instrument
+                .base_currency()
+                .map(|currency| currency.code.to_string())
+                .unwrap_or_default();
+            let wallet_balance = wallet_by_currency
+                .get(&base_code)
+                .copied()
+                .unwrap_or(Decimal::ZERO);
+            if wallet_balance.is_zero() {
+                continue;
+            }
+            reports.push(self.build_spot_position_report(&instrument, wallet_balance, ts_now)?);
+        }
+
+        Ok(reports)
     }
 
     async fn generate_mass_status(

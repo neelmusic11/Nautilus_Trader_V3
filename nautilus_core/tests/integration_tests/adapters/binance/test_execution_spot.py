@@ -25,6 +25,8 @@ from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.spot.execution import BinanceSpotExecutionClient
 from nautilus_trader.adapters.binance.spot.providers import BinanceSpotInstrumentProvider
+from nautilus_trader.adapters.binance.spot.schemas.account import BinanceSpotAccountInfo
+from nautilus_trader.adapters.binance.spot.schemas.account import BinanceSpotBalanceInfo
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.config import InstrumentProviderConfig
@@ -34,8 +36,10 @@ from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.data.engine import DataEngine
 from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.execution.messages import CancelAllOrders
+from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
@@ -50,6 +54,7 @@ from nautilus_trader.trading.strategy import Strategy
 
 
 ETHUSDT_BINANCE = TestInstrumentProvider.ethusdt_binance()
+ADAUSDT_BINANCE = TestInstrumentProvider.adausdt_binance()
 
 
 class TestBinanceSpotExecutionClient:
@@ -140,6 +145,123 @@ class TestBinanceSpotExecutionClient:
         )
 
         return
+
+    @staticmethod
+    def _spot_account_info(*balances: tuple[str, str, str]) -> BinanceSpotAccountInfo:
+        return BinanceSpotAccountInfo(
+            makerCommission=0,
+            takerCommission=0,
+            buyerCommission=0,
+            sellerCommission=0,
+            canTrade=True,
+            canWithdraw=True,
+            canDeposit=True,
+            updateTime=0,
+            accountType=BinanceAccountType.SPOT,
+            balances=[
+                BinanceSpotBalanceInfo(asset=asset, free=free, locked=locked)
+                for asset, free, locked in balances
+            ],
+            permissions=["SPOT"],
+        )
+
+    @pytest.mark.asyncio
+    async def test_generate_position_status_reports_for_spot_cash_instrument_from_wallet_balance(
+        self,
+    ):
+        # Arrange
+        self.cache.add_instrument(ETHUSDT_BINANCE)
+        self.provider.get_all = lambda: {ETHUSDT_BINANCE.id: ETHUSDT_BINANCE}
+        self.exec_client._spot_http_account.query_spot_account_info = AsyncMock(
+            return_value=self._spot_account_info(("ETH", "1.25", "0.05")),
+        )
+
+        # Act
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=ETHUSDT_BINANCE.id,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        # Assert
+        assert len(reports) == 1
+        report = reports[0]
+        assert report.instrument_id == ETHUSDT_BINANCE.id
+        assert report.position_side == PositionSide.LONG
+        assert report.quantity == ETHUSDT_BINANCE.make_qty("1.30", round_down=True)
+
+    @pytest.mark.asyncio
+    async def test_generate_position_status_reports_for_spot_cash_instrument_flat_when_wallet_balance_zero(
+        self,
+    ):
+        self.cache.add_instrument(ETHUSDT_BINANCE)
+        self.provider.get_all = lambda: {ETHUSDT_BINANCE.id: ETHUSDT_BINANCE}
+        self.exec_client._spot_http_account.query_spot_account_info = AsyncMock(
+            return_value=self._spot_account_info(("USDT", "100", "0")),
+        )
+
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=ETHUSDT_BINANCE.id,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1
+        report = reports[0]
+        assert report.instrument_id == ETHUSDT_BINANCE.id
+        assert report.position_side == PositionSide.FLAT
+        assert report.quantity == ETHUSDT_BINANCE.make_qty("0", round_down=True)
+
+    @pytest.mark.asyncio
+    async def test_generate_position_status_reports_for_spot_cash_all_positions_from_wallet_balances(
+        self,
+    ):
+        # Arrange
+        self.cache.add_instrument(ETHUSDT_BINANCE)
+        self.cache.add_instrument(ADAUSDT_BINANCE)
+        self.provider.get_all = lambda: {
+            ETHUSDT_BINANCE.id: ETHUSDT_BINANCE,
+            ADAUSDT_BINANCE.id: ADAUSDT_BINANCE,
+        }
+        self.exec_client._spot_http_account.query_spot_account_info = AsyncMock(
+            return_value=self._spot_account_info(
+                ("ETH", "0.50", "0"),
+                ("ADA", "10", "2.5"),
+                ("USDT", "1000", "0"),
+            ),
+        )
+
+        # Act
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        # Assert
+        by_instrument = {report.instrument_id: report for report in reports}
+        assert by_instrument[ETHUSDT_BINANCE.id].position_side == PositionSide.LONG
+        assert by_instrument[ETHUSDT_BINANCE.id].quantity == ETHUSDT_BINANCE.make_qty(
+            "0.50",
+            round_down=True,
+        )
+        assert by_instrument[ADAUSDT_BINANCE.id].position_side == PositionSide.LONG
+        assert by_instrument[ADAUSDT_BINANCE.id].quantity == ADAUSDT_BINANCE.make_qty(
+            "12.5",
+            round_down=True,
+        )
 
     @pytest.mark.asyncio
     async def test_submit_unsupported_order_logs_error(self, mocker):

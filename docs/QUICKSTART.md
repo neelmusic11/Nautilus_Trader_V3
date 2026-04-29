@@ -223,7 +223,7 @@ $EDITOR strategies.d/your_strategy.yml
 # strategies.d/your_strategy.yml
 services:
   your-strategy:                      # service name — appears as the container name
-    image: nt-v3-nautilus-runner:latest
+    image: ${NT_V3_RUNNER_IMAGE:-nt-v3-nautilus-runner:latest}
     container_name: nt-v3-your-strategy
     restart: unless-stopped
     networks: [nautilus-net, strategy-net]
@@ -390,8 +390,18 @@ The script is idempotent — safe to re-run if anything's missing or perms drift
 This runs preflight again, then `docker compose up -d --build`. First time builds:
 - `node:20-alpine` (~50 MB pull) — compiles V3 frontend JSX → JS
 - `python:3.12-slim` (~120 MB pull) — installs manager deps
+- local `nautilus_core/` source install — builds the strategy runner against the vendored NT core
 - `postgres:16-alpine` (~230 MB pull) — runs 21 init SQL migrations
 - **Total**: ~400 MB pull + ~5 min of compile on a modern machine
+
+> **Critical checkpoint:** trusted NT core runtimes are the local NT core build
+> (`local`) and `release-wheel`.
+> If you force `NT_CORE_BUILD_MODE=vendor`, the platform
+> disables managed reduce and execution reconciliation at runtime. Do not use
+> vendor mode for live/demo strategies that need operator reductions or
+> reconciliation healing. If a user deploys from a pre-built vendor image
+> instead of a trusted runtime, they must keep reduce/reconciliation workflows
+> switched off.
 
 When complete:
 ```

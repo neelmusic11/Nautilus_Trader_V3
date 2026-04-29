@@ -958,12 +958,58 @@ class LiveExecutionEngine(ExecutionEngine):
 
         return venue_positions
 
+    async def _query_position_status_report_for_instrument(
+        self,
+        instrument_id: InstrumentId,
+        clients: Iterable[ExecutionClient],
+    ) -> PositionStatusReport | None:
+        client_list = list(clients)
+        if not client_list:
+            return None
+
+        tasks = [
+            client.generate_position_status_reports(
+                GeneratePositionStatusReports(
+                    instrument_id=instrument_id,
+                    start=None,
+                    end=None,
+                    command_id=UUID4(),
+                    ts_init=self._clock.timestamp_ns(),
+                    log_receipt_level=LogLevel.DEBUG,
+                ),
+            )
+            for client in client_list
+        ]
+
+        try:
+            reports_all = await asyncio.gather(*tasks, return_exceptions=True)
+        except Exception as e:
+            self._log.error(
+                f"Failed to gather position status reports for {instrument_id}: {e}",
+            )
+            return None
+
+        for reports_or_exception in reports_all:
+            if isinstance(reports_or_exception, Exception):
+                self._log.error(
+                    f"Failed to generate position status reports for {instrument_id}: "
+                    f"{reports_or_exception}",
+                )
+                continue
+
+            reports = cast("list[PositionStatusReport]", reports_or_exception)
+            for report in reports:
+                if report.instrument_id == instrument_id:
+                    return report
+
+        return None
+
     async def _process_cached_position_discrepancies(
         self,
         positions_by_instrument: dict[InstrumentId, list[Position]],
         venue_positions: dict[InstrumentId, PositionStatusReport],
     ) -> None:
-        clients = self._clients.values()
+        clients = tuple(self._clients.values())
 
         for instrument_id, cached_positions in positions_by_instrument.items():
             venue_report = venue_positions.get(instrument_id)
@@ -1000,6 +1046,28 @@ class LiveExecutionEngine(ExecutionEngine):
                 f"cached_qty={cached_qty}, venue_qty={venue_qty}; querying for missing fills...",
                 LogColor.YELLOW,
             )
+
+            native_report = await self._query_position_status_report_for_instrument(
+                instrument_id,
+                clients,
+            )
+            if native_report is not None:
+                self._log.warning(
+                    f"Attempting native position repair for {instrument_id} from venue report "
+                    f"before missing-fill fallback",
+                    LogColor.YELLOW,
+                )
+                self.reconcile_execution_report(native_report)
+                current_positions = self._cache.positions_open(instrument_id=instrument_id)
+                still_discrepant = self._check_position_discrepancy(
+                    current_positions,
+                    native_report,
+                    instrument_id,
+                )
+                if not still_discrepant:
+                    self._position_recon_retries.pop(instrument_id, None)
+                    continue
+                venue_report = native_report
 
             missing_fills = await self._query_and_find_missing_fills(instrument_id, clients)
             await self._reconcile_missing_fills(missing_fills, instrument_id)
@@ -1093,7 +1161,7 @@ class LiveExecutionEngine(ExecutionEngine):
         positions_by_instrument: dict[InstrumentId, list[Position]],
         venue_positions: dict[InstrumentId, PositionStatusReport],
     ) -> None:
-        clients = self._clients.values()
+        clients = tuple(self._clients.values())
 
         for instrument_id, venue_report in venue_positions.items():
             if instrument_id in positions_by_instrument:
@@ -1132,6 +1200,28 @@ class LiveExecutionEngine(ExecutionEngine):
                 f"cached_qty=0 (flat), venue_qty={venue_qty}; querying for missing fills...",
                 LogColor.YELLOW,
             )
+
+            native_report = await self._query_position_status_report_for_instrument(
+                instrument_id,
+                clients,
+            )
+            if native_report is not None:
+                self._log.warning(
+                    f"Attempting native cache adoption for {instrument_id} from venue report "
+                    f"before missing-fill fallback",
+                    LogColor.YELLOW,
+                )
+                self.reconcile_execution_report(native_report)
+                cached_after = self._cache.positions_open(instrument_id=instrument_id)
+                still_discrepant = self._check_position_discrepancy(
+                    cached_after,
+                    native_report,
+                    instrument_id,
+                )
+                if not still_discrepant:
+                    self._position_recon_retries.pop(instrument_id, None)
+                    continue
+                venue_report = native_report
 
             missing_fills = await self._query_and_find_missing_fills(instrument_id, clients)
             await self._reconcile_missing_fills(missing_fills, instrument_id)

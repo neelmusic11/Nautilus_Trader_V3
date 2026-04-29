@@ -29,6 +29,14 @@ attached as a small Docker Compose overlay file dropped into `strategies.d/`.
 **Boundary:** the platform never imports operator strategy code. It runs your
 code via the universal runner inside a sandboxed container.
 
+> **Critical checkpoint:** operator-managed `reduce_position` and native
+> reconciliation are supported only on trusted NT runtimes (`local` or
+> `release-wheel`) built from this repo's vendored `nautilus_core/`. If an
+> operator explicitly falls back to a vendor NT runtime, those workflows are
+> disabled by design. A direct vendor-image deployment must leave
+> reduce/reconciliation switched off until the runner returns to a trusted
+> runtime.
+
 ---
 
 ## 2. Where strategy code lives
@@ -169,7 +177,7 @@ minimum):
 # strategies.d/my-btc-long.yml
 services:
   my-btc-long:                        # ← service name, also the docker compose alias
-    image: nt-v3-nautilus-runner:latest
+    image: ${NT_V3_RUNNER_IMAGE:-nt-v3-nautilus-runner:latest}
     container_name: nt-v3-my-btc-long
     restart: unless-stopped           # respawns on crash, NOT on clean exit
     networks: [nautilus-net, strategy-net]

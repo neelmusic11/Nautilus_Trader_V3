@@ -13,6 +13,11 @@
 #   NT_V3_VERSION  Image tag to pull. Defaults to `stable`. Use a pinned
 #                  vX.Y.Z for reproducible deploys; `stable` or `develop`
 #                  for rolling channels.
+#   NT_V3_RUNNER_IMAGE  Optional explicit strategy runner image override.
+#                  Recommended value:
+#                  ghcr.io/<owner>/nt-v3-nautilus-runner:<version>
+#                  Strategy overlays should consume this env var so production
+#                  can use the canonical GHCR runner without local retagging.
 #
 # What this override removes vs. main compose:
 #   - Every `build:` block is replaced with `image:` only.

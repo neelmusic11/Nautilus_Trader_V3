@@ -69,6 +69,7 @@ the affected feature.
 | **Production (GHCR pull)** | | | | |
 | 2.12 | `GHCR_OWNER` | empty | required for `docker-compose.prod.yml` | GitHub org/user that hosts the published images. Skip this if building from source |
 | 2.13 | `NT_V3_VERSION` | `stable` | optional | image tag to pull (`v3.1.0`, `stable`, `develop`) — only used with prod override |
+| 2.14 | `NT_V3_RUNNER_IMAGE` | `nt-v3-nautilus-runner:latest` | optional | canonical strategy runner image. Set to `ghcr.io/<owner>/nt-v3-nautilus-runner:<tag>` for GHCR deployments |
 
 ---
 
