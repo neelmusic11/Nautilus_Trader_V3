@@ -1,0 +1,586 @@
+# NT-V3 Reconciliation & Position-Truth Architecture
+
+_Status: design proposed 2026-04-30 — implementation not started (see [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md))_
+
+_Cross-references:_
+- [ARCHITECTURE.md](ARCHITECTURE.md) — overall system context
+- [STORAGE_TIERING.md](STORAGE_TIERING.md) — hot/warm/cold tiering of the PG projections this doc relies on
+- [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — the directive this design honors
+- [SDK_INTEGRATION.md](SDK_INTEGRATION.md) — SDK-level position-close API that already routes through NT primitives
+
+---
+
+## 1. The mandate
+
+Per [ARCHITECTURE_MANDATE_NT_CORE.md], all exchange interaction must live inside NautilusTrader core. Position state, fill ledgers, and reconciliation must use NT-native primitives — never custom DB-driven reconciliation.
+
+Operationally this means:
+
+- **Strategy state of truth**: `NT Cache` (in-memory, populated by `ExecutionEngine` from venue execution-client events).
+- **Venue state of truth**: `PositionStatusReport` events flowing through the `BinanceExecutionClient` adapter into `ExecutionEngine`, which already reconciles them into `Cache`.
+- **PG tables**: downstream projections only. They are written-through from Cache events for UI/audit/analytics; they are never read back as the authoritative state.
+- **Reconciliation**: delegated to NT's own `ExecutionEngine.reconcile_state()` flow. Our code triggers it (timer) and projects the resulting Cache state into PG.
+
+---
+
+## 2. The three-truth problem (current state)
+
+The existing implementation treats PG `live_trades` as a parallel source of truth alongside the NT Cache and the venue. A custom reconciler in [`strategies/shared/position_reconciler.py`](../../Nautilus_Strategies/strategies/shared/position_reconciler.py) compares all three via JSONB blobs in `reconciliation_log`. When any disagree, it tries to mediate — and one of those code paths (`MISSED_INSERTED`) auto-adopts every Binance balance into PG with the running strategy's `strategy_id`, regardless of whether the strategy ever traded that asset.
+
+```text
+  ┌────────────── CURRENT (WRONG) ARCHITECTURE ───────────────┐
+
+  ┌────────────────┐    ┌────────────────┐    ┌────────────────┐
+  │   Binance      │    │    NT Cache    │    │ PG live_trades │
+  │   (venue)      │    │  (in-memory)   │    │   (custom)     │
+  │  TRUTH-A       │    │  TRUTH-B       │    │  TRUTH-C       │
+  └────────┬───────┘    └────────┬───────┘    └────────┬───────┘
+           │                     │                     │
+           │   PositionStatus    │   reconcile_state() │
+           │     Report          │    (NT-native,      │
+           │                     │     UNUSED)         │
+           │                     │                     │
+           └──────────┬──────────┴─────────────────────┘
+                      ▼
+            ┌──────────────────────┐
+            │  CUSTOM RECONCILER   │
+            │  position_reconciler │
+            │       .py            │
+            │                      │
+            │  • walks venue list  │
+            │  • for each pos:     │
+            │    if symbol in      │
+            │      managed_set →   │
+            │       AUTO-ADOPT  ◄─── THE BUG
+            │  • managed_set =     │
+            │      pg_open ∪       │
+            │      nt_open ∪       │
+            │      recent_closures │
+            │   (sticky / ping-    │
+            │    pongs forever)    │
+            └──────────────────────┘
+```
+
+### Concrete failure observed (2026-04-30)
+
+For `ns4dca_ctl_binance_nt` symbol `ZRO` we observed **7 `reconciled_closed` rows + 1 fresh `open` row** in `live_trades` over 11 days — a single symbol cycled adopt → flag → close → re-adopt seven times. Same pattern across AAVE, AXL, BLUR, FIL, STRK, USDC, USDTUSD. Worse: stablecoins (USDC, USDT-USD demo cash) were adopted as positions because the spot adapter emits one `PositionStatusReport` per non-zero asset balance, and the custom reconciler had no quote-currency exclusion.
+
+### Why this happened
+
+Three contributing causes:
+
+1. **Wrong source-of-truth selection.** `live_trades` was treated as authoritative for "what the strategy owns," even though every `live_trades` row should derive from a Cache `Position` event. When the two diverged, we wrote logic to "fix" PG by walking the venue.
+2. **No evidence requirement.** `MISSED_INSERTED` adopts based on universe membership, not fill history.
+3. **No closed-state dominance.** A row in `live_trades` with `status='reconciled_closed'` should mean "the strategy is on record as flat for this (symbol, dir)" until a new BUY fill occurs. The reconciler ignored the closed history.
+
+---
+
+## 3. First principles (target state)
+
+| Principle | Implication |
+| --- | --- |
+| **NT Cache is the single source of strategy-side truth.** | The bridge reads `cache.positions_open(strategy_id=...)`. Nothing else. |
+| **PositionStatusReport is the venue feeder.** | Already in place. The bridge keeps the in-memory dict refreshed and triggers `GenerateExecutionMassStatus` every minute. NT's `ExecutionEngine` reconciles cache↔venue natively. |
+| **PG tables are downstream projections.** | Bridge writes through on Cache events. Nothing reads PG to decide ownership. |
+| **No custom reconciler.** | Delete `position_reconciler.py`'s OR-chain logic. Replace with: trigger NT's recon, then UPSERT Cache state into PG. |
+| **Stablecoin guard at the bridge boundary.** | Skip stablecoin asset reports before they enter `_native_position_reports`. |
+| **Recovery is NT-Cache-rebuild, not PG-restore.** | If PG dies, the bridge re-projects from Cache. If Cache dies, NT rebuilds it from venue on startup (the storage tier protects PG state for UI/audit, not for reconciliation truth). |
+
+---
+
+## 4. The whole system (target architecture)
+
+```text
+                          ┌──────────────────────────────────────┐
+                          │           OPERATOR (browser)         │
+                          │  http://localhost:8095               │
+                          └─────────────────┬────────────────────┘
+                                            │ HTTPS / JWT
+                                            ▼
+                          ┌──────────────────────────────────────┐
+                          │       NT-V3 MANAGER (FastAPI)        │
+                          │                                      │
+                          │  • REST API (read-only on PG)        │
+                          │  • SSE stream (live events)          │
+                          │  • Command router (button → NT cmd)  │
+                          │  • SQLite WAL (sessions, ui_state)   │
+                          └────────┬─────────────────────────────┘
+                                   │ LISTEN/NOTIFY  +  read-only SQL
+                                   ▼
+   ┌───────────────────────────────────────────────────────────────────┐
+   │                       PostgreSQL 16  (HOT TIER)                   │
+   │                                                                   │
+   │   PROJECTION TABLES (write-through from bridge, read by manager): │
+   │     live_trades         ← intent ledger (one row / lifecycle)     │
+   │     order_events        ← NT order-event audit log                │
+   │     reconciliation_log  ← sparse recon-action audit (JSONB)       │
+   │     equity_snapshots    ← UI-displayed capital trail              │
+   │     portfolio_stats     ← persistent (no retention)               │
+   │     nui_*               ← manager-owned UI/audit tables           │
+   │                                                                   │
+   │   DEPRECATED / EMPTY (to be dropped — see RECONCILIATION_PLAN):   │
+   │     fills                  (zero writes anywhere)                 │
+   │     position_snapshots     (zero writes)                          │
+   │     position_check_events  (zero writes)                          │
+   │     reconciliation_events  (zero writes)                          │
+   └────────┬───────────────────────────────────────┬──────────────────┘
+            │                                       │
+            │  pgBackRest WAL stream (host)         │  Parquet cold writer
+            │  → /var/backup/pg/   (Stage 3)        │  → ${COLD_PATH}/  (Stage 4)
+            ▼                                       ▼
+   ┌────────────────────┐                  ┌────────────────────┐
+   │ pgBackRest archive │                  │ Parquet cold tier  │
+   │ host process       │                  │ host cron          │
+   │ ms RPO             │                  │ tool-independent   │
+   │ (live redundancy)  │                  │ (long-term)        │
+   └────────────────────┘                  └────────────────────┘
+                                       (see STORAGE_TIERING.md)
+
+            ▲ writes              ▲ writes              ▲ writes
+            │                     │                     │
+   ╔════════╧═════════════════════╧═════════════════════╧═════════╗
+   ║                  STRATEGY CONTAINER (per strategy)            ║
+   ║                                                               ║
+   ║   ┌──────────────────────────────────────────────────────┐   ║
+   ║   │            NUI Bridge Actor (our code)               │   ║
+   ║   │                                                      │   ║
+   ║   │  Subscribes to NT MessageBus:                        │   ║
+   ║   │    events.position.opened    →  INSERT live_trades   │   ║
+   ║   │    events.position.changed   →  UPDATE live_trades   │   ║
+   ║   │    events.position.closed    →  UPDATE live_trades   │   ║
+   ║   │    events.order.*            →  INSERT order_events  │   ║
+   ║   │                                                      │   ║
+   ║   │  Reconcile timer (60 s):                             │   ║
+   ║   │    1. publish GenerateExecutionMassStatus            │   ║
+   ║   │    2. wait for Cache to settle                       │   ║
+   ║   │    3. project cache.positions_open() → PG            │   ║
+   ║   │       (close orphan PG rows, never auto-adopt)       │   ║
+   ║   │                                                      │   ║
+   ║   │  STABLECOIN GUARD:                                   │   ║
+   ║   │    drop PositionStatusReport for                     │   ║
+   ║   │      USDC / USDT / BUSD / FDUSD / DAI / TUSD         │   ║
+   ║   └────────────────────────┬─────────────────────────────┘   ║
+   ║                            │ NT MessageBus (event spine)     ║
+   ║                            ▼                                  ║
+   ║   ┌──────────────────────────────────────────────────────┐   ║
+   ║   │                  NT MessageBus                       │   ║
+   ║   │  Topics: events.position.* / events.order.* /        │   ║
+   ║   │          commands.trading.{venue} / data.bars.* etc. │   ║
+   ║   └──┬─────────────────────┬─────────────────────────┬───┘   ║
+   ║      │                     │                         │       ║
+   ║      ▼                     ▼                         ▼       ║
+   ║  ┌─────────┐       ┌──────────────────┐    ┌─────────────────┐║
+   ║  │Strategy │       │  ExecutionEngine │    │   NT Cache      │║
+   ║  │code     │ ────▶ │                  │ ──▶│ ◄── TRUTH ──    │║
+   ║  │(S1,S11) │ orders│ • routes orders  │    │                 │║
+   ║  │         │       │ • applies fills  │    │ positions_open()│║
+   ║  │ on_     │ ◄──── │ • reconcile_     │ ◄──│ position(id)    │║
+   ║  │ position│ events│   state()        │    │ orders_for_pos()│║
+   ║  │ on_bar  │       │   (NT-native     │    │ events history  │║
+   ║  │         │       │    venue↔cache   │    │                 │║
+   ║  │         │       │    reconciler)   │    │                 │║
+   ║  └─────────┘       └────────┬─────────┘    └─────────────────┘║
+   ║                             │ orders / mass-status            ║
+   ║                             ▼                                  ║
+   ║   ┌──────────────────────────────────────────────────────┐   ║
+   ║   │      BinanceExecutionClient  (NT adapter)            │   ║
+   ║   │                                                      │   ║
+   ║   │  • REST + WebSocket to demo-api / api / fapi         │   ║
+   ║   │  • emits PositionStatusReport per venue position     │   ║
+   ║   │  • ExecutionMassStatus on demand                     │   ║
+   ║   │  • OrderFilled / Rejected / etc.                     │   ║
+   ║   └────────────────────────┬─────────────────────────────┘   ║
+   ╚════════════════════════════╪══════════════════════════════════╝
+                                │ HTTPS / WSS
+                                ▼
+                       ┌────────────────────┐
+                       │   Binance venue    │
+                       │ demo-api.binance   │
+                       │ api.binance.com    │
+                       │ fapi.binance.com   │
+                       └────────────────────┘
+```
+
+### Key reading
+
+- The **truth source** for "what does this strategy own?" is `NT Cache`. Everything below it (PG, manager, browser) is a downstream view.
+- The **truth source** for "what does Binance show?" is the venue itself, surfaced into NT via `PositionStatusReport`. NT's `ExecutionEngine` already reconciles that into `Cache` natively — we don't need to do it ourselves.
+- Our code (the bridge) **only writes**: it projects Cache events into PG. It does not read PG to make decisions.
+
+---
+
+## 5. Component breakdown
+
+### 5.1 NT Cache (truth)
+
+In-memory store inside the strategy process.
+
+| Method | Returns |
+| --- | --- |
+| `cache.positions_open(strategy_id=...)` | All open `Position` objects for a strategy |
+| `cache.position(position_id)` | One `Position` |
+| `cache.orders_for_position(pid)` | All `Order` objects (incl. fills as events) |
+| `cache.position_for_order(client_oid)` | Linked position |
+
+Each `Position` carries: `.strategy_id`, `.signed_decimal_qty()`, `.avg_px_open`, `.avg_px_close`, `.realized_pnl`, `.events` (causal list of `OrderFilled` events).
+
+This **replaces** the role we had been giving to `live_trades` for ownership decisions.
+
+### 5.2 NT ExecutionEngine
+
+Owns:
+- Order routing to venue clients
+- `reconcile_state()`: pulls `ExecutionMassStatus` from each venue, applies corrective `OrderFilled`s to bring `Cache` in line with venue truth — **only when it can verify the fill via venue order history**. This is NT's own evidence check.
+
+We trigger it via `GenerateExecutionMassStatus` published on the message bus.
+
+### 5.3 NT MessageBus
+
+Event spine. Topics we subscribe to:
+
+```text
+events.position.opened           → INSERT live_trades row (new lifecycle)
+events.position.changed          → UPDATE live_trades (qty, avg_px, peak_qty)
+events.position.closed           → UPDATE live_trades (status='closed', exit_*)
+events.order.initialized         → INSERT order_events row
+events.order.submitted           → INSERT order_events row
+events.order.accepted            → INSERT order_events row
+events.order.filled              → INSERT order_events row
+events.order.rejected/cancelled  → INSERT order_events row
+```
+
+Topics we publish to (for triggering reconciliation):
+
+```text
+commands.trading.{client_id}     → GenerateExecutionMassStatus
+```
+
+### 5.4 NUI Bridge Actor
+
+Our code in [`strategies/shared/nui_bridge_actor.py`](../../Nautilus_Strategies/strategies/shared/nui_bridge_actor.py). Two responsibilities:
+
+1. **Project Cache events into PG** (write-through). Pure event-handler logic.
+2. **Run a 60 s reconciliation timer** that:
+   - Triggers `GenerateExecutionMassStatus` (already happening)
+   - Reads `cache.positions_open()` after NT settles
+   - Projects to PG: insert any cache-open positions missing from PG; close any PG-open rows missing from cache
+   - **Never reads venue directly**. Never auto-adopts based on venue snapshots.
+
+And **stablecoin guard** at the bridge boundary, before reports reach `_native_position_reports`:
+
+```python
+def _capture_native_position_report(self, report):
+    sym = str(report.instrument_id.symbol.value).upper()
+    if any(sym.startswith(s) for s in
+           ("USDC","USDT","BUSD","FDUSD","DAI","TUSD","USDTUSD")):
+        return
+    # … existing capture logic
+```text
+
+### 5.5 BinanceExecutionClient (NT adapter)
+
+NT-shipped, configured via the strategy's compose env. Currently failing on demo with HTTP 400 (account-summary fetch). **Stage 0 of the plan diagnoses and fixes this.**
+
+### 5.6 PG tables — projection-only roles
+
+| Table | Source-of-truth? | Role | Written by |
+| --- | --- | --- | --- |
+| `live_trades` | **No** | Intent ledger projection (one row per lifecycle) | Bridge on Cache events |
+| `order_events` | **No** | NT event audit log | Bridge on order events |
+| `reconciliation_log` | **No** | Sparse recon-action audit (JSONB) | Bridge on recon actions |
+| `equity_snapshots` | **No** | UI capital trail | Bridge / strategy callback |
+| `portfolio_stats` | **No** | Aggregated UI stats | Computed periodically |
+| `nui_*` | Manager-owned | UI / audit / heartbeat | Manager |
+| `fills` | **N/A** — drop | Empty | (none) |
+| `position_snapshots` | **N/A** — drop | Empty | (none) |
+| `position_check_events` | **N/A** — drop | Empty | (none) |
+| `reconciliation_events` | **N/A** — drop | Empty | (none) |
+
+### 5.7 Adjacent component: market data updater (out of scope for WS-2)
+
+The `nt-v3-binance-data-updater` container is a **separate writer** to the marketdata side of PG. It does not touch reconciliation, the bridge, the Cache, or the trading-ops tables. This refactor (WS-2) is therefore explicitly scope-bounded to exclude it. It is documented here so future readers don't mistake it for part of the reconciliation path.
+
+```text
+                Binance public REST endpoints
+                (klines, fundingRate, market caps — NO AUTH)
+                                  │
+                                  │  scheduled REST polls
+                                  │  (fixed UTC slots)
+                                  ▼
+        ┌────────────────────────────────────────────────────────┐
+        │     CONTAINER:  nt-v3-binance-data-updater             │
+        │                                                        │
+        │  • binance_data_refresh_loop.sh   (host-cron-style)    │
+        │  • fetch_data.py  (REST puller, no ccxt)               │
+        │  • Schedule per UTC slot:                              │
+        │      *:10  → 1h futures candles  (8 slots/day)         │
+        │      *:15  → 5m spot candles                           │
+        │      01:30 / 06:30 / 12:30 / 18:30 → 6h candles        │
+        │      01:00         → funding rates                     │
+        │      00:05 / 00:30 → CMC + CoinGecko market caps       │
+        └─────────────────────────┬──────────────────────────────┘
+                                  │ PG INSERT/UPSERT
+                                  ▼
+        ┌────────────────────────────────────────────────────────┐
+        │           PostgreSQL 16  (HOT TIER)                    │
+        │                                                        │
+        │   ┌──── MARKETDATA tables (data-updater writer) ─────┐ │
+        │   │   candles · candles_5m · funding_rates ·         │ │
+        │   │   market_caps                                    │ │
+        │   └───────────────────┬──────────────────────────────┘ │
+        │                       │ on_start() SQL warmup query    │
+        │                       │ + DBV3 freshness safety check  │
+        │                       ▼                                │
+        │   ┌──── TRADING-OPS tables (Bridge writer) ──────────┐ │
+        │   │   live_trades · order_events ·                   │ │
+        │   │   reconciliation_log · equity_snapshots          │ │
+        │   └──────────────────────────────────────────────────┘ │
+        └────────────────────────────────────────────────────────┘
+```
+
+**Two parallel data paths feed the strategy** — the data-updater is the historical/warmup tier, NT's `BinanceDataClient` is the live tier:
+
+| Property | data-updater container | NT `BinanceDataClient` (in strategy) |
+| --- | --- | --- |
+| Process | Separate Docker container | Embedded in strategy process |
+| Auth | None (public endpoints) | None (public endpoints) |
+| Cadence | Scheduled REST (every 1–6 h per slot) | Continuous (WS push) |
+| Output | PG marketdata tables | NT Cache `Bar` / `Quote` / `Tick` objects on msgbus |
+| Latency | Hours | Sub-second |
+| Used for | Boot warmup, gap-fill, deep history, indicator init | Live signal evaluation, `on_bar()` |
+| PG path | Writes directly | Doesn't touch PG (events flow to Cache, projected by Bridge) |
+| Storage tiering | Subject to 180 d retention (Storage WS-1 Stage 2) | N/A (in-memory only) |
+
+**Why two paths** — NT `DataEngine` is WebSocket-based with no built-in deep-history backfill. Strategies need ~80 days of 1h bars on boot (Donchian/MA warmup), which is a REST batch job, not a streaming job. Decoupling lets you redeploy strategies without re-pulling history. The `DBV3` safety check (which BLOCK_STARTed all four containers after the 2026-04-30 12:00 UTC reboot) refuses to start when candles are >4h stale — that guard is what enforces the contract between updater and strategy.
+
+**Scope guard for WS-2:** the reconciliation refactor must not touch:
+
+- The `nt-v3-binance-data-updater` container
+- `candles` / `candles_5m` / `funding_rates` / `market_caps` tables
+- `binance_data_refresh_loop.sh` or `fetch_data.py`
+- The DBV3 startup safety check
+
+A known-but-deferred issue: the updater's fixed-slot 1h schedule has 2h40m+ gaps (e.g. 09:10 → 12:10), cutting close to the 4h freshness threshold. Tightening this (continuous WS aggregation, or hourly polls) is **out of scope for both WS-1 and WS-2** — flag for a separate ticket.
+
+---
+
+## 6. Data flow diagrams
+
+### 6.1 Order lifecycle (BUY entry)
+
+```text
+Strategy.on_bar() decides to enter
+        │
+        ▼
+self.submit_order(market_buy_order)
+        │
+        ▼  msgbus: commands.trading.BINANCE
+ExecutionEngine ──▶ BinanceExecutionClient ──▶ Binance REST
+                                                      │
+                                                      ▼
+                                                Order accepted
+                                                      │
+                                                      ▼
+                            BinanceExecutionClient receives fill (WS)
+                                                      │
+                                                      ▼  msgbus: events.order.filled
+                              ┌──────────────────────┼──────────────────────┐
+                              ▼                      ▼                      ▼
+                         Cache.update      Strategy.on_order_filled    NUI Bridge
+                         (position state)  (strategy logic)         (INSERT order_events,
+                                                                     UPSERT live_trades)
+                              │
+                              ▼  msgbus: events.position.opened/changed
+                              │                                            ▲
+                              └────────────────────────────────────────────┘
+                                                                 (Bridge listens here too)
+```
+
+### 6.2 Reconciliation cycle (NT-native delegation)
+
+```text
+Bridge timer fires (every 60 s)
+        │
+        ▼
+publish GenerateExecutionMassStatus
+        │
+        ▼ msgbus: commands.trading.{client_id}
+ExecutionEngine asks venue client for snapshot
+        │
+        ▼
+BinanceExecutionClient → REST /api/v3/account (or /fapi/v2/account)
+        │
+        ▼
+ExecutionMassStatus emitted, contains PositionStatusReport per asset
+        │
+        ▼  for each report → _capture_native_position_report
+                    (STABLECOIN GUARD drops cash assets here)
+        │
+        ▼
+ExecutionEngine.reconcile_state() — NATIVE NT logic
+        │
+        ▼  if cache disagrees with venue:
+            • emit corrective OrderFilled with evidence from venue order history
+            • update Cache  (Cache is now consistent with venue truth)
+        │
+        ▼  msgbus: events.position.* fire as Cache changes
+        │
+        ▼
+Bridge's normal event handlers project to PG.
+        │
+        ▼
+At end of timer cycle, bridge does a sweep:
+        cache_open = list(cache.positions_open(strategy_id=self.id))
+        pg_open    = SELECT * FROM live_trades WHERE strategy_id=? AND status='open'
+        for pid in pg_open - cache_open:
+            UPDATE live_trades SET status='closed', recon_status='cache_says_closed'
+        # cache_open - pg_open should always be 0 because event handlers
+        # already projected open events; if not, INSERT (Cache is right)
+```
+
+### 6.3 Recovery from container restart
+
+```text
+Strategy container restarts
+        │
+        ▼
+NT TradingNode boot:
+        • DataEngine connects, subscribes
+        • ExecutionEngine connects to BinanceExecutionClient
+        • BinanceExecutionClient logs in to demo-api / fapi
+        • EmissionMass status pulled → Cache rebuilt from venue
+        │
+        ▼
+Strategy.on_start() runs
+        │
+        ▼
+Bridge.on_start() runs:
+        • reads cache.positions_open(strategy_id=self.id) — already populated by NT
+        • Run a one-shot project-to-PG sweep to align live_trades with Cache
+        │
+        ▼
+Normal event-driven projection takes over
+```
+
+If PG is also down: manager UI is blank but the strategy is still trading correctly because Cache is fed from venue, not from PG.
+
+### 6.4 Recovery from PG corruption (storage tier)
+
+See [STORAGE_TIERING.md](STORAGE_TIERING.md) §"Recovery scenarios". Summary:
+
+```text
+PG data dir corrupted
+        │
+        ▼
+pgbackrest --stanza=nt-v3 restore   (Stage 3 deliverable)
+        │
+        ▼ ms RPO
+PG comes back populated up to last WAL ship
+        │
+        ▼
+Bridge on next reconciliation cycle:
+        • Cache is the source of truth (it never lost data — only PG did)
+        • Bridge UPSERTs live_trades from Cache state
+        • Any PG rows older than restore point are still there from pgBackRest
+        │
+        ▼
+UI is consistent again within one cycle (~60 s)
+```
+
+If the cold-archive Parquet route is needed (older than pgBackRest retention), see [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) Stage 4.
+
+---
+
+## 7. Comparison: custom vs native
+
+```text
+                    ┌──── CUSTOM (current) ────┬──── NATIVE NT (target) ────┐
+Source of truth    │ PG + Cache + JSONB blobs  │ NT Cache only              │
+                   │ (3 truths, mediated)      │                            │
+Reconciler         │ 350+ lines, OR-chain      │ Delegates to NT.reconcile_ │
+                   │ auto-adopts from venue    │ state() + Cache projection │
+Evidence check     │ Custom 90d order_events   │ NT verifies via venue order│
+                   │ query (workaround for     │ history during recon       │
+                   │ empty fills table)        │                            │
+PG live_trades     │ Source of truth (BUG)     │ Write-through projection   │
+Stablecoin handling│ None (USDC/USDT-USD       │ Filtered at bridge bound-  │
+                   │ become "positions")       │ ary before Cache update    │
+Re-latch bug       │ Hand-rolled rules to fix  │ Cannot occur — Cache only  │
+                   │ (closed-state, net fills, │ adopts via NT's own        │
+                   │ causal ordering)          │ evidence-based recon       │
+Empty PG tables    │ Architectural gap         │ Drop them — Cache models   │
+(fills, etc.)      │                           │ everything natively        │
+```
+
+---
+
+## 8. What goes away vs what stays
+
+### Goes away
+
+- `strategies/shared/position_reconciler.py` — the entire `MISSED_INSERTED` / OR-chain logic
+- The `_should_defer_empty_native_snapshot` heuristic in [`nui_bridge_actor.py`](../../Nautilus_Strategies/strategies/shared/nui_bridge_actor.py)
+- PG tables: `fills`, `position_snapshots`, `position_check_events`, `reconciliation_events` (all empty, all dead)
+- The `managed_keyset` / `managed_symbols` / `recent_reconciled_closures` plumbing built up over months
+
+### Stays
+
+- `nui_bridge_actor.py` (heavily simplified) — keep event handlers, keep the 60 s timer, keep PG NOTIFY publishers, keep `reconciliation_log` as a sparse audit trail of what NT's recon emitted
+- `live_trades`, `order_events`, `reconciliation_log`, `equity_snapshots`, `portfolio_stats`, `nui_*` — all repositioned as projections
+- All UI code in NT-V3 manager — it already only reads PG; that's correct in the new model
+- Storage tier scaffolding (pgBackRest, cold Parquet) — orthogonal to this refactor; protects the projection layer
+
+### Added
+
+- Stablecoin guard in `_capture_native_position_report`
+- A small `project_cache_to_pg()` method on the bridge (the only "reconciler" we keep)
+- A startup sweep in `Bridge.on_start()` to align PG with Cache after container restart
+
+---
+
+## 9. Migration path
+
+Detailed staged plan in [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md). High-level:
+
+| Stage | What | Risk |
+| --- | --- | --- |
+| 0 | Diagnose & fix demo HTTP 400 (unblind reconciler) | Low |
+| 1 | Capture fresh venue snapshot, classify wrongly-adopted PG rows | Read-only |
+| 2 | Hard-delete wrongly-adopted PG rows (after Stage 3 in place) | Destructive — gated |
+| 3 | Replace custom reconciler with NT-Cache-projection + add stablecoin guard | Code change, all 4 strategies |
+| 4 | Rsync, rebuild containers, verify clean recon cycle | Production deploy |
+| 5 | Drop dead PG tables (`fills`, `position_snapshots`, etc.) | Schema cleanup |
+| 6 | Commit to both repos (`Nautilus_Strategies` + deployment) | Repo sync |
+
+---
+
+## 10. Open questions
+
+- **Strategy ID mapping**: NT internal name (`Newstrategy4dcaCTL_NTStrategy-000`) vs logical (`ns4dca_ctl_binance_nt`). The bridge needs a deterministic mapping. Likely already exists in `_strategy_id` plumbing — confirm during Stage 3.
+- **Demo Binance HTTP 400**: must be diagnosed before Stage 1 (otherwise the venue truth feeder is offline and any decisions made are on stale data).
+- **Reconciliation cooldown after restart**: NT's `reconcile_state()` may take several seconds to settle on first call after boot. The bridge's startup sweep should wait for confirmation that Cache is hot before projecting to PG.
+- **Manager-side cache**: the NT-V3 manager runs in a separate process and only reads PG. It does not have access to NT Cache directly. This is fine — its view is bounded by the projection's freshness, but the projection is event-driven so latency is sub-second.
+
+---
+
+## 11. Acceptance criteria
+
+This refactor is complete when:
+
+1. `position_reconciler.py` no longer exists (or contains only pure-helper functions, no auto-adopt logic).
+2. Stablecoin balances never appear as `live_trades` rows.
+3. A symbol that was `reconciled_closed` does not re-appear as `open` unless a new fill event has occurred (verified by checking `live_trades` for ZRO/AAVE/BLUR over a 24 h soak).
+4. `cache.positions_open(strategy_id)` and `SELECT … FROM live_trades WHERE strategy_id=? AND status='open'` agree on every symbol within 60 s of any change.
+5. Restarting a strategy container produces a clean PG state in the first reconciliation cycle, with no spurious MISSED_INSERTED batch.
+6. PG tables `fills`, `position_snapshots`, `position_check_events`, `reconciliation_events` no longer exist (or are explicitly retained with documented purpose).
+
+---
+
+## 12. References
+
+- [ARCHITECTURE.md §3 Data Flows](ARCHITECTURE.md#3-data-flows) — current command/event flow that this refactor preserves
+- [ARCHITECTURE.md §4 Persistence Model](ARCHITECTURE.md#4-persistence-model) — table inventory; this refactor reclassifies several
+- [STORAGE_TIERING.md](STORAGE_TIERING.md) — protects the projection layer this refactor relies on
+- [SDK_INTEGRATION.md §Position close / reduce flow](SDK_INTEGRATION.md) — already-correct example of NT-native delegation
+- [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — the mandate
+- NautilusTrader source: `nautilus_trader/execution/engine.py` (reconcile_state), `nautilus_trader/cache/cache.py` (positions_open)

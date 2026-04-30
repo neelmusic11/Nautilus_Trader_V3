@@ -1,0 +1,253 @@
+# Reconciliation Refactor — Implementation Plan
+
+_Architecture: see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)_
+_Started: 2026-04-30_
+_Workstream: WS-2 (parallel to WS-1 Storage Tiering — see [BUILD_PROCESS.md](BUILD_PROCESS.md))_
+_Branch: dedicated branch off `master` (NOT `Test` — `Test` is reserved for WS-1)_
+
+Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
+Per project rule "verify before destroy": every destructive step must follow a verification step.
+Per "Always choose the long-term robust fix": no quick patches; the goal is the NT-core-native target state.
+
+**Hard sync point with WS-1**: Stage 5 (drop dead PG tables) must land **before** WS-1 Stage 2 (hot-tier retention policy) — otherwise WS-1 designs retention windows for tables that are about to be dropped.
+
+---
+
+## Stage 0 — Diagnose and fix demo Binance HTTP 400
+
+The reconciler has been blind since 2026-04-30 12:13 UTC because `BinanceExecutionClient` (or the SDK telemetry helper `venue_binance.py`) is hitting HTTP 400 on demo. Until this is fixed, NT Cache is stale, and any reconciliation decisions based on it are wrong. This stage unblinds the system before any code change to the reconciler.
+
+- [ ] Reproduce the 400 with a direct probe from inside `nt-v3-ns4dca-ctl`:
+  - [ ] `python3 -c "...signed GET /api/v3/account on demo-api.binance.com..."`
+  - [ ] Confirm response body: expect `{"code":-1022,"msg":"Signature for this request is not valid."}` or similar
+- [ ] Identify the failing call site:
+  - [ ] `/app/sdk/venue_binance.py` `fetch_account_summary()` — UI telemetry path
+  - [ ] OR `BinanceSpotExecutionClient` / `BinanceFuturesExecutionClient` adapter inside NT
+  - [ ] Use `docker logs --since 30m nt-v3-ns4dca-ctl 2>&1 | grep -i "400\|signature\|account"` to confirm which path
+- [ ] Diagnose root cause (one of):
+  - [ ] Wrong base URL (e.g. `demo-api.binance.com` vs the actual demo endpoint Binance currently serves)
+  - [ ] Wrong signing scheme for demo (HMAC payload differs vs live)
+  - [ ] API key revoked / rotated / mismatched between secret file and Binance demo dashboard
+  - [ ] Rate limit / IP block since the 12:00 UTC reboot
+- [ ] Apply minimal fix at the venue-client layer (NT-core-native preferred; SDK fallback only if NT adapter is correct and `venue_binance.py` is the offender)
+- [ ] Restart only `nt-v3-ns4dca-ctl` to test
+- [ ] Verify: tail logs for >5 min, confirm no `account summary fetch failed` or `400 Bad Request` warnings
+- [ ] Verify NT Cache is refreshing: trigger reconciliation manually and watch for `RECONCILIATION_STATUS` NOTIFY events
+- [ ] Apply same fix to other 3 strategy containers if shared code path
+- [ ] Commit: `fix(venue): unblock demo Binance account summary fetch (HTTP 400 root cause)`
+
+**Acceptance**: zero `account summary fetch failed` warnings in any strategy container for ≥10 minutes; `_native_position_reports_ts_ns` advances on every 60 s reconciliation timer; `VENUE_POSITIONS_SNAPSHOT` PG NOTIFY publishes `available=true` per cycle.
+
+---
+
+## Stage 1 — Capture fresh venue truth and classify wrongly-adopted rows
+
+With the reconciler unblinded, capture the actual demo Binance state and reconcile it against the wrongly-adopted rows in PG `live_trades`. This is read-only — no destructive action.
+
+- [ ] Wait ≥5 reconciliation cycles after Stage 0 fix to ensure NT Cache is fully populated
+- [ ] Snapshot live venue truth via psql listener on `VENUE_POSITIONS_SNAPSHOT`:
+  - [ ] Capture one full snapshot per strategy (4 strategies)
+  - [ ] Persist to `/tmp/venue_truth_snapshot_<ts>.json`
+- [ ] Cross-reference snapshot with current PG state:
+  - [ ] For every (strategy_id, symbol, direction) in PG `live_trades` where `status='open'`:
+    - [ ] Is it present in venue snapshot? Y/N
+    - [ ] If Y: does qty match within tolerance? Y/N
+    - [ ] If N: does NT Cache have the position via `cache.positions_open(strategy_id)`? (Need to query inside the container.)
+- [ ] Build classification table per strategy with columns: `id, strategy, symbol, pg_qty, venue_qty, cache_has_it, order_events_buy_evidence, order_events_sell_evidence, verdict`
+- [ ] Verdict categories:
+  - [ ] `KEEP` — Cache has it AND venue has it AND qty matches
+  - [ ] `STALE_CLOSE` — Cache says flat AND venue says flat → PG row should be closed
+  - [ ] `STALE_QTY` — Cache has it but qty differs from PG → PG row needs UPDATE
+  - [ ] `STABLECOIN` — symbol is USDC / USDT / USDTUSD / BUSD / FDUSD / DAI / TUSD → drop (not a position)
+  - [ ] `RELATCH_ARTIFACT` — Cache says flat AND venue says flat AND multiple `reconciled_closed` history rows for same symbol → re-latch loop, drop
+  - [ ] `EXTERNAL_HOLDING` — venue has it AND Cache does not own it AND no NT-side BUY evidence in `order_events` → manual buy, do not adopt
+- [ ] Save the classification table to `/tmp/recon_classification_<ts>.csv` for the audit trail
+- [ ] Present table to operator for review (no auto-action)
+- [ ] Commit: `docs(recon): classification audit of wrongly-adopted live_trades rows`
+
+**Acceptance**: classification table covers every open `live_trades` row across all 4 strategies; each row has a verdict and supporting evidence column; operator has reviewed and signed off on the deletion list.
+
+---
+
+## Stage 2 — Hard-delete wrongly-adopted rows
+
+Destructive. Gated on Stage 3 fix being staged (so re-adoption can't happen) AND operator sign-off on the Stage 1 classification.
+
+- [ ] **Verification gate**: Stage 3 code change must be present in the source repo (not yet deployed) so that the next container rebuild prevents re-adoption
+- [ ] **Verification gate**: Stage 1 classification table approved by operator
+- [ ] Stop all 4 strategy containers (prevents the running buggy reconciler from re-adopting during the deletion):
+  - [ ] `docker stop nt-v3-ns4dca-ctl nt-v3-s1-vd nt-v3-s1-vd-v12-bidir nt-v3-at-v11-ho`
+- [ ] Take a snapshot of current `live_trades` for audit:
+  - [ ] `pg_dump -t live_trades > /tmp/live_trades_pre_cleanup_<ts>.sql`
+- [ ] Hard-delete by id list (no soft-mark; per operator decision):
+  - [ ] `DELETE FROM live_trades WHERE id IN (...);`
+  - [ ] `COMMIT;`
+- [ ] Verify deletion count matches classification table
+- [ ] Verify zero open rows remain for the dropped symbols
+- [ ] Do NOT restart containers yet — Stage 3 code must be deployed first
+- [ ] Commit: `chore(recon): hard-delete wrongly-adopted live_trades rows (audit trail in pre_cleanup dump)`
+
+**Acceptance**: Stage 1 verdict-list ids are gone from `live_trades`; pre-cleanup dump preserved; containers still stopped (start happens in Stage 4 after Stage 3 deploy).
+
+---
+
+## Stage 3 — Replace custom reconciler with NT Cache projection + stablecoin guard
+
+The core NT-core-native refactor. Replaces `position_reconciler.py` OR-chain auto-adopt with NT Cache delegation. Adds stablecoin guard at the bridge boundary.
+
+### 3a. Stablecoin guard
+
+- [ ] Edit `strategies/shared/nui_bridge_actor.py` `_capture_native_position_report()`:
+  - [ ] Drop reports where `instrument_id.symbol.value` ∈ `{USDC, USDT, USDTUSD, BUSD, FDUSD, DAI, TUSD}`
+  - [ ] Match by prefix (e.g. `USDCUSDT` should also be filtered)
+- [ ] Add unit test in `tests/test_shared_reconciliation_regressions.py` for the guard
+
+### 3b. NT Cache projection (replaces custom reconciler)
+
+- [ ] Edit `strategies/shared/nui_bridge_actor.py` `_run_reconciliation_cycle()`:
+  - [ ] Trigger NT-native `GenerateExecutionMassStatus` (already happening — keep)
+  - [ ] After NT settles (≥1 s grace OR explicit confirmation from `_native_position_reports_ts_ns` advance):
+    - [ ] `cache_open = list(self.cache.positions_open(strategy_id=self.id))`
+    - [ ] `pg_open = SELECT * FROM live_trades WHERE strategy_id=? AND status='open'`
+    - [ ] For each `cache_position` not in `pg_open` → `INSERT live_trades` (Cache says we own it; this is the legitimate "missed insert" path)
+    - [ ] For each `pg_open` row not represented in `cache_open` → `UPDATE live_trades SET status='closed', recon_status='cache_says_closed'`
+    - [ ] For each (symbol, direction) in both → confirm qty match within tolerance, `UPDATE` if drift
+- [ ] Delete the entire `MISSED_INSERTED` / `managed_keyset` / OR-chain auto-adopt logic from `strategies/shared/position_reconciler.py`
+- [ ] Keep `position_reconciler.py` as a pure-helper module if any callers remain; otherwise remove the import and delete the file
+- [ ] Bridge event handlers (`on_position_opened` / `on_position_changed` / `on_position_closed`) remain unchanged — they already do the right thing (write-through projection from Cache events)
+
+### 3c. Deprecate `venue_binance.py:fetch_account_summary` (account state via NT Cache)
+
+The SDK telemetry helper [`venue_binance.py:fetch_account_summary`](../../Nautilus_Trader_V2_Dev_nt_core_integration/nautilus_ui/sdk/venue_binance.py) makes a separate REST call to Binance for account balance / capital telemetry. This is a **parallel-truth pattern** — NT-core already has this state in `Cache.account()` via `AccountState` events from `BinanceExecutionClient`. Per the NT-core-native mandate, we do not add new solutions where NT-core has the primitive.
+
+- [ ] Subscribe Bridge to `events.account.state` on the NT MessageBus
+- [ ] In handler: read `cache.account_for_venue(BINANCE).balances_total()` etc. and UPSERT into PG (extend `equity_snapshots` or add `account_balances` projection table — TBD when reading manager consumers)
+- [ ] Update NT-V3 manager to read account-summary from the projection, not call `fetch_account_summary`
+- [ ] Delete `fetch_account_summary` (and the supporting REST helpers in `venue_binance.py` if unused) — every call site goes away
+- [ ] Verify: no more warnings of any kind from `venue_binance` module; UI account card still shows correct numbers
+
+### 3d. Bridge startup sweep
+
+- [ ] Add `Bridge.on_start()` one-shot sweep:
+  - [ ] After NT TradingNode boot completes, before normal timer fires
+  - [ ] Read `cache.positions_open(strategy_id=self.id)`
+  - [ ] Project to PG (same logic as 3b but flagged as `recon_status='startup_sync'` for audit)
+  - [ ] This handles the "container restarted" recovery scenario without waiting for the first 60 s tick
+
+### 3d. Tests
+
+- [ ] Update `tests/test_shared_reconciliation_regressions.py`:
+  - [ ] Test 1: stablecoin guard drops USDC / USDT / USDTUSD reports
+  - [ ] Test 2: Cache-has-position + PG-empty → INSERT
+  - [ ] Test 3: PG-has-position + Cache-empty → UPDATE status='closed'
+  - [ ] Test 4: re-latch prevention — `status='reconciled_closed'` row + venue position with no new BUY evidence → do NOT re-INSERT (this is the regression test for the original bug)
+  - [ ] Test 5: stablecoin balance on demo never enters `live_trades` even after multiple recon cycles
+- [ ] Run full test suite
+
+### 3e. Commit
+
+- [ ] Commit (Nautilus_Strategies repo): `refactor(recon): NT-core-native reconciliation via Cache projection; remove custom OR-chain auto-adopt; add stablecoin guard`
+
+**Acceptance**: tests pass; `position_reconciler.py` MISSED_INSERTED logic absent; stablecoin guard in place; Bridge startup sweep present; manual code review by operator.
+
+---
+
+## Stage 4 — Rsync, rebuild, deploy, verify
+
+Apply the Stage 3 code to the deployed containers and verify clean reconciliation behaviour in production.
+
+- [ ] Rsync `Nautilus_Strategies/strategies/shared/` → deployment repo `user_data/strategies/shared/` per [feedback_keep_repos_synced.md](../../.claude/projects/-home-neelesh/memory/feedback_keep_repos_synced.md)
+- [ ] Rebuild affected containers per [feedback_container_verification_before_push.md](../../.claude/projects/-home-neelesh/memory/feedback_container_verification_before_push.md):
+  - [ ] `docker compose -f user_data/docker/deployments/ns4dca_ctl_binance_nt.docker-compose.yml build`
+  - [ ] (repeat for s1-vd, s1-vd-v12-bidir, at-v11-ho)
+- [ ] Start one container first (`nt-v3-ns4dca-ctl`) and watch:
+  - [ ] No errors during boot
+  - [ ] Bridge startup sweep ran (`recon_status='startup_sync'` rows in `live_trades` if any)
+  - [ ] First reconciliation cycle (60 s after start) completes cleanly
+  - [ ] No MISSED_INSERTED actions in `reconciliation_log` (the bug is gone)
+  - [ ] No stablecoin rows appear in `live_trades`
+- [ ] Verify against demo wallet truth:
+  - [ ] `cache.positions_open()` matches Binance demo wallet within tolerance
+  - [ ] `live_trades` matches `cache.positions_open()` within tolerance
+  - [ ] If user reported holdings (ZRO, AAVE, STRK, AXL, BLUR, AUDIO, API3) are now correctly represented or correctly absent
+- [ ] Soak test ≥1 hour — confirm no spurious adopt/close cycles
+- [ ] Roll out to remaining 3 containers
+- [ ] Verify all 4 containers healthy; reconciliation stable; no re-latch
+- [ ] Commit (deployment repo): `chore(deploy): roll out NT-core-native reconciliation to all 4 strategies`
+
+**Acceptance**: 1 hour of clean operation across all 4 containers; zero MISSED_INSERTED actions; live_trades agrees with Cache agrees with venue.
+
+---
+
+## Stage 5 — Drop dead PG tables
+
+Schema cleanup. Drop tables that have zero writes anywhere and zero readers.
+
+**This stage MUST land before WS-1 Stage 2 (hot-tier retention)** — see Build Process for the hard sync point.
+
+- [ ] Re-verify zero rows in each:
+  - [ ] `SELECT COUNT(*) FROM fills;` → 0
+  - [ ] `SELECT COUNT(*) FROM position_snapshots;` → 0
+  - [ ] `SELECT COUNT(*) FROM position_check_events;` → 0
+  - [ ] `SELECT COUNT(*) FROM reconciliation_events;` → 0
+- [ ] Re-verify zero writes in code:
+  - [ ] `grep -rE "INSERT INTO (fills|position_snapshots|position_check_events|reconciliation_events)" /home/neelesh/Nautilus_Strategies/ /home/neelesh/NT-V3/ /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/ 2>/dev/null` → no matches
+- [ ] Re-verify zero reads in code:
+  - [ ] `grep -rE "FROM (fills|position_snapshots|position_check_events|reconciliation_events)" /home/neelesh/Nautilus_Strategies/ /home/neelesh/NT-V3/ /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/ 2>/dev/null` → no matches (other than schema definitions)
+- [ ] Add migration `postgres/init/40_drop_dead_tables.sql`:
+  - [ ] `DROP TABLE IF EXISTS fills CASCADE;`
+  - [ ] `DROP TABLE IF EXISTS position_snapshots CASCADE;`
+  - [ ] `DROP TABLE IF EXISTS position_check_events CASCADE;`
+  - [ ] `DROP TABLE IF EXISTS reconciliation_events CASCADE;`
+- [ ] Remove the `CREATE TABLE` for these from any earlier init script (so a fresh deploy doesn't recreate them)
+- [ ] Apply on a scratch DB first to confirm no FK-cascade surprises
+- [ ] Apply on production PG via `psql`
+- [ ] Verify: `\dt` shows the 4 tables gone
+- [ ] Commit: `chore(schema): drop dead PG tables (fills, position_snapshots, position_check_events, reconciliation_events)`
+
+**Acceptance**: 4 tables gone; no broken consumers; init scripts updated so they don't reappear on fresh deploys.
+
+---
+
+## Stage 6 — Final commits and repo sync
+
+- [ ] Confirm `Nautilus_Strategies` repo has all WS-2 commits pushed to remote
+- [ ] Confirm deployment repo has all WS-2 commits pushed to remote
+- [ ] Update [SDK_INTEGRATION.md](SDK_INTEGRATION.md) "Position close / reduce flow" section to reference the new NT-Cache-projection model
+- [ ] Update [ARCHITECTURE.md](ARCHITECTURE.md) §4 Persistence Model to reflect dropped tables and reclassified projections
+- [ ] Append a `CHANGELOG.md` entry: `### Reconciliation refactor (WS-2, 2026-04-XX)`
+- [ ] Commit: `docs(recon): WS-2 reconciliation refactor complete`
+
+**Acceptance**: both repos in sync; docs reflect target state; CHANGELOG entry present.
+
+---
+
+## Rollback plan
+
+Each stage is independently revertible:
+
+- **Stage 0 (HTTP 400 fix)**: revert the venue-client config change. Reconciler returns to blind state. No data loss.
+- **Stage 1 (classification)**: read-only, nothing to roll back.
+- **Stage 2 (hard delete)**: restore from `pg_dump` snapshot taken at start of stage. Re-run Stage 1 if needed.
+- **Stage 3 (refactor)**: `git revert` the commit; the OR-chain auto-adopt returns. Old bug returns with it. Use only if a critical regression is found.
+- **Stage 4 (deploy)**: revert deployment commit, rebuild and restart containers with the old code. Production buggy-but-stable state is recovered.
+- **Stage 5 (drop tables)**: re-apply original `CREATE TABLE` statements from git history. Tables come back empty; no data loss because there was no data.
+- **Stage 6**: revert doc commits.
+
+---
+
+## Open questions
+
+- [ ] **Strategy ID mapping**: NT internal name (`Newstrategy4dcaCTL_NTStrategy-000`) vs logical (`ns4dca_ctl_binance_nt`). The bridge already has `self._strategy_id` as the logical ID. Confirm during Stage 3 that `cache.positions_open(strategy_id=self.id)` uses the right one (`self.id` is the NT-internal `StrategyId`, so this should already match what NT Cache stores).
+- [ ] **Reconciliation cooldown after restart**: NT's `reconcile_state()` may take several seconds to settle on first call after boot. Bridge startup sweep needs a wait. Default: 5 s, configurable via `recon_startup_sweep_grace_secs`.
+- [ ] **What if NT Cache disagrees with venue on a startup**: NT's own reconcile_state() handles this. We don't need a fallback — if NT can't reconcile, the strategy will halt and alert (correct behaviour).
+
+---
+
+## Cross-references
+
+- Architecture: [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)
+- Build sequencing: [BUILD_PROCESS.md](BUILD_PROCESS.md)
+- Storage layer (parallel WS-1): [STORAGE_TIERING.md](STORAGE_TIERING.md), [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md)
+- NT-core mandate: [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md)
+- SDK position-close API (already NT-native): [SDK_INTEGRATION.md](SDK_INTEGRATION.md)

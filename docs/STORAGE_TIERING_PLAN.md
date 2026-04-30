@@ -2,6 +2,21 @@
 
 _Architecture: see [STORAGE_TIERING.md](STORAGE_TIERING.md)_
 _Started: 2026-04-30_
+_Workstream: WS-1 (parallel to WS-2 Reconciliation Refactor — see [BUILD_PROCESS.md](BUILD_PROCESS.md))_
+_Branch: `Test`_
+
+## Handover state (as of 2026-04-30 evening)
+
+**Stage 1 complete and committed.** Resume work at **Stage 2**.
+
+| Item | State |
+| --- | --- |
+| Active branch | `Test` |
+| Last commit | `a2eceba` — `chore(storage): disable broken WAL archive and reclaim 15 GB` |
+| Stages done | Stage 1 (WAL kill) ✅ |
+| Next stage | Stage 2 — Hot-tier retention policy |
+| Hard sync gate before Stage 2 | **WS-2 Stage 5 (drop dead PG tables) must land first.** WS-2 drops `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events` before retention windows are designed for tables about to disappear. See [BUILD_PROCESS.md](BUILD_PROCESS.md). |
+| Resume command | `git checkout Test && git log -1 --oneline a2eceba` to confirm baseline |
 
 Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
 Per project rule "verify before destroy": every destructive step must follow a verification step.
@@ -21,7 +36,7 @@ Reclaims 15 GB. Removes the unused `archive_mode=on` setup that has no base back
 - [x] Verify `archive_mode = off` via `SHOW archive_mode`
 - [x] `rm -rf /home/neelesh/NT-V3/data/postgres-wal` (via alpine container — UID 70 owned)
 - [x] Verify reclaim: `df -h /home/neelesh` shows 44 → 59 GB free (15 GB reclaimed)
-- [ ] Commit: `chore(storage): disable broken WAL archive (no base anchor) and reclaim 15GB`
+- [x] Commit: `a2eceba` `chore(storage): disable broken WAL archive and reclaim 15 GB`
 
 **Acceptance:** PG healthy, no `archive_command` in `pg_settings`, `data/postgres-wal/` absent, manager API responding at port 8096. ✅ All confirmed.
 

@@ -107,6 +107,61 @@ ${NT_V3_COLD_ARCHIVE_PATH}/
 
 User access: `pd.read_parquet(...)` or `duckdb> SELECT * FROM '...'`. PG access on demand: `scripts/cold-restore.sh --table candles --from 2025-08-01 --to 2025-08-31`.
 
+## Why two independent streams (pgBackRest vs Parquet)
+
+The pgBackRest WAL stream and the nightly Parquet writer both originate at the PG hot tier but they do **not** chain through each other. This is deliberate.
+
+```text
+                            ┌──────────────────────────┐
+                            │   PG HOT TIER (primary)  │
+                            └──────┬──────────────┬────┘
+                                   │              │
+                  WAL stream       │              │   nightly SQL query
+                  (continuous,     │              │   (read-only,
+                   ms RPO)         │              │    repeatable-read,
+                                   ▼              ▼    03:00 host time)
+                       ┌──────────────────┐  ┌──────────────────┐
+                       │ pgBackRest       │  │ Parquet writer   │
+                       │ (host process)   │  │ (host cron)      │
+                       │                  │  │                  │
+                       │ binary PG-format │  │ open columnar    │
+                       │ for FAST restore │  │ for FOREVER read │
+                       └──────────────────┘  └──────────────────┘
+
+  Two streams, two purposes, two failure domains. They are
+  redundant fallbacks for each other, not a chain.
+```
+
+**Why not chain (PG → pgBackRest → Parquet)?**
+
+| Property | Independent (chosen) | Chained (rejected) |
+| --- | --- | --- |
+| Cold tier survives PG outage? | ✗ No (cron just re-runs next night) | ✓ Yes (reads from archive) |
+| Cold tier survives pgBackRest corruption? | ✓ Yes — Parquet writes from primary | ✗ No — chained dependency |
+| Implementation complexity | Simple: SQL → pandas → Parquet | Heavy: install PG on host, restore base + WAL replay to PITR, query temp cluster, drop |
+| Operational disk I/O | Two parallel writers | ~5× more I/O (re-reads pgBackRest archive every night) |
+| Recovery if BOTH fail | Two independent paths — either can save data | Single dependency chain — both fail together |
+| Read load on primary | Small (~1.5 GB scan once per night, MVCC-safe) | Zero on primary |
+
+The architectural reasoning in one line: **pgBackRest's job is operational recovery (fast, binary, PG-bound). Parquet's job is forever-readable analytics (slow-write, open-format, tool-independent). They serve different failure modes — chaining them collapses two failure domains into one.**
+
+This property is what makes the [Tradeoffs](#tradeoffs-and-open-considerations) statement true:
+
+> Worst case: lose pgBackRest archive, you still have Parquet snapshots and can rebuild with up to ~24 h of recent data missing.
+
+That sentence only holds if Parquet does **not** depend on pgBackRest.
+
+**When chaining would be the right call** (none currently apply to NT-V3):
+
+- Primary too busy to accept a nightly SELECT scan (our DB is ~1.5 GB after retention)
+- Need PITR-consistent Parquet snapshots at arbitrary times (monthly partitions at 03:00 is sufficient)
+- Need Parquet to keep producing while primary is down for hours (primary outage > 24 h is a much bigger problem than a missed nightly Parquet)
+- Compliance requires Parquet to come from an immutable archive (not applicable)
+
+If any of these change, the middle-ground option is a streaming read-replica that the Parquet writer queries instead of the primary — avoids primary read load without chaining through the binary archive. Out of scope today.
+
+_Decision locked in 2026-04-30 after operator review._
+
 ## Recovery scenarios
 
 | Scenario | Recovery action | Data loss |

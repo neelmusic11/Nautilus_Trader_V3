@@ -534,6 +534,18 @@ Key tables (owned by NautilusTrader schema):
 | `nui_audit_log` | NT-V3 | Operator command outcomes (`cmd_executed:*`) |
 | `order_events` (`dismissed_at`) | NT-V3 | Failed-entry rows; `NULL` = visible to operator |
 
+**Truth-source classification** (added 2026-04-30 as part of the Reconciliation Refactor — see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)):
+
+| Category | Tables | Role |
+| --- | --- | --- |
+| **Source of truth** | `NT Cache` (in-memory, in strategy process) — NOT a PG table | Position state, fill history, order linkage |
+| **Projection (write-through from Cache events)** | `live_trades` · `order_events` · `reconciliation_log` · `equity_snapshots` · `portfolio_stats` | UI / audit / analytics |
+| **Manager-owned** | `nui_*` | UI-level dashboard state |
+| **Marketdata (separate writer)** | `candles` · `candles_5m` · `funding_rates` · `market_caps` | Written by `nt-v3-binance-data-updater` container |
+| **Deprecated — to be dropped (WS-2 Stage 5)** | `fills` · `position_snapshots` · `position_check_events` · `reconciliation_events` | All empty across all strategies; zero writers in code |
+
+The reconciler reads from `NT Cache`, never from PG. PG projection tables exist for the manager UI and for audit/analytics consumers — they are **not** authoritative for strategy ownership decisions.
+
 The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
 NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
 were added in 3.1.0:
@@ -881,6 +893,52 @@ crontab; one place to rotate the password.
 snapshots, warm-standby replica, pgBackRest). When implemented they layer
 on top of Tier A without replacing it.
 
+> **Tier A successor in progress (2026-04-30):** the `pg_dump` + WAL-archive
+> approach is being replaced by a tiered design (pgBackRest live mirror +
+> Parquet cold archive on host). Stage 1 (WAL kill) shipped at `a2eceba` on
+> branch `Test`. See [STORAGE_TIERING.md](STORAGE_TIERING.md) for the new
+> design and [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) for staged
+> migration.
+
+---
+
+## 10. Reconciliation Architecture (NT-core-native)
+
+Detailed in a dedicated document — this section is a pointer.
+
+NT-V3's strategy reconciler is being refactored to honour the
+[NT-core-native mandate](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md):
+position state lives in **NT Cache**, not in PG. PG `live_trades` and friends
+are downstream projections, not the source of truth.
+
+```text
+   NT Cache  ◄═════ TRUTH ═════►  NT ExecutionEngine  ◄────  Binance
+       │                                                     (via venue
+       │ events (msgbus)                                      adapter)
+       ▼
+   NUI Bridge  ──── write-through ────►  PG projections (live_trades,
+                                                          order_events,
+                                                          reconciliation_log,
+                                                          equity_snapshots)
+                                                ▲
+                                                │ read-only
+                                       NT-V3 Manager UI
+```
+
+The custom DB-driven reconciler in `position_reconciler.py` is being replaced
+by NT's own `ExecutionEngine.reconcile_state()` plus a small Cache→PG
+projection step in the bridge. This eliminates the re-latch bug
+(2026-04-30 incident: ZRO cycled `adopt → close → re-adopt` 7 times) and
+the stablecoin-as-position bug (USDC, USDTUSD adopted as `live_trades`
+positions because the spot adapter emits PositionStatusReport per non-zero
+asset balance).
+
+| Topic | See |
+| --- | --- |
+| Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| Staged plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| Where this fits in the active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+
 ---
 
 ## Cross-references
@@ -894,3 +952,6 @@ on top of Tier A without replacing it.
 | Python SDK usage | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
 | Debugging | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
+| Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+| Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) · [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) |
+| Reconciliation refactor (active) | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) · [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
