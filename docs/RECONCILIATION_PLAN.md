@@ -128,15 +128,23 @@ The core NT-core-native refactor. Replaces `position_reconciler.py` OR-chain aut
 - [ ] Keep `position_reconciler.py` as a pure-helper module if any callers remain; otherwise remove the import and delete the file
 - [ ] Bridge event handlers (`on_position_opened` / `on_position_changed` / `on_position_closed`) remain unchanged — they already do the right thing (write-through projection from Cache events)
 
-### 3c. Deprecate `venue_binance.py:fetch_account_summary` (account state via NT Cache)
+### 3c. Deprecate `venue_binance.py:fetch_account_summary` — DEFERRED to WS-3 Phase 4
 
-The SDK telemetry helper [`venue_binance.py:fetch_account_summary`](../../Nautilus_Trader_V2_Dev_nt_core_integration/nautilus_ui/sdk/venue_binance.py) makes a separate REST call to Binance for account balance / capital telemetry. This is a **parallel-truth pattern** — NT-core already has this state in `Cache.account()` via `AccountState` events from `BinanceExecutionClient`. Per the NT-core-native mandate, we do not add new solutions where NT-core has the primitive.
+**Status: deferred (2026-05-01).** Originally scoped to project account state from NT Cache via `events.account.state` into an extended `equity_snapshots` schema. With WS-3 confirmed, account state will land in `nautilus_accounts` (NT-core owned, single writer) — see [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 Phase 1. Adding account columns to `equity_snapshots` now is rework: they would be retired in WS-3 Phase 4–5 when manager queries pivot to `nautilus_accounts`.
 
-- [ ] Subscribe Bridge to `events.account.state` on the NT MessageBus
-- [ ] In handler: read `cache.account_for_venue(BINANCE).balances_total()` etc. and UPSERT into PG (extend `equity_snapshots` or add `account_balances` projection table — TBD when reading manager consumers)
-- [ ] Update NT-V3 manager to read account-summary from the projection, not call `fetch_account_summary`
-- [ ] Delete `fetch_account_summary` (and the supporting REST helpers in `venue_binance.py` if unused) — every call site goes away
-- [ ] Verify: no more warnings of any kind from `venue_binance` module; UI account card still shows correct numbers
+What stays in WS-2:
+
+- [x] Stage 0 json.dumps fix already silences the production HTTP 400 warning (commit `167ae70` / `cec9329`)
+- [x] `fetch_account_summary` keeps working (with the fix) until WS-3 Phase 4 retires it
+- [x] Bridge's existing `_on_account_event` handler keeps emitting `ACCOUNT_STATE` PG NOTIFY for live SSE (already works, no change)
+
+What lands in WS-3:
+
+- WS-3 Phase 1: enable `CachePostgresDatabase` → `nautilus_accounts` table populated by NT-core
+- WS-3 Phase 4: manager pivots account-summary endpoint from `fetch_account_summary` → `SELECT … FROM nautilus_accounts`
+- WS-3 Phase 5: delete `fetch_account_summary` from `venue_binance.py`
+
+This deferral is consistent with "no overcomplications, precise straight work" — we don't add a column we'll soon delete.
 
 ### 3d. Bridge startup sweep
 
