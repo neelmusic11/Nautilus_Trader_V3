@@ -51,6 +51,20 @@ from nautilus_trader.model.objects import Quantity
 from nautilus_trader.model.orders import Order
 
 
+_SPOT_REPORT_QUOTE_PRIORITY = {
+    "USDT": 0,
+    "USDC": 1,
+    "BUSD": 2,
+    "FDUSD": 3,
+    "TUSD": 4,
+    "USDP": 5,
+    "USD": 6,
+    "BTC": 20,
+    "ETH": 21,
+    "BNB": 22,
+}
+
+
 class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
     """
     Provides an execution client for the Binance Spot/Margin exchange.
@@ -240,36 +254,31 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         return wallet_by_currency
 
     def _candidate_spot_report_instruments(self) -> list[CurrencyPair]:
-        preferred: dict[str, CurrencyPair] = {}
-        ambiguous: set[str] = set()
+        grouped: dict[str, list[CurrencyPair]] = {}
 
         for instrument in self._instrument_provider.get_all().values():
             if not isinstance(instrument, CurrencyPair):
                 continue
 
             base_code = instrument.base_currency.code
-            existing = preferred.get(base_code)
-            if existing is None:
-                preferred[base_code] = instrument
-                continue
-
-            # Prefer instruments the cache is actively tracking for this runtime.
-            existing_active = self._is_cached_spot_candidate(existing.id)
-            current_active = self._is_cached_spot_candidate(instrument.id)
-
-            if current_active and not existing_active:
-                preferred[base_code] = instrument
-            elif current_active == existing_active:
-                ambiguous.add(base_code)
+            grouped.setdefault(base_code, []).append(instrument)
 
         reports: list[CurrencyPair] = []
-        for base_code, instrument in preferred.items():
-            if base_code in ambiguous and not self._is_cached_spot_candidate(instrument.id):
-                self._log.warning(
-                    f"Skipping ambiguous SPOT wallet balance mapping for base currency {base_code}",
+        for base_code, candidates in grouped.items():
+            candidates.sort(
+                key=lambda instrument: (
+                    0 if self._is_cached_spot_candidate(instrument.id) else 1,
+                    _SPOT_REPORT_QUOTE_PRIORITY.get(instrument.quote_currency.code, 100),
+                    instrument.id.value,
+                ),
+            )
+            selected = candidates[0]
+            if len(candidates) > 1:
+                self._log.debug(
+                    f"Resolved SPOT wallet balance mapping for base currency {base_code} "
+                    f"to {selected.id.value}",
                 )
-                continue
-            reports.append(instrument)
+            reports.append(selected)
 
         return reports
 

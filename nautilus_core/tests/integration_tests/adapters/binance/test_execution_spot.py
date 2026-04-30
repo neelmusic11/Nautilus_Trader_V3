@@ -55,6 +55,7 @@ from nautilus_trader.trading.strategy import Strategy
 
 ETHUSDT_BINANCE = TestInstrumentProvider.ethusdt_binance()
 ADAUSDT_BINANCE = TestInstrumentProvider.adausdt_binance()
+ADABTC_BINANCE = TestInstrumentProvider.adabtc_binance()
 
 
 class TestBinanceSpotExecutionClient:
@@ -262,6 +263,37 @@ class TestBinanceSpotExecutionClient:
             "12.5",
             round_down=True,
         )
+
+    @pytest.mark.asyncio
+    async def test_generate_position_status_reports_prefers_usdt_pair_for_ambiguous_spot_wallet_balance(
+        self,
+    ):
+        self.cache.add_instrument(ADAUSDT_BINANCE)
+        self.cache.add_instrument(ADABTC_BINANCE)
+        self.provider.get_all = lambda: {
+            ADAUSDT_BINANCE.id: ADAUSDT_BINANCE,
+            ADABTC_BINANCE.id: ADABTC_BINANCE,
+        }
+        self.exec_client._spot_http_account.query_spot_account_info = AsyncMock(
+            return_value=self._spot_account_info(
+                ("ADA", "10", "2.5"),
+                ("USDT", "1000", "0"),
+            ),
+        )
+
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1
+        assert reports[0].instrument_id == ADAUSDT_BINANCE.id
+        assert reports[0].quantity == ADAUSDT_BINANCE.make_qty("12.5", round_down=True)
 
     @pytest.mark.asyncio
     async def test_submit_unsupported_order_logs_error(self, mocker):

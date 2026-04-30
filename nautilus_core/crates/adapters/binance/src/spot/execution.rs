@@ -16,7 +16,7 @@
 //! Live execution client implementation for the Binance Spot adapter.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     future::Future,
     sync::Mutex,
     time::{Duration, Instant},
@@ -78,6 +78,22 @@ pub struct BinanceSpotExecutionClient {
 }
 
 impl BinanceSpotExecutionClient {
+    fn spot_report_quote_priority(quote_code: &str) -> i32 {
+        match quote_code {
+            "USDT" => 0,
+            "USDC" => 1,
+            "BUSD" => 2,
+            "FDUSD" => 3,
+            "TUSD" => 4,
+            "USDP" => 5,
+            "USD" => 6,
+            "BTC" => 20,
+            "ETH" => 21,
+            "BNB" => 22,
+            _ => 100,
+        }
+    }
+
     /// Creates a new [`BinanceSpotExecutionClient`].
     ///
     /// # Errors
@@ -193,8 +209,7 @@ impl BinanceSpotExecutionClient {
 
     fn candidate_spot_report_instruments(&self) -> Vec<CurrencyPair> {
         let cache = self.core.cache();
-        let mut preferred: HashMap<String, CurrencyPair> = HashMap::new();
-        let mut ambiguous: HashSet<String> = HashSet::new();
+        let mut grouped: HashMap<String, Vec<CurrencyPair>> = HashMap::new();
 
         for instrument_any in cache.instruments(&BINANCE_VENUE, None) {
             let InstrumentAny::CurrencyPair(instrument) = instrument_any else {
@@ -208,30 +223,33 @@ impl BinanceSpotExecutionClient {
                 continue;
             };
 
-            let existing = preferred.get(&base_code).cloned();
-            if let Some(existing) = existing {
-                let existing_active = self.is_cached_spot_candidate(&existing.id());
-                let current_active = self.is_cached_spot_candidate(&instrument.id());
-                if current_active && !existing_active {
-                    preferred.insert(base_code.clone(), instrument);
-                } else if current_active == existing_active {
-                    ambiguous.insert(base_code);
-                }
-                continue;
-            }
-
-            preferred.insert(base_code, instrument);
+            grouped.entry(base_code).or_default().push(instrument);
         }
 
         let mut instruments = Vec::new();
-        for (base_code, instrument) in preferred {
-            if ambiguous.contains(&base_code) && !self.is_cached_spot_candidate(&instrument.id()) {
-                log::warn!(
-                    "Skipping ambiguous SPOT wallet balance mapping for base currency {base_code}"
-                );
-                continue;
+        for (base_code, mut candidates) in grouped {
+            let had_multiple = candidates.len() > 1;
+            candidates.sort_by(|left, right| {
+                let left_active = self.is_cached_spot_candidate(&left.id());
+                let right_active = self.is_cached_spot_candidate(&right.id());
+                (if left_active { 0 } else { 1 },
+                 Self::spot_report_quote_priority(&left.quote_currency().code.to_string()),
+                 left.id().to_string())
+                    .cmp(&(
+                        if right_active { 0 } else { 1 },
+                        Self::spot_report_quote_priority(&right.quote_currency().code.to_string()),
+                        right.id().to_string(),
+                    ))
+            });
+            if let Some(selected) = candidates.into_iter().next() {
+                if had_multiple {
+                    log::debug!(
+                        "Resolved SPOT wallet balance mapping for base currency {base_code} to {}",
+                        selected.id()
+                    );
+                }
+                instruments.push(selected);
             }
-            instruments.push(instrument);
         }
         instruments
     }
