@@ -35,8 +35,9 @@ echo "Creating host bind-mount dirs..."
 # A1: PG data dir
 _create_owned ./data/postgres            "$PG_UID"  "$PG_GID"  700
 
-# A4: WAL archive dir
-_create_owned ./data/postgres-wal        "$PG_UID"  "$PG_GID"  700
+# A4 (2026-04-30): the WAL archive dir was retired — see
+# docs/STORAGE_TIERING.md. WAL streaming is owned by pgBackRest on the
+# host (Stage 3 of the tiering plan), not by an in-container archive_command.
 
 # A3: Backup dirs
 _create_owned ./backups                  "$MGR_UID" "$MGR_GID" 750

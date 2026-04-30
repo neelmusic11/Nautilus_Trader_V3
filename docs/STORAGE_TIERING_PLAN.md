@@ -1,0 +1,223 @@
+# NT-V3 Storage Tiering — Implementation Plan
+
+_Architecture: see [STORAGE_TIERING.md](STORAGE_TIERING.md)_
+_Started: 2026-04-30_
+
+Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
+Per project rule "verify before destroy": every destructive step must follow a verification step.
+
+---
+
+## Stage 1 — Kill the broken WAL archive (Option A) ✅ DONE 2026-04-30
+
+Reclaims 15 GB. Removes the unused `archive_mode=on` setup that has no base backup to anchor against.
+
+- [x] Verify current archive size and segment count before changes (962 segments, 15.0 GB)
+- [x] Edit `docker-compose.yml`: remove `archive_mode`, `archive_command`, `archive_timeout`
+- [x] Edit `docker-compose.yml`: remove `postgres-wal` bind-mount from postgres service
+- [x] Edit `scripts/setup-host-dirs.sh`: drop `data/postgres-wal` creation
+- [x] `docker compose up -d postgres` to apply config (will restart PG)
+- [x] Verify PG healthy: `docker exec nt-v3-postgres pg_isready`
+- [x] Verify `archive_mode = off` via `SHOW archive_mode`
+- [x] `rm -rf /home/neelesh/NT-V3/data/postgres-wal` (via alpine container — UID 70 owned)
+- [x] Verify reclaim: `df -h /home/neelesh` shows 44 → 59 GB free (15 GB reclaimed)
+- [ ] Commit: `chore(storage): disable broken WAL archive (no base anchor) and reclaim 15GB`
+
+**Acceptance:** PG healthy, no `archive_command` in `pg_settings`, `data/postgres-wal/` absent, manager API responding at port 8096. ✅ All confirmed.
+
+---
+
+## Stage 2 — Hot-tier retention policy
+
+Trim time-series tables to 180 days, keep operational tables, leave `portfolio_stats` persistent (user override).
+
+- [ ] Document target retention windows in `postgres/init/32_retention_policy.sql` (as comments — actual deletes done by script)
+- [ ] Inspect current row counts and date ranges per table
+- [ ] Write `scripts/hot-tier-trim.sh`:
+  - [ ] DELETE from `candles` WHERE ts_event < now() - 180d
+  - [ ] DELETE from `candles_5m` WHERE ts_event < now() - 180d
+  - [ ] DELETE from `funding_rates` WHERE ts_event < now() - 180d
+  - [ ] DELETE from `order_events` WHERE ts < now() - 180d
+  - [ ] DELETE from `live_trades` WHERE status='closed' AND closed_at < now() - 365d
+  - [ ] Skip `portfolio_stats` (persistent per user)
+  - [ ] VACUUM ANALYZE the trimmed tables
+  - [ ] Log row counts before+after to PG audit table
+- [ ] **Verification gate**: Stage 4 cold-archive must successfully tier rows to Parquet **before** trim runs (verify-before-destroy)
+- [ ] Add cron line to `scripts/install-backup-cron.sh`: `30 3 * * * scripts/hot-tier-trim.sh` (after cold-archive at 03:00)
+- [ ] Dry-run the trim with `--dry-run` flag — print row counts, no DELETE
+- [ ] First real run: trim only after Stage 4 verifies Parquet writes
+- [ ] Commit: `feat(storage): hot-tier retention policy (180d for time-series)`
+
+**Acceptance:** dry-run prints expected row counts; nightly cron entry present; trim only runs after cold-archive succeeds.
+
+---
+
+## Stage 3 — pgBackRest on host (live redundancy)
+
+Replaces pg_dump with WAL streaming + scheduled base backups on the host machine.
+
+### 3a. Host install
+
+- [ ] `apt install pgbackrest postgresql-client-16` (host)
+- [ ] `mkdir -p /var/backup/pg /var/log/pgbackrest /etc/pgbackrest`
+- [ ] `chown -R postgres:postgres /var/backup/pg /var/log/pgbackrest` (or pgbackrest user if separate)
+
+### 3b. PG-side configuration
+
+- [ ] Add `postgres/init/30_pgbackrest.sql`:
+  - [ ] CREATE USER `pgbackrest` WITH REPLICATION
+  - [ ] GRANT pg_read_all_data TO pgbackrest
+- [ ] Edit `docker-compose.yml` postgres service:
+  - [ ] `wal_level=replica` (already set, confirm)
+  - [ ] `max_wal_senders=3`
+  - [ ] `max_replication_slots=3`
+  - [ ] `archive_mode=on` again — but this time `archive_command` is pgBackRest's
+  - [ ] `archive_command='pgbackrest --stanza=nt-v3 archive-push %p'`
+- [ ] Expose 5432 to localhost only (already true via published port)
+- [ ] Add pg_hba.conf entry: `host replication pgbackrest 127.0.0.1/32 md5`
+
+### 3c. pgBackRest configuration
+
+- [ ] Write `/etc/pgbackrest/pgbackrest.conf`:
+  - [ ] stanza `nt-v3`
+  - [ ] `repo1-path=/var/backup/pg`
+  - [ ] `repo1-retention-full=2` (keep 2 weekly fulls)
+  - [ ] `repo1-retention-diff=7` (keep 7 daily diffs)
+  - [ ] `repo1-cipher-type=aes-256-cbc` (optional encryption — requires passphrase secret)
+  - [ ] `compress-type=zst`
+  - [ ] `pg1-host=localhost` `pg1-port=5432` `pg1-user=pgbackrest`
+- [ ] Initialize stanza: `pgbackrest --stanza=nt-v3 stanza-create`
+- [ ] First full backup: `pgbackrest --stanza=nt-v3 backup --type=full`
+- [ ] Verify: `pgbackrest --stanza=nt-v3 info`
+
+### 3d. Systemd unit (continuous WAL archiving)
+
+- [ ] Write `/etc/systemd/system/pgbackrest-archive.service` (oneshot, triggered by archive_command — no daemon needed)
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer` (weekly Sundays)
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.timer` (daily, except Sunday)
+- [ ] Write matching `.service` units that call `pgbackrest backup`
+- [ ] `systemctl enable --now pgbackrest-backup-full.timer pgbackrest-backup-diff.timer`
+
+### 3e. Helper script + verify
+
+- [ ] Write `scripts/pgbackrest-restore.sh` (wrapper for ops use)
+- [ ] Verify: `pgbackrest --stanza=nt-v3 check`
+- [ ] Test restore to a scratch directory (don't touch live PG)
+- [ ] Commit: `feat(storage): pgBackRest live mirror + base backups on host`
+
+**Acceptance:** `pgbackrest info` shows full backup; WAL archiving working (segments appearing in `/var/backup/pg/archive/`); test restore to scratch dir succeeds.
+
+---
+
+## Stage 4 — Cold-tier Parquet writer
+
+Append-only tool-independent archive. Runs nightly on host, writes to user-configurable path.
+
+### 4a. Config plumbing
+
+- [ ] Add `NT_V3_COLD_ARCHIVE_PATH` to `.env.example` with default `${REPO_ROOT}/data/cold-archive`
+- [ ] Edit `scripts/start.sh`: prompt for path on first run if unset
+- [ ] Edit `scripts/start.sh`: write chosen path back to `.env`
+- [ ] Edit `scripts/setup-host-dirs.sh`: `mkdir -p` the cold-archive path
+- [ ] Edit `docker-compose.yml`: bind-mount cold-archive path into manager (read-only enough for restore)
+
+### 4b. Audit table
+
+- [ ] Add `postgres/init/31_cold_archive_log.sql`:
+
+  ```sql
+  CREATE TABLE IF NOT EXISTS cold_archive_log (
+    id BIGSERIAL PRIMARY KEY,
+    table_name TEXT NOT NULL,
+    partition_key TEXT NOT NULL,
+    rows_archived BIGINT NOT NULL,
+    bytes_written BIGINT NOT NULL,
+    parquet_sha256 TEXT NOT NULL,
+    archived_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (table_name, partition_key)
+  );
+  ```
+
+### 4c. Writer
+
+- [ ] Write `scripts/cold-archive.sh` (or `.py` — Python is cleaner for Parquet):
+  - [ ] for each tiered table:
+    - [ ] determine months not yet in `cold_archive_log`
+    - [ ] for each missing month: `COPY ... TO STDOUT FORMAT csv` → pandas → `to_parquet` (zstd)
+    - [ ] verify written file: row count match, SHA256
+    - [ ] insert row into `cold_archive_log`
+  - [ ] update `_archive_manifest.json` (top-level summary)
+- [ ] Dry-run flag: `--dry-run` lists what would be written without touching disk
+- [ ] Cron line: `0 3 * * *` (before hot-tier trim at 03:30)
+
+### 4d. Restore
+
+- [ ] Write `scripts/cold-restore.sh`:
+  - [ ] args: `--table NAME --from YYYY-MM-DD --to YYYY-MM-DD [--into TARGET_TABLE]`
+  - [ ] enumerate matching Parquet partitions
+  - [ ] CREATE TEMP TABLE → COPY FROM Parquet → optional INSERT INTO real table
+  - [ ] safety: never overwrite hot tier without `--force`
+
+### 4e. Verify
+
+- [ ] Run cold-archive once manually
+- [ ] Confirm Parquet files exist with expected row counts
+- [ ] Read one back with `python -c "import pandas; print(pandas.read_parquet(...).shape)"`
+- [ ] Run cold-restore for a small range, confirm rows arrive in temp table
+- [ ] Commit: `feat(storage): cold-tier Parquet archive + user-configurable path`
+
+**Acceptance:** nightly run produces Parquet files; manifest updates; restore round-trip works; start.sh prompts on first run.
+
+---
+
+## Stage 5 — Decommission pg_dump
+
+Only after Stages 3 and 4 are running healthily for at least 24 h.
+
+- [ ] Confirm pgBackRest has at least one successful full backup + 24 h of WAL
+- [ ] Confirm cold-archive has produced at least one nightly Parquet
+- [ ] Run a restore drill from pgBackRest to scratch dir
+- [ ] Run a restore drill from cold-archive Parquet
+- [ ] Snapshot existing `data/postgres-backups/` to a `.tar.zst` for the historical record
+- [ ] Remove pg_dump cron lines from `scripts/install-backup-cron.sh`
+- [ ] Delete `scripts/pg-backup.sh` (or move to `scripts/_attic/`)
+- [ ] Update `scripts/restore.sh` to call `pgbackrest restore` instead of `pg_restore`
+- [ ] Update `docs/OPERATIONS.md` and `docs/QUICKSTART.md` recovery sections
+- [ ] After 7 days of clean operation: `rm -rf data/postgres-backups`
+- [ ] Commit: `chore(storage): decommission pg_dump (replaced by pgBackRest + Parquet cold tier)`
+
+**Acceptance:** all recovery flows go through pgBackRest or cold-restore; no remaining cron jobs invoking pg_dump.
+
+---
+
+## Stage 6 — Restore drill
+
+Practice the recovery procedures so they're known to work.
+
+- [ ] Drill 1: simulate primary corruption → restore from pgBackRest. Time it.
+- [ ] Drill 2: simulate `docker compose down -v` → restore from pgBackRest. Time it.
+- [ ] Drill 3: read 6-month-old candles directly from cold archive without PG. Time it.
+- [ ] Drill 4: load one month from cold archive back into a temp table for backtest.
+- [ ] Drill 5: schema-drift detection — manually `ALTER TABLE` something, run drift check, confirm it fires.
+- [ ] Document drill results in `docs/STORAGE_TIERING.md` "Recovery scenarios" section with measured times
+- [ ] Commit: `docs(storage): restore drill results and recovery timings`
+
+**Acceptance:** every recovery scenario has been performed at least once and documented.
+
+---
+
+## Rollback plan
+
+Each stage is independently revertible:
+
+- **Stage 1**: re-add WAL archive lines to `docker-compose.yml`. (Don't recommend — there's no anchor for it.)
+- **Stage 2**: stop the trim cron. Old data already gone is in cold archive (Stage 4) and pgBackRest (Stage 3).
+- **Stage 3**: `systemctl disable pgbackrest-backup-*.timer`, fall back to pg_dump (still present until Stage 5).
+- **Stage 4**: stop cold-archive cron. Existing Parquet files remain readable.
+- **Stage 5**: restore `scripts/pg-backup.sh` from git history; re-enable cron.
+
+## Open questions
+
+- [ ] Optional: encryption-at-rest for pgBackRest archive (`repo1-cipher-type=aes-256-cbc` + passphrase)? Default off until user opts in.
+- [ ] Optional: ship pgBackRest archive to a second disk via rsync? Same answer — opt-in.
+- [ ] Cold-archive lookback for first run: backfill last 12 months or just go forward from today? Default: forward only; user can manually backfill via `--from-date`.

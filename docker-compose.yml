@@ -98,31 +98,17 @@ services:
     # timescale image) before first `docker compose up`.
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
-      - ./data/postgres-wal:/var/lib/postgresql/wal-archive
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
-    # Item A4 (2026-04-27): WAL archiving for point-in-time recovery.
-    # Every committed transaction's WAL segment is copied to
-    # /var/lib/postgresql/wal-archive (host bind ./data/postgres-wal).
-    # Combined with periodic pg_dump (item A3) this gives us
-    # restore-to-any-second-since-last-dump capability — not just
-    # restore-to-last-dump-time.
-    #   wal_level=replica is already PG 16 default but set explicitly so
-    #     a config change can't disable archiving silently.
-    #   archive_mode=on enables the archiver subprocess.
-    #   archive_command uses test+cp so existing files are not overwritten
-    #     (PG's contract: archive_command must fail if dest exists).
-    #   archive_timeout=300 forces a WAL switch every 5 min so low-traffic
-    #     periods don't leave a half-filled segment unarchived.
+    # Storage tiering (2026-04-30, see docs/STORAGE_TIERING.md):
+    #   wal_level=replica is kept (already PG 16 default) so pgBackRest
+    #     (Stage 3 of the tiering plan) can stream WAL when installed.
+    #   archive_mode is OFF until pgBackRest is configured — the previous
+    #     test+cp archive_command had no base backup to anchor against,
+    #     so the 15 GB it accumulated was unrecoverable dead weight.
     command:
       - "postgres"
       - "-c"
       - "wal_level=replica"
-      - "-c"
-      - "archive_mode=on"
-      - "-c"
-      - "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
-      - "-c"
-      - "archive_timeout=300"
     ports:
       - "${NT_V3_POSTGRES_HOST_BIND:-127.0.0.1}:${NT_V3_POSTGRES_PORT:-5433}:5432"
     healthcheck:
