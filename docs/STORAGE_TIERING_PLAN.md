@@ -5,7 +5,7 @@ _Started: 2026-04-30_
 _Workstream: WS-1 (parallel to WS-2 Reconciliation Refactor — see [BUILD_PROCESS.md](BUILD_PROCESS.md))_
 _Branch: `Test`_
 
-## Handover state (as of 2026-04-30 evening)
+## Handover state (as of 2026-05-01)
 
 **Stage 1 complete and committed.** Resume work at **Stage 2**.
 
@@ -16,6 +16,7 @@ _Branch: `Test`_
 | Stages done | Stage 1 (WAL kill) ✅ |
 | Next stage | Stage 2 — Hot-tier retention policy |
 | Hard sync gate before Stage 2 | **WS-2 Stage 5 (drop dead PG tables) must land first.** WS-2 drops `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events` before retention windows are designed for tables about to disappear. See [BUILD_PROCESS.md](BUILD_PROCESS.md). |
+| WS-3 forward dep (Stage 2 + 4) | When WS-3 Phase 1 enables NT-core's `CachePostgresDatabase`, new tables `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` will appear in this PG cluster. **Stage 2 retention rules and Stage 4 Parquet writer table list MUST include them.** Coordinate ordering: WS-1 Stage 3 (pgBackRest) lands before WS-3 Phase 1 so coverage is automatic from day 1; Stage 2 retention and Stage 4 Parquet are extended in WS-3 Phase 1 (5-line config additions). |
 | Resume command | `git checkout Test && git log -1 --oneline a2eceba` to confirm baseline |
 
 Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.

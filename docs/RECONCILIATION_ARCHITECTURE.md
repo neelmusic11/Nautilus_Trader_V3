@@ -1,10 +1,13 @@
 # NT-V3 Reconciliation & Position-Truth Architecture
 
-_Status: design proposed 2026-04-30 — implementation not started (see [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md))_
+_Status (2026-05-01): WS-2 implementation in progress — INTERIM design that is succeeded by WS-3 (NT-core canonical PG persistence). See §12 below for the end-state and [BUILD_PROCESS.md](BUILD_PROCESS.md) for sequencing._
 
 _Cross-references:_
+
+- [BUILD_PROCESS.md](BUILD_PROCESS.md) — single entry point for all active workstreams (WS-1 / WS-2 / WS-3)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — overall system context
-- [STORAGE_TIERING.md](STORAGE_TIERING.md) — hot/warm/cold tiering of the PG projections this doc relies on
+- [STORAGE_TIERING.md](STORAGE_TIERING.md) — hot/warm/cold tiering of the PG tables this design relies on
+- [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) — staged checkbox plan implementing this architecture (interim)
 - [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — the directive this design honors
 - [SDK_INTEGRATION.md](SDK_INTEGRATION.md) — SDK-level position-close API that already routes through NT primitives
 
@@ -576,7 +579,130 @@ This refactor is complete when:
 
 ---
 
-## 12. References
+## 12. End-state succession — WS-3 (NT-core canonical PG persistence)
+
+_Confirmed 2026-05-01. Starts after WS-2 (this document) ships. Full plan in [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 section._
+
+### Why a succession is needed
+
+This architecture (WS-2) eliminates the re-latch bug and the stablecoin-as-position bug, but leaves one architectural compromise: PG `live_trades` is still a write-through projection of NT Cache. The bridge maintains it via `_project_cache_to_pg` (Stage 3b) and event handlers. That projection has properties:
+
+- **Pro**: backwards-compatible with current schema, manager, dashboard
+- **Pro**: NT Cache remains the truth source (read side is fully NT-core-native)
+- **Con**: bridge must keep projection in sync forever
+- **Con**: `live_trades` columns duplicate NT-state (qty, side, prices) that NT-core could own directly
+- **Con**: schema drift risk between NT Position semantics and our projection
+
+The NT-core-native mandate ultimately says: **don't carry projections of state NT-core already owns**. WS-3 finishes that journey.
+
+### WS-2 → WS-3 architectural evolution
+
+```text
+   ┌─── WS-2 INTERIM (this doc) ───┐    ┌─── WS-3 END-STATE ──────────────┐
+                                                                        
+        Binance venue                       Binance venue               
+              │                                   │                     
+              ▼                                   ▼                     
+        NT BinanceExecutionClient           NT BinanceExecutionClient   
+              │                                   │                     
+              ▼                                   ▼                     
+        NT ExecutionEngine                  NT ExecutionEngine          
+              │                                   │                     
+              ▼                                   ▼                     
+        NT Cache  ◄── TRUTH ──►              NT Cache  ◄── TRUTH ──►    
+              │                                   │   │                 
+              ▼ msgbus                            ▼   ▼                 
+        NUI Bridge                           ┌────────────┐  msgbus     
+              │                              │ NT-core    │     │       
+              ▼ writes                       │ CachePG-   │     ▼       
+   ┌─────────────────────────┐               │ Database   │  NUI Bridge 
+   │ live_trades  (full row, │               │ (built-in) │     │       
+   │   incl NT-state +       │               └─────┬──────┘     ▼ writes
+   │   business metadata)    │                     │       ┌─────────────┐
+   │ order_events            │                     ▼       │ live_trades_│
+   │ reconciliation_log      │      ┌────────────────┐    │ metadata    │
+   │ equity_snapshots        │      │ nautilus_orders│    │ (entry_tag, │
+   │ nui_*                   │      │ nautilus_trades│    │  regime,    │
+   └────────────┬────────────┘      │ nautilus_      │    │  hold_bars) │
+                │                   │   positions    │    │ order_events│
+                ▼ read-only         │ nautilus_      │    │  (UI extras)│
+        NUI Manager UI              │   accounts     │    │ recon_log,  │
+                                    │ nautilus_      │    │  nui_*,     │
+                                    │   instruments  │    │  equity_    │
+                                    └────────┬───────┘    │  snapshots  │
+                                             │            └──────┬──────┘
+                                             │                   │       
+                                             └─────────┬─────────┘       
+                                                       │                 
+                                                       ▼ read-only       
+                                              NUI Manager UI             
+                                              (JOIN via VIEW)            
+```
+
+```text
+   What changes:                  What stays the same:
+   ───────────────────────────    ─────────────────────────────
+   • live_trades table → VIEW     • NT Cache as truth source
+     joining nautilus_positions   • All 17 SSE event types
+     + live_trades_metadata       • All 12 dashboard screens
+                                  • Storage tiering (pgBackRest +
+   • Bridge stops writing           Parquet) — same config
+     live_trades projection       • All UI controls / commands
+   • Bridge's _project_cache_to_pg • Same Telegram integrations
+     deleted (NT-core handles it) • Same recovery scenarios
+                                  • Same audit trail
+   • ~30% bridge code shrink
+                                  What gets BETTER:
+   • Schema drift between NT      • Account display works (was broken)
+     Cache + projection: gone     • Order audit more complete
+                                  • Strategy restart ~12× faster
+                                    (PG-load vs venue-rebuild)
+```
+
+### Acceptance criteria for WS-3 superseding this doc
+
+WS-3 declares this architecture historical when:
+
+1. NT-core's `CachePostgresDatabase` is enabled on all 4 strategies and writing `nautilus_*` tables atomically with Cache mutations.
+2. PG `live_trades` is a VIEW (not a table) backed by `nautilus_positions LEFT JOIN live_trades_metadata`.
+3. Bridge's `_project_cache_to_pg` is deleted; bridge no longer writes `live_trades` directly; only `live_trades_metadata` and `order_events` extras.
+4. NUI manager queries are unchanged (still reference `live_trades` by name; the VIEW preserves column compat).
+5. Storage tiering coverage extends to `nautilus_*` tables (Parquet writer table list + WS-1 Stage 2 retention rules).
+6. 30 days of clean operation with `live_trades_legacy` table preserved as historical fallback before its eventual drop.
+
+### Why ship WS-2 first instead of going straight to WS-3
+
+```text
+   ┌─── PRAGMATIC SEQUENCING ──────────────────────────────────────┐
+                                                                    
+   WS-2 ships in days        WS-3 ships in weeks                   
+       │                          │                                
+       ▼                          ▼                                
+   Stops re-latch bug        Removes projection layer              
+   immediately               permanently                           
+                                                                    
+   Stops stablecoin          Replaces Stage 3b                     
+   adoption immediately      `_project_cache_to_pg`                
+                             with native NT-core                   
+   Cache-as-truth model      persistence                           
+   established                                                      
+       │                                                            
+       └─────► WS-3 builds on this foundation ─────►               
+                                                                    
+   Stage 3b's _project_cache_to_pg becomes the                     
+   parallel-write verifier in WS-3 Phase 2 — not                   
+   wasted work, it's the bridge between the two                    
+   architectures during migration.                                 
+   └────────────────────────────────────────────────────────────────┘
+```
+
+### Cross-reference
+
+The full WS-3 plan with 6 phases, no-regression scorecard, ownership zones, and NUI read source map lives in [BUILD_PROCESS.md](BUILD_PROCESS.md) under "WS-3 — 6-phase migration plan".
+
+---
+
+## 13. References
 
 - [ARCHITECTURE.md §3 Data Flows](ARCHITECTURE.md#3-data-flows) — current command/event flow that this refactor preserves
 - [ARCHITECTURE.md §4 Persistence Model](ARCHITECTURE.md#4-persistence-model) — table inventory; this refactor reclassifies several

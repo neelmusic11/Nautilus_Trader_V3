@@ -2,14 +2,26 @@
 
 _Architecture: see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)_
 _Started: 2026-04-30_
-_Workstream: WS-2 (parallel to WS-1 Storage Tiering — see [BUILD_PROCESS.md](BUILD_PROCESS.md))_
+_Workstream: WS-2 (parallel to WS-1 Storage Tiering, succeeded by WS-3 — see [BUILD_PROCESS.md](BUILD_PROCESS.md))_
 _Branch: dedicated branch off `master` (NOT `Test` — `Test` is reserved for WS-1)_
+
+> **Status (2026-05-01): INTERIM plan.** This plan implements WS-2 to stop the
+> 2026-04-30 re-latch + stablecoin-adoption bug. The architecture it lands
+> (Cache→PG projection via `_project_cache_to_pg`) is INTERIM — succeeded by
+> WS-3 (NT-core canonical PG persistence) which removes the projection layer
+> entirely. Stage 3b's `_project_cache_to_pg` becomes the parallel-write
+> verifier in WS-3 Phase 2 and is deleted in WS-3 Phase 5. See
+> [RECONCILIATION_ARCHITECTURE.md §12](RECONCILIATION_ARCHITECTURE.md) for the
+> end-state and [BUILD_PROCESS.md](BUILD_PROCESS.md) for full sequencing.
 
 Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
 Per project rule "verify before destroy": every destructive step must follow a verification step.
 Per "Always choose the long-term robust fix": no quick patches; the goal is the NT-core-native target state.
 
-**Hard sync point with WS-1**: Stage 5 (drop dead PG tables) must land **before** WS-1 Stage 2 (hot-tier retention policy) — otherwise WS-1 designs retention windows for tables that are about to be dropped.
+**Hard sync points**:
+
+- WS-2 Stage 5 (drop dead PG tables) must land **before** WS-1 Stage 2 (hot-tier retention) — otherwise retention is designed for tables about to be dropped.
+- WS-2 Stage 6 (final commits) must land **before** WS-3 Phase 1 (enable `CachePostgresDatabase`) — WS-3 builds on Cache-as-truth model from WS-2.
 
 ---
 
