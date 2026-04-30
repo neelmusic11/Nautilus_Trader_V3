@@ -666,7 +666,12 @@ def fetch_account_summary(
         raw_tickers = _public_get(
             spot_host,
             "/api/v3/ticker/price",
-            {"symbols": json.dumps(needed_symbols)} if needed_symbols else {},
+            # Binance demo's regex for `symbols` rejects whitespace
+            # (`^\[("[\w\-._&&[^a-z]]{1,50}"(,"[...]"){0,}){0,1}\]$`).
+            # Default `json.dumps([...])` adds a space after each comma,
+            # producing 400 -1100 on demo (live tolerates it). Compact
+            # separators eliminate the space and match the regex exactly.
+            {"symbols": json.dumps(needed_symbols, separators=(",", ":"))} if needed_symbols else {},
             timeout=timeout,
         )
         tickers = {}
