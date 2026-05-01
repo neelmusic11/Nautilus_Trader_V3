@@ -13,6 +13,7 @@ def test_reduce_position_resolves_integer_trade_row_to_managed_payload(monkeypat
         lambda sid, trade_id: {
             "id": trade_id,
             "symbol": "BNB",
+            "status": "open",
             "nt_position_id": "ATV11-BNB-1-LONG",
         },
     )
@@ -53,6 +54,7 @@ def test_reduce_position_rejects_unmanaged_integer_trade_row(monkeypatch):
         lambda sid, trade_id: {
             "id": trade_id,
             "symbol": "BNB",
+            "status": "open",
             "nt_position_id": "",
         },
     )

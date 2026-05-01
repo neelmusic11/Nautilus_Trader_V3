@@ -1500,11 +1500,22 @@ class NautilusUIClient:
             s = s[:-5]
         return s
 
-    @staticmethod
-    def _strip_quote_suffix(raw: str) -> str:
+    # Quote-asset suffixes recognised by ``_strip_quote_suffix`` and used as
+    # the deterministic priority order in ``_resolve_cached_instrument_id``
+    # when multiple instruments share the same base (e.g. BTCUSDT vs BTCUSDC).
+    # Longer suffixes come first so ``FDUSD``/``BUSD`` are stripped before the
+    # shorter ``USD`` fallback.
+    _QUOTE_SUFFIXES: tuple = (
+        "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USDP", "USD",
+        "BTC", "ETH", "BNB",
+    )
+
+    @classmethod
+    def _strip_quote_suffix(cls, raw: str) -> str:
         s = str(raw or "").upper().strip()
-        if s.endswith("USDT"):
-            s = s[:-4]
+        for suffix in cls._QUOTE_SUFFIXES:
+            if s.endswith(suffix) and len(s) > len(suffix):
+                return s[: -len(suffix)]
         return s
 
     @staticmethod
@@ -1518,9 +1529,15 @@ class NautilusUIClient:
             return None
 
     def _resolve_cached_instrument_id(self, symbol: str) -> Optional[str]:
-        """Return a cached NT InstrumentId string matching a logical symbol."""
+        """Return a cached NT InstrumentId string matching a logical symbol.
+
+        When multiple instruments share the same base (e.g. ``BTCUSDT`` and
+        ``BTCUSDC``) the result is resolved deterministically using the
+        ``_QUOTE_SUFFIXES`` priority order so the same logical symbol always
+        maps to the same instrument across calls.
+        """
         actor = self._actor
-        if actor is None:
+        if actor is None or not symbol:
             return None
         target = self._normalize_symbol(symbol)
         target_base = self._strip_quote_suffix(target)
@@ -1528,12 +1545,34 @@ class NautilusUIClient:
             instruments = actor.cache.instruments()
         except Exception:
             return None
+
+        candidates: list[str] = []
         for inst in instruments:
             inst_id = str(getattr(inst, "id", inst))
             inst_norm = self._normalize_symbol(inst_id)
             if inst_norm == target or self._strip_quote_suffix(inst_norm) == target_base:
-                return inst_id
-        return None
+                candidates.append(inst_id)
+
+        if not candidates:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+
+        # Quote-priority deterministic resolution: prefer USDT, then USDC, etc.
+        # Match either a bare ``...USDT`` suffix on the normalised symbol or a
+        # ``USDT-PERP`` / ``USDT.<VENUE>`` form on the raw instrument id string.
+        for quote in self._QUOTE_SUFFIXES:
+            for cand in candidates:
+                cand_upper = cand.upper()
+                cand_norm = self._normalize_symbol(cand)
+                if (
+                    cand_norm.endswith(quote)
+                    or f"{quote}-PERP" in cand_upper
+                    or f"{quote}." in cand_upper
+                ):
+                    return cand
+        # Fall back to a stable sort so repeated calls still return the same id.
+        return sorted(candidates)[0]
 
     def _resolve_open_positions(self, payload: dict) -> list:
         """Pick open NT positions matching tradeid/symbol payload."""

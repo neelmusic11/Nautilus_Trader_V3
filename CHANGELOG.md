@@ -450,7 +450,7 @@ NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `
 
 ### Documentation
 
-- `docs/ARCHITECTURE.md` now documents the full spot ownership contract end to end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
+- `docs/ARCHITECTURE.md` now documents the full spot ownership contract end-to-end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
 - `docs/SDK_INTEGRATION.md` now explicitly states the spot/futures split for `reduce_only` and the requirement that custom strategy exit helpers must not special-case away `position_id` on spot.
 - `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` now also document the split between operator command identity (`live_trades.id`) and execution ownership (`live_trades.nt_position_id`).
 

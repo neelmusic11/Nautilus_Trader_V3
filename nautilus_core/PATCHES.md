@@ -133,6 +133,24 @@ path).
   `PositionStatusReport` from leaking into this client's reconciliation
   path on multi-account NT setups (only `instrument_id` was checked
   before).
+- 2026-05-01 (CodeRabbit batch 5 follow-up): account-scoping deepened to
+  document the `(InstrumentId, AccountId)` invariant end-to-end.
+  Verification of the caller chain
+  (`_check_positions_consistency` → `_process_cached_position_discrepancies`
+  / `_process_venue_reported_positions` → `_check_position_discrepancy`)
+  found that downstream maps (`positions_by_instrument`,
+  `venue_positions`, `_position_recon_retries`,
+  `_position_local_activity_ns`) and helper signatures are still keyed
+  by `instrument_id` alone. Today each live container runs a single
+  execution client (one `account_id`), so the collision case is
+  theoretical and a structural re-key would touch ~6 functions plus
+  retry-tracking state at lines 1845/2562+ (scenario (c) territory in
+  the audit prompt). Applied: a docstring on
+  `_check_positions_consistency` + comment on
+  `_query_position_status_report_for_instrument` recording the
+  invariant, plus a `TODO(NT-V3 §03)` flagging the widen-the-key work
+  for the day a single engine hosts clients on different accounts. No
+  behavioural change in this entry.
 
 ---
 

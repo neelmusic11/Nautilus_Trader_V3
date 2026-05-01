@@ -306,7 +306,7 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
     - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
   - [ ] Add `command:` flags (PRESERVE existing `wal_level=replica`):
     - `-c max_wal_senders=3`
-    - **NOT `archive_mode`** — deliberately omitted. PG GUC precedence (command-line `-c` > postgresql.conf > postgresql.auto.conf) means any `-c archive_mode=...` flag here would shadow `postgresql.auto.conf` and block Stage 3f's `ALTER SYSTEM SET archive_mode = on` flip. With the flag absent, archive_mode falls back to PG's default of `off` during the bootstrap window — no archiver runs, no WAL archiving is attempted, no "archive_command is not set" warnings fire. Stage 3f's `ALTER SYSTEM SET archive_mode = on` + `SET archive_command = ...` + restart enables both atomically from auto.conf.
+    - **NOT `archive_mode`** — deliberately omitted. **Do NOT add `-c archive_mode=...` to compose at all (any value: `on`, `off`, or `always`).** PG GUC precedence (command-line `-c` > postgresql.conf > postgresql.auto.conf) means any `-c archive_mode=...` flag here would shadow `postgresql.auto.conf` and block Stage 3f's `ALTER SYSTEM SET archive_mode = on` flip. With the flag absent, archive_mode falls back to PG's default of `off` during the bootstrap window — no archiver runs, no WAL archiving is attempted, no "archive_command is not set" warnings fire. Stage 3f's `ALTER SYSTEM SET archive_mode = on` + `SET archive_command = ...` + restart enables both atomically from auto.conf.
     - **NOT `archive_command`** — same reason; set via `ALTER SYSTEM` in 3f after stanza-create.
     - **NOT `archive_timeout`** — same reason; set via `ALTER SYSTEM` in 3f.
     - _Discovered during execution 2026-05-01 v2.2 → v2.3:_ original v2.2 plan put `-c archive_command=/bin/true` in compose as a "safe stub", expecting `ALTER SYSTEM` to override it. PG's command-line precedence makes that impossible. Removed.
@@ -359,7 +359,7 @@ Order is critical:
 
   Note: `archive_mode` requires a full restart to take effect (it cannot be reloaded with `pg_reload_conf`). Setting it via auto.conf here ensures the next restart picks it up atomically with `archive_command`, avoiding the "archive_mode=on without archive_command" intermediate state.
 
-- [ ] **Restart postgres container so the auto.conf settings take effect** (compose `-c archive_mode=off` does NOT shadow auto.conf for archive_mode because PG resolves `-c` against config-time only; auto.conf overrides it on the next start. Restart cleanly re-reads all three settings together):
+- [ ] **Restart postgres container so the auto.conf settings take effect** (per v2.4, compose carries NO `-c archive_mode` flag at all, so auto.conf is the only source for archive_mode at startup. Restart cleanly re-reads all three settings together):
 
   ```bash
   docker compose up -d postgres
@@ -367,7 +367,7 @@ Order is critical:
   ```
 
   _Discovered during execution v2.2 → v2.3:_ original v2.2 plan said "no PG restart needed; `pg_reload_conf` is sufficient". This is wrong because of the precedence rules. With `-c archive_command=/bin/true` in compose, `ALTER SYSTEM` writes to auto.conf but `SHOW archive_command` still returns `/bin/true`. The fix in v2.3 is to NOT put archive_command in compose at all (3d) and to apply settings via auto.conf + restart.
-  _Refined 2026-05-01 (post-CodeRabbit):_ archive_mode is now also held OFF in compose and flipped via auto.conf in this step, so the restart enables both archive_mode and archive_command in a single atomic transition. No "armed but no command" window.
+  _Refined 2026-05-01 (post-CodeRabbit batch 4, v2.4):_ archive_mode is now omitted from compose entirely (PG defaults it to `off` at bootstrap) and flipped via auto.conf in this step, so the restart enables both archive_mode and archive_command in a single atomic transition. No "armed but no command" window, and no `-c` flag to shadow auto.conf on subsequent restarts.
 
 - [ ] Verify settings: `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command; SHOW archive_timeout; SHOW max_wal_senders;"`
 
@@ -496,7 +496,6 @@ Order is critical:
 **Validation gate**:
 - `pgbackrest info` shows 1 full backup
 - WAL segments appearing in `data/pgbackrest-repo/archive/nt-v3/16-1/`
-- Restore-to-scratch succeeded
 - Both systemd timers enabled and `list-timers` shows next-run
 - Disk-watch cron line present
 - 4 strategy containers reconnected after PG restart, log-truth recon cycles still firing every minute
@@ -667,7 +666,7 @@ If Stage 1 commit `chore(storage): pre-pgbackrest hygiene` is in `git log`, Stag
 
 **Validation gate**: after restart, archive_mode reads `on` from auto.conf (no compose `-c` shadow), 4 strategies still healthy, archive flow continues. If any fails, rollback path is `cp docker-compose.yml.pre-stage3.bak docker-compose.yml` (preserved from Stage 3a) and restart.
 
-**Rollback (8b only)**: re-add `-c archive_mode=off` line to compose, ALTER SYSTEM RESET archive_mode (drops auto.conf entry), restart. PG returns to compose-forced archive_mode=off — archive flow stops cleanly. Recoverable by re-running 8b.
+**Rollback (8b only)**: `ALTER SYSTEM RESET archive_mode` (drops auto.conf entry), restart. PG falls back to its default `archive_mode=off` (compose carries no `-c archive_mode` flag per v2.4) — archive flow stops cleanly. Recoverable by re-running 8b. Do NOT re-add a `-c archive_mode=...` flag to compose; per v2.4 the flag must never appear there.
 
 ### 8c. Finalize
 

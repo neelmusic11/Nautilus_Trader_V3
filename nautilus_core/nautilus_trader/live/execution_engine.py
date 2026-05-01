@@ -872,6 +872,22 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns.pop(order.client_order_id, None)
 
     async def _check_positions_consistency(self) -> None:
+        # Reconciliation invariant (NT-V3 patch §03, 2026-05-01):
+        # The unique key for a reconcilable position is
+        # ``(InstrumentId, AccountId)``. Today each live container runs a
+        # single execution client (one ``account_id``), so the maps below
+        # keyed by ``instrument_id`` are unambiguous in practice. The
+        # helper ``_query_position_status_report_for_instrument`` already
+        # enforces account scoping when matching venue reports back to a
+        # client. If multi-client / multi-account containers are ever
+        # introduced, ``positions_by_instrument``, ``venue_positions``,
+        # ``_position_recon_retries`` and ``_position_local_activity_ns``
+        # MUST be re-keyed by ``(InstrumentId, AccountId)`` end-to-end and
+        # ``_check_position_discrepancy`` must accept the account_id as a
+        # parameter. See PATCHES.md §03 audit trail.
+        # TODO(NT-V3 §03): widen the reconciliation key to
+        # ``(InstrumentId, AccountId)`` once we run multi-account clients
+        # in a single engine.
         if self._is_shutting_down:
             self._log.debug("Skipping position consistency check due to stop signal")
             return
@@ -963,6 +979,12 @@ class LiveExecutionEngine(ExecutionEngine):
         instrument_id: InstrumentId,
         clients: Iterable[ExecutionClient],
     ) -> PositionStatusReport | None:
+        # Account scoping invariant: the returned ``PositionStatusReport``
+        # must satisfy both ``report.instrument_id == instrument_id`` AND
+        # ``report.account_id == client.account_id`` for the originating
+        # client. The ``(InstrumentId, AccountId)`` pair is the unique key
+        # for a reconcilable position; see ``_check_positions_consistency``
+        # docstring and PATCHES.md §03 for the full rationale.
         client_list = list(clients)
         if not client_list:
             return None

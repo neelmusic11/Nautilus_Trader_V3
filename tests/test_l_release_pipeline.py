@@ -28,13 +28,14 @@ def test_l1_workflow_supports_workflow_dispatch():
     assert "workflow_dispatch:" in wf
 
 
-def test_l1_workflow_builds_all_4_images():
+def test_l1_workflow_builds_all_5_images():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     for img in (
         "nt-v3-manager",
         "nt-v3-binance-data-updater",
         "nt-v3-health-monitor",
         "nt-v3-nautilus-runner",
+        "nt-v3-postgres",
     ):
         assert f"name: {img}" in wf, f"Workflow must build {img}"
 

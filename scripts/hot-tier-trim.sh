@@ -29,7 +29,7 @@ MODE="${1:-}"
 case "$MODE" in
     --dry-run)
         ;;
-    --help|-h|"")
+    --help|-h)
         cat <<EOF
 hot-tier-trim.sh — WS-1 hot-tier retention enforcer (dry-run only).
 
@@ -46,6 +46,25 @@ Retention summary (180 d default):
   portfolio_stats: NEVER (persistent)
 EOF
         exit 0
+        ;;
+    "")
+        cat >&2 <<EOF
+hot-tier-trim.sh — WS-1 hot-tier retention enforcer (dry-run only).
+
+USAGE:
+  $0 --dry-run        # supported (this stage)
+  $0 --real           # ERROR — gated behind Stage 4 cold-tier verify
+
+Reports row counts that would be trimmed by the documented retention
+windows in postgres/init/32_retention_policy.sql.
+
+Retention summary (180 d default):
+  candles, candles_5m, funding_rates, order_events: > 180 d
+  live_trades closed: > 365 d
+  portfolio_stats: NEVER (persistent)
+EOF
+        echo "ERROR: missing required argument (--dry-run, --help, or --real)" >&2
+        exit 1
         ;;
     --real)
         echo "ERROR: --real (real-trim) mode is GATED behind WS-1 Stage 4." >&2
@@ -68,24 +87,27 @@ PSQL_EXEC="docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_t
 run_query() {
     local label="$1"
     local query="$2"
-    local count
-    local err
+    local count rc err tmp_err
     # Capture stderr separately so a failed psql invocation surfaces the real
     # error instead of being silently swallowed into "ERROR". On non-zero
     # exit we hard-fail the script — masking a query failure here could
     # under-report row counts and hide a real problem (broken DB, missing
     # table, auth failure) from cron operators.
     #
-    # Use a tmpfile for stderr so $? faithfully reflects psql's exit code
-    # (the grouped-assignment idiom doesn't propagate the inner exit
-    # reliably across all shells).
-    local tmp_err
+    # Use a tmpfile for stderr so we faithfully reflect psql's exit code.
+    # Wrap the assignment in `if ... then ... else rc=$?` so `set -e` does
+    # NOT abort the script when psql exits non-zero — the command in an
+    # `if` condition is allowed to fail, and we want to surface the real
+    # error message ourselves instead of dying silently.
     tmp_err=$(mktemp)
-    count=$($PSQL_EXEC -c "$query" 2>"$tmp_err")
-    local rc=$?
+    if count=$($PSQL_EXEC -c "$query" 2>"$tmp_err"); then
+        rc=0
+    else
+        rc=$?
+    fi
     err=$(cat "$tmp_err")
     rm -f "$tmp_err"
-    if [ $rc -ne 0 ]; then
+    if [ "$rc" -ne 0 ]; then
         echo "ERROR: psql failed for label='${label}' (exit ${rc}):" >&2
         echo "  query: ${query}" >&2
         echo "  stderr: ${err}" >&2

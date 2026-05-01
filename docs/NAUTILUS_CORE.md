@@ -23,7 +23,9 @@
 ## 1. What is Vendored
 
 The `nautilus_core/` directory contains **NautilusTrader v1.224.0** — the
-full Python source tree, without its `.git` history.
+**full upstream source tree** (Python + Rust crates + build system), without
+its `.git` history. The local-build runner compiles the Rust extensions, so
+both Python packages **and** Rust manifests/crates must be vendored.
 
 ```
 nautilus_core/
@@ -37,7 +39,12 @@ nautilus_core/
 │   ├── risk/
 │   ├── trading/
 │   └── …
+├── crates/                   ← Rust workspace crates (compiled into PyO3 ext)
+├── Cargo.toml                ← Rust workspace manifest
+├── Cargo.lock                ← Pinned Rust dependency graph
+├── build.py                  ← Maturin/PyO3 build orchestrator
 ├── pyproject.toml            ← Original package metadata
+├── rust-toolchain.toml       ← Pinned Rust toolchain
 ├── VERSION                   ← "1.224.0" (managed by NT-V3)
 └── VENDORED_FROM.md          ← Provenance: source URL, commit hash, date
 ```
@@ -311,10 +318,20 @@ git clone --depth=1 --branch 1.225.0 \
 # 3. Remove .git history, keep source
 rm -rf /tmp/nautilus_trader_new/.git
 
-# 4. Overlay new source
-rsync -a --delete /tmp/nautilus_trader_new/nautilus_trader/ \
-    nautilus_core/nautilus_trader/
-cp /tmp/nautilus_trader_new/pyproject.toml nautilus_core/
+# 4. Overlay the WHOLE upstream tree (Python + Rust crates + build system).
+#    The local-build runner compiles Rust extensions, so Cargo.toml,
+#    Cargo.lock, crates/, build.py, rust-toolchain.toml, etc. MUST be
+#    included. (Optional: --exclude tests/ examples/ if size matters.)
+rsync -a --delete \
+    --exclude 'VENDORED_FROM.md' \
+    --exclude 'VERSION' \
+    /tmp/nautilus_trader_new/ nautilus_core/
+
+# 4a. Verify the Rust build inputs landed — the local build will fail
+#     without these.
+test -f nautilus_core/Cargo.toml || { echo "FAIL: Cargo.toml missing"; exit 1; }
+test -f nautilus_core/Cargo.lock || { echo "FAIL: Cargo.lock missing"; exit 1; }
+test -d nautilus_core/crates     || { echo "FAIL: crates/ missing";    exit 1; }
 
 # 5. Update version tracking
 echo "1.225.0" > nautilus_core/VERSION

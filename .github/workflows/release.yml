@@ -82,12 +82,18 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build canonical nt-core wheel
+        # For reproducible CI builds, pin RUSTUP_INIT_SHA256 as a repo variable
+        # (vars.RUSTUP_INIT_SHA256) or secret. If unset, the empty string falls
+        # through to the Dockerfile's soft-fallback (downloads .sha256 with a
+        # warning) — acceptable but not reproducible.
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./runner/Dockerfile.ntcore-wheel
           platforms: ${{ matrix.platform }}
           outputs: type=local,dest=/tmp/ntcore-wheel/${{ matrix.arch }}
+          build-args: |
+            RUSTUP_INIT_SHA256=${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 || '' }}
           cache-from: type=gha,scope=ntcore-wheel-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=ntcore-wheel-${{ matrix.arch }}
 
@@ -126,7 +132,7 @@ jobs:
   build:
     name: ${{ matrix.image.name }}
     runs-on: ubuntu-latest
-    needs: [prepare, build-nt-core-wheels]
+    needs: [prepare, publish-nt-core-wheels]
     strategy:
       fail-fast: false
       matrix:

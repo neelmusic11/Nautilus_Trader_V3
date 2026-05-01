@@ -110,22 +110,35 @@ in [strategies.d/README.md](strategies.d/README.md).
 
 ## Two install paths
 
-1. **Build from source (default, required for managed reduce/reconciliation)** —
+**Trusted runtime modes** (managed `reduce_position` + native execution reconciliation enabled):
+
+- **`local`** (default for `./scripts/start.sh`) — runner image builds the wheel
+  from vendored `nautilus_core/` at image-build time on your host.
+- **`release-wheel`** (default for GHCR-pulled images) — runner image baked with
+  a CI-built canonical wheel from the same vendored source.
+
+Both modes produce identical runtime behavior. Use `release-wheel` for
+production deploys via `docker-compose.prod.yml`; use `local` for development
+or fresh-source builds.
+
+1. **Build from source — `local` mode** —
    `./scripts/start.sh` builds every image locally from the cloned repo,
    including a source install of the vendored `nautilus_core/` into the
    strategy runner image.
-   This is the only supported runtime for operator `reduce_position` and
-   native execution reconciliation.
-2. **Pull pre-built (production)** — once your fork has cut a tagged release
-   via GitHub Actions (see [docs/RELEASING.md](docs/RELEASING.md)), operators
-   pull the GHCR images that were built from this repo's canonical NT core
-   wheels:
+2. **Pull pre-built — `release-wheel` mode (production)** — once your fork has
+   cut a tagged release via GitHub Actions
+   (see [docs/RELEASING.md](docs/RELEASING.md)), operators pull the GHCR
+   images that were built from this repo's canonical NT core wheels:
    ```bash
    GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.0 \
    NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.0 \
      docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
    ```
+
+**Vendor fallback** (PyPI `nautilus-trader==1.224.0`) is intentionally
+degraded: managed `reduce_position` and native execution reconciliation are
+disabled. Only used when neither trusted mode is available.
 
 > **Critical checkpoint:** trusted runtimes are `local` and `release-wheel`.
 > If you bypass those and force a vendor NT runtime, managed

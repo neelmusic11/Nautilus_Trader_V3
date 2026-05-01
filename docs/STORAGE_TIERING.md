@@ -18,7 +18,7 @@ _Status: design approved 2026-04-30 — implementation in progress (see [STORAGE
 | ZFS snapshots only | needs ZFS to read | snapshot interval | ⚠️ ZFS dependency | strong but requires re-formatting host filesystem |
 | Custom Parquet + Docker replica | ✅ open format | ⚠️ if replica in Docker dies with daemon | ⚠️ replica is in Docker | ~600 lines custom code, fragile |
 
-The chosen design is two layers, each running as a host process, each best-in-class for its specific job.
+The chosen design is three layers, each running as a host process, each best-in-class for its specific job.
 
 ## Architecture
 
@@ -207,7 +207,7 @@ vs current footprint of ~36 GB → 78% reduction.
 - `scripts/install-backup-cron.sh` pg_dump cron lines
 - `data/postgres-backups/` directory
 - `data/postgres-wal/` directory (WAL archive — disabled per Option A)
-- `archive_mode=on` and friends in `docker-compose.yml`
+- `archive_mode=on/off` and any `-c archive_mode` flags in `docker-compose.yml` (Stage 3f's `ALTER SYSTEM` is the sole authoritative source for archive_mode and archive_command; any compose `-c archive_mode=...` would shadow auto.conf and silently break Stage 3f after restart)
 
 ## What is added
 
