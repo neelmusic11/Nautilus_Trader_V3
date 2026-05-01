@@ -120,25 +120,26 @@ services:
       - "postgres"
       - "-c"
       - "wal_level=replica"
-      # WS-1 Stage 3 (2026-05-01, v2.3): archive_mode=off in compose. Both
-      # archive_mode and archive_command are set via `ALTER SYSTEM SET ...`
-      # in Stage 3f after stanza-create, then a postgres restart picks them
-      # up from postgresql.auto.conf. archive_command and archive_timeout
-      # are deliberately NOT set as `-c` flags — command-line settings
-      # override postgresql.auto.conf, which would prevent ALTER SYSTEM
-      # from flipping them. archive_mode is held OFF here (rather than ON)
-      # so PG never enters the dangerous "archive_mode=on without
-      # archive_command" state during the bootstrap window between
-      # container-up and the Stage 3f flip — that state can leave PG
-      # accumulating WAL with no archiver, and the window is unbounded if
-      # 3f stalls or is never run. With archive_mode=off, no WAL archiving
-      # is attempted at all until the operator completes Stage 3f. Stage 3f
-      # `ALTER SYSTEM SET archive_mode = on` + `SET archive_command = ...`
-      # + restart enables both atomically. Do NOT add a stub archive_command
-      # via `-c` here — that would shadow auto.conf and break Stage 3f's
-      # ALTER SYSTEM flip.
-      - "-c"
-      - "archive_mode=off"
+      # WS-1 Stage 3 (2026-05-01, v2.4): archive_mode is NOT set here.
+      # PG GUC precedence: command-line `-c` > postgresql.conf >
+      # postgresql.auto.conf. Any `-c archive_mode=...` flag would shadow
+      # `postgresql.auto.conf` and prevent Stage 3f's `ALTER SYSTEM SET
+      # archive_mode = on` from taking effect even after restart. Same
+      # logic for archive_command and archive_timeout — all three are
+      # deliberately omitted from the compose `command:` so Stage 3f can
+      # flip them via `ALTER SYSTEM` (which writes to auto.conf), followed
+      # by a postgres restart that loads the new values.
+      #
+      # During the bootstrap window (PG-up to Stage 3f flip) archive_mode
+      # falls back to the PG default of `off`, so no WAL archiving is
+      # attempted, no archiver process runs, and no "archive_command is
+      # not set" warnings fire. Stage 3f's `ALTER SYSTEM SET archive_mode
+      # = on` + `SET archive_command = ...` + restart enables both
+      # atomically from auto.conf.
+      #
+      # v2.3 (now superseded) had `-c archive_mode=off` here — that still
+      # shadowed auto.conf, so Stage 3f's flip to `on` was a no-op until
+      # the `-c` flag was also removed. v2.4 removes the flag entirely.
       - "-c"
       - "max_wal_senders=3"
     ports:

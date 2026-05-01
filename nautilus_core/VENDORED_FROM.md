@@ -63,14 +63,14 @@ The upgrade script:
 
 ## Building from vendored source
 
-The manager's Dockerfile builds an image that installs the Python wheel built
-from this source tree via `pip install -e ./nautilus_core`. This compiles the
-Rust components on first build — expect ~5-10 minutes on the first image
-build, cached thereafter.
-
-If the Rust toolchain is unavailable on your build host, the Dockerfile falls
-back to `pip install nautilus-trader==1.224.0` from PyPI (pure Python wheel
-build).
+The runner image (`runner/Dockerfile`) builds the local vendored
+`nautilus_core/` into a wheel and installs it into the strategy runtime by
+default (`NT_CORE_BUILD_MODE=local`). CI also produces canonical wheels via
+`runner/Dockerfile.ntcore-wheel` and bakes them into the GHCR-published
+`nt-v3-nautilus-runner` image (`NT_CORE_BUILD_MODE=release-wheel`). The
+manager image does NOT include `nautilus_trader` — manager talks to PG only.
+See [docs/NAUTILUS_CORE.md](../docs/NAUTILUS_CORE.md) for the end-to-end
+runner build/deploy flow.
 
 ## Support
 

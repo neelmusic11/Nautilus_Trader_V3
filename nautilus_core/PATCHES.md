@@ -436,9 +436,11 @@ Before declaring this patch "fine":
       nautilus_core/nautilus_trader/adapters/binance/spot/execution.py` — diff should match
       this document's hunks.
 - [ ] Confirm `_STABLECOIN_LOGICAL_SYMBOLS` in
-      `strategies/shared/nui_bridge_actor.py` includes every quote/cash
-      asset the user trades against (currently: USDC, USDT, USDTUSD,
-      BUSD, FDUSD, DAI, TUSD).
+      `strategy_actor/shared/nui_bridge_actor.py` (NT-V3 internal path;
+      the equivalent file in the sibling `Nautilus_Strategies` repo is
+      `strategies/shared/nui_bridge_actor.py` and must match) includes
+      every quote/cash asset the user trades against (currently: USDC,
+      USDT, USDTUSD, BUSD, FDUSD, DAI, TUSD).
 - [ ] Confirm `live_trades` has zero rows where
       `logical_symbol IN _STABLECOIN_LOGICAL_SYMBOLS`.
 - [ ] Confirm `cache.positions_open()` (read via Manager UI or

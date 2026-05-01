@@ -3,9 +3,17 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 # exists at repo root, so default to "stable"; override at build time when
 # pinning a specific version (e.g. --build-arg RUST_TOOLCHAIN_VERSION=1.83.0).
 ARG RUST_TOOLCHAIN_VERSION=stable
+# Optional pinned SHA256 for rustup-init. Operators SHOULD pass this build
+# arg with a known-good hash fetched from rustup's official channel:
+#   --build-arg RUSTUP_INIT_SHA256=<hex>
+# When set, the build verifies the downloaded rustup-init against this pin
+# (no TOFU). When unset, the build falls back to fetching the upstream
+# .sha256 file and emits a warning — convenient for dev, but not as strong.
+ARG RUSTUP_INIT_SHA256=""
 
 FROM ${PYTHON_IMAGE} AS ntcore-wheel-builder
 ARG RUST_TOOLCHAIN_VERSION
+ARG RUSTUP_INIT_SHA256
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -27,9 +35,16 @@ RUN set -eux; \
         *) echo "Unsupported architecture for rustup-init: $arch" >&2; exit 1 ;; \
     esac; \
     base_url="https://static.rust-lang.org/rustup/dist/${rust_arch}"; \
-    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init      "${base_url}/rustup-init"; \
-    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sha256 "${base_url}/rustup-init.sha256"; \
-    expected_sha="$(awk '{print $1}' /tmp/rustup-init.sha256)"; \
+    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init "${base_url}/rustup-init"; \
+    if [ -n "${RUSTUP_INIT_SHA256}" ]; then \
+        expected_sha="${RUSTUP_INIT_SHA256}"; \
+        echo "rustup-init: verifying against pinned RUSTUP_INIT_SHA256 build arg"; \
+    else \
+        echo "WARNING: RUSTUP_INIT_SHA256 build arg not set — falling back to upstream .sha256 (TOFU)." >&2; \
+        echo "         For hardened builds pass: --build-arg RUSTUP_INIT_SHA256=<hex>" >&2; \
+        curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sha256 "${base_url}/rustup-init.sha256"; \
+        expected_sha="$(awk '{print $1}' /tmp/rustup-init.sha256)"; \
+    fi; \
     actual_sha="$(sha256sum /tmp/rustup-init | awk '{print $1}')"; \
     if [ "$expected_sha" != "$actual_sha" ]; then \
         echo "rustup-init SHA256 mismatch: expected=${expected_sha} actual=${actual_sha}" >&2; \

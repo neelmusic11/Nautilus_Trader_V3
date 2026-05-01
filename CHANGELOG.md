@@ -59,7 +59,7 @@ Already shipped (will be partially superseded):
 - Strategies `9b03c6d` — bridge defense-in-depth NETTING-default skip (will be replaced with log-truth filter)
 - Image tag `nt-v3-nautilus-runner:patch-02` and `:latest` (currently `c138a73d1d65`) — will be superseded by a `:log-truth` build
 
-Pending in this release:
+Completed in this release:
 
 - NT-V3: revert patch 02 in `nautilus_core/.../execution_engine.py`; remove patch 02 entry from `nautilus_core/PATCHES.md` and `VENDORED_FROM.md`; update `tests/unit_tests/live/test_execution_recon.py` to remove the four patch-02 tests; new `[3.1.10]` test for log-truth architecture if any test layer is appropriate.
 - Strategies: replace bridge NETTING-default skip with log-truth filter; update bridge tests; migrate the four `Strategy.close_position(pos)` bypass sites.
@@ -80,7 +80,7 @@ Pending in this release:
 - **Stage 5a** (stranded-position diff) — venue snapshot showed zero open futures positions (DOGE was already closed at 07:44 UTC, before deploy started); no Stage 5a SQL re-opens needed.
 - **Stage 5b** (at-v11-ho recreate) — `:patch-02-superseded` rollback tag preserved; `:log-truth` promoted to `:latest`; at-v11-ho recreated (12:23 UTC). Health check pass within 90s. 4-min soak: zero log-truth-skip warnings, zero new phantom rows.
 - **Stage 6** (fleet roll) — s1-vd, s1-vd-v12-bidir, ns4dca-ctl recreated sequentially. All healthy on `:latest`. ns4dca-ctl spot drifts (AAVE 2.95698 → 2.95802) auto-corrected via `cache_qty_synced`. `-EXTERNAL` rows initially churned (rows 485-489 → 490-494) due to the legacy startup pruner — fix landed in second-pass audit (see below).
-- **Stage 7** (post-deploy hardening, in-flight at time of entry):
+- **Stage 7** (post-deploy hardening, completed):
   - **EXTERNAL row prune removal + cache-empty cold-start guard** (this commit). `_prune_unmanaged_external_pg_rows` removed; bridge orphan-cleanup pass gains `_has_observed_populated_cache` cold-start guard. ns4dca recreate verified zero row-id churn (rows 438, 475, 490-494 preserved across restart). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal + cache-empty cold-start guard" subsection. 7 new regression tests cover the 9 audited failure modes.
 
 #### Final image inventory

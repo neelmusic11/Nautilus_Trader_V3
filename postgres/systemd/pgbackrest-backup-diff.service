@@ -19,7 +19,7 @@ Type=oneshot
 # (fail-safe — a redundant full is cheaper than a missing base).
 ExecStart=/usr/bin/bash -c '\
   set -euo pipefail; \
-  LAST_FULL_DAYS=$(/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 info --output=json 2>/dev/null | /usr/bin/python3 -c "import json, sys, datetime;\ntry:\n    d = json.load(sys.stdin)\n    fulls = [b for b in d[0][\"backup\"] if b[\"type\"]==\"full\"]\n    print((datetime.datetime.utcnow() - datetime.datetime.utcfromtimestamp(fulls[-1][\"timestamp\"][\"stop\"])).days if fulls else 999)\nexcept Exception:\n    print(999)" || echo 999); \
+  LAST_FULL_DAYS=$(/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 info --output=json 2>/dev/null | /usr/bin/python3 -c "import json, sys, datetime;\ntry:\n    d = json.load(sys.stdin)\n    fulls = [b for b in d[0][\"backup\"] if b[\"type\"]==\"full\"]\n    print((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromtimestamp(fulls[-1][\"timestamp\"][\"stop\"], datetime.timezone.utc)).days if fulls else 999)\nexcept Exception:\n    print(999)" || echo 999); \
   if [ -z "$LAST_FULL_DAYS" ]; then LAST_FULL_DAYS=999; fi; \
   if [ "$LAST_FULL_DAYS" -gt 8 ]; then \
     echo "Last full backup is $LAST_FULL_DAYS days old (>8). Escalating to --type=full."; \

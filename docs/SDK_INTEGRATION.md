@@ -682,7 +682,7 @@ All commands go through `POST /api/v1/strategies/{sid}/<action>` (see
 | Reconcile | `POST .../reconcile` | — |
 | Adopt orphan | `POST .../recon/adopt` | `trade_id: str` |
 | Accept recon | `POST .../recon/accept` | `trade_id: str` |
-| Resubmit order | `POST .../orders/resubmit` | `trade_id: str` |
+| Resubmit order | `POST .../orders/resubmit` | `symbol, side: buy\|sell, qty, order_type?, limit_price?` |
 | Reconcile trade | `POST .../trades/{tid}/reconcile_closed` | — |
 | Reload trade | `POST .../trades/{tid}/reload` | — |
 

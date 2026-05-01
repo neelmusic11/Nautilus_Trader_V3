@@ -48,27 +48,28 @@ def test_l1_workflow_builds_and_publishes_nt_core_wheels():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     parsed = yaml.safe_load(wf)
     jobs = parsed["jobs"]
+
+    # Build job: must reference Dockerfile.ntcore-wheel
     assert "build-nt-core-wheels" in jobs
-    build_job = jobs["build-nt-core-wheels"]
-    steps = build_job["steps"]
-    # Check for step referencing Dockerfile.ntcore-wheel
+    build_steps = jobs["build-nt-core-wheels"]["steps"]
     assert any(
-        (
-            "Dockerfile.ntcore-wheel" in str(step.get("with", {}))
-            or "Dockerfile.ntcore-wheel" in str(step.get("run", ""))
-        )
-        for step in steps
-    ), "No step references Dockerfile.ntcore-wheel"
-    # Check for step using softprops/action-gh-release
+        "Dockerfile.ntcore-wheel" in str(step.get("with", {}))
+        or "Dockerfile.ntcore-wheel" in str(step.get("run", ""))
+        for step in build_steps
+    ), "build-nt-core-wheels must reference Dockerfile.ntcore-wheel"
+
+    # Publish job: must use softprops/action-gh-release and SHA256SUMS
+    assert "publish-nt-core-wheels" in jobs
+    publish_steps = jobs["publish-nt-core-wheels"]["steps"]
     assert any(
-        step.get("uses", "").startswith("softprops/action-gh-release") for step in steps
-    ), "No step uses softprops/action-gh-release"
-    # Check for step mentioning SHA256SUMS.txt
+        step.get("uses", "").startswith("softprops/action-gh-release")
+        for step in publish_steps
+    ), "publish-nt-core-wheels must use softprops/action-gh-release"
     assert any(
         "SHA256SUMS.txt" in str(step.get("with", {}))
         or "SHA256SUMS.txt" in str(step.get("run", ""))
-        for step in steps
-    ), "No step mentions SHA256SUMS.txt"
+        for step in publish_steps
+    ), "publish-nt-core-wheels must publish SHA256SUMS.txt"
 
 
 def test_l1_runner_image_uses_release_wheel_mode():

@@ -1,9 +1,10 @@
 -- ============================================================================
 -- Hot-tier retention policy — comments only, no DDL.
 -- ============================================================================
--- This file documents the retention windows enforced by
--- scripts/hot-tier-trim.sh. The script reads the policy below as the source
--- of truth; this SQL file is for human reference and audit.
+-- This file is HUMAN DOCUMENTATION ONLY. The runtime authoritative policy
+-- is encoded in `scripts/hot-tier-trim.sh` (per-table SQL queries). Edits to
+-- this file are non-executable; updating retention windows requires editing
+-- `hot-tier-trim.sh` to match. Treat both as a pair.
 --
 -- Trim job runs nightly at 03:30 host-local AFTER cold-archive (Stage 4) has
 -- successfully tiered the affected rows to Parquet. Until Stage 4 ships, the

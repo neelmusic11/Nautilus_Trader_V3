@@ -101,6 +101,13 @@ Strategy runner image
   └── run strategies against the exact vendored NT core
 ```
 
+Two trusted runtime modes: `local` (shown above — builds from vendored
+source at image-build time) and `release-wheel` (CI-built canonical wheel
+from the same vendored source, downloaded into the runner image during
+release builds). Both produce identical runtime behavior. `vendor` mode is
+fail-soft fallback (managed reduce_position and native execution
+reconciliation disabled).
+
 > **Critical checkpoint:** if a user cannot use a trusted NT core runtime
 > (`local` or `release-wheel`) and explicitly falls back to a vendor NT
 > runtime, they must not expect managed `reduce_position` or native

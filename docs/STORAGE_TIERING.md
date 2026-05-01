@@ -5,7 +5,7 @@ _Status: design approved 2026-04-30 — implementation in progress (see [STORAGE
 ## Three requirements this design satisfies
 
 1. **Long-term backup of all historical data** — must be readable forever, by any tool, with no dependency on a specific database engine.
-2. **Live data redundancy** for crashes / Docker shutdown — recovery point objective measured in milliseconds, not minutes.
+2. **Live data redundancy** for crashes / Docker shutdown — recovery point objective measured in seconds (bounded by `archive_timeout`), not minutes.
 3. **Local disk-based storage separate from Docker** — if `docker compose down -v` runs, or Docker is uninstalled entirely, the backup must still be readable on the host.
 
 ## Why other options were rejected
@@ -13,7 +13,7 @@ _Status: design approved 2026-04-30 — implementation in progress (see [STORAGE
 | Option | Long-term | Live redundancy | Outside Docker | Verdict |
 | --- | --- | --- | --- | --- |
 | pg_dump only (current) | hourly granularity | ~1 h RPO | ✅ files on host | redundant copies, ~16 GB waste, no live mirror |
-| pgBackRest only | PG-format (locked) | ✅ ms RPO | ✅ host process | strong but archive only readable with PG installed |
+| pgBackRest only | PG-format (locked) | ✅ seconds RPO (bounded by `archive_timeout`) | ✅ host process | strong but archive only readable with PG installed |
 | TimescaleDB compression only | inside PG only | ❌ same DB | ❌ Docker only | data trapped in PG binary format |
 | ZFS snapshots only | needs ZFS to read | snapshot interval | ⚠️ ZFS dependency | strong but requires re-formatting host filesystem |
 | Custom Parquet + Docker replica | ✅ open format | ⚠️ if replica in Docker dies with daemon | ⚠️ replica is in Docker | ~600 lines custom code, fragile |

@@ -261,6 +261,7 @@ class TestBinanceSpotExecutionClient:
         )
 
         # Assert
+        assert len(reports) == 2
         by_instrument = {report.instrument_id: report for report in reports}
         assert by_instrument[ETHUSDT_BINANCE.id].position_side == PositionSide.LONG
         assert by_instrument[ETHUSDT_BINANCE.id].quantity == ETHUSDT_BINANCE.make_qty(

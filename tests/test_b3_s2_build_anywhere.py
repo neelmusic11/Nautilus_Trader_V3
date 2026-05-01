@@ -89,6 +89,27 @@ def test_s2_runner_build_context_is_pruned():
     assert "!nautilus_core/**" in text
     assert "!runner/**" in text
 
+    # Find positions: a global exclude (** or * or /* or /**) must appear BEFORE
+    # the !runner/** and !nautilus_core/** re-includes, otherwise the re-includes
+    # are no-ops and the entire repo gets shipped as build context.
+    exclude_patterns = ("**", "*", "/*", "/**")
+    exclude_idx = -1
+    for line_no, line in enumerate(text.splitlines()):
+        if line.strip() in exclude_patterns:
+            exclude_idx = line_no
+            break
+    nautilus_idx = next(
+        (i for i, line in enumerate(text.splitlines()) if "!nautilus_core/**" in line),
+        -1,
+    )
+    runner_idx = next(
+        (i for i, line in enumerate(text.splitlines()) if "!runner/**" in line),
+        -1,
+    )
+    assert exclude_idx >= 0, ".dockerignore must have a global exclude (** or *)"
+    assert nautilus_idx > exclude_idx, "!nautilus_core/** must come AFTER global exclude"
+    assert runner_idx > exclude_idx, "!runner/** must come AFTER global exclude"
+
 
 def test_s2_runner_dockerfile_uses_only_relative_paths():
     df = (REPO_ROOT / "runner" / "Dockerfile").read_text()
@@ -134,9 +155,16 @@ def test_s2_overlays_use_v3_image_name():
 
 def test_s2_start_script_builds_runner_first():
     """start.sh must build the runner image before docker compose up."""
+    import re
     s = (REPO_ROOT / "scripts" / "start.sh").read_text()
-    assert "docker build \\" in s and "nt-v3-nautilus-runner:latest" in s, (
-        "scripts/start.sh must build nt-v3-nautilus-runner before compose up — "
+    build_idx = s.find("nt-v3-nautilus-runner:latest")
+    # Match `docker compose ... up` (with optional intervening args like -f or "${ARR[@]}")
+    compose_match = re.search(r"^\s*docker\s+compose\b[^\n]*\bup\b", s, flags=re.MULTILINE)
+    assert build_idx >= 0, "scripts/start.sh must build nt-v3-nautilus-runner"
+    assert compose_match is not None, "scripts/start.sh must invoke docker compose up"
+    compose_idx = compose_match.start()
+    assert build_idx < compose_idx, (
+        "scripts/start.sh must build nt-v3-nautilus-runner BEFORE docker compose up — "
         "otherwise fresh clones can't start strategies"
     )
 

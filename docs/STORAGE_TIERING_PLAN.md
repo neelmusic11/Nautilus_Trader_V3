@@ -104,10 +104,10 @@ See [WS1_STAGE_2_3_PLAN.md §3c peer-auth caveat](WS1_STAGE_2_3_PLAN.md) — the
   - `./data/pgbackrest-spool:/var/spool/pgbackrest`
   - `./logs/pgbackrest:/var/log/pgbackrest`
   - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
-- [ ] Add `command:` flags (per WS1_STAGE_2_3_PLAN.md v2.3 — only the two settings that must precede stanza-create):
-  - `-c archive_mode=on`
+- [ ] Add `command:` flags (per WS1_STAGE_2_3_PLAN.md v2.4 — only the one setting that must precede stanza-create):
   - `-c max_wal_senders=3`
-  - **NOT `archive_command`** — deliberately omitted. PG `command:` `-c` flags shadow `postgresql.auto.conf`, so an `-c archive_command=...` flag would prevent `ALTER SYSTEM SET archive_command` from taking effect. Set via `ALTER SYSTEM` in 3e after stanza-create.
+  - **NOT `archive_mode`** — deliberately omitted. PG GUC precedence (command-line `-c` > postgresql.conf > postgresql.auto.conf) means any `-c archive_mode=...` flag here would shadow `postgresql.auto.conf` and block Stage 3e/3f's `ALTER SYSTEM SET archive_mode = on` flip. With the flag absent, archive_mode falls back to PG's default of `off` during the bootstrap window — no archiver runs, no WAL archiving is attempted, no warnings. Stage 3e/3f's `ALTER SYSTEM SET archive_mode = on` + `SET archive_command = ...` + restart enables both atomically from auto.conf. See [WS1_STAGE_2_3_PLAN.md §3d v2.4](WS1_STAGE_2_3_PLAN.md) for the precedence rationale.
+  - **NOT `archive_command`** — same reason; set via `ALTER SYSTEM` in 3e after stanza-create.
   - **NOT `archive_timeout`** — same reason; set via `ALTER SYSTEM` in 3e.
 - [ ] `docker compose config` — validate YAML before bringing up
 
@@ -140,11 +140,13 @@ process-max=2
 [nt-v3]
 pg1-path=/var/lib/postgresql/data/pgdata
 pg1-port=5432
-pg1-user=nt_trading_ops
-pg1-database=nt_trading
+pg1-user=postgres
+pg1-database=postgres
 ```
 
 Note: `pg1-host` is omitted — pgBackRest connects via local Unix socket inside the container.
+
+Note on `pg1-user=postgres` / `pg1-database=postgres` (option (a) per [§3b in WS1_STAGE_2_3_PLAN.md](WS1_STAGE_2_3_PLAN.md)): peer auth maps the OS user `postgres` (UID 70) to a PG role of the same name. Stage 3 invokes pgBackRest via `docker exec -u postgres ...`, so aligning `pg1-user` with the OS user keeps peer auth working without a `pg_ident.conf` map. The built-in `postgres` superuser has all required backup privileges. The control-channel database is also pinned to `postgres` (always-present system DB) so recovery drills that drop/recreate `nt_trading` don't break info/stanza-create.
 
 ### 3e. Bring up + initialize stanza
 

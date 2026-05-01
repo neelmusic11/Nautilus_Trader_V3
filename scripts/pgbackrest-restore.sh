@@ -79,12 +79,21 @@ TARGET="$(realpath -m "$TARGET")"
 
 # Hard guard: never silently overwrite the live cluster
 if [[ "$TARGET" == "$LIVE_DATA" ]] || [[ "$TARGET" == "$LIVE_DATA"/* ]]; then
-    echo "REFUSING: target is inside the live cluster directory: $LIVE_DATA"
-    echo "This would destroy production data. To restore to the live cluster:"
-    echo "  1. docker compose stop postgres"
-    echo "  2. Move data/postgres/ aside as a safety copy"
-    echo "  3. Re-run this script with --target data/postgres/pgdata --force"
-    exit 2
+    if [[ $FORCE -eq 0 ]]; then
+        echo "REFUSING: target is inside the live cluster directory: $LIVE_DATA"
+        echo "This would destroy production data. To restore to the live cluster:"
+        echo "  1. docker compose stop postgres"
+        echo "  2. Move data/postgres/ aside as a safety copy"
+        echo "  3. Re-run this script with --target data/postgres/pgdata --force"
+        exit 2
+    fi
+    echo "WARNING: --force on live cluster path. Confirm by typing 'overwrite-live-cluster':"
+    read -r confirm
+    if [[ "$confirm" != "overwrite-live-cluster" ]]; then
+        echo "Aborted (confirmation phrase not entered)."
+        exit 2
+    fi
+    echo "==> Forced live-cluster restore proceeding. PG MUST be stopped before this."
 fi
 
 # Empty target check

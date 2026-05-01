@@ -706,6 +706,8 @@ The full WS-3 plan with 6 phases, no-regression scorecard, ownership zones, and 
 
 _Status (2026-05-01): in design / pre-deploy. Supersedes the brief experiment with NT-core patch 02 (`filter_position_reports` end-to-end gate) which has been reverted after a regression. See [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist._
 
+> **Note**: §13 is the WS-2.1 INTERIM guardrail layered on top of WS-2's "Cache is truth" model. Precedence: NT Cache remains the source of truth for position state at the engine level; PG `live_trades` is the canonical record of what THIS strategy OWNS (a strategy-scoped subset of Cache). The bridge L3 filter projects only own-strategy Cache positions to PG, and the SDK L4 close API rejects closes whose `nt_position_id` isn't in PG. Under WS-3 end-state, NT-core's `nautilus_positions` replaces `live_trades` as the projection target and the precedence rule continues to hold.
+
 ### What 2026-05-01 taught us
 
 Patch 02 attempted to close the cross-strategy cache pollution leak (AT_V11's DOGE-PERP appearing as a phantom in S1_VD's cache via shared Binance account) by gating `LiveExecutionEngine._check_positions_consistency` and `reconcile_execution_report` on `filter_position_reports=True`. Cross-strategy phantoms stopped landing in cache. **But the same gate prevented AT_V11 from rediscovering its own DOGE-PERP after a container restart** when `save_state` had not captured the recently-opened position. The bridge then closed PG row 477 as `cache_says_closed`. AT_V11's strategy lost knowledge of a real venue position — a regression introduced by an over-broad fix.

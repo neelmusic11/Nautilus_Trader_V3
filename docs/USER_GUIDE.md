@@ -256,6 +256,7 @@ audit and resolve any warnings.
 | `EMERGENCY_GRACE_SEC` | `30` | Strategy SIGTERM grace in `emergency-restart.sh` |
 | `GHCR_OWNER` | (unset) | Required to use `docker-compose.prod.yml` |
 | `NT_V3_VERSION` | `stable` | Image tag pulled when using prod override |
+| `NT_V3_RUNNER_IMAGE` | (unset) | Docker image for the strategy runner. Set when using `docker-compose.prod.yml` to pull from GHCR (e.g. `ghcr.io/${GHCR_OWNER}/nt-v3-nautilus-runner:${NT_V3_VERSION}`). Local builds use the default `nt-v3-nautilus-runner:latest`. |
 
 ---
 

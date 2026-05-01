@@ -1641,6 +1641,14 @@ class NautilusUIClient:
                 payload.get("tradeid", payload.get("trade_id", "all")),
             )
         ).strip()
+        # WS-2.1 hardening (2026-05-01): _resolve_open_positions(payload)
+        # below reads payload["tradeid"] / "trade_row_id" / "trade_id". When
+        # the dashboard sent only one of those keys (e.g. "trade_row_id"),
+        # the resolver wouldn't see the canonical id we just resolved.
+        # Mirror raw_tid into "tradeid" so the cache fallback path is
+        # consistent with the PG-routed close attempt above.
+        if raw_tid and raw_tid.lower() != "all" and "tradeid" not in payload:
+            payload["tradeid"] = raw_tid
         order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
         try:
             limit_price = (

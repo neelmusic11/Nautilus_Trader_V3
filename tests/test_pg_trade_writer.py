@@ -1,4 +1,11 @@
+import re
+
 from nui.sdk.pg_trade_writer import PgTradeWriter
+
+# Match an UPDATE that assigns to the `qty` column directly, while permitting
+# similarly-named columns like `filled_qty`. Looks for `SET ... qty =` with a
+# word boundary before `qty` and any non-`;` chars in between.
+QTY_SET_PATTERN = re.compile(r"\bSET\b[^;]*\bqty\b\s*=", re.IGNORECASE)
 
 
 class _FakeCursor:
@@ -62,4 +69,4 @@ def test_update_open_upnl_does_not_mutate_qty():
     ]
     assert update_sqls, "expected at least one UPDATE statement"
     for sql in update_sqls:
-        assert "qty" not in sql.lower(), f"UPDATE must not mutate qty: {sql}"
+        assert not QTY_SET_PATTERN.search(sql), f"UPDATE must not assign qty: {sql}"

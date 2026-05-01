@@ -41,7 +41,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Goal | Close cross-strategy cache pollution and make the log (`live_trades` + `order_events`) the single source of strategy entry truth. Layered defense: L1 spot-adapter stablecoin filter (already shipped) + L2 NT-core auto-adoption ON + L3 bridge log-truth filter + L4 central SDK API. |
 | Architecture | [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) |
 | Plan | [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) — 7 stages, 22 audit findings traced |
-| CHANGELOG | [`[3.1.10]`](../CHANGELOG.md) (planned, not yet shipped) |
+| CHANGELOG | [`[3.1.10]`](../CHANGELOG.md) (shipped) |
 | Branch | NT-V3 `Test` (docs + NT-core revert); Strategies `feature/week1-audit-fixes` (bridge + strategy migrations) |
 | Scope | 4 live strategies only — `ns4dca-ctl` (S11), `s1-vd` (S1 V1), `s1-vd-v12-bidir` (S1 V1.2), `at-v11-ho` (S6 AT-V11). `strategy_league/` and `*_Futures.py` variants out of scope. |
 | State (2026-05-01) | **Pre-deploy.** Patch-02 attempt (commit `5d252e0`) shipped earlier today and introduced a regression on at-v11-ho (row 477 wrongly closed because NT-core gate prevented venue rediscovery of own DOGE-PERP). Manual recovery applied; bridge re-closed it on next cycle. Decision: revert patch 02 and ship the log-truth principle instead. AT_V11 is currently in degraded state (DOGE on venue, no cache, no log). Demo mode allows aggressive deploy. |

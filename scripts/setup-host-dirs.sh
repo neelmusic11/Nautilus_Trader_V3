@@ -39,6 +39,13 @@ _create_owned ./data/postgres            "$PG_UID"  "$PG_GID"  700
 # docs/STORAGE_TIERING.md. WAL streaming is owned by pgBackRest on the
 # host (Stage 3 of the tiering plan), not by an in-container archive_command.
 
+# pgBackRest repo + spool + log dirs (Stage 3 storage tiering). Owned by
+# the postgres user (UID 70) because the postgres container runs pgBackRest
+# locally against these mounts.
+_create_owned ./data/pgbackrest-repo     "$PG_UID"  "$PG_GID"  750
+_create_owned ./data/pgbackrest-spool    "$PG_UID"  "$PG_GID"  750
+_create_owned ./logs/pgbackrest          "$PG_UID"  "$PG_GID"  750
+
 # A3: Backup dirs
 _create_owned ./backups                  "$MGR_UID" "$MGR_GID" 750
 _create_owned ./backups/hourly           "$MGR_UID" "$MGR_GID" 750

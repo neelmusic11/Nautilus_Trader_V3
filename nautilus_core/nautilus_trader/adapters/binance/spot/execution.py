@@ -225,9 +225,10 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         if instrument_id is not None:
             instrument = self._cache.instrument(instrument_id)
             if instrument is None:
-                raise RuntimeError(
-                    f"Cannot generate SPOT position report: instrument {instrument_id} not found in cache",
-                )
+                # Instrument not in cache — return empty list (consistent with the
+                # symbol-scoped early-return at lines 202-206). Strategies querying
+                # for an unknown instrument get [] rather than a raise.
+                return []
             if not isinstance(instrument, CurrencyPair):
                 return []
 
