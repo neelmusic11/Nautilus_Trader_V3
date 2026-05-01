@@ -14,6 +14,7 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,9 +39,17 @@ from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
+from nautilus_trader.model.currencies import ETH
+from nautilus_trader.model.currencies import USDC
+from nautilus_trader.model.currencies import USDT
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.identifiers import AccountId
+from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.identifiers import Symbol
+from nautilus_trader.model.identifiers import Venue
+from nautilus_trader.model.instruments import CurrencyPair
+from nautilus_trader.model.objects import Money
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
 from nautilus_trader.portfolio.portfolio import Portfolio
@@ -304,18 +313,6 @@ class TestBinanceSpotExecutionClient:
         # PositionStatusReports — emitting them caused the 2026-04-30
         # production incident where USDC=5000 and USDTUSD=3338 were adopted
         # as positions on ns4dca_ctl_binance_nt. See nautilus_core/PATCHES.md.
-        from decimal import Decimal
-
-        from nautilus_trader.model.currencies import BTC
-        from nautilus_trader.model.currencies import ETH
-        from nautilus_trader.model.currencies import USDC
-        from nautilus_trader.model.currencies import USDT
-        from nautilus_trader.model.identifiers import InstrumentId
-        from nautilus_trader.model.identifiers import Symbol
-        from nautilus_trader.model.identifiers import Venue
-        from nautilus_trader.model.instruments import CurrencyPair
-        from nautilus_trader.model.objects import Money
-
         usdc_usdt = CurrencyPair(
             instrument_id=InstrumentId(Symbol("USDCUSDT"), Venue("BINANCE")),
             raw_symbol=Symbol("USDCUSDT"),
@@ -329,7 +326,7 @@ class TestBinanceSpotExecutionClient:
             max_quantity=Quantity(900_000, precision=2),
             min_quantity=Quantity(0.01, precision=2),
             max_notional=None,
-            min_notional=Money(0.00010000, BTC),
+            min_notional=Money(0.00010000, USDT),
             max_price=Price(1000, precision=4),
             min_price=Price(1e-8, precision=4),
             margin_init=Decimal(0),
