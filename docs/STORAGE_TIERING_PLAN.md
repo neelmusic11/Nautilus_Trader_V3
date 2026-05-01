@@ -98,11 +98,11 @@ Use existing `nt_trading_ops` user via local Unix-socket peer auth — no new PG
   - `./data/pgbackrest-spool:/var/spool/pgbackrest`
   - `./logs/pgbackrest:/var/log/pgbackrest`
   - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
-- [ ] Add `command:` flags:
+- [ ] Add `command:` flags (per WS1_STAGE_2_3_PLAN.md v2.3 — only the two settings that must precede stanza-create):
   - `-c archive_mode=on`
-  - `-c archive_timeout=60`
   - `-c max_wal_senders=3`
-  - `-c archive_command='/bin/true'` (placeholder — flipped to real command after stanza-create in 3e)
+  - **NOT `archive_command`** — deliberately omitted. PG `command:` `-c` flags shadow `postgresql.auto.conf`, so an `-c archive_command=...` flag would prevent `ALTER SYSTEM SET archive_command` from taking effect. Set via `ALTER SYSTEM` in 3e after stanza-create.
+  - **NOT `archive_timeout`** — same reason; set via `ALTER SYSTEM` in 3e.
 - [ ] `docker compose config` — validate YAML before bringing up
 
 ### 3d. pgbackrest.conf (host-bind-mounted into container)
@@ -144,18 +144,25 @@ Note: `pg1-host` is omitted — pgBackRest connects via local Unix socket inside
 
 Order is critical to avoid WAL accumulation between PG-up and stanza-create:
 
-- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container — `archive_command='/bin/true'` is safe stub)
+- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container — `archive_command` is empty/unset; PG retains WAL on disk during the bounded gap until 3e flip)
 - [ ] Wait healthcheck: `docker exec nt-v3-postgres pg_isready`
-- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
-- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 check`
-- [ ] Flip archive_command via SQL (no PG restart):
+- [ ] `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
+- [ ] Flip archive_command + set archive_timeout via `ALTER SYSTEM` (writes to `postgresql.auto.conf`):
 
   ```sql
   ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';
-  SELECT pg_reload_conf();
+  ALTER SYSTEM SET archive_timeout = 60;
   ```
 
-- [ ] First full backup: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+- [ ] **Restart the postgres container** so the auto.conf settings take effect (per WS1_STAGE_2_3_PLAN.md v2.3 — `pg_reload_conf()` is NOT sufficient because compose `-c` flag precedence has historically masked auto.conf writes; an explicit restart re-reads auto.conf cleanly):
+
+  ```bash
+  docker compose up -d postgres
+  until docker exec nt-v3-postgres pg_isready -U nt_trading_ops 2>/dev/null; do sleep 1; done
+  ```
+
+- [ ] `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 check` (run AFTER the flip — pgbackrest check fails if `archive_command` does not contain `pgbackrest`)
+- [ ] First full backup: `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
 - [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full
 - [ ] Verify WAL archiving: `ls data/pgbackrest-repo/archive/nt-v3/16-1/` shows recent segments
 

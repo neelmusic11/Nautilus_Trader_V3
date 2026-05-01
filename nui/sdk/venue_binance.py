@@ -667,7 +667,8 @@ def fetch_account_summary(
             spot_host,
             "/api/v3/ticker/price",
             # Binance demo's regex for `symbols` rejects whitespace
-            # (`^\[("[\w\-._&&[^a-z]]{1,50}"(,"[...]"){0,}){0,1}\]$`).
+            # (`^\[("[A-Z0-9-_.]{1,20}"(,"[A-Z0-9-_.]{1,20}"){0,}){0,1}\]$` —
+            # uppercase alnum plus `.-_`, 1-20 chars per symbol).
             # Default `json.dumps([...])` adds a space after each comma,
             # producing 400 -1100 on demo (live tolerates it). Compact
             # separators eliminate the space and match the regex exactly.

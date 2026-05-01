@@ -65,7 +65,20 @@ run_query() {
     local label="$1"
     local query="$2"
     local count
-    count=$($PSQL_EXEC -c "$query" 2>/dev/null || echo "ERROR")
+    local err
+    # Capture stderr separately so a failed psql invocation surfaces the real
+    # error instead of being silently swallowed into "ERROR". On non-zero
+    # exit we hard-fail the script — masking a query failure here could
+    # under-report row counts and hide a real problem (broken DB, missing
+    # table, auth failure) from cron operators.
+    err=$({ count=$($PSQL_EXEC -c "$query"); } 2>&1)
+    local rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "ERROR: psql failed for label='${label}' (exit ${rc}):" >&2
+        echo "  query: ${query}" >&2
+        echo "  stderr: ${err}" >&2
+        exit 1
+    fi
     printf "  %-20s  would-trim: %s\n" "$label" "$count"
 }
 

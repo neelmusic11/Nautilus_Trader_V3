@@ -3371,32 +3371,42 @@ def reduce_position(sid: str, trade_id: str, body: dict,
         trade_row_id = int(trade_id)
         trade_row = pg_trades.fetch_trade(sid, trade_row_id)
     except (TypeError, ValueError):
-        trade_row_id = None
-    if trade_row_id is not None:
-        if trade_row is None:
-            raise HTTPException(
-                409,
-                f"Per-position reduce rejected: trade row {trade_row_id} not found for strategy {sid}.",
-            )
-        status_val = str(trade_row.get("status") or "").strip().lower()
-        if status_val != "open":
-            raise HTTPException(
-                409,
-                (
-                    f"Per-position reduce rejected: trade row {trade_row_id} is not open "
-                    f"(status={status_val or 'unknown'})."
-                ),
-            )
-        if not str(trade_row.get("nt_position_id") or "").strip():
-            raise HTTPException(
-                409,
-                (
-                    "Per-position reduce rejected: trade row is unmanaged "
-                    "(nt_position_id missing). Reconcile/match the live position first."
-                ),
-            )
-        if not symbol:
-            symbol = str(trade_row.get("symbol") or "").strip().upper()
+        # Non-integer trade_id (e.g. "ATV11-DOGE-1-LONG"): resolve via
+        # nt_position_id so the same row-state checks below still apply.
+        trade_row = pg_trades.fetch_trade_by_nt_position_id(sid, str(trade_id))
+        if trade_row is not None and trade_row.get("id") is not None:
+            try:
+                trade_row_id = int(trade_row["id"])
+            except (TypeError, ValueError):
+                trade_row_id = None
+    if trade_row is None:
+        log.warning(
+            "[reduce_position] no live_trades row resolved for strategy=%s trade_id=%s",
+            sid, trade_id,
+        )
+        raise HTTPException(
+            409,
+            f"Per-position reduce rejected: trade row {trade_id!r} not found for strategy {sid}.",
+        )
+    status_val = str(trade_row.get("status") or "").strip().lower()
+    if status_val != "open":
+        raise HTTPException(
+            409,
+            (
+                f"Per-position reduce rejected: trade row {trade_id!r} is not open "
+                f"(status={status_val or 'unknown'})."
+            ),
+        )
+    if not str(trade_row.get("nt_position_id") or "").strip():
+        raise HTTPException(
+            409,
+            (
+                "Per-position reduce rejected: trade row is unmanaged "
+                "(nt_position_id missing). Reconcile/match the live position first."
+            ),
+        )
+    if not symbol:
+        symbol = str(trade_row.get("symbol") or "").strip().upper()
 
     pct = body.get("reduce_pct")
     qty = body.get("reduce_qty")

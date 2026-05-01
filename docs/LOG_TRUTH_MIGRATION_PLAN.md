@@ -239,8 +239,8 @@ for position in self.cache.positions_open(strategy_id=getattr(self, "id", None))
 Helper functions go in `strategies/shared/log_truth.py` (NEW FILE):
 
 - `fetch_log_truth_keys(strategy_id_or_actor) -> set[tuple[str, str]]` — queries `live_trades` for open rows, normalizes symbol+direction
-- `is_strategy_owned_position(position, strategy_prefixes: set[str]) -> bool` — returns True if `nt_position_id` starts with any known strategy prefix
-- `STRATEGY_PREFIXES: frozenset[str] = frozenset({"ATV11-", "S1V1-", "S1V12-", "NS4DCA-", "Newstrategy4dca", "VisionDonchian", "AdaptiveTrend"})` — known prefixes
+- `is_strategy_owned_position(position, strategy_prefixes: set[str]) -> bool` — returns True if `nt_position_id` carries any of the caller-supplied ownership-marker tokens. **The set is passed by the caller (per-strategy), not consulted as a module global**: a fleet-wide global would let any strategy claim ownership of any prefixed position and defeat cross-strategy phantom rejection.
+- A module-level `STRATEGY_PREFIX_TOKENS` constant MAY exist as a *default value* for the parameter (convenience for the common 4-strategy fleet), but every strategy call site must be free to pass its own narrower set. The helper signature is `is_strategy_owned_position(position, prefix_tokens: Iterable[str] = STRATEGY_PREFIX_TOKENS) -> bool`. Strategies wanting strict isolation pass only their own prefix(es).
 
 ### Verify — Stage 3
 

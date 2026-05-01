@@ -26,6 +26,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       channel: ${{ steps.meta.outputs.channel }}
+      version_ref: ${{ steps.meta.outputs.version_ref }}
     steps:
       - name: Resolve tag inputs
         id: meta
@@ -36,6 +37,7 @@ jobs:
             VERSION="${GITHUB_REF#refs/tags/}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_ref=refs/tags/$VERSION" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" =~ -[a-z]+ ]]; then
             echo "channel=develop" >> "$GITHUB_OUTPUT"
           else
@@ -57,6 +59,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.version_ref }}
 
       - name: Set up QEMU (multi-arch)
         uses: docker/setup-qemu-action@v3
@@ -139,6 +143,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.version_ref }}
 
       - name: Set up QEMU (multi-arch)
         uses: docker/setup-qemu-action@v3

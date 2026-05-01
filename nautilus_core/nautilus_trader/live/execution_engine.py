@@ -989,7 +989,7 @@ class LiveExecutionEngine(ExecutionEngine):
             )
             return None
 
-        for reports_or_exception in reports_all:
+        for client, reports_or_exception in zip(client_list, reports_all, strict=False):
             if isinstance(reports_or_exception, Exception):
                 self._log.error(
                     f"Failed to generate position status reports for {instrument_id}: "
@@ -998,9 +998,19 @@ class LiveExecutionEngine(ExecutionEngine):
                 continue
 
             reports = cast("list[PositionStatusReport]", reports_or_exception)
+            # Scope by account_id: on multi-account setups a report from
+            # another client/account that happens to share an instrument_id
+            # must not leak into this client's reconciliation path.
+            client_account_id = getattr(client, "account_id", None)
             for report in reports:
-                if report.instrument_id == instrument_id:
-                    return report
+                if report.instrument_id != instrument_id:
+                    continue
+                if (
+                    client_account_id is not None
+                    and report.account_id != client_account_id
+                ):
+                    continue
+                return report
 
         return None
 

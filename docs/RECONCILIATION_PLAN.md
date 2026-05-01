@@ -168,7 +168,7 @@ This deferral is consistent with "no overcomplications, precise straight work" â
   - [ ] Project to PG (same logic as 3b but flagged as `recon_status='startup_sync'` for audit)
   - [ ] This handles the "container restarted" recovery scenario without waiting for the first 60 s tick
 
-### 3d. Tests
+### 3e. Tests
 
 - [ ] Update `tests/test_shared_reconciliation_regressions.py`:
   - [ ] Test 1: stablecoin guard drops USDC / USDT / USDTUSD reports
@@ -178,7 +178,7 @@ This deferral is consistent with "no overcomplications, precise straight work" â
   - [ ] Test 5: stablecoin balance on demo never enters `live_trades` even after multiple recon cycles
 - [ ] Run full test suite
 
-### 3e. Commit
+### 3f. Commit
 
 - [ ] Commit (Nautilus_Strategies repo): `refactor(recon): NT-core-native reconciliation via Cache projection; remove custom OR-chain auto-adopt; add stablecoin guard`
 

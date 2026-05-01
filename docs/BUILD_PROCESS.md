@@ -55,7 +55,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | --- | --- |
 | Goal | Enable NT-core's `CachePostgresDatabase` so NT itself owns its tables (`nautilus_orders`, `nautilus_trades`, `nautilus_positions`, `nautilus_accounts`, `nautilus_instruments`). NUI manager reads them directly (read-only) JOINed with our `live_trades_metadata` table for business context. Eliminates `live_trades` projection drift permanently. |
 | Architecture | [RECONCILIATION_ARCHITECTURE.md §12](RECONCILIATION_ARCHITECTURE.md#12-end-state-succession--ws-3-nt-core-canonical-pg-persistence) — end-state succession |
-| Branch | new branch off `master` (do NOT use `Test` or WS-2 branch); name suggested `ws3-nt-canonical` |
+| Branch | new branch off `main` (do NOT use `Test` or WS-2 branch); name suggested `ws3-nt-canonical` |
 | State | Confirmed 2026-05-01 by operator. **Starts after WS-2.1 ships** (log-truth principle must hold under WS-3 too). |
 | Trigger | "real money, no silly mistakes" + NT-core-native mandate: WS-2 leaves a projection table (`live_trades`) that duplicates NT-state. WS-3 removes that duplication by routing NT-state to NT's own tables and limiting our writes to business metadata only. |
 | Forward note | Log-truth principle from WS-2.1 carries forward — `nautilus_positions` table will be filtered through the same log-truth check (or replaced with VIEW that JOINs against the `live_trades_metadata` log truth). |
@@ -68,12 +68,8 @@ This document is the **single entry point** for all in-flight NT-V3 development 
    timeline →                                                  
    ┌───────────────────────── 2026-04-30 → 2026-05-XX → 2026-06-XX ─────────┐
    │                                                                        │
-   │  WS-1   Stage 1 ✅                                                     │
-   │  (Test)              │                                                 │
-   │                      │ ─── HARD SYNC GATE ─── (WS-2 Stage 5            │
-   │                      │     drops dead tables before retention designed)│
-   │                      ▼                                                 │
-   │                      Stage 2 → 3 → 4 → 5 → 6                           │
+   │  WS-1   Stage 1 ✅ → Stage 2 → 3 → 4 → 5 → 6                           │
+   │  (Test)                                                                │
    │                                                                        │
    │                                              │                         │
    │  WS-2   Stage 0 → 1 → 2 → 3 → 4 → 5 → 6 ────┘                          │
@@ -106,11 +102,11 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 
 ## Branching rules
 
-- **`master`** — always green. All three workstreams merge here at completion.
+- **`main`** — always green. All three workstreams merge here at completion.
 - **`Test`** — reserved for WS-1 Storage Tiering. Stage 1 already committed there.
-- **WS-2 branch** — new branch off `master`, name `recon-refactor` (or as preferred). Do NOT branch off `Test`.
-- **WS-3 branch** — new branch off `master`, name `ws3-nt-canonical` (or as preferred). Do NOT branch off `Test` or the WS-2 branch.
-- Never cross-merge between branches directly. All three workstreams merge to `master` at completion of their final stage/phase.
+- **WS-2 branch** — new branch off `main`, name `recon-refactor` (or as preferred). Do NOT branch off `Test`.
+- **WS-3 branch** — new branch off `main`, name `ws3-nt-canonical` (or as preferred). Do NOT branch off `Test` or the WS-2 branch.
+- Never cross-merge between branches directly. All three workstreams merge to `main` at completion of their final stage/phase.
 
 ## Table ownership zones (target state under WS-3)
 
@@ -385,7 +381,7 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
              │ Stage 6 ⏳ restore   │   (CHANGELOG [3.1.8],      │                              │
              │   drills            │                            │                              │
    ─────────────────────────────────────────────────────────────────────────────────────────────
-   Branch    │ Test                │ Strategies feature/        │ (new, off master)            │
+   Branch    │ Test                │ Strategies feature/        │ (new, off main)              │
              │                     │  week1-audit-fixes;        │                              │
              │                     │  NT-V3 Test (docs)         │                              │
    Risk      │ Medium              │ DEPLOYED — 5h soak clean   │ Medium (phased + rollback   │

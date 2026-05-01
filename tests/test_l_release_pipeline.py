@@ -40,7 +40,10 @@ def test_l1_workflow_builds_all_4_images():
 
 
 def test_l1_workflow_builds_and_publishes_nt_core_wheels():
-    import yaml
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
 
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     parsed = yaml.safe_load(wf)
@@ -69,7 +72,10 @@ def test_l1_workflow_builds_and_publishes_nt_core_wheels():
 
 
 def test_l1_runner_image_uses_release_wheel_mode():
-    import yaml
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
 
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     parsed = yaml.safe_load(wf)

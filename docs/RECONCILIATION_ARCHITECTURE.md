@@ -278,7 +278,7 @@ def _capture_native_position_report(self, report):
            ("USDC","USDT","BUSD","FDUSD","DAI","TUSD","USDTUSD")):
         return
     # … existing capture logic
-```text
+```
 
 ### 5.5 BinanceExecutionClient (NT adapter)
 

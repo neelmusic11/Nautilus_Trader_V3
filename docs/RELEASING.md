@@ -107,7 +107,10 @@ Power users / contributors patching source still run the default
 
 ```bash
 git pull
-# Bump NT_V3_VERSION in .env if pinning to a specific version
+# Bump NT_V3_VERSION in .env if pinning to a specific version, e.g.:
+#   NT_V3_VERSION=v3.1.0
+#   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:${NT_V3_VERSION}
+# Both env vars must move together — the runner image tag is part of the pin.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -119,8 +122,10 @@ healthcheck dependencies.
 ## Rollback
 
 ```bash
-# Revert NT_V3_VERSION in .env to the previous version
+# Revert NT_V3_VERSION (and the matching runner image tag) in .env to the
+# previous version. Both env vars must be reverted together.
 NT_V3_VERSION=v3.0.0 \
+NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.0.0 \
   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```

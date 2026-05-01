@@ -127,6 +127,12 @@ path).
 - 2026-04-29: introduced as part of `9301bb8` release-wheel canonicalization.
 - 2026-05-01: identified as cross-strategy leak vector; retained per
   log-truth architecture decision; documented retroactively in this entry.
+- 2026-05-01: additional minimal change to
+  `_query_position_status_report_for_instrument` — scope returned report
+  by the originating client's `account_id`. Prevents another account's
+  `PositionStatusReport` from leaking into this client's reconciliation
+  path on multi-account NT setups (only `instrument_id` was checked
+  before).
 
 ---
 
@@ -309,9 +315,10 @@ root.
 
 ## Stablecoin filter (2026-05-01)
 
-`<commit-pending>` extends the patch by filtering stablecoin base
-currencies at the adapter level, before they ever become candidate
-instruments or wallet entries:
+Commit `66768a4` (`fix(spot-adapter): filter stablecoin base
+currencies at root (WS-3 P1 prep α)`) extends the patch by filtering
+stablecoin base currencies at the adapter level, before they ever
+become candidate instruments or wallet entries:
 
 ```python
 # nautilus_trader/adapters/binance/spot/execution.py

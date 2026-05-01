@@ -291,12 +291,14 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
   Notes:
   - `pg1-host` is omitted — pgBackRest connects via local Unix socket inside the container using peer auth.
   - No password file, no `pg_hba.conf` change required.
+  - **Peer-auth caveat**: peer auth maps the OS user (`postgres`, UID 70) to a same-named PG role. The pgBackRest commands in 3f/3g run as `docker exec -u postgres ...`, so the OS user is `postgres`. With `pg1-user=nt_trading_ops`, peer auth would reject the connection because the OS user `postgres` does not match the PG role `nt_trading_ops`. **Resolution chosen: option (a)** — leave `pg1-user=nt_trading_ops` only if a `pg_ident.conf` mapping (`postgres` OS → `nt_trading_ops` PG role) is added AND that role has the required pgBackRest privileges; otherwise change `pg1-user=postgres` to align with peer auth (the `postgres` superuser role exists by default and has full backup privileges). **Recommended**: set `pg1-user=postgres` for simplicity. If you need to keep `nt_trading_ops` for ownership/audit reasons, add a `postgres/pg_ident.conf` map and bind-mount it, plus a matching `pg_hba.conf` `map=` entry for local connections.
   - Encryption optional (deferred per Q2).
 
 ### 3d. docker-compose.yml mutation
 
 - [ ] Edit postgres service:
   - [ ] Replace `image: postgres:16-alpine` with `build: ./postgres`
+  - [ ] Add `image: nt-v3-postgres:16-pgbr` alongside `build: ./postgres` so the build produces the expected tag (this tag is referenced by the 3i restore drill at lines ~457-463 and by the 3k validation gate). Confirmed in current `docker-compose.yml` lines 85-86.
   - [ ] Add bind-mounts under `volumes:`:
     - `./data/pgbackrest-repo:/var/lib/pgbackrest`
     - `./data/pgbackrest-spool:/var/spool/pgbackrest`
@@ -314,7 +316,7 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
 ### 3e. Bring up + healthcheck
 
 - [ ] Pre-restart sanity: confirm no in-flight strategy orders or active reconciliation cycles (`docker logs nt-v3-at-v11-ho --since 60s | grep -i reconciliation`)
-- [ ] **NB**: this restart is _pre-stanza_ — `archive_command='/bin/true'` is the placeholder, so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
+- [ ] **NB**: this restart is _pre-stanza_ — `archive_command` is empty/unset (PG default; deliberately not set in compose per 3d), so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
 - [ ] **Strategy reconnect note**: 4 strategy containers will briefly disconnect (~15-30s) and reconnect. WS-2.1 log-truth bridge handles this cleanly — see [`RECONCILIATION_ARCHITECTURE.md §13`](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) for the reconnect contract (admitted-cache cold-start guard prevents wrongful orphan-close on the post-restart cycle).
 - [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; first build of `apk add pgbackrest` adds ~2-5 min)
 - [ ] **Build-wait loop** (compose `up -d --build` returns when container starts, NOT when PG accepts connections):
@@ -326,8 +328,8 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
   done
   ```
 
-- [ ] Note: `archive_command='/bin/true'` is the safe stub; PG will NOT log "archive_command is not set" warnings against it (those only fire when archive_mode=on AND archive_command is empty/null). No phantom warnings to chase.
-- [ ] Verify `archive_mode = on` and `archive_command = /bin/true` (placeholder): `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"`
+- [ ] Note: `archive_command` is empty/unset (PG default) per 3d. Expect PG to log a single "archive_command is not set" warning at startup with `archive_mode=on`; this is benign and clears as soon as 3f flips the value via `ALTER SYSTEM`. WAL is retained on disk during the bounded gap (~5s).
+- [ ] Verify `archive_mode = on` and `archive_command` is empty/unset (PG default): `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"` — expected `archive_mode=on`, `archive_command=` (empty string).
 - [ ] Verify pgbackrest available in container: `docker exec nt-v3-postgres pgbackrest version` (target ≥2.45)
 - [ ] Watch postgres logs for errors: `docker logs --tail 100 nt-v3-postgres`
 
@@ -403,8 +405,10 @@ Order is critical:
 
   [Service]
   Type=oneshot
-  ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
+  ExecStart=/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
   ```
+
+  **Note**: `-u postgres` is mandatory (per 3f) so the backup runs as the postgres OS user inside the container; otherwise it runs as root and creates root-owned files in `/var/lib/pgbackrest`, which `archive_command` (running as postgres) cannot read.
 
 - [ ] Confirm host timezone: `timedatectl | grep "Time zone"` — record the TZ that the timers will use. The default behavior is to follow system TZ, which means the diff/full split correctly skips Sunday wherever the host is. Both `.timer` files include explicit `Timezone=` for clarity and to survive host TZ changes.
 - [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer`:
@@ -426,7 +430,7 @@ Order is critical:
   - `OnCalendar=Mon..Sat *-*-* 03:00:00`
   - `Timezone=UTC` (must match the full timer to keep Sunday skip exact)
   - `Conflicts=pgbackrest-backup-full.service`
-  - `ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff`
+  - `ExecStart=/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff` (mandatory `-u postgres`, see full-service note above)
   - Optional: pre-script that escalates to `--type=full` if last full > 8 days
 
 - [ ] `sudo systemctl daemon-reload`

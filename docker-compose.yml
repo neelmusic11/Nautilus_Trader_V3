@@ -127,9 +127,13 @@ services:
       # Both are set via `ALTER SYSTEM SET ...; SELECT pg_reload_conf();`
       # in Stage 3f after stanza-create runs. Until that runs, archive_command
       # is empty (PG default) — WAL archiving is effectively disabled and
-      # pg_wal/ accumulates. Stage 3f runs immediately after 3e, so the
-      # accumulation window is bounded to the stanza-create + ALTER SYSTEM
-      # round-trip (~5 seconds).
+      # pg_wal/ accumulates. The accumulation window between Stage 3e
+      # (stanza-create) and Stage 3f (ALTER SYSTEM SET archive_command) is
+      # bounded by operator action, not a fixed interval — realistically
+      # 30–60+ seconds under normal operation, and unbounded if 3f stalls or
+      # is never run. Operators MUST monitor pg_wal/ size during initial
+      # bootstrap. Do NOT add a stub archive_command via `-c` here — that
+      # would shadow auto.conf and break Stage 3f's ALTER SYSTEM flip.
       - "-c"
       - "archive_mode=on"
       - "-c"
