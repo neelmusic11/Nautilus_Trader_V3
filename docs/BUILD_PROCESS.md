@@ -29,7 +29,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
 | Plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
 | Branch | NT-V3 `Test` (docs); Strategies `feature/week1-audit-fixes` (bridge code) |
-| State (2026-05-01) | **Stages 0–4 shipped.** Production verified 5h soak: 4/4 strategies healthy, zero MISSED_INSERTED, zero stablecoins. Stage 5 RE-SCOPED (verification revealed 4 "dead" tables are dormant-but-live; drops deferred to WS-3 Phase 6). Stage 6 wrap pending. |
+| State (2026-05-01) | **WS-2 COMPLETE.** Stages 0-4 shipped + verified (5h+ production soak: 4/4 strategies healthy, zero MISSED_INSERTED, zero stablecoins). Stage 5 RE-SCOPED (4 "dead" tables dormant-but-live; drops deferred to WS-3 Phase 6). Stage 6 wrap shipped. WS-3 Phase 1 unblocked. |
 | Trigger | Production bug observed 2026-04-30: ZRO and 8 other symbols re-latch-looped on `ns4dca`; stablecoins (USDC, USDTUSD) adopted as positions |
 | Status | **Interim architecture — succeeded by WS-3.** The `_project_cache_to_pg` method introduced in Stage 3b becomes redundant once WS-3 ships and is deleted in WS-3 Phase 5. |
 | Commits | NT-V3 `Test`: 7699d38 docs · 167ae70 venue-fix · 3ad60c3 WS-3 docs · 298443c 3c-deferral. Strategies `feature/week1-audit-fixes`: cec9329 venue-fix · 6087659 NT-core-native projection · b75b6cc stablecoin filter hotfix |
@@ -365,8 +365,8 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
              │ Stage 4 ⏳ Parquet   │   are dormant-but-live;    │ day 1).                      │
              │   cold writer       │   drops deferred to WS-3   │                              │
              │ Stage 5 ⏳ pg_dump   │   Phase 6                  │                              │
-             │   decommission      │ Stage 6 ⏳ wrap (memory +   │                              │
-             │ Stage 6 ⏳ restore   │   CHANGELOG)               │                              │
+             │   decommission      │ Stage 6 ✅ wrap shipped     │                              │
+             │ Stage 6 ⏳ restore   │   (CHANGELOG [3.1.8],      │                              │
              │   drills            │                            │                              │
    ─────────────────────────────────────────────────────────────────────────────────────────────
    Branch    │ Test                │ Strategies feature/        │ (new, off master)            │

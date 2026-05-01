@@ -247,16 +247,16 @@ WS-1 Stage 2 is **no longer gated by Stage 5**. The retention design simply note
 
 ---
 
-## Stage 6 — Final commits and repo sync
+## Stage 6 — Final commits and repo sync — ✅ DONE 2026-05-01
 
-- [ ] Confirm `Nautilus_Strategies` repo has all WS-2 commits pushed to remote
-- [ ] Confirm deployment repo has all WS-2 commits pushed to remote
-- [ ] Update [SDK_INTEGRATION.md](SDK_INTEGRATION.md) "Position close / reduce flow" section to reference the new NT-Cache-projection model
-- [ ] Update [ARCHITECTURE.md](ARCHITECTURE.md) §4 Persistence Model to reflect dropped tables and reclassified projections
-- [ ] Append a `CHANGELOG.md` entry: `### Reconciliation refactor (WS-2, 2026-04-XX)`
-- [ ] Commit: `docs(recon): WS-2 reconciliation refactor complete`
+- [x] `Nautilus_Strategies` repo has WS-2 commits on `feature/week1-audit-fixes`: `cec9329`, `6087659`, `b75b6cc`. Push to remote at operator's discretion.
+- [x] NT-V3 repo has WS-2 commits on `Test`: `7699d38`, `167ae70`, `3ad60c3`, `298443c`, `b7d67b4`, plus this Stage 6 wrap commit. Push to remote at operator's discretion.
+- [x] Updated [SDK_INTEGRATION.md](SDK_INTEGRATION.md) "Central position-management API" section with WS-2 (3.1.8) note explaining `live_trades` is now a write-through projection (no API change for SDK callers; WS-3 will VIEW-back it without changing column semantics)
+- [x] [ARCHITECTURE.md](ARCHITECTURE.md) §4 Persistence Model already updated with truth-source classification at commit `7699d38` (note: `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events` are NOT dropped under WS-2 per Stage 5 re-scope; they remain in the schema as dormant audit tables until WS-3 Phase 6)
+- [x] `CHANGELOG.md` `[3.1.8]` entry shipped at commit `b7d67b4`
+- [x] Final wrap commit: `docs(recon): WS-2 reconciliation refactor complete`
 
-**Acceptance**: both repos in sync; docs reflect target state; CHANGELOG entry present.
+**Acceptance**: ✅ Both repos hold all WS-2 commits. Docs reflect production state. CHANGELOG `[3.1.8]` present. Production verified 5h+ soak: 4/4 strategies healthy, zero MISSED_INSERTED, zero stablecoins. WS-2 declared complete; WS-3 Phase 1 unblocked.
 
 ---
 

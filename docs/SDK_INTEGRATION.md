@@ -419,6 +419,17 @@ where a force_exit on API3 spot LONG submitted a BUY instead of a SELL).
 PG-routed closes/reductions also submit with the row's
 `live_trades.nt_position_id` as the NT `position_id`; otherwise NT can
 record a spot SELL reduction as a new cache-side SHORT position.
+
+> **WS-2 (3.1.8) note — INTERIM**: under the WS-2 reconciliation refactor,
+> `live_trades` is now a write-through projection of NT Cache state
+> (bridge's `_project_cache_to_pg`, see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)).
+> The truth-source contract here is unchanged for SDK users: PG
+> `live_trades.pos_dir` remains correct because the bridge writes it from
+> NT Cache events. Under WS-3 end-state, `live_trades` becomes a VIEW
+> backed by `nautilus_positions LEFT JOIN live_trades_metadata`, but the
+> column names and pos_dir semantics stay identical so this API does not
+> change for SDK callers. See [BUILD_PROCESS.md](BUILD_PROCESS.md) for
+> migration sequencing.
 The helper does not require that `nt_position_id` itself start with an
 `InstrumentId` prefix: when strategies use custom ownership keys
 (`ATV11-BNB-1-LONG`, etc.), the SDK resolves the instrument from the row's
