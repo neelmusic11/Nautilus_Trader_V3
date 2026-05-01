@@ -1,0 +1,13 @@
+[Unit]
+Description=pgBackRest weekly full backup (in-container exec)
+Documentation=https://github.com/neelmusic11/Nautilus_Trader_V3/blob/main/docs/STORAGE_TIERING.md
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# `-u postgres` is required: stanza files are owned by postgres in-container,
+# and `docker exec` defaults to root on postgres:alpine images.
+ExecStart=/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
+StandardOutput=journal
+StandardError=journal

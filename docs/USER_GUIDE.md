@@ -32,21 +32,27 @@ make restart               # stop + start
 1. Have your strategy code on the host (any path).
 2. Set `STRATEGIES_DIR=/abs/path/to/your/strategies` in `.env`.
 3. Copy the template overlay and customize:
+
    ```bash
    cp examples/strategies/strategy_compose_template.yml.example \
       strategies.d/my_strategy.yml
    $EDITOR strategies.d/my_strategy.yml
    # edit: container_name, command (config path), strategy_id, secrets
    ```
+
 4. Bring it up:
+
    ```bash
    ./scripts/start.sh
    ```
+
 5. Confirm registration:
+
    ```bash
    docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
      -c "SELECT id, status, last_heartbeat FROM strategies WHERE id='my_strategy';"
    ```
+
 6. Visit the dashboard — your strategy appears once it sends its first heartbeat.
 
 ### Remove a strategy
@@ -195,7 +201,8 @@ git pull
 ```bash
 git pull
 # Optionally pin a specific version
-NT_V3_VERSION=v3.1.0
+export NT_V3_VERSION=v3.1.0
+export NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:${NT_V3_VERSION}
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -206,8 +213,9 @@ download. `up -d` then replaces containers one at a time, healthcheck-gated.
 ### Rollback
 
 ```bash
-NT_V3_VERSION=v3.0.0 \
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+export NT_V3_VERSION=v3.0.0
+export NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:${NT_V3_VERSION}
+docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
@@ -248,6 +256,7 @@ audit and resolve any warnings.
 | `EMERGENCY_GRACE_SEC` | `30` | Strategy SIGTERM grace in `emergency-restart.sh` |
 | `GHCR_OWNER` | (unset) | Required to use `docker-compose.prod.yml` |
 | `NT_V3_VERSION` | `stable` | Image tag pulled when using prod override |
+| `NT_V3_RUNNER_IMAGE` | (unset) | Docker image for the strategy runner. Set when using `docker-compose.prod.yml` to pull from GHCR (e.g. `ghcr.io/${GHCR_OWNER}/nt-v3-nautilus-runner:${NT_V3_VERSION}`). Local builds use the default `nt-v3-nautilus-runner:latest`. |
 
 ---
 

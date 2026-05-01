@@ -248,7 +248,7 @@ client.close_all_positions
 _submit_close_via_pg        ← single place that knows pos_dir → side mapping
      │
      ▼
-actor.order_factory.market(...) → actor.submit_order(...)
+actor.order_factory.market(...) → actor.submit_order(..., position_id=live_trades.nt_position_id)
 ```
 
 Strategies that need pre-/post-logic register a custom callback that
@@ -257,6 +257,205 @@ own close — the four deployed strategies' `_handle_force_exit_command`
 were migrated to this pattern in `e4f0feb` (Apr 27 2026). The
 `reduce_position` and `resubmit_order` commands flow through the
 same shim → central-helper layering.
+
+The `position_id` on PG-routed closes is part of the ownership contract,
+not just metadata. For spot reductions, submitting an opposite-side SELL
+without `position_id` lets NT model the fill as a new SHORT position even
+though the venue account correctly reduced a LONG asset balance. Therefore
+`_submit_close_via_pg` now fails closed unless the PG row has
+`nt_position_id`, and every managed close/reduce submits with that same
+`PositionId`. The invariant is:
+
+> PG `live_trades.nt_position_id` must be the NT `position_id` on both
+> operator entries and operator exits/reductions.
+
+There is a separate routing invariant one layer above execution:
+
+> Operator command routing uses `live_trades.id` as the stable per-position
+> identifier. `nt_position_id` is an execution ownership key, not a UI
+> command id.
+
+This split matters because strategies may use custom ownership keys that are
+not parseable NT `InstrumentId` prefixes (`ATV11-BNB-1-LONG`, etc.). The
+Apr 28 2026 systemwide contract is:
+
+- UI row actions send `live_trades.id`.
+- Manager resolves that row to `{trade_row_id, symbol, nt_position_id}`.
+- SDK resolves PG rows by `trade_row_id` first and falls back to
+  `nt_position_id` only for backward compatibility.
+- Actual close/reduce submission still binds
+  `position_id=live_trades.nt_position_id`.
+
+That invariant applies to strategy-native exits too. A spot strategy must
+not special-case away `position_id` when it submits its own SELL close.
+If it does, NT can open a phantom cache-side SHORT under the strategy,
+and the core `MARKET_EXIT_CHECK` timer will later BUY it back with the
+`MARKET_EXIT` tag. The permanent contract is:
+
+> Every managed spot exit keeps the same `nt_position_id` ownership key,
+> and only futures-style exits use `reduce_only=True`.
+
+The Apr 28 2026 ns4dca fix closed this gap in both layers:
+
+- SDK-managed operator closes/reduces keep `position_id` and drop
+  `reduce_only` on spot.
+- S11's local `_close_position()` now also binds the managed
+  `PositionId` on spot, including the PG fallback path when NT cache is
+  missing the position object.
+- Shared reconciliation now also repairs NT cache drift instead of only
+  correcting PG rows after the fact:
+  - `CACHE_MISSING`: Binance + PG agree a managed futures position exists,
+    but NT cache is flat. The bridge auto-adopts that position back into
+    cache using the existing `live_trades.nt_position_id`.
+  - `NT_ONLY_PHANTOM`: NT cache contains a position absent from both PG
+    and Binance. The bridge purges that cache-only phantom in-memory.
+  - Spot `PositionChanged(... side=SHORT ...)` events are ignored for PG
+    mutation so a phantom cache-side short cannot rewrite a managed spot
+    LONG row before reconciliation runs.
+
+Operational cleanup (Path A) is intentionally simple because the bad
+state lives in the in-memory NT cache inside the strategy container:
+recreate the strategy container after deploying the ownership fix so any
+pre-existing phantom spot SHORTs disappear before `MARKET_EXIT_CHECK`
+can act on them again.
+
+This keeps one execution path for retry / reduce / exit:
+
+1. Operator orders still route through the SDK and NT order factory.
+2. PG `live_trades` remains the ownership source of truth.
+3. Reconciliation repairs NT cache when cache truth drifts from PG + venue
+   truth.
+
+There is now also a core-native Binance SPOT repair underneath that
+contract: NT's Binance spot execution client emits wallet-backed
+`PositionStatusReport`s for cash spot symbols instead of reporting no
+positions. That matters because the live execution engine already knows
+how to reconcile a cached cross-zero mismatch once it receives a real
+venue-side LONG quantity. The missing piece was venue truth for spot,
+not another wrapper around reduce/exit commands.
+
+So the permanent stack for Binance SPOT is now:
+
+1. SDK/strategy submits the managed SELL reduce with the existing
+   `PositionId`.
+2. Binance wallet balances become the venue truth source for spot.
+3. NT core generates spot `PositionStatusReport`s from those balances.
+4. NT live reconciliation can repair a phantom cache-side SHORT back to
+   the correct venue LONG without relying on PG-only after-the-fact fixes.
+
+The same universal rule applies to the database boundary:
+
+> `live_trades.qty` is venue/reconciliation owned.
+
+Heartbeat and mark-to-market refresh may update `current_price`,
+`upnl_usdt`, and `last_price_ts`, but they must not rewrite quantity.
+That keeps one source of truth for sizing and prevents PG churn where a
+later heartbeat overwrites a reconciled spot quantity from stale or
+corrupt NT cache state.
+
+This applies equally to bridge-level mark-price persistence. The bridge
+may persist mark/uPnL for UI/API freshness, but it must not synthesize,
+backfill, or "helpfully" preserve `qty` from cache snapshots.
+
+Apr 29 2026 hardening extends that same rule to the event boundary:
+
+> `PositionChanged` is local cache state, not venue truth.
+
+The bridge therefore no longer projects open-position size from
+`PositionChanged.quantity`. The authoritative path is:
+
+1. NT execution clients emit `PositionStatusReport`s.
+2. The live execution engine reconciles those reports and publishes native
+   `reports.execution.*` / `reports.execution.*.*` messages.
+3. `NUIBridgeActor` projects `live_trades.qty`, `direction`, `side`,
+   `pos_dir`, and `entry_price` from those native execution reports.
+4. `PositionChanged` may still refresh non-authoritative fields such as
+   `upnl_usdt`, but it does not own size.
+
+The periodic reconciliation timer follows the same rule. It requests
+NT-native execution mass status first and waits for a fresh native
+snapshot before applying PG reconciliation actions. Direct Binance
+position fetch is no longer the primary open-position truth writer.
+
+Apr 29 2026 tightens the native snapshot contract further:
+
+- `ExecutionMassStatus` with zero position reports is a valid flat venue
+  snapshot, not a missing snapshot.
+- The bridge clears its cached native position rows on each mass-status
+  event and timestamps the mass-status itself, so old positions cannot
+  survive a flat response.
+- `VENUE_POSITIONS_SNAPSHOT.available=True` now means "native snapshot was
+  received," even when `positions_total=0`.
+
+That distinction matters operationally because a flat venue snapshot
+should close the reconciliation loop, while a missing snapshot should
+leave the loop pending.
+
+The live execution engine now also uses NT-native position truth more
+aggressively during periodic consistency checks. For a netting-mode
+discrepancy it now:
+
+1. Requests a fresh instrument-specific `PositionStatusReport`.
+2. Reconciles that report immediately through NT's native netting
+   reconciliation path.
+3. Falls back to missing-fill history search only if the native repair
+   report is unavailable or the discrepancy remains unresolved.
+
+This gives one native repair path for the three important drift classes:
+
+- same-side qty mismatch
+- cache missing / venue open
+- NT-only phantom / venue flat
+
+Build/deploy contract:
+
+- The supported runtime is a runner image built from the local vendored
+  `nautilus_core/` tree.
+- GHCR images should be produced from that same local-core build path.
+- Vendor NT runtime fallback is intentionally fail-soft: managed
+  `reduce_position` and native execution reconciliation are disabled
+  rather than running on a partially compatible core.
+
+That is intentionally simpler than adding a second venue-native operator
+execution stack.
+
+### 3.2.2 Operator retry / resubmit ownership
+
+Operator retries are entries, not exits, so they must establish ownership
+before reconciliation sees the venue position. The default SDK
+`resubmit_order` path now performs three actions as one architectural unit:
+
+```
+Dashboard Retry / Modify
+     │
+     ▼
+nui_commands: resubmit_order {symbol, side, qty, ...}
+     │
+     ▼
+SDK _default_resubmit_order
+     │
+     ├─ resolve NT instrument from actor.cache.instruments()
+     ├─ mint PositionId:
+     │    <InstrumentId>-<StrategyId>-OPERATOR_RETRY-<uuid>-LONG|SHORT
+     ├─ report_open_trade(...,
+          entry_tag='operator_retry',
+          reason='operator_retry',
+          nt_position_id=<same PositionId>)
+     └─ actor.submit_order(order, position_id=...)
+```
+
+This closes the Apr 27 2026 LDO/SNX failure mode: the previous default
+submitted the BUY but did not create `live_trades` ownership, so the
+strategy reconciliation/orphan path closed the position about five minutes
+later with NT's `MARKET_EXIT` tag. The invariant is now:
+
+> Every operator-injected entry must have the same owner key in NT
+> (`position_id`) and PG (`live_trades.nt_position_id`) before the next
+> reconciliation cycle.
+
+If the PG row cannot be created, the SDK refuses to submit the retry order.
+Failing closed is intentional: a successful order without `live_trades`
+ownership is exactly the orphan-close class this path is designed to remove.
 
 Public SDK surface (any strategy or operator-callback can invoke):
 
@@ -334,6 +533,18 @@ Key tables (owned by NautilusTrader schema):
 | `nui_risk_state` | NT-V3 | Per-strategy risk circuit state |
 | `nui_audit_log` | NT-V3 | Operator command outcomes (`cmd_executed:*`) |
 | `order_events` (`dismissed_at`) | NT-V3 | Failed-entry rows; `NULL` = visible to operator |
+
+**Truth-source classification** (added 2026-04-30 as part of the Reconciliation Refactor — see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)):
+
+| Category | Tables | Role |
+| --- | --- | --- |
+| **Source of truth** | `NT Cache` (in-memory, in strategy process) — NOT a PG table | Position state, fill history, order linkage |
+| **Projection (write-through from Cache events)** | `live_trades` · `order_events` · `reconciliation_log` · `equity_snapshots` · `portfolio_stats` | UI / audit / analytics |
+| **Manager-owned** | `nui_*` | UI-level dashboard state |
+| **Marketdata (separate writer)** | `candles` · `candles_5m` · `funding_rates` · `market_caps` | Written by `nt-v3-binance-data-updater` container |
+| **Dormant — drops deferred to WS-3 Phase 6** | `fills` · `position_snapshots` · `position_check_events` · `reconciliation_events` | All empty in production today, but `reconciliation_events` and `position_check_events` have live writers (bridge subscribes to NT msgbus); `fills` and `position_snapshots` have live readers in manager/runner. Drops are deferred to WS-3 Phase 6 once the bridge becomes minimal. See [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) Stage 5 re-scope. |
+
+The reconciler reads from `NT Cache`, never from PG. PG projection tables exist for the manager UI and for audit/analytics consumers — they are **not** authoritative for strategy ownership decisions.
 
 The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
 NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
@@ -682,6 +893,52 @@ crontab; one place to rotate the password.
 snapshots, warm-standby replica, pgBackRest). When implemented they layer
 on top of Tier A without replacing it.
 
+> **Tier A successor in progress (2026-04-30):** the `pg_dump` + WAL-archive
+> approach is being replaced by a tiered design (pgBackRest live mirror +
+> Parquet cold archive on host). Stage 1 (WAL kill) shipped at `a2eceba` on
+> branch `Test`. See [STORAGE_TIERING.md](STORAGE_TIERING.md) for the new
+> design and [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) for staged
+> migration.
+
+---
+
+## 10. Reconciliation Architecture (NT-core-native)
+
+Detailed in a dedicated document — this section is a pointer.
+
+NT-V3's strategy reconciler is being refactored to honour
+the NT-core-native architecture mandate (V2 dev repo, internal audit doc):
+position state lives in **NT Cache**, not in PG. PG `live_trades` and friends
+are downstream projections, not the source of truth.
+
+```text
+   NT Cache  ◄═════ TRUTH ═════►  NT ExecutionEngine  ◄────  Binance
+       │                                                     (via venue
+       │ events (msgbus)                                      adapter)
+       ▼
+   NUI Bridge  ──── write-through ────►  PG projections (live_trades,
+                                                          order_events,
+                                                          reconciliation_log,
+                                                          equity_snapshots)
+                                                ▲
+                                                │ read-only
+                                       NT-V3 Manager UI
+```
+
+The custom DB-driven reconciler in `position_reconciler.py` is being replaced
+by NT's own `ExecutionEngine.reconcile_state()` plus a small Cache→PG
+projection step in the bridge. This eliminates the re-latch bug
+(2026-04-30 incident: ZRO cycled `adopt → close → re-adopt` 7 times) and
+the stablecoin-as-position bug (USDC, USDTUSD adopted as `live_trades`
+positions because the spot adapter emits PositionStatusReport per non-zero
+asset balance).
+
+| Topic | See |
+| --- | --- |
+| Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| Staged plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| Where this fits in the active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+
 ---
 
 ## Cross-references
@@ -695,3 +952,6 @@ on top of Tier A without replacing it.
 | Python SDK usage | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
 | Debugging | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
+| Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+| Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) · [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) |
+| Reconciliation refactor (active) | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) · [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |

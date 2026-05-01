@@ -86,6 +86,15 @@ class NautilusUIClient:
 
     # ── Internal DB helpers ──────────────────────────────────────────────────
 
+    @staticmethod
+    def _nt_core_build_mode() -> str:
+        raw = str(os.environ.get("NTV3_NT_CORE_BUILD_MODE", "vendor") or "vendor").strip().lower()
+        return raw or "vendor"
+
+    @classmethod
+    def _supports_managed_reduce_and_reconciliation(cls) -> bool:
+        return cls._nt_core_build_mode() in {"local", "release-wheel"}
+
     def _get_dsn(self) -> str:
         """Resolve PostgreSQL DSN: db_path field → POSTGRES_DSN env → POSTGRES_DSN_FILE secret."""
         if self.db_path and (
@@ -1325,18 +1334,29 @@ class NautilusUIClient:
 
         defaults = {
             "force_exit":      self._default_force_exit,
-            "reduce_position": self._default_reduce_position,
             "resubmit_order":  self._default_resubmit_order,
         }
+        if self._supports_managed_reduce_and_reconciliation():
+            defaults["reduce_position"] = self._default_reduce_position
         for cmd, fn in defaults.items():
             self._cmd_callbacks.setdefault(cmd, fn)
 
         try:
             self.set_metadata("cap_force_exit_all", "true")
-            self.set_metadata("cap_reduce_position", "true")
             self.set_metadata("cap_resubmit_order", "true")
+            self.set_metadata(
+                "cap_reduce_position",
+                "true" if self._supports_managed_reduce_and_reconciliation() else "false",
+            )
         except Exception as exc:
             _log.debug(f"[SDK] cap flag advertise failed: {exc}")
+
+        if not self._supports_managed_reduce_and_reconciliation():
+            _log.warning(
+                "[SDK] Managed reduce disabled: NTV3_NT_CORE_BUILD_MODE=%s. "
+                "Use a local or release-wheel NT core build for reduce/reconciliation support.",
+                self._nt_core_build_mode(),
+            )
 
         _log.info(
             "[SDK] Actor ref set — default handlers wired for: "
@@ -1361,21 +1381,22 @@ class NautilusUIClient:
 
     def close_position(
         self,
-        trade_id: str,
+        trade_id: str | int,
         *,
         order_type: str = "market",
         limit_price: Optional[float] = None,
         fraction: float = 1.0,
         reduce_only: bool = True,
     ) -> bool:
-        """Close (or partially close) an open position by NT PositionId.
+        """Close (or partially close) an open position by operator trade reference.
 
         Looks up the trade in PG ``live_trades`` and submits a market or
         limit order in the opposite direction of ``live_trades.pos_dir``.
         Returns True if an order was submitted, False if the position
         couldn't be resolved.
 
-        ``trade_id``       — NT PositionId, e.g. ``"BTCUSDT.BINANCE-MyStrategy-000"``.
+        ``trade_id``       — ``live_trades.id`` (preferred) or NT/custom
+                             ``nt_position_id``.
         ``order_type``     — ``"market"`` or ``"limit"``.
         ``limit_price``    — required when ``order_type="limit"``.
         ``fraction``       — (0, 1]; ``1.0`` = full close, ``0.25`` = reduce 25%.
@@ -1389,7 +1410,7 @@ class NautilusUIClient:
                 "close_position: actor ref not set — call register(actor=self) "
                 "or set_actor_ref(self) first"
             )
-        pg_row = self._lookup_pg_open_trade(str(trade_id))
+        pg_row = self._lookup_pg_open_trade(trade_id)
         if pg_row is None:
             self.log("WARN", f"[CLOSE] no open live_trades row for trade_id={trade_id}")
             return False
@@ -1402,13 +1423,18 @@ class NautilusUIClient:
         )
         return True
 
-    def reduce_position(self, trade_id: str, fraction: float) -> bool:
+    def reduce_position(self, trade_id: str | int, fraction: float) -> bool:
         """Convenience: ``close_position(trade_id, fraction=fraction, reduce_only=True)``.
 
         ``fraction`` is in (0, 1]. For spot strategies, reduce_only is
         ignored by the venue but the order quantity is still capped at
         the open position size, so it can't go short.
         """
+        if not self._supports_managed_reduce_and_reconciliation():
+            raise RuntimeError(
+                "reduce_position requires a trusted NT core build (local or release-wheel). "
+                "Vendor NT runtime mode disables managed reduce/reconciliation."
+            )
         return self.close_position(trade_id, fraction=fraction, reduce_only=True)
 
     def close_all_positions(
@@ -1474,21 +1500,79 @@ class NautilusUIClient:
             s = s[:-5]
         return s
 
+    # Quote-asset suffixes recognised by ``_strip_quote_suffix`` and used as
+    # the deterministic priority order in ``_resolve_cached_instrument_id``
+    # when multiple instruments share the same base (e.g. BTCUSDT vs BTCUSDC).
+    # Longer suffixes come first so ``FDUSD``/``BUSD`` are stripped before the
+    # shorter ``USD`` fallback.
+    _QUOTE_SUFFIXES: tuple = (
+        "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USDP", "USD",
+        "BTC", "ETH", "BNB",
+    )
+
+    @classmethod
+    def _strip_quote_suffix(cls, raw: str) -> str:
+        s = str(raw or "").upper().strip()
+        for suffix in cls._QUOTE_SUFFIXES:
+            if s.endswith(suffix) and len(s) > len(suffix):
+                return s[: -len(suffix)]
+        return s
+
+    @staticmethod
+    def _coerce_trade_row_id(trade_ref: Any) -> Optional[int]:
+        raw = str(trade_ref or "").strip()
+        if not raw or raw.lower() == "all":
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
     def _resolve_cached_instrument_id(self, symbol: str) -> Optional[str]:
-        """Return a cached NT InstrumentId string matching a logical symbol."""
+        """Return a cached NT InstrumentId string matching a logical symbol.
+
+        When multiple instruments share the same base (e.g. ``BTCUSDT`` and
+        ``BTCUSDC``) the result is resolved deterministically using the
+        ``_QUOTE_SUFFIXES`` priority order so the same logical symbol always
+        maps to the same instrument across calls.
+        """
         actor = self._actor
-        if actor is None:
+        if actor is None or not symbol:
             return None
         target = self._normalize_symbol(symbol)
+        target_base = self._strip_quote_suffix(target)
         try:
             instruments = actor.cache.instruments()
         except Exception:
             return None
+
+        candidates: list[str] = []
         for inst in instruments:
             inst_id = str(getattr(inst, "id", inst))
-            if self._normalize_symbol(inst_id) == target:
-                return inst_id
-        return None
+            inst_norm = self._normalize_symbol(inst_id)
+            if inst_norm == target or self._strip_quote_suffix(inst_norm) == target_base:
+                candidates.append(inst_id)
+
+        if not candidates:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+
+        # Quote-priority deterministic resolution: prefer USDT, then USDC, etc.
+        # Match either a bare ``...USDT`` suffix on the normalised symbol or a
+        # ``USDT-PERP`` / ``USDT.<VENUE>`` form on the raw instrument id string.
+        for quote in self._QUOTE_SUFFIXES:
+            for cand in candidates:
+                cand_upper = cand.upper()
+                cand_norm = self._normalize_symbol(cand)
+                if (
+                    cand_norm.endswith(quote)
+                    or f"{quote}-PERP" in cand_upper
+                    or f"{quote}." in cand_upper
+                ):
+                    return cand
+        # Fall back to a stable sort so repeated calls still return the same id.
+        return sorted(candidates)[0]
 
     def _resolve_open_positions(self, payload: dict) -> list:
         """Pick open NT positions matching tradeid/symbol payload."""
@@ -1515,34 +1599,46 @@ class NautilusUIClient:
                 matched.append(pos)
         return matched
 
-    def _lookup_pg_open_trade(self, nt_position_id: str) -> Optional[dict]:
-        """Fetch an open live_trades row by nt_position_id.
+    def _lookup_pg_open_trade(self, trade_ref: str | int) -> Optional[dict]:
+        """Fetch an open ``live_trades`` row by trade-row id or ``nt_position_id``.
 
         Returned shape: {trade_id, symbol, venue, qty, pos_dir, instrument_id}
-        where instrument_id is reconstructed from the nt_position_id prefix
-        (NT PositionId format: ``<INSTRUMENT_ID>-<actor>-<counter>``).
+        where instrument_id is resolved from actor cache when possible and
+        otherwise reconstructed from the ``nt_position_id`` prefix when it
+        follows the NT ``<INSTRUMENT_ID>-<actor>-<counter>`` format.
 
         Used by default reduce/force-exit handlers to resolve spot positions
         that don't appear in NT's cache (NT only tracks futures positions).
         """
-        if not nt_position_id:
+        raw_ref = str(trade_ref or "").strip()
+        if not raw_ref:
             return None
+        trade_row_id = self._coerce_trade_row_id(raw_ref)
         try:
             with self._lock:
                 conn = self._conn()
-                row = conn.execute(
-                    "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
-                    "WHERE strategy_id = ? AND nt_position_id = ? "
-                    "AND status = 'open' LIMIT 1",
-                    (self.strategy_id, nt_position_id),
-                ).fetchone()
+                if trade_row_id is not None:
+                    row = conn.execute(
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "WHERE strategy_id = ? AND id = ? "
+                        "AND status = 'open' LIMIT 1",
+                        (self.strategy_id, trade_row_id),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "WHERE strategy_id = ? AND nt_position_id = ? "
+                        "AND status = 'open' LIMIT 1",
+                        (self.strategy_id, raw_ref),
+                    ).fetchone()
         except Exception as exc:
-            _log.warning(f"[SDK] live_trades lookup failed for {nt_position_id}: {exc}")
+            _log.warning(f"[SDK] live_trades lookup failed for {raw_ref}: {exc}")
             return None
         if not row:
             return None
         instrument_id = self._resolve_cached_instrument_id(str(row["symbol"] or ""))
         if instrument_id is None:
+            nt_position_id = str(row["nt_position_id"] or "")
             instrument_id = nt_position_id.split("-", 1)[0] if "-" in nt_position_id else None
         return {
             "trade_id":      int(row["id"]),
@@ -1561,7 +1657,8 @@ class NautilusUIClient:
         (PG ``live_trades.pos_dir`` is the truth source).
 
         Payload (from the manager.py forceexit route):
-          * ``tradeid``      — ``"all"`` or a specific NT PositionId
+          * ``tradeid``      — ``"all"`` or a specific ``live_trades.id``
+                               (preferred) / ``nt_position_id``
           * ``symbol``       — optional filter when ``tradeid="all"``
           * ``ordertype``    — ``"market"`` or ``"limit"``
           * ``price``        — limit price (required when ordertype=limit)
@@ -1577,7 +1674,20 @@ class NautilusUIClient:
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
 
-        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
+        raw_tid = str(
+            payload.get(
+                "trade_row_id",
+                payload.get("tradeid", payload.get("trade_id", "all")),
+            )
+        ).strip()
+        # WS-2.1 hardening (2026-05-01): _resolve_open_positions(payload)
+        # below reads payload["tradeid"] / "trade_row_id" / "trade_id". When
+        # the dashboard sent only one of those keys (e.g. "trade_row_id"),
+        # the resolver wouldn't see the canonical id we just resolved.
+        # Mirror raw_tid into "tradeid" so the cache fallback path is
+        # consistent with the PG-routed close attempt above.
+        if raw_tid and raw_tid.lower() != "all" and "tradeid" not in payload:
+            payload["tradeid"] = raw_tid
         order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
         try:
             limit_price = (
@@ -1785,7 +1895,7 @@ class NautilusUIClient:
         in the central helper (PG ``live_trades.pos_dir`` is truth).
 
         Payload (from manager.py reduce_position route):
-          * ``trade_id``    — NT PositionId
+          * ``trade_id``    — ``live_trades.id`` (preferred) or ``nt_position_id``
           * ``reduce_pct``  — 1..100 percent (preferred, matches backend)
           * ``pct``         — 0..1 (legacy fraction; accepted)
           * ``reduce_qty``  — absolute base-asset qty (overrides pct)
@@ -1794,7 +1904,12 @@ class NautilusUIClient:
         if actor is None:
             raise RuntimeError("set_actor_ref() not called — default reduce_position unavailable")
 
-        raw_tid = str(payload.get("trade_id", payload.get("tradeid", ""))).strip()
+        raw_tid = str(
+            payload.get(
+                "trade_row_id",
+                payload.get("trade_id", payload.get("tradeid", "")),
+            )
+        ).strip()
         if not raw_tid:
             raise ValueError("reduce_position: missing trade_id")
 

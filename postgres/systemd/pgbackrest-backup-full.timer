@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly full pgBackRest backup
+Documentation=https://github.com/neelmusic11/Nautilus_Trader_V3/blob/main/docs/STORAGE_TIERING.md
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+Timezone=UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

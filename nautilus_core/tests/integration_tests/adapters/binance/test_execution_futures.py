@@ -42,10 +42,12 @@ from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import CancelOrder
 from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
+from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import ModifyOrder
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import TimeInForce
 from nautilus_trader.model.enums import TrailingOffsetType
 from nautilus_trader.model.enums import TriggerType
@@ -153,6 +155,31 @@ class TestBinanceFuturesExecutionClient:
         )
 
         return
+
+    @pytest.mark.asyncio
+    async def test_generate_position_status_reports_for_futures_instrument_flat_when_venue_has_no_position(
+        self,
+    ):
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        self.exec_client._futures_http_account.query_futures_position_risk = AsyncMock(
+            return_value=[],
+        )
+
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1
+        report = reports[0]
+        assert report.instrument_id == ETHUSDT_PERP_BINANCE.id
+        assert report.position_side == PositionSide.FLAT
+        assert report.quantity == ETHUSDT_PERP_BINANCE.make_qty("0")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

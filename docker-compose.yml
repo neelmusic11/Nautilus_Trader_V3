@@ -78,7 +78,12 @@ services:
 
   # ── PostgreSQL — V3 authoritative trade / market / event store ──────────────
   postgres:
-    image: postgres:16-alpine
+    # WS-1 Stage 3 (2026-05-01): derived image adds pgBackRest in-container
+    # so PG's archive_command can call it on each WAL switch. Base image
+    # is still postgres:16-alpine; only addition is `apk add pgbackrest`.
+    # See postgres/Dockerfile and docs/STORAGE_TIERING.md §Layer 2.
+    build: ./postgres
+    image: nt-v3-postgres:16-pgbr
     container_name: nt-v3-postgres
     restart: unless-stopped
     networks:
@@ -98,31 +103,45 @@ services:
     # timescale image) before first `docker compose up`.
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
-      - ./data/postgres-wal:/var/lib/postgresql/wal-archive
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
-    # Item A4 (2026-04-27): WAL archiving for point-in-time recovery.
-    # Every committed transaction's WAL segment is copied to
-    # /var/lib/postgresql/wal-archive (host bind ./data/postgres-wal).
-    # Combined with periodic pg_dump (item A3) this gives us
-    # restore-to-any-second-since-last-dump capability — not just
-    # restore-to-last-dump-time.
-    #   wal_level=replica is already PG 16 default but set explicitly so
-    #     a config change can't disable archiving silently.
-    #   archive_mode=on enables the archiver subprocess.
-    #   archive_command uses test+cp so existing files are not overwritten
-    #     (PG's contract: archive_command must fail if dest exists).
-    #   archive_timeout=300 forces a WAL switch every 5 min so low-traffic
-    #     periods don't leave a half-filled segment unarchived.
+      # WS-1 Stage 3 — pgBackRest bind-mounts. Repo lives on host so it
+      # survives `docker compose down -v`. Config is read-only.
+      - ./data/pgbackrest-repo:/var/lib/pgbackrest
+      - ./data/pgbackrest-spool:/var/spool/pgbackrest
+      - ./logs/pgbackrest:/var/log/pgbackrest
+      - ./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+    # Storage tiering (2026-04-30, see docs/STORAGE_TIERING.md):
+    #   wal_level=replica is kept (already PG 16 default) so pgBackRest
+    #     (Stage 3 of the tiering plan) can stream WAL when installed.
+    #   archive_mode is OFF until pgBackRest is configured — the previous
+    #     test+cp archive_command had no base backup to anchor against,
+    #     so the 15 GB it accumulated was unrecoverable dead weight.
     command:
       - "postgres"
       - "-c"
       - "wal_level=replica"
+      # WS-1 Stage 3 (2026-05-01, v2.4): archive_mode is NOT set here.
+      # PG GUC precedence: command-line `-c` > postgresql.conf >
+      # postgresql.auto.conf. Any `-c archive_mode=...` flag would shadow
+      # `postgresql.auto.conf` and prevent Stage 3f's `ALTER SYSTEM SET
+      # archive_mode = on` from taking effect even after restart. Same
+      # logic for archive_command and archive_timeout — all three are
+      # deliberately omitted from the compose `command:` so Stage 3f can
+      # flip them via `ALTER SYSTEM` (which writes to auto.conf), followed
+      # by a postgres restart that loads the new values.
+      #
+      # During the bootstrap window (PG-up to Stage 3f flip) archive_mode
+      # falls back to the PG default of `off`, so no WAL archiving is
+      # attempted, no archiver process runs, and no "archive_command is
+      # not set" warnings fire. Stage 3f's `ALTER SYSTEM SET archive_mode
+      # = on` + `SET archive_command = ...` + restart enables both
+      # atomically from auto.conf.
+      #
+      # v2.3 (now superseded) had `-c archive_mode=off` here — that still
+      # shadowed auto.conf, so Stage 3f's flip to `on` was a no-op until
+      # the `-c` flag was also removed. v2.4 removes the flag entirely.
       - "-c"
-      - "archive_mode=on"
-      - "-c"
-      - "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
-      - "-c"
-      - "archive_timeout=300"
+      - "max_wal_senders=3"
     ports:
       - "${NT_V3_POSTGRES_HOST_BIND:-127.0.0.1}:${NT_V3_POSTGRES_PORT:-5433}:5432"
     healthcheck:

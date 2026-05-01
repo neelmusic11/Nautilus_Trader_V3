@@ -18,8 +18,22 @@ tree. If you need git history, clone the upstream repo separately.
 
 ## Modifications from upstream
 
-**None.** This is a clean snapshot of the upstream release tag. If you find
-any drift, it is a bug — please report.
+This vendored copy carries **two out-of-tree patches** versus pristine
+`v1.224.0`. See [`PATCHES.md`](PATCHES.md) for the full audit, rationale,
+and forward-port plan.
+
+| Patch | Files touched | Lines | Status |
+|-------|---------------|------:|--------|
+| `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +359 | Active in production; required for SPOT reconciliation. Includes stablecoin-base filter (2026-05-01). |
+| `03-native-report-adoption` | `nautilus_trader/live/execution_engine.py` | +94 | Active in production. Introduced 2026-04-29 in commit `9301bb8` ("Canonicalize NT core release-wheel pipeline") but not surfaced as a discrete patch until 2026-05-01 audit. Adds `_query_position_status_report_for_instrument` helper plus native-report adoption branches in `_process_cached_position_discrepancies` and `_process_venue_reported_positions`. Required for post-restart own-position recovery (AT-V11 self-heal). Identified as the cross-strategy phantom adoption vector for the 2026-05-01 incident; mitigated architecturally via log-truth (bridge L3 + central SDK L4) instead of being reverted. See [`PATCHES.md` §03](PATCHES.md). |
+
+Pristine v1.224.0 returns empty for `_get_binance_position_status_reports`
+on SPOT accounts (upstream design treats spot balances as cash, not
+positions). NT-V3 strategies require venue position truth for spot, so the
+patch implements wallet-balance → `PositionStatusReport` synthesis. The
+patch has known gaps that are mitigated by the bridge (`live_trades`
+projection filters); see `PATCHES.md` for the full chain and remaining
+tech debt.
 
 ## Upgrading to a newer NautilusTrader release
 
@@ -49,14 +63,14 @@ The upgrade script:
 
 ## Building from vendored source
 
-The manager's Dockerfile builds an image that installs the Python wheel built
-from this source tree via `pip install -e ./nautilus_core`. This compiles the
-Rust components on first build — expect ~5-10 minutes on the first image
-build, cached thereafter.
-
-If the Rust toolchain is unavailable on your build host, the Dockerfile falls
-back to `pip install nautilus-trader==1.224.0` from PyPI (pure Python wheel
-build).
+The runner image (`runner/Dockerfile`) builds the local vendored
+`nautilus_core/` into a wheel and installs it into the strategy runtime by
+default (`NT_CORE_BUILD_MODE=local`). CI also produces canonical wheels via
+`runner/Dockerfile.ntcore-wheel` and bakes them into the GHCR-published
+`nt-v3-nautilus-runner` image (`NT_CORE_BUILD_MODE=release-wheel`). The
+manager image does NOT include `nautilus_trader` — manager talks to PG only.
+See [docs/NAUTILUS_CORE.md](../docs/NAUTILUS_CORE.md) for the end-to-end
+runner build/deploy flow.
 
 ## Support
 

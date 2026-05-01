@@ -48,6 +48,9 @@ def test_readme_documents_two_install_paths():
     text = (REPO_ROOT / "README.md").read_text().lower()
     assert "build from source" in text or "build locally" in text or "local build" in text
     assert "ghcr" in text
+    assert "vendor" in text
+    assert "reduce" in text
+    assert "reconciliation" in text
 
 
 # ─────────── USER_GUIDE.md ───────────
@@ -80,6 +83,7 @@ def test_user_guide_has_env_reference_table():
     assert "BINANCE_MODE" in text
     assert "STRATEGIES_DIR" in text
     assert "GHCR_OWNER" in text
+    assert "NT_V3_RUNNER_IMAGE" in text
 
 
 def test_user_guide_has_troubleshooting_quick_table():
@@ -112,3 +116,11 @@ def test_every_committed_doc_referenced_in_readme():
     readme = (REPO_ROOT / "README.md").read_text()
     unreferenced = [d for d in sorted(tracked_md) if d not in readme and d not in EXEMPT]
     assert not unreferenced, f"committed docs/ files not linked in README: {unreferenced}"
+
+
+def test_quickstart_warns_vendor_build_disables_reduce_and_reconciliation():
+    text = (DOCS_DIR / "QUICKSTART.md").read_text().lower()
+    assert "vendor" in text
+    assert "reduce" in text
+    assert "reconciliation" in text
+    assert "local nt core build" in text or "local build" in text

@@ -4,7 +4,7 @@
 > Python SDK (`nui/sdk/client.py`) from external processes, or embedding
 > `nui_bridge_actor.py` inside a NautilusTrader strategy.
 
-> **Recent updates (3.1.0, 2026-04-27):** SDK now compounds across restarts —
+> **Recent updates (3.1.2, 2026-04-27):** SDK now compounds across restarts —
 > `register()` queries already-realized PnL from `live_trades` and adds it to
 > every subsequent `report_equity` call. `report_status_full` now honours the
 > strategy's `_paused` flag instead of hard-coding `online`, so the
@@ -12,8 +12,10 @@
 > flags (`cap_force_exit_all`, `cap_pause_entries`, `cap_reset_halt`,
 > `cap_modify_stop`) so the dashboard hides UI buttons that aren't backed by
 > a handler. `forceexit` body uses `tradeid` / `ordertype` (Freqtrade
-> convention) — `trade_id` / `order_type` will return 400. Full delta in
-> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+> convention) — `trade_id` / `order_type` will return 400. Operator retry
+> entries and PG-routed exits/reductions now share the same NT `position_id`
+> / PG `live_trades.nt_position_id` ownership key. Full delta in
+> [CHANGELOG.md §3.1.2](../CHANGELOG.md).
 
 ---
 
@@ -414,12 +416,31 @@ the truth source. NT cache is intentionally not consulted because it
 mis-models spot positions as SHORT when the entry order side was SELL,
 which inverts the close direction (confirmed Apr 27 2026 ns4dca incident
 where a force_exit on API3 spot LONG submitted a BUY instead of a SELL).
+PG-routed closes/reductions also submit with the row's
+`live_trades.nt_position_id` as the NT `position_id`; otherwise NT can
+record a spot SELL reduction as a new cache-side SHORT position.
+
+> **WS-2 (3.1.8) note — INTERIM**: under the WS-2 reconciliation refactor,
+> `live_trades` is now a write-through projection of NT Cache state
+> (bridge's `_project_cache_to_pg`, see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)).
+> The truth-source contract here is unchanged for SDK users: PG
+> `live_trades.pos_dir` remains correct because the bridge writes it from
+> NT Cache events. Under WS-3 end-state, `live_trades` becomes a VIEW
+> backed by `nautilus_positions LEFT JOIN live_trades_metadata`, but the
+> column names and pos_dir semantics stay identical so this API does not
+> change for SDK callers. See [BUILD_PROCESS.md](BUILD_PROCESS.md) for
+> migration sequencing.
+The helper does not require that `nt_position_id` itself start with an
+`InstrumentId` prefix: when strategies use custom ownership keys
+(`ATV11-BNB-1-LONG`, etc.), the SDK resolves the instrument from the row's
+logical `symbol` against the actor cache before falling back to any string
+prefix parsing.
 
 ```python
 # All three methods require ``register(actor=self)`` (or ``set_actor_ref(self)``).
 
 # Full close, market order
-ok = client.close_position("BTCUSDT.BINANCE-MyStrategy-000")
+ok = client.close_position(400)  # preferred: live_trades.id
 
 # Partial close (50%), reduce_only on futures
 ok = client.close_position(trade_id, fraction=0.5)
@@ -470,15 +491,20 @@ before `register()` is preserved, and `set_command_callback()` after
 `cap_reduce_position`, and `cap_resubmit_order` so the dashboard enables
 the corresponding row actions.
 
+> **Build checkpoint:** `cap_reduce_position` is advertised only when the
+> runtime was built from a trusted NT core runtime
+> (`NTV3_NT_CORE_BUILD_MODE=local` or `release-wheel`). Vendor NT runtime
+> fallback disables managed reduce/reconciliation by design.
+
 Legacy strategies that omit `actor=` keep working with the old
 no-default behaviour and can opt in later by adding `set_actor_ref(self)`
 manually after `register()`.
 
 | Default | NT primitives used | Payload (from manager.py route) |
 |---------|--------------------|----------------------------------|
-| `force_exit` | `cache.positions_open(strategy_id=actor.id)` → `actor.close_position(pos)` (market) | `{tradeid: "all"\|<id>, symbol?: <str>}` |
-| `reduce_position` | resolves position by id (then symbol fallback), opposite-side market with `reduce_only=True` via `actor.order_factory.market(...)` → `actor.submit_order(...)` | `{trade_id: <str>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
-| `resubmit_order` | resolves instrument from `cache.instruments()`; market or limit via `actor.order_factory` → `actor.submit_order(...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
+| `force_exit` | resolves open `live_trades` by `live_trades.id` (preferred) or `nt_position_id`; submits the PG `pos_dir` inverse via `actor.submit_order(..., position_id=...)`; NT-cache fallback only if PG has no row | `{tradeid: "all"\|<row_id or nt_position_id>, trade_row_id?: <int>, symbol?: <str>}` |
+| `reduce_position` | resolves open `live_trades` by `live_trades.id` (preferred) or `nt_position_id`; submits the PG `pos_dir` inverse with `position_id=...`; keeps `reduce_only=True` on futures and drops it on spot; NT-cache fallback only if PG has no row | `{trade_id: <row_id or nt_position_id>, trade_row_id?: <int>, reduce_pct: 1..100}` or `{reduce_qty: <float>}` |
+| `resubmit_order` | resolves instrument from `cache.instruments()`; mints an operator retry `PositionId`; writes `live_trades` with `entry_tag='operator_retry'`; market or limit via `actor.order_factory` → `actor.submit_order(..., position_id=...)` | `{symbol, side: buy\|sell, qty, order_type?, limit_price?}` |
 
 The defaults are deliberately minimal. Strategies that need limit-priced
 exits, PG nt_position_id correlation hints, leg-aware fills, or
@@ -488,17 +514,127 @@ will overwrite the defaults. The four currently deployed strategies
 `_handle_force_exit_command` for richer behaviour and inherit the
 defaults for `reduce_position` + `resubmit_order`.
 
-> **Reconciliation caveat for `resubmit_order`.** The default opens a
-> position that the strategy didn't decide to take. Strategies running a
-> reconciliation cycle (e.g. via `NUIBridgeActor`) will see that position
-> as an orphan and force-close it within minutes — confirmed Apr 27 2026
-> on ns4dca, where operator BUYs of LDOUSDT/SNXUSDT at 11:26-11:27 were
-> closed by the strategy's own reconciler at 11:31. If you want operator
-> retries to be durable, register a custom `resubmit_order` callback
-> that adds the position to the strategy's internal state so reconciliation
-> recognises it as managed (e.g. write a `live_trades` row with `status='open'`
-> + `entry_tag='operator_retry'` and add the symbol to the strategy's
-> `_open_positions` dict before submitting).
+`resubmit_order` is now reconciliation-managed by default. The SDK mints a
+strategy-owned `PositionId` with an `OPERATOR_RETRY` marker and the required
+`LONG`/`SHORT` suffix, writes an open `live_trades` row tagged `entry_tag='operator_retry'` /
+`reason='operator_retry'`. This fixes the Apr 27 2026 ns4dca incident where
+operator BUYs of LDOUSDT/SNXUSDT at 11:26-11:27 were not represented in PG
+and were closed by the reconciliation/orphan path at 11:31. Futures rows are
+later enriched by NT position events; spot rows remain safely managed through
+PG `symbol + pos_dir` ownership even when NT has no durable spot position
+object.
+
+If the `live_trades` write fails, the default handler fails closed and does
+not submit the order. A retry without a managed row is explicitly unsafe
+because it recreates the orphan-close failure mode.
+
+`force_exit` and `reduce_position` preserve that same ownership key in the
+opposite direction: once the PG row is found, the SDK submits the close order
+with `position_id=live_trades.nt_position_id`. This prevents spot reductions
+from being correctly filled at the venue but misrepresented in NT cache as a
+new SHORT position.
+
+The command key and the execution ownership key are intentionally different:
+
+- Operator-facing per-position commands should use `live_trades.id`.
+- Strategy execution must submit with `position_id=live_trades.nt_position_id`.
+
+That split keeps custom strategy ownership keys such as `ATV11-BNB-1-LONG`
+out of UI routing and symbol resolution, while preserving the exact NT
+position owner for close/reduce execution.
+
+Spot is the one place where `position_id` and `reduce_only` must be
+handled differently. The correct contract is:
+
+- Spot: keep `position_id`, drop `reduce_only`.
+- Futures: keep `position_id`, keep `reduce_only=True`.
+
+Using `reduce_only=True` on spot causes NT's RiskEngine to validate the
+order against cache-side spot direction modelling and can deny a correct
+SELL reduce. Dropping `position_id` is worse: the venue balance reduces,
+but NT may open a phantom SHORT which the core `MARKET_EXIT_CHECK` timer
+later buys back.
+
+The shared runtime bridge now enforces the same contract after the fact:
+
+- `CACHE_MISSING`: PG + Binance agree a managed futures position exists,
+  but NT cache is flat. Reconciliation auto-adopts that position back into
+  cache using `live_trades.nt_position_id`.
+- `NT_ONLY_PHANTOM`: NT cache contains a position absent from both PG and
+  Binance. Reconciliation purges that cache-only position.
+- Spot `PositionChanged(... side=SHORT ...)` events do not mutate PG.
+  Phantom spot shorts are treated as cache corruption, not as legitimate
+  ownership updates.
+
+That shared guard is no longer the only safety net on Binance SPOT. NT
+core now supplies venue truth for spot reconciliation by generating
+wallet-backed `PositionStatusReport`s in the Binance spot execution
+client. Once those reports exist, the live execution engine's existing
+cross-zero reconciliation path can repair a cached phantom SHORT back to
+the venue-reported LONG. In other words, the durable fix is now native
+to NT's own reconciliation loop, not just PG-side suppression.
+
+The database contract is hardened the same way: PG mark/uPnL refresh is
+not allowed to mutate `live_trades.qty`. Quantity is venue/reconciliation
+owned. This prevents strategy heartbeat code from reintroducing stale
+cache sizing after NT core and reconciliation have already corrected the
+position.
+
+The same rule applies to bridge-side mark-price persistence. Bridge
+refresh paths may update price/uPnL timestamps, but they must not
+backfill `qty` from NT cache snapshots.
+
+Apr 29 2026 extends that contract to `PositionChanged` itself:
+
+- `PositionChanged` is treated as local cache state.
+- `live_trades.qty`, `direction`, `side`, `pos_dir`, and `entry_price`
+  are projected from NT-native `PositionStatusReport` /
+  `ExecutionMassStatus` messages on `reports.execution.*`.
+- The bridge now requests native execution reconciliation first and waits
+  for a fresh native mass-status snapshot before applying PG-side
+  reconciliation actions.
+
+Apr 29 2026 also hardens the native snapshot / repair contract:
+
+- A native `ExecutionMassStatus` with zero position reports is treated as a
+  valid flat snapshot, not as "no snapshot."
+- The bridge clears its cached native position map on each mass-status
+  event, so stale positions cannot survive a flat venue response.
+- `VENUE_POSITIONS_SNAPSHOT.available=True` therefore means "native venue
+  snapshot received," even when `positions_total=0`.
+
+The live execution engine now applies the same native-first rule during
+periodic position consistency checks:
+
+1. Detect discrepancy between cache and venue truth.
+2. Query a fresh instrument-specific native `PositionStatusReport`.
+3. Reconcile that report immediately through NT netting reconciliation.
+4. Only then fall back to missing-fill history search if the discrepancy
+   still remains.
+
+This is the universal repair order for:
+
+- same-side qty mismatch
+- `CACHE_MISSING` / venue open, cache flat
+- `NT_ONLY_PHANTOM` / cache open, venue flat
+
+The adapter contract underneath this is now explicit:
+
+- Spot adapters without native venue positions must synthesize
+  `PositionStatusReport`s from wallet truth.
+- Instrument-specific position queries must return an explicit `FLAT`
+  report when the venue has no open position for that instrument.
+
+Custom strategy exit helpers must preserve that same contract. The Apr 28
+2026 S11 ns4dca fix corrected the last remaining local bypass: its
+strategy-native `_close_position()` now binds the managed `PositionId` on
+spot instead of suppressing it for non-`-PERP` instruments.
+
+Strategies may still register a custom `resubmit_order` callback when they
+need richer order reconstruction from `order_event_id`, leg-aware sizing, or
+strategy-specific state updates. Custom callbacks should preserve the same
+ownership contract: submit with a deterministic `PositionId` and create or
+update the `live_trades` row before submitting the operator order.
 
 If your strategy has no `order_factory` / `cache` / `submit_order` APIs
 (non-Strategy actors), do not call `set_actor_ref()` — the defaults will
@@ -546,7 +682,7 @@ All commands go through `POST /api/v1/strategies/{sid}/<action>` (see
 | Reconcile | `POST .../reconcile` | — |
 | Adopt orphan | `POST .../recon/adopt` | `trade_id: str` |
 | Accept recon | `POST .../recon/accept` | `trade_id: str` |
-| Resubmit order | `POST .../orders/resubmit` | `trade_id: str` |
+| Resubmit order | `POST .../orders/resubmit` | `symbol, side: buy\|sell, qty, order_type?, limit_price?` |
 | Reconcile trade | `POST .../trades/{tid}/reconcile_closed` | — |
 | Reload trade | `POST .../trades/{tid}/reload` | — |
 

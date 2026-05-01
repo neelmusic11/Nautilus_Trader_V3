@@ -110,18 +110,9 @@ if (( KEEP > 0 )); then
     fi
 fi
 
-# 5. WAL archive housekeeping — each daily run prunes WAL files older
-#    than the oldest daily backup so the archive doesn't grow unbounded.
-#    The archive only needs to cover from the OLDEST kept backup to now.
-if [[ "$TIER" == "daily" ]]; then
-    OLDEST_DAILY=$(ls -1t "$SCRIPT_DIR/backups/daily"/daily_*.dump 2>/dev/null | tail -1)
-    if [[ -n "$OLDEST_DAILY" ]]; then
-        WAL_DIR="$SCRIPT_DIR/data/postgres-wal"
-        # Find WALs older than the oldest backup; delete via container (UID 70 owns them).
-        docker run --rm -v "$WAL_DIR":/v alpine sh -c "
-            find /v -type f ! -newer '$OLDEST_DAILY' -name '0*' -delete -print
-        " 2>/dev/null | tail -5 | while read line; do _log "wal-prune: $line"; done
-    fi
-fi
+# (Removed 2026-05-01) WAL archive housekeeping block deleted as part of
+# WS-1 Stage 1c. The block targeted data/postgres-wal/ which was orphaned
+# by Stage 1's archive_mode=off (commit a2eceba) and removed by Stage 1b
+# (rmdir empty dir). pgBackRest manages its own WAL archive going forward.
 
 exit 0

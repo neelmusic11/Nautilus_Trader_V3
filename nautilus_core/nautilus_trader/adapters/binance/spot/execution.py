@@ -14,6 +14,7 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+from decimal import Decimal
 
 import msgspec
 
@@ -37,12 +38,39 @@ from nautilus_trader.common.component import MessageBus
 from nautilus_trader.common.enums import LogColor
 from nautilus_trader.core.correctness import PyCondition
 from nautilus_trader.core.datetime import millis_to_nanos
+from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.execution.messages import BatchCancelOrders
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.model.enums import OrderType
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import order_type_to_str
 from nautilus_trader.model.enums import time_in_force_to_str
+from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.instruments import CurrencyPair
+from nautilus_trader.model.objects import Quantity
 from nautilus_trader.model.orders import Order
+
+
+_SPOT_REPORT_QUOTE_PRIORITY = {
+    "USDT": 0,
+    "USDC": 1,
+    "BUSD": 2,
+    "FDUSD": 3,
+    "TUSD": 4,
+    "USDP": 5,
+    "USD": 6,
+    "BTC": 20,
+    "ETH": 21,
+    "BNB": 22,
+}
+
+# Base currencies that are cash, not positions. PositionStatusReports must
+# never be emitted for these — emitting them caused the 2026-04-30 production
+# incident where USDC=5000 and USDTUSD=3338 were adopted as positions on
+# ns4dca_ctl_binance_nt. See PATCHES.md.
+_STABLECOIN_BASE_CURRENCIES: frozenset[str] = frozenset({
+    "USDC", "USDT", "BUSD", "FDUSD", "DAI", "TUSD", "USDP", "USD",
+})
 
 
 class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
@@ -168,15 +196,151 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         self,
         symbol: str | None = None,
     ) -> list[PositionStatusReport]:
-        # Never cash positions
-        return []
+        if not self._binance_account_type.is_spot:
+            return []
+
+        if symbol:
+            instrument_id = self._get_cached_instrument_id(symbol)
+            if instrument_id is None:
+                return []
+            return await self._generate_spot_position_reports_from_wallet(instrument_id)
+        return await self._generate_spot_position_reports_from_wallet(None)
 
     async def _get_binance_active_position_symbols(
         self,
         symbol: str | None = None,
     ) -> set[str]:
-        # Never cash positions
-        return set()
+        reports = await self._get_binance_position_status_reports(symbol=symbol)
+        return {report.instrument_id.symbol.value for report in reports if report.signed_decimal_qty != 0}
+
+    async def _generate_spot_position_reports_from_wallet(
+        self,
+        instrument_id: InstrumentId | None = None,
+    ) -> list[PositionStatusReport]:
+        account_info: BinanceSpotAccountInfo = await self._spot_http_account.query_spot_account_info(
+            recv_window=str(5000),
+        )
+        wallet_by_currency = self._wallet_balances_by_currency(account_info)
+
+        if instrument_id is not None:
+            instrument = self._cache.instrument(instrument_id)
+            if instrument is None:
+                # Instrument not in cache — return empty list (consistent with the
+                # symbol-scoped early-return at lines 202-206). Strategies querying
+                # for an unknown instrument get [] rather than a raise.
+                return []
+            if not isinstance(instrument, CurrencyPair):
+                return []
+
+            return [
+                self._build_spot_position_report_from_wallet_balance(
+                    instrument=instrument,
+                    wallet_balance=wallet_by_currency.get(instrument.base_currency.code, Decimal(0)),
+                ),
+            ]
+
+        reports: list[PositionStatusReport] = []
+        for instrument in self._candidate_spot_report_instruments():
+            wallet_balance = wallet_by_currency.get(instrument.base_currency.code, Decimal(0))
+            if wallet_balance == 0:
+                continue
+
+            reports.append(
+                self._build_spot_position_report_from_wallet_balance(
+                    instrument=instrument,
+                    wallet_balance=wallet_balance,
+                ),
+            )
+
+        return reports
+
+    def _wallet_balances_by_currency(
+        self,
+        account_info: BinanceSpotAccountInfo,
+    ) -> dict[str, Decimal]:
+        wallet_by_currency: dict[str, Decimal] = {}
+        for balance in account_info.balances:
+            if balance.asset in _STABLECOIN_BASE_CURRENCIES:
+                continue
+            total = Decimal(balance.free or "0") + Decimal(balance.locked or "0")
+            if total == 0:
+                continue
+            wallet_by_currency[balance.asset] = wallet_by_currency.get(balance.asset, Decimal(0)) + total
+        return wallet_by_currency
+
+    def _candidate_spot_report_instruments(self) -> list[CurrencyPair]:
+        # NOTE: When a base currency has multiple matching pairs (e.g., BTC/USDT,
+        # BTC/USDC), we deterministically pick the highest-priority one rather
+        # than fail closed. Failing closed would break SPOT reconciliation for
+        # every user since most bases have multiple pairs. The active-flag sort
+        # upgrades a cached position's instrument above the priority list, so
+        # legitimate open positions are preserved. See PATCHES.md "Stablecoin
+        # filter" section + 2026-04-30 incident analysis.
+        grouped: dict[str, list[CurrencyPair]] = {}
+
+        for instrument in self._instrument_provider.get_all().values():
+            if not isinstance(instrument, CurrencyPair):
+                continue
+
+            base_code = instrument.base_currency.code
+            if base_code in _STABLECOIN_BASE_CURRENCIES:
+                continue
+            grouped.setdefault(base_code, []).append(instrument)
+
+        reports: list[CurrencyPair] = []
+        for base_code, candidates in grouped.items():
+            candidates.sort(
+                key=lambda instrument: (
+                    0 if self._is_cached_spot_candidate(instrument.id) else 1,
+                    _SPOT_REPORT_QUOTE_PRIORITY.get(instrument.quote_currency.code, 100),
+                    instrument.id.value,
+                ),
+            )
+            selected = candidates[0]
+            if len(candidates) > 1:
+                self._log.debug(
+                    f"Resolved SPOT wallet balance mapping for base currency {base_code} "
+                    f"to {selected.id.value}",
+                )
+            reports.append(selected)
+
+        return reports
+
+    def _is_cached_spot_candidate(self, instrument_id: InstrumentId) -> bool:
+        return bool(
+            self._cache.positions_open(instrument_id=instrument_id)
+            or self._cache.orders_open(instrument_id=instrument_id)
+        )
+
+    def _build_spot_position_report_from_wallet_balance(
+        self,
+        instrument: CurrencyPair,
+        wallet_balance: Decimal,
+    ) -> PositionStatusReport:
+        try:
+            quantity = instrument.make_qty(str(abs(wallet_balance)), round_down=True)
+        except ValueError:
+            quantity = Quantity.zero(instrument.size_precision)
+
+        if quantity == 0:
+            return PositionStatusReport.create_flat(
+                account_id=self.account_id,
+                instrument_id=instrument.id,
+                size_precision=instrument.size_precision,
+                ts_init=self._clock.timestamp_ns(),
+                report_id=UUID4(),
+            )
+
+        return PositionStatusReport(
+            account_id=self.account_id,
+            instrument_id=instrument.id,
+            position_side=PositionSide.LONG,
+            quantity=quantity,
+            avg_px_open=None,
+            report_id=UUID4(),
+            ts_last=self._clock.timestamp_ns(),
+            ts_init=self._clock.timestamp_ns(),
+        )
 
     def _check_order_validity(self, order: Order) -> str | None:
         # Check order type valid

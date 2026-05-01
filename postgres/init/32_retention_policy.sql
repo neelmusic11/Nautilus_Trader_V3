@@ -1,0 +1,40 @@
+-- ============================================================================
+-- Hot-tier retention policy — comments only, no DDL.
+-- ============================================================================
+-- This file is HUMAN DOCUMENTATION ONLY. The runtime authoritative policy
+-- is encoded in `scripts/hot-tier-trim.sh` (per-table SQL queries). Edits to
+-- this file are non-executable; updating retention windows requires editing
+-- `hot-tier-trim.sh` to match. Treat both as a pair.
+--
+-- Trim job runs nightly at 03:30 host-local AFTER cold-archive (Stage 4) has
+-- successfully tiered the affected rows to Parquet. Until Stage 4 ships, the
+-- trim script runs in dry-run mode only (--dry-run), reporting would-trim
+-- counts without DELETE.
+--
+-- Architecture: docs/STORAGE_TIERING.md §Layer 1
+-- Plan:         docs/STORAGE_TIERING_PLAN.md Stage 2 + Stage 4
+-- Runbook:      docs/WS1_STAGE_2_3_PLAN.md Stage 2
+-- ----------------------------------------------------------------------------
+--
+-- Hot-tier retention windows (verified column names against live schema
+-- 2026-05-01):
+--
+--   candles            ts          < now() - 180 days  (cold-tier first)
+--   candles_5m         ts          < now() - 180 days  (cold-tier first)
+--   funding_rates      ts          < now() - 180 days  (cold-tier first)
+--   order_events       created_at  < now() - 180 days  (cold-tier first)
+--   live_trades        exit_ts     < now() - 365 days  (closed status only;
+--                                                       cold-tier first)
+--   portfolio_stats    NEVER (persistent — user override 2026-04-30)
+--   reconciliation_log <retain TBD; investigate F-8 silence first>
+--
+-- WS-3 Phase 1 forward-dep:
+--   When CachePostgresDatabase is enabled, NT-core creates:
+--     - nautilus_orders     (180 days planned)
+--     - nautilus_trades     (180 days planned)
+--     - nautilus_positions  (180 days planned)
+--     - nautilus_accounts   (persistent)
+--     - nautilus_instruments (persistent)
+--   These windows MUST be added to scripts/hot-tier-trim.sh in WS-3 Phase 1.
+--
+-- ============================================================================

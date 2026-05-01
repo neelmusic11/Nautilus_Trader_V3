@@ -13,8 +13,6 @@ Verifies:
 from pathlib import Path
 import subprocess
 
-import pytest
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = REPO_ROOT / "docker-compose.yml"
@@ -80,6 +78,37 @@ def test_b3_compose_build_context_is_relative():
 def test_s2_runner_dockerfile_exists():
     df = REPO_ROOT / "runner" / "Dockerfile"
     assert df.exists(), "runner/Dockerfile missing — required for fresh-clone build"
+    wheel_df = REPO_ROOT / "runner" / "Dockerfile.ntcore-wheel"
+    assert wheel_df.exists(), "runner/Dockerfile.ntcore-wheel missing — required for canonical NT core wheel builds"
+
+
+def test_s2_runner_build_context_is_pruned():
+    dockerignore = REPO_ROOT / ".dockerignore"
+    assert dockerignore.exists(), ".dockerignore missing — local NT core builds should not ship the whole repo context"
+    text = dockerignore.read_text()
+    assert "!nautilus_core/**" in text
+    assert "!runner/**" in text
+
+    # Find positions: a global exclude (** or * or /* or /**) must appear BEFORE
+    # the !runner/** and !nautilus_core/** re-includes, otherwise the re-includes
+    # are no-ops and the entire repo gets shipped as build context.
+    exclude_patterns = ("**", "*", "/*", "/**")
+    exclude_idx = -1
+    for line_no, line in enumerate(text.splitlines()):
+        if line.strip() in exclude_patterns:
+            exclude_idx = line_no
+            break
+    nautilus_idx = next(
+        (i for i, line in enumerate(text.splitlines()) if "!nautilus_core/**" in line),
+        -1,
+    )
+    runner_idx = next(
+        (i for i, line in enumerate(text.splitlines()) if "!runner/**" in line),
+        -1,
+    )
+    assert exclude_idx >= 0, ".dockerignore must have a global exclude (** or *)"
+    assert nautilus_idx > exclude_idx, "!nautilus_core/** must come AFTER global exclude"
+    assert runner_idx > exclude_idx, "!runner/** must come AFTER global exclude"
 
 
 def test_s2_runner_dockerfile_uses_only_relative_paths():
@@ -115,10 +144,10 @@ def test_s2_overlays_use_v3_image_name():
         pytest.skip("no strategies.d/*.yml overlays present (operator hasn't added any yet)")
     for f in overlays:
         text = f.read_text()
-        assert "image: nt-v3-nautilus-runner:latest" in text, (
-            f"{f.name} should use image: nt-v3-nautilus-runner:latest"
+        assert "image: ${NT_V3_RUNNER_IMAGE:-nt-v3-nautilus-runner:latest}" in text, (
+            f"{f.name} should use the NT_V3_RUNNER_IMAGE contract with a local default"
         )
-        # Make sure the un-prefixed name isn't lingering
+        # Make sure the runner image contract is still the V3 runner
         for line in text.splitlines():
             if line.strip().startswith("image:"):
                 assert "nt-v3-nautilus-runner" in line, f"{f.name}: stale image ref: {line}"
@@ -126,11 +155,33 @@ def test_s2_overlays_use_v3_image_name():
 
 def test_s2_start_script_builds_runner_first():
     """start.sh must build the runner image before docker compose up."""
+    import re
     s = (REPO_ROOT / "scripts" / "start.sh").read_text()
-    assert "docker build -t nt-v3-nautilus-runner:latest" in s, (
-        "scripts/start.sh must build nt-v3-nautilus-runner before compose up — "
+    build_idx = s.find("nt-v3-nautilus-runner:latest")
+    # Match `docker compose ... up` (with optional intervening args like -f or "${ARR[@]}")
+    compose_match = re.search(r"^\s*docker\s+compose\b[^\n]*\bup\b", s, flags=re.MULTILINE)
+    assert build_idx >= 0, "scripts/start.sh must build nt-v3-nautilus-runner"
+    assert compose_match is not None, "scripts/start.sh must invoke docker compose up"
+    compose_idx = compose_match.start()
+    assert build_idx < compose_idx, (
+        "scripts/start.sh must build nt-v3-nautilus-runner BEFORE docker compose up — "
         "otherwise fresh clones can't start strategies"
     )
+
+
+def test_s2_runner_defaults_to_local_nt_core_build():
+    df = (REPO_ROOT / "runner" / "Dockerfile").read_text()
+    assert "ARG NT_CORE_BUILD_MODE=local" in df
+    assert "python -m venv /opt/ntv3-venv" in df
+    assert "pip install --no-cache-dir --no-build-isolation /build/nautilus_core" in df
+    assert "release-wheel" in df
+    assert "nautilus_trader==1.224.0" in df
+
+
+def test_s2_start_script_requires_explicit_vendor_opt_in():
+    s = (REPO_ROOT / "scripts" / "start.sh").read_text()
+    assert "NT_CORE_BUILD_MODE" in s
+    assert "NTV3_ALLOW_VENDOR_NT_CORE" in s
 
 
 # ──────────────────────────── Build-from-anywhere ───────────────────────────

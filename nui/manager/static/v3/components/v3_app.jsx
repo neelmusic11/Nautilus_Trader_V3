@@ -1230,7 +1230,14 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                     title:"Reduce size",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
                     severity:"med",
-                    _tradeId: p._nt_position_id || p._iid || p.sym,
+                    // _tradeId must be a real position/row id — NOT the symbol —
+                    // so the `if (!action._tradeId)` guard in _dispatchAction
+                    // can fall through to a warning. Symbol travels separately
+                    // under _symbol. Backend (manager.reduce_position) also
+                    // rejects symbol-string trade_ids: fetch_trade_by_nt_position_id
+                    // returns None and the missing-row 409 fires.
+                    _tradeId: p.id || p._nt_position_id || p._iid,
+                    _symbol: p.sym,
                     _strategyId: s.id,
                     description:"Reduce this leg with a reduce-only market order. Choose how much of the current position to close — the remainder stays open under the same stop.",
                     inputs:[{
@@ -1260,7 +1267,12 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                     title:"Force-exit leg",
                     scope:s.code+" · "+p.sym+" · "+p.dir.toUpperCase()+" "+p.qty,
                     severity:"high",
-                    _tradeId: p._nt_position_id || p._iid || p.sym,
+                    // _tradeId must be a real position/row id — NOT the symbol —
+                    // so `if (!action._tradeId)` in _dispatchAction triggers the
+                    // "falling back to Emergency close" warning instead of being
+                    // silently masked by the symbol. Symbol is carried in _symbol.
+                    _tradeId: p.id || p._nt_position_id || p._iid,
+                    _symbol: p.sym,
                     _strategyId: s.id,
                     description:"Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
                     inputs:[

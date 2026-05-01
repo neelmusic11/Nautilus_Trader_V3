@@ -3756,6 +3756,147 @@ async def test_process_cached_position_discrepancies_with_discrepancy(
 
 
 @pytest.mark.asyncio
+async def test_process_cached_position_discrepancies_repairs_same_side_mismatch_from_native_report(
+    live_exec_engine,
+    exec_client,
+    cache,
+    account_id,
+):
+    live_exec_engine.register_client(exec_client)
+
+    if AUDUSD_SIM.id not in [i.id for i in cache.instruments()]:
+        cache.add_instrument(AUDUSD_SIM)
+
+    order = TestExecStubs.limit_order(instrument=AUDUSD_SIM)
+    fill = TestEventStubs.order_filled(
+        order,
+        instrument=AUDUSD_SIM,
+        last_qty=Quantity.from_int(1000),
+        position_id=PositionId("P-125"),
+    )
+    position = Position(instrument=AUDUSD_SIM, fill=fill)
+    cache.add_position(position, OmsType.HEDGING)
+
+    venue_report = PositionStatusReport(
+        account_id=account_id,
+        instrument_id=AUDUSD_SIM.id,
+        position_side=PositionSide.LONG,
+        quantity=Quantity.from_int(1500),
+        report_id=UUID4(),
+        ts_last=live_exec_engine._clock.timestamp_ns(),
+        ts_init=live_exec_engine._clock.timestamp_ns(),
+    )
+
+    native_report_query_calls = 0
+    reconciled = False
+    reconciled_report = None
+
+    async def fail_missing_fills(instrument_id, clients):
+        raise AssertionError("missing-fill fallback should not run after native report repair")
+
+    async def native_report_query(instrument_id, clients):
+        nonlocal native_report_query_calls
+        native_report_query_calls += 1
+        assert instrument_id == AUDUSD_SIM.id
+        return venue_report
+
+    def fake_reconcile(report):
+        nonlocal reconciled, reconciled_report
+        reconciled_report = report
+        assert reconciled_report is venue_report
+        reconciled = True
+        return True
+
+    def fake_check(cached_positions, current_report, instrument_id):
+        return not reconciled
+
+    live_exec_engine._query_and_find_missing_fills = fail_missing_fills
+    live_exec_engine._query_position_status_report_for_instrument = native_report_query
+    live_exec_engine.reconcile_execution_report = fake_reconcile
+    live_exec_engine._check_position_discrepancy = fake_check
+
+    await live_exec_engine._process_cached_position_discrepancies(
+        {AUDUSD_SIM.id: [position]},
+        {AUDUSD_SIM.id: venue_report},
+    )
+
+    assert native_report_query_calls == 1
+    assert reconciled is True
+    assert reconciled_report is venue_report
+    assert AUDUSD_SIM.id not in live_exec_engine._position_recon_retries
+
+
+@pytest.mark.asyncio
+async def test_process_cached_position_discrepancies_repairs_nt_only_phantom_from_flat_native_report(
+    live_exec_engine,
+    exec_client,
+    cache,
+):
+    live_exec_engine.register_client(exec_client)
+
+    if AUDUSD_SIM.id not in [i.id for i in cache.instruments()]:
+        cache.add_instrument(AUDUSD_SIM)
+
+    order = TestExecStubs.limit_order(instrument=AUDUSD_SIM)
+    fill = TestEventStubs.order_filled(
+        order,
+        instrument=AUDUSD_SIM,
+        last_qty=Quantity.from_int(1000),
+        position_id=PositionId("P-126"),
+    )
+    position = Position(instrument=AUDUSD_SIM, fill=fill)
+    cache.add_position(position, OmsType.HEDGING)
+
+    flat_report = PositionStatusReport(
+        account_id=TestIdStubs.account_id(),
+        instrument_id=AUDUSD_SIM.id,
+        position_side=PositionSide.FLAT,
+        quantity=Quantity.zero(),
+        report_id=UUID4(),
+        ts_last=live_exec_engine._clock.timestamp_ns(),
+        ts_init=live_exec_engine._clock.timestamp_ns(),
+    )
+
+    native_report_query_calls = 0
+    reconciled = False
+    reconciled_report = None
+
+    async def fail_missing_fills(instrument_id, clients):
+        raise AssertionError("missing-fill fallback should not run after native flat repair")
+
+    async def native_report_query(instrument_id, clients):
+        nonlocal native_report_query_calls
+        native_report_query_calls += 1
+        assert instrument_id == AUDUSD_SIM.id
+        return flat_report
+
+    def fake_reconcile(report):
+        nonlocal reconciled, reconciled_report
+        reconciled_report = report
+        assert reconciled_report is flat_report
+        reconciled = True
+        return True
+
+    def fake_check(cached_positions, current_report, instrument_id):
+        return not reconciled
+
+    live_exec_engine._query_and_find_missing_fills = fail_missing_fills
+    live_exec_engine._query_position_status_report_for_instrument = native_report_query
+    live_exec_engine.reconcile_execution_report = fake_reconcile
+    live_exec_engine._check_position_discrepancy = fake_check
+
+    await live_exec_engine._process_cached_position_discrepancies(
+        {AUDUSD_SIM.id: [position]},
+        {},
+    )
+
+    assert native_report_query_calls == 1
+    assert reconciled is True
+    assert reconciled_report is flat_report
+    assert AUDUSD_SIM.id not in live_exec_engine._position_recon_retries
+
+
+@pytest.mark.asyncio
 async def test_position_check_retries_stops_after_max(live_exec_engine, exec_client, cache):
     # Arrange
     live_exec_engine.register_client(exec_client)
@@ -4079,6 +4220,66 @@ async def test_process_venue_reported_positions_venue_has_position(
 
     # Assert
     assert query_called  # Should query when venue has position we don't
+
+
+@pytest.mark.asyncio
+async def test_process_venue_reported_positions_repairs_cache_missing_from_native_report(
+    live_exec_engine,
+    exec_client,
+    cache,
+):
+    live_exec_engine.register_client(exec_client)
+
+    if AUDUSD_SIM.id not in [i.id for i in cache.instruments()]:
+        cache.add_instrument(AUDUSD_SIM)
+
+    venue_report = PositionStatusReport(
+        account_id=TestIdStubs.account_id(),
+        instrument_id=AUDUSD_SIM.id,
+        position_side=PositionSide.LONG,
+        quantity=Quantity.from_int(500),
+        report_id=UUID4(),
+        ts_last=live_exec_engine._clock.timestamp_ns(),
+        ts_init=live_exec_engine._clock.timestamp_ns(),
+    )
+
+    native_report_query_calls = 0
+    reconciled = False
+    reconciled_report = None
+
+    async def fail_missing_fills(instrument_id, clients):
+        raise AssertionError("missing-fill fallback should not run after native cache adoption")
+
+    async def native_report_query(instrument_id, clients):
+        nonlocal native_report_query_calls
+        native_report_query_calls += 1
+        assert instrument_id == AUDUSD_SIM.id
+        return venue_report
+
+    def fake_reconcile(report):
+        nonlocal reconciled, reconciled_report
+        reconciled_report = report
+        assert reconciled_report is venue_report
+        reconciled = True
+        return True
+
+    def fake_check(cached_positions, current_report, instrument_id):
+        return not reconciled
+
+    live_exec_engine._query_and_find_missing_fills = fail_missing_fills
+    live_exec_engine._query_position_status_report_for_instrument = native_report_query
+    live_exec_engine.reconcile_execution_report = fake_reconcile
+    live_exec_engine._check_position_discrepancy = fake_check
+
+    await live_exec_engine._process_venue_reported_positions(
+        {},
+        {AUDUSD_SIM.id: venue_report},
+    )
+
+    assert native_report_query_calls == 1
+    assert reconciled is True
+    assert reconciled_report is venue_report
+    assert AUDUSD_SIM.id not in live_exec_engine._position_recon_retries
 
 
 # =============================================================================

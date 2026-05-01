@@ -1,12 +1,20 @@
 # Releasing NT-V3
 
-This document covers how to cut a release: tagging, automated multi-arch
-image builds, GHCR publication, and rollback. The release pipeline is
-defined in [.github/workflows/release.yml](../.github/workflows/release.yml).
+This document covers how to cut a release: tagging, canonical NT core wheel
+publication, automated multi-arch image builds, GHCR publication, and
+rollback. The release pipeline is defined in
+[.github/workflows/release.yml](../.github/workflows/release.yml).
 
 ## Image inventory
 
-Every release publishes 4 images to `ghcr.io/<your-org>/`:
+Every release publishes:
+
+1. canonical `nautilus_trader` wheels built from this repo's vendored
+   `nautilus_core/`
+2. checksums for those wheels
+3. 4 platform images to `ghcr.io/<your-org>/`
+
+Images:
 
 | Image | Source |
 |---|---|
@@ -15,8 +23,8 @@ Every release publishes 4 images to `ghcr.io/<your-org>/`:
 | `nt-v3-health-monitor` | `ops/health-monitor/Dockerfile` |
 | `nt-v3-nautilus-runner` | `runner/Dockerfile` (used by every strategy plugin) |
 
-Each is built for `linux/amd64` and `linux/arm64` (Raspberry Pi support
-can be added later by extending the workflow's `platforms:` field).
+The canonical NT core wheels are built for `linux/amd64` and `linux/arm64`.
+Each image is also built for `linux/amd64` and `linux/arm64`.
 
 ## Tag scheme (semver)
 
@@ -45,12 +53,13 @@ gh run watch
 ```
 
 CI will:
-1. Set up QEMU + buildx for multi-arch
-2. Log into GHCR with `GITHUB_TOKEN`
-3. Build all 4 images in parallel (`fail-fast: false` — one image's failure
-   doesn't block the others)
-4. Push every applicable tag to `ghcr.io/<owner>/nt-v3-*`
-5. Generate and push a build-provenance attestation per image
+1. Resolve the release tag / channel
+2. Build canonical NT core wheels for `amd64` and `arm64`
+3. Upload the wheels plus `SHA256SUMS.txt` to the GitHub Release
+4. Build the runner image from those exact wheels in `release-wheel` mode
+5. Build the remaining platform images
+6. Push every applicable tag to `ghcr.io/<owner>/nt-v3-*`
+7. Generate and push a build-provenance attestation per image
    (verifiable via `gh attestation verify`)
 
 For pre-releases, suffix the tag: `v3.1.0-rc1`. CI tags it under `develop`
@@ -70,12 +79,14 @@ This re-runs the build pipeline against the existing tag's commit.
 ## Operator deploy flow (using GHCR images)
 
 Once images are published, operators switch from local-build to
-pre-built via the prod override:
+pre-built via the prod override. This is the canonical deployment path for
+new users and production environments:
 
 ```bash
 # In .env
 GHCR_OWNER=<your-github-org>
 NT_V3_VERSION=v3.1.0
+NT_V3_RUNNER_IMAGE=ghcr.io/<your-github-org>/nt-v3-nautilus-runner:v3.1.0
 
 # Pull + start
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
@@ -86,7 +97,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
 Power users / contributors patching source still run the default
-(local-build) flow:
+(`NT_CORE_BUILD_MODE=local`) flow:
 
 ```bash
 ./scripts/start.sh    # uses docker-compose.yml only — local builds
@@ -96,7 +107,10 @@ Power users / contributors patching source still run the default
 
 ```bash
 git pull
-# Bump NT_V3_VERSION in .env if pinning to a specific version
+# Bump NT_V3_VERSION in .env if pinning to a specific version, e.g.:
+#   NT_V3_VERSION=v3.1.0
+#   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:${NT_V3_VERSION}
+# Both env vars must move together — the runner image tag is part of the pin.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -108,8 +122,10 @@ healthcheck dependencies.
 ## Rollback
 
 ```bash
-# Revert NT_V3_VERSION in .env to the previous version
+# Revert NT_V3_VERSION (and the matching runner image tag) in .env to the
+# previous version. Both env vars must be reverted together.
 NT_V3_VERSION=v3.0.0 \
+NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.0.0 \
   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -129,3 +145,8 @@ docker image inspect ghcr.io/<owner>/nt-v3-manager:v3.1.0
 gh attestation verify oci://ghcr.io/<owner>/nt-v3-manager:v3.1.0 \
   --owner <owner>
 ```
+
+## Canonical NT core checklist
+
+Use [NT_CORE_RELEASE_CHECKLIST.md](NT_CORE_RELEASE_CHECKLIST.md) as the
+maintainer checklist for the canonical wheel -> image -> deploy chain.

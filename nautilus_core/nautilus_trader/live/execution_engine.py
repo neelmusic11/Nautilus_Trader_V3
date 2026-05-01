@@ -872,6 +872,22 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns.pop(order.client_order_id, None)
 
     async def _check_positions_consistency(self) -> None:
+        # Reconciliation invariant (NT-V3 patch §03, 2026-05-01):
+        # The unique key for a reconcilable position is
+        # ``(InstrumentId, AccountId)``. Today each live container runs a
+        # single execution client (one ``account_id``), so the maps below
+        # keyed by ``instrument_id`` are unambiguous in practice. The
+        # helper ``_query_position_status_report_for_instrument`` already
+        # enforces account scoping when matching venue reports back to a
+        # client. If multi-client / multi-account containers are ever
+        # introduced, ``positions_by_instrument``, ``venue_positions``,
+        # ``_position_recon_retries`` and ``_position_local_activity_ns``
+        # MUST be re-keyed by ``(InstrumentId, AccountId)`` end-to-end and
+        # ``_check_position_discrepancy`` must accept the account_id as a
+        # parameter. See PATCHES.md §03 audit trail.
+        # TODO(NT-V3 §03): widen the reconciliation key to
+        # ``(InstrumentId, AccountId)`` once we run multi-account clients
+        # in a single engine.
         if self._is_shutting_down:
             self._log.debug("Skipping position consistency check due to stop signal")
             return
@@ -958,12 +974,74 @@ class LiveExecutionEngine(ExecutionEngine):
 
         return venue_positions
 
+    async def _query_position_status_report_for_instrument(
+        self,
+        instrument_id: InstrumentId,
+        clients: Iterable[ExecutionClient],
+    ) -> PositionStatusReport | None:
+        # Account scoping invariant: the returned ``PositionStatusReport``
+        # must satisfy both ``report.instrument_id == instrument_id`` AND
+        # ``report.account_id == client.account_id`` for the originating
+        # client. The ``(InstrumentId, AccountId)`` pair is the unique key
+        # for a reconcilable position; see ``_check_positions_consistency``
+        # docstring and PATCHES.md §03 for the full rationale.
+        client_list = list(clients)
+        if not client_list:
+            return None
+
+        tasks = [
+            client.generate_position_status_reports(
+                GeneratePositionStatusReports(
+                    instrument_id=instrument_id,
+                    start=None,
+                    end=None,
+                    command_id=UUID4(),
+                    ts_init=self._clock.timestamp_ns(),
+                    log_receipt_level=LogLevel.DEBUG,
+                ),
+            )
+            for client in client_list
+        ]
+
+        try:
+            reports_all = await asyncio.gather(*tasks, return_exceptions=True)
+        except Exception as e:
+            self._log.error(
+                f"Failed to gather position status reports for {instrument_id}: {e}",
+            )
+            return None
+
+        for client, reports_or_exception in zip(client_list, reports_all, strict=False):
+            if isinstance(reports_or_exception, Exception):
+                self._log.error(
+                    f"Failed to generate position status reports for {instrument_id}: "
+                    f"{reports_or_exception}",
+                )
+                continue
+
+            reports = cast("list[PositionStatusReport]", reports_or_exception)
+            # Scope by account_id: on multi-account setups a report from
+            # another client/account that happens to share an instrument_id
+            # must not leak into this client's reconciliation path.
+            client_account_id = getattr(client, "account_id", None)
+            for report in reports:
+                if report.instrument_id != instrument_id:
+                    continue
+                if (
+                    client_account_id is not None
+                    and report.account_id != client_account_id
+                ):
+                    continue
+                return report
+
+        return None
+
     async def _process_cached_position_discrepancies(
         self,
         positions_by_instrument: dict[InstrumentId, list[Position]],
         venue_positions: dict[InstrumentId, PositionStatusReport],
     ) -> None:
-        clients = self._clients.values()
+        clients = tuple(self._clients.values())
 
         for instrument_id, cached_positions in positions_by_instrument.items():
             venue_report = venue_positions.get(instrument_id)
@@ -1000,6 +1078,28 @@ class LiveExecutionEngine(ExecutionEngine):
                 f"cached_qty={cached_qty}, venue_qty={venue_qty}; querying for missing fills...",
                 LogColor.YELLOW,
             )
+
+            native_report = await self._query_position_status_report_for_instrument(
+                instrument_id,
+                clients,
+            )
+            if native_report is not None:
+                self._log.warning(
+                    f"Attempting native position repair for {instrument_id} from venue report "
+                    f"before missing-fill fallback",
+                    LogColor.YELLOW,
+                )
+                self.reconcile_execution_report(native_report)
+                current_positions = self._cache.positions_open(instrument_id=instrument_id)
+                still_discrepant = self._check_position_discrepancy(
+                    current_positions,
+                    native_report,
+                    instrument_id,
+                )
+                if not still_discrepant:
+                    self._position_recon_retries.pop(instrument_id, None)
+                    continue
+                venue_report = native_report
 
             missing_fills = await self._query_and_find_missing_fills(instrument_id, clients)
             await self._reconcile_missing_fills(missing_fills, instrument_id)
@@ -1093,7 +1193,7 @@ class LiveExecutionEngine(ExecutionEngine):
         positions_by_instrument: dict[InstrumentId, list[Position]],
         venue_positions: dict[InstrumentId, PositionStatusReport],
     ) -> None:
-        clients = self._clients.values()
+        clients = tuple(self._clients.values())
 
         for instrument_id, venue_report in venue_positions.items():
             if instrument_id in positions_by_instrument:
@@ -1132,6 +1232,28 @@ class LiveExecutionEngine(ExecutionEngine):
                 f"cached_qty=0 (flat), venue_qty={venue_qty}; querying for missing fills...",
                 LogColor.YELLOW,
             )
+
+            native_report = await self._query_position_status_report_for_instrument(
+                instrument_id,
+                clients,
+            )
+            if native_report is not None:
+                self._log.warning(
+                    f"Attempting native cache adoption for {instrument_id} from venue report "
+                    f"before missing-fill fallback",
+                    LogColor.YELLOW,
+                )
+                self.reconcile_execution_report(native_report)
+                cached_after = self._cache.positions_open(instrument_id=instrument_id)
+                still_discrepant = self._check_position_discrepancy(
+                    cached_after,
+                    native_report,
+                    instrument_id,
+                )
+                if not still_discrepant:
+                    self._position_recon_retries.pop(instrument_id, None)
+                    continue
+                venue_report = native_report
 
             missing_fills = await self._query_and_find_missing_fills(instrument_id, clients)
             await self._reconcile_missing_fills(missing_fills, instrument_id)

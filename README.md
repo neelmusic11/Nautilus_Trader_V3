@@ -48,7 +48,7 @@ cd NT-V3
 ./scripts/bootstrap.sh        # install Docker (Linux) — skip if already installed
 ./scripts/init-secrets.sh     # interactive: passwords, optional Telegram, optional Binance keys
 ./scripts/preflight.sh        # verify hosts ports + secret files
-./scripts/start.sh            # build, bring platform up, auto-include strategies.d/*.yml
+./scripts/start.sh            # LOCAL NT core build by default; brings platform up and auto-includes strategies.d/*.yml
 ```
 
 Open **http://localhost:${NT_V3_MANAGER_PORT:-8095}** → log in with the
@@ -105,20 +105,55 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Symptom → fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | Docker / compose ref | [docs/DOCKER_COMMANDS.md](docs/DOCKER_COMMANDS.md) |
 | Vendored NT core | [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) |
+| Canonical NT core release checklist | [docs/NT_CORE_RELEASE_CHECKLIST.md](docs/NT_CORE_RELEASE_CHECKLIST.md) |
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
+| Active workstreams + sync gates | [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md) |
+| 2026-05-01 handover (post-WS-2.1 deploy) | [docs/HANDOVER_2026-05-01.md](docs/HANDOVER_2026-05-01.md) |
+| Storage tiering — architecture | [docs/STORAGE_TIERING.md](docs/STORAGE_TIERING.md) |
+| Storage tiering — strategic plan | [docs/STORAGE_TIERING_PLAN.md](docs/STORAGE_TIERING_PLAN.md) |
+| Storage tiering — WS-1 Stage 2+3 execution runbook | [docs/WS1_STAGE_2_3_PLAN.md](docs/WS1_STAGE_2_3_PLAN.md) |
+| Reconciliation refactor — architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
+| Reconciliation refactor — staged plan | [docs/RECONCILIATION_PLAN.md](docs/RECONCILIATION_PLAN.md) |
+| Log-truth migration plan (WS-2.1) | [docs/LOG_TRUTH_MIGRATION_PLAN.md](docs/LOG_TRUTH_MIGRATION_PLAN.md) |
 
 ## Two install paths
 
-1. **Build from source (default)** — `./scripts/start.sh` builds every image
-   locally from the cloned repo. Best for hackers and small deploys.
-2. **Pull pre-built (production)** — once your fork has cut a tagged release
-   via GitHub Actions (see [docs/RELEASING.md](docs/RELEASING.md)), operators
-   pull from GHCR:
+**Trusted runtime modes** (managed `reduce_position` + native execution reconciliation enabled):
+
+- **`local`** (default for `./scripts/start.sh`) — runner image builds the wheel
+  from vendored `nautilus_core/` at image-build time on your host.
+- **`release-wheel`** (default for GHCR-pulled images) — runner image baked with
+  a CI-built canonical wheel from the same vendored source.
+
+Both modes produce identical runtime behavior. Use `release-wheel` for
+production deploys via `docker-compose.prod.yml`; use `local` for development
+or fresh-source builds.
+
+1. **Build from source — `local` mode** —
+   `./scripts/start.sh` builds every image locally from the cloned repo,
+   including a source install of the vendored `nautilus_core/` into the
+   strategy runner image.
+2. **Pull pre-built — `release-wheel` mode (production)** — once your fork has
+   cut a tagged release via GitHub Actions
+   (see [docs/RELEASING.md](docs/RELEASING.md)), operators pull the GHCR
+   images that were built from this repo's canonical NT core wheels:
    ```bash
    GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.0 \
+   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.0 \
      docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
    ```
+
+**Vendor fallback** (PyPI `nautilus-trader==1.224.0`) is intentionally
+degraded: managed `reduce_position` and native execution reconciliation are
+disabled. Only used when neither trusted mode is available.
+
+> **Critical checkpoint:** trusted runtimes are `local` and `release-wheel`.
+> If you bypass those and force a vendor NT runtime, managed
+> `reduce_position` and execution reconciliation are disabled by design. Do not
+> run live/demo operator reductions on a vendor NT runtime. If an operator
+> pulls a pre-built vendor image directly, they must leave
+> reduce/reconciliation workflows off until they return to a trusted runtime.
 
 ## Make targets
 

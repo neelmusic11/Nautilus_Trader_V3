@@ -591,7 +591,17 @@ function PortfolioPage({ setRoute, onAction }) {
   React.createElement("td", { "data-label": "Error" }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: "var(--warn)", fontFamily: "var(--font-mono)" } }, e.err), /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 2 } }, e.hint)), /*#__PURE__*/
   React.createElement("td", { "data-label": "Actions", className: "r" }, /*#__PURE__*/
   React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
-  React.createElement("button", { className: "ibtn", onClick: () => onAction({
+
+
+
+
+
+  React.createElement("button", { className: "ibtn",
+    disabled: !e.side || e.side === "—" || !e.qty,
+    title: !e.side || e.side === "—" || !e.qty ?
+    "Original side/qty unavailable (RiskEngine denial). Use Modify… to set them." :
+    "Resubmit the exact order",
+    onClick: () => onAction({
       title: "Retry failed entry",
       scope: e.strat + " · " + e.sym + " · " + e.side + " " + e.qty,
       severity: "med",
@@ -607,19 +617,25 @@ function PortfolioPage({ setRoute, onAction }) {
       severity: "med",
       _strategyId: e._strategyId,
       _symbol: e.sym, _side: e.side, _qty: e.qty, _id: e.id,
-      description: "Adjust size and/or price before resubmitting. Useful when the rejection was due to margin, tick-size, or stale pricing.",
+      description: "Adjust side / size / price before resubmitting. RiskEngine denials don't carry the original side/qty so you may need to set them here.",
       inputs: [
-      { key: "qty", kind: "number", label: "Quantity (" + e.sym + ")", step: 0.001, default: e.qty,
-        hint: (v) => v == null || isNaN(+v) ? "enter a qty" : +v < e.qty * 0.5 ? "reducing by " + ((1 - +v / e.qty) * 100).toFixed(0) + "%" : +v > e.qty ? "⚠ increasing vs original" : "ok" },
+      // RiskEngine denials persist with side=NULL — operator
+      // sets it explicitly here. Default to whatever shipped
+      // on the row (may be empty for those denials).
+      { key: "side", kind: "radio", label: "Side", default: e.side === "buy" || e.side === "sell" ? e.side : "buy",
+        options: [{ value: "buy", label: "BUY" }, { value: "sell", label: "SELL" }],
+        hint: (v) => e.side && e.side !== "—" ? "original was " + e.side : "original side missing — pick one" },
+      { key: "qty", kind: "number", label: "Quantity (" + e.sym + ")", step: 0.001, default: e.qty || 0,
+        hint: (v) => v == null || isNaN(+v) || +v <= 0 ? "enter a qty (>0)" : e.qty > 0 && +v < e.qty * 0.5 ? "reducing by " + ((1 - +v / e.qty) * 100).toFixed(0) + "%" : e.qty > 0 && +v > e.qty ? "⚠ increasing vs original" : "ok" },
       { key: "orderType", kind: "radio", label: "Order type", default: "market",
         options: [{ value: "market", label: "Market" }, { value: "limit", label: "Limit" }],
         hint: (v) => v === "limit" ? "Post-only at your price" : "Takes liquidity at best ask/bid" },
       { key: "px", kind: "number", label: "Limit price (USDT)", step: 0.01, default: e.px,
         showIf: (v) => v.orderType === "limit",
-        hint: (v) => v == null || isNaN(+v) ? "enter a price" : "vs original " + e.px + " · " + ((+v - e.px) / e.px * 100).toFixed(2) + "%" }],
+        hint: (v) => v == null || isNaN(+v) ? "enter a price" : e.px > 0 ? "vs original " + e.px + " · " + ((+v - e.px) / e.px * 100).toFixed(2) + "%" : "" }],
 
       effects: (v) => [
-      v.orderType + " " + e.side + " " + (v.qty || e.qty) + " " + e.sym + (v.orderType === "limit" ? " @ " + (v.px || e.px) : ""),
+      v.orderType + " " + (v.side || e.side) + " " + (v.qty || e.qty) + " " + e.sym + (v.orderType === "limit" ? " @ " + (v.px || e.px) : ""),
       "Original reason: " + e.err,
       "Re-runs risk checks before send"],
 
@@ -1214,6 +1230,8 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
           title: "Reduce size",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
           severity: "med",
+          _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
+          _strategyId: s.id,
           description: "Reduce this leg with a reduce-only market order. Choose how much of the current position to close — the remainder stays open under the same stop.",
           inputs: [{
             key: "reducePct", kind: "slider-pct", label: "Reduce by",
@@ -1242,7 +1260,7 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
           title: "Force-exit leg",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
           severity: "high",
-          _tradeId: p._nt_position_id || p._iid || p.sym,
+          _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
           _strategyId: s.id,
           description: "Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
           inputs: [
@@ -2368,10 +2386,35 @@ function _dispatchAction(action) {
 
     // ── Failed Entries: Retry / Modify / Skip ─────────────────────────────
     if ((title === "retry failed entry" || title === "retry with modifications") && sid) {
+      // Modify lets the operator override side/qty/orderType/limit when the
+      // original event lacked them (RiskEngine denials persist NULL columns).
+      // For plain Retry, vals is empty and we fall back to the row's data.
+      const sideRaw = String(vals.side || action._side || "").toLowerCase();
+      const qtyRaw = vals.qty != null ? Number(vals.qty) : action._qty;
+      const otype = vals.orderType || vals.order_type || "market";
+      const limitPx = otype === "limit" ? Number(vals.px || vals.limit_price || 0) : undefined;
+      if (!sideRaw || sideRaw !== "buy" && sideRaw !== "sell") {
+        NTBus.toast("Retry", "Side must be BUY or SELL", "warn");return;
+      }
+      if (!qtyRaw || qtyRaw <= 0) {
+        NTBus.toast("Retry", "Quantity must be > 0", "warn");return;
+      }
       return NTBus.resubmitOrder(sid, {
-        symbol: action._symbol, side: action._side, qty: action._qty,
-        order_type: vals.order_type || "market",
-        limit_price: vals.limit_price
+        symbol: action._symbol, side: sideRaw, qty: qtyRaw,
+        order_type: otype,
+        ...(limitPx ? { limit_price: limitPx } : {})
+      }).then(function () {
+        // Auto-dismiss every (strategy, symbol) failure on the panel since
+        // a successful resubmit makes the queued denial obsolete. Without
+        // this, the same row reappears on every refresh until the operator
+        // hits Skip — confusing because the order DID go through.
+        return NTBus.dismissFailedEntries({
+          strategy: sid,
+          symbol: action._symbol
+        }).catch(function () {/* non-fatal: row stays until next Skip */});
+      }).then(function () {
+        // Refresh the panel so the cleared rows disappear immediately.
+        return NTBus.refreshFailedEntries().catch(function () {});
       });
     }
     if (title === "skip failed entry") {

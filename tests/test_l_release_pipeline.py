@@ -1,6 +1,7 @@
 """
 L1-L3 — Release engineering: GHCR multi-arch CI + prod override + RELEASING docs.
 """
+
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 # ─────────── L1: GitHub Actions release workflow ───────────
+
 
 def test_l1_workflow_file_exists():
     wf = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -26,11 +28,71 @@ def test_l1_workflow_supports_workflow_dispatch():
     assert "workflow_dispatch:" in wf
 
 
-def test_l1_workflow_builds_all_4_images():
+def test_l1_workflow_builds_all_5_images():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
-    for img in ("nt-v3-manager", "nt-v3-binance-data-updater",
-                "nt-v3-health-monitor", "nt-v3-nautilus-runner"):
+    for img in (
+        "nt-v3-manager",
+        "nt-v3-binance-data-updater",
+        "nt-v3-health-monitor",
+        "nt-v3-nautilus-runner",
+        "nt-v3-postgres",
+    ):
         assert f"name: {img}" in wf, f"Workflow must build {img}"
+
+
+def test_l1_workflow_builds_and_publishes_nt_core_wheels():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    jobs = parsed["jobs"]
+
+    # Build job: must reference Dockerfile.ntcore-wheel
+    assert "build-nt-core-wheels" in jobs
+    build_steps = jobs["build-nt-core-wheels"]["steps"]
+    assert any(
+        "Dockerfile.ntcore-wheel" in str(step.get("with", {}))
+        or "Dockerfile.ntcore-wheel" in str(step.get("run", ""))
+        for step in build_steps
+    ), "build-nt-core-wheels must reference Dockerfile.ntcore-wheel"
+
+    # Publish job: must use softprops/action-gh-release and SHA256SUMS
+    assert "publish-nt-core-wheels" in jobs
+    publish_steps = jobs["publish-nt-core-wheels"]["steps"]
+    assert any(
+        step.get("uses", "").startswith("softprops/action-gh-release")
+        for step in publish_steps
+    ), "publish-nt-core-wheels must use softprops/action-gh-release"
+    assert any(
+        "SHA256SUMS.txt" in str(step.get("with", {}))
+        or "SHA256SUMS.txt" in str(step.get("run", ""))
+        for step in publish_steps
+    ), "publish-nt-core-wheels must publish SHA256SUMS.txt"
+
+
+def test_l1_runner_image_uses_release_wheel_mode():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    build_job = parsed["jobs"]["build"]
+    matrix = build_job["strategy"]["matrix"]["image"]
+    runner_entries = [m for m in matrix if m.get("name") == "nt-v3-nautilus-runner"]
+    assert len(runner_entries) == 1, (
+        "Expected exactly one nt-v3-nautilus-runner matrix entry"
+    )
+    runner = runner_entries[0]
+    assert runner.get("context") == ".", "Runner build context must be repo root"
+    build_args = runner.get("build_args", "") or ""
+    assert "NT_CORE_BUILD_MODE=release-wheel" in build_args, (
+        "Runner must build in release-wheel mode"
+    )
 
 
 def test_l1_workflow_pushes_multiarch():
@@ -70,6 +132,7 @@ def test_l1_workflow_yaml_parses():
 
 # ─────────── L2: docker-compose.prod.yml override ───────────
 
+
 def test_l2_prod_override_exists():
     f = REPO_ROOT / "docker-compose.prod.yml"
     assert f.exists()
@@ -81,6 +144,7 @@ def test_l2_prod_override_uses_ghcr_for_every_buildable_service():
         assert f"  {svc}:" in text, f"prod override must remap {svc}"
     # Each service line points at ghcr.io
     assert text.count("ghcr.io/${GHCR_OWNER") >= 3
+    assert "NT_V3_RUNNER_IMAGE" in text
 
 
 def test_l2_prod_override_requires_ghcr_owner():
@@ -99,6 +163,7 @@ def test_l2_prod_override_resets_build_blocks():
 
 # ─────────── L3: RELEASING.md ───────────
 
+
 def test_l3_releasing_doc_exists():
     f = REPO_ROOT / "docs" / "RELEASING.md"
     assert f.exists()
@@ -107,12 +172,12 @@ def test_l3_releasing_doc_exists():
 def test_l3_releasing_doc_covers_required_topics():
     text = (REPO_ROOT / "docs" / "RELEASING.md").read_text().lower()
     for topic in (
-        "tag scheme",       # how tags map to channels
-        "rollback",         # how to revert
-        "upgrade",          # how operators upgrade
-        "stable",           # the stable channel
-        "develop",          # the develop channel
-        "ghcr",             # registry name
-        "provenance",       # supply-chain verification
+        "tag scheme",  # how tags map to channels
+        "rollback",  # how to revert
+        "upgrade",  # how operators upgrade
+        "stable",  # the stable channel
+        "develop",  # the develop channel
+        "ghcr",  # registry name
+        "provenance",  # supply-chain verification
     ):
         assert topic in text, f"RELEASING.md missing coverage of '{topic}'"

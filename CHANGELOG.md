@@ -7,6 +7,475 @@ Dates: UTC
 
 ---
 
+## [3.1.10] — 2026-05-01 (shipped, see deploy timeline below)
+
+### Cross-strategy cache pollution — full architectural fix (log-truth principle)
+
+This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **Shipped 2026-05-01 — see deploy timeline below.** Full migration checklist preserved at [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md).
+
+#### Incident — cross-strategy cache pollution (2026-05-01 06:01 UTC)
+
+NT-V3 has 4 strategy containers sharing two Binance accounts (one SPOT for `ns4dca-ctl`, one USDT_FUTURES shared across `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho`). All four had `filter_position_reports: true` in YAML.
+
+`at_v11_ho_binance_nt` opened a real DOGE-PERP position with strategy-namespaced `nt_position_id` `ATV11-DOGE-1-LONG`. Within ~60 seconds:
+
+- `s1-vd` and `s1-vd-v12-bidir` containers' periodic `_check_positions_consistency` adopted the position into their NT caches with NETTING-default `nt_position_id` `DOGEUSDT-PERP.BINANCE-LONG`
+- Each container's bridge projected the phantom to PG `live_trades` (rows 478, 479) with `recon_status='cache_projected'`
+- Risk: if either S1_VD strategy's exit logic had fired for DOGE before deploy, it would have submitted SELL against AT_V11's real venue position via the strategy's bypass path (`Strategy.close_position(cache_position)` rather than the central SDK API)
+
+Investigation traced two NT-core bypass paths around the `filter_position_reports` flag (it was honored only in `_reconcile_execution_mass_status`):
+
+1. `_check_positions_consistency` → `_process_venue_reported_positions` → `self.reconcile_execution_report(native_report)` (line 1214)
+2. `reconcile_execution_report` directly (line 1919)
+
+#### Patch 02 attempt and revert
+
+Commit `5d252e0` (NT-core patch 02): added `filter_position_reports` guards at both bypass sites in `nautilus_core/.../live/execution_engine.py`. Plus bridge defense in commit `9b03c6d` (Strategies repo): `_project_cache_to_pg` skipped cache positions whose `nt_position_id` matched the NETTING-default pattern, and orphan-closed PG rows with the same pattern as `recon_status='cross_strategy_orphan'`.
+
+Deployed to `s1-vd` (07:35 UTC), `s1-vd-v12-bidir` (07:41 UTC), `ns4dca-ctl` (07:43 UTC). All clean — phantom rows 478/479 auto-closed at +13s and +51s respectively. Fleet-wide phantom scan: zero. Canary noise on ns4dca-ctl (the recurring `Order overfill rejected` and `Cannot generate inferred fill ... rounded to zero` messages from `_process_cached_position_discrepancies`) was also silenced as a side benefit.
+
+`at-v11-ho` deployed at 07:43 UTC. **Regression**: row 477 (AT_V11's legitimate DOGE-PERP, qty=842, `nt_position_id='ATV11-DOGE-1-LONG'`) was wrongly closed at 07:44:43 with `recon_status='cache_says_closed'`. Root cause: patch 02's gate prevented NT-core from rediscovering the position from venue after restart; AT_V11's `save_state` did not capture the recently-opened position; cache empty for DOGE → bridge marked the PG row closed.
+
+Row 477 manually re-opened at 07:46 UTC with `recon_status='manual_recovery_post_patch02_regression'`. Subsequent bridge cycle re-closed it (because cache still empty under patch 02). Position remains in degraded state on at-v11-ho — the venue still holds 842 DOGE-PERP but at-v11-ho's NT cache and projected PG state do not reflect it. Real-money risk: stop-loss / take-profit cannot fire from the strategy.
+
+#### Architectural decision — revert patch 02, adopt log-truth principle
+
+Per operator directive: **PG `live_trades` (and `order_events`) is the canonical record of what THIS strategy owns.** NT cache is volatile / derivative. Reconciliation goes log → check → propagate, never venue → adopt → log.
+
+Concretely, four-layer defense:
+
+- **L1 — Spot adapter (patch 01, kept as-is):** filter stablecoin base currencies at the source so they never become PositionStatusReports.
+- **L2 — NT-core (patch 02 reverted):** auto-adoption permissive again; cache may contain phantoms; this is necessary for fresh-boot rediscovery of own positions.
+- **L3 — Bridge `_project_cache_to_pg` (replaces NETTING-default skip with log-truth filter):** include cache position iff (a) `nt_position_id` carries strategy prefix OR (b) `(sym, dir)` key is in PG-open log for this strategy. Otherwise skip. Orphan cleanup: PG rows whose key isn't in `cache_index` and whose `nt_position_id` is NETTING-default → close as `cross_strategy_orphan`; otherwise → `cache_says_closed`.
+- **L4 — Central SDK `close_position(trade_id)`:** already exists (commit `b80b998`); resolves direction from `live_trades.pos_dir`; rejects close if no PG-open row matches. Strategy migration: 4 bypass sites at `VisionDonchianV1C_NT.py:1639`, `VisionDonchianV1_2_NT.py:1636`, `strategy_league/ElliotV8Ichi_NT.py:439`, `strategy_league/ElliotV5HO_NT.py:370` route through this central API instead of `Strategy.close_position(cache_position)`.
+
+See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
+
+#### Affected commits in [3.1.10]
+
+Already shipped (will be partially superseded):
+
+- NT-V3 `5d252e0` — NT-core patch 02 (will be reverted in this release)
+- Strategies `9b03c6d` — bridge defense-in-depth NETTING-default skip (will be replaced with log-truth filter)
+- Image tag `nt-v3-nautilus-runner:patch-02` and `:latest` (currently `c138a73d1d65`) — will be superseded by a `:log-truth` build
+
+Completed in this release:
+
+- NT-V3: revert patch 02 in `nautilus_core/.../execution_engine.py`; remove patch 02 entry from `nautilus_core/PATCHES.md` and `VENDORED_FROM.md`; update `tests/unit_tests/live/test_execution_recon.py` to remove the four patch-02 tests; new `[3.1.10]` test for log-truth architecture if any test layer is appropriate.
+- Strategies: replace bridge NETTING-default skip with log-truth filter; update bridge tests; migrate the four `Strategy.close_position(pos)` bypass sites.
+- Manual cleanup: row 477 needs to be re-opened correctly post-deploy (or NT-core's auto-adoption will resurface it on first cycle and bridge will project it cleanly).
+
+#### Production state at the time this entry was written
+
+- `nt-v3-s1-vd`, `nt-v3-s1-vd-v12-bidir`, `nt-v3-ns4dca-ctl`, `nt-v3-at-v11-ho` all running on `nt-v3-nautilus-runner:latest` = `c138a73d1d65` (patch 02 active). The first three are operationally fine; `at-v11-ho` is in the degraded DOGE state described above.
+- Image rollback handle `nt-v3-nautilus-runner:pre-patch-02` = `e1c5c74fad96` (patch 02 absent; stablecoin filter present). Available for emergency rollback if log-truth deploy is delayed.
+
+#### Deploy timeline (shipped 2026-05-01)
+
+- **Stage 1** (NT-core patch 02 revert) — completed in source. New runner image `nt-v3-nautilus-runner:log-truth` = `7f18f7ac6998` built and verified (patch 02 absent, patch 01 stablecoin filter present, patch 03 native-report adoption present, NT version 1.224.0).
+- **Stage 2** (bridge log-truth filter) — `_project_cache_to_pg` rule (a)/(b) check active. Token set includes `-EXTERNAL` (audit fix).
+- **Stage 3a** (close-path SDK migration) — V1C and V1.2 close paths route through `_nui_client.close_position()` (L4 SDK gate).
+- **Stage 3b** (cache-read population filters) — V1C, V1.2, AT-V11, ns4dca have log-truth filters at their cache-read population sites. Adversarial audit identified C1/H2 follow-ups (AT-V11 `_recover_open_positions_from_cache`, V1C/V1.2 `_current_open_position_*`); both fixed and ship in this release.
+- **Stage 4** (image bake) — `:log-truth` built and probed.
+- **Stage 5a** (stranded-position diff) — venue snapshot showed zero open futures positions (DOGE was already closed at 07:44 UTC, before deploy started); no Stage 5a SQL re-opens needed.
+- **Stage 5b** (at-v11-ho recreate) — `:patch-02-superseded` rollback tag preserved; `:log-truth` promoted to `:latest`; at-v11-ho recreated (12:23 UTC). Health check pass within 90s. 4-min soak: zero log-truth-skip warnings, zero new phantom rows.
+- **Stage 6** (fleet roll) — s1-vd, s1-vd-v12-bidir, ns4dca-ctl recreated sequentially. All healthy on `:latest`. ns4dca-ctl spot drifts (AAVE 2.95698 → 2.95802) auto-corrected via `cache_qty_synced`. `-EXTERNAL` rows initially churned (rows 485-489 → 490-494) due to the legacy startup pruner — fix landed in second-pass audit (see below).
+- **Stage 7** (post-deploy hardening, completed):
+  - **EXTERNAL row prune removal + cache-empty cold-start guard** (this commit). `_prune_unmanaged_external_pg_rows` removed; bridge orphan-cleanup pass gains `_has_observed_populated_cache` cold-start guard. ns4dca recreate verified zero row-id churn (rows 438, 475, 490-494 preserved across restart). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal + cache-empty cold-start guard" subsection. 7 new regression tests cover the 9 audited failure modes.
+
+#### Final image inventory
+
+| Tag | SHA | Purpose |
+| --- | --- | --- |
+| `:latest` | `7f18f7ac6998` | Production (log-truth: patch 02 reverted, patches 01 + 03 active) |
+| `:log-truth` | `7f18f7ac6998` | Alias for above |
+| `:patch-02-superseded` | `c138a73d1d65` | Pre-log-truth (patch 02 active) — rollback handle |
+| `:pre-patch-02` | `e1c5c74fad96` | Pre-patch-02 build — emergency rollback |
+| `:pre-stablecoin-filter` | `7247e7e93844` | Older still — for archaeology only |
+
+#### Test inventory
+
+- `Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` — 49 tests, all green (was 40 pre-Stage-2; +2 Stage 2, +1 Stage 3 audit, +6 Stage 7 hardening, -1 obsolete prune test renamed to assert removal)
+- `Nautilus_Strategies/tests/test_log_truth_helpers.py` — 28 tests, all green (new in Stage 3; +2 PG-fail-closed tests in Stage 3 audit)
+- `NT-V3/nautilus_core/tests/unit_tests/live/test_execution_recon.py` — patch-02 tests removed (4 tests + 1 fixture, byte-identical to pre-patch-02 state)
+
+#### Known follow-ups (not blocking [3.1.10])
+
+- **marginType signature -1022 in `set_symbol_leverage` paths** — pre-existing infrastructure issue surfaced during Stage 5b soak. Root cause: `strategies/shared/signing.py:sign_query` is HMAC-only; production secret is Ed25519 PEM. NT-core auto-detects via `is_ed25519_private_key()`; the strategy futures_risk helper does not. Currently silent (venue state happens to match desired state). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) follow-up notes. Fix scope: ~10 LOC in `signing.py`. Will ship as a separate commit with its own change scope.
+- **M-tier cosmetic-only cache reads** (V1C/V1.2 `_current_equity`, AT-V11 `_compute_open_upnl`, AT-V11 + ns4dca `_publish_nui_leg_overlays`) — phantoms here can inflate equity/UI display but cannot drive a venue order. Deferred per audit decision; performance-test before adding the per-call PG round-trip.
+
+---
+
+## [3.1.9] — 2026-05-01
+
+### WS-3 Phase 1 prep — Stablecoin filter at the spot adapter (root-cause fix)
+
+Closes the root cause of the 2026-04-30 stablecoin pollution incident covered by
+`[3.1.8]`. WS-2 mitigated the symptom by filtering stablecoin
+`PositionStatusReport`s at TWO sites in the bridge (capture path +
+projection path). NT Cache itself was still being populated by NT-core's
+`ExecutionEngine.reconcile_state()` — bridge filters kept PG `live_trades`
+clean but `cache.positions_open()` retained synthetic USDC/USDTUSD `Position`
+objects.
+
+These ghost Cache entries are invisible today but would surface in
+`nautilus_positions` once WS-3 Phase 1 enables `CachePostgresDatabase`. This
+release closes that gap by extending the spot adapter to skip stablecoin
+base currencies at the source.
+
+#### Changes
+
+- `nautilus_core/nautilus_trader/adapters/binance/spot/execution.py`
+  - Added module constant `_STABLECOIN_BASE_CURRENCIES = frozenset({USDC,
+    USDT, BUSD, FDUSD, DAI, TUSD, USDP, USD})`
+  - Filter in `_wallet_balances_by_currency` — stablecoin assets never enter
+    the wallet dict
+  - Filter in `_candidate_spot_report_instruments` — stablecoin base
+    currencies never become candidate trading instruments
+- `nautilus_core/crates/adapters/binance/src/spot/execution.rs` mirrors the
+  Python with `is_stablecoin_base_currency()` matched against the same set
+- `nautilus_core/PATCHES.md` (new file) — formal audit of the out-of-tree
+  patch against vendored NT-core v1.224.0, including the production breakage
+  chain caused by the original spot wallet→position synthesizer, WS-2
+  mitigation, and this commit's root-cause fix
+- `nautilus_core/VENDORED_FROM.md` corrected the "Modifications: None" claim
+  (was misleading — the spot adapter has been modified since `9301bb8`)
+- `nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py`
+  added `test_generate_position_status_reports_excludes_stablecoin_base_currencies`
+  asserting USDC=5000 emits zero reports while ETH=0.50 still does
+
+#### Other items in this release
+
+- `476df49` — synced NT-V3 `strategy_actor/shared/nui_bridge_actor.py` to the
+  canonical Strategies-repo bridge (5019 lines, includes WS-2 Stage 3
+  `_project_cache_to_pg` + stablecoin guards). The NT-V3 strategy_actor copy
+  is referenced only by `examples/` and was 567 lines behind canonical
+- `2f7e8b8` — bundled doc/test/security improvements:
+  - `runner/Dockerfile.ntcore-wheel` now SHA256-pins `rustup-init` (security
+    hardening — replaces piped `curl https://sh.rustup.rs | sh`)
+  - `scripts/start.sh` adds explicit `release-wheel` mode in case statement
+  - `nui/manager/manager.py` `reduce_position` now raises `HTTPException(409)`
+    on missing trade row or non-open status (real-money safety)
+  - test hardening across 4 test files
+- `48c1df3` — `nautilus_core/PATCHES.md` formal audit + VENDORED_FROM.md
+  correction (see above)
+
+#### Production rollout
+
+- Canary `nt-v3-ns4dca-ctl` restarted on new image at 2026-05-01 06:22 UTC.
+  Boot logs show 7 expected "Residual Position" warnings (AAVE, AXL, BLUR,
+  FIL, LA, STRK, ZRO) and **zero stablecoin residuals** — pre-deploy this
+  set would have additionally included USDC and USDTUSD synthetic positions
+- Rollback handle: `nt-v3-nautilus-runner:pre-stablecoin-filter` retained
+  pointing at SHA `7247e7e9...` for at least 30 days
+- Fleet rollout to remaining 3 strategies pending 30-min canary soak
+
+---
+
+## [3.1.8] — 2026-05-01
+
+### WS-2 Reconciliation Refactor (NT-core-native, INTERIM architecture)
+
+Eliminates two production bugs observed 2026-04-30 on the demo deployment of all 4 strategies:
+
+1. **Re-latch loop**: ZRO and 8 other symbols on `ns4dca-ctl` cycled adopt → close → re-adopt up to 7 times each in `live_trades`. Root cause: the timer-driven OR-chain reconciler in `position_reconciler.reconcile()` auto-adopted any Binance balance whose symbol was in `managed_symbols ∪ recent_reconciled_closures` (sticky hint set), so a position closed by reconciliation kept getting re-adopted on the next cycle.
+2. **Stablecoin-as-position**: USDC=5000 and USDTUSD=3338 demo cash were adopted as `live_trades` rows because the Binance spot adapter emits one `PositionStatusReport` per non-zero asset balance and the reconciler had no quote-currency filter.
+
+Both bugs eliminated by replacing the OR-chain with a write-through projection of NT Cache state into PG `live_trades`. NT Cache becomes the single source of strategy-side truth. PG is a downstream projection only.
+
+This is the **INTERIM** architecture per [docs/RECONCILIATION_ARCHITECTURE.md §12](docs/RECONCILIATION_ARCHITECTURE.md). The end-state (WS-3) replaces the projection layer entirely with NT-core's own `CachePostgresDatabase`.
+
+#### Bridge changes (Strategies repo `feature/week1-audit-fixes`)
+
+- New `_STABLECOIN_LOGICAL_SYMBOLS` constant: `USDC, USDT, BUSD, FDUSD, DAI, TUSD, USDTUSD`
+- New `_capture_native_position_report` guard: drops `PositionStatusReport` for stablecoin assets before they enter `_native_position_reports` dict
+- New `_project_cache_to_pg(self) -> dict[str, int]` method:
+  - Reads `cache.positions_open(strategy_id=NT-internal)`
+  - Filters stablecoins (defense in depth — Cache populates independently of bridge guard)
+  - INSERT for cache positions absent from PG (`recon_status='cache_projected'`)
+  - UPDATE qty for drift (`recon_status='cache_qty_synced'`)
+  - UPDATE status='closed' for PG-open rows orphaned from cache (`recon_status='cache_says_closed'`)
+  - **Never** consults `_fetch_recent_reconciled_closures` or `managed_*` hints
+- New `_run_startup_cache_projection` method: one-shot Cache→PG sweep at bridge startup, replaces hint-gated `_project_recovered_managed_positions_to_pg`
+- Refactored `_run_reconciliation_cycle` from 95 to ~25 lines: trigger NT-native recon → publish venue snapshot → project Cache → PG. No freshness gate (per operator direction "project on every timer tick"); no OR-chain auto-adopt
+- Old methods orphaned but retained for rollback safety: `_apply_reconciliation_actions`, `_should_defer_empty_native_snapshot`, `_native_snapshot_is_fresh`, `_project_recovered_managed_positions_to_pg`, `_snapshot_nt_positions`, `_fetch_other_strategy_symbols`. Cleanup in WS-3 Phase 5
+
+#### Tests (TDD)
+
+- 14 new tests in `tests/test_shared_reconciliation_regressions.py` (37 total, all green):
+  - 4 stablecoin-guard tests at `_capture_native_position_report` (USDC/USDT/USDTUSD drop, AAVE keeps)
+  - 4 Cache→PG projection tests (insert / no-relatch regression / close orphan / idempotent)
+  - 1 stablecoin filter test inside `_project_cache_to_pg` (defense-in-depth regression test added after production catch)
+  - 2 startup sweep tests
+  - 4 timer cycle tests (calls projection not OR-chain; triggers NT recon + publishes snapshot; releases lock on failure; re-entrancy guard)
+
+#### Stage 0 — Demo Binance HTTP 400 fix
+
+- `nui/sdk/venue_binance.py` `fetch_account_summary` was failing with HTTP 400 -1100 every ~3 minutes since the 2026-04-30 12:00 UTC reboot
+- Root cause: default `json.dumps([symbols])` adds whitespace after each comma. Binance demo's regex for `?symbols=` rejects whitespace. Live tolerates it; demo strict
+- Fix: `separators=(",", ":")` produces `["A","B"]` matching the regex
+- 1-line change. Bug-fix only — `fetch_account_summary` itself is deprecated entirely under WS-3 Phase 4 (replaced by `nautilus_accounts` table read)
+
+#### Production rollout (2026-04-30 21:33 UTC → 2026-05-01)
+
+- Bind-mount deployment: `/home/neelesh/Nautilus_Strategies/strategies/` → `/app/strategies/` in all 4 strategy containers. Container restart picks up new code (no rsync needed)
+- Canary `nt-v3-ns4dca-ctl` restarted, healthy in 70s, NT reconciliation succeeded, bridge new path active, zero MISSED_INSERTED
+- Rolled out to 3 remaining strategies sequentially
+- **Regression caught in production**: USDC/USDTUSD re-appeared at 21:39 UTC because the Stage 3a guard at `_capture_native_position_report` only filters the bridge's local dict — NT-core's Cache populates independently
+- Hotfix via TDD: failing test → 5-line filter inside `_project_cache_to_pg` → 37/37 green → cleaned 2 bad rows → restart all 4
+- Post-hotfix soak: 5+ hours uptime, zero stablecoins, zero MISSED_INSERTED, all 4 strategies healthy with restartcount=0
+- Lesson: defense in depth — stablecoin guard required at TWO sites (capture path AND projection path) because Cache-population bypasses the bridge handler
+
+#### Stage 5 — RE-SCOPED (verification halted destructive action)
+
+Originally scoped to drop `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events`. Pre-drop verification on 2026-05-01 revealed all four are dormant-but-live:
+
+- `fills` is read by `nui/manager/pnl_decomposition.py` and `nui/manager/pg_endpoints.py`
+- `position_snapshots` is referenced in `strategies/run.py:1497` startup table-existence check
+- `reconciliation_events` is written by `_on_reconciliation_event` (subscribed to NT msgbus `events.reconciliation.*`)
+- `position_check_events` is written by `_on_position_check_discrepancy`
+
+Drops are deferred to WS-3 Phase 6 cleanup, where bridge becomes minimal and these writers/readers go away with the rest of the OR-chain. The original sync gate (WS-2 Stage 5 → WS-1 Stage 2 hot-tier retention) is now a no-op coordination point: WS-1 can proceed independently because retention rules for empty-dormant tables are trivial.
+
+#### WS-3 end-state design (locked in 2026-05-01, implementation gated by WS-2 wrap)
+
+NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` (NT-owned, single writer). Bridge stops writing `live_trades` projection; ~30% bridge code shrinks; manager queries pivot to NT-canonical tables JOINed with new `live_trades_metadata` (NUI-owned business context). 6-phase migration plan in [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md). Zero regressions per the no-regression scorecard.
+
+#### Affected commits
+
+- NT-V3 `Test`: `7699d38` docs(planning): WS-2 architecture + plan; `167ae70` fix(venue): json.dumps; `3ad60c3` docs(planning): WS-3 NT-core canonical persistence; `298443c` docs(plan): Stage 3c deferral
+- Strategies `feature/week1-audit-fixes`: `cec9329` fix(venue): json.dumps mirror; `6087659` refactor(recon): NT-core-native Cache→PG projection; `b75b6cc` fix(recon): stablecoin filter in `_project_cache_to_pg` too
+
+#### Verification
+
+- Unit tests: `pytest tests/test_shared_reconciliation_regressions.py` → `37 passed`
+- Production: 4/4 strategy containers healthy, 5+ hours uptime since redeploy, restartcount=0, zero MISSED_INSERTED in `reconciliation_log` since 2026-04-30 21:42 UTC, zero stablecoin rows in any strategy's `live_trades`
+- Demo wallet ↔ PG consistency: 6 of 6 expected positions tracked on `ns4dca-ctl` (AAVE / AXL / BLUR / FIL / STRK / ZRO; minor sub-percent qty drift on AAVE/BLUR/ZRO between NT Cache and venue free-balance, within tolerance)
+
+### Storage Tiering (WS-1) — unblocked
+
+- Stage 1 already shipped at `[3.1.7]` (`a2eceba` — disable broken WAL archive, reclaim 15 GB)
+- Stages 2-6 unblocked by WS-2 Stage 5 re-scope; can proceed independently
+
+---
+
+## [3.1.7] — 2026-04-29
+
+### Local NT core build is now the default runner contract
+
+- `runner/Dockerfile` now builds and installs a local `nautilus_core` wheel by
+  default instead of installing the upstream wheel and overlaying a few Python
+  files.
+- Canonical release flow now builds `nautilus_trader` wheels from the vendored
+  `nautilus_core/` in CI, uploads them to GitHub Releases with checksums, and
+  builds the GHCR runner image from those exact wheels in `release-wheel` mode.
+- Trusted NT runtimes are now `local` and `release-wheel`; `vendor` remains an
+  explicit degraded fallback.
+- `scripts/start.sh` now passes `NT_CORE_BUILD_MODE=local` by default and
+  requires an explicit `NTV3_ALLOW_VENDOR_NT_CORE=1` acknowledgment before a
+  vendor NT runtime can be built.
+- Vendor NT runtime fallback is intentionally degraded: managed
+  `reduce_position` and execution reconciliation are disabled at runtime.
+
+### Native snapshot semantics
+
+- A native `ExecutionMassStatus` with zero position reports is now treated as
+  a valid flat venue snapshot, not as "no snapshot available."
+- `NUIBridgeActor` clears its cached native position snapshot on each mass
+  status, records a mass-status timestamp even when the venue is flat, and
+  publishes `VENUE_POSITIONS_SNAPSHOT.available=True` with
+  `positions_total=0` for flat snapshots.
+- This removes the stale-snapshot failure mode where an empty venue response
+  left old spot/futures positions resident in bridge memory and caused
+  restart-time reconciliation churn.
+
+### NT-core native netting repair
+
+- The live execution engine now attempts native per-instrument position repair
+  before falling back to missing-fill history search during periodic position
+  consistency checks.
+- For netting-mode discrepancies, the engine now queries a fresh native
+  `PositionStatusReport` for the instrument and reconciles it immediately for:
+  - same-side qty mismatch
+  - `CACHE_MISSING` / venue-open cache-flat
+  - `NT_ONLY_PHANTOM` / cache-open venue-flat
+- Missing-fill search remains the fallback path only when the native repair
+  report is unavailable or did not resolve the discrepancy.
+
+### Adapter contract hardening
+
+- Binance spot native execution now synthesizes wallet-backed
+  `PositionStatusReport`s directly in the native adapter path used by mass
+  status generation.
+- Binance futures instrument-specific position queries now emit an explicit
+  `FLAT` `PositionStatusReport` when the venue has no open position for the
+  requested instrument, instead of returning an empty list.
+- This standardizes the contract consumed by the live execution engine:
+  instrument-specific position queries must return venue truth, including flat.
+
+### Verification
+
+- `cargo check --manifest-path nautilus_core/Cargo.toml`
+- `uv run --active --no-sync build.py`
+- `python3 -m pytest -q Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` -> `8 passed`
+- Built-package tests with `-p no:rerunfailures`:
+  - `nautilus_core/tests/unit_tests/live/test_execution_recon.py` targeted native-repair regressions -> `3 passed`
+  - `nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py` targeted spot position-report regressions -> `3 passed`
+  - `nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py` targeted futures flat-report regression -> `1 passed`
+
+---
+
+## [3.1.6] — 2026-04-29
+
+### Native venue-truth projection
+
+- `NUIBridgeActor` no longer treats `PositionChanged` as authoritative for
+  open-position size. That event now refreshes only non-authoritative live
+  fields such as `upnl_usdt`.
+- Open-position `live_trades.qty`, `direction`, `side`, `pos_dir`, and
+  `entry_price` are now projected from NT-native `PositionStatusReport`
+  / `ExecutionMassStatus` data instead of from local cache-side position
+  mutations.
+- The bridge now subscribes to `reports.execution.*` and
+  `reports.execution.*.*`, captures native venue reports, updates PG from
+  those reports, and publishes venue snapshots for the manager/UI from the
+  same native report cache.
+
+### Native reconciliation trigger path
+
+- Periodic bridge reconciliation no longer fetches Binance position state
+  directly as its primary truth source.
+- The bridge now requests NT execution-engine reconciliation first and waits
+  for a fresh native mass-status snapshot before applying PG reconciliation
+  actions.
+- This prevents restart-time and post-reduce corrections from racing ahead of
+  venue truth and eliminates the PG churn loop where cache-side
+  `PositionChanged` could poison `live_trades` before reconciliation ran.
+
+### Verification
+
+- Added bridge regression coverage proving:
+  - `PositionChanged` does not mutate `live_trades.qty`
+  - native position reports do mutate `live_trades.qty`
+- Focused regression suite: `6 passed`
+- `ruff check` clean
+- `py_compile` clean on both bridge copies
+
+---
+
+## [3.1.5] — 2026-04-28
+
+### NT core / Binance spot reconciliation
+
+- Added a native NT-core fix for Binance `SPOT` account reconciliation: the
+  Binance spot execution client now generates `PositionStatusReport`s from
+  wallet balances instead of returning no spot positions.
+- Instrument-specific spot position queries now map the base-asset wallet
+  balance directly to the requested `CurrencyPair` and emit a LONG/FLAT
+  venue report at NT-core level.
+- Global spot position queries now emit wallet-backed reports for loaded
+  `CurrencyPair`s, with ambiguity protection when multiple loaded markets
+  share the same base asset and NT cache is not actively tracking one of
+  them.
+- This enables NT core's existing cross-zero reconciliation path to repair a
+  cached phantom spot SHORT back to the venue-reported LONG, instead of
+  leaving spot reconciliation blind and forcing PG-side correction loops.
+
+### Verification
+
+- Added Binance spot adapter regression tests covering:
+  - instrument-specific wallet-backed spot position reports
+  - global wallet-backed spot position reports for multiple spot symbols
+- Re-ran NT core's existing cross-zero reconciliation unit test to confirm
+  the execution engine path used by the new spot reports remains correct.
+
+### Universal state ownership hardening
+
+- `live_trades.qty` is now explicitly single-writer: mark-to-market / uPnL
+  refresh no longer mutates quantity in `PgTradeWriter.update_open_upnl()`.
+- Bridge mark-price persistence no longer backfills `live_trades.qty` from
+  cached NT position snapshots. Mark-price refresh updates only
+  `current_price`, `upnl_usdt`, and `last_price_ts`.
+- Venue truth and reconciliation remain the only legitimate writers of open
+  position quantity. This removes the PG churn loop where a heartbeat path
+  could rewrite a reconciled spot quantity back from corrupt NT cache state.
+- S11's PG hardening path now only forwards price/uPnL refresh updates; it
+  no longer sends quantity through the heartbeat update contract.
+
+---
+
+## [3.1.4] — 2026-04-28
+
+### Reconciliation / operator ownership
+
+- Added shared reconciliation detection for two previously unhandled cache-drift states:
+  - `CACHE_MISSING`: Binance + PG show a managed futures position, but NT cache is flat.
+  - `NT_ONLY_PHANTOM`: NT cache holds a position absent from both Binance and PG.
+- The shared bridge now auto-adopts `CACHE_MISSING` futures positions back into NT cache using the existing managed `live_trades.nt_position_id` instead of inventing a second ownership key.
+- The shared bridge now purges `NT_ONLY_PHANTOM` positions from NT cache with `cache.purge_position(..., purge_from_database=False)`.
+- Spot `PositionChanged(... side=SHORT ...)` events no longer rewrite `live_trades`; phantom spot shorts are treated as cache corruption and left for reconciliation/purge.
+
+### Exit / reduce / retry contract
+
+- The permanent contract is now consistent across retry, reduce, and force-exit: operator commands still flow through the SDK/NT execution path, PG `live_trades` remains the ownership source of truth, and reconciliation repairs NT cache drift instead of creating a second venue-native operator execution path.
+- Refactored bridge-side cache adoption into a reusable internal helper so manual `recon_adopt` commands and automatic reconciliation healing both use the same cache-injection path.
+
+### Tests / docs
+
+- Added `Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` to lock the new failure modes: cache-missing futures positions, NT-only phantom spot shorts, cache healing, and spot-short PG-mutation suppression.
+- `docs/ARCHITECTURE.md` and `docs/SDK_INTEGRATION.md` now document the reconciliation self-healing contract alongside the existing `position_id` / `reduce_only` ownership rules.
+- `STRATEGY_CHECKLIST.md` now explicitly requires shared reconciliation healing for live/demo strategies that rely on operator retry/reduce/exit.
+
+---
+
+## [3.1.3] — 2026-04-28
+
+### Strategy ownership
+
+- Fixed the remaining ns4dca spot exit ownership gap: S11's strategy-native `_close_position()` no longer strips `position_id` on spot exits, so managed SELL closes/reductions stay attached to the existing NT position instead of opening phantom cache-side SHORTs.
+- S11 spot exits now fall back to PG `live_trades.nt_position_id` when NT cache is missing the position object, preserving managed ownership during cache/restart drift.
+- Added regression coverage for managed spot exits binding `PositionId` from both NT cache and PG fallback.
+
+### SDK / tests
+
+- `tests/test_sdk_operator_retry.py` now locks the spot reduce contract: PG-routed spot reductions keep `position_id` but do not pass `reduce_only` into the order factory.
+- `_resolve_cached_instrument_id()` now matches logical base symbols (`BNB`) to cached instrument ids like `BNBUSDT-PERP.BINANCE`. This fixes the Apr 28 2026 AT-V11 reduce failure where PG-owned futures rows used custom `nt_position_id` values such as `ATV11-BNB-1-LONG`, and the SDK previously fell back to the non-instrument `ATV11` prefix.
+- `close_position()` / `reduce_position()` now accept `live_trades.id` as the preferred operator key and resolve PG rows by row id before falling back to `nt_position_id`.
+- Added `tests/test_manager_operator_commands.py` to lock the manager-side contract: `/trades/{trade_id}/reduce` now resolves integer trade ids through `pg_trades.fetch_trade()`, rejects unmanaged rows, and forwards `trade_row_id` + `symbol` to the runtime command payload.
+
+### Manager / UI
+
+- The reduce endpoint now mirrors force-exit's managed-row resolution instead of blindly forwarding whatever string the UI sent.
+- The V3 positions table now sends `live_trades.id` for Reduce / Force-exit row actions instead of leaking `nt_position_id` or symbol fallbacks into operator command routing.
+
+### Documentation
+
+- `docs/ARCHITECTURE.md` now documents the full spot ownership contract end-to-end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
+- `docs/SDK_INTEGRATION.md` now explicitly states the spot/futures split for `reduce_only` and the requirement that custom strategy exit helpers must not special-case away `position_id` on spot.
+- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` now also document the split between operator command identity (`live_trades.id`) and execution ownership (`live_trades.nt_position_id`).
+
+---
+
+## [3.1.2] — 2026-04-27
+
+### SDK
+
+- `_default_resubmit_order` now treats operator retries as managed entries: it mints an `OPERATOR_RETRY` PositionId, writes an open `live_trades` row tagged `entry_tag='operator_retry'` / `reason='operator_retry'`, then submits the order with `position_id=...`.
+- PG-routed `force_exit` / `reduce_position` now submit close orders with `position_id=live_trades.nt_position_id`; this prevents spot SELL reductions from filling correctly at Binance but being modeled by NT cache as fresh SHORT positions.
+- PG-routed closes now fail closed when `nt_position_id` is missing instead of submitting an unmanaged opposite-side order.
+- The retry path fails closed when the managed `live_trades` row cannot be recorded, preventing a fallback to naked operator orders.
+- Fixed the Apr 27 ns4dca LDO/SNX retry failure mode where dashboard Retry/Modify submitted BUYs that were not represented in PG, so reconciliation closed them as orphans roughly five minutes later with NT's `MARKET_EXIT` tag.
+- `report_open_trade` accepts `reason` and `opening_order_id` and forwards them to `PgTradeWriter`.
+- PG open-trade lookup now resolves the instrument from the actor cache by symbol before falling back to PositionId string parsing, so futures ids containing `-PERP` remain closeable.
+
+### Documentation
+
+- `docs/ARCHITECTURE.md` documents the operator retry ownership invariant: every operator-injected entry must share the same owner key in NT `position_id` and PG `live_trades.nt_position_id`.
+- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` document the matching close/reduce invariant: managed exits and reductions must submit with the PG row's `nt_position_id`.
+- `docs/SDK_INTEGRATION.md` replaces the old resubmit reconciliation caveat with the managed retry contract and custom-callback requirements.
+
+---
+
 ## [3.1.0] — 2026-04-26 → 2026-04-27
 
 Operator-driven UI/audit pass. Closes 25 distinct issues spanning durability, dashboard correctness, command-pipeline wiring, telegram alerting, and disk-space hygiene. Splits a few large items (51, 52) into sub-items so each lands in its own commit.

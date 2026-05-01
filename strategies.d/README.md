@@ -21,7 +21,7 @@ Create `strategies.d/my_btc_long.yml`:
 ```yaml
 services:
   my_btc_long:
-    image: nt-v3-nautilus-runner:latest          # built by ./scripts/start.sh, or ghcr.io/<org>/nt-v3-nautilus-runner:vX.Y.Z post-L1
+    image: ${NT_V3_RUNNER_IMAGE:-nt-v3-nautilus-runner:latest}  # local default, or GHCR canonical runner in production
     container_name: nt-v3-my_btc_long
     restart: unless-stopped
     networks: [nautilus-net, strategy-net]
@@ -90,6 +90,13 @@ Or use the convenience script which auto-discovers all overlays:
 
 The strategy registers itself in the PG `strategies` table on first boot via the
 NUI SDK, and the manager UI auto-discovers it.
+
+> **Critical checkpoint:** trusted runner modes are `local` and
+> `release-wheel`. If you build a runner from a vendor NT runtime instead of
+> the vendored `nautilus_core/`, managed `reduce_position` and native
+> reconciliation are disabled. Keep a trusted build for any strategy that
+> needs operator reductions or reconciliation healing. If a user deploys a
+> direct vendor image, those workflows must stay switched off.
 
 ## Demo vs live trading
 
