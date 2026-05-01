@@ -68,60 +68,115 @@ Trim time-series tables to 180 days, keep operational tables, leave `portfolio_s
 
 ---
 
-## Stage 3 — pgBackRest on host (live redundancy)
+## Stage 3 — pgBackRest live mirror (in-container + host systemd timers)
 
-Replaces pg_dump with WAL streaming + scheduled base backups on the host machine.
+Replaces pg_dump with continuous WAL archiving + scheduled base backups.
+Architecture: pgBackRest binary lives **inside the postgres container** (so PG's
+`archive_command` can call it), with the on-disk archive bind-mounted from
+host (so it survives `docker compose down -v`). Backups invoked from host
+systemd timers via `docker exec`. See [STORAGE_TIERING.md §Layer 2](STORAGE_TIERING.md).
 
-### 3a. Host install
+### 3a. Image + host bind-mount dirs
 
-- [ ] `apt install pgbackrest postgresql-client-16` (host)
-- [ ] `mkdir -p /var/backup/pg /var/log/pgbackrest /etc/pgbackrest`
-- [ ] `chown -R postgres:postgres /var/backup/pg /var/log/pgbackrest` (or pgbackrest user if separate)
+- [ ] Write `postgres/Dockerfile`: `FROM postgres:16-alpine` + `RUN apk add --no-cache pgbackrest`
+- [ ] Create host dirs: `data/pgbackrest-repo/`, `data/pgbackrest-spool/`, `logs/pgbackrest/` (UID 70:70 to match container postgres user)
+- [ ] (Optional, for restore-from-host convenience) `apt install pgbackrest` on host — defer
 
-### 3b. PG-side configuration
+### 3b. PG-side: auth model
 
-- [ ] Add `postgres/init/30_pgbackrest.sql`:
-  - [ ] CREATE USER `pgbackrest` WITH REPLICATION
-  - [ ] GRANT pg_read_all_data TO pgbackrest
-- [ ] Edit `docker-compose.yml` postgres service:
-  - [ ] `wal_level=replica` (already set, confirm)
-  - [ ] `max_wal_senders=3`
-  - [ ] `max_replication_slots=3`
-  - [ ] `archive_mode=on` again — but this time `archive_command` is pgBackRest's
-  - [ ] `archive_command='pgbackrest --stanza=nt-v3 archive-push %p'`
-- [ ] Expose 5432 to localhost only (already true via published port)
-- [ ] Add pg_hba.conf entry: `host replication pgbackrest 127.0.0.1/32 md5`
+Use existing `nt_trading_ops` user via local Unix-socket peer auth — no new PG role, no password file, no `pg_hba.conf` edit. (Local socket inside container uses peer auth by default; the in-container postgres OS user maps to the in-container `nt_trading_ops` PG user.)
 
-### 3c. pgBackRest configuration
+- [ ] No PG init script needed
+- [ ] Confirm `wal_level=replica` (already set in compose since 2026-04-30)
 
-- [ ] Write `/etc/pgbackrest/pgbackrest.conf`:
-  - [ ] stanza `nt-v3`
-  - [ ] `repo1-path=/var/backup/pg`
-  - [ ] `repo1-retention-full=2` (keep 2 weekly fulls)
-  - [ ] `repo1-retention-diff=7` (keep 7 daily diffs)
-  - [ ] `repo1-cipher-type=aes-256-cbc` (optional encryption — requires passphrase secret)
-  - [ ] `compress-type=zst`
-  - [ ] `pg1-host=localhost` `pg1-port=5432` `pg1-user=pgbackrest`
-- [ ] Initialize stanza: `pgbackrest --stanza=nt-v3 stanza-create`
-- [ ] First full backup: `pgbackrest --stanza=nt-v3 backup --type=full`
-- [ ] Verify: `pgbackrest --stanza=nt-v3 info`
+### 3c. docker-compose.yml mutation
 
-### 3d. Systemd unit (continuous WAL archiving)
+- [ ] Backup compose first: `cp docker-compose.yml docker-compose.yml.pre-stage3.bak`
+- [ ] Replace `image: postgres:16-alpine` with `build: ./postgres` (so derived image gets built)
+- [ ] Add bind-mounts under postgres service `volumes:`:
+  - `./data/pgbackrest-repo:/var/lib/pgbackrest`
+  - `./data/pgbackrest-spool:/var/spool/pgbackrest`
+  - `./logs/pgbackrest:/var/log/pgbackrest`
+  - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
+- [ ] Add `command:` flags:
+  - `-c archive_mode=on`
+  - `-c archive_timeout=60`
+  - `-c max_wal_senders=3`
+  - `-c archive_command='/bin/true'` (placeholder — flipped to real command after stanza-create in 3e)
+- [ ] `docker compose config` — validate YAML before bringing up
 
-- [ ] Write `/etc/systemd/system/pgbackrest-archive.service` (oneshot, triggered by archive_command — no daemon needed)
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer` (weekly Sundays)
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.timer` (daily, except Sunday)
-- [ ] Write matching `.service` units that call `pgbackrest backup`
+### 3d. pgbackrest.conf (host-bind-mounted into container)
+
+Write `postgres/pgbackrest.conf`:
+
+```ini
+[global]
+repo1-path=/var/lib/pgbackrest
+repo1-retention-full=2
+repo1-retention-diff=7
+repo1-retention-archive=2
+repo1-retention-archive-type=full
+repo1-bundle=y
+repo1-block=y
+compress-type=zst
+compress-level=3
+process-max=4
+start-fast=y
+archive-async=y
+spool-path=/var/spool/pgbackrest
+log-level-file=info
+log-level-console=warn
+log-path=/var/log/pgbackrest
+
+[global:archive-push]
+process-max=2
+
+[nt-v3]
+pg1-path=/var/lib/postgresql/data/pgdata
+pg1-port=5432
+pg1-user=nt_trading_ops
+pg1-database=nt_trading
+```
+
+Note: `pg1-host` is omitted — pgBackRest connects via local Unix socket inside the container.
+
+### 3e. Bring up + initialize stanza
+
+Order is critical to avoid WAL accumulation between PG-up and stanza-create:
+
+- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container — `archive_command='/bin/true'` is safe stub)
+- [ ] Wait healthcheck: `docker exec nt-v3-postgres pg_isready`
+- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
+- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 check`
+- [ ] Flip archive_command via SQL (no PG restart):
+
+  ```sql
+  ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';
+  SELECT pg_reload_conf();
+  ```
+
+- [ ] First full backup: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+- [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full
+- [ ] Verify WAL archiving: `ls data/pgbackrest-repo/archive/nt-v3/16-1/` shows recent segments
+
+### 3f. Systemd timers (host)
+
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.{timer,service}` (weekly Sunday 03:00)
+  - ExecStart: `/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.{timer,service}` (Mon..Sat 03:00)
+  - ExecStart: `/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff`
+  - Optional escalation pre-check: if last full > 8 days, run `--type=full` instead
 - [ ] `systemctl enable --now pgbackrest-backup-full.timer pgbackrest-backup-diff.timer`
+- [ ] Verify: `systemctl list-timers | grep pgbackrest` shows next-run
 
-### 3e. Helper script + verify
+### 3g. Helper script + restore drill
 
-- [ ] Write `scripts/pgbackrest-restore.sh` (wrapper for ops use)
-- [ ] Verify: `pgbackrest --stanza=nt-v3 check`
-- [ ] Test restore to a scratch directory (don't touch live PG)
-- [ ] Commit: `feat(storage): pgBackRest live mirror + base backups on host`
+- [ ] Write `scripts/pgbackrest-restore.sh` (wrapper for ops use; safety prompts; runs via `docker exec`)
+- [ ] Restore drill: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 --pg1-path=/tmp/pg-restore-test restore` (in-container scratch path)
+- [ ] Confirm scratch dir populated; `rm -rf` cleanup
+- [ ] Commit: `feat(storage): pgBackRest in-container archive + host systemd timers`
 
-**Acceptance:** `pgbackrest info` shows full backup; WAL archiving working (segments appearing in `/var/backup/pg/archive/`); test restore to scratch dir succeeds.
+**Acceptance:** `pgbackrest info` shows full backup; WAL segments accumulating in `data/pgbackrest-repo/archive/`; restore drill to scratch dir succeeded.
 
 ---
 

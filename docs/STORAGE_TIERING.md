@@ -28,16 +28,15 @@ The chosen design is two layers, each running as a host process, each best-in-cl
 │                                                                    │
 │  ┌─────────────────┐                                               │
 │  │   DOCKER        │                                               │
-│  │  ┌───────────┐  │                                               │
-│  │  │ Postgres  │──┼────► WAL stream ────►  ┌───────────────────┐  │
-│  │  │ (primary) │  │      (real-time)       │  pgBackRest       │  │
-│  │  │ port 5432 │  │                        │  (host process,   │  │
-│  │  └───────────┘  │                        │   systemd unit)   │  │
-│  └─────────────────┘                        │                   │  │
-│           │                                 │  archive on host: │  │
-│           │ pg_basebackup                   │  /var/backup/pg/  │  │
-│           └─────► (weekly) ─────────────────┤   ├ base/         │  │
-│                                             │   └ wal/          │  │
+│  │  ┌───────────┐  │ archive_command                               │
+│  │  │ Postgres  │──┼─► (in-container ──────► ┌───────────────────┐ │
+│  │  │ +pgbackrest│ │  pgbackrest)            │  pgBackRest repo  │ │
+│  │  │  binary   │  │                         │  bind-mount:      │ │
+│  │  └───────────┘  │ ◄── docker exec ──────► │  data/pgbackrest- │ │
+│  └─────────────────┘     (host systemd       │       repo/       │ │
+│           ▲              timers run          │   ├ archive/      │ │
+│           │              backup --type=…)    │   ├ backup/       │ │
+│           │                                  │   └ wal/          │ │
 │                                             └───────────────────┘  │
 │                                                                    │
 │           │ nightly Parquet writer                                 │
@@ -73,16 +72,30 @@ Live read/write database. Same as today, but with an enforced retention window.
 
 Trim job runs nightly at 03:30 host-local, after the cold-archive write has verified its Parquet output.
 
-### Layer 2 — pgBackRest on host (live redundancy)
+### Layer 2 — pgBackRest (live redundancy)
 
-- Installed as a host package: `apt install pgbackrest`.
-- Streams WAL **continuously** from Docker'd PG via TCP — RPO ≈ milliseconds.
-- Weekly full base backup, daily incrementals.
-- Archive lives at `/var/backup/pg/` (host directory, **not** a Docker bind-mount).
-- `systemd` unit keeps the WAL stream running independently of Docker.
-- Restore = `pgbackrest restore` (one command rebuilds a PG data dir).
+pgBackRest is provisioned **both inside the postgres container and via host
+systemd timers** — two halves of one system that share the same on-disk
+archive via a host bind-mount.
 
-If Docker is uninstalled, pgBackRest archive is still on host and recoverable by installing PG natively or in a fresh container.
+- The pgBackRest binary lives **inside the postgres container** (derived
+  image: `FROM postgres:16-alpine` + `apk add pgbackrest`). This is the
+  runtime that PG's `archive_command` invokes on each WAL switch.
+- The archive is at `data/pgbackrest-repo/` on the host, bind-mounted to
+  `/var/lib/pgbackrest` inside the container so both halves see the same
+  repo. Survives `docker compose down -v` and Docker uninstall.
+- WAL is pushed **continuously** to the archive on every WAL switch (via
+  PG's `archive_command='pgbackrest archive-push'`) — RPO ≈ seconds,
+  bounded by `archive_timeout`.
+- Weekly full base backup, daily incrementals; both invoked from the host
+  via `docker exec nt-v3-postgres pgbackrest ...` on systemd timers, so
+  schedule keeps running independently of Docker workflow tools.
+- Restore = `pgbackrest restore` (one command rebuilds a PG data dir;
+  works from host or via `docker exec`).
+
+If Docker is uninstalled, pgBackRest archive is still on host and recoverable
+by installing PG natively or in a fresh container — re-mount the same
+`data/pgbackrest-repo/` directory and restore.
 
 ### Layer 3 — Parquet cold archive on host (long-term)
 
@@ -198,13 +211,21 @@ vs current footprint of ~36 GB → 78% reduction.
 
 - `scripts/cold-archive.sh` (Parquet writer, host cron)
 - `scripts/cold-restore.sh` (on-demand PG ← Parquet)
-- `scripts/install-pgbackrest.sh` (one-shot host install + config)
-- `/etc/pgbackrest/pgbackrest.conf` (host config)
-- `/etc/systemd/system/pgbackrest-archive.service` (WAL streamer unit)
-- `postgres/init/30_pgbackrest.sql` (replication user, WAL settings)
+- `postgres/Dockerfile` (derived image: `FROM postgres:16-alpine` + `apk add pgbackrest`)
+- `postgres/pgbackrest.conf` (bind-mounted into container at `/etc/pgbackrest/pgbackrest.conf:ro`)
+- `data/pgbackrest-repo/` + `data/pgbackrest-spool/` (host dirs bind-mounted into container)
+- `/etc/systemd/system/pgbackrest-backup-full.{timer,service}` (host weekly full)
+- `/etc/systemd/system/pgbackrest-backup-diff.{timer,service}` (host daily diff)
+- `scripts/pgbackrest-restore.sh` (host wrapper for safe restore)
 - `postgres/init/31_cold_archive_log.sql` (audit/manifest table)
 - `.env` key `NT_V3_COLD_ARCHIVE_PATH`
 - `scripts/start.sh` cold-archive path prompt
+
+**Note on auth model**: pgBackRest connects to PG via local Unix socket inside
+the container using peer auth as the existing `nt_trading_ops` user — no new
+PG role is created and no password file is required. This avoids the
+`pg_hba.conf`-on-already-initialized-cluster problem and the secrets surface
+of a password file.
 
 ## Tradeoffs and open considerations
 

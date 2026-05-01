@@ -1,17 +1,26 @@
-# WS-1 Stage 2 + Stage 3 — Execution Plan
+# WS-1 Stage 2 + Stage 3 — Execution Plan (revised v2)
 
 _Status: **PLAN ONLY — awaits explicit operator GO before any execution.**_
 _Drafted: 2026-05-01 evening, post-WS-2.1 ship_
+_Revised: 2026-05-01 late evening, post-RuFlo-swarm-audit_
 _Branch: `Test`_
 _Companion to: [`STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) (strategic plan), [`STORAGE_TIERING.md`](STORAGE_TIERING.md) (architecture)_
 
 This document is the operational execution runbook for WS-1 Stages 2 + 3. The strategic plan in `STORAGE_TIERING_PLAN.md` lists the tasks; this plan adds:
 
 1. Verified pre-flight state (table inventory, disk pressure, cron state)
-2. Resolved sequencing for the verify-before-destroy interlock
-3. Pre-stage disk-hygiene (mandatory — 23 GB free is a hard constraint)
+2. Resolved sequencing — including the critical **stanza-create-before-archive_command** ordering caught in the swarm audit
+3. Pre-stage disk-hygiene (mandatory — disk pressure is real)
 4. Stage-by-stage validation gates and rollback handles
-5. Two new follow-ups discovered during pre-flight (F-9, F-10)
+5. Disk-pressure circuit breaker
+6. Three new follow-ups discovered during pre-flight (F-9, F-10, F-11)
+
+## Revision history
+
+| When | What changed |
+| --- | --- |
+| v1 (initial draft) | Host-side `apt install pgbackrest` model with `pg1-host=localhost:5432` |
+| **v2 (current)** | RuFlo 3-agent swarm audit caught 1 architectural blocker + 2 H-severity ordering issues + several config corrections. Architecture flipped to **in-container pgBackRest** (derived image `nt-v3-postgres:16-pgbr`); Stage 1a hourly retention cut moved to post-soak; archive_command stub-then-flip ordering; local socket peer auth (no password file, no pg_hba.conf edit); revised pgbackrest.conf with process-max=4 + retention-archive=2 + start-fast + archive-async; 5th operator decision added; disk-pressure circuit breaker added. |
 
 ---
 
@@ -21,12 +30,12 @@ This document is the operational execution runbook for WS-1 Stages 2 + 3. The st
 
 | Metric | Value |
 | --- | ---: |
-| Total DB size | 5.1 GB |
+| Total DB size | 5.03 GB |
 | `candles` | 2.6 GB / 32,544 rows |
 | `candles_5m` | 1.5 GB / 263,463 rows |
-| `portfolio_stats` | 685 MB / 3.3M rows (**persistent — never trim, user override**) |
+| `portfolio_stats` | 696 MB / 3.3M rows (**persistent — never trim, user override**) |
 | `funding_rates` | 272 MB / 5,625 rows |
-| `reconciliation_log` | 14 MB / ~19 live (bloat — VACUUM FULL candidate) |
+| `reconciliation_log` | 14 MB / ~19 live (bloat — VACUUM FULL candidate, F-11) |
 | `live_trades` | 280 KB / 122 rows |
 | `order_events` | 512 KB / 21 rows |
 
@@ -34,48 +43,49 @@ This document is the operational execution runbook for WS-1 Stages 2 + 3. The st
 
 | Metric | Value | Notes |
 | --- | ---: | --- |
-| Filesystem | `/dev/nvme0n1p6` | 322 GB total, **23 GB free (93% used)** — hard constraint for Stage 3 |
+| Filesystem | `/dev/nvme0n1p6` | 322 GB total, **39 GB free (88% used)** — improved over v1's 23 GB after backup rotation |
 | `data/postgres/` | (root-owned UID 70) | live PG data |
-| `data/postgres-wal/` | empty, root-owned | **orphan — Stage 1 should have deleted, reappeared on next compose up. F-9.** |
+| `data/postgres-wal/` | empty, root-owned | **orphan — Stage 1c removes. F-9.** |
 | `backups/hourly/` | **12 GB** (24 dumps × 500 MB) | pg_dump tier |
 | `backups/daily/` | 1.9 GB | pg_dump tier |
-| `backups/weekly/` | empty | pg_dump tier (no weekly cycle yet) |
-| `backups/nautilus_pg_1777228334.dump` | 447 MB (Apr 26) | **orphan — pre-WS-2.1, manual dump, candidate for cleanup. F-9.** |
+| `backups/nautilus_pg_1777228334.dump` | 447 MB (Apr 26) | **orphan — pre-WS-2.1, candidate for cleanup. F-9.** |
 
-### Backup cron (host crontab)
+### Backup cron
 
-```
+```cron
 0 * * * *    pg-backup.sh hourly      → backups/hourly/   keep 24
 30 0 * * *   pg-backup.sh daily       → backups/daily/    keep 7
 0 2 * * 0    pg-backup.sh weekly      → backups/weekly/   keep 4
 ```
 
-Plus stale V2 cron entries (still active, pointing at the deprecated `Nautilus_Trader_V2_Dev_nt_core_integration` tree):
+Plus stale V2 cron entries (still firing despite V2 stack having no running containers):
 
-```
+```cron
 0 3 * * *    .../V2_Dev/ops/postgresql/backup.sh
 */5 * * * *  .../V2_Dev/ops/scripts/watchdog.sh
 0 9 * * *    .../V2_Dev/ops/scripts/c4_daily_health.sh
 ```
 
-**F-10 — review and likely remove these V2 cron entries; deprecated stack but cron still firing.**
+**F-10 — review and remove these V2 cron entries; deprecated stack but cron still firing.**
 
 ### pgBackRest
 
-Not installed on host. `apt list --installed | grep pgbackrest` returns empty.
+Not installed on host. Will be installed **inside the postgres container** via derived image `nt-v3-postgres:16-pgbr` (see Stage 3a).
 
-### Disk-pressure math for Stage 3
+### Disk-pressure math
 
 | Item | Estimated size |
 | --- | ---: |
-| pgBackRest full backup (zst-compressed 5.1 GB DB) | ~1.5–2 GB |
-| WAL accumulation (1 week) | ~3–5 GB (busy DB; budget high) |
-| pgBackRest archive total at retention `full=2 diff=7` | ~6–10 GB peak |
-| Headroom needed during transition (both pg_dump + pgBackRest) | **~10 GB minimum** |
-| Available headroom (raw) | 23 GB |
-| Available after pre-stage hygiene (see below) | ~33 GB |
+| pgBackRest full backup (zst-compressed 5 GB DB, process-max=4) | ~1.5–2 GB |
+| Diff backups (7 daily × ~200–400 MB) | 1.4–2.8 GB |
+| WAL archive (compressed by zst, async push) | ~3–6 GB/week peak |
+| pgBackRest archive total at retention `full=2 diff=7 archive=2` | **~8–12 GB peak** (transient ~14 GB during fresh-full window) |
+| Available headroom (raw) | 39 GB |
+| Available after pre-stage hygiene | ~48 GB |
 
-Stage 3 is feasible **only after pre-stage disk hygiene**. No shortcut.
+Stage 3 is feasible **after pre-stage disk hygiene**. Margin is fine.
+
+**Note**: WAL generation is dominated by hourly candle inserts to `candles` (2.6 GB) + `candles_5m` (1.5 GB). Realistic raw WAL rate ≈ 1.5–3 GB/day; zst-compressed by archive-async ≈ ~3-6 GB/week archive growth. Confirm by sampling `pg_stat_wal` for 1 hour after Stage 3e.
 
 ---
 
@@ -83,20 +93,32 @@ Stage 3 is feasible **only after pre-stage disk hygiene**. No shortcut.
 
 The strategic plan has an implicit interlock: **Stage 2 trim cannot run for real until Stage 4 (Parquet writer) verifies cold-tier writes.** This means:
 
-- **In scope for this plan**: Stage 0 pre-flight, Stage 1 disk hygiene, Stage 3 pgBackRest, Stage 2 **dry-run only**.
-- **Out of scope** (deferred to a follow-up plan after Stage 4 lands): Stage 2 first real trim, Stage 5 (decommission pg_dump), Stage 6 (restore drill).
+- **In scope for this plan**: Stage 0 pre-flight, Stage 1 disk hygiene (limited subset), Stage 3 pgBackRest, Stage 2 **dry-run only**, post-soak retention cut.
+- **Out of scope** (deferred to a follow-up plan after Stage 4 lands): Stage 2 first real trim, Stage 5 (decommission pg_dump), Stage 6 (full restore drill).
 
 Linear order:
 
-```
-Stage 0: Pre-flight verification              (read-only)
-Stage 1: Pre-stage disk hygiene               (pg_dump retention reduction + orphan cleanup)
-Stage 3: pgBackRest install + configure       (mutates PG config, restarts container)
-Stage 2: Hot-tier retention dry-run           (read-only WHERE clause inspection)
-Stage 7: Soak + finalize                      (24h watch, then commit)
+```text
+Stage 0:   Pre-flight verification               (read-only)
+Stage 1:   Pre-stage disk hygiene                (orphan cleanup + V2 cron + WAL-prune block strip)
+                                                 NB: hourly retention cut moved to POST-soak
+Stage 3:   pgBackRest (in-container)             Build image → compose mutate → start →
+                                                 stanza-create → flip archive_command →
+                                                 first full → systemd timers → restore drill
+Stage 2:   Hot-tier retention DRY-RUN ONLY       (read-only WHERE clause inspection)
+Stage 7:   Soak + finalize                       (24h watch, then commit)
+Stage 8:   Post-soak retention cut               (24→6, after pgBackRest verified)
 ```
 
-(The "Stage 1" inside this plan is a **disk-hygiene pre-stage**, not the original WS-1 Stage 1 which was the WAL-archive kill in commit `a2eceba`.)
+---
+
+## Operator decisions to resolve before Stage 0 GO
+
+1. **V2 stack deprecation**: are the 3 V2 cron entries safe to remove? (No V2 docker containers running, but cron still firing daily.)
+2. **pgBackRest encryption**: opt in or default off? **Recommendation: off** (adds complexity; can be retrofit later).
+3. **Container restart timing**: pgBackRest provisioning involves a postgres container restart in Stage 3e (image rebuild). 4 strategy containers will reconnect cleanly per WS-2.1 reconciliation; expect ~15–30 sec PG downtime. Acceptable window?
+4. **`apt install pgbackrest` on host (optional convenience)**: defer until needed, or install now for restore-from-host? **Recommendation: defer** — in-container pgbackrest is sufficient for Stage 3 acceptance; host install adds zero functional value until a Docker-broken restore scenario.
+5. **Stage 3 abort criteria + decision-maker** (NEW v2): if Stage 3e (build+up) succeeds but 3f (stanza-create) fails, do we (a) immediately revert compose to pre-stage3 backup and rollback, or (b) hold compose state and troubleshoot in-place? Default rollback path = `cp docker-compose.yml.pre-stage3.bak docker-compose.yml && docker compose up -d postgres`. Decision-maker = operator.
 
 ---
 
@@ -104,13 +126,14 @@ Stage 7: Soak + finalize                      (24h watch, then commit)
 
 **Goal**: confirm starting state matches assumptions; fail fast if drift.
 
-- [ ] Confirm git state: `Test` branch, last commit on storage scaffolding is `a2eceba`
-- [ ] Confirm DB size unchanged (~5.1 GB)
+- [ ] Confirm git state: `Test` branch, last commit `11cb589` (or later)
+- [ ] Confirm DB size unchanged (~5 GB)
 - [ ] Confirm pg_dump cron healthy (last hourly within 65 min)
-- [ ] Confirm postgres container healthy + `archive_mode = off`
-- [ ] Confirm pgBackRest **NOT** installed (otherwise re-plan)
+- [ ] Confirm postgres container healthy + `archive_mode = off` + `wal_level = replica`
+- [ ] Confirm pgBackRest **NOT** in postgres container (`docker exec nt-v3-postgres which pgbackrest` returns not-found) and **NOT** on host
 - [ ] Confirm 4 strategy containers still on `7f18f7ac6998`
-- [ ] Audit V2 cron entries — is the V2 stack still in use? (likely no — confirm with operator before removal)
+- [ ] Audit V2 cron entries — operator confirms V2 deprecation
+- [ ] `docker compose config` validates current YAML
 
 **Validation gate**: all confirmations green. Operator GO required to proceed.
 
@@ -120,34 +143,26 @@ Stage 7: Soak + finalize                      (24h watch, then commit)
 
 ## Stage 1 — Pre-stage disk hygiene
 
-**Goal**: free ~10 GB of disk to make Stage 3 feasible without external storage.
+**Goal**: remove orphans + stale cron without touching pg_dump retention. The retention cut (24→6) is deferred to Stage 8 (post-soak) so we never have a window of degraded backup coverage during the Stage 3 transition.
 
-### 1a. Reduce pg_dump hourly retention 24 → 6
-
-Reduces hourly tier from 12 GB to ~3 GB. 6 hours of pg_dump granularity is sufficient given pgBackRest will land in Stage 3 with continuous WAL.
-
-- [ ] Edit `scripts/pg-backup.sh` — change `KEEP=24` to `KEEP=6` for `hourly` tier
-- [ ] Manually trigger one cycle: `bash scripts/pg-backup.sh hourly` (or wait for next 0:00:55 cycle)
-- [ ] Verify: `ls backups/hourly | wc -l` returns 6
-- [ ] Verify: `du -sh backups/hourly` returns ~3 GB
-- [ ] Confirm available disk: `df -h /home/neelesh` — expect ~32 GB free
-
-### 1b. Remove orphan dump
+### 1a. Remove orphan dump (F-9 part 1)
 
 - [ ] Verify orphan: `ls -la backups/nautilus_pg_1777228334.dump` is from Apr 26 (pre-WS-2.1)
-- [ ] Confirm with operator before deletion (it's 447 MB, harmless to keep but useless)
-- [ ] `rm backups/nautilus_pg_1777228334.dump`
+- [ ] `rm backups/nautilus_pg_1777228334.dump` (447 MB)
 
-### 1c. Remove orphan postgres-wal dir (F-9 part 1)
+### 1b. Remove orphan postgres-wal dir (F-9 part 2)
 
 - [ ] Verify: `ls -la data/postgres-wal` shows empty + root-owned
 - [ ] `sudo rmdir data/postgres-wal` (or via alpine container; needs root)
-- [ ] Edit `scripts/setup-host-dirs.sh` — confirm postgres-wal creation already removed (it should be per Stage 1's commit `a2eceba`); if it's been re-added by someone, remove it again
-- [ ] Verify next compose up doesn't recreate the dir
+- [ ] Verify next compose up doesn't recreate the dir (re-check `scripts/setup-host-dirs.sh` — Stage 1 commit `a2eceba` should have removed creation)
 
-### 1d. Audit + remove stale V2 cron entries (F-10)
+### 1c. Strip dead WAL-prune block from pg-backup.sh (F-9 part 3)
 
-**Conditional on operator confirming V2 stack is fully deprecated.**
+- [ ] Edit `scripts/pg-backup.sh` — delete lines 113–125 (the `if [[ "$TIER" == "daily" ]]; then ... find /v -type f ! -newer ...` block). It targets `data/postgres-wal/` which is being removed in 1b and was orphaned by Stage 1's `archive_mode=off`. Block silently swallows errors via `2>/dev/null` but spams logs.
+
+### 1d. Remove stale V2 cron entries (F-10)
+
+**Conditional on operator confirming V2 stack is fully deprecated (Q1).**
 
 - [ ] Operator confirms V2 stack is no longer used
 - [ ] Edit crontab: remove the 3 V2 entries
@@ -155,141 +170,211 @@ Reduces hourly tier from 12 GB to ~3 GB. 6 hours of pg_dump granularity is suffi
 
 ### 1e. Commit
 
-- [ ] One commit: `chore(storage): pre-pgbackrest disk hygiene — reduce hourly retention 24→6 + remove orphans`
+- [ ] One commit: `chore(storage): pre-pgbackrest hygiene — orphan cleanup + dead WAL-prune block + stale V2 cron`
 
-**Validation gate**: `df -h /home/neelesh` shows ≥30 GB free. pg-backup.log continues to log successful hourly dumps. No errors in cron.log since the change.
+**NOTE — what is NOT in Stage 1 (changed from v1)**:
+Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we keep full pg_dump backup coverage during Stage 3 transition. Only after 24-hour soak verifies pgBackRest is operational do we cut hourly retention.
+
+**Validation gate**: `df -h /home/neelesh` shows ≥40 GB free. pg-backup.log continues to log successful hourly dumps. No errors in cron.log since the change.
 
 **Rollback**:
-- 1a: revert `KEEP=24` in pg-backup.sh; next 6 cycles will rebuild the 12 GB tier.
-- 1b: orphan dump is gone but harmless; not recoverable.
-- 1c: `mkdir data/postgres-wal` (still empty; reversible).
-- 1d: re-add V2 cron entries from CUTOVER_PORT_LOG.md history.
+- 1a: orphan dump is gone but harmless; not recoverable.
+- 1b: `mkdir data/postgres-wal` (still empty; reversible).
+- 1c: `git restore scripts/pg-backup.sh`.
+- 1d: re-add V2 cron entries.
 
 ---
 
-## Stage 3 — pgBackRest live mirror
+## Stage 3 — pgBackRest live mirror (in-container)
 
-**Goal**: pgBackRest installed, configured, first full backup taken, WAL streaming, all on host. **NO change to PG container yet** beyond the new `archive_command` and the `pgbackrest` user.
+**Goal**: pgBackRest installed in the postgres container via derived image, configured, first full backup taken, WAL streaming, all backups invoked from host systemd timers via `docker exec`. Local socket peer auth (no password, no pg_hba.conf change).
 
-### 3a. Host install
+### 3a. Pre-Stage 3 setup
 
-- [ ] `sudo apt update && sudo apt install pgbackrest postgresql-client-16` (host)
-- [ ] Verify version: `pgbackrest version` returns ≥2.45 (16-compatible)
-- [ ] `sudo mkdir -p /var/backup/pg /var/log/pgbackrest /etc/pgbackrest`
-- [ ] `sudo chown -R postgres:postgres /var/backup/pg /var/log/pgbackrest`
+- [ ] Backup compose: `cp docker-compose.yml docker-compose.yml.pre-stage3.bak`
+- [ ] Confirm `secrets/.gitignore` blanket rule covers any future secret files (review before any potential addition)
+- [ ] Create host bind-mount dirs:
+  - [ ] `mkdir -p data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest`
+  - [ ] `sudo chown -R 70:70 data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest` (UID 70 = postgres user inside container)
 
-### 3b. PG-side init (idempotent SQL bootstrap)
+### 3b. Derived image
 
-- [ ] Add `postgres/init/30_pgbackrest.sql` (PG runs `*.sql` in init dir on first start; idempotent guards required since DB exists):
+- [ ] Write `postgres/Dockerfile`:
 
-  ```sql
-  -- Idempotent: only creates if missing
-  DO $$
-  BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='pgbackrest') THEN
-      CREATE USER pgbackrest WITH REPLICATION;
-    END IF;
-  END $$;
-  GRANT pg_read_all_data TO pgbackrest;
+  ```dockerfile
+  FROM postgres:16-alpine
+  RUN apk add --no-cache pgbackrest
   ```
 
-- [ ] Since PG is already initialized, run the same SQL manually on the live container instead of relying on init script:
+- [ ] Verify pgbackrest version after build: target ≥2.45 for PG 16. (Alpine apk version typically tracks recent.)
 
-  ```bash
-  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -f /docker-entrypoint-initdb.d/30_pgbackrest.sql
-  ```
+### 3c. pgbackrest.conf
 
-- [ ] Set `pgbackrest` user password via `\password pgbackrest` interactively, write to `secrets/pgbackrest_password.secret` (mode 600)
-
-### 3c. Compose-side: enable archive_command
-
-- [ ] Edit `docker-compose.yml` postgres service `command:` — uncomment `archive_mode=on` line + add `archive_command='pgbackrest --stanza=nt-v3 archive-push %p'`
-- [ ] Confirm `wal_level=replica` (already set per `a2eceba` rationale)
-- [ ] Add `max_wal_senders=3` and `max_replication_slots=3` to `command:` line
-- [ ] Add pg_hba.conf entry via init script: `host replication pgbackrest 127.0.0.1/32 scram-sha-256`
-- [ ] **DO NOT restart yet** — finish 3d first so archive_command points to a valid stanza
-
-### 3d. pgBackRest config
-
-- [ ] Write `/etc/pgbackrest/pgbackrest.conf` (root-owned, 644):
+- [ ] Write `postgres/pgbackrest.conf` (will be bind-mounted into container):
 
   ```ini
   [global]
-  repo1-path=/var/backup/pg
+  repo1-path=/var/lib/pgbackrest
   repo1-retention-full=2
   repo1-retention-diff=7
+  repo1-retention-archive=2
+  repo1-retention-archive-type=full
+  repo1-bundle=y
+  repo1-block=y
   compress-type=zst
   compress-level=3
+  process-max=4
+  start-fast=y
+  archive-async=y
+  spool-path=/var/spool/pgbackrest
   log-level-file=info
+  log-level-console=warn
   log-path=/var/log/pgbackrest
 
+  [global:archive-push]
+  process-max=2
+
   [nt-v3]
-  pg1-host=localhost
+  pg1-path=/var/lib/postgresql/data/pgdata
   pg1-port=5432
-  pg1-user=pgbackrest
+  pg1-user=nt_trading_ops
   pg1-database=nt_trading
   ```
 
-- [ ] Optional: encryption at rest. Defer to operator decision (`repo1-cipher-type=aes-256-cbc` + passphrase secret). **Default off — opt-in only.**
+  Notes:
+  - `pg1-host` is omitted — pgBackRest connects via local Unix socket inside the container using peer auth.
+  - No password file, no `pg_hba.conf` change required.
+  - Encryption optional (deferred per Q2).
 
-### 3e. Restart PG to pick up new archive_command
+### 3d. docker-compose.yml mutation
 
-- [ ] `docker compose up -d postgres` (will restart container)
+- [ ] Edit postgres service:
+  - [ ] Replace `image: postgres:16-alpine` with `build: ./postgres`
+  - [ ] Add bind-mounts under `volumes:`:
+    - `./data/pgbackrest-repo:/var/lib/pgbackrest`
+    - `./data/pgbackrest-spool:/var/spool/pgbackrest`
+    - `./logs/pgbackrest:/var/log/pgbackrest`
+    - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
+  - [ ] Add `command:` flags (PRESERVE existing `wal_level=replica`):
+    - `-c archive_mode=on`
+    - `-c archive_timeout=60`
+    - `-c max_wal_senders=3`
+    - `-c archive_command=/bin/true` ← **safe stub, flipped to real command in 3f after stanza-create**
+- [ ] `docker compose config` — validate YAML
+
+### 3e. Bring up + healthcheck
+
+- [ ] Pre-restart sanity: confirm no in-flight strategy orders or active reconciliation cycles (`docker logs nt-v3-at-v11-ho --since 60s | grep -i reconciliation`)
+- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; 4 strategy containers will briefly disconnect and reconnect — acceptable per WS-2.1)
 - [ ] Wait healthcheck: `docker exec nt-v3-postgres pg_isready` returns ready
-- [ ] Verify `archive_mode = on` and `archive_command` includes `pgbackrest`
-- [ ] Watch postgres logs for archive errors: `docker logs -f nt-v3-postgres | grep -i archive` (expect either success or "stanza not found" until 3f)
+- [ ] Verify `archive_mode = on` and `archive_command = /bin/true` (placeholder)
+- [ ] Verify pgbackrest available in container: `docker exec nt-v3-postgres pgbackrest version`
+- [ ] Watch postgres logs for errors: `docker logs --tail 100 nt-v3-postgres`
 
-### 3f. Initialize stanza + first full backup
+### 3f. Stanza-create + flip archive_command + first full backup
 
-- [ ] `sudo -u postgres pgbackrest --stanza=nt-v3 stanza-create`
-- [ ] `sudo -u postgres pgbackrest --stanza=nt-v3 check`
-- [ ] `sudo -u postgres pgbackrest --stanza=nt-v3 backup --type=full`
-- [ ] Verify: `pgbackrest --stanza=nt-v3 info` shows full backup, ~1.5–2 GB compressed
-- [ ] Verify WAL archiving: `ls /var/backup/pg/archive/nt-v3/16-1/` shows recent segments
+Order is critical to avoid WAL accumulation between PG-up and archive_command going live:
 
-### 3g. Systemd timers for scheduled backups
+- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
+- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 check`
+- [ ] Flip archive_command (no PG restart needed; `pg_reload_conf` is sufficient):
 
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer` — weekly Sundays 03:00
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.timer` — daily 03:00 (except Sunday)
-- [ ] Write matching `.service` units that exec `pgbackrest --stanza=nt-v3 backup --type=full|diff`
+  ```bash
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading <<'SQL'
+  ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';
+  SELECT pg_reload_conf();
+  SQL
+  ```
+
+- [ ] Verify: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_command;"` returns the pgbackrest line
+- [ ] Trigger a manual WAL switch to test archive flow: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_switch_wal();"`
+- [ ] Verify segment in archive: `ls data/pgbackrest-repo/archive/nt-v3/16-1/`
+- [ ] First full backup: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+- [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full backup, ~1.5–2 GB
+
+### 3g. Systemd timers (host)
+
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.service`:
+
+  ```ini
+  [Unit]
+  Description=pgBackRest weekly full backup (in-container exec)
+  After=docker.service
+
+  [Service]
+  Type=oneshot
+  ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
+  ```
+
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer`:
+
+  ```ini
+  [Unit]
+  Description=Weekly full pgBackRest backup
+
+  [Timer]
+  OnCalendar=Sun *-*-* 03:00:00
+  Persistent=true
+
+  [Install]
+  WantedBy=timers.target
+  ```
+
+- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.service` + `.timer`:
+  - `OnCalendar=Mon..Sat *-*-* 03:00:00`
+  - `Conflicts=pgbackrest-backup-full.service`
+  - `ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff`
+  - Optional: pre-script that escalates to `--type=full` if last full > 8 days
+
 - [ ] `sudo systemctl daemon-reload`
 - [ ] `sudo systemctl enable --now pgbackrest-backup-full.timer pgbackrest-backup-diff.timer`
 - [ ] `systemctl list-timers | grep pgbackrest` confirms next-run
 
-### 3h. Restore drill to scratch dir (verify-before-trust)
+### 3h. Disk-pressure circuit breaker (NEW v2)
 
-- [ ] `sudo mkdir -p /var/tmp/pg-restore-test`
-- [ ] `sudo -u postgres pgbackrest --stanza=nt-v3 --pg1-path=/var/tmp/pg-restore-test restore`
-- [ ] Verify restored cluster directory is populated and looks valid (don't try to start it)
-- [ ] `sudo rm -rf /var/tmp/pg-restore-test`
+- [ ] Write `scripts/disk-watch.sh`:
+  - if `df /home/neelesh | tail -1 | awk '{print $4}'` < 10 GB → log critical + send Telegram alert via existing relay
+  - optional auto-action: `pgbackrest expire --stanza=nt-v3` to enforce retention if new backups are blocked
+- [ ] Add cron line: `*/30 * * * * bash scripts/disk-watch.sh >> logs/backups/disk-watch.log 2>&1`
+- [ ] Test by running `bash scripts/disk-watch.sh` once with verbose flag
 
-### 3i. Helper script
+### 3i. Restore drill
 
-- [ ] Write `scripts/pgbackrest-restore.sh` — wrapper around `pgbackrest restore` with safety prompts (don't ever overwrite live `data/postgres/` without `--force`)
+- [ ] `docker exec nt-v3-postgres mkdir -p /tmp/pg-restore-test` (in-container scratch)
+- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 --pg1-path=/tmp/pg-restore-test restore`
+- [ ] Verify restored cluster directory populated and looks valid (don't try to start it)
+- [ ] `docker exec nt-v3-postgres rm -rf /tmp/pg-restore-test`
+
+### 3j. Helper script
+
+- [ ] Write `scripts/pgbackrest-restore.sh` — host-side wrapper that calls `docker exec nt-v3-postgres pgbackrest restore` with safety prompts (confirm path, confirm overwrite intent)
 - [ ] Make executable
 
-### 3j. Commit
+### 3k. Commit
 
-- [ ] One commit: `feat(storage): pgBackRest live mirror + base backups on host (WS-1 Stage 3)`
-- [ ] Files touched: `docker-compose.yml`, `postgres/init/30_pgbackrest.sql`, `scripts/pgbackrest-restore.sh`, `secrets/.gitignore` entry for `pgbackrest_password.secret`
+- [ ] One commit: `feat(storage): pgBackRest in-container archive + host systemd timers (WS-1 Stage 3)`
+- [ ] Files touched: `postgres/Dockerfile` (NEW), `postgres/pgbackrest.conf` (NEW), `docker-compose.yml`, `scripts/pgbackrest-restore.sh` (NEW), `scripts/disk-watch.sh` (NEW), `scripts/install-backup-cron.sh` (add disk-watch line)
 
 **Validation gate**:
-- `pgbackrest --stanza=nt-v3 info` shows 1 full backup
-- WAL segments appearing in `/var/backup/pg/archive/`
+- `pgbackrest info` shows 1 full backup
+- WAL segments appearing in `data/pgbackrest-repo/archive/nt-v3/16-1/`
 - Restore-to-scratch succeeded
 - Both systemd timers enabled and `list-timers` shows next-run
+- Disk-watch cron line present
+- 4 strategy containers reconnected after PG restart, log-truth recon cycles still firing every minute
 
-**Rollback**:
-- Comment out `archive_mode` and `archive_command` in compose, restart PG → pgBackRest archive flow stops, no impact to running DB
-- `systemctl disable --now pgbackrest-backup-*.timer`
-- `apt remove pgbackrest` (optional)
-- `/var/backup/pg/` artifacts can stay or be removed
+**Rollback (if 3e/3f fail)**:
+- Stop systemd timers if enabled
+- `cp docker-compose.yml.pre-stage3.bak docker-compose.yml`
+- `docker compose up -d postgres` (reverts to plain postgres:16-alpine, archive_mode=off)
+- `rm -rf data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest` (or keep for forensics)
+- Revert any pg-backup.sh / cron changes (if Stage 1 already committed, leave; reverting is optional)
 
 ---
 
 ## Stage 2 — Hot-tier retention DRY-RUN ONLY
 
-**Goal**: produce the would-trim row counts and validate retention semantics, **without** any DELETE. Real trim is deferred until Stage 4 Parquet writer is in place.
+**Goal**: produce the would-trim row counts and validate retention semantics, **without** any DELETE. Real trim is deferred until Stage 4 (Parquet writer) is in place.
 
 ### 2a. Document target retention windows
 
@@ -321,7 +406,7 @@ Reduces hourly tier from 12 GB to ~3 GB. 6 hours of pg_dump granularity is suffi
 
 - [ ] `bash scripts/hot-tier-trim.sh --dry-run`
 - [ ] Capture output to `docs/_artifacts/ws1-stage2-dryrun-<DATE>.txt`
-- [ ] Confirm counts make sense (e.g., candles older than 180d should be ~half the table given current span)
+- [ ] Confirm counts make sense
 
 ### 2d. Commit
 
@@ -333,20 +418,37 @@ Reduces hourly tier from 12 GB to ~3 GB. 6 hours of pg_dump granularity is suffi
 
 ---
 
-## Stage 7 — Soak + finalize
+## Stage 7 — Soak
 
 **Goal**: 24-hour observation that pgBackRest archive flow is stable and PG performance is unaffected.
 
-- [ ] T+0: complete Stage 3 commit
-- [ ] T+1h: confirm WAL segments accumulating in archive (`ls -lt /var/backup/pg/archive/nt-v3/16-1/ | head`)
+- [ ] T+0: complete Stage 3k commit
+- [ ] T+1h: confirm WAL segments accumulating in archive (`ls -lt data/pgbackrest-repo/archive/nt-v3/16-1/ | head`)
 - [ ] T+1h: confirm strategy containers still healthy + log_truth recon cycles still firing
+- [ ] T+1h: confirm pgbackrest spool dir not growing unbounded (`du -sh data/pgbackrest-spool/`)
 - [ ] T+24h: confirm at least 1 successful diff backup ran via systemd timer
 - [ ] T+24h: confirm `pgbackrest info` shows full + at least 1 diff
-- [ ] T+24h: review host disk — pgBackRest archive should be ~6–8 GB total
+- [ ] T+24h: review host disk — pgBackRest archive should be ~6–12 GB total
+- [ ] T+24h: confirm disk-watch cron has not fired any alerts
+
+**No changes committed during this stage.**
+
+---
+
+## Stage 8 — Post-soak retention cut + finalize (NEW v2 — was Stage 7's tail)
+
+**Goal**: now that pgBackRest is verified operational, reduce pg_dump hourly retention to 6 (from 24) to reclaim ~9 GB. This step was deferred from Stage 1a in v1 to avoid creating a backup gap during Stage 3 transition.
+
+- [ ] Edit `scripts/pg-backup.sh` — change `KEEP=24` to `KEEP=6` for `hourly` tier
+- [ ] Manually trigger one cycle or wait for next 0:00:55 cycle
+- [ ] Verify: `ls backups/hourly | wc -l` returns 6
+- [ ] Verify: `du -sh backups/hourly` returns ~3 GB
+- [ ] Confirm available disk: `df -h /home/neelesh` — expect ~48 GB free
 - [ ] Update `STORAGE_TIERING_PLAN.md` Stages 2-3 task lists with `[x]` marks
 - [ ] Update `HANDOVER_2026-05-01.md` workstream status: WS-1 Stage 2 + 3 ✅ DONE
 - [ ] Update memory `project_nt_v3_storage_tiering.md` with shipped state + remaining stages
 - [ ] CHANGELOG entry `[3.1.11] - WS-1 Stages 2 + 3` summarizing what shipped
+- [ ] Commit: `chore(storage): pg_dump hourly retention 24→6 + WS-1 Stage 2+3 docs finalize`
 
 ---
 
@@ -354,29 +456,19 @@ Reduces hourly tier from 12 GB to ~3 GB. 6 hours of pg_dump granularity is suffi
 
 | ID | Description | Severity | Notes |
 | --- | --- | --- | --- |
-| **F-9** | Orphan `data/postgres-wal/` dir + orphan `backups/nautilus_pg_1777228334.dump` (447 MB) | Low | Cleaned up in Stage 1 of this plan |
+| **F-9** | Orphan `data/postgres-wal/` dir + orphan `backups/nautilus_pg_1777228334.dump` (447 MB) + dead WAL-prune block in `pg-backup.sh` lines 113-125 | Low | Cleaned up in Stage 1 of this plan |
 | **F-10** | Stale V2 backup cron entries (`Nautilus_Trader_V2_Dev_*`) still firing daily | Low | Removed in Stage 1d after operator confirms V2 deprecation |
 | **F-11** | `reconciliation_log` 14 MB / 19 live tuples — bloat | Low | VACUUM FULL candidate; defer or bundle with F-8 investigation |
 
 ---
 
-## Blockers and open questions for operator
-
-Resolve before Stage 0 GO:
-
-1. **V2 stack deprecation**: are the V2 cron entries (`Nautilus_Trader_V2_Dev_nt_core_integration/...`) safe to remove, or is anything still consuming their output?
-2. **pgBackRest encryption**: opt in or default off? (recommendation: default off — adds complexity; can be retrofit later)
-3. **External-disk option for `/var/backup/pg/`**: keep on `/dev/nvme0n1p6` (default) or mount a separate disk? With Stage 1 hygiene we have ~33 GB free, so default is feasible. Confirm.
-4. **Stage 3 timing**: pgBackRest setup involves a postgres container restart. Acceptable window? (4 strategy containers will reconnect cleanly per WS-2.1 reconciliation; ~10 sec downtime.)
-
----
-
-## Out of scope (deferred to follow-up plan)
+## Out of scope (deferred to follow-up plans)
 
 - Stage 4 (Parquet cold-tier writer) — depends on path config + Python tooling decisions
 - Stage 2 first real trim — gated by Stage 4 verify-before-destroy
 - Stage 5 (decommission pg_dump) — gated by Stage 3 + Stage 4 + 24 h soak
-- Stage 6 (restore drill) — full-disaster simulations; needs separate scheduled window
+- Stage 6 (full-disaster restore drill) — needs separate scheduled window
+- Host-side `apt install pgbackrest` — defer until Docker-broken restore scenario actually requires it
 
 ---
 
@@ -386,18 +478,36 @@ After full execution, the following will exist on disk:
 
 | Path | Purpose |
 | --- | --- |
-| `/etc/pgbackrest/pgbackrest.conf` | pgBackRest config (host) |
+| `postgres/Dockerfile` (NEW) | Derived PG 16 image with pgbackrest |
+| `postgres/pgbackrest.conf` (NEW) | pgBackRest config (bind-mounted into container) |
+| `data/pgbackrest-repo/` (NEW dir) | pgBackRest archive (≥1 full + WAL) |
+| `data/pgbackrest-spool/` (NEW dir) | archive-async spool |
+| `logs/pgbackrest/` (NEW dir) | pgBackRest log files |
 | `/etc/systemd/system/pgbackrest-backup-{full,diff}.{timer,service}` | scheduled backups |
-| `/var/backup/pg/` | pgBackRest repo (≥1 full backup + WAL) |
-| `secrets/pgbackrest_password.secret` | pgbackrest user password (gitignored) |
-| `postgres/init/30_pgbackrest.sql` | replication user bootstrap |
-| `postgres/init/32_retention_policy.sql` | retention windows (comments) |
-| `scripts/pgbackrest-restore.sh` | restore wrapper |
-| `scripts/hot-tier-trim.sh` | retention script (dry-run mode only) |
-| Updated: `docker-compose.yml`, `scripts/pg-backup.sh` |  |
+| `scripts/pgbackrest-restore.sh` (NEW) | restore wrapper |
+| `scripts/disk-watch.sh` (NEW) | disk-pressure circuit breaker |
+| `scripts/hot-tier-trim.sh` (NEW) | retention script (dry-run mode only) |
+| `postgres/init/32_retention_policy.sql` (NEW) | retention windows (comments) |
+| Updated: `docker-compose.yml`, `scripts/pg-backup.sh`, `scripts/install-backup-cron.sh` |  |
 
-3 commits total expected on `Test`:
+3 commits expected on `Test`:
 
-1. `chore(storage): pre-pgbackrest disk hygiene — reduce hourly retention 24→6 + remove orphans`
-2. `feat(storage): pgBackRest live mirror + base backups on host (WS-1 Stage 3)`
+1. `chore(storage): pre-pgbackrest hygiene — orphan cleanup + dead WAL-prune block + stale V2 cron`
+2. `feat(storage): pgBackRest in-container archive + host systemd timers (WS-1 Stage 3)`
 3. `feat(storage): hot-tier retention dry-run script + retention SQL stub (WS-1 Stage 2 dry-run)`
+
+Then post-soak:
+
+4. `chore(storage): pg_dump hourly retention 24→6 + WS-1 Stage 2+3 docs finalize`
+
+---
+
+## Audit trail
+
+This plan was reviewed by a 3-agent RuFlo hierarchical swarm on 2026-05-01:
+
+- `stage0-verifier` (tester) — verified pre-flight assumptions; PASS with favorable disk-pressure drift
+- `plan-auditor` (reviewer) — found 3 H-severity issues + 5 M-severity in v1
+- `pgbackrest-architect` (devops) — caught the in-container architecture blocker
+
+All findings are folded into v2 above. Audit memory: `arch::ws1-stage2-3-plan-audit-findings`.
