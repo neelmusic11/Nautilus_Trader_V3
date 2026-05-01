@@ -284,7 +284,7 @@ care:
    `test_generate_position_status_reports_prefers_usdt_pair_for_ambiguous_spot_wallet_balance`.
 4. **Verify on canary** before fleet rollout: deploy to a single
    strategy container, watch `reconciliation_log` for `MISSED_INSERTED`
-   rows over a 2 hour soak.
+   rows over a 2-hour soak.
 
 ### When to retire this patch
 
