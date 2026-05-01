@@ -7,6 +7,72 @@ Dates: UTC
 
 ---
 
+## [3.1.9] — 2026-05-01
+
+### WS-3 Phase 1 prep — Stablecoin filter at the spot adapter (root-cause fix)
+
+Closes the root cause of the 2026-04-30 stablecoin pollution incident covered by
+`[3.1.8]`. WS-2 mitigated the symptom by filtering stablecoin
+`PositionStatusReport`s at TWO sites in the bridge (capture path +
+projection path). NT Cache itself was still being populated by NT-core's
+`ExecutionEngine.reconcile_state()` — bridge filters kept PG `live_trades`
+clean but `cache.positions_open()` retained synthetic USDC/USDTUSD `Position`
+objects.
+
+These ghost Cache entries are invisible today but would surface in
+`nautilus_positions` once WS-3 Phase 1 enables `CachePostgresDatabase`. This
+release closes that gap by extending the spot adapter to skip stablecoin
+base currencies at the source.
+
+#### Changes
+
+- `nautilus_core/nautilus_trader/adapters/binance/spot/execution.py`
+  - Added module constant `_STABLECOIN_BASE_CURRENCIES = frozenset({USDC,
+    USDT, BUSD, FDUSD, DAI, TUSD, USDP, USD})`
+  - Filter in `_wallet_balances_by_currency` — stablecoin assets never enter
+    the wallet dict
+  - Filter in `_candidate_spot_report_instruments` — stablecoin base
+    currencies never become candidate trading instruments
+- `nautilus_core/crates/adapters/binance/src/spot/execution.rs` mirrors the
+  Python with `is_stablecoin_base_currency()` matched against the same set
+- `nautilus_core/PATCHES.md` (new file) — formal audit of the out-of-tree
+  patch against vendored NT-core v1.224.0, including the production breakage
+  chain caused by the original spot wallet→position synthesizer, WS-2
+  mitigation, and this commit's root-cause fix
+- `nautilus_core/VENDORED_FROM.md` corrected the "Modifications: None" claim
+  (was misleading — the spot adapter has been modified since `9301bb8`)
+- `nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py`
+  added `test_generate_position_status_reports_excludes_stablecoin_base_currencies`
+  asserting USDC=5000 emits zero reports while ETH=0.50 still does
+
+#### Other items in this release
+
+- `476df49` — synced NT-V3 `strategy_actor/shared/nui_bridge_actor.py` to the
+  canonical Strategies-repo bridge (5019 lines, includes WS-2 Stage 3
+  `_project_cache_to_pg` + stablecoin guards). The NT-V3 strategy_actor copy
+  is referenced only by `examples/` and was 567 lines behind canonical
+- `2f7e8b8` — bundled doc/test/security improvements:
+  - `runner/Dockerfile.ntcore-wheel` now SHA256-pins `rustup-init` (security
+    hardening — replaces piped `curl https://sh.rustup.rs | sh`)
+  - `scripts/start.sh` adds explicit `release-wheel` mode in case statement
+  - `nui/manager/manager.py` `reduce_position` now raises `HTTPException(409)`
+    on missing trade row or non-open status (real-money safety)
+  - test hardening across 4 test files
+- `48c1df3` — `nautilus_core/PATCHES.md` formal audit + VENDORED_FROM.md
+  correction (see above)
+
+#### Production rollout
+
+- Canary `nt-v3-ns4dca-ctl` restarted on new image at 2026-05-01 06:22 UTC.
+  Boot logs show 7 expected "Residual Position" warnings (AAVE, AXL, BLUR,
+  FIL, LA, STRK, ZRO) and **zero stablecoin residuals** — pre-deploy this
+  set would have additionally included USDC and USDTUSD synthetic positions
+- Rollback handle: `nt-v3-nautilus-runner:pre-stablecoin-filter` retained
+  pointing at SHA `7247e7e9...` for at least 30 days
+- Fleet rollout to remaining 3 strategies pending 30-min canary soak
+
+---
+
 ## [3.1.8] — 2026-05-01
 
 ### WS-2 Reconciliation Refactor (NT-core-native, INTERIM architecture)
