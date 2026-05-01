@@ -122,18 +122,59 @@ Stage 8:   Post-soak retention cut               (24→6, after pgBackRest verif
 
 ---
 
+## Working directory convention
+
+**All commands in this runbook assume `cd /home/neelesh/NT-V3` unless otherwise noted.** The plan uses repo-relative paths (e.g., `data/pgbackrest-repo/`, `scripts/pg-backup.sh`). Set this anchor at the start of every session before running any step.
+
+---
+
 ## Stage 0 — Pre-flight verification (read-only)
 
 **Goal**: confirm starting state matches assumptions; fail fast if drift.
 
-- [ ] Confirm git state: `Test` branch, last commit `11cb589` (or later)
-- [ ] Confirm DB size unchanged (~5 GB)
-- [ ] Confirm pg_dump cron healthy (last hourly within 65 min)
-- [ ] Confirm postgres container healthy + `archive_mode = off` + `wal_level = replica`
-- [ ] Confirm pgBackRest **NOT** in postgres container (`docker exec nt-v3-postgres which pgbackrest` returns not-found) and **NOT** on host
-- [ ] Confirm 4 strategy containers still on `7f18f7ac6998`
-- [ ] Audit V2 cron entries — operator confirms V2 deprecation
-- [ ] `docker compose config` validates current YAML
+- [ ] **Git state** — `Test` branch, last commit `11cb589` (or later):
+
+  ```bash
+  git -C /home/neelesh/NT-V3 status --short
+  git -C /home/neelesh/NT-V3 log --oneline -3
+  ```
+
+- [ ] **DB size** unchanged (~5 GB):
+
+  ```bash
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_size_pretty(pg_database_size('nt_trading'));"
+  ```
+
+- [ ] **pg_dump cron healthy** (last hourly within 65 min):
+
+  ```bash
+  tail -1 /home/neelesh/NT-V3/logs/backups/cron.log
+  # expect: timestamp within last 65 min, "ok: ... bytes →"
+  ```
+
+- [ ] **postgres healthy** + `archive_mode = off` + `wal_level = replica`:
+
+  ```bash
+  docker exec nt-v3-postgres pg_isready -U nt_trading_ops
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW wal_level;"
+  ```
+
+- [ ] **pgBackRest NOT installed** in container or on host:
+
+  ```bash
+  docker exec nt-v3-postgres which pgbackrest 2>&1   # expect: not found
+  which pgbackrest 2>&1                              # expect: not found
+  ```
+
+- [ ] **4 strategy containers on log-truth image**:
+
+  ```bash
+  docker ps --format '{{.Names}} {{.Image}}' | grep -E 'nt-v3-(ns4dca-ctl|s1-vd|s1-vd-v12-bidir|at-v11-ho)'
+  # all should show: nt-v3-nautilus-runner:latest (resolves to 7f18f7ac6998)
+  ```
+
+- [ ] **V2 cron audit confirmed by Q1 swarm pass**: 3 stale V2 cron entries are firing into the void (containers `nautilus-postgres`/`nautilus-redis`/etc. don't exist). V3 successors (`nt-v3-pg-backup` cron + `nt-v3-health-monitor` container) fully cover (or obsolete) each function. Stage 1d safe to proceed.
+- [ ] **Compose YAML validates**: `docker compose -f /home/neelesh/NT-V3/docker-compose.yml config >/dev/null && echo OK`
 
 **Validation gate**: all confirmations green. Operator GO required to proceed.
 
@@ -260,19 +301,30 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
     - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
   - [ ] Add `command:` flags (PRESERVE existing `wal_level=replica`):
     - `-c archive_mode=on`
-    - `-c archive_timeout=60`
     - `-c max_wal_senders=3`
     - `-c archive_command=/bin/true` ← **safe stub, flipped to real command in 3f after stanza-create**
+    - **NOT `archive_timeout`** — deliberately omitted. Adding `archive_timeout=60` here would force a WAL switch every 60s during the stub-active window (3e→3f), and each switch would silently "succeed" against `/bin/true` while pgBackRest never receives the segment. Those WAL records would be lost. `archive_timeout` is set via `ALTER SYSTEM` in 3f after the real archive_command is live.
 - [ ] `docker compose config` — validate YAML
+- [ ] `test -f postgres/Dockerfile` — confirm derived image build context exists before Stage 3e attempts the build
 
 ### 3e. Bring up + healthcheck
 
 - [ ] Pre-restart sanity: confirm no in-flight strategy orders or active reconciliation cycles (`docker logs nt-v3-at-v11-ho --since 60s | grep -i reconciliation`)
 - [ ] **NB**: this restart is _pre-stanza_ — `archive_command='/bin/true'` is the placeholder, so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
-- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; 4 strategy containers will briefly disconnect and reconnect — acceptable per WS-2.1)
-- [ ] Wait healthcheck: `docker exec nt-v3-postgres pg_isready` returns ready
-- [ ] Verify `archive_mode = on` and `archive_command = /bin/true` (placeholder)
-- [ ] Verify pgbackrest available in container: `docker exec nt-v3-postgres pgbackrest version`
+- [ ] **Strategy reconnect note**: 4 strategy containers will briefly disconnect (~15-30s) and reconnect. WS-2.1 log-truth bridge handles this cleanly — see [`RECONCILIATION_ARCHITECTURE.md §13`](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) for the reconnect contract (admitted-cache cold-start guard prevents wrongful orphan-close on the post-restart cycle).
+- [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; first build of `apk add pgbackrest` adds ~2-5 min)
+- [ ] **Build-wait loop** (compose `up -d --build` returns when container starts, NOT when PG accepts connections):
+
+  ```bash
+  until docker exec nt-v3-postgres pg_isready -U nt_trading_ops; do
+    echo "waiting for postgres..."
+    sleep 2
+  done
+  ```
+
+- [ ] Note: `archive_command='/bin/true'` is the safe stub; PG will NOT log "archive_command is not set" warnings against it (those only fire when archive_mode=on AND archive_command is empty/null). No phantom warnings to chase.
+- [ ] Verify `archive_mode = on` and `archive_command = /bin/true` (placeholder): `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"`
+- [ ] Verify pgbackrest available in container: `docker exec nt-v3-postgres pgbackrest version` (target ≥2.45)
 - [ ] Watch postgres logs for errors: `docker logs --tail 100 nt-v3-postgres`
 
 ### 3f. Stanza-create + flip archive_command + first full backup
@@ -281,19 +333,36 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 
 - [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
 - [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 check`
-- [ ] Flip archive_command (no PG restart needed; `pg_reload_conf` is sufficient):
+- [ ] Flip archive_command + set archive_timeout (no PG restart needed; `pg_reload_conf` is sufficient):
 
   ```bash
   docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading <<'SQL'
   ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';
+  ALTER SYSTEM SET archive_timeout = 60;
   SELECT pg_reload_conf();
   SQL
   ```
 
-- [ ] Verify: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_command;"` returns the pgbackrest line
+  Setting `archive_timeout` here (after the real archive_command is live) means forced WAL switches now go through pgBackRest's archive-push, not the silent `/bin/true` stub.
+
+- [ ] Verify both settings: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_command; SHOW archive_timeout;"`
 - [ ] Trigger a manual WAL switch to test archive flow: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_switch_wal();"`
-- [ ] Verify segment in archive: `ls data/pgbackrest-repo/archive/nt-v3/16-1/`
+- [ ] Verify segment in archive (use glob — timeline directory is `<pg-version>-<timeline>`):
+
+  ```bash
+  ls -lt data/pgbackrest-repo/archive/nt-v3/*/ | head
+  ```
+
+- [ ] **pg_stat_archiver health check** (M1 — confirms continuous archive flow is healthy, not just one-shot):
+
+  ```bash
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT archived_count, failed_count, last_archived_wal, last_archived_time, last_failed_time FROM pg_stat_archiver;"
+  ```
+
+  Expect: `archived_count > 0`, `failed_count = 0`, `last_archived_time` recent (within last few minutes). If `failed_count > 0`, stop and check `last_failed_time` — investigate before first full backup.
+
 - [ ] First full backup: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+  - If aborted mid-stream: pgBackRest natively resumes via `--resume` (default behavior). Re-run the same command; verify partial state via `pgbackrest info` showing `partial=y` line if any.
 - [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full backup, ~1.5–2 GB
 
 ### 3g. Systemd timers (host)
@@ -345,12 +414,37 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 - [ ] Add cron line: `*/30 * * * * bash scripts/disk-watch.sh >> logs/backups/disk-watch.log 2>&1`
 - [ ] Test by running `bash scripts/disk-watch.sh` once with verbose flag
 
-### 3i. Restore drill
+### 3i. Restore drill (host bind-mounted scratch)
 
-- [ ] `docker exec nt-v3-postgres mkdir -p /tmp/pg-restore-test` (in-container scratch)
-- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 --pg1-path=/tmp/pg-restore-test restore`
-- [ ] Verify restored cluster directory populated and looks valid (don't try to start it)
-- [ ] `docker exec nt-v3-postgres rm -rf /tmp/pg-restore-test`
+**Why host bind-mount, not container `/tmp`**: container `/tmp` is tmpfs (RAM) or container-fs (writable layer). Restoring 5 GB into either fails (RAM) or balloons the container's writable layer (disk). Host bind-mount keeps the 5 GB on the host filesystem where it belongs, and cleanup is a host `rm -rf`.
+
+- [ ] Create host scratch dir + bind-mount it ad-hoc (one-time, not in compose):
+
+  ```bash
+  mkdir -p data/pg-restore-drill
+  sudo chown -R 70:70 data/pg-restore-drill
+  ```
+
+- [ ] Run restore via a one-shot exec with the scratch dir bind-mounted:
+
+  ```bash
+  docker run --rm \
+    -v $(pwd)/data/pgbackrest-repo:/var/lib/pgbackrest:ro \
+    -v $(pwd)/postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro \
+    -v $(pwd)/data/pg-restore-drill:/restore-target \
+    nt-v3-postgres:16-pgbr \
+    pgbackrest --stanza=nt-v3 --pg1-path=/restore-target restore
+  ```
+
+- [ ] Verify restored cluster directory populated and looks valid (don't try to start it):
+
+  ```bash
+  ls -la data/pg-restore-drill/
+  # expect: postgresql.conf, pg_wal/, base/, global/, etc.
+  ```
+
+- [ ] **Gate severity**: restore drill failure is a follow-up ticket, NOT a Stage 3 commit blocker. Acceptance for Stage 3 requires `pgbackrest info` shows full + WAL archiving working. If drill fails, capture error in `data/pg-restore-drill/restore.log`, file a follow-up, proceed with Stage 3k commit.
+- [ ] Cleanup: `sudo rm -rf data/pg-restore-drill`
 
 ### 3j. Helper script
 
@@ -376,6 +470,42 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 - `docker compose up -d postgres` (reverts to plain postgres:16-alpine, archive_mode=off)
 - `rm -rf data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest` (or keep for forensics)
 - Revert any pg-backup.sh / cron changes (if Stage 1 already committed, leave; reverting is optional)
+
+### Session-Resume Audit (use if Stage 3 was interrupted)
+
+If you stopped mid-Stage-3 and are returning later, run these checks to determine current state, then resume from the first incomplete sub-stage. Do NOT blindly re-run the whole stage — some sub-stages are not idempotent.
+
+| Sub-stage | Check command | If output... | Then... |
+| --- | --- | --- | --- |
+| 3a backup | `ls docker-compose.yml.pre-stage3.bak` | exists | 3a started |
+| 3a dirs | `ls -ld data/pgbackrest-repo` | exists, owned by 70:70 | 3a done |
+| 3b image | `docker images nt-v3-postgres:16-pgbr` | listed | 3b done |
+| 3c compose | `grep "build:" docker-compose.yml` | matches | 3c done |
+| 3d config | `ls postgres/pgbackrest.conf` | exists | 3d done |
+| 3e container | `docker inspect nt-v3-postgres --format '{{.Config.Image}}'` | shows `nt-v3-postgres:16-pgbr` | 3e done |
+| 3f stanza | `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` | shows stanza, not "no stanza" | 3f stanza-create done |
+| 3f flip | `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_command;"` | contains `pgbackrest archive-push` | 3f flip done |
+| 3f full | `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info \| grep "full backup"` | matches | 3f first full done |
+| 3g timers | `systemctl list-timers pgbackrest-backup-* --all 2>/dev/null` | both timers listed | 3g done |
+| 3h disk-watch | `crontab -l \| grep disk-watch.sh` | matches | 3h done |
+| 3i drill | `ls data/pg-restore-drill/PG_VERSION 2>/dev/null` | not found | drill cleaned up; OK to skip if 3f full passed |
+| 3j helper | `ls scripts/pgbackrest-restore.sh` | exists, executable | 3j done |
+| 3k commit | `git -C /home/neelesh/NT-V3 log --oneline -1` | shows Stage 3 commit | Stage 3 fully shipped |
+
+If Stage 1 commit `chore(storage): pre-pgbackrest hygiene` is in `git log`, Stage 1 is done. If `archive_mode=on` but `archive_command='/bin/true'`, you're between 3e and 3f — do NOT restart PG without running 3f flip first or the silent-WAL-loss window will reopen.
+
+### Diagnostic flows (when soak / verification reveals a symptom)
+
+| Symptom | Stage seen | Diagnostic flow |
+| --- | --- | --- |
+| `pgbackrest stanza-create` errors | 3f | Inspect `docker exec nt-v3-postgres cat /etc/pgbackrest/pgbackrest.conf` for typos; check repo dir perms `ls -ld data/pgbackrest-repo` (must be 70:70); check container can write: `docker exec nt-v3-postgres touch /var/lib/pgbackrest/.test && rm /var/lib/pgbackrest/.test` |
+| Archive empty at T+1h | 7 | `pgbackrest info` (any backups recorded?); `docker exec nt-v3-postgres psql -c "SELECT * FROM pg_stat_archiver;"` (failed_count? last_failed_wal?); `ls data/pgbackrest-spool/` (in-flight async push?); `docker logs nt-v3-postgres 2>&1 \| grep -i archive \| tail -20` |
+| Diff timer never fired at T+24h | 7 | `systemctl status pgbackrest-backup-diff.service`; `journalctl -u pgbackrest-backup-diff.service --since '24 hours ago'`; manual force: `sudo systemctl start pgbackrest-backup-diff.service`; check timer alignment: `systemctl list-timers pgbackrest-backup-* --all` |
+| First full backup mid-stream abort | 3f | pgBackRest auto-resumes by default — re-run `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`; verify partial state: `pgbackrest info \| grep -i partial` |
+| `daemon-reload` errors | 3g | Validate unit syntax: `systemd-analyze verify /etc/systemd/system/pgbackrest-backup-*.{service,timer}`; check for typos in `OnCalendar=`, `ExecStart=` |
+| Disk-watch false-positive | 3h | Edit `scripts/disk-watch.sh` to raise threshold; OR comment cron line to silence; OR add hostname/disk filter |
+| Pre-commit hook trips | 3k | Per [`feedback_nt_v3_operating_standards.md`](../../.claude/projects/-home-neelesh/memory/feedback_nt_v3_operating_standards.md): NEVER `--no-verify`; fix root cause, re-stage, create NEW commit |
+| 4 strategy containers fail-loop after PG restart | 3e | Confirm WS-2.1 reconnect path: `docker logs nt-v3-at-v11-ho --since 5m \| grep -iE 'reconnect\|reconciliation\|cache_qty_synced'`; if stuck, check log_truth admitted-cache cold-start guard fired (per `RECONCILIATION_ARCHITECTURE.md §13`) |
 
 ---
 
@@ -446,7 +576,8 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 
 **Goal**: now that pgBackRest is verified operational, reduce pg_dump hourly retention to 6 (from 24) to reclaim ~9 GB. This step was deferred from Stage 1a in v1 to avoid creating a backup gap during Stage 3 transition.
 
-- [ ] Edit `scripts/pg-backup.sh` — change `KEEP=24` to `KEEP=6` for `hourly` tier
+- [ ] Edit `scripts/pg-backup.sh` line 29 — change `hourly)  KEEP=24 ;;` to `hourly)  KEEP=6  ;;` (specify exact line because `KEEP=` appears 4 times in a case statement)
+  - Note: `KEEP=6` only takes effect on the _next_ `pg-backup.sh hourly` invocation; existing 24 dumps remain on disk until trimmed by retention. Either wait for next 0:00:55 cycle (max 60 min) or trigger manually with `bash scripts/pg-backup.sh hourly`.
 - [ ] Manually trigger one cycle or wait for next 0:00:55 cycle
 - [ ] Verify: `ls backups/hourly | wc -l` returns 6
 - [ ] Verify: `du -sh backups/hourly` returns ~3 GB

@@ -18,7 +18,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Branch | `Test` |
 | State | Stage 1 ✅ committed at `a2eceba` (WAL kill, 15 GB reclaimed). **Resume at Stage 2.** |
 | Owner | Operator (handed off 2026-04-30 evening) |
-| Hard dependency | WS-2 Stage 5 must land before WS-1 Stage 2 — see sync gate below |
+| Hard dependency | ~~WS-2 Stage 5 must land before WS-1 Stage 2~~ — **gate REMOVED 2026-05-01.** WS-2 Stage 5 was re-scoped after verification revealed all four tables are still live; see [`STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) (Handover state) and [`RECONCILIATION_PLAN.md`](RECONCILIATION_PLAN.md) for details. WS-1 Stage 2 is now unblocked. |
 | Forward note | Stage 2 retention rules and Stage 4 Parquet writer must include the `nautilus_*` tables created in WS-3 Phase 1 — see WS-3 forward dependencies |
 
 ### WS-2 — Reconciliation Refactor (NT-core-native, INTERIM)
@@ -98,7 +98,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 
 | Gate | From | To | Reason |
 | --- | --- | --- | --- |
-| **Hard sync gate (WS-1↔WS-2)** | WS-2 Stage 5 (drop dead tables) | WS-1 Stage 2 (hot-tier retention) | Don't design retention windows for tables about to be dropped. Drop first, then design retention for what remains. |
+| ~~**Hard sync gate (WS-1↔WS-2)**~~ | ~~WS-2 Stage 5 (drop dead tables)~~ | ~~WS-1 Stage 2 (hot-tier retention)~~ | **REMOVED 2026-05-01.** Stage 5 verification revealed the four "dead" tables (`fills`, `position_snapshots`, `position_check_events`, `reconciliation_events`) are still actively populated. Stage 5 was re-scoped to a no-op for WS-2 (drops deferred to WS-3 Phase 6). Retention plan treats these as zero-row audit tables (no-op). See [`STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) Handover state. |
 | **Hand-off gate (WS-2→WS-3)** | WS-2 Stage 6 (final commits) | WS-3 Phase 1 (parallel writes) | WS-3 builds on WS-2's Cache-as-truth model. Stage 3b's `_project_cache_to_pg` must exist and be stable so WS-3 Phase 2 can verify equivalence between projection and `nautilus_positions`. |
 | **Coverage gate (WS-1→WS-3)** | WS-1 Stage 3 (pgBackRest live) | WS-3 Phase 1 (enable CachePostgresDatabase) | New `nautilus_*` tables should be covered by pgBackRest WAL stream from creation. If WS-3 Phase 1 lands first, pgBackRest will pick them up automatically once Stage 3 enables — but better ordering: WS-1 Stage 3 first, then WS-3 Phase 1. |
 | Soft coordination | WS-2 Stage 4 (deploy) | WS-1 Stage 3 (pgBackRest) | Both touch production infra; avoid two simultaneous prod changes. Stagger by ≥24 h. |

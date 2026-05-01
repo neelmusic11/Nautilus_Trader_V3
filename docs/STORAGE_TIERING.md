@@ -70,6 +70,8 @@ Live read/write database. Same as today, but with an enforced retention window.
 | `portfolio_stats` | persistent | user override — never trimmed |
 | `nui_*` / system | persistent | small, no benefit to tier |
 
+**WS-3 Phase 1 forward-dep**: when `CachePostgresDatabase` is enabled, NT-core creates `nautilus_orders`, `nautilus_trades`, `nautilus_positions`, `nautilus_accounts`, `nautilus_instruments`. These must be added to the retention table at WS-3 Phase 1 with their own windows (TBD; likely 180 d for transactional tables, persistent for instruments). The Stage 4 Parquet writer must also include them.
+
 Trim job runs nightly at 03:30 host-local, after the cold-archive write has verified its Parquet output.
 
 ### Layer 2 — pgBackRest (live redundancy)
@@ -217,6 +219,7 @@ vs current footprint of ~36 GB → 78% reduction.
 - `/etc/systemd/system/pgbackrest-backup-full.{timer,service}` (host weekly full)
 - `/etc/systemd/system/pgbackrest-backup-diff.{timer,service}` (host daily diff)
 - `scripts/pgbackrest-restore.sh` (host wrapper for safe restore)
+- `scripts/disk-watch.sh` (host cron — disk-pressure circuit breaker; alerts if free disk < 10 GB; can auto-trigger `pgbackrest expire` to enforce retention)
 - `postgres/init/31_cold_archive_log.sql` (audit/manifest table)
 - `.env` key `NT_V3_COLD_ARCHIVE_PATH`
 - `scripts/start.sh` cold-archive path prompt
