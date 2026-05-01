@@ -25,7 +25,7 @@ and forward-port plan.
 | Patch | Files touched | Lines | Status |
 |-------|---------------|------:|--------|
 | `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +359 | Active in production; required for SPOT reconciliation. Includes stablecoin-base filter (2026-05-01). |
-| `02-filter-position-reports-end-to-end` | `nautilus_trader/live/execution_engine.py` | +24 | Active in production; closes a cross-strategy cache pollution leak when multiple strategy containers share one venue account. Honors `filter_position_reports` in `_check_positions_consistency` and `reconcile_execution_report`. |
+| `02-filter-position-reports-end-to-end` | `nautilus_trader/live/execution_engine.py` | +24 | **PENDING REVERT (2026-05-01).** Shipped 2026-05-01 (commit `5d252e0`) but introduced a regression on at-v11-ho — closed AT_V11's legitimate DOGE-PERP position because the gate prevented post-restart venue-to-cache rediscovery. Replaced by a log-truth bridge filter + existing central SDK API. See [`PATCHES.md`](PATCHES.md) and [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](../docs/LOG_TRUTH_MIGRATION_PLAN.md). After the revert ships in `[3.1.10]`, this row will be removed. |
 
 Pristine v1.224.0 returns empty for `_get_binance_position_status_reports`
 on SPOT accounts (upstream design treats spot balances as cash, not

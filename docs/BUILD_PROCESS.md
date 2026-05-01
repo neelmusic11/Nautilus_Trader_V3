@@ -34,15 +34,31 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Status | **Interim architecture — succeeded by WS-3.** The `_project_cache_to_pg` method introduced in Stage 3b becomes redundant once WS-3 ships and is deleted in WS-3 Phase 5. |
 | Commits | NT-V3 `Test`: 7699d38 docs · 167ae70 venue-fix · 3ad60c3 WS-3 docs · 298443c 3c-deferral. Strategies `feature/week1-audit-fixes`: cec9329 venue-fix · 6087659 NT-core-native projection · b75b6cc stablecoin filter hotfix |
 
+### WS-2.1 — Log-truth migration (post-WS-2 hardening, in flight)
+
+| Property | Value |
+| --- | --- |
+| Goal | Close cross-strategy cache pollution and make the log (`live_trades` + `order_events`) the single source of strategy entry truth. Layered defense: L1 spot-adapter stablecoin filter (already shipped) + L2 NT-core auto-adoption ON + L3 bridge log-truth filter + L4 central SDK API. |
+| Architecture | [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) |
+| Plan | [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) — 7 stages, 22 audit findings traced |
+| CHANGELOG | [`[3.1.10]`](../CHANGELOG.md) (planned, not yet shipped) |
+| Branch | NT-V3 `Test` (docs + NT-core revert); Strategies `feature/week1-audit-fixes` (bridge + strategy migrations) |
+| Scope | 4 live strategies only — `ns4dca-ctl` (S11), `s1-vd` (S1 V1), `s1-vd-v12-bidir` (S1 V1.2), `at-v11-ho` (S6 AT-V11). `strategy_league/` and `*_Futures.py` variants out of scope. |
+| State (2026-05-01) | **Pre-deploy.** Patch-02 attempt (commit `5d252e0`) shipped earlier today and introduced a regression on at-v11-ho (row 477 wrongly closed because NT-core gate prevented venue rediscovery of own DOGE-PERP). Manual recovery applied; bridge re-closed it on next cycle. Decision: revert patch 02 and ship the log-truth principle instead. AT_V11 is currently in degraded state (DOGE on venue, no cache, no log). Demo mode allows aggressive deploy. |
+| Trigger | 2026-05-01 06:01 UTC: AT_V11 opened DOGE-PERP on shared futures account; S1_VD and S1_VD_V12_bidir adopted phantom DOGE-PERP positions into their caches via NT-core's `_check_positions_consistency` (PG rows 478, 479). Immediate venue-trade risk if any S1_VD exit signal had fired for DOGE. |
+| Audit findings | [LOG_TRUTH_MIGRATION_PLAN.md "Audit findings traceability"](LOG_TRUTH_MIGRATION_PLAN.md) — D1, D1b, D2, D3, D4, A1-A10 each mapped to a stage |
+| Next action | Stage 0 — pre-flight verification (read-only inventory). See plan doc. |
+
 ### WS-3 — NT-core canonical PG persistence (END-STATE) — proposed
 
 | Property | Value |
 | --- | --- |
 | Goal | Enable NT-core's `CachePostgresDatabase` so NT itself owns its tables (`nautilus_orders`, `nautilus_trades`, `nautilus_positions`, `nautilus_accounts`, `nautilus_instruments`). NUI manager reads them directly (read-only) JOINed with our `live_trades_metadata` table for business context. Eliminates `live_trades` projection drift permanently. |
-| Architecture | [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md) — end-state succession |
+| Architecture | [RECONCILIATION_ARCHITECTURE.md §12](RECONCILIATION_ARCHITECTURE.md#12-end-state-succession--ws-3-nt-core-canonical-pg-persistence) — end-state succession |
 | Branch | new branch off `master` (do NOT use `Test` or WS-2 branch); name suggested `ws3-nt-canonical` |
-| State | Confirmed 2026-05-01 by operator. **Starts after WS-2 ships.** |
+| State | Confirmed 2026-05-01 by operator. **Starts after WS-2.1 ships** (log-truth principle must hold under WS-3 too). |
 | Trigger | "real money, no silly mistakes" + NT-core-native mandate: WS-2 leaves a projection table (`live_trades`) that duplicates NT-state. WS-3 removes that duplication by routing NT-state to NT's own tables and limiting our writes to business metadata only. |
+| Forward note | Log-truth principle from WS-2.1 carries forward — `nautilus_positions` table will be filtered through the same log-truth check (or replaced with VIEW that JOINs against the `live_trades_metadata` log truth). |
 
 ---
 
@@ -379,6 +395,23 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
 
    Legend:  ✅ done   🔄 in flight   ⏳ pending   ⏭ deferred / re-scoped
 ```
+
+### Status board addendum — WS-2.1 (log-truth migration)
+
+| Stage | State | Notes |
+| --- | --- | --- |
+| 0 — Pre-flight verification | ⏳ pending | Read-only; awaits operator GO |
+| 1 — Revert NT-core patch 02 | ⏳ pending | Source revert + 4 test removals + PATCHES.md/VENDORED_FROM.md cleanup |
+| 2 — Bridge log-truth filter | ⏳ pending | Replaces NETTING-default skip in `_project_cache_to_pg` (commit `9b03c6d`) |
+| 3a — Strategy `close_position` migration | ⏳ pending | 2 sites: `VisionDonchianV1C_NT.py:1639`, `VisionDonchianV1_2_NT.py:1636` |
+| 3b — Strategy cache-read filter | ⏳ pending | 4 strategies, 1 site each + new `strategies/shared/log_truth.py` helper |
+| 4 — Build runner image `:log-truth` | ⏳ pending | ~10-15 min Cython + Rust |
+| 5a — Stranded-position diff (venue ↔ PG) | ⏳ pending | Operator-driven; row 477 + any others |
+| 5b — Promote + recreate at-v11-ho | ⏳ pending | Restores DOGE management; 90s healthy + verify |
+| 6 — Roll s1-vd, s1-vd-v12, ns4dca-ctl | ⏳ pending | Sequential restarts |
+| 7 — Soak (24h or shorter) + finalize | ⏳ pending | Push commits; finalize CHANGELOG `[3.1.10]`; future-strategy onboarding rule |
+
+Plan doc: [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md). Architecture: [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning).
 
 ---
 

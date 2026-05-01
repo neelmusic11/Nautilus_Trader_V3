@@ -702,7 +702,149 @@ The full WS-3 plan with 6 phases, no-regression scorecard, ownership zones, and 
 
 ---
 
-## 13. References
+## 13. Log-truth principle (post-2026-05-01 incident learning)
+
+_Status (2026-05-01): in design / pre-deploy. Supersedes the brief experiment with NT-core patch 02 (`filter_position_reports` end-to-end gate) which has been reverted after a regression. See [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist._
+
+### What 2026-05-01 taught us
+
+Patch 02 attempted to close the cross-strategy cache pollution leak (AT_V11's DOGE-PERP appearing as a phantom in S1_VD's cache via shared Binance account) by gating `LiveExecutionEngine._check_positions_consistency` and `reconcile_execution_report` on `filter_position_reports=True`. Cross-strategy phantoms stopped landing in cache. **But the same gate prevented AT_V11 from rediscovering its own DOGE-PERP after a container restart** when `save_state` had not captured the recently-opened position. The bridge then closed PG row 477 as `cache_says_closed`. AT_V11's strategy lost knowledge of a real venue position — a regression introduced by an over-broad fix.
+
+The lesson: **filter_position_reports is the wrong abstraction.** Whether to adopt a venue PositionStatusReport into cache is not a binary boolean — it depends on whether THIS strategy claims the position per its own audit log.
+
+### The principle
+
+> **PG `live_trades` (and `order_events`) is the canonical record of what THIS strategy owns. NT cache is volatile/derivative. Venue is reality. Reconciliation goes log → check → propagate, never venue → adopt → log.**
+
+Concretely:
+
+- The **log** is `live_trades` rows for `strategy_id=this`, `status='open'`. That set of `(symbol, direction)` tuples is "what we claim to own". `order_events` rows with `strategy_id=this` are the audit trail for every order this strategy submitted.
+- **NT cache** is allowed to drift, contain phantoms, or lag. It is a runtime convenience, not a truth source.
+- **Venue** state is the actual world. Reconciliation always reflects venue ground truth back into the log.
+- **Strategy decisions** that result in venue orders MUST go through a log-aware accessor, never raw cache.
+
+### Architecture diagram (target)
+
+```text
+                              VENUE (Binance) — reality
+                       ┌──────────────────────────────────┐
+                       │  PositionStatusReports           │
+                       │  for ALL strategies on a shared  │
+                       │  account                         │
+                       └────────────────┬─────────────────┘
+                                        │
+                                        ▼
+                       ┌──────────────────────────────────┐
+                       │  L1: Spot/Futures adapter        │   ✅ stablecoin
+                       │  (PATCHES.md patch 01)           │      filter
+                       └────────────────┬─────────────────┘
+                                        │
+                                        ▼
+                       ┌──────────────────────────────────┐
+                       │  L2: NT-core LiveExecutionEngine │   ⚠️  permissive
+                       │  Auto-adoption ON (no gate)      │      (patch 02
+                       │  Cache may contain phantoms      │      reverted)
+                       └────────────────┬─────────────────┘
+                                        │
+                                        ▼
+                       ┌──────────────────────────────────┐
+                       │  NT Cache (volatile, may drift)  │
+                       └────────────────┬─────────────────┘
+                                        │
+              ┌─────────────────────────┴───────────────────────┐
+              ▼                                                 ▼
+   ┌────────────────────────┐                     ┌─────────────────────────┐
+   │ STRATEGY               │                     │ BRIDGE                  │
+   │ on_event handlers,     │                     │ _project_cache_to_pg    │
+   │ exit signal logic      │                     │                         │
+   │                        │                     │ L3: LOG-TRUTH FILTER    │
+   │ ALL closes/reduces →   │                     │ For each cache pos,     │
+   │ self._nui_client.      │                     │ include iff:            │
+   │ close_position(        │                     │   (a) nt_position_id    │
+   │   trade_id)            │                     │       carries strategy  │
+   │                        │                     │       prefix, OR        │
+   │ ✅ no bypass paths     │                     │   (b) (sym, direction)  │
+   │ ✅ trade_id resolved   │                     │       key is present in │
+   │    against PG          │                     │       PG-open log       │
+   └─────────┬──────────────┘                     │ Otherwise: SKIP         │
+             │                                    │ (foreign / cross-strat) │
+             ▼                                    │                         │
+   ┌────────────────────────┐                     │ Orphan cleanup pass:    │
+   │ L4: CENTRAL SDK API    │                     │ PG rows whose key isn't │
+   │ NautilusUIClient.      │  ────── reads ─────▶│ in cache_index AND      │
+   │   close_position(      │                     │ nt_position_id matches  │
+   │     trade_id)          │                     │ NETTING-default →       │
+   │                        │                     │ recon_status=           │
+   │ Looks up live_trades   │                     │ cross_strategy_orphan;  │
+   │ by trade_id; no row →  │                     │ otherwise →             │
+   │ return False (no order │                     │ recon_status=           │
+   │ submitted)             │                     │ cache_says_closed       │
+   │                        │                     │                         │
+   │ Direction from         │                     └────────────┬────────────┘
+   │ live_trades.pos_dir    │                                  │
+   │ (NEVER cache.side)     │                                  ▼
+   └─────────┬──────────────┘                       ┌────────────────────────┐
+             │                                      │ PG live_trades         │
+             ▼                                      │ + order_events         │  ◄── ENTRY
+        VENUE order                                 │ + reconciliation_log   │      TRUTH
+                                                    └────────────────────────┘
+```
+
+### Layer responsibilities and gap-coverage
+
+| Layer | Filters | What gets through | Failure mode if absent |
+| --- | --- | --- | --- |
+| **L1 — Spot adapter** (patch 01) | Stablecoin base currencies (USDC, USDT, BUSD, FDUSD, DAI, TUSD, USDP, USD) | Real asset positions only | Cache pollution with cash-as-position; bridge L3 catches but cache stays dirty |
+| **L2 — NT-core engine** | Nothing (auto-adoption permissive) | All venue PositionStatusReports → cache | Fresh-boot cannot rediscover own positions if `save_state` missed them (this is the AT_V11 regression that motivated reverting patch 02) |
+| **L3 — Bridge projection** | Cache positions whose `nt_position_id` lacks a strategy prefix AND whose `(sym, dir)` key is not in PG-open log | Strategy-owned positions and EXTERNAL imports | Cross-strategy phantoms project to PG; UI shows phantom positions; downstream automation may act on them |
+| **L4 — Central SDK close API** | Close calls for `trade_id` not in PG-open log for THIS strategy | Closes against trade_ids the strategy actually owns | Cache-driven SELL submitted against another strategy's real position (the venue-trade risk path) |
+
+### Cross-strategy DOGE-PERP scenario walked through this architecture
+
+1. AT_V11 opens a real DOGE-PERP position at `t=0` on the shared futures account. Order has strategy-prefix `nt_position_id` `ATV11-DOGE-1-LONG`. AT_V11 writes to `live_trades` (entry log).
+2. S1_VD's container runs `_check_positions_consistency` at `t+30s`. NT-core queries venue, sees DOGE-PERP qty=842, has no order history matching → adopts into S1_VD's cache with NETTING-default `nt_position_id` `DOGEUSDT-PERP.BINANCE-LONG`. **Cache is contaminated** (this is L2 letting it through, intentionally).
+3. S1_VD's bridge runs `_project_cache_to_pg`:
+   - Reads PG-open log for `s1_vd_binance_nt`: log truth = whatever S1_VD legitimately owns (no DOGE-PERP).
+   - Iterates cache positions. For DOGE-PERP cache entry: `nt_position_id` is NETTING-default (no strategy prefix), and `(DOGE, long)` is NOT in S1_VD's log truth → **L3 SKIPS**. PG stays clean.
+4. S1_VD's exit logic for some other instrument fires unrelated to DOGE — no impact.
+5. If S1_VD's exit logic ever did try to close DOGE-PERP via the central API: `_lookup_pg_open_trade('DOGEUSDT-PERP.BINANCE-LONG')` returns None → **L4 returns False, no venue order**.
+6. AT_V11's container, on its own cycle, finds DOGE in venue+cache+log all aligned → projects normally.
+
+Cross-strategy isolation achieved without breaking own-position recovery (which is what patch 02 broke).
+
+### AT_V11 fresh-boot recovery walked through
+
+1. AT_V11 restarts. NT cache empty (save_state missed recent DOGE).
+2. NT-core's `_check_positions_consistency` (no gate, post-patch-02 revert) queries venue, sees DOGE-PERP qty=842.
+3. `_process_venue_reported_positions` adopts → cache now has DOGE with NETTING-default `nt_position_id` (cache lacks order history to mint a strategy-prefix id).
+4. Bridge runs `_project_cache_to_pg`:
+   - PG-open log for AT_V11 includes row 477 with `(DOGE, long)`.
+   - Cache iteration: DOGE position has NETTING-default id, BUT `(DOGE, long)` IS in log truth (rule b) → **L3 INCLUDES**.
+   - Bridge updates row 477 with `recon_status='cache_qty_synced'`. `nt_position_id` preserved by COALESCE (PG keeps `ATV11-DOGE-1-LONG`; cache stays NETTING-default — they don't match by id but match by `(sym, dir)`, which is the bridge contract).
+5. AT_V11 manages DOGE going forward via the central API and `live_trades` queries.
+
+Recovery works.
+
+### Why this approach is more robust than patch 02
+
+- **Patch 02** assumed `filter_position_reports` could be a binary venue→cache gate. It can't, because the gate doesn't know whether a venue position is THIS strategy's or another's. Both look the same to NT-core's adoption logic.
+- **Log-truth** uses the strategy's own audit log to make that distinction. The log inherently knows what THIS strategy opened, because THIS strategy wrote those rows.
+- **Defense in depth** — three independent layers (L3 bridge filter, L4 central API gate, L1 adapter filter) each block specific contamination paths. Any one alone is insufficient; together they cover all known cases.
+
+### Migration sequencing
+
+See [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) for the full step-by-step checklist with cross-checks. High-level:
+
+1. Revert NT-core patch 02 (remove the two guards in `execution_engine.py`)
+2. Replace bridge's `NETTING-default skip` (defense from earlier today) with the more general log-truth filter
+3. Migrate the four `Strategy.close_position(pos)` bypass sites to `_nui_client.close_position(trade_id)`
+4. Update tests across all three layers
+5. Rebuild runner image; deploy to AT_V11 first to restore DOGE management
+6. Roll fleet
+
+---
+
+## 14. References
 
 - [ARCHITECTURE.md §3 Data Flows](ARCHITECTURE.md#3-data-flows) — current command/event flow that this refactor preserves
 - [ARCHITECTURE.md §4 Persistence Model](ARCHITECTURE.md#4-persistence-model) — table inventory; this refactor reclassifies several

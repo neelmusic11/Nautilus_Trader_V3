@@ -12,7 +12,26 @@ and negative) and a forward-port plan when NT-core is upgraded.
 
 ---
 
-## 02 · `filter_position_reports` honored end-to-end
+## 02 · `filter_position_reports` honored end-to-end — **REVERT PENDING (2026-05-01)**
+
+> **Status: PENDING REVERT.** This patch was shipped on 2026-05-01 (commit `5d252e0`)
+> and deployed to all 4 strategy containers. It successfully closed the cross-strategy
+> cache pollution leak for `s1-vd`, `s1-vd-v12-bidir`, and `ns4dca-ctl`, BUT introduced
+> a regression on `at-v11-ho`: AT_V11's legitimate DOGE-PERP position (`live_trades`
+> row 477, qty=842, `nt_position_id='ATV11-DOGE-1-LONG'`) was wrongly closed because
+> NT-core's `_check_positions_consistency` gate prevented rediscovery of the position
+> from the venue after a container restart when `save_state` had not captured the
+> recently-opened position. The bridge then projected the empty cache to PG, marking
+> the row `cache_says_closed`.
+>
+> **Decision (operator, 2026-05-01)**: revert patch 02; replace with a log-truth
+> bridge filter and the existing central SDK `close_position(trade_id)` API as the
+> dual gate. Architectural detail: [`docs/RECONCILIATION_ARCHITECTURE.md §13`](../docs/RECONCILIATION_ARCHITECTURE.md).
+> Migration plan: [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](../docs/LOG_TRUTH_MIGRATION_PLAN.md).
+>
+> The historical audit below is preserved for the post-mortem record. After the revert
+> ships, this entry will be deleted from PATCHES.md and the surviving learning will
+> be retained in CHANGELOG `[3.1.10]` and the architecture doc.
 
 ### Files
 

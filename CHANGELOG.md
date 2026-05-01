@@ -7,6 +7,71 @@ Dates: UTC
 
 ---
 
+## [3.1.10] — 2026-05-01 (planned, not yet shipped)
+
+### Cross-strategy cache pollution — full architectural fix (log-truth principle)
+
+This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **No deploy yet** — see [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md) for the staged checklist.
+
+#### Incident — cross-strategy cache pollution (2026-05-01 06:01 UTC)
+
+NT-V3 has 4 strategy containers sharing two Binance accounts (one SPOT for `ns4dca-ctl`, one USDT_FUTURES shared across `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho`). All four had `filter_position_reports: true` in YAML.
+
+`at_v11_ho_binance_nt` opened a real DOGE-PERP position with strategy-namespaced `nt_position_id` `ATV11-DOGE-1-LONG`. Within ~60 seconds:
+
+- `s1-vd` and `s1-vd-v12-bidir` containers' periodic `_check_positions_consistency` adopted the position into their NT caches with NETTING-default `nt_position_id` `DOGEUSDT-PERP.BINANCE-LONG`
+- Each container's bridge projected the phantom to PG `live_trades` (rows 478, 479) with `recon_status='cache_projected'`
+- Risk: if either S1_VD strategy's exit logic had fired for DOGE before deploy, it would have submitted SELL against AT_V11's real venue position via the strategy's bypass path (`Strategy.close_position(cache_position)` rather than the central SDK API)
+
+Investigation traced two NT-core bypass paths around the `filter_position_reports` flag (it was honored only in `_reconcile_execution_mass_status`):
+
+1. `_check_positions_consistency` → `_process_venue_reported_positions` → `self.reconcile_execution_report(native_report)` (line 1214)
+2. `reconcile_execution_report` directly (line 1919)
+
+#### Patch 02 attempt and revert
+
+Commit `5d252e0` (NT-core patch 02): added `filter_position_reports` guards at both bypass sites in `nautilus_core/.../live/execution_engine.py`. Plus bridge defense in commit `9b03c6d` (Strategies repo): `_project_cache_to_pg` skipped cache positions whose `nt_position_id` matched the NETTING-default pattern, and orphan-closed PG rows with the same pattern as `recon_status='cross_strategy_orphan'`.
+
+Deployed to `s1-vd` (07:35 UTC), `s1-vd-v12-bidir` (07:41 UTC), `ns4dca-ctl` (07:43 UTC). All clean — phantom rows 478/479 auto-closed at +13s and +51s respectively. Fleet-wide phantom scan: zero. Canary noise on ns4dca-ctl (the recurring `Order overfill rejected` and `Cannot generate inferred fill ... rounded to zero` messages from `_process_cached_position_discrepancies`) was also silenced as a side benefit.
+
+`at-v11-ho` deployed at 07:43 UTC. **Regression**: row 477 (AT_V11's legitimate DOGE-PERP, qty=842, `nt_position_id='ATV11-DOGE-1-LONG'`) was wrongly closed at 07:44:43 with `recon_status='cache_says_closed'`. Root cause: patch 02's gate prevented NT-core from rediscovering the position from venue after restart; AT_V11's `save_state` did not capture the recently-opened position; cache empty for DOGE → bridge marked the PG row closed.
+
+Row 477 manually re-opened at 07:46 UTC with `recon_status='manual_recovery_post_patch02_regression'`. Subsequent bridge cycle re-closed it (because cache still empty under patch 02). Position remains in degraded state on at-v11-ho — the venue still holds 842 DOGE-PERP but at-v11-ho's NT cache and projected PG state do not reflect it. Real-money risk: stop-loss / take-profit cannot fire from the strategy.
+
+#### Architectural decision — revert patch 02, adopt log-truth principle
+
+Per operator directive: **PG `live_trades` (and `order_events`) is the canonical record of what THIS strategy owns.** NT cache is volatile / derivative. Reconciliation goes log → check → propagate, never venue → adopt → log.
+
+Concretely, four-layer defense:
+
+- **L1 — Spot adapter (patch 01, kept as-is):** filter stablecoin base currencies at the source so they never become PositionStatusReports.
+- **L2 — NT-core (patch 02 reverted):** auto-adoption permissive again; cache may contain phantoms; this is necessary for fresh-boot rediscovery of own positions.
+- **L3 — Bridge `_project_cache_to_pg` (replaces NETTING-default skip with log-truth filter):** include cache position iff (a) `nt_position_id` carries strategy prefix OR (b) `(sym, dir)` key is in PG-open log for this strategy. Otherwise skip. Orphan cleanup: PG rows whose key isn't in `cache_index` and whose `nt_position_id` is NETTING-default → close as `cross_strategy_orphan`; otherwise → `cache_says_closed`.
+- **L4 — Central SDK `close_position(trade_id)`:** already exists (commit `b80b998`); resolves direction from `live_trades.pos_dir`; rejects close if no PG-open row matches. Strategy migration: 4 bypass sites at `VisionDonchianV1C_NT.py:1639`, `VisionDonchianV1_2_NT.py:1636`, `strategy_league/ElliotV8Ichi_NT.py:439`, `strategy_league/ElliotV5HO_NT.py:370` route through this central API instead of `Strategy.close_position(cache_position)`.
+
+See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
+
+#### Affected commits in [3.1.10]
+
+Already shipped (will be partially superseded):
+
+- NT-V3 `5d252e0` — NT-core patch 02 (will be reverted in this release)
+- Strategies `9b03c6d` — bridge defense-in-depth NETTING-default skip (will be replaced with log-truth filter)
+- Image tag `nt-v3-nautilus-runner:patch-02` and `:latest` (currently `c138a73d1d65`) — will be superseded by a `:log-truth` build
+
+Pending in this release:
+
+- NT-V3: revert patch 02 in `nautilus_core/.../execution_engine.py`; remove patch 02 entry from `nautilus_core/PATCHES.md` and `VENDORED_FROM.md`; update `tests/unit_tests/live/test_execution_recon.py` to remove the four patch-02 tests; new `[3.1.10]` test for log-truth architecture if any test layer is appropriate.
+- Strategies: replace bridge NETTING-default skip with log-truth filter; update bridge tests; migrate the four `Strategy.close_position(pos)` bypass sites.
+- Manual cleanup: row 477 needs to be re-opened correctly post-deploy (or NT-core's auto-adoption will resurface it on first cycle and bridge will project it cleanly).
+
+#### Production state at the time this entry was written
+
+- `nt-v3-s1-vd`, `nt-v3-s1-vd-v12-bidir`, `nt-v3-ns4dca-ctl`, `nt-v3-at-v11-ho` all running on `nt-v3-nautilus-runner:latest` = `c138a73d1d65` (patch 02 active). The first three are operationally fine; `at-v11-ho` is in the degraded DOGE state described above.
+- Image rollback handle `nt-v3-nautilus-runner:pre-patch-02` = `e1c5c74fad96` (patch 02 absent; stablecoin filter present). Available for emergency rollback if log-truth deploy is delayed.
+
+---
+
 ## [3.1.9] — 2026-05-01
 
 ### WS-3 Phase 1 prep — Stablecoin filter at the spot adapter (root-cause fix)
