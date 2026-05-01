@@ -192,7 +192,6 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
 ### 3a. Pre-Stage 3 setup
 
 - [ ] Backup compose: `cp docker-compose.yml docker-compose.yml.pre-stage3.bak`
-- [ ] Confirm `secrets/.gitignore` blanket rule covers any future secret files (review before any potential addition)
 - [ ] Create host bind-mount dirs:
   - [ ] `mkdir -p data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest`
   - [ ] `sudo chown -R 70:70 data/pgbackrest-repo data/pgbackrest-spool logs/pgbackrest` (UID 70 = postgres user inside container)
@@ -203,10 +202,14 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
 
   ```dockerfile
   FROM postgres:16-alpine
+  # pgbackrest version is intentionally not pinned — Alpine apk tracks recent
+  # 2.x releases, all of which are PG 16 compatible. If reproducibility
+  # becomes a concern, pin via `pgbackrest=2.X-rN` after running
+  # `apk search pgbackrest` to confirm available versions.
   RUN apk add --no-cache pgbackrest
   ```
 
-- [ ] Verify pgbackrest version after build: target ≥2.45 for PG 16. (Alpine apk version typically tracks recent.)
+- [ ] After image build (Stage 3e), verify pgbackrest version: `docker exec nt-v3-postgres pgbackrest version` returns ≥2.45 for PG 16 compatibility
 
 ### 3c. pgbackrest.conf
 
@@ -265,6 +268,7 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
 ### 3e. Bring up + healthcheck
 
 - [ ] Pre-restart sanity: confirm no in-flight strategy orders or active reconciliation cycles (`docker logs nt-v3-at-v11-ho --since 60s | grep -i reconciliation`)
+- [ ] **NB**: this restart is _pre-stanza_ — `archive_command='/bin/true'` is the placeholder, so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
 - [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; 4 strategy containers will briefly disconnect and reconnect — acceptable per WS-2.1)
 - [ ] Wait healthcheck: `docker exec nt-v3-postgres pg_isready` returns ready
 - [ ] Verify `archive_mode = on` and `archive_command = /bin/true` (placeholder)
@@ -306,6 +310,7 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
   ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
   ```
 
+- [ ] Confirm host timezone: `timedatectl | grep "Time zone"` — record the TZ that the timers will use. The default behavior is to follow system TZ, which means the diff/full split correctly skips Sunday wherever the host is. Both `.timer` files include explicit `Timezone=` for clarity and to survive host TZ changes.
 - [ ] Write `/etc/systemd/system/pgbackrest-backup-full.timer`:
 
   ```ini
@@ -314,6 +319,7 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 
   [Timer]
   OnCalendar=Sun *-*-* 03:00:00
+  Timezone=UTC
   Persistent=true
 
   [Install]
@@ -322,13 +328,14 @@ Order is critical to avoid WAL accumulation between PG-up and archive_command go
 
 - [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.service` + `.timer`:
   - `OnCalendar=Mon..Sat *-*-* 03:00:00`
+  - `Timezone=UTC` (must match the full timer to keep Sunday skip exact)
   - `Conflicts=pgbackrest-backup-full.service`
   - `ExecStart=/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff`
   - Optional: pre-script that escalates to `--type=full` if last full > 8 days
 
 - [ ] `sudo systemctl daemon-reload`
 - [ ] `sudo systemctl enable --now pgbackrest-backup-full.timer pgbackrest-backup-diff.timer`
-- [ ] `systemctl list-timers | grep pgbackrest` confirms next-run
+- [ ] `systemctl list-timers | grep pgbackrest` confirms next-run, and the resolved date is correct (not silently shifted by host TZ)
 
 ### 3h. Disk-pressure circuit breaker (NEW v2)
 
