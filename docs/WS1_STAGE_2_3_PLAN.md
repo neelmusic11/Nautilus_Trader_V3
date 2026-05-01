@@ -608,9 +608,11 @@ If Stage 1 commit `chore(storage): pre-pgbackrest hygiene` is in `git log`, Stag
 
 ---
 
-## Stage 8 — Post-soak retention cut + finalize (NEW v2 — was Stage 7's tail)
+## Stage 8 — Post-soak retention cut + compose/runtime reconciliation + finalize (NEW v2 — was Stage 7's tail)
 
-**Goal**: now that pgBackRest is verified operational, reduce pg_dump hourly retention to 6 (from 24) to reclaim ~9 GB. This step was deferred from Stage 1a in v1 to avoid creating a backup gap during Stage 3 transition.
+**Goal**: now that pgBackRest is verified operational, (8a) reduce pg_dump hourly retention 24→6 to reclaim ~9 GB; (8b) reconcile the compose-on-disk vs PG-runtime archive_mode drift introduced by post-Stage-3 review; (8c) finalize docs + memory + CHANGELOG.
+
+### 8a. pg_dump retention cut
 
 - [ ] Edit `scripts/pg-backup.sh` line 29 — change `hourly)  KEEP=24 ;;` to `hourly)  KEEP=6  ;;` (specify exact line because `KEEP=` appears 4 times in a case statement)
   - Note: `KEEP=6` only takes effect on the _next_ `pg-backup.sh hourly` invocation; existing 24 dumps remain on disk until trimmed by retention. Either wait for next 0:00:55 cycle (max 60 min) or trigger manually with `bash scripts/pg-backup.sh hourly`.
@@ -618,11 +620,61 @@ If Stage 1 commit `chore(storage): pre-pgbackrest hygiene` is in `git log`, Stag
 - [ ] Verify: `ls backups/hourly | wc -l` returns 6
 - [ ] Verify: `du -sh backups/hourly` returns ~3 GB
 - [ ] Confirm available disk: `df -h /home/neelesh` — expect ~48 GB free
+
+### 8b. Compose vs runtime reconciliation (NEW — added post-soak)
+
+**Background**: post-Stage-3 review (CodeRabbit batches 1-3, commits `a6e796b`, `ba1c0f4`, `ee72d52`) changed `docker-compose.yml` postgres `command:` to `-c archive_mode=off` as a defensive bootstrap default. Rationale (from compose comments): a fresh container start with `archive_mode=off` cannot enter the dangerous "archive_mode=on without archive_command" state where WAL piles up unbounded.
+
+**The drift**: Stage 3e ran with the OLD compose (`-c archive_mode=on`), so the live PG has `archive_mode=on` in memory. The new compose has `-c archive_mode=off` on disk. PG `-c` flags **always override** `postgresql.auto.conf`, so any future restart with the new compose would force `archive_mode=off`, breaking the archive flow that the soak just verified.
+
+**Three reconciliation options**:
+
+- **(a) Persist + remove `-c` flag (recommended)**: ALTER SYSTEM SET archive_mode=on (writes auto.conf), then edit compose to **remove** the `-c archive_mode=off` line entirely. After restart, archive_mode loads from auto.conf as `on`. Compose becomes minimal (no archive flags at all), and the bootstrap-safety comment from CodeRabbit becomes documentation-only.
+- **(b) Keep `-c archive_mode=off` for safety, document the reconciliation as a manual Stage 3 step**: every future bootstrap requires editing compose to flip the line during Stage 3f. Adds operational friction; rejected.
+- **(c) Use `archive_mode=always`**: alternative PG mode that archives even on standby; not relevant for our standalone primary.
+
+**Recommended sequence** (option a):
+
+- [ ] Verify current runtime: `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command; SHOW archive_timeout;"` — expect `on`, `pgbackrest archive-push %p`, `1min`
+- [ ] Persist `archive_mode=on` to auto.conf:
+
+  ```bash
+  docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "ALTER SYSTEM SET archive_mode = on;"
+  # Note: archive_mode requires a restart to take effect — the ALTER SYSTEM
+  # write only persists the value to postgresql.auto.conf. The setting
+  # becomes effective at the next PG restart.
+  ```
+
+- [ ] Edit `docker-compose.yml` postgres service `command:` — REMOVE the `-c archive_mode=off` line (and the now-irrelevant comment block above it). The final `command:` should contain only:
+  - `-c wal_level=replica`
+  - `-c max_wal_senders=3`
+- [ ] `docker compose config | grep -A4 'command:'` — confirm no `archive_mode` flag remains
+- [ ] **Pre-restart**: `docker exec -u postgres nt-v3-postgres pgbackrest stop` (per F-7 stop/start protocol — pause archive-async cleanly)
+- [ ] Restart PG: `docker compose up -d postgres` and wait `until pg_isready`:
+
+  ```bash
+  until docker exec nt-v3-postgres pg_isready -U nt_trading_ops 2>/dev/null; do sleep 2; done
+  ```
+
+- [ ] **Post-restart**: `docker exec -u postgres nt-v3-postgres pgbackrest start`
+- [ ] Verify archive flow resumed:
+  - `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"` — expect `on`, `pgbackrest archive-push %p`
+  - `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_switch_wal();"` — manual switch
+  - Wait 5s, then `SELECT archived_count, failed_count, last_archived_wal, last_archived_time FROM pg_stat_archiver;` — expect `archived_count` incremented, `failed_count` unchanged
+- [ ] Strategy reconnect check: `docker logs nt-v3-at-v11-ho --since 60s | grep -iE 'reconciliation|cache_qty_synced'` — confirm log-truth recon cycles still firing
+
+**Validation gate**: after restart, archive_mode reads `on` from auto.conf (no compose `-c` shadow), 4 strategies still healthy, archive flow continues. If any fails, rollback path is `cp docker-compose.yml.pre-stage3.bak docker-compose.yml` (preserved from Stage 3a) and restart.
+
+**Rollback (8b only)**: re-add `-c archive_mode=off` line to compose, ALTER SYSTEM RESET archive_mode (drops auto.conf entry), restart. PG returns to compose-forced archive_mode=off — archive flow stops cleanly. Recoverable by re-running 8b.
+
+### 8c. Finalize
+
 - [ ] Update `STORAGE_TIERING_PLAN.md` Stages 2-3 task lists with `[x]` marks
 - [ ] Update `HANDOVER_2026-05-01.md` workstream status: WS-1 Stage 2 + 3 ✅ DONE
 - [ ] Update memory `project_nt_v3_storage_tiering.md` with shipped state + remaining stages
-- [ ] CHANGELOG entry `[3.1.11] - WS-1 Stages 2 + 3` summarizing what shipped
-- [ ] Commit: `chore(storage): pg_dump hourly retention 24→6 + WS-1 Stage 2+3 docs finalize`
+- [ ] CHANGELOG entry `[3.1.11] - WS-1 Stages 2 + 3` summarizing what shipped (including 8b reconciliation)
+- [ ] Commit: `chore(storage): pg_dump retention 24→6 + compose archive_mode reconciliation + finalize (WS-1 Stage 8)`
 
 ---
 
