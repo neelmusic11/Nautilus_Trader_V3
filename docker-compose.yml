@@ -78,7 +78,12 @@ services:
 
   # ── PostgreSQL — V3 authoritative trade / market / event store ──────────────
   postgres:
-    image: postgres:16-alpine
+    # WS-1 Stage 3 (2026-05-01): derived image adds pgBackRest in-container
+    # so PG's archive_command can call it on each WAL switch. Base image
+    # is still postgres:16-alpine; only addition is `apk add pgbackrest`.
+    # See postgres/Dockerfile and docs/STORAGE_TIERING.md §Layer 2.
+    build: ./postgres
+    image: nt-v3-postgres:16-pgbr
     container_name: nt-v3-postgres
     restart: unless-stopped
     networks:
@@ -99,6 +104,12 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      # WS-1 Stage 3 — pgBackRest bind-mounts. Repo lives on host so it
+      # survives `docker compose down -v`. Config is read-only.
+      - ./data/pgbackrest-repo:/var/lib/pgbackrest
+      - ./data/pgbackrest-spool:/var/spool/pgbackrest
+      - ./logs/pgbackrest:/var/log/pgbackrest
+      - ./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
     # Storage tiering (2026-04-30, see docs/STORAGE_TIERING.md):
     #   wal_level=replica is kept (already PG 16 default) so pgBackRest
     #     (Stage 3 of the tiering plan) can stream WAL when installed.
@@ -109,6 +120,20 @@ services:
       - "postgres"
       - "-c"
       - "wal_level=replica"
+      # WS-1 Stage 3 (2026-05-01): archive_mode=on. archive_command and
+      # archive_timeout are deliberately NOT set as `-c` flags — command-line
+      # settings override postgresql.auto.conf, which would prevent
+      # ALTER SYSTEM from flipping archive_command after stanza-create.
+      # Both are set via `ALTER SYSTEM SET ...; SELECT pg_reload_conf();`
+      # in Stage 3f after stanza-create runs. Until that runs, archive_command
+      # is empty (PG default) — WAL archiving is effectively disabled and
+      # pg_wal/ accumulates. Stage 3f runs immediately after 3e, so the
+      # accumulation window is bounded to the stanza-create + ALTER SYSTEM
+      # round-trip (~5 seconds).
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "max_wal_senders=3"
     ports:
       - "${NT_V3_POSTGRES_HOST_BIND:-127.0.0.1}:${NT_V3_POSTGRES_PORT:-5433}:5432"
     healthcheck:

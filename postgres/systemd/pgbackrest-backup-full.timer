@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly full pgBackRest backup
+Documentation=file:///home/neelesh/NT-V3/docs/STORAGE_TIERING.md
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+Timezone=UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

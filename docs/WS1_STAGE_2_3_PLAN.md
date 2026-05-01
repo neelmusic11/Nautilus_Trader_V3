@@ -22,7 +22,8 @@ This document is the operational execution runbook for WS-1 Stages 2 + 3. The st
 | v1 (initial draft) | Host-side `apt install pgbackrest` model with `pg1-host=localhost:5432` |
 | v2 | RuFlo 3-agent swarm audit caught 1 architectural blocker + 2 H-severity ordering issues + several config corrections. Architecture flipped to **in-container pgBackRest** (derived image `nt-v3-postgres:16-pgbr`); Stage 1a hourly retention cut moved to post-soak; archive_command stub-then-flip ordering; local socket peer auth (no password file, no pg_hba.conf edit); revised pgbackrest.conf with process-max=4 + retention-archive=2 + start-fast + archive-async; 5th operator decision added; disk-pressure circuit breaker added. |
 | v2.1 | RuFlo revalidator pass: M-severity FAIL on (a) `pgbackrest stop` future-restart playbook missing, (b) systemd timer `Timezone=` directive missing. Plus PARTIALs: vestigial secrets/.gitignore reference, Dockerfile pin recipe. All folded in. |
-| **v2.2 (current — READY-FOR-GO)** | RuFlo 3-agent third pass (execution-simulator + failure-mode-analyst + cross-doc-consistency-checker) found: (H1) silent-WAL-loss window from `archive_timeout=60` set before flip — moved to post-flip via ALTER SYSTEM; (H2) BUILD_PROCESS.md stale sync gate; (H3) restore drill targeting container `/tmp` instead of host bind-mount; (H4) build-wait race — added `until pg_isready` poll loop; (H5) WS-2.1 reconnect citation missing; (M1-M7) operational hygiene: pg_stat_archiver health check, Session-Resume Audit, 7 diagnostic flows, explicit Stage 0 commands, cwd anchor, WS-3 forward-dep note, KEEP edit precision. Q1 V2/V3 cron audit completed (RuFlo q1-cron-auditor): all 3 V2 entries SAFE TO REMOVE (V3 successors confirmed). All 5 operator decisions (Q1-Q5) resolved. Final v2.2 validator pass: READY-FOR-GO. |
+| v2.2 | RuFlo 3-agent third pass (execution-simulator + failure-mode-analyst + cross-doc-consistency-checker) found: (H1) silent-WAL-loss window from `archive_timeout=60` set before flip — moved to post-flip via ALTER SYSTEM; (H2) BUILD_PROCESS.md stale sync gate; (H3) restore drill targeting container `/tmp` instead of host bind-mount; (H4) build-wait race — added `until pg_isready` poll loop; (H5) WS-2.1 reconnect citation missing; (M1-M7) operational hygiene. All 5 operator decisions (Q1-Q5) resolved. Final v2.2 validator pass: READY-FOR-GO. |
+| **v2.3 (current — execution-discovered fixes)** | Three issues caught during live Stage 3 execution and folded back into the plan: (a) compose `-c archive_command` flag has higher precedence than `postgresql.auto.conf` so ALTER SYSTEM cannot flip it — removed from compose entirely (3d); auto.conf settings now take effect via PG restart in 3f. (b) `pgbackrest check` errors with `archive_command '/bin/true' must contain pgbackrest` when run before the flip — reordered 3f to run check AFTER flip, not before. (c) `docker exec` defaults to root on `postgres:16-alpine`; first stanza-create created root-owned `archive.info` that the postgres-uid archive_command couldn't read — added defensive chown step in 3f and `-u postgres` flag to all docker exec calls in Stage 3. |
 
 ---
 
@@ -304,8 +305,9 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
   - [ ] Add `command:` flags (PRESERVE existing `wal_level=replica`):
     - `-c archive_mode=on`
     - `-c max_wal_senders=3`
-    - `-c archive_command=/bin/true` ← **safe stub, flipped to real command in 3f after stanza-create**
-    - **NOT `archive_timeout`** — deliberately omitted. Adding `archive_timeout=60` here would force a WAL switch every 60s during the stub-active window (3e→3f), and each switch would silently "succeed" against `/bin/true` while pgBackRest never receives the segment. Those WAL records would be lost. `archive_timeout` is set via `ALTER SYSTEM` in 3f after the real archive_command is live.
+    - **NOT `archive_command`** — deliberately omitted. PG `command:` line `-c` settings have higher precedence than `postgresql.auto.conf`, so an `-c archive_command=...` flag would prevent `ALTER SYSTEM SET archive_command` from taking effect. The stub-then-flip pattern requires archive_command to be writable via auto.conf. Stage 3f sets it via `ALTER SYSTEM` after stanza-create. Until then, `archive_command` is empty → WAL archiving is paused → bounded gap of ~5s between PG-up and 3f flip.
+    - **NOT `archive_timeout`** — same reason; set via `ALTER SYSTEM` in 3f.
+    - _Discovered during execution 2026-05-01 v2.2 → v2.3:_ original v2.2 plan put `-c archive_command=/bin/true` in compose as a "safe stub", expecting `ALTER SYSTEM` to override it. PG's command-line precedence makes that impossible. Removed.
 - [ ] `docker compose config` — validate YAML
 - [ ] `test -f postgres/Dockerfile` — confirm derived image build context exists before Stage 3e attempts the build
 
@@ -331,41 +333,64 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
 
 ### 3f. Stanza-create + flip archive_command + first full backup
 
-Order is critical to avoid WAL accumulation between PG-up and archive_command going live:
+Order is critical:
 
-- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
-- [ ] `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 check`
-- [ ] Flip archive_command + set archive_timeout (no PG restart needed; `pg_reload_conf` is sufficient):
-
-  ```bash
-  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading <<'SQL'
-  ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';
-  ALTER SYSTEM SET archive_timeout = 60;
-  SELECT pg_reload_conf();
-  SQL
-  ```
-
-  Setting `archive_timeout` here (after the real archive_command is live) means forced WAL switches now go through pgBackRest's archive-push, not the silent `/bin/true` stub.
-
-- [ ] Verify both settings: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_command; SHOW archive_timeout;"`
-- [ ] Trigger a manual WAL switch to test archive flow: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_switch_wal();"`
-- [ ] Verify segment in archive (use glob — timeline directory is `<pg-version>-<timeline>`):
+- [ ] `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 stanza-create`
+- [ ] **Chown stanza files to postgres** (`docker exec` defaults to `root` on `postgres:16-alpine`; even though we passed `-u postgres` above, run this idempotent chown to be safe):
 
   ```bash
-  ls -lt data/pgbackrest-repo/archive/nt-v3/*/ | head
+  docker exec -u root nt-v3-postgres chown -R postgres:postgres /var/lib/pgbackrest /var/spool/pgbackrest /var/log/pgbackrest
   ```
 
-- [ ] **pg_stat_archiver health check** (M1 — confirms continuous archive flow is healthy, not just one-shot):
+  _Discovered during execution v2.2 → v2.3:_ first `stanza-create` was inadvertently run without `-u postgres` and created root-owned `archive.info` files (mode 640). PG's `archive_command` runs as the postgres user inside the container and could not read them — every WAL switch failed with `[FileOpenError] Permission denied`. The fix is to ensure all pgbackrest commands run as postgres AND to apply this defensive chown. **All commands in this stage now use `docker exec -u postgres ...`.**
+
+- [ ] Flip archive_command + set archive_timeout via `ALTER SYSTEM` (writes to `postgresql.auto.conf`):
 
   ```bash
-  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT archived_count, failed_count, last_archived_wal, last_archived_time, last_failed_time FROM pg_stat_archiver;"
+  docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';" \
+    -c "ALTER SYSTEM SET archive_timeout = 60;"
   ```
 
-  Expect: `archived_count > 0`, `failed_count = 0`, `last_archived_time` recent (within last few minutes). If `failed_count > 0`, stop and check `last_failed_time` — investigate before first full backup.
+- [ ] **Restart postgres container so the auto.conf settings take effect** (compose `-c` flags would otherwise still shadow nothing — but archive_mode is the only relevant `-c` flag and it doesn't change. Restart simply re-reads auto.conf cleanly):
 
-- [ ] First full backup: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
-  - If aborted mid-stream: pgBackRest natively resumes via `--resume` (default behavior). Re-run the same command; verify partial state via `pgbackrest info` showing `partial=y` line if any.
-- [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full backup, ~1.5–2 GB
+  ```bash
+  docker compose up -d postgres
+  until docker exec nt-v3-postgres pg_isready -U nt_trading_ops 2>/dev/null; do sleep 1; done
+  ```
+
+  _Discovered during execution v2.2 → v2.3:_ original v2.2 plan said "no PG restart needed; `pg_reload_conf` is sufficient". This is wrong because of the precedence rules. With `-c archive_command=/bin/true` in compose, `ALTER SYSTEM` writes to auto.conf but `SHOW archive_command` still returns `/bin/true`. The fix in v2.3 is to NOT put archive_command in compose at all (3d) and to apply settings via auto.conf + restart.
+
+- [ ] Verify settings: `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command; SHOW archive_timeout; SHOW max_wal_senders;"`
+
+  Expected: `archive_mode=on`, `archive_command=pgbackrest --stanza=nt-v3 archive-push %p`, `archive_timeout=1min`, `max_wal_senders=3`.
+
+- [ ] **NOW run `pgbackrest check`** (was originally listed before the flip in v2.2 — pgbackrest check fails with error `[068]: archive_command '/bin/true' must contain pgbackrest` if run before the real command is set; v2.3 moves it after the flip):
+
+  ```bash
+  docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 check
+  ```
+
+- [ ] Trigger a manual WAL switch to test archive flow: `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT pg_switch_wal();"`
+- [ ] Verify segment in archive (use glob — timeline directory is `<pg-version>-<timeline>`, in-container path):
+
+  ```bash
+  docker exec -u postgres nt-v3-postgres ls -lt /var/lib/pgbackrest/archive/nt-v3/*/ | head
+  ```
+
+  (Host-path access requires `sudo` because the bind-mounted dir is owned by UID 70 inside the container; in-container view is sufficient.)
+
+- [ ] **pg_stat_archiver health check** (M1):
+
+  ```bash
+  docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT archived_count, failed_count, last_archived_wal, last_archived_time, last_failed_time FROM pg_stat_archiver;"
+  ```
+
+  Expect: `archived_count > 0`, `failed_count = 0`, `last_archived_time` recent. If `failed_count > 0`, stop and investigate before first full backup.
+
+- [ ] First full backup: `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
+  - If aborted mid-stream: pgBackRest natively resumes via `--resume` (default). Re-run the same command; verify partial state via `pgbackrest info`.
+- [ ] Verify: `docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full backup. Expected database size 5.1 GB, compressed repo size ~890 MB (zst level 3, process-max=4, ~12 sec wall-clock).
 
 ### 3g. Systemd timers (host)
 

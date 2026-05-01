@@ -1,0 +1,23 @@
+[Unit]
+Description=pgBackRest daily differential backup (in-container exec)
+Documentation=file:///home/neelesh/NT-V3/docs/STORAGE_TIERING.md
+After=docker.service
+Requires=docker.service
+Conflicts=pgbackrest-backup-full.service
+
+[Service]
+Type=oneshot
+# `-u postgres` is required: stanza files are owned by postgres in-container,
+# and `docker exec` defaults to root on postgres:alpine images.
+# If the most recent full backup is >8 days old, escalate to --type=full
+# to avoid a stale-base situation (per WS-1 Stage 3g plan note).
+ExecStart=/usr/bin/bash -c '\
+  LAST_FULL_DAYS=$(/usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 info --output=json 2>/dev/null | /usr/bin/python3 -c "import json, sys, datetime; d = json.load(sys.stdin); fulls = [b for b in d[0][\"backup\"] if b[\"type\"]==\"full\"]; print((datetime.datetime.utcnow() - datetime.datetime.utcfromtimestamp(fulls[-1][\"timestamp\"][\"stop\"])).days if fulls else 999)"); \
+  if [ "$LAST_FULL_DAYS" -gt 8 ]; then \
+    echo "Last full backup is $LAST_FULL_DAYS days old (>8). Escalating to --type=full."; \
+    /usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full; \
+  else \
+    /usr/bin/docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff; \
+  fi'
+StandardOutput=journal
+StandardError=journal
