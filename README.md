@@ -107,6 +107,14 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Vendored NT core | [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) |
 | Canonical NT core release checklist | [docs/NT_CORE_RELEASE_CHECKLIST.md](docs/NT_CORE_RELEASE_CHECKLIST.md) |
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
+| Active workstreams + sync gates | [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md) |
+| 2026-05-01 handover (post-WS-2.1 deploy) | [docs/HANDOVER_2026-05-01.md](docs/HANDOVER_2026-05-01.md) |
+| Storage tiering — architecture | [docs/STORAGE_TIERING.md](docs/STORAGE_TIERING.md) |
+| Storage tiering — strategic plan | [docs/STORAGE_TIERING_PLAN.md](docs/STORAGE_TIERING_PLAN.md) |
+| Storage tiering — WS-1 Stage 2+3 execution runbook | [docs/WS1_STAGE_2_3_PLAN.md](docs/WS1_STAGE_2_3_PLAN.md) |
+| Reconciliation refactor — architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
+| Reconciliation refactor — staged plan | [docs/RECONCILIATION_PLAN.md](docs/RECONCILIATION_PLAN.md) |
+| Log-truth migration plan (WS-2.1) | [docs/LOG_TRUTH_MIGRATION_PLAN.md](docs/LOG_TRUTH_MIGRATION_PLAN.md) |
 
 ## Two install paths
 
