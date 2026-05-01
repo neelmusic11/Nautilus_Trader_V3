@@ -401,20 +401,24 @@ Recreate the remaining 3 strategies on `:latest` (now `:log-truth`).
 
 ### Do
 
+- [x] CHANGELOG `[3.1.10]` finalized: "(planned, not yet shipped)" → "(shipped, see deploy timeline)"; production-state section updated; full deploy timeline + image inventory + test inventory added
+- [x] **EXTERNAL row prune removal + cache-empty cold-start guard** — second-pass audit identified `_prune_unmanaged_external_pg_rows` as buggy (symbol-in-recent_reconciled_closures heuristic unrelated to actual venue/cache state, caused row-id churn at every restart). Function removed, replaced by bridge orphan-cleanup pass with new `_has_observed_populated_cache` cold-start guard. 7 new regression tests cover 9 audited failure modes. Live verified on ns4dca recreate: zero row-id churn (rows 438, 475, 490-494 preserved). Documented in [`RECONCILIATION_ARCHITECTURE.md §13`](RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal" subsection.
 - [ ] `git -C /home/neelesh/NT-V3 push origin Test`
 - [ ] `git -C /home/neelesh/Nautilus_Strategies push origin feature/week1-audit-fixes`
-- [ ] Edit CHANGELOG `[3.1.10]`: change "(planned, not yet shipped)" → final deploy date; update production-state section
 - [ ] Edit `MEMORY.md` index: log-truth shipped status
 - [ ] After 30 days clean operation: drop `:patch-02-superseded` Docker tag locally
-- [ ] Add a **future-strategy onboarding rule** to `docs/INTEGRATION_CHECKLIST.md`: any new strategy must (1) call `_nui_client.close_position(trade_id)` for ALL closes, (2) wrap `cache.positions_open` reads with `log_truth.is_strategy_owned_position` filter at population sites
+- [ ] Add a **future-strategy onboarding rule** to `docs/INTEGRATION_CHECKLIST.md`: any new strategy must (1) call `_nui_client.close_position(trade_id)` for ALL closes, (2) wrap `cache.positions_open` reads with `log_truth.is_strategy_owned_position` filter at population sites, (3) NOT add separate prune logic for EXTERNAL rows — bridge orphan-cleanup pass is the canonical reconciler
+- [ ] (Separate change) Fix `strategies/shared/signing.py:sign_query` to detect Ed25519 PEM secrets — pre-existing infrastructure issue surfaced during Stage 5b soak; currently silent because venue state matches desired state. ~10 LOC.
 
 ### Done when
 
-- All four containers running on log-truth image
-- Fleet phantom scan: zero
-- Stranded-position list (from Stage 5a) all reconciled with venue truth
-- CHANGELOG `[3.1.10]` finalized
-- Memory updated
+- All four containers running on log-truth image ✅
+- Fleet phantom scan: zero ✅
+- Stranded-position list (from Stage 5a) all reconciled with venue truth ✅ (none needed; venue was empty)
+- CHANGELOG `[3.1.10]` finalized ✅
+- EXTERNAL row prune removal + cache-empty guard shipped ✅
+- Memory updated (pending)
+- Both repos pushed (pending)
 
 ---
 

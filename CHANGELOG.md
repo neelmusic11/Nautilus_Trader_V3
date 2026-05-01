@@ -7,7 +7,7 @@ Dates: UTC
 
 ---
 
-## [3.1.10] — 2026-05-01 (planned, not yet shipped)
+## [3.1.10] — 2026-05-01 (shipped, see deploy timeline below)
 
 ### Cross-strategy cache pollution — full architectural fix (log-truth principle)
 
@@ -69,6 +69,40 @@ Pending in this release:
 
 - `nt-v3-s1-vd`, `nt-v3-s1-vd-v12-bidir`, `nt-v3-ns4dca-ctl`, `nt-v3-at-v11-ho` all running on `nt-v3-nautilus-runner:latest` = `c138a73d1d65` (patch 02 active). The first three are operationally fine; `at-v11-ho` is in the degraded DOGE state described above.
 - Image rollback handle `nt-v3-nautilus-runner:pre-patch-02` = `e1c5c74fad96` (patch 02 absent; stablecoin filter present). Available for emergency rollback if log-truth deploy is delayed.
+
+#### Deploy timeline (shipped 2026-05-01)
+
+- **Stage 1** (NT-core patch 02 revert) — completed in source. New runner image `nt-v3-nautilus-runner:log-truth` = `7f18f7ac6998` built and verified (patch 02 absent, patch 01 stablecoin filter present, patch 03 native-report adoption present, NT version 1.224.0).
+- **Stage 2** (bridge log-truth filter) — `_project_cache_to_pg` rule (a)/(b) check active. Token set includes `-EXTERNAL` (audit fix).
+- **Stage 3a** (close-path SDK migration) — V1C and V1.2 close paths route through `_nui_client.close_position()` (L4 SDK gate).
+- **Stage 3b** (cache-read population filters) — V1C, V1.2, AT-V11, ns4dca have log-truth filters at their cache-read population sites. Adversarial audit identified C1/H2 follow-ups (AT-V11 `_recover_open_positions_from_cache`, V1C/V1.2 `_current_open_position_*`); both fixed and ship in this release.
+- **Stage 4** (image bake) — `:log-truth` built and probed.
+- **Stage 5a** (stranded-position diff) — venue snapshot showed zero open futures positions (DOGE was already closed at 07:44 UTC, before deploy started); no Stage 5a SQL re-opens needed.
+- **Stage 5b** (at-v11-ho recreate) — `:patch-02-superseded` rollback tag preserved; `:log-truth` promoted to `:latest`; at-v11-ho recreated (12:23 UTC). Health check pass within 90s. 4-min soak: zero log-truth-skip warnings, zero new phantom rows.
+- **Stage 6** (fleet roll) — s1-vd, s1-vd-v12-bidir, ns4dca-ctl recreated sequentially. All healthy on `:latest`. ns4dca-ctl spot drifts (AAVE 2.95698 → 2.95802) auto-corrected via `cache_qty_synced`. `-EXTERNAL` rows initially churned (rows 485-489 → 490-494) due to the legacy startup pruner — fix landed in second-pass audit (see below).
+- **Stage 7** (post-deploy hardening, in-flight at time of entry):
+  - **EXTERNAL row prune removal + cache-empty cold-start guard** (this commit). `_prune_unmanaged_external_pg_rows` removed; bridge orphan-cleanup pass gains `_has_observed_populated_cache` cold-start guard. ns4dca recreate verified zero row-id churn (rows 438, 475, 490-494 preserved across restart). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal + cache-empty cold-start guard" subsection. 7 new regression tests cover the 9 audited failure modes.
+
+#### Final image inventory
+
+| Tag | SHA | Purpose |
+| --- | --- | --- |
+| `:latest` | `7f18f7ac6998` | Production (log-truth: patch 02 reverted, patches 01 + 03 active) |
+| `:log-truth` | `7f18f7ac6998` | Alias for above |
+| `:patch-02-superseded` | `c138a73d1d65` | Pre-log-truth (patch 02 active) — rollback handle |
+| `:pre-patch-02` | `e1c5c74fad96` | Pre-patch-02 build — emergency rollback |
+| `:pre-stablecoin-filter` | `7247e7e93844` | Older still — for archaeology only |
+
+#### Test inventory
+
+- `Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` — 49 tests, all green (was 40 pre-Stage-2; +2 Stage 2, +1 Stage 3 audit, +6 Stage 7 hardening, -1 obsolete prune test renamed to assert removal)
+- `Nautilus_Strategies/tests/test_log_truth_helpers.py` — 28 tests, all green (new in Stage 3; +2 PG-fail-closed tests in Stage 3 audit)
+- `NT-V3/nautilus_core/tests/unit_tests/live/test_execution_recon.py` — patch-02 tests removed (4 tests + 1 fixture, byte-identical to pre-patch-02 state)
+
+#### Known follow-ups (not blocking [3.1.10])
+
+- **marginType signature -1022 in `set_symbol_leverage` paths** — pre-existing infrastructure issue surfaced during Stage 5b soak. Root cause: `strategies/shared/signing.py:sign_query` is HMAC-only; production secret is Ed25519 PEM. NT-core auto-detects via `is_ed25519_private_key()`; the strategy futures_risk helper does not. Currently silent (venue state happens to match desired state). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) follow-up notes. Fix scope: ~10 LOC in `signing.py`. Will ship as a separate commit with its own change scope.
+- **M-tier cosmetic-only cache reads** (V1C/V1.2 `_current_equity`, AT-V11 `_compute_open_upnl`, AT-V11 + ns4dca `_publish_nui_leg_overlays`) — phantoms here can inflate equity/UI display but cannot drive a venue order. Deferred per audit decision; performance-test before adding the per-call PG round-trip.
 
 ---
 

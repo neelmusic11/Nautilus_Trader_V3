@@ -831,6 +831,193 @@ Recovery works.
 - **Log-truth** uses the strategy's own audit log to make that distinction. The log inherently knows what THIS strategy opened, because THIS strategy wrote those rows.
 - **Defense in depth** — three independent layers (L3 bridge filter, L4 central API gate, L1 adapter filter) each block specific contamination paths. Any one alone is insufficient; together they cover all known cases.
 
+### Detailed 4-layer defense-in-depth walkthrough
+
+This is the canonical end-state of WS-2.1. Every cycle of every container, in every account-type, traverses exactly these four layers. Authored 2026-05-01 alongside the patch-02 revert.
+
+#### L1 — Adapter filter (`PATCHES.md` patch 01, plus 2026-05-01 stablecoin guard)
+
+**Where**: `nautilus_core/nautilus_trader/adapters/binance/spot/execution.py`
+**Function**: `_get_binance_position_status_reports` → `_generate_spot_position_reports_from_wallet`
+
+For SPOT accounts, NT-core upstream returns `[]` (treats spot balances as cash, not positions). NT-V3 needs spot venue truth for ns4dca, so patch 01 synthesizes a `PositionStatusReport` per non-zero wallet balance. The 2026-05-01 stablecoin filter ([`_STABLECOIN_BASE_CURRENCIES`](../nautilus_core/nautilus_trader/adapters/binance/spot/execution.py#L71)) excludes USDC/USDT/BUSD/FDUSD/DAI/TUSD/USDP/USD before any report is emitted — these would otherwise become phantom `live_trades` rows for stablecoin "positions" (the 2026-04-30 incident).
+
+**Catches**: stablecoin balances on SPOT, before they enter NT-core at all. Cannot catch cross-strategy contamination (a real BTC balance is a real BTC balance regardless of which strategy is running).
+
+**Failure mode if absent**: USDC=5000, USDT=…, USDTUSD=3338 etc. show up as positions on ns4dca-ctl. Bridge L3 catches and orphan-closes them, but cache stays dirty and downstream telemetry is noisy.
+
+#### L2 — NT-core auto-adoption (post-patch-02-revert: ungated)
+
+**Where**: `nautilus_core/nautilus_trader/live/execution_engine.py`
+**Functions**: `_check_positions_consistency`, `_process_venue_reported_positions`, `_process_cached_position_discrepancies`, `reconcile_execution_report`
+
+Periodic timer (default 10s) polls the venue, builds `PositionStatusReports`, and compares against cache. When `_check_position_discrepancy` reports a difference, it calls `_query_position_status_report_for_instrument` to fetch a fresh report and `reconcile_execution_report(native_report)` to adopt it into cache. This is the **vendored 9301bb8 native-report adoption flow** (see PATCHES.md patch 03 for the audit) — it was added to handle cache/venue drift via the `native_report` repair path, and it is the actual mechanism that allowed cross-strategy phantoms to enter cache prior to log-truth.
+
+After the patch-02 revert, this layer is **intentionally permissive**: it must let venue truth into cache so own positions can be rediscovered post-restart (the AT-V11 `save_state`-gap scenario). Cross-strategy contamination is accepted at this layer and filtered downstream.
+
+**Catches**: nothing. Ungated by design.
+
+**Failure mode if absent (i.e., gated like patch 02)**: own-position recovery breaks. AT-V11 cannot rediscover its DOGE-PERP after a restart. The 2026-05-01 regression that motivated this entire architecture.
+
+#### L3 — Bridge log-truth filter (Stage 2 of WS-2.1)
+
+**Where**: `strategies/shared/nui_bridge_actor.py`
+**Function**: `_project_cache_to_pg`
+
+Every cache position is checked against two rules before being projected to PG `live_trades`:
+
+- **Rule (a)**: `nt_position_id` carries a known ownership marker substring (case-insensitive match against `_STRATEGY_PREFIX_TOKENS`: `ATV11-`, `S1-`, `S1V12-`, `NS4DCA-`, `NEWSTRATEGY`, `VISION`, `ADAPTIVE`, `-EXTERNAL`). Means "this strategy opened or imported the position" — admit even if log hasn't caught up (just-opened race window, or fresh wallet import via `position_recovery.py`).
+- **Rule (b)**: `(logical_symbol, direction)` is in `pg_open_keys` for THIS strategy. Means "the log already knows this is ours" — admit even if cache id is NETTING-default (post-restart venue rediscovery, AT-V11 fresh-boot).
+
+**Token-set audit basis (2026-05-01 production data)**: ns4dca-ctl had 7 open spot rows — 2 with embedded NT-internal id form (matching `NEWSTRATEGY`) and 5 with `-EXTERNAL` suffix (user-imported AXL/BLUR/FIL/STRK/ZRO). All 7 must pass rule (a) standalone so they remain managed even if their PG row is ever lost (e.g., from a stale orphan-close in a future bug). NETTING-default phantom ids — the cross-strategy attack surface — never contain any of these tokens, so the substring match is sound (no false-positives possible by construction).
+
+If neither rule passes, the cache position is SKIPPED with a structured warning (`log-truth skip foreign cache position …`). The orphan-cleanup pass uses the same `_STRATEGY_PREFIX_TOKENS` set to classify PG rows whose cache counterpart is missing: NETTING-default + symbol-in-id + no strategy prefix → `cross_strategy_orphan`; else → `cache_says_closed`.
+
+**Catches**: cross-strategy phantoms (NETTING-default cache id with no log entry). The 2026-05-01 DOGE-PERP leak.
+
+**Failure mode if absent**: phantoms project to `live_trades` rows with `recon_status='cache_projected'` (the actual production rows 478, 479). UI shows them as positions. Downstream automation may key off them.
+
+#### L4 — Central SDK close API (Stage 3a of WS-2.1)
+
+**Where**: `nui/sdk/client.py` → `NautilusUIClient.close_position(trade_id)`
+**Strategy code**: every close path routes through `self._nui_client.close_position(str(nt_position.id))` instead of `self.close_position(cache_position)`.
+
+The SDK looks up the `trade_id` against `live_trades` for THIS strategy's `strategy_id`. If no open row matches → returns `False` and **submits no venue order**. If a row matches → builds the close order from `live_trades.pos_dir` (never from cache.side), submits, returns `True`.
+
+**Catches**: any close attempt against a phantom that slipped past L1, L2, and L3 — including new bypass classes that haven't been thought of yet. This is the venue-trade firewall.
+
+**Failure mode if absent**: a strategy with a contaminated cache could submit a venue SELL against another strategy's real position. This is the actual real-money risk the 2026-05-01 incident exposed.
+
+### How reconciliation works each cycle (end-state)
+
+1. **Venue ingest** — Binance pushes account/order/position events via WebSocket; NT-core also pulls periodic snapshots.
+2. **L1 — adapter normalization** — for SPOT accounts, wallet balances synthesize PositionStatusReports (stablecoins filtered). For FUTURES accounts, native PositionStatusReports flow through.
+3. **L2 — NT-core auto-adoption** — `_check_positions_consistency` finds drift between cache and venue, calls `_query_position_status_report_for_instrument` to fetch authoritative reports, calls `reconcile_execution_report(native_report)` to adopt them into cache. UNGATED. May leak cross-strategy phantoms on shared accounts.
+4. **L3 — bridge projection** — `_project_cache_to_pg` runs on its timer. For each cache position: check rule (a) OR rule (b). Admitted positions INSERT (new) or UPDATE qty (drift). Orphan PG rows whose cache counterpart is gone are CLOSED with the appropriate `recon_status`. **Foreign cache positions are skipped silently with a warning — never reach PG.**
+5. **L4 — strategy decisions** — strategy reads cache (filtered upstream by population-site log-truth check from Stage 3b), decides exit, calls `_nui_client.close_position(trade_id)`. SDK validates against PG, submits venue order or rejects. **Phantom-derived close attempts are blocked with no venue effect.**
+6. **Audit** — every projection, orphan-close, and rejection is logged to `reconciliation_log`. WS-1 storage tiering covers retention.
+
+The PG `live_trades` table is the canonical record of "what each strategy owns" at all times. NT cache is volatile working memory. Venue is reality. The four layers ensure these three views converge correctly even under shared-account contamination, restart races, and venue rounding drift.
+
+### Cold-start race analysis (why Stage 2 is timing-safe)
+
+A concern raised during adversarial review: with `filter_position_reports=true` still set in YAMLs (Stage 1 only reverts the L2 patch — it doesn't change config), NT-core's startup `_reconcile_execution_mass_status` HONORS the flag and SKIPS adopting `PositionStatusReport` at boot. Cache is therefore empty for several seconds post-restart. If the bridge runs `_project_cache_to_pg` against an empty cache while PG has open rows, the orphan-cleanup pass would close legitimate rows — the exact mechanism that closed AT-V11 row 477 today under patch 02.
+
+**Mitigation (already in place, not new)**: the bridge defers its first projection cycle by 30 seconds via the `_seed_mark_price_subscriptions` timer (see [`nui_bridge_actor.py:825`](../strategies/shared/nui_bridge_actor.py#L825) — "Called 30s after on_start to allow reconciliation to populate the cache"). At T+30s, NT-core's periodic `_check_positions_consistency` (10-second default interval, ungated post-Stage-1) has fired ≥3 times and rediscovered all venue positions into cache. The bridge then sees a populated cache, rule (b) admits the rediscovered NETTING-default ids against open PG rows, no orphan close fires.
+
+**Per-cycle reconciliation** (post-startup): every bridge tick first calls `_request_native_execution_reconciliation(force=True)` ([line 2249-2250](../strategies/shared/nui_bridge_actor.py#L2249)) which signals NT-core to refresh cache from venue, THEN projects cache to PG. The two operations are sequenced within the same tick, so the orphan pass never runs against a stale cache snapshot in steady state.
+
+**What changed today (the patch-02 regression cause)**: patch 02 broke this guarantee by gating `_check_positions_consistency` on `filter_position_reports=True`. The 30s startup delay still elapsed, but L2 NEVER fired during the window — cache stayed empty indefinitely. Bridge's projection cycle then closed PG row 477. **Stage 1 reverted patch 02; Stage 2 adds rule (b) as belt-and-suspenders.** Even if the timing assumption were violated in some future scenario, an open PG row guarantees the cache rediscovery will be admitted on the next cycle (rule (b) PASS) — provided `position_recovery.py` or operator manual recovery has put the row in place (Stage 5a does this for row 477 explicitly).
+
+### Spot reconciler under log-truth — explicit analysis
+
+ns4dca-ctl is the only spot-account strategy in the live fleet. Confirm it remains correct after the patch-02 revert:
+
+| Scenario | Pre-revert (patch-02 active) | Post-revert (log-truth) |
+| --- | --- | --- |
+| ns4dca opens AAVE spot position | NT-core periodic check gated → bridge writes via direct order events. Works. | NT-core periodic check runs, queries spot adapter, gets AAVE PositionStatusReport (patch-01 synthesized), adopts to cache. Bridge L3 admits via rule (a) — strategy-prefix id `…-Newstrategy4dcaCTL_NTStrategy-000`. Works. |
+| External wallet deposit (USDC=5000) | Patch 02's gate hides it from NT-core anyway. Patch 01's stablecoin filter also blocks it at adapter. Belt-and-suspenders. | Patch 01's stablecoin filter at adapter excludes it before any PositionStatusReport is emitted. NT-core never sees it. Cache stays clean. ✅ |
+| ns4dca own AAVE qty drifts (cache 2.95698300 vs venue 2.956) | Patch 02 suppressed `_process_cached_position_discrepancies` — no qty repair attempts, no `Order overfill rejected` noise. | `_process_cached_position_discrepancies` runs, attempts native repair, may emit `Cannot generate inferred fill ... rounded to zero` log lines. **Operational annoyance only — no real-money risk.** Documented as Open Question #2 in the migration plan. |
+| Cross-strategy phantom on ns4dca | n/a (spot account is not shared with futures strategies — different account type entirely) | n/a (same — spot/futures are separate Binance accounts) |
+
+**Net**: spot reconciliation works correctly under log-truth, with patch 01 doing the heavy lifting at the adapter layer. The only side-effect of removing patch 02 on ns4dca is the return of the canary noise from `_process_cached_position_discrepancies` — operational noise, not a correctness problem.
+
+### Vendored NT-core modifications inventory (post-2026-05-01)
+
+After the patch-02 revert, the vendored NT-core copy carries the following modifications relative to pristine `v1.224.0`:
+
+| ID | Files | Purpose | Documented in |
+| --- | --- | --- | --- |
+| **patch 01** | `adapters/binance/spot/execution.py` (Python) + `crates/adapters/binance/src/spot/execution.rs` (Rust) | Wallet → `PositionStatusReport` synthesis + stablecoin filter. Required for ns4dca-ctl spot reconciliation. | [`PATCHES.md` §01](../nautilus_core/PATCHES.md) |
+| **patch 03** (newly identified, will be documented post-revert commit) | `live/execution_engine.py` — `_query_position_status_report_for_instrument` helper + native-report adoption branches in `_process_cached_position_discrepancies` and `_process_venue_reported_positions` (~94 lines added) | General-purpose drift remediation. Lets NT-core re-fetch + re-adopt venue reports when cache and venue diverge. NOT spot-specific. **This is the actual vector for cross-strategy phantom adoption** — but reverting it would break legitimate post-restart own-position recovery. Log-truth (L3 + L4) is the correct mitigation, not patch removal. | This document; pending PATCHES.md entry |
+
+Patch 03 was introduced as part of commit `9301bb8` "Canonicalize NT core release-wheel pipeline" on 2026-04-29, alongside the spot adapter changes. The commit message did not call out the execution_engine modifications as a discrete patch, which is why they were not surfaced in PATCHES.md until the 2026-05-01 incident audit traced the leak vector. Going forward, every vendored modification gets its own PATCHES.md entry.
+
+### Adversarial audit findings (Stage 3, 2026-05-01)
+
+A nautilus-audit-disciplined adversarial review of the Stage 3 strategy migrations surfaced the following findings beyond the originally-planned scope.
+
+#### C1 — primary recovery path was unprotected (FIXED)
+
+[`AdaptiveTrendV11_NT.py:_recover_open_positions_from_cache`](../strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py#L3700) reads `cache.positions_open(strategy_id=self.id)` at startup and assigns `cache_pos.id` directly to `recovered_pid` (line ~3800-3802). Original Stage 3b only filtered the FALLBACK path at `_resolve_position_id_from_cache` (line ~3622); the primary recovery loop was the actual unprotected vector. A cross-strategy phantom in cache during AT-V11 startup would seed `_open_positions[sym]` with the phantom id, which exit logic then routes via `submit_order(position_id=...)` — submitting against another strategy's real venue position.
+
+**Fix**: log-truth filter on the cache_positions list before iteration. Same `_admit_cache_position` gate as L3 / Stage 3b. Rejected positions log a warning but do not abort recovery.
+
+#### H2 — entry-gating helpers read cache unfiltered (FIXED)
+
+[`VisionDonchianV1C_NT.py:_current_open_position_symbols`](../strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py#L2516) and `_current_open_position_count` (and the V1.2 equivalents) iterate `cache.positions_open` without filter. These feed entry-gating decisions (`if sym in open_symbols: skip_entry`, `if count >= max_open_trades: skip_entry`). Phantom presence causes missed legitimate entries — conservative outcome (no wrong trade) but degrades signal-to-decision telemetry.
+
+**Fix**: same log-truth filter; `_count` now derives from `_symbols` so they cannot diverge.
+
+#### H3 — PG-fail-closed is intentional, was undocumented (DOCUMENTED)
+
+When PG is unavailable, `fetch_log_truth_keys` returns an empty set. Rule (b) then admits nothing. NETTING-default cache positions (own positions rediscovered post-restart) are rejected. The strategy cannot exit them via cache-derived position_ids during the PG outage.
+
+**Decision**: keep the fail-closed behavior. Fail-open would re-introduce cross-strategy phantom risk during outages — exactly the failure mode this entire architecture exists to prevent. Operators must treat PG availability as a first-class signal; a sustained outage requires manual venue-UI flattening.
+
+**Mitigation**: the fail-closed semantics are now documented in `log_truth.py:fetch_log_truth_keys` docstring with explicit operator guidance. Sustained PG outage detection should trigger the existing health-monitor alerting (out of scope for WS-2.1).
+
+#### Cache reads with cosmetic-only consequences (NOT FIXED)
+
+The following cache reads remain unfiltered. They feed UI metadata, equity computation, or non-decisional telemetry. Phantom inclusion produces incorrect display/log values but cannot drive a venue order:
+
+- [`VisionDonchianV1C_NT.py:_current_equity`](../strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py) (V1.2 equivalent at ~2270) — equity calculation
+- [`AdaptiveTrendV11_NT.py:_compute_open_upnl`](../strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py#L2417) — uPnL aggregation
+- [`AdaptiveTrendV11_NT.py:_publish_nui_leg_overlays`](../strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py#L2442) — UI per-leg overlays
+- [`Newstrategy4dcaCTL_NT.py:_publish_nui_leg_overlays`](../strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py#L1900) — same for ns4dca
+
+**Decision**: leave as-is for [3.1.10]. Track as future hardening (LOW priority) — adding the filter is straightforward but each adds a per-call PG round-trip and these are called frequently (every bar / every UI tick). Performance-test before adding.
+
+#### Equity-computation phantom-inflation note
+
+Phantoms in `_compute_open_upnl` would inflate the strategy's perceived uPnL. If a strategy uses uPnL-driven sizing or drawdown gates, this is a bug surface. Currently no live strategy uses uPnL-driven sizing (verified via grep for `unrealized_pnl` in decision paths). If any future strategy adds such logic, the L3 filter MUST be added at the equity-compute call site at the same time.
+
+### EXTERNAL row prune removal + cache-empty cold-start guard (2026-05-01, post-Stage-7)
+
+A second-pass audit traced the row-id churn observed during Stage 6 ns4dca-ctl recreate to a buggy startup pruner.
+
+#### Finding
+
+[`nui_bridge_actor.py:_prune_unmanaged_external_pg_rows`](../strategies/shared/nui_bridge_actor.py) ran at every startup (T+30s, called from `_seed_mark_price_subscriptions`). Its check used `_fetch_recent_reconciled_closures` — symbols this strategy had recently _closed via reconciliation_ — as the "still-managed" allow-list. By construction, `-EXTERNAL` rows have no recent reconciled-close history (they're imported, not traded), so every `-EXTERNAL` PG row was pruned at every restart. The next bridge cycle then re-INSERTed each as a new row with a new id.
+
+This violated:
+
+- **Stable-id contract** — `live_trades.id` is documented as a stable trade identifier. EXTERNAL rows had churning ids (e.g., 485-489 → 490-494 → 491-, ...).
+- **WS-2.1 single-writer rule** — `_project_cache_to_pg` is supposed to be the only writer of open/close transitions ([nui_bridge_actor.py:2625-2629](../strategies/shared/nui_bridge_actor.py#L2625)). The prune was a separate writer, missed during WS-2 refactoring.
+- **Audit-trail accuracy** — every restart created 5 false `external_pruned` records (PG had been closed despite venue position being intact).
+
+#### Fix (Option B + cache-empty cold-start guard)
+
+1. **`_prune_unmanaged_external_pg_rows` removed entirely**. Function definition + call site deleted. EXTERNAL row reconciliation now flows through the bridge cycle's existing orphan-cleanup pass, which correctly handles every case: rule (a)/(b) admission for live positions, `cache_says_closed` orphan-close for genuinely-closed positions.
+
+2. **Cache-empty cold-start guard** added to `_project_cache_to_pg` orphan pass. New instance flag `_has_observed_populated_cache` (default False) flips True the first time the bridge sees a populated cache. While False AND cache is empty AND PG has open rows, the orphan-cleanup pass is skipped — protects against the pre-Stage-1-revert race where `filter_position_reports=true` gates startup mass-recon and the cache is empty before NT-core's first periodic L2 cycle. After the first populated-cache observation, subsequent empty-cache observations are treated as genuine flat state and orphan-close proceeds normally (handles user-manual-close-everything case).
+
+#### Adversarial audit (9 failure modes)
+
+Each verified before shipping. See `tests/test_shared_reconciliation_regressions.py` for regression coverage. Notably:
+
+- **Cold-start race**: cache empty + PG open + never-observed-populated → guard fires, orphan-close skipped. Verified by `test_project_cache_to_pg_cache_empty_guard_skips_orphan_close`.
+- **Genuine flat after observed-populated**: orphan-close fires correctly. Verified by `test_project_cache_to_pg_genuinely_flat_after_observed_populated_does_close`.
+- **Runtime closure (user closes on venue)**: bridge cycle's orphan-pass handles it. Verified by `test_project_cache_to_pg_runtime_close_still_works_after_prune_removal`.
+- **Stale EXTERNAL after strategy-off period**: cache populated by other positions, missing-the-stale → orphan-close fires for the stale row. Verified by `test_project_cache_to_pg_stale_external_after_strategy_off_period`.
+- **Steady-state stability**: cache + PG match → no INSERT, no UPDATE, no churn. Verified by `test_project_cache_to_pg_no_external_row_churn_in_steady_state`.
+
+#### Live verification (2026-05-01 12:12 UTC)
+
+ns4dca-ctl recreated on the new code:
+
+| Row | Before recreate | After recreate | Outcome |
+| --- | --- | --- | --- |
+| 438 AAVE | qty=2.95602102 | qty=2.95900004 | qty_synced (drift, **same id**) |
+| 475 LA | qty=727.5717 | qty=727.5717 | unchanged (**same id**) |
+| 490 AXL | qty=1844.8988 | qty=1844.8988 | unchanged (**same id**) |
+| 491 BLUR | qty=3622.4121 | qty=3622.4851 | qty_synced (drift, **same id**) |
+| 492 FIL | qty=58.35159 | qty=58.35159 | unchanged (**same id**) |
+| 493 STRK | qty=4651.98336 | qty=4651.98336 | unchanged (**same id**) |
+| 494 ZRO | qty=377.2507 | qty=377.2507 | unchanged (**same id**) |
+
+Bridge log: `inserted=0 qty_synced=2 closed=0`. Pre-fix would have logged `inserted=5 qty_synced=0 closed=5` (the prune-then-rebuild churn). Stable-id contract restored.
+
 ### Migration sequencing
 
 See [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) for the full step-by-step checklist with cross-checks. High-level:

@@ -12,115 +12,121 @@ and negative) and a forward-port plan when NT-core is upgraded.
 
 ---
 
-## 02 · `filter_position_reports` honored end-to-end — **REVERT PENDING (2026-05-01)**
+## 03 · Native-report adoption flow in `LiveExecutionEngine`
 
-> **Status: PENDING REVERT.** This patch was shipped on 2026-05-01 (commit `5d252e0`)
-> and deployed to all 4 strategy containers. It successfully closed the cross-strategy
-> cache pollution leak for `s1-vd`, `s1-vd-v12-bidir`, and `ns4dca-ctl`, BUT introduced
-> a regression on `at-v11-ho`: AT_V11's legitimate DOGE-PERP position (`live_trades`
-> row 477, qty=842, `nt_position_id='ATV11-DOGE-1-LONG'`) was wrongly closed because
-> NT-core's `_check_positions_consistency` gate prevented rediscovery of the position
-> from the venue after a container restart when `save_state` had not captured the
-> recently-opened position. The bridge then projected the empty cache to PG, marking
-> the row `cache_says_closed`.
->
-> **Decision (operator, 2026-05-01)**: revert patch 02; replace with a log-truth
-> bridge filter and the existing central SDK `close_position(trade_id)` API as the
-> dual gate. Architectural detail: [`docs/RECONCILIATION_ARCHITECTURE.md §13`](../docs/RECONCILIATION_ARCHITECTURE.md).
-> Migration plan: [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](../docs/LOG_TRUTH_MIGRATION_PLAN.md).
->
-> The historical audit below is preserved for the post-mortem record. After the revert
-> ships, this entry will be deleted from PATCHES.md and the surviving learning will
-> be retained in CHANGELOG `[3.1.10]` and the architecture doc.
+### Status
+
+**Active in production** (introduced 2026-04-29 in commit `9301bb8`
+"Canonicalize NT core release-wheel pipeline"). **Documented retroactively
+2026-05-01** as part of the WS-2.1 audit, after this code was identified as
+the actual mechanism that allowed cross-strategy phantom adoption in the
+2026-05-01 incident. The patch is retained because (a) reverting it would
+break legitimate post-restart own-position recovery (the AT-V11 regression
+that motivated reverting patch 02) and (b) the log-truth principle (bridge
+L3 + central SDK L4) is the correct mitigation, not removing the helper.
 
 ### Files
 
-- `nautilus_trader/live/execution_engine.py` (Python) — pure additive guards,
-  no behavior change when `filter_position_reports=False` (default)
+- `nautilus_trader/live/execution_engine.py` — adds the helper
+  `_query_position_status_report_for_instrument` (~46 lines) plus
+  native-report adoption branches inside `_process_cached_position_discrepancies`
+  and `_process_venue_reported_positions` (~22 lines each). +94 lines total
+  vs pristine `v1.224.0`.
 
 ### Origin
 
-- `<this commit>` (2026-05-01) — adds the patch after a production incident.
+- Commit `9301bb8` (2026-04-29). Bundled into a broader release-wheel
+  pipeline change; the execution_engine modifications were not surfaced as
+  a discrete patch in the original commit message. WS-2.1 audit identified
+  them, this entry documents them.
 
 ### Pristine upstream behaviour
 
-In v1.224.0, `LiveExecutionEngine.filter_position_reports` was honored only
-in `_reconcile_execution_mass_status` (line 2012). The flag was bypassed by
-two other reconciliation entry points that adopt venue PositionStatusReports
-into cache:
-
-1. `_check_positions_consistency` → `_process_venue_reported_positions` →
-   `self.reconcile_execution_report(native_report)` (line 1214) — the
-   periodic position check that detects "venue has a position you don't"
-   discrepancies and auto-adopts venue reports.
-2. `reconcile_execution_report` directly (line 1919) — single-report
-   adoption, callable from any source, never checked the flag.
+In pristine `v1.224.0`, `_process_cached_position_discrepancies` and
+`_process_venue_reported_positions` go straight from "discrepancy detected"
+to "missing-fill replay" via `_query_and_find_missing_fills`. There is no
+intermediate step that re-queries the venue for a fresh PositionStatusReport
+and adopts it directly into cache. The result is that cache/venue divergence
+is repaired only via order/fill history walks — which fails when the venue
+holds a position with no matching order trail in NT's window (e.g. a
+position opened on another container against the same shared account, or a
+position opened before NT was even started).
 
 ### What the patch does
 
-Adds `filter_position_reports` checks at two sites:
+When `_check_position_discrepancy` reports a difference between cache and
+venue for an instrument:
 
-1. `_check_positions_consistency` (line 874): early return when the flag is
-   `True`. The periodic check is disabled entirely under this opt-in
-   configuration. The bridge layer's `_project_cache_to_pg` is responsible
-   for detecting drift between cache and PG in this mode.
-2. `reconcile_execution_report` (line 1919): defense-in-depth — when the
-   report is a `PositionStatusReport` and the flag is `True`, return
-   immediately without adopting. This guards any caller (current and
-   future) from bypassing the flag.
+1. Call `_query_position_status_report_for_instrument(instrument_id, clients)`
+   to fetch a fresh `PositionStatusReport` (best-effort across all
+   registered clients).
+2. If a report comes back: log a `Yellow` warning
+   ("Attempting native position repair / native cache adoption ..."), call
+   `self.reconcile_execution_report(native_report)` to adopt the position
+   into cache, then re-check `_check_position_discrepancy`.
+3. If the discrepancy resolves, pop the retry counter and `continue`. If it
+   persists, fall through to the legacy missing-fill replay with
+   `venue_report` set to the native report (better-quality input for the
+   replay path).
 
-Both gates default to `filter_position_reports=False`, so behaviour for
-operators who do not opt in is identical to upstream.
+The two branches are nearly identical (one in each of the two
+`_process_…_discrepancies` functions); the helper deduplicates the actual
+client-fanout-and-collect logic.
 
 ### Why the patch exists
 
-Production incident on 2026-05-01 06:01 UTC: NT-V3 has 4 strategy
-containers (`ns4dca-ctl`, `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho`) sharing
-one Binance account. AT_V11 opened a real DOGE-PERP position with
-strategy-namespaced PositionId `ATV11-DOGE-1-LONG`. Within ~60 seconds:
+Two operational needs:
 
-- `s1-vd` and `s1-vd-v12-bidir` containers' periodic
-  `_check_positions_consistency` fired
-- Each container queried venue and received DOGE-PERP qty=842
-- `_process_venue_reported_positions` saw cache had no DOGE-PERP →
-  "discrepancy"
-- Each container called `self.reconcile_execution_report(native_report)`
-  which (bypassing `filter_position_reports`) adopted the position into
-  cache with the NETTING-default PositionId `DOGEUSDT-PERP.BINANCE-LONG`
-- Bridges projected those phantom positions to PG `live_trades` (rows 478,
-  479)
+1. **Post-restart own-position recovery.** If `save_state` doesn't capture a
+   recently-opened position, NT cache is empty after restart. Without this
+   patch, the venue position would only be discovered via order-history
+   replay — which often fails because the order is older than NT's replay
+   window or the broker has GC'd the order detail. Native-report adoption
+   directly trusts the venue's current snapshot and reconstructs cache from
+   it. This is what makes AT-V11 self-heal after a restart in the
+   post-log-truth architecture.
+2. **General drift remediation.** Tiny qty rounding differences, exchange
+   timestamp drift, partial event delivery — all benefit from a fresh
+   authoritative venue snapshot rather than an order-history walk.
 
-Risk: if either S1_VD strategy's exit logic had fired for DOGE before
-deploy, it would have submitted SELL against AT_V11's real venue position.
+### Side effect: cross-strategy phantom adoption (2026-05-01 incident)
 
-All four strategy YAMLs had `filter_position_reports: true`. The flag was
-expected to prevent exactly this scenario but did not, because of the
-two-site bypass documented above.
+When multiple strategy containers share one venue account, this patch is
+the path by which a position opened by container A gets adopted into
+container B's cache. The 2026-05-01 DOGE-PERP scenario:
 
-### Side benefit (canary noise removal)
+1. AT_V11 opens DOGE-PERP on the shared futures account.
+2. ~30s later, S1_VD's periodic `_check_positions_consistency` fires.
+3. `_process_venue_reported_positions` sees venue has DOGE-PERP, cache
+   doesn't → discrepancy.
+4. Calls `_query_position_status_report_for_instrument` → gets the venue
+   report → calls `self.reconcile_execution_report(native_report)` →
+   adopts DOGE-PERP into S1_VD's cache with NETTING-default
+   `nt_position_id` `DOGEUSDT-PERP.BINANCE-LONG`.
 
-The same gate also disables `_process_cached_position_discrepancies`, which
-was emitting recurring `Order overfill rejected` and
-`Cannot generate inferred fill ... rounded to zero` ERROR-level log lines
-on `ns4dca-ctl` post-WS-3 prep canary. Those errors arose from venue/cache
-qty rounding-display drift (e.g. cache 2.95698300 vs venue 2.956 for AAVE).
-With the gate, NT-core stops trying to "repair" tiny precision differences
-via inferred-fill generation. The bridge's `_project_cache_to_pg` continues
-to detect real PG/cache divergence cleanly without the inferred-fill noise.
-
-### Test coverage
-
-In `nautilus_core/tests/unit_tests/live/test_execution_recon.py`:
-
-- `test_reconcile_execution_report_skips_position_when_filter_enabled`
-- `test_reconcile_execution_report_processes_position_when_filter_disabled`
-- `test_check_positions_consistency_skipped_when_filter_enabled`
-- `test_check_positions_consistency_runs_when_filter_disabled`
+The leak is real, but reverting this patch would also break (1) above. The
+correct architectural response is to filter at the bridge (L3) and at the
+central close API (L4), not to gate the venue-rediscovery path. See
+[`docs/RECONCILIATION_ARCHITECTURE.md §13`](../docs/RECONCILIATION_ARCHITECTURE.md).
 
 ### Forward-port plan
 
-If upstream merges similar guards in a future NT-core release, this patch
-becomes redundant and should be dropped in lockstep with the upgrade.
+If upstream adds an analogous native-report adoption helper, retire this
+patch in lockstep. Otherwise carry it indefinitely — it is structurally
+necessary for NT-V3's recovery semantics.
+
+### Test coverage
+
+Indirect: `tests/test_shared_reconciliation_regressions.py` covers the
+end-to-end log-truth filter behaviour that wraps this patch. The patch
+itself is exercised by NT-core's own test suite (post-canonicalize wheel
+path).
+
+### Audit trail
+
+- 2026-04-29: introduced as part of `9301bb8` release-wheel canonicalization.
+- 2026-05-01: identified as cross-strategy leak vector; retained per
+  log-truth architecture decision; documented retroactively in this entry.
 
 ---
 
