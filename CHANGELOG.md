@@ -11,7 +11,7 @@ Dates: UTC
 
 ### Cross-strategy cache pollution — full architectural fix (log-truth principle)
 
-This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **No deploy yet** — see [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md) for the staged checklist.
+This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **Shipped 2026-05-01 — see deploy timeline below.** Full migration checklist preserved at [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md).
 
 #### Incident — cross-strategy cache pollution (2026-05-01 06:01 UTC)
 
