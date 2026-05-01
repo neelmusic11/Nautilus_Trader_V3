@@ -663,18 +663,24 @@ def fetch_account_summary(
             and str(b.get("asset", "")).upper() not in ("USDT", "")
             and (_decimal_field(b, "free") + _decimal_field(b, "locked")) > 0
         })
-        raw_tickers = _public_get(
-            spot_host,
-            "/api/v3/ticker/price",
+        if needed_symbols:
             # Binance demo's regex for `symbols` rejects whitespace
             # (`^\[("[A-Z0-9-_.]{1,20}"(,"[A-Z0-9-_.]{1,20}"){0,}){0,1}\]$` —
             # uppercase alnum plus `.-_`, 1-20 chars per symbol).
             # Default `json.dumps([...])` adds a space after each comma,
             # producing 400 -1100 on demo (live tolerates it). Compact
             # separators eliminate the space and match the regex exactly.
-            {"symbols": json.dumps(needed_symbols, separators=(",", ":"))} if needed_symbols else {},
-            timeout=timeout,
-        )
+            raw_tickers = _public_get(
+                spot_host,
+                "/api/v3/ticker/price",
+                {"symbols": json.dumps(needed_symbols, separators=(",", ":"))},
+                timeout=timeout,
+            )
+        else:
+            # No held non-stablecoin assets — skip the call entirely.
+            # Passing `{}` would cause Binance to return the full 1400+ row
+            # ticker list, wasting bandwidth and risking rate limits.
+            raw_tickers = []
         tickers = {}
         if isinstance(raw_tickers, list):
             for row in raw_tickers:

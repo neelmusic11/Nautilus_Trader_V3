@@ -42,6 +42,21 @@ RUN set -eux; \
 WORKDIR /build/nautilus_core
 COPY nautilus_core/ /build/nautilus_core/
 
+# Build-tool pins (do NOT bump without a verified nautilus_core wheel build):
+#   numpy==1.26.4    — highest 1.x release; nautilus_core's Cython extensions
+#                       have not been verified against numpy 2.x ABI yet, and
+#                       a 2.x bump would require regenerating the .pyx → .c
+#                       outputs and revalidating the wheel.
+#   cython==3.2.4    — matches the Cython version pinned in nautilus_core's
+#                       pyproject.toml [build-system] requires; we use
+#                       --no-build-isolation below, so this host-pip env
+#                       must satisfy the build-system requirements directly.
+#   poetry-core==2.3.1 — same reason: nautilus_core's pyproject.toml uses
+#                       poetry-core as its build backend, so the host-pip
+#                       env needs the matching version with build isolation
+#                       disabled.
+# To bump: rebuild this image, run a full strategy soak, and verify wheel
+# import + runtime against all 4 live strategies before committing the bump.
 RUN python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
       "numpy==1.26.4" "cython==3.2.4" "poetry-core==2.3.1" \
     && mkdir -p /dist \

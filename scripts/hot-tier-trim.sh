@@ -18,6 +18,10 @@
 
 set -euo pipefail
 
+# Requires GNU coreutils (Linux). The `date -u -d '... days ago'` syntax is
+# GNU-specific; on macOS/BSD use `date -u -j -v-Nd` instead. NT-V3 hosts are
+# Linux-only per the deployment contract.
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 MODE="${1:-}"
@@ -71,8 +75,16 @@ run_query() {
     # exit we hard-fail the script — masking a query failure here could
     # under-report row counts and hide a real problem (broken DB, missing
     # table, auth failure) from cron operators.
-    err=$({ count=$($PSQL_EXEC -c "$query"); } 2>&1)
+    #
+    # Use a tmpfile for stderr so $? faithfully reflects psql's exit code
+    # (the grouped-assignment idiom doesn't propagate the inner exit
+    # reliably across all shells).
+    local tmp_err
+    tmp_err=$(mktemp)
+    count=$($PSQL_EXEC -c "$query" 2>"$tmp_err")
     local rc=$?
+    err=$(cat "$tmp_err")
+    rm -f "$tmp_err"
     if [ $rc -ne 0 ]; then
         echo "ERROR: psql failed for label='${label}' (exit ${rc}):" >&2
         echo "  query: ${query}" >&2

@@ -1105,13 +1105,18 @@ impl ExecutionClient for BinanceSpotExecutionClient {
                 .base_currency()
                 .map(|currency| currency.code.to_string())
                 .unwrap_or_default();
-            // If the base was stripped as a stablecoin (or has no wallet
-            // entry at all), `wallet_balances_by_currency` returned None.
-            // Mirror the non-explicit branch: do not emit a flat position
-            // report for an asset we have no balance for.
-            let Some(wallet_balance) = wallet_by_currency.get(&base_code).copied() else {
+            // Differentiate two missing-wallet cases:
+            // (a) stablecoin base — `wallet_balances_by_currency` strips
+            //     stablecoin keys, so an empty vec is correct.
+            // (b) ordinary asset with zero balance — emit a FLAT report so
+            //     reconciliation knows we're flat for this instrument.
+            if Self::is_stablecoin_base_currency(&base_code) {
                 return Ok(Vec::new());
-            };
+            }
+            let wallet_balance = wallet_by_currency
+                .get(&base_code)
+                .copied()
+                .unwrap_or(Decimal::ZERO);
             return Ok(vec![self.build_spot_position_report(
                 instrument,
                 wallet_balance,

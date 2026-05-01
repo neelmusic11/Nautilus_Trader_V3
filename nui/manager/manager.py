@@ -3405,8 +3405,19 @@ def reduce_position(sid: str, trade_id: str, body: dict,
                 "(nt_position_id missing). Reconcile/match the live position first."
             ),
         )
-    if not symbol:
-        symbol = str(trade_row.get("symbol") or "").strip().upper()
+    # Resolve symbol from the trade_row (source of truth). If the body
+    # supplied a symbol that disagrees, refuse — a body/row mismatch means
+    # the caller has the wrong trade_row_id paired with this symbol.
+    row_symbol = str(trade_row.get("symbol") or "").strip().upper()
+    if symbol and row_symbol and symbol != row_symbol:
+        raise HTTPException(
+            409,
+            (
+                f"Symbol mismatch: body specified {symbol}, trade row has "
+                f"{row_symbol}; refusing to reduce."
+            ),
+        )
+    symbol = row_symbol or symbol
 
     pct = body.get("reduce_pct")
     qty = body.get("reduce_qty")

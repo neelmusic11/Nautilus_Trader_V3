@@ -542,7 +542,7 @@ Key tables (owned by NautilusTrader schema):
 | **Projection (write-through from Cache events)** | `live_trades` · `order_events` · `reconciliation_log` · `equity_snapshots` · `portfolio_stats` | UI / audit / analytics |
 | **Manager-owned** | `nui_*` | UI-level dashboard state |
 | **Marketdata (separate writer)** | `candles` · `candles_5m` · `funding_rates` · `market_caps` | Written by `nt-v3-binance-data-updater` container |
-| **Deprecated — to be dropped (WS-2 Stage 5)** | `fills` · `position_snapshots` · `position_check_events` · `reconciliation_events` | All empty across all strategies; zero writers in code |
+| **Dormant — drops deferred to WS-3 Phase 6** | `fills` · `position_snapshots` · `position_check_events` · `reconciliation_events` | All empty in production today, but `reconciliation_events` and `position_check_events` have live writers (bridge subscribes to NT msgbus); `fills` and `position_snapshots` have live readers in manager/runner. Drops are deferred to WS-3 Phase 6 once the bridge becomes minimal. See [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) Stage 5 re-scope. |
 
 The reconciler reads from `NT Cache`, never from PG. PG projection tables exist for the manager UI and for audit/analytics consumers — they are **not** authoritative for strategy ownership decisions.
 

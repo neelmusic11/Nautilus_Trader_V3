@@ -54,7 +54,15 @@ PGBACKREST_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --target)        TARGET="$2"; shift 2 ;;
+        --target)
+            if [[ $# -lt 2 ]] || [[ -z "$2" ]] || [[ "$2" == -* ]]; then
+                echo "ERROR: --target requires a non-empty path argument" >&2
+                usage
+                exit 1
+            fi
+            TARGET="$2"
+            shift 2
+            ;;
         --force)         FORCE=1; shift ;;
         --help|-h)       usage; exit 0 ;;
         *)               PGBACKREST_ARGS+=("$1"); shift ;;

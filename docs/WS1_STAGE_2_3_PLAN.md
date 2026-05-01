@@ -305,18 +305,19 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
     - `./logs/pgbackrest:/var/log/pgbackrest`
     - `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`
   - [ ] Add `command:` flags (PRESERVE existing `wal_level=replica`):
-    - `-c archive_mode=on`
+    - `-c archive_mode=off` — held OFF in compose to avoid the dangerous "archive_mode=on without archive_command" state during the bootstrap window. Stage 3f flips it ON via `ALTER SYSTEM SET archive_mode = on` (auto.conf) + restart, atomically with the archive_command flip.
     - `-c max_wal_senders=3`
-    - **NOT `archive_command`** — deliberately omitted. PG `command:` line `-c` settings have higher precedence than `postgresql.auto.conf`, so an `-c archive_command=...` flag would prevent `ALTER SYSTEM SET archive_command` from taking effect. The stub-then-flip pattern requires archive_command to be writable via auto.conf. Stage 3f sets it via `ALTER SYSTEM` after stanza-create. Until then, `archive_command` is empty → WAL archiving is paused → bounded gap of ~5s between PG-up and 3f flip.
+    - **NOT `archive_command`** — deliberately omitted. PG `command:` line `-c` settings have higher precedence than `postgresql.auto.conf`, so an `-c archive_command=...` flag would prevent `ALTER SYSTEM SET archive_command` from taking effect. The stub-then-flip pattern requires archive_command to be writable via auto.conf. Stage 3f sets it via `ALTER SYSTEM` after stanza-create. Until then, archiving is fully disabled (archive_mode=off), so no WAL accumulation pressure.
     - **NOT `archive_timeout`** — same reason; set via `ALTER SYSTEM` in 3f.
     - _Discovered during execution 2026-05-01 v2.2 → v2.3:_ original v2.2 plan put `-c archive_command=/bin/true` in compose as a "safe stub", expecting `ALTER SYSTEM` to override it. PG's command-line precedence makes that impossible. Removed.
+    - _Refined 2026-05-01 (post-CodeRabbit):_ also flipped `-c archive_mode=on` to `-c archive_mode=off`. Holding archive_mode=on between PG-up and 3f's archive_command flip is the unsafe state — operators see "archive_command is not set" warnings and pg_wal/ accumulates if 3f stalls. With archive_mode=off, archiving is genuinely off until 3f atomically enables both via auto.conf + restart.
 - [ ] `docker compose config` — validate YAML
 - [ ] `test -f postgres/Dockerfile` — confirm derived image build context exists before Stage 3e attempts the build
 
 ### 3e. Bring up + healthcheck
 
 - [ ] Pre-restart sanity: confirm no in-flight strategy orders or active reconciliation cycles (`docker logs nt-v3-at-v11-ho --since 60s | grep -i reconciliation`)
-- [ ] **NB**: this restart is _pre-stanza_ — `archive_command` is empty/unset (PG default; deliberately not set in compose per 3d), so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
+- [ ] **NB**: this restart is _pre-stanza_ — `archive_mode=off` (per 3d) and `archive_command` is empty/unset (PG default; deliberately not set in compose per 3d), so there is no archive flow to pause. **For all FUTURE postgres restarts** (after Stage 3 completes), invoke `docker exec nt-v3-postgres pgbackrest stop` BEFORE the restart to cleanly pause archive-async, then `pgbackrest start` after PG is back up. This avoids partial spool state. Document this in the eventual `pg-maintenance.sh` playbook.
 - [ ] **Strategy reconnect note**: 4 strategy containers will briefly disconnect (~15-30s) and reconnect. WS-2.1 log-truth bridge handles this cleanly — see [`RECONCILIATION_ARCHITECTURE.md §13`](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) for the reconnect contract (admitted-cache cold-start guard prevents wrongful orphan-close on the post-restart cycle).
 - [ ] `docker compose up -d --build postgres` (rebuilds image, restarts container; first build of `apk add pgbackrest` adds ~2-5 min)
 - [ ] **Build-wait loop** (compose `up -d --build` returns when container starts, NOT when PG accepts connections):
@@ -328,8 +329,8 @@ Hourly pg_dump retention reduction (24→6) is deferred to **Stage 8** so we kee
   done
   ```
 
-- [ ] Note: `archive_command` is empty/unset (PG default) per 3d. Expect PG to log a single "archive_command is not set" warning at startup with `archive_mode=on`; this is benign and clears as soon as 3f flips the value via `ALTER SYSTEM`. WAL is retained on disk during the bounded gap (~5s).
-- [ ] Verify `archive_mode = on` and `archive_command` is empty/unset (PG default): `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"` — expected `archive_mode=on`, `archive_command=` (empty string).
+- [ ] Note: `archive_mode=off` per 3d, so PG performs no WAL archiving and emits no "archive_command is not set" warnings. Both `archive_mode` and `archive_command` are flipped together via `ALTER SYSTEM` + restart in 3f. WAL accumulation pressure is zero in this window because archiving is genuinely disabled, not paused.
+- [ ] Verify `archive_mode = off` and `archive_command` is empty/unset (PG default): `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command;"` — expected `archive_mode=off`, `archive_command=` (empty string). Both move to `on`/the real command after the 3f flip + restart.
 - [ ] Verify pgbackrest available in container: `docker exec nt-v3-postgres pgbackrest version` (target ≥2.45)
 - [ ] Watch postgres logs for errors: `docker logs --tail 100 nt-v3-postgres`
 
@@ -346,15 +347,18 @@ Order is critical:
 
   _Discovered during execution v2.2 → v2.3:_ first `stanza-create` was inadvertently run without `-u postgres` and created root-owned `archive.info` files (mode 640). PG's `archive_command` runs as the postgres user inside the container and could not read them — every WAL switch failed with `[FileOpenError] Permission denied`. The fix is to ensure all pgbackrest commands run as postgres AND to apply this defensive chown. **All commands in this stage now use `docker exec -u postgres ...`.**
 
-- [ ] Flip archive_command + set archive_timeout via `ALTER SYSTEM` (writes to `postgresql.auto.conf`):
+- [ ] Flip archive_mode + archive_command + set archive_timeout via `ALTER SYSTEM` (writes to `postgresql.auto.conf`):
 
   ```bash
   docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "ALTER SYSTEM SET archive_mode = 'on';" \
     -c "ALTER SYSTEM SET archive_command = 'pgbackrest --stanza=nt-v3 archive-push %p';" \
     -c "ALTER SYSTEM SET archive_timeout = 60;"
   ```
 
-- [ ] **Restart postgres container so the auto.conf settings take effect** (compose `-c` flags would otherwise still shadow nothing — but archive_mode is the only relevant `-c` flag and it doesn't change. Restart simply re-reads auto.conf cleanly):
+  Note: `archive_mode` requires a full restart to take effect (it cannot be reloaded with `pg_reload_conf`). Setting it via auto.conf here ensures the next restart picks it up atomically with `archive_command`, avoiding the "archive_mode=on without archive_command" intermediate state.
+
+- [ ] **Restart postgres container so the auto.conf settings take effect** (compose `-c archive_mode=off` does NOT shadow auto.conf for archive_mode because PG resolves `-c` against config-time only; auto.conf overrides it on the next start. Restart cleanly re-reads all three settings together):
 
   ```bash
   docker compose up -d postgres
@@ -362,6 +366,7 @@ Order is critical:
   ```
 
   _Discovered during execution v2.2 → v2.3:_ original v2.2 plan said "no PG restart needed; `pg_reload_conf` is sufficient". This is wrong because of the precedence rules. With `-c archive_command=/bin/true` in compose, `ALTER SYSTEM` writes to auto.conf but `SHOW archive_command` still returns `/bin/true`. The fix in v2.3 is to NOT put archive_command in compose at all (3d) and to apply settings via auto.conf + restart.
+  _Refined 2026-05-01 (post-CodeRabbit):_ archive_mode is now also held OFF in compose and flipped via auto.conf in this step, so the restart enables both archive_mode and archive_command in a single atomic transition. No "armed but no command" window.
 
 - [ ] Verify settings: `docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SHOW archive_mode; SHOW archive_command; SHOW archive_timeout; SHOW max_wal_senders;"`
 

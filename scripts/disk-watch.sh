@@ -41,7 +41,7 @@ if (( FREE_GB < THRESHOLD_GB )); then
     # Optional: enforce pgBackRest retention to free space if archive grew
     if [[ "${DISK_WATCH_AUTO_EXPIRE:-1}" == "1" ]]; then
         _log INFO "Running pgbackrest expire to enforce retention"
-        if docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 expire 2>&1 | while read line; do _log expire "$line"; done; then
+        if docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 expire 2>&1 | while IFS= read -r line; do _log expire "$line"; done; then
             FREE_KB=$(df -P "$MOUNT" | awk 'NR==2 {print $4}')
             FREE_GB=$((FREE_KB / 1024 / 1024))
             _log INFO "Post-expire: free=${FREE_GB}GB"

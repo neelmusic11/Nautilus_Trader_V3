@@ -190,8 +190,8 @@ This deferral is consistent with "no overcomplications, precise straight work" �
 
 Apply the Stage 3 code to the deployed containers and verify clean reconciliation behaviour in production.
 
-- [ ] Rsync `Nautilus_Strategies/strategies/shared/` → deployment repo `user_data/strategies/shared/` per [feedback_keep_repos_synced.md](../../.claude/projects/-home-neelesh/memory/feedback_keep_repos_synced.md)
-- [ ] Rebuild affected containers per [feedback_container_verification_before_push.md](../../.claude/projects/-home-neelesh/memory/feedback_container_verification_before_push.md):
+- [ ] Rsync `Nautilus_Strategies/strategies/shared/` → deployment repo `user_data/strategies/shared/` (edit-then-rsync convention: edit in `Nautilus_Strategies` first, never edit `user_data/strategies/` directly).
+- [ ] Rebuild affected containers and verify health BEFORE git push (avoid pushing untested rebuilds):
   - [ ] `docker compose -f user_data/docker/deployments/ns4dca_ctl_binance_nt.docker-compose.yml build`
   - [ ] (repeat for s1-vd, s1-vd-v12-bidir, at-v11-ho)
 - [ ] Start one container first (`nt-v3-ns4dca-ctl`) and watch:

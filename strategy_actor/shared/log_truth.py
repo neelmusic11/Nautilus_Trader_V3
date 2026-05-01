@@ -183,6 +183,11 @@ def fetch_log_truth_keys(
                 if symbol:
                     keys.add((symbol, direction))
     except Exception:
+        try:
+            if conn is not None:
+                conn.rollback()
+        except Exception:
+            pass
         return set()
     return keys
 
