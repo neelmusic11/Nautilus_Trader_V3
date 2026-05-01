@@ -1,8 +1,8 @@
-# WS-1 Stage 2 + Stage 3 — Execution Plan (revised v2)
+# WS-1 Stage 2 + Stage 3 — Execution Plan (v2.2 — READY-FOR-GO)
 
-_Status: **PLAN ONLY — awaits explicit operator GO before any execution.**_
+_Status: **PLAN READY — awaits operator GO for Stage 0 read-only pre-flight.**_
 _Drafted: 2026-05-01 evening, post-WS-2.1 ship_
-_Revised: 2026-05-01 late evening, post-RuFlo-swarm-audit_
+_Revised: 2026-05-01 late evening, post-RuFlo-swarm-audit (4 passes total)_
 _Branch: `Test`_
 _Companion to: [`STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) (strategic plan), [`STORAGE_TIERING.md`](STORAGE_TIERING.md) (architecture)_
 
@@ -20,7 +20,9 @@ This document is the operational execution runbook for WS-1 Stages 2 + 3. The st
 | When | What changed |
 | --- | --- |
 | v1 (initial draft) | Host-side `apt install pgbackrest` model with `pg1-host=localhost:5432` |
-| **v2 (current)** | RuFlo 3-agent swarm audit caught 1 architectural blocker + 2 H-severity ordering issues + several config corrections. Architecture flipped to **in-container pgBackRest** (derived image `nt-v3-postgres:16-pgbr`); Stage 1a hourly retention cut moved to post-soak; archive_command stub-then-flip ordering; local socket peer auth (no password file, no pg_hba.conf edit); revised pgbackrest.conf with process-max=4 + retention-archive=2 + start-fast + archive-async; 5th operator decision added; disk-pressure circuit breaker added. |
+| v2 | RuFlo 3-agent swarm audit caught 1 architectural blocker + 2 H-severity ordering issues + several config corrections. Architecture flipped to **in-container pgBackRest** (derived image `nt-v3-postgres:16-pgbr`); Stage 1a hourly retention cut moved to post-soak; archive_command stub-then-flip ordering; local socket peer auth (no password file, no pg_hba.conf edit); revised pgbackrest.conf with process-max=4 + retention-archive=2 + start-fast + archive-async; 5th operator decision added; disk-pressure circuit breaker added. |
+| v2.1 | RuFlo revalidator pass: M-severity FAIL on (a) `pgbackrest stop` future-restart playbook missing, (b) systemd timer `Timezone=` directive missing. Plus PARTIALs: vestigial secrets/.gitignore reference, Dockerfile pin recipe. All folded in. |
+| **v2.2 (current — READY-FOR-GO)** | RuFlo 3-agent third pass (execution-simulator + failure-mode-analyst + cross-doc-consistency-checker) found: (H1) silent-WAL-loss window from `archive_timeout=60` set before flip — moved to post-flip via ALTER SYSTEM; (H2) BUILD_PROCESS.md stale sync gate; (H3) restore drill targeting container `/tmp` instead of host bind-mount; (H4) build-wait race — added `until pg_isready` poll loop; (H5) WS-2.1 reconnect citation missing; (M1-M7) operational hygiene: pg_stat_archiver health check, Session-Resume Audit, 7 diagnostic flows, explicit Stage 0 commands, cwd anchor, WS-3 forward-dep note, KEEP edit precision. Q1 V2/V3 cron audit completed (RuFlo q1-cron-auditor): all 3 V2 entries SAFE TO REMOVE (V3 successors confirmed). All 5 operator decisions (Q1-Q5) resolved. Final v2.2 validator pass: READY-FOR-GO. |
 
 ---
 
