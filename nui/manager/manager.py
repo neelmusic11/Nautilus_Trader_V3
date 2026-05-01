@@ -3372,7 +3372,21 @@ def reduce_position(sid: str, trade_id: str, body: dict,
         trade_row = pg_trades.fetch_trade(sid, trade_row_id)
     except (TypeError, ValueError):
         trade_row_id = None
-    if trade_row and trade_row_id is not None:
+    if trade_row_id is not None:
+        if trade_row is None:
+            raise HTTPException(
+                409,
+                f"Per-position reduce rejected: trade row {trade_row_id} not found for strategy {sid}.",
+            )
+        status_val = str(trade_row.get("status") or "").strip().lower()
+        if status_val != "open":
+            raise HTTPException(
+                409,
+                (
+                    f"Per-position reduce rejected: trade row {trade_row_id} is not open "
+                    f"(status={status_val or 'unknown'})."
+                ),
+            )
         if not str(trade_row.get("nt_position_id") or "").strip():
             raise HTTPException(
                 409,

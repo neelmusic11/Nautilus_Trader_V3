@@ -1,6 +1,7 @@
 """
 L1-L3 — Release engineering: GHCR multi-arch CI + prod override + RELEASING docs.
 """
+
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 # ─────────── L1: GitHub Actions release workflow ───────────
+
 
 def test_l1_workflow_file_exists():
     wf = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -28,23 +30,72 @@ def test_l1_workflow_supports_workflow_dispatch():
 
 def test_l1_workflow_builds_all_4_images():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
-    for img in ("nt-v3-manager", "nt-v3-binance-data-updater",
-                "nt-v3-health-monitor", "nt-v3-nautilus-runner"):
+    for img in (
+        "nt-v3-manager",
+        "nt-v3-binance-data-updater",
+        "nt-v3-health-monitor",
+        "nt-v3-nautilus-runner",
+    ):
         assert f"name: {img}" in wf, f"Workflow must build {img}"
 
 
 def test_l1_workflow_builds_and_publishes_nt_core_wheels():
+    import yaml
+
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert "build-nt-core-wheels:" in wf
-    assert "Dockerfile.ntcore-wheel" in wf
-    assert "softprops/action-gh-release" in wf
-    assert "SHA256SUMS.txt" in wf
+    parsed = yaml.safe_load(wf)
+    jobs = parsed["jobs"]
+    assert "build-nt-core-wheels" in jobs
+    build_job = jobs["build-nt-core-wheels"]
+    steps = build_job["steps"]
+    # Check for step referencing Dockerfile.ntcore-wheel
+    assert any(
+        (
+            "Dockerfile.ntcore-wheel" in str(step.get("with", {}))
+            or "Dockerfile.ntcore-wheel" in str(step.get("run", ""))
+        )
+        for step in steps
+    ), "No step references Dockerfile.ntcore-wheel"
+    # Check for step using softprops/action-gh-release
+    assert any(
+        step.get("uses", "").startswith("softprops/action-gh-release") for step in steps
+    ), "No step uses softprops/action-gh-release"
+    # Check for step mentioning SHA256SUMS.txt
+    assert any(
+        "SHA256SUMS.txt" in str(step.get("with", {}))
+        or "SHA256SUMS.txt" in str(step.get("run", ""))
+        for step in steps
+    ), "No step mentions SHA256SUMS.txt"
 
 
 def test_l1_runner_image_uses_release_wheel_mode():
+    import yaml
+
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert "NT_CORE_BUILD_MODE=release-wheel" in wf
-    assert "context: ." in wf
+    parsed = yaml.safe_load(wf)
+    jobs = parsed["jobs"]
+    assert "build" in jobs
+    build_job = jobs["build"]
+    steps = build_job["steps"]
+    # Find the step that builds nt-v3-nautilus-runner
+    found_env = False
+    found_context = False
+    for step in steps:
+        # Check for NT_CORE_BUILD_MODE: release-wheel in build_args or env/with
+        build_args = step.get("with", {}).get("build_args", "")
+        env = step.get("env", {})
+        if (
+            isinstance(env, dict) and env.get("NT_CORE_BUILD_MODE") == "release-wheel"
+        ) or (
+            isinstance(build_args, str)
+            and "NT_CORE_BUILD_MODE=release-wheel" in build_args
+        ):
+            found_env = True
+        # Check for context: . in with
+        if step.get("with", {}).get("context", None) == ".":
+            found_context = True
+    assert found_env, "No step sets NT_CORE_BUILD_MODE to release-wheel"
+    assert found_context, "No step has context: . in with block"
 
 
 def test_l1_workflow_pushes_multiarch():
@@ -84,6 +135,7 @@ def test_l1_workflow_yaml_parses():
 
 # ─────────── L2: docker-compose.prod.yml override ───────────
 
+
 def test_l2_prod_override_exists():
     f = REPO_ROOT / "docker-compose.prod.yml"
     assert f.exists()
@@ -114,6 +166,7 @@ def test_l2_prod_override_resets_build_blocks():
 
 # ─────────── L3: RELEASING.md ───────────
 
+
 def test_l3_releasing_doc_exists():
     f = REPO_ROOT / "docs" / "RELEASING.md"
     assert f.exists()
@@ -122,12 +175,12 @@ def test_l3_releasing_doc_exists():
 def test_l3_releasing_doc_covers_required_topics():
     text = (REPO_ROOT / "docs" / "RELEASING.md").read_text().lower()
     for topic in (
-        "tag scheme",       # how tags map to channels
-        "rollback",         # how to revert
-        "upgrade",          # how operators upgrade
-        "stable",           # the stable channel
-        "develop",          # the develop channel
-        "ghcr",             # registry name
-        "provenance",       # supply-chain verification
+        "tag scheme",  # how tags map to channels
+        "rollback",  # how to revert
+        "upgrade",  # how operators upgrade
+        "stable",  # the stable channel
+        "develop",  # the develop channel
+        "ghcr",  # registry name
+        "provenance",  # supply-chain verification
     ):
         assert topic in text, f"RELEASING.md missing coverage of '{topic}'"

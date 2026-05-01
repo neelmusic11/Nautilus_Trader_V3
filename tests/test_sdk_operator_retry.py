@@ -256,7 +256,7 @@ def test_close_position_accepts_trade_row_id_and_uses_managed_position_id(monkey
 
     assert ok is True
     assert len(actor.submitted) == 1
-    order, submit_kwargs = actor.submitted[0]
+    order, _ = actor.submitted[0]
     assert order.order_side == OrderSide.SELL
 
 

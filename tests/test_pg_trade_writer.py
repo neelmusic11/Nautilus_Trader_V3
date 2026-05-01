@@ -56,5 +56,10 @@ def test_update_open_upnl_does_not_mutate_qty():
     )
 
     assert writer._conn.committed is True
-    update_sql = writer._conn.executed[0][0]
-    assert "qty" not in update_sql.lower()
+    update_sqls = [
+        sql for sql, _params in writer._conn.executed
+        if sql.strip().lower().startswith("update")
+    ]
+    assert update_sqls, "expected at least one UPDATE statement"
+    for sql in update_sqls:
+        assert "qty" not in sql.lower(), f"UPDATE must not mutate qty: {sql}"

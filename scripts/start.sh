@@ -17,18 +17,27 @@ log "Running preflight..."
 # ── Build the shared nautilus-runner image (every strategy uses this) ───────
 # Always rebuild — fast on no-change because Docker layer cache hits.
 NT_CORE_BUILD_MODE="${NT_CORE_BUILD_MODE:-local}"
-if [[ "$NT_CORE_BUILD_MODE" != "local" ]]; then
-  if [[ "${NTV3_ALLOW_VENDOR_NT_CORE:-0}" != "1" ]]; then
-    echo -e "${RED}Refusing vendor NT core runtime build.${RST}"
-    echo "Set NT_CORE_BUILD_MODE=local (recommended), or explicitly acknowledge vendor fallback with:"
-    echo "  NTV3_ALLOW_VENDOR_NT_CORE=1 NT_CORE_BUILD_MODE=vendor ./scripts/start.sh"
-    echo ""
-    echo "Vendor NT runtime disables managed reduce_position and execution reconciliation."
+case "$NT_CORE_BUILD_MODE" in
+  local|release-wheel)
+    ;;
+  vendor)
+    if [[ "${NTV3_ALLOW_VENDOR_NT_CORE:-0}" != "1" ]]; then
+      echo -e "${RED}Refusing vendor NT core runtime build.${RST}"
+      echo "Set NT_CORE_BUILD_MODE=local (recommended) or release-wheel, or explicitly acknowledge vendor fallback with:"
+      echo "  NTV3_ALLOW_VENDOR_NT_CORE=1 NT_CORE_BUILD_MODE=vendor ./scripts/start.sh"
+      echo ""
+      echo "Vendor NT runtime disables managed reduce_position and execution reconciliation."
+      exit 1
+    fi
+    echo -e "${YEL}[start] Vendor NT core runtime requested.${RST}"
+    echo -e "${YEL}[start] Managed reduce_position and reconciliation will be disabled at runtime.${RST}"
+    ;;
+  *)
+    echo -e "${RED}Unknown NT_CORE_BUILD_MODE='${NT_CORE_BUILD_MODE}'.${RST}"
+    echo "Supported values: local, release-wheel, vendor."
     exit 1
-  fi
-  echo -e "${YEL}[start] Vendor NT core runtime requested.${RST}"
-  echo -e "${YEL}[start] Managed reduce_position and reconciliation will be disabled at runtime.${RST}"
-fi
+    ;;
+esac
 
 log "Building nt-v3-nautilus-runner image (mode=${NT_CORE_BUILD_MODE}, used by every strategy in strategies.d/)..."
 docker build \

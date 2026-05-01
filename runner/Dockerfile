@@ -21,14 +21,14 @@ ARG NT_CORE_BUILD_MODE
 ARG TARGETARCH
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        build-essential \
-        clang \
-        curl \
-        gcc \
-        libssl-dev \
-        pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends \
+  build-essential \
+  clang \
+  curl \
+  gcc \
+  libssl-dev \
+  pkg-config \
+  && rm -rf /var/lib/apt/lists/*
 
 ENV PATH=/root/.cargo/bin:${PATH}
 
@@ -41,30 +41,40 @@ COPY nautilus_core/ /build/nautilus_core/
 COPY runner/wheelhouse/ /tmp/nt-core-wheel/
 
 RUN if [ "$NT_CORE_BUILD_MODE" = "local" ]; then \
-      python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
-        "numpy>=1.26.4" "cython==3.2.4" "poetry-core==2.3.1" && \
-      python -m pip install --no-cache-dir --no-build-isolation /build/nautilus_core ; \
-    elif [ "$NT_CORE_BUILD_MODE" = "release-wheel" ]; then \
-      python -m pip install --no-cache-dir --upgrade pip && \
-      case "${TARGETARCH}" in \
-        amd64) wheel_dir=/tmp/nt-core-wheel/amd64 ;; \
-        arm64) wheel_dir=/tmp/nt-core-wheel/arm64 ;; \
-        *) echo "Unsupported TARGETARCH=${TARGETARCH} for release-wheel mode" >&2; exit 1 ;; \
-      esac && \
-      find "${wheel_dir}" -maxdepth 1 -name 'nautilus_trader-*.whl' | grep -q . && \
-      python -m pip install --no-cache-dir "${wheel_dir}"/nautilus_trader-*.whl ; \
-    else \
-      python -m pip install --no-cache-dir --upgrade pip && \
-      python -m pip install --no-cache-dir nautilus_trader==1.224.0 ; \
-    fi \
-    && python -m pip install --no-cache-dir \
-      pandas==2.3.3 \
-      numpy==1.26.4 \
-      scipy==1.11.4 \
-      "PyYAML>=6.0" \
-      "psycopg2-binary>=2.9.9" \
-      "requests>=2.31.0" \
-      "cryptography>=42.0.0"
+  echo "NT_CORE_BUILD_MODE=local: installing local nautilus_core" && \
+  python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
+  "numpy>=1.26.4" "cython==3.2.4" "poetry-core==2.3.1" && \
+  python -m pip install --no-cache-dir --no-build-isolation /build/nautilus_core || { echo "local install failed" >&2; exit 1; } ; \
+  elif [ "$NT_CORE_BUILD_MODE" = "release-wheel" ]; then \
+  echo "NT_CORE_BUILD_MODE=release-wheel: installing wheel for TARGETARCH=${TARGETARCH}" && \
+  python -m pip install --no-cache-dir --upgrade pip && \
+  case "${TARGETARCH}" in \
+  amd64) wheel_dir=/tmp/nt-core-wheel/amd64 ;; \
+  arm64) wheel_dir=/tmp/nt-core-wheel/arm64 ;; \
+  *) echo "Unsupported TARGETARCH=${TARGETARCH} for release-wheel mode" >&2; exit 1 ;; \
+  esac && \
+  set -- "${wheel_dir}"/nautilus_trader-*.whl; \
+  if [ ! -e "$1" ]; then \
+  echo "No nautilus_trader-*.whl found in $wheel_dir" >&2; exit 1; \
+  fi; \
+  if [ "$#" -gt 1 ] || [ -z "$1" ] || [ ! -f "$1" ]; then \
+  echo "Multiple or invalid nautilus_trader-*.whl files found in $wheel_dir: $*" >&2; exit 1; \
+  fi; \
+  echo "Installing wheel: $1"; \
+  python -m pip install --no-cache-dir "$1" || { echo "release-wheel install failed" >&2; exit 1; } ; \
+  else \
+  echo "NT_CORE_BUILD_MODE=vendor: installing nautilus_trader==1.224.0 from PyPI" && \
+  python -m pip install --no-cache-dir --upgrade pip && \
+  python -m pip install --no-cache-dir nautilus_trader==1.224.0 || { echo "vendor install failed" >&2; exit 1; } ; \
+  fi \
+  && python -m pip install --no-cache-dir \
+  pandas==2.3.3 \
+  numpy==1.26.4 \
+  scipy==1.11.4 \
+  "PyYAML>=6.0" \
+  "psycopg2-binary>=2.9.9" \
+  "requests>=2.31.0" \
+  "cryptography>=42.0.0"
 
 FROM python:3.12-slim-bookworm AS runtime
 ARG NT_CORE_BUILD_MODE
@@ -76,8 +86,8 @@ ENV NTV3_NT_CORE_BUILD_MODE=${NT_CORE_BUILD_MODE}
 ENV PATH=/opt/ntv3-venv/bin:${PATH}
 
 RUN useradd -m -u 1000 strategy \
-    && mkdir -p /app/catalog /app/trades /app/logs \
-    && chown -R strategy:strategy /app
+  && mkdir -p /app/catalog /app/trades /app/logs \
+  && chown -R strategy:strategy /app
 USER strategy
 
 ENV PYTHONPATH=/app
@@ -85,11 +95,11 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 HEALTHCHECK --interval=15m --start-period=15m --timeout=10s \
-    CMD python3 -c "\
-import time, pathlib, sys; \
-files = list(pathlib.Path('/tmp').glob('*_health')); \
-sys.exit(1) if not files else None; \
-ages = [time.time() - float(f.read_text().strip()) for f in files]; \
-sys.exit(0 if min(ages) < 32400 else 1)" || exit 1
+  CMD python3 -c "\
+  import time, pathlib, sys; \
+  files = list(pathlib.Path('/tmp').glob('*_health')); \
+  sys.exit(1) if not files else None; \
+  ages = [time.time() - float(f.read_text().strip()) for f in files]; \
+  sys.exit(0 if min(ages) < 32400 else 1)" || exit 1
 
 CMD ["sh", "-c", "echo 'ERROR: No CMD provided. Override in your strategies.d/<name>.yml.' && exit 1"]
