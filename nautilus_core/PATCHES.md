@@ -17,9 +17,9 @@ and negative) and a forward-port plan when NT-core is upgraded.
 ### Files
 
 - `nautilus_trader/adapters/binance/spot/execution.py`
-  (pristine 262 lines → patched 402 lines, +140)
+  (pristine 262 lines → patched 414 lines, +152)
 - `crates/adapters/binance/src/spot/execution.rs`
-  (pristine 983 lines → patched 1172 lines, +189)
+  (pristine 983 lines → patched 1190 lines, +207)
 
 ### Origin
 
@@ -28,6 +28,9 @@ and negative) and a forward-port plan when NT-core is upgraded.
   feature add; the commit message is misleading).
 - `15fa704` (2026-04-30 06:53) — quote-priority deterministic resolver
   replacing the original "skip ambiguous" logic.
+- `<this commit>` (2026-05-01) — stablecoin base-currency filter at the
+  adapter level, closing the root cause of the 2026-04-30 stablecoin
+  pollution. See "Stablecoin filter (2026-05-01)" below.
 
 ### Pristine upstream behaviour
 
@@ -133,15 +136,10 @@ guard at two sites in the bridge:
    populates from PositionStatusReport events independently of the bridge
    handler — see WS-2 hotfix `b75b6cc`).
 
-**Residual tech debt.** NT Cache itself is **not** filtered. After
-reconciliation, `cache.positions_open()` still contains synthetic USDC
-and USDTUSD `Position` objects. PG `live_trades` is clean (bridge filters
-both ingress and projection), but Cache is polluted. When WS-3 Phase 1
-enables `CachePostgresDatabase`, those ghost stablecoin positions will
-land in `nautilus_positions`. WS-3 Phase 1 acceptance must include either
-(a) extending the stablecoin guard into this adapter so Cache stays
-clean, or (b) accepting Cache pollution and filtering at the
-`live_trades` VIEW layer (Phase 4).
+**Root-cause fix shipped (2026-05-01, this commit).** Stablecoin
+base-currency filter added at the adapter level — see "Stablecoin filter
+(2026-05-01)" below. The bridge guards now serve as belt-and-suspenders
+rather than load-bearing.
 
 ### Incident 2 — Dust-asset re-latch loops (ZRO, AAVE, STRK, AXL, BLUR ×7)
 
@@ -181,9 +179,71 @@ flag → close → re-adopt` seven times each in `live_trades` between
   2026-04-30 12:13 UTC, restoring fresh wallet truth to the reconciler.
 
 **Residual tech debt.** The patch still emits reports for every non-zero
-base currency including dust. Cache pollution for unmanaged dust assets
-is harmless today (bridge ignores them, strategy logic ignores them) but
-will surface in `nautilus_positions` once WS-3 Phase 1 ships.
+non-stablecoin base currency, including dust. Cache pollution for
+unmanaged dust assets (e.g. residual ZRO/AAVE the user holds passively)
+is harmless today (bridge ignores them, strategy logic ignores them) and
+will surface in `nautilus_positions` once WS-3 Phase 1 ships — but they
+are real positions on the venue, so this is arguably correct semantics.
+Stablecoin pollution, the actively harmful case, is now closed at the
+root.
+
+---
+
+## Stablecoin filter (2026-05-01)
+
+`<commit-pending>` extends the patch by filtering stablecoin base
+currencies at the adapter level, before they ever become candidate
+instruments or wallet entries:
+
+```python
+# nautilus_trader/adapters/binance/spot/execution.py
+_STABLECOIN_BASE_CURRENCIES: frozenset[str] = frozenset({
+    "USDC", "USDT", "BUSD", "FDUSD", "DAI", "TUSD", "USDP", "USD",
+})
+```
+
+```rust
+// crates/adapters/binance/src/spot/execution.rs
+fn is_stablecoin_base_currency(code: &str) -> bool {
+    matches!(
+        code,
+        "USDC" | "USDT" | "BUSD" | "FDUSD" | "DAI" | "TUSD" | "USDP" | "USD"
+    )
+}
+```
+
+The filter is applied at two sites in each language (defense in depth):
+
+1. `_wallet_balances_by_currency` (Py) / `wallet_balances_by_currency`
+   (Rs) — stablecoin assets never enter the wallet dict.
+2. `_candidate_spot_report_instruments` (Py) /
+   `candidate_spot_report_instruments` (Rs) — stablecoin base currencies
+   never become candidate trading instruments.
+
+Either site alone would fix the bug; together they ensure the filter
+holds even if one is bypassed by a future refactor.
+
+### Why this set differs slightly from the bridge's
+
+The bridge's `_STABLECOIN_LOGICAL_SYMBOLS` includes `USDTUSD` (a Binance
+pair-name quirk for USDT/USD) but not `USDP`/`USD`. The adapter filter
+operates on **base-currency codes** (Binance asset codes), so:
+
+- `USDTUSD` is not an asset code — Binance reports the USDT/USD pair
+  with asset="USDT" or asset="USD"; both are in our set.
+- `USDP` (Pax Dollar) and `USD` (USD itself) are explicit asset codes
+  Binance can report; we include both.
+
+The two sets are kept conceptually identical: the adapter set is
+defined in terms of upstream-facing asset codes; the bridge set is
+defined in terms of post-normalized logical symbols.
+
+### Test coverage
+
+`test_generate_position_status_reports_excludes_stablecoin_base_currencies`
+in `nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py`
+verifies that with USDC=5000 and ETH=0.50 in the wallet, only the ETH
+report is emitted.
 
 ---
 
@@ -194,13 +254,14 @@ will surface in `nautilus_positions` once WS-3 Phase 1 ships.
   `MISSED_INSERTED` in `reconciliation_log`).
 - Zero stablecoin rows in any strategy's `live_trades`.
 - Zero dust-asset re-latch cycles in `live_trades`.
-- NT Cache contains synthetic positions for stablecoins and any non-zero
-  base currency in the wallet — invisible to PG and to strategies, but
-  present.
+- After this commit's deploy: NT Cache no longer contains synthetic
+  stablecoin positions. Cache may still contain synthetic positions for
+  non-stablecoin dust (e.g. residual ZRO holdings) — these are real
+  venue positions and arguably correct, just unmanaged.
 
-The patch is therefore working as a load-bearing component. Removing it
-without an architectural alternative would break SPOT reconciliation
-across the fleet.
+The patch is a load-bearing component. Removing it without an
+architectural alternative would break SPOT reconciliation across the
+fleet.
 
 ---
 

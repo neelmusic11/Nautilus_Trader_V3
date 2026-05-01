@@ -296,6 +296,83 @@ class TestBinanceSpotExecutionClient:
         assert reports[0].quantity == ADAUSDT_BINANCE.make_qty("12.5", round_down=True)
 
     @pytest.mark.asyncio
+    async def test_generate_position_status_reports_excludes_stablecoin_base_currencies(
+        self,
+    ):
+        # Stablecoin balances (USDC, USDT, BUSD, FDUSD, DAI, TUSD, USDP, USD)
+        # are cash, not positions. They must never be emitted as
+        # PositionStatusReports — emitting them caused the 2026-04-30
+        # production incident where USDC=5000 and USDTUSD=3338 were adopted
+        # as positions on ns4dca_ctl_binance_nt. See nautilus_core/PATCHES.md.
+        from decimal import Decimal
+
+        from nautilus_trader.model.currencies import BTC
+        from nautilus_trader.model.currencies import ETH
+        from nautilus_trader.model.currencies import USDC
+        from nautilus_trader.model.currencies import USDT
+        from nautilus_trader.model.identifiers import InstrumentId
+        from nautilus_trader.model.identifiers import Symbol
+        from nautilus_trader.model.identifiers import Venue
+        from nautilus_trader.model.instruments import CurrencyPair
+        from nautilus_trader.model.objects import Money
+
+        usdc_usdt = CurrencyPair(
+            instrument_id=InstrumentId(Symbol("USDCUSDT"), Venue("BINANCE")),
+            raw_symbol=Symbol("USDCUSDT"),
+            base_currency=USDC,
+            quote_currency=USDT,
+            price_precision=4,
+            size_precision=2,
+            price_increment=Price(0.0001, precision=4),
+            size_increment=Quantity(0.01, precision=2),
+            lot_size=Quantity(0.01, precision=2),
+            max_quantity=Quantity(900_000, precision=2),
+            min_quantity=Quantity(0.01, precision=2),
+            max_notional=None,
+            min_notional=Money(0.00010000, BTC),
+            max_price=Price(1000, precision=4),
+            min_price=Price(1e-8, precision=4),
+            margin_init=Decimal(0),
+            margin_maint=Decimal(0),
+            maker_fee=Decimal("0.0010"),
+            taker_fee=Decimal("0.0010"),
+            ts_event=0,
+            ts_init=0,
+        )
+
+        self.cache.add_instrument(ETHUSDT_BINANCE)
+        self.cache.add_instrument(usdc_usdt)
+        self.provider.get_all = lambda: {
+            ETHUSDT_BINANCE.id: ETHUSDT_BINANCE,
+            usdc_usdt.id: usdc_usdt,
+        }
+        self.exec_client._spot_http_account.query_spot_account_info = AsyncMock(
+            return_value=self._spot_account_info(
+                ("ETH", "0.50", "0"),
+                ("USDC", "5000", "0"),
+                ("USDT", "1000", "0"),
+            ),
+        )
+
+        reports = await self.exec_client.generate_position_status_reports(
+            command=GeneratePositionStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        emitted_ids = {report.instrument_id for report in reports}
+        assert ETHUSDT_BINANCE.id in emitted_ids, (
+            "ETH/USDT must still be reported (non-stablecoin base)"
+        )
+        assert usdc_usdt.id not in emitted_ids, (
+            "USDC/USDT must NOT be reported — USDC is a stablecoin (cash, not position)"
+        )
+
+    @pytest.mark.asyncio
     async def test_submit_unsupported_order_logs_error(self, mocker):
         # Arrange
         mock_send_request = mocker.patch(

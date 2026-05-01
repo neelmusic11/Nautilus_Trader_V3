@@ -24,7 +24,7 @@ and forward-port plan.
 
 | Patch | Files touched | Lines | Status |
 |-------|---------------|------:|--------|
-| `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +312 | Active in production; required for SPOT reconciliation |
+| `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +359 | Active in production; required for SPOT reconciliation. Includes stablecoin-base filter (2026-05-01). |
 
 Pristine v1.224.0 returns empty for `_get_binance_position_status_reports`
 on SPOT accounts (upstream design treats spot balances as cash, not

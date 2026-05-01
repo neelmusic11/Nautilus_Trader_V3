@@ -64,6 +64,14 @@ _SPOT_REPORT_QUOTE_PRIORITY = {
     "BNB": 22,
 }
 
+# Base currencies that are cash, not positions. PositionStatusReports must
+# never be emitted for these — emitting them caused the 2026-04-30 production
+# incident where USDC=5000 and USDTUSD=3338 were adopted as positions on
+# ns4dca_ctl_binance_nt. See PATCHES.md.
+_STABLECOIN_BASE_CURRENCIES: frozenset[str] = frozenset({
+    "USDC", "USDT", "BUSD", "FDUSD", "DAI", "TUSD", "USDP", "USD",
+})
+
 
 class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
     """
@@ -247,6 +255,8 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
     ) -> dict[str, Decimal]:
         wallet_by_currency: dict[str, Decimal] = {}
         for balance in account_info.balances:
+            if balance.asset in _STABLECOIN_BASE_CURRENCIES:
+                continue
             total = Decimal(balance.free or "0") + Decimal(balance.locked or "0")
             if total == 0:
                 continue
@@ -261,6 +271,8 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
                 continue
 
             base_code = instrument.base_currency.code
+            if base_code in _STABLECOIN_BASE_CURRENCIES:
+                continue
             grouped.setdefault(base_code, []).append(instrument)
 
         reports: list[CurrencyPair] = []

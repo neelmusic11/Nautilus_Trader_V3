@@ -94,6 +94,17 @@ impl BinanceSpotExecutionClient {
         }
     }
 
+    /// Base currencies that are cash, not positions. PositionStatusReports
+    /// must never be emitted for these — emitting them caused the
+    /// 2026-04-30 production incident where USDC=5000 and USDTUSD=3338
+    /// were adopted as positions on ns4dca_ctl_binance_nt. See PATCHES.md.
+    fn is_stablecoin_base_currency(code: &str) -> bool {
+        matches!(
+            code,
+            "USDC" | "USDT" | "BUSD" | "FDUSD" | "DAI" | "TUSD" | "USDP" | "USD"
+        )
+    }
+
     /// Creates a new [`BinanceSpotExecutionClient`].
     ///
     /// # Errors
@@ -171,12 +182,16 @@ impl BinanceSpotExecutionClient {
     ) -> HashMap<String, Decimal> {
         let mut wallet_by_currency: HashMap<String, Decimal> = HashMap::new();
         for balance in &account_state.balances {
+            let code = balance.currency.code.to_string();
+            if Self::is_stablecoin_base_currency(&code) {
+                continue;
+            }
             let total = balance.total.as_decimal();
             if total.is_zero() {
                 continue;
             }
             *wallet_by_currency
-                .entry(balance.currency.code.to_string())
+                .entry(code)
                 .or_insert(Decimal::ZERO) += total;
         }
         wallet_by_currency
@@ -222,6 +237,9 @@ impl BinanceSpotExecutionClient {
             let Some(base_code) = base_code else {
                 continue;
             };
+            if Self::is_stablecoin_base_currency(&base_code) {
+                continue;
+            }
 
             grouped.entry(base_code).or_default().push(instrument);
         }
