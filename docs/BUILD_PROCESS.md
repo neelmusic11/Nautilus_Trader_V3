@@ -28,10 +28,11 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Goal | Replace custom DB-driven reconciler with NT Cache projection; eliminate the re-latch bug; add stablecoin guard |
 | Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
 | Plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
-| Branch | new branch off `master` (do NOT use `Test`) |
-| State | Architecture + plan + commits 7699d38, 167ae70 (NT-V3) and cec9329 (dev). Stages 0/1/2 complete. Stage 3 in flight (3a + 3b green). |
+| Branch | NT-V3 `Test` (docs); Strategies `feature/week1-audit-fixes` (bridge code) |
+| State (2026-05-01) | **Stages 0–4 shipped.** Production verified 5h soak: 4/4 strategies healthy, zero MISSED_INSERTED, zero stablecoins. Stage 5 RE-SCOPED (verification revealed 4 "dead" tables are dormant-but-live; drops deferred to WS-3 Phase 6). Stage 6 wrap pending. |
 | Trigger | Production bug observed 2026-04-30: ZRO and 8 other symbols re-latch-looped on `ns4dca`; stablecoins (USDC, USDTUSD) adopted as positions |
 | Status | **Interim architecture — succeeded by WS-3.** The `_project_cache_to_pg` method introduced in Stage 3b becomes redundant once WS-3 ships and is deleted in WS-3 Phase 5. |
+| Commits | NT-V3 `Test`: 7699d38 docs · 167ae70 venue-fix · 3ad60c3 WS-3 docs · 298443c 3c-deferral. Strategies `feature/week1-audit-fixes`: cec9329 venue-fix · 6087659 NT-core-native projection · b75b6cc stablecoin filter hotfix |
 
 ### WS-3 — NT-core canonical PG persistence (END-STATE) — proposed
 
@@ -344,35 +345,39 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
 ```text
               ┌─── WS-1 Storage ───┬─── WS-2 Reconciliation ──┬─── WS-3 NT-canonical PG ────┐
    Doc       │ ✅ STORAGE_TIERING  │ ✅ RECONCILIATION_         │ ✅ in BUILD_PROCESS,         │
-             │ ✅ STORAGE_TIERING_ │    ARCHITECTURE            │    RECONCILIATION_           │
-             │    PLAN             │ ✅ RECONCILIATION_PLAN     │    ARCHITECTURE §13          │
+             │ ✅ STORAGE_TIERING_ │    ARCHITECTURE §1-13      │    RECONCILIATION_           │
+             │    PLAN             │ ✅ RECONCILIATION_PLAN     │    ARCHITECTURE §12          │
              │                     │                            │                              │
-   Stage     │ Stage 1 ✅          │ Stage 0 ✅ (json.dumps)    │ Phase 1 ⏳ enable           │
+   Stage     │ Stage 1 ✅          │ Stage 0 ✅ json.dumps      │ Phase 1 ⏳ enable           │
              │ ✅ WAL kill          │ Stage 1 ✅ classify        │    CachePostgresDatabase     │
              │   (a2eceba)         │ Stage 2 ✅ delete + close  │ Phase 2 ⏳ verify equiv      │
-             │                     │ Stage 3 🔄 in flight       │ Phase 3 ⏳ split metadata    │
+             │                     │ Stage 3 ✅ NT-Cache→PG     │ Phase 3 ⏳ split metadata    │
              │ Stage 2 ⏳ hot-tier  │   3a ✅ stablecoin guard   │ Phase 4 ⏳ VIEW + reads      │
              │   retention         │   3b ✅ Cache→PG project   │ Phase 5 ⏳ stop bridge       │
-             │   ← gated by WS-2   │   3c ⏳ account from Cache │    live_trades writes        │
-             │     Stage 5         │   3d ⏳ startup sweep      │ Phase 6 ⏳ cleanup           │
-             │ Stage 3 ⏳           │   3e ⏳ tests + reduce      │                              │
-             │   pgBackRest        │     position_reconciler.py │ Starts AFTER WS-2 Stage 6.  │
-             │   ← Coverage gate   │ Stage 4 ⏳ deploy           │ Phase 1 lands AFTER          │
-             │     into WS-3       │ Stage 5 ⏳ drop dead tables │ WS-1 Stage 3 (so pgBackRest │
-             │     Phase 1         │ Stage 6 ⏳ final commits   │ covers nautilus_* from day 1)│
-             │ Stage 4 ⏳ Parquet   │                            │                              │
-             │   cold writer       │                            │                              │
-             │ Stage 5 ⏳ pg_dump   │                            │                              │
-             │   decommission      │                            │                              │
-             │ Stage 6 ⏳ restore   │                            │                              │
+             │   no longer gated   │   3c ⏭ deferred to WS-3 P4 │    live_trades writes        │
+             │   by WS-2 (re-      │   3d ✅ startup sweep      │ Phase 6 ⏳ cleanup +         │
+             │   scoped)           │   3e ✅ tests + wire-up    │    drop dead tables          │
+             │ Stage 3 ⏳           │ Stage 4 ✅ deploy + soak    │                              │
+             │   pgBackRest        │   regression caught + fix  │ Starts AFTER WS-2 Stage 6.   │
+             │   ← Coverage gate   │   committed (b75b6cc)      │ Phase 1 lands AFTER          │
+             │     into WS-3       │ Stage 5 ⏭ RE-SCOPED        │ WS-1 Stage 3 (pgBackRest    │
+             │     Phase 1         │   verification: 4 tables   │ covers nautilus_* from       │
+             │ Stage 4 ⏳ Parquet   │   are dormant-but-live;    │ day 1).                      │
+             │   cold writer       │   drops deferred to WS-3   │                              │
+             │ Stage 5 ⏳ pg_dump   │   Phase 6                  │                              │
+             │   decommission      │ Stage 6 ⏳ wrap (memory +   │                              │
+             │ Stage 6 ⏳ restore   │   CHANGELOG)               │                              │
              │   drills            │                            │                              │
    ─────────────────────────────────────────────────────────────────────────────────────────────
-   Branch    │ Test                │ (new, off master)          │ (new, off master)            │
-   Risk      │ Medium              │ High (4 live strategies)   │ Medium (phased + rollback   │
-             │                     │                            │   gates per phase)           │
+   Branch    │ Test                │ Strategies feature/        │ (new, off master)            │
+             │                     │  week1-audit-fixes;        │                              │
+             │                     │  NT-V3 Test (docs)         │                              │
+   Risk      │ Medium              │ DEPLOYED — 5h soak clean   │ Medium (phased + rollback   │
+             │                     │   (2026-04-30 21:42 UTC)   │   gates per phase)           │
+             │                     │                            │                              │
    ───────────┴─────────────────────┴────────────────────────────┴──────────────────────────────┘
 
-   Legend:  ✅ done   🔄 in flight   ⏳ pending
+   Legend:  ✅ done   🔄 in flight   ⏳ pending   ⏭ deferred / re-scoped
 ```
 
 ---

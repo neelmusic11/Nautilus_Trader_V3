@@ -7,6 +7,93 @@ Dates: UTC
 
 ---
 
+## [3.1.8] — 2026-05-01
+
+### WS-2 Reconciliation Refactor (NT-core-native, INTERIM architecture)
+
+Eliminates two production bugs observed 2026-04-30 on the demo deployment of all 4 strategies:
+
+1. **Re-latch loop**: ZRO and 8 other symbols on `ns4dca-ctl` cycled adopt → close → re-adopt up to 7 times each in `live_trades`. Root cause: the timer-driven OR-chain reconciler in `position_reconciler.reconcile()` auto-adopted any Binance balance whose symbol was in `managed_symbols ∪ recent_reconciled_closures` (sticky hint set), so a position closed by reconciliation kept getting re-adopted on the next cycle.
+2. **Stablecoin-as-position**: USDC=5000 and USDTUSD=3338 demo cash were adopted as `live_trades` rows because the Binance spot adapter emits one `PositionStatusReport` per non-zero asset balance and the reconciler had no quote-currency filter.
+
+Both bugs eliminated by replacing the OR-chain with a write-through projection of NT Cache state into PG `live_trades`. NT Cache becomes the single source of strategy-side truth. PG is a downstream projection only.
+
+This is the **INTERIM** architecture per [docs/RECONCILIATION_ARCHITECTURE.md §12](docs/RECONCILIATION_ARCHITECTURE.md). The end-state (WS-3) replaces the projection layer entirely with NT-core's own `CachePostgresDatabase`.
+
+#### Bridge changes (Strategies repo `feature/week1-audit-fixes`)
+
+- New `_STABLECOIN_LOGICAL_SYMBOLS` constant: `USDC, USDT, BUSD, FDUSD, DAI, TUSD, USDTUSD`
+- New `_capture_native_position_report` guard: drops `PositionStatusReport` for stablecoin assets before they enter `_native_position_reports` dict
+- New `_project_cache_to_pg(self) -> dict[str, int]` method:
+  - Reads `cache.positions_open(strategy_id=NT-internal)`
+  - Filters stablecoins (defense in depth — Cache populates independently of bridge guard)
+  - INSERT for cache positions absent from PG (`recon_status='cache_projected'`)
+  - UPDATE qty for drift (`recon_status='cache_qty_synced'`)
+  - UPDATE status='closed' for PG-open rows orphaned from cache (`recon_status='cache_says_closed'`)
+  - **Never** consults `_fetch_recent_reconciled_closures` or `managed_*` hints
+- New `_run_startup_cache_projection` method: one-shot Cache→PG sweep at bridge startup, replaces hint-gated `_project_recovered_managed_positions_to_pg`
+- Refactored `_run_reconciliation_cycle` from 95 to ~25 lines: trigger NT-native recon → publish venue snapshot → project Cache → PG. No freshness gate (per operator direction "project on every timer tick"); no OR-chain auto-adopt
+- Old methods orphaned but retained for rollback safety: `_apply_reconciliation_actions`, `_should_defer_empty_native_snapshot`, `_native_snapshot_is_fresh`, `_project_recovered_managed_positions_to_pg`, `_snapshot_nt_positions`, `_fetch_other_strategy_symbols`. Cleanup in WS-3 Phase 5
+
+#### Tests (TDD)
+
+- 14 new tests in `tests/test_shared_reconciliation_regressions.py` (37 total, all green):
+  - 4 stablecoin-guard tests at `_capture_native_position_report` (USDC/USDT/USDTUSD drop, AAVE keeps)
+  - 4 Cache→PG projection tests (insert / no-relatch regression / close orphan / idempotent)
+  - 1 stablecoin filter test inside `_project_cache_to_pg` (defense-in-depth regression test added after production catch)
+  - 2 startup sweep tests
+  - 4 timer cycle tests (calls projection not OR-chain; triggers NT recon + publishes snapshot; releases lock on failure; re-entrancy guard)
+
+#### Stage 0 — Demo Binance HTTP 400 fix
+
+- `nui/sdk/venue_binance.py` `fetch_account_summary` was failing with HTTP 400 -1100 every ~3 minutes since the 2026-04-30 12:00 UTC reboot
+- Root cause: default `json.dumps([symbols])` adds whitespace after each comma. Binance demo's regex for `?symbols=` rejects whitespace. Live tolerates it; demo strict
+- Fix: `separators=(",", ":")` produces `["A","B"]` matching the regex
+- 1-line change. Bug-fix only — `fetch_account_summary` itself is deprecated entirely under WS-3 Phase 4 (replaced by `nautilus_accounts` table read)
+
+#### Production rollout (2026-04-30 21:33 UTC → 2026-05-01)
+
+- Bind-mount deployment: `/home/neelesh/Nautilus_Strategies/strategies/` → `/app/strategies/` in all 4 strategy containers. Container restart picks up new code (no rsync needed)
+- Canary `nt-v3-ns4dca-ctl` restarted, healthy in 70s, NT reconciliation succeeded, bridge new path active, zero MISSED_INSERTED
+- Rolled out to 3 remaining strategies sequentially
+- **Regression caught in production**: USDC/USDTUSD re-appeared at 21:39 UTC because the Stage 3a guard at `_capture_native_position_report` only filters the bridge's local dict — NT-core's Cache populates independently
+- Hotfix via TDD: failing test → 5-line filter inside `_project_cache_to_pg` → 37/37 green → cleaned 2 bad rows → restart all 4
+- Post-hotfix soak: 5+ hours uptime, zero stablecoins, zero MISSED_INSERTED, all 4 strategies healthy with restartcount=0
+- Lesson: defense in depth — stablecoin guard required at TWO sites (capture path AND projection path) because Cache-population bypasses the bridge handler
+
+#### Stage 5 — RE-SCOPED (verification halted destructive action)
+
+Originally scoped to drop `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events`. Pre-drop verification on 2026-05-01 revealed all four are dormant-but-live:
+
+- `fills` is read by `nui/manager/pnl_decomposition.py` and `nui/manager/pg_endpoints.py`
+- `position_snapshots` is referenced in `strategies/run.py:1497` startup table-existence check
+- `reconciliation_events` is written by `_on_reconciliation_event` (subscribed to NT msgbus `events.reconciliation.*`)
+- `position_check_events` is written by `_on_position_check_discrepancy`
+
+Drops are deferred to WS-3 Phase 6 cleanup, where bridge becomes minimal and these writers/readers go away with the rest of the OR-chain. The original sync gate (WS-2 Stage 5 → WS-1 Stage 2 hot-tier retention) is now a no-op coordination point: WS-1 can proceed independently because retention rules for empty-dormant tables are trivial.
+
+#### WS-3 end-state design (locked in 2026-05-01, implementation gated by WS-2 wrap)
+
+NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` (NT-owned, single writer). Bridge stops writing `live_trades` projection; ~30% bridge code shrinks; manager queries pivot to NT-canonical tables JOINed with new `live_trades_metadata` (NUI-owned business context). 6-phase migration plan in [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md). Zero regressions per the no-regression scorecard.
+
+#### Affected commits
+
+- NT-V3 `Test`: `7699d38` docs(planning): WS-2 architecture + plan; `167ae70` fix(venue): json.dumps; `3ad60c3` docs(planning): WS-3 NT-core canonical persistence; `298443c` docs(plan): Stage 3c deferral
+- Strategies `feature/week1-audit-fixes`: `cec9329` fix(venue): json.dumps mirror; `6087659` refactor(recon): NT-core-native Cache→PG projection; `b75b6cc` fix(recon): stablecoin filter in `_project_cache_to_pg` too
+
+#### Verification
+
+- Unit tests: `pytest tests/test_shared_reconciliation_regressions.py` → `37 passed`
+- Production: 4/4 strategy containers healthy, 5+ hours uptime since redeploy, restartcount=0, zero MISSED_INSERTED in `reconciliation_log` since 2026-04-30 21:42 UTC, zero stablecoin rows in any strategy's `live_trades`
+- Demo wallet ↔ PG consistency: 6 of 6 expected positions tracked on `ns4dca-ctl` (AAVE / AXL / BLUR / FIL / STRK / ZRO; minor sub-percent qty drift on AAVE/BLUR/ZRO between NT Cache and venue free-balance, within tolerance)
+
+### Storage Tiering (WS-1) — unblocked
+
+- Stage 1 already shipped at `[3.1.7]` (`a2eceba` — disable broken WAL archive, reclaim 15 GB)
+- Stages 2-6 unblocked by WS-2 Stage 5 re-scope; can proceed independently
+
+---
+
 ## [3.1.7] — 2026-04-29
 
 ### Local NT core build is now the default runner contract

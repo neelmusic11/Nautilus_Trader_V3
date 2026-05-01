@@ -199,33 +199,51 @@ Apply the Stage 3 code to the deployed containers and verify clean reconciliatio
 
 ---
 
-## Stage 5 — Drop dead PG tables
+## Stage 5 — Drop dead PG tables  (RE-SCOPED 2026-05-01: NOT EXECUTED IN WS-2)
 
-Schema cleanup. Drop tables that have zero writes anywhere and zero readers.
+Originally scoped to drop `fills` / `position_snapshots` / `position_check_events` / `reconciliation_events` to unblock WS-1 Stage 2 retention design.
 
-**This stage MUST land before WS-1 Stage 2 (hot-tier retention)** — see Build Process for the hard sync point.
+**Verification on 2026-05-01 revealed all four tables are LIVE, not dead**. Per the "verify before destroy" rule, the drops are aborted in WS-2 and deferred to WS-3 / followup as appropriate.
 
-- [ ] Re-verify zero rows in each:
-  - [ ] `SELECT COUNT(*) FROM fills;` → 0
-  - [ ] `SELECT COUNT(*) FROM position_snapshots;` → 0
-  - [ ] `SELECT COUNT(*) FROM position_check_events;` → 0
-  - [ ] `SELECT COUNT(*) FROM reconciliation_events;` → 0
-- [ ] Re-verify zero writes in code:
-  - [ ] `grep -rE "INSERT INTO (fills|position_snapshots|position_check_events|reconciliation_events)" /home/neelesh/Nautilus_Strategies/ /home/neelesh/NT-V3/ /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/ 2>/dev/null` → no matches
-- [ ] Re-verify zero reads in code:
-  - [ ] `grep -rE "FROM (fills|position_snapshots|position_check_events|reconciliation_events)" /home/neelesh/Nautilus_Strategies/ /home/neelesh/NT-V3/ /home/neelesh/Nautilus_Trader_V2_Dev_nt_core_integration/ 2>/dev/null` → no matches (other than schema definitions)
-- [ ] Add migration `postgres/init/40_drop_dead_tables.sql`:
-  - [ ] `DROP TABLE IF EXISTS fills CASCADE;`
-  - [ ] `DROP TABLE IF EXISTS position_snapshots CASCADE;`
-  - [ ] `DROP TABLE IF EXISTS position_check_events CASCADE;`
-  - [ ] `DROP TABLE IF EXISTS reconciliation_events CASCADE;`
-- [ ] Remove the `CREATE TABLE` for these from any earlier init script (so a fresh deploy doesn't recreate them)
-- [ ] Apply on a scratch DB first to confirm no FK-cascade surprises
-- [ ] Apply on production PG via `psql`
-- [ ] Verify: `\dt` shows the 4 tables gone
-- [ ] Commit: `chore(schema): drop dead PG tables (fills, position_snapshots, position_check_events, reconciliation_events)`
+### Verification results (2026-05-01 02:50 UTC)
 
-**Acceptance**: 4 tables gone; no broken consumers; init scripts updated so they don't reappear on fresh deploys.
+| Table | Rows | Live writers | Live readers | Verdict |
+| --- | --- | --- | --- | --- |
+| `fills` | 0 | none | `nui/manager/pnl_decomposition.py:77,93`, `nui/manager/pg_endpoints.py:246` | **DO NOT DROP** — manager queries it; dropping would crash UI endpoints |
+| `position_snapshots` | 0 | none | `strategies/run.py:1497` (table-existence check), `nui/manager/manager.py:2292` (referenced in comment) | **DO NOT DROP** — startup verification + manager expects it to exist |
+| `reconciliation_events` | 0 | `strategies/shared/nui_bridge_actor.py:_insert_reconciliation_event` (line 4860) called from `_on_reconciliation_event` (line 1900) which subscribes to NT msgbus `events.reconciliation.*` | none | **DO NOT DROP** — bridge writes when NT-core fires corrective-order events. Empty today only because NT hasn't emitted these events in this deployment. |
+| `position_check_events` | 0 | `strategies/shared/nui_bridge_actor.py:_insert_position_check_event` (line 4882) called from `_on_position_check_discrepancy` (line 3540) | none | **DO NOT DROP** — bridge writes when exec engine's periodic position check finds cache↔venue mismatch. Empty today, code path live. |
+
+### Why these were originally classified as "dead"
+
+The earlier classification at start of WS-2 was based on:
+
+- Zero rows ever observed (true)
+- The FAQ-style memory note stating "fills table is empty across every strategy" (true)
+- A grep-search at the time that missed several reader sites (process error)
+
+The deeper grep at Stage 5 verification surfaced live read/write paths that would have been broken by the drop. This is exactly what "verify before destroy" is designed to catch.
+
+### Implications for WS-1 Stage 2 (hot-tier retention)
+
+WS-1 Stage 2 is **no longer gated by Stage 5**. The retention design simply notes these four tables are zero-row event-audit logs and applies a no-op retention rule (or excludes them from time-based trimming entirely since they have no `ts` column to trim against in some cases). See [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) Stage 2.
+
+### Followup — when these tables actually get cleaned up
+
+**Under WS-3** the bridge becomes minimal (writes only `live_trades_metadata` + `order_events` UI extras). At that point:
+
+- `reconciliation_events` and `position_check_events` writers go away with the rest of the OR-chain bridge code → tables become truly dead → can be dropped in WS-3 Phase 6 cleanup
+- `fills` is read by manager `pnl_decomposition` for fill-attribution P&L. Under WS-3 this query pivots to `nautilus_trades` (NT-core canonical fills) JOINed with `live_trades_metadata`. Once the manager code is migrated, `fills` becomes truly unread → drop in WS-3 Phase 6
+- `position_snapshots` is referenced in `strategies/run.py:1497` startup table-existence check (DBV3 safety report). When `nautilus_positions` is canonical, drop the existence check and the table together in WS-3 Phase 6
+
+### Acceptance for WS-2 Stage 5
+
+- [x] Stage 5 verification confirmed 4 tables are not safe to drop in WS-2
+- [x] Re-scope documented (this section)
+- [x] WS-1 Stage 2 retention plan updated to handle these as zero-row audit tables (no-op)
+- [x] WS-3 Phase 6 cleanup scope confirmed in [BUILD_PROCESS.md](BUILD_PROCESS.md) — drops happen there
+
+**No DROP migration shipped in WS-2.** The original sync gate (WS-2 Stage 5 → WS-1 Stage 2) is now a no-op coordination point: WS-1 Stage 2 can proceed independently because retention rules for empty tables are trivial.
 
 ---
 
