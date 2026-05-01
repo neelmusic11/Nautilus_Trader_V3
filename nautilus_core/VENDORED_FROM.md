@@ -18,8 +18,21 @@ tree. If you need git history, clone the upstream repo separately.
 
 ## Modifications from upstream
 
-**None.** This is a clean snapshot of the upstream release tag. If you find
-any drift, it is a bug — please report.
+This vendored copy carries **one out-of-tree patch** versus pristine
+`v1.224.0`. See [`PATCHES.md`](PATCHES.md) for the full audit, rationale,
+and forward-port plan.
+
+| Patch | Files touched | Lines | Status |
+|-------|---------------|------:|--------|
+| `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +312 | Active in production; required for SPOT reconciliation |
+
+Pristine v1.224.0 returns empty for `_get_binance_position_status_reports`
+on SPOT accounts (upstream design treats spot balances as cash, not
+positions). NT-V3 strategies require venue position truth for spot, so the
+patch implements wallet-balance → `PositionStatusReport` synthesis. The
+patch has known gaps that are mitigated by the bridge (`live_trades`
+projection filters); see `PATCHES.md` for the full chain and remaining
+tech debt.
 
 ## Upgrading to a newer NautilusTrader release
 
