@@ -18,13 +18,14 @@ tree. If you need git history, clone the upstream repo separately.
 
 ## Modifications from upstream
 
-This vendored copy carries **one out-of-tree patch** versus pristine
+This vendored copy carries **two out-of-tree patches** versus pristine
 `v1.224.0`. See [`PATCHES.md`](PATCHES.md) for the full audit, rationale,
 and forward-port plan.
 
 | Patch | Files touched | Lines | Status |
 |-------|---------------|------:|--------|
 | `01-spot-wallet-position-reports` | `nautilus_trader/adapters/binance/spot/execution.py`, `crates/adapters/binance/src/spot/execution.rs` | +359 | Active in production; required for SPOT reconciliation. Includes stablecoin-base filter (2026-05-01). |
+| `02-filter-position-reports-end-to-end` | `nautilus_trader/live/execution_engine.py` | +24 | Active in production; closes a cross-strategy cache pollution leak when multiple strategy containers share one venue account. Honors `filter_position_reports` in `_check_positions_consistency` and `reconcile_execution_report`. |
 
 Pristine v1.224.0 returns empty for `_get_binance_position_status_reports`
 on SPOT accounts (upstream design treats spot balances as cash, not

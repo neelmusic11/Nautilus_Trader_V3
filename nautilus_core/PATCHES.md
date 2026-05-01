@@ -12,6 +12,99 @@ and negative) and a forward-port plan when NT-core is upgraded.
 
 ---
 
+## 02 · `filter_position_reports` honored end-to-end
+
+### Files
+
+- `nautilus_trader/live/execution_engine.py` (Python) — pure additive guards,
+  no behavior change when `filter_position_reports=False` (default)
+
+### Origin
+
+- `<this commit>` (2026-05-01) — adds the patch after a production incident.
+
+### Pristine upstream behaviour
+
+In v1.224.0, `LiveExecutionEngine.filter_position_reports` was honored only
+in `_reconcile_execution_mass_status` (line 2012). The flag was bypassed by
+two other reconciliation entry points that adopt venue PositionStatusReports
+into cache:
+
+1. `_check_positions_consistency` → `_process_venue_reported_positions` →
+   `self.reconcile_execution_report(native_report)` (line 1214) — the
+   periodic position check that detects "venue has a position you don't"
+   discrepancies and auto-adopts venue reports.
+2. `reconcile_execution_report` directly (line 1919) — single-report
+   adoption, callable from any source, never checked the flag.
+
+### What the patch does
+
+Adds `filter_position_reports` checks at two sites:
+
+1. `_check_positions_consistency` (line 874): early return when the flag is
+   `True`. The periodic check is disabled entirely under this opt-in
+   configuration. The bridge layer's `_project_cache_to_pg` is responsible
+   for detecting drift between cache and PG in this mode.
+2. `reconcile_execution_report` (line 1919): defense-in-depth — when the
+   report is a `PositionStatusReport` and the flag is `True`, return
+   immediately without adopting. This guards any caller (current and
+   future) from bypassing the flag.
+
+Both gates default to `filter_position_reports=False`, so behaviour for
+operators who do not opt in is identical to upstream.
+
+### Why the patch exists
+
+Production incident on 2026-05-01 06:01 UTC: NT-V3 has 4 strategy
+containers (`ns4dca-ctl`, `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho`) sharing
+one Binance account. AT_V11 opened a real DOGE-PERP position with
+strategy-namespaced PositionId `ATV11-DOGE-1-LONG`. Within ~60 seconds:
+
+- `s1-vd` and `s1-vd-v12-bidir` containers' periodic
+  `_check_positions_consistency` fired
+- Each container queried venue and received DOGE-PERP qty=842
+- `_process_venue_reported_positions` saw cache had no DOGE-PERP →
+  "discrepancy"
+- Each container called `self.reconcile_execution_report(native_report)`
+  which (bypassing `filter_position_reports`) adopted the position into
+  cache with the NETTING-default PositionId `DOGEUSDT-PERP.BINANCE-LONG`
+- Bridges projected those phantom positions to PG `live_trades` (rows 478,
+  479)
+
+Risk: if either S1_VD strategy's exit logic had fired for DOGE before
+deploy, it would have submitted SELL against AT_V11's real venue position.
+
+All four strategy YAMLs had `filter_position_reports: true`. The flag was
+expected to prevent exactly this scenario but did not, because of the
+two-site bypass documented above.
+
+### Side benefit (canary noise removal)
+
+The same gate also disables `_process_cached_position_discrepancies`, which
+was emitting recurring `Order overfill rejected` and
+`Cannot generate inferred fill ... rounded to zero` ERROR-level log lines
+on `ns4dca-ctl` post-WS-3 prep canary. Those errors arose from venue/cache
+qty rounding-display drift (e.g. cache 2.95698300 vs venue 2.956 for AAVE).
+With the gate, NT-core stops trying to "repair" tiny precision differences
+via inferred-fill generation. The bridge's `_project_cache_to_pg` continues
+to detect real PG/cache divergence cleanly without the inferred-fill noise.
+
+### Test coverage
+
+In `nautilus_core/tests/unit_tests/live/test_execution_recon.py`:
+
+- `test_reconcile_execution_report_skips_position_when_filter_enabled`
+- `test_reconcile_execution_report_processes_position_when_filter_disabled`
+- `test_check_positions_consistency_skipped_when_filter_enabled`
+- `test_check_positions_consistency_runs_when_filter_disabled`
+
+### Forward-port plan
+
+If upstream merges similar guards in a future NT-core release, this patch
+becomes redundant and should be dropped in lockstep with the upgrade.
+
+---
+
 ## 01 · SPOT wallet → PositionStatusReport synthesis
 
 ### Files

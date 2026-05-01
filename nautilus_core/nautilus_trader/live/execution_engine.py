@@ -876,6 +876,19 @@ class LiveExecutionEngine(ExecutionEngine):
             self._log.debug("Skipping position consistency check due to stop signal")
             return
 
+        # Honor `filter_position_reports`: when the operator opts out of treating
+        # venue position reports as the source of truth, the periodic consistency
+        # check (which calls `reconcile_execution_report` to adopt venue reports
+        # into cache) must also be skipped. Otherwise positions from other
+        # strategies sharing the same Binance account leak into this strategy's
+        # cache via `_process_venue_reported_positions` (NETTING-default
+        # PositionId). See nautilus_core/PATCHES.md patch 02.
+        if self.filter_position_reports:
+            self._log.debug(
+                "Skipping position consistency check: filter_position_reports=True",
+            )
+            return
+
         self._log.debug("Checking position consistency between cached-state and venues")
 
         open_positions = self._cache.positions_open()
@@ -1908,6 +1921,17 @@ class LiveExecutionEngine(ExecutionEngine):
 
         if not self._consider_for_reconciliation(report.instrument_id):
             self._log_skipping_reconciliation_on_instrument_id(report)
+            return True  # Filtered
+
+        # Honor `filter_position_reports` at the lowest level. Defense-in-depth
+        # so any caller (periodic consistency check, manual API call, future
+        # paths) cannot adopt a venue PositionStatusReport into cache when the
+        # operator has opted out. See nautilus_core/PATCHES.md patch 02.
+        if isinstance(report, PositionStatusReport) and self.filter_position_reports:
+            self._log.debug(
+                f"Skipping PositionStatusReport for {report.instrument_id}: "
+                f"filter_position_reports=True",
+            )
             return True  # Filtered
 
         self._log.debug(f"Reconciling {report}", color=LogColor.BLUE)
