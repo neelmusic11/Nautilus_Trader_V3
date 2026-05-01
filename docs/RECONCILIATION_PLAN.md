@@ -301,5 +301,5 @@ Each stage is independently revertible:
 - Architecture: [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)
 - Build sequencing: [BUILD_PROCESS.md](BUILD_PROCESS.md)
 - Storage layer (parallel WS-1): [STORAGE_TIERING.md](STORAGE_TIERING.md), [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md)
-- NT-core mandate: [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md)
+- NT-core mandate: the NT-core-native architecture mandate (V2 dev repo, internal audit doc)
 - SDK position-close API (already NT-native): [SDK_INTEGRATION.md](SDK_INTEGRATION.md)

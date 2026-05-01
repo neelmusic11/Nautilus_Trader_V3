@@ -84,9 +84,15 @@ systemd timers via `docker exec`. See [STORAGE_TIERING.md §Layer 2](STORAGE_TIE
 
 ### 3b. PG-side: auth model
 
-Use existing `nt_trading_ops` user via local Unix-socket peer auth — no new PG role, no password file, no `pg_hba.conf` edit. (Local socket inside container uses peer auth by default; the in-container postgres OS user maps to the in-container `nt_trading_ops` PG user.)
+Local Unix-socket peer auth inside the container — no new PG role, no password file, no `pg_hba.conf` edit beyond mapping. **Important caveat**: peer auth is identity-based — by default it maps an OS user to a PG role of the **same name** (e.g. the `postgres` OS user maps to the `postgres` PG role, NOT to `nt_trading_ops`). The current `postgres/pgbackrest.conf` pins `pg1-user=nt_trading_ops` and `pg1-database=postgres` (the always-present system DB used as control-channel target — verified in `postgres/pgbackrest.conf`), and Stage 3 invokes pgBackRest via `docker exec -u postgres`, so the OS user is `postgres` while `pg1-user=nt_trading_ops` — a name mismatch. Three options to bridge this:
 
-- [ ] No PG init script needed
+- **(a)** Run pgBackRest as the matching DB role: set `pg1-user=postgres` in `pgbackrest.conf`. Simplest; the `postgres` superuser already has all required backup privileges.
+- **(b)** Keep `pg1-user=nt_trading_ops` and add a `pg_ident.conf` map (`postgres` OS → `nt_trading_ops` PG role) plus a matching `pg_hba.conf` `map=` entry for local connections. Preserves ownership/audit semantics at the cost of two extra config files bind-mounted into the container.
+- **(c)** Switch to password auth via `~postgres/.pgpass` or `PGPASSWORD`. Reintroduces a secret to manage; rejected for that reason.
+
+See [WS1_STAGE_2_3_PLAN.md §3c peer-auth caveat](WS1_STAGE_2_3_PLAN.md) — the v2.3 guidance recommends option (a) and is the resolved approach for Stage 3.
+
+- [ ] Decide between option (a) (recommended) or option (b); update `pgbackrest.conf` and bind-mount `pg_ident.conf`/`pg_hba.conf` if (b) chosen
 - [ ] Confirm `wal_level=replica` (already set in compose since 2026-04-30)
 
 ### 3c. docker-compose.yml mutation

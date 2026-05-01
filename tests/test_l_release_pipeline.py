@@ -79,29 +79,18 @@ def test_l1_runner_image_uses_release_wheel_mode():
 
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     parsed = yaml.safe_load(wf)
-    jobs = parsed["jobs"]
-    assert "build" in jobs
-    build_job = jobs["build"]
-    steps = build_job["steps"]
-    # Find the step that builds nt-v3-nautilus-runner
-    found_env = False
-    found_context = False
-    for step in steps:
-        # Check for NT_CORE_BUILD_MODE: release-wheel in build_args or env/with
-        build_args = step.get("with", {}).get("build_args", "")
-        env = step.get("env", {})
-        if (
-            isinstance(env, dict) and env.get("NT_CORE_BUILD_MODE") == "release-wheel"
-        ) or (
-            isinstance(build_args, str)
-            and "NT_CORE_BUILD_MODE=release-wheel" in build_args
-        ):
-            found_env = True
-        # Check for context: . in with
-        if step.get("with", {}).get("context", None) == ".":
-            found_context = True
-    assert found_env, "No step sets NT_CORE_BUILD_MODE to release-wheel"
-    assert found_context, "No step has context: . in with block"
+    build_job = parsed["jobs"]["build"]
+    matrix = build_job["strategy"]["matrix"]["image"]
+    runner_entries = [m for m in matrix if m.get("name") == "nt-v3-nautilus-runner"]
+    assert len(runner_entries) == 1, (
+        "Expected exactly one nt-v3-nautilus-runner matrix entry"
+    )
+    runner = runner_entries[0]
+    assert runner.get("context") == ".", "Runner build context must be repo root"
+    build_args = runner.get("build_args", "") or ""
+    assert "NT_CORE_BUILD_MODE=release-wheel" in build_args, (
+        "Runner must build in release-wheel mode"
+    )
 
 
 def test_l1_workflow_pushes_multiarch():

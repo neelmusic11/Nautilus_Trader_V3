@@ -199,8 +199,12 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         if not self._binance_account_type.is_spot:
             return []
 
-        instrument_id = self._get_cached_instrument_id(symbol) if symbol else None
-        return await self._generate_spot_position_reports_from_wallet(instrument_id)
+        if symbol:
+            instrument_id = self._get_cached_instrument_id(symbol)
+            if instrument_id is None:
+                return []
+            return await self._generate_spot_position_reports_from_wallet(instrument_id)
+        return await self._generate_spot_position_reports_from_wallet(None)
 
     async def _get_binance_active_position_symbols(
         self,
@@ -264,6 +268,13 @@ class BinanceSpotExecutionClient(BinanceCommonExecutionClient):
         return wallet_by_currency
 
     def _candidate_spot_report_instruments(self) -> list[CurrencyPair]:
+        # NOTE: When a base currency has multiple matching pairs (e.g., BTC/USDT,
+        # BTC/USDC), we deterministically pick the highest-priority one rather
+        # than fail closed. Failing closed would break SPOT reconciliation for
+        # every user since most bases have multiple pairs. The active-flag sort
+        # upgrades a cached position's instrument above the priority list, so
+        # legitimate open positions are preserved. See PATCHES.md "Stablecoin
+        # filter" section + 2026-04-30 incident analysis.
         grouped: dict[str, list[CurrencyPair]] = {}
 
         for instrument in self._instrument_provider.get_all().values():

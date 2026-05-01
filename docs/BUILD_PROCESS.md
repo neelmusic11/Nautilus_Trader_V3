@@ -418,5 +418,5 @@ Plan doc: [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md). Architectu
 - [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) — WS-1 staged plan
 - [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) — WS-2 architecture (§13 also covers WS-3 end-state succession)
 - [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) — WS-2 staged plan
-- [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — NT-core-native directive that both WS-2 (interim) and WS-3 (end-state) honor
+- the NT-core-native architecture mandate (V2 dev repo, internal audit doc) — NT-core-native directive that both WS-2 (interim) and WS-3 (end-state) honor
 - NT-core source: `nautilus_trader/cache/database.py` (`CachePostgresDatabase`) — the WS-3 enabler

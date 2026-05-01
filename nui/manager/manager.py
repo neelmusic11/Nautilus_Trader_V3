@@ -3409,7 +3409,19 @@ def reduce_position(sid: str, trade_id: str, body: dict,
     # supplied a symbol that disagrees, refuse — a body/row mismatch means
     # the caller has the wrong trade_row_id paired with this symbol.
     row_symbol = str(trade_row.get("symbol") or "").strip().upper()
-    if symbol and row_symbol and symbol != row_symbol:
+    # Fail-closed: trade_row was resolved but its symbol field is empty.
+    # We refuse rather than silently fall back to the body symbol — an
+    # empty row symbol indicates a corrupt/incomplete live_trades row and
+    # we cannot trust the caller's body to fill the gap.
+    if not row_symbol:
+        raise HTTPException(
+            409,
+            (
+                f"Per-position reduce rejected: trade row {trade_id!r} has no "
+                "symbol; refusing to reduce."
+            ),
+        )
+    if symbol and symbol != row_symbol:
         raise HTTPException(
             409,
             (
@@ -3417,15 +3429,13 @@ def reduce_position(sid: str, trade_id: str, body: dict,
                 f"{row_symbol}; refusing to reduce."
             ),
         )
-    symbol = row_symbol or symbol
+    symbol = row_symbol
 
     pct = body.get("reduce_pct")
     qty = body.get("reduce_qty")
-    payload = {"trade_id": trade_id}
+    payload = {"trade_id": trade_id, "symbol": symbol}
     if trade_row_id is not None:
         payload["trade_row_id"] = trade_row_id
-    if symbol:
-        payload["symbol"] = symbol
     if pct is not None:
         try:
             pct_f = float(pct)

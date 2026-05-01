@@ -152,7 +152,7 @@ path).
   feature add; the commit message is misleading).
 - `15fa704` (2026-04-30 06:53) — quote-priority deterministic resolver
   replacing the original "skip ambiguous" logic.
-- `<this commit>` (2026-05-01) — stablecoin base-currency filter at the
+- commit `66768a4` (2026-05-01) — stablecoin base-currency filter at the
   adapter level, closing the root cause of the 2026-04-30 stablecoin
   pollution. See "Stablecoin filter (2026-05-01)" below.
 
@@ -260,7 +260,7 @@ guard at two sites in the bridge:
    populates from PositionStatusReport events independently of the bridge
    handler — see WS-2 hotfix `b75b6cc`).
 
-**Root-cause fix shipped (2026-05-01, this commit).** Stablecoin
+**Root-cause fix shipped (2026-05-01, commit `66768a4`).** Stablecoin
 base-currency filter added at the adapter level — see "Stablecoin filter
 (2026-05-01)" below. The bridge guards now serve as belt-and-suspenders
 rather than load-bearing.

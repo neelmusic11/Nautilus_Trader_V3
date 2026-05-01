@@ -97,6 +97,14 @@ if [[ -d "$TARGET" ]] && [[ -n "$(ls -A "$TARGET" 2>/dev/null)" ]]; then
 fi
 
 # Create + chown to postgres UID inside container
+# Guard: refuse root-level paths. We mount $(dirname $TARGET) into the
+# chown container, so a TARGET of "/" or "/foo" would mount the host
+# root into the container — a privilege-escalation surface.
+if [[ "$TARGET" == "/" ]] || [[ "$(dirname "$TARGET")" == "/" ]]; then
+    echo "ERROR: refusing to operate on root-level path $TARGET (parent dir is /)" >&2
+    echo "       Pick a target inside a subdirectory (e.g. /tmp/restore-test or /home/.../data/...)" >&2
+    exit 5
+fi
 mkdir -p "$TARGET"
 docker run --rm -v "$(dirname "$TARGET"):/parent" alpine chown -R 70:70 "/parent/$(basename "$TARGET")"
 

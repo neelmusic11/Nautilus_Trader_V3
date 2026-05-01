@@ -906,8 +906,8 @@ on top of Tier A without replacing it.
 
 Detailed in a dedicated document — this section is a pointer.
 
-NT-V3's strategy reconciler is being refactored to honour the
-[NT-core-native mandate](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md):
+NT-V3's strategy reconciler is being refactored to honour
+the NT-core-native architecture mandate (V2 dev repo, internal audit doc):
 position state lives in **NT Cache**, not in PG. PG `live_trades` and friends
 are downstream projections, not the source of truth.
 

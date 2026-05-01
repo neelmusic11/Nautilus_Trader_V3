@@ -8,14 +8,14 @@ _Cross-references:_
 - [ARCHITECTURE.md](ARCHITECTURE.md) — overall system context
 - [STORAGE_TIERING.md](STORAGE_TIERING.md) — hot/warm/cold tiering of the PG tables this design relies on
 - [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) — staged checkbox plan implementing this architecture (interim)
-- [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — the directive this design honors
+- the NT-core-native architecture mandate (V2 dev repo, internal audit doc) — the directive this design honors
 - [SDK_INTEGRATION.md](SDK_INTEGRATION.md) — SDK-level position-close API that already routes through NT primitives
 
 ---
 
 ## 1. The mandate
 
-Per [ARCHITECTURE_MANDATE_NT_CORE.md], all exchange interaction must live inside NautilusTrader core. Position state, fill ledgers, and reconciliation must use NT-native primitives — never custom DB-driven reconciliation.
+Per the NT-core-native architecture mandate (V2 dev repo, internal audit doc), all exchange interaction must live inside NautilusTrader core. Position state, fill ledgers, and reconciliation must use NT-native primitives — never custom DB-driven reconciliation.
 
 Operationally this means:
 
@@ -1039,5 +1039,5 @@ See [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) for the full step
 - [ARCHITECTURE.md §4 Persistence Model](ARCHITECTURE.md#4-persistence-model) — table inventory; this refactor reclassifies several
 - [STORAGE_TIERING.md](STORAGE_TIERING.md) — protects the projection layer this refactor relies on
 - [SDK_INTEGRATION.md §Position close / reduce flow](SDK_INTEGRATION.md) — already-correct example of NT-native delegation
-- [Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md](../../Nautilus_Trader_V2_Dev_nt_core_integration/Development/audits/ARCHITECTURE_MANDATE_NT_CORE.md) — the mandate
+- the NT-core-native architecture mandate (V2 dev repo, internal audit doc) — the mandate
 - NautilusTrader source: `nautilus_trader/execution/engine.py` (reconcile_state), `nautilus_trader/cache/cache.py` (positions_open)

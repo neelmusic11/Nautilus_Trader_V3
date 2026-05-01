@@ -39,3 +39,7 @@ services:
   health-monitor:
     build: !reset null
     image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-health-monitor:${NT_V3_VERSION:-stable}
+
+  postgres:
+    build: !reset null
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-postgres:${NT_V3_VERSION:-stable}

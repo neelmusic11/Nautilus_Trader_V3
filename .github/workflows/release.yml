@@ -44,6 +44,19 @@ jobs:
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Validate tag exists on remote (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          if ! gh api "repos/${{ github.repository }}/git/refs/tags/${VERSION}" >/dev/null 2>&1; then
+            echo "::error::Tag ${VERSION} does not exist in ${{ github.repository }}. Create the tag first." >&2
+            exit 1
+          fi
+          echo "Confirmed tag ${VERSION} exists on remote."
+
   build-nt-core-wheels:
     name: nt-core wheel (${{ matrix.arch }})
     runs-on: ubuntu-latest
@@ -139,6 +152,11 @@ jobs:
             build_args: |
               NT_CORE_BUILD_MODE=release-wheel
             needs_wheels: true
+          - name: nt-v3-postgres
+            context: ./postgres
+            dockerfile: ./postgres/Dockerfile
+            build_args: ""
+            needs_wheels: false
 
     steps:
       - name: Checkout
