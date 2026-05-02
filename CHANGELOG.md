@@ -7,9 +7,11 @@ Dates: UTC
 
 ---
 
-## [3.1.13] — IN PROGRESS — WS-3 Phase 1 canary deploy (`nt-v3-ns4dca-ctl`)
+## [3.1.13] — PARTIAL (deploy BLOCKED on Patch 06) — WS-3 Phase 1 prerequisites shipped, canary deferred
 
-**Status**: 24 h soak window IN PROGRESS at the time this section is finalised. Section will be promoted from "IN PROGRESS" to "shipped" after the Phase 1 graduation gate (runbook §M acceptance) passes.
+**Status update 2026-05-02 19:10 UTC**: Phase 1 canary deploy ATTEMPTED and ROLLED BACK cleanly. The boot uncovered a deeper gap than the runbook anticipated: pristine v1.224.0 `CachePostgresAdapter` is a *partial* implementation of `CacheDatabaseFacade`, missing the plural `load_instruments`/`load_orders`/`load_positions`/etc. methods. Strategy boot restart-looped with `NotImplementedError: method 'load_instruments' must be implemented in the subclass`. YAML stanza disabled in `ns4dca_ctl_nt_config.yaml`, canary booted cleanly back into WS-2 mode, 7 open `live_trades` positions preserved, no data loss. See `nautilus_core/PATCHES.md` §05 "Forward-blocker for Phase 1 deploy: Patch 06+ scope" for follow-up work.
+
+**Permanent gains shipped in this version (deploy-independent)**:
 
 **Scope**: enable NT-core's `CachePostgresAdapter` on the `nt-v3-ns4dca-ctl` canary so cache state writes through to the 17 canonical PG tables (`order`, `order_event`, `position`, `trade`, `account_event`, `instrument`, …). Bridge actor's `_project_cache_to_pg` → `live_trades` projection continues to run in parallel; Phase 4 cuts bridge reads over to the canonical tables.
 

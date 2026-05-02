@@ -692,6 +692,30 @@ When `nautilus_core/` is bumped beyond `v1.224.0`:
 ### Verification
 
 - [x] `python3 -m py_compile nautilus_core/nautilus_trader/system/kernel.py` — clean
-- [ ] Boot smoke: restart `nt-v3-ns4dca-ctl` with `cache.database.type: postgres` in YAML → no ValueError, strategy boot logs show `[CachePG init] connected` (or equivalent post-Patch-04 message)
-- [ ] Row-count smoke: after first reconciliation cycle, `SELECT count(*) FROM "position"` returns ≥ the canary's open-position count
-- [ ] Rollback drill: revert YAML to no `cache.database` block, restart canary, confirm strategy boots cleanly with `cache_db = None`
+- [x] Boot smoke 2026-05-02 19:09 UTC: kernel branch fires, `CachePostgresAdapter: READY` line in strategy log, no ValueError. **Patch 05 itself is verified working.**
+- [ ] Row-count smoke: BLOCKED by the gap below. `Cache.cache_instruments()` calls `load_instruments` (plural) on the adapter, which is unimplemented in pristine v1.224.0 — strategy restart-loops with `NotImplementedError: method 'load_instruments' must be implemented in the subclass`.
+- [x] Rollback drill 2026-05-02 19:10 UTC: removed `cache.database` block from `ns4dca_ctl_nt_config.yaml`, force-recreated canary, strategy booted cleanly with `has_cache_backing=False`. 7 open `live_trades` positions for ns4dca-ctl preserved. No data loss.
+
+### Forward-blocker for Phase 1 deploy: Patch 06+ scope
+
+Patch 05 wires the kernel correctly. The runner-side change (`Nautilus_Strategies/strategies/run.py` `_build_cache_config()`) reads the YAML stanza correctly. NT-core's `CachePostgresAdapter` constructor + Rust-side `PostgresCacheDatabase.connect()` work. The gap is in the Python-side adapter's method coverage.
+
+`nautilus_trader/cache/adapter.py:CachePostgresAdapter` extends `CacheDatabaseFacade` but only implements:
+
+- `dispose()`, `flush()`, `load()`
+- `load_currency(code)`, `load_instrument(instrument_id)`  ← **singular**
+- (`add_*` / `update_*` / `delete_*` likely missing too — not yet inspected)
+
+The parent `CacheDatabaseFacade` declares many more `load_*` methods that boot calls during `Cache.cache_*()`:
+
+- `load_instruments()` ← **plural; this is what crashed the canary**
+- `load_orders()`, `load_positions()`, `load_synthetics()`
+- `load_actor()`, `load_strategy()`, `load_account()`
+
+…and the symmetric write methods (`add_order`, `update_position`, `delete_account`, etc.) — none of which were exercised by the boot since boot stopped at the first plural-`load`.
+
+**Patch 06 scope (estimate)**: implement the missing methods on `CachePostgresAdapter`, each delegating to a corresponding Rust-side `PostgresCacheDatabase.load_*()` / `add_*()` / etc. call. If the Rust side already has these exposed via pyo3: Patch 06 is purely Python (~50 LOC, ~1 day). If the Rust side is also missing the implementations: Patch 06 expands into the Rust crate (`crates/infrastructure/src/sql/cache.rs` + binding via `pyo3`), cargo rebuild required, several days of work.
+
+**Recommendation before scoping Patch 06**: targeted audit of `nautilus_pyo3.PostgresCacheDatabase` to enumerate which `load_*` / `add_*` / `update_*` / `delete_*` methods are present on the Rust side. The Python adapter is then either a thin wrapper (best case) or needs Rust-side build-out (worst case).
+
+**Phase 1 status**: deploy gated on Patch 06. Schema is applied, Patch 05 is in main, runner reads YAML correctly, kernel dispatch works — these are all permanent gains. The YAML stanza in `ns4dca_ctl_nt_config.yaml` is commented out with a forward-marker until Patch 06 lands.
