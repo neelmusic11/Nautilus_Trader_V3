@@ -578,7 +578,7 @@ This catalog enumerates every defect/risk surfaced by the four adversarial-audit
 |----|---|---|---|
 | **D-1** | `pgbackrest restore` produces `postgresql.auto.conf` with `restore_command = ... --pg1-path=/restore-target` referencing in-restore-container path; runtime PG aborts with "invalid checkpoint record" | Stage 6 Drill 1 first execution | ✅ `f2ebd4c` — sed-fix `auto.conf` post-restore + runtime bind-mount of pgBackRest repo + config |
 | **D-2** | `--type=immediate` needed for clean drill (avoids WAL replay through chain) | Stage 6 Drill 1 | ✅ `f2ebd4c` |
-| **D-3** | `psql_q_alert <<EOF` wrapper buffered entire COPY output in memory, OOM'd 128m container on 386k-row partitions | Stage 4 backfill smoke 2026-05-02 | ✅ `0f65031` — refactored to stream `psql | zstd` directly (no `$()` capture); bumped scheduler `mem_limit: 128m → 512m` |
+| **D-3** | `psql_q_alert <<EOF` wrapper buffered entire COPY output in memory, OOM'd 128m container on 386k-row partitions | Stage 4 backfill smoke 2026-05-02 | ✅ `0f65031` — refactored to stream `psql \| zstd` directly (no `$()` capture); bumped scheduler `mem_limit: 128m → 512m` |
 | **D-4** | `data/cold-archive` rm-rf'd → docker auto-recreates root-owned → silent permission denied | audit-4 F-BOUND-7 | ✅ `0f65031` — write-probe pre-flight + rc=4 |
 
 ### Why we're not patching B-4 root cause (Tier 3) NOW
@@ -600,51 +600,55 @@ For **Phase 4+** (when bridge cuts reads to NT-core canonical), drift becomes us
 
 ---
 
-## Patch 04 implementation checklist
+## Patch 04 verification checklist
 
-### Pre-implementation
+> **Status (2026-05-02)**: Tier 1 (B-5 init retry) and Tier 2 (B-4
+> observability) are **APPLIED** at commit `97dafd4` (NT-V3 `Test`
+> branch); the matching patch entry lives in
+> [`nautilus_core/PATCHES.md`](../nautilus_core/PATCHES.md). Tier 3
+> (B-4 root-cause retry/back-off) is intentionally **DEFERRED** —
+> rationale in §"Why we're not patching B-4 root cause now" below; the
+> graduate/defer decision is pinned for _before_ WS-3 Phase 4. This
+> section is a verification checklist for the canary deploy, not an
+> implementation plan.
 
-- [ ] Confirm Rust toolchain available: `rustc --version` in dev env (or build inside `nt-v3-postgres:16-pgbr` container if simpler)
-- [ ] Confirm cargo build of NT-core works on a clean tree: `cd nautilus_core && cargo check --workspace`
-- [ ] Snapshot current commit SHA of `nautilus_core/` so the patch is reversible
+### Pre-deploy verification
 
-### Tier 1 — `process_commands` init retry (B-5 fix)
+- [x] Rust toolchain present in build env — verified during `97dafd4`
+- [x] `cd nautilus_core && cargo check --workspace` — green at `97dafd4`
+- [x] Source SHA pinned in [`nautilus_core/PATCHES.md`](../nautilus_core/PATCHES.md) for reversibility
 
-- [ ] Edit `crates/infrastructure/src/sql/cache.rs:119`
-- [ ] Replace `.await.unwrap()` with bounded retry loop (5 attempts × 2 s backoff = 10 s ceiling)
-- [ ] On retry exhaustion, return cleanly (don't panic) so the channel-sender path gets `SendError`
-- [ ] Verify with `cargo build --workspace` (no compile errors)
+### Tier 1 — `process_commands` init retry (B-5)  ✅ APPLIED at `97dafd4`
 
-### Tier 2 — structured drop log (B-4 observability)
+- [x] `crates/infrastructure/src/sql/cache.rs:119` rewritten with bounded retry loop (5 × 2 s = 10 s ceiling)
+- [x] On retry exhaustion the spawned task exits cleanly so the channel-sender path observes `SendError` instead of a dead channel
+- [x] `cargo build --workspace` clean at `97dafd4`
 
-- [ ] Add helper `cmd_type_str(&DatabaseQuery) -> &'static str` mapping each variant to a stable string label
-- [ ] Add helper `sqlx_pgcode(&anyhow::Error) -> Option<&str>` extracting PG error code if it's a `sqlx::Error::Database`
-- [ ] Replace single `log::error!("Error on query: {e:?}")` at `cache.rs:1019` with structured line:
-  `log::error!("CACHEPG_DROP_QUERY type={} pgcode={:?} msg={:?}", cmd_type_str(&cmd), sqlx_pgcode(&e), e);`
-- [ ] **Wait** — `cmd` is consumed by the match arms above. Refactor: capture `let cmd_type = cmd_type_str(&cmd);` BEFORE the match, then log on error using captured label.
-- [ ] Verify `cargo build --workspace` passes
+**Verification on canary**:
 
-### Build + integration
+- [ ] Stop `nt-v3-postgres`; start `nt-v3-ns4dca-ctl`. Expected: strategy logs show "[CachePG init] attempt N/5" lines, no panic, no immediate process exit.
+- [ ] Start `nt-v3-postgres`; observe within 10 s the worker connects and resumes writes (compare row counts in `"order"` / `"position"` before vs after).
 
-- [ ] `cd nautilus_core && cargo build --workspace --release` — produces fresh `target/release/libnautilus_pyo3.so`
-- [ ] Rebuild Python wheel: `python build.py` (or whatever the existing build entry point is)
-- [ ] Update `nautilus_core/PATCHES.md` with patch 04 entry: status APPLIED, file refs, build hash
-- [ ] Update `nt-v3-telegram-relay`'s strategy-log scraper to detect `CACHEPG_DROP_QUERY` lines and Telegram-alert (config or code change in the relay container)
+### Tier 2 — structured drop log (B-4 observability)  ✅ APPLIED at `97dafd4`
 
-### Smoke tests
+- [x] `cmd_type_str(&DatabaseQuery) -> &'static str` helper added
+- [x] `sqlx_pgcode(&anyhow::Error) -> Option<&str>` helper added
+- [x] `cache.rs:1019` emits `log::error!("CACHEPG_DROP_QUERY type={} pgcode={:?} msg={:?}", …)` with `cmd_type` captured before the match arms consume `cmd`
+- [x] `cargo build --workspace` clean at `97dafd4`
 
-- [ ] **B-5 fix smoke**: stop nt-v3-postgres → start ns4dca-ctl → confirm strategy logs show retry attempts (NOT panic); start nt-v3-postgres → confirm worker recovers and writes resume
-- [ ] **B-4 observability smoke**: kill PG mid-write (intentional connection drop) → confirm `CACHEPG_DROP_QUERY` appears in ns4dca-ctl logs → confirm Telegram alert fires
-- [ ] **Forward-port smoke**: re-run `validate-storage-predicates.sh` to confirm no lint regressions
+**Verification on canary**:
 
-### Documentation + commit
+- [ ] Kill PG mid-write (e.g. `docker compose restart postgres`) → confirm `CACHEPG_DROP_QUERY` lines appear in `nt-v3-ns4dca-ctl` logs with non-empty `type=` and `pgcode=` fields.
+- [ ] Confirm the telegram-relay scraper picks up `CACHEPG_DROP_QUERY` and posts a Telegram alert (relay container regex was updated alongside `97dafd4`; if it wasn't, that's a Phase 1 follow-up).
 
-- [ ] Update `nautilus_core/PATCHES.md` with the full patch 04 entry (rationale, files, forward-port plan)
-- [ ] Update `WS3_PHASE1_RUNBOOK.md` Category A table — flip B-4 Tier 2 + B-5 status to APPLIED
-- [ ] Commit message: `feat(nt-core): patch 04 — CachePostgresAdapter init retry + structured drop log (B-4 obs, B-5 fix)`
-- [ ] Push to `Test` branch
+### Tier 3 — root-cause retry/back-off (B-4)  ⏳ DEFERRED
 
-**Total estimate**: 2-3 hours focused work.
+- [ ] **Decision pinned** for before WS-3 Phase 4 (when bridge reads cut to NT-core and drift becomes user-visible). Rationale: see §"Why we're not patching B-4 root cause now" below. Pre-Phase-4 this section graduates to either "build retry-with-backoff in Rust", "build periodic anti-drift sweep in Python", or "accept Q1-style operator-monitored drift detection".
+- [ ] Tier 2 + R-2 operational mitigation (pause cold-archive + hot-tier-trim crons during the 24 h soak) cover Phase 1 risk.
+
+### Forward-port smoke  ✅
+
+- [x] `scripts/validate-storage-predicates.sh` PASS at `97dafd4` and re-run at every subsequent batch (last run: `c0fd5a1` review batch).
 
 ---
 
@@ -708,7 +712,7 @@ For **Phase 4+** (when bridge cuts reads to NT-core canonical), drift becomes us
 ### T+24 h — graduation decision
 
 - [ ] All 8 acceptance criteria from runbook §"Phase 1 success → Phase 2 trigger" met
-- [ ] Stablecoin verification (PATCHES.md line 468): `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT\|USDC\|BUSD)$'` returns 0 rows
+- [ ] Stablecoin verification (PATCHES.md line 468): `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT\|USDC\|BUSD)$';` returns 0 rows. (Note: in markdown each pipe is escaped as `\|` so the table renders; the literal SQL passed to psql is `~* '(USDT|USDC|BUSD)$'` — PostgreSQL POSIX regex alternation, not a shell pipe.)
 - [ ] Document Phase 1 completion as CHANGELOG `[3.1.13]` entry
 - [ ] **Re-enable** cold-archive + hot-tier-trim crons (un-pause from pre-deploy step)
 - [ ] Run forward-mode cold-archive manually once to verify NT-core canonical tables now archive (or correctly skip; depends on data age)

@@ -242,6 +242,25 @@ done
 # Manual single-partition mode (P-7 force-bump).
 if [ -n "$ARG_TABLE" ] || [ -n "$ARG_PARTITION" ]; then
     [ -n "$ARG_TABLE" ] && [ -n "$ARG_PARTITION" ] || { log "FATAL: --table and --partition must be used together"; exit 2; }
+    # CodeRabbit (c0fd5a1 review): validate operator-supplied --table /
+    # --partition before they reach SQL generation. --table must be one
+    # of ARCHIVE_TABLES; --partition must be a YYYY-MM-01 month-anchor
+    # date.
+    _arg_table_ok=0
+    for _t in "${ARCHIVE_TABLES[@]}"; do
+        if [ "$ARG_TABLE" = "$_t" ]; then
+            _arg_table_ok=1
+            break
+        fi
+    done
+    if [ "$_arg_table_ok" -ne 1 ]; then
+        log "FATAL: unknown --table: $ARG_TABLE (must be one of: ${ARCHIVE_TABLES[*]})"
+        exit 2
+    fi
+    if ! printf '%s' "$ARG_PARTITION" | grep -qE '^[0-9]{4}-[0-9]{2}-01$'; then
+        log "FATAL: invalid --partition format: $ARG_PARTITION (expected YYYY-MM-01)"
+        exit 2
+    fi
     MODE="manual"
 fi
 
@@ -676,7 +695,14 @@ forward_loop() {
         if [ "$MODE" = "manual" ]; then
             parts="$ARG_PARTITION"
         else
-            parts="$(eligible_partitions_for "$t" || true)"
+            # Fail loud if eligible_partitions_for hits a SQL/script error
+            # rather than swallowing it as "no partitions" (CodeRabbit, c0fd5a1
+            # review). A broken predicate or missing column would otherwise
+            # silently skip the table for the run.
+            if ! parts="$(eligible_partitions_for "$t")"; then
+                log "ERROR: eligible_partitions_for $t failed (rc=$?) — aborting run"
+                return 1
+            fi
         fi
         # Forward mode: filter to last R1_FORWARD_HEAL_DAYS' worth of months.
         if [ "$MODE" = "forward" ]; then
@@ -716,7 +742,13 @@ forward_loop() {
     mv -f "$COLD_ROOT/_last_run.json.tmp" "$COLD_ROOT/_last_run.json"
 
     # Rebuild _archive_manifest.json from cold_archive_log truth.
-    psql_q <<'EOF' > "$COLD_ROOT/_archive_manifest.json.tmp" || true
+    #
+    # CodeRabbit (c0fd5a1 review): the previous form created the .tmp file
+    # via shell redirection BEFORE psql_q ran, then mv -f'd unconditionally
+    # — so a failing psql left an empty/partial manifest in place. Capture
+    # to .tmp and only mv on psql success; on failure, keep the previous
+    # manifest and log.
+    if psql_q <<'EOF' > "$COLD_ROOT/_archive_manifest.json.tmp"
 SELECT jsonb_pretty(jsonb_build_object(
     'schema_version', 1,
     'last_run', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -743,7 +775,12 @@ SELECT jsonb_pretty(jsonb_build_object(
     )
 ));
 EOF
-    mv -f "$COLD_ROOT/_archive_manifest.json.tmp" "$COLD_ROOT/_archive_manifest.json"
+    then
+        mv -f "$COLD_ROOT/_archive_manifest.json.tmp" "$COLD_ROOT/_archive_manifest.json"
+    else
+        log "WARN: manifest rebuild failed; keeping previous _archive_manifest.json"
+        rm -f "$COLD_ROOT/_archive_manifest.json.tmp"
+    fi
 
     log "INFO: run summary attempted=$attempted succeeded=$succeeded failed=$((attempted - succeeded)) rc=$rc"
     return $rc

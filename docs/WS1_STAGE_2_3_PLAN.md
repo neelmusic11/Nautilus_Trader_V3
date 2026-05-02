@@ -652,11 +652,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      nt-v3-backup-socket-proxy:
-        condition: service_started
+      backup-socket-proxy:
+        condition: service_healthy
     environment:
       DOCKER_HOST: tcp://nt-v3-backup-socket-proxy:2375
       TZ: UTC
+      DISK_WATCH_MOUNT: /opt/nt-v3
     volumes:
       - ./postgres/scheduler/crontab:/etc/crontabs/root:ro
       - ./postgres/scheduler/logrotate.conf:/etc/logrotate.conf:ro
@@ -664,9 +665,16 @@ services:
       - ./secrets:/opt/nt-v3/secrets:ro
       - ./backups:/opt/nt-v3/backups
       - ./logs/backups:/opt/nt-v3/logs/backups
+      - ./postgres/init:/opt/nt-v3/postgres/init:ro
+      - ${NT_V3_COLD_ARCHIVE_PATH:-./data/cold-archive}:/opt/nt-v3/cold-archive:rw
     working_dir: /opt/nt-v3
     healthcheck:
-      test: ["CMD-SHELL", "find /tmp/crond.alive -mmin -10 || exit 1"]
+      # B6 (silent-backup) defense: the `*/5 touch /tmp/crond.alive` line
+      # in the crontab keeps the heartbeat file's mtime fresh. The
+      # `grep -q .` filter is required: `find -mmin -10` exits 0 even
+      # when zero matches, so without the filter a stale heartbeat
+      # silently passes the healthcheck.
+      test: ["CMD-SHELL", "find /tmp/crond.alive -mmin -10 | grep -q . || exit 1"]
       interval: 60s
       timeout: 5s
       retries: 3

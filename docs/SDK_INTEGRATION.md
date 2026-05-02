@@ -420,25 +420,18 @@ PG-routed closes/reductions also submit with the row's
 `live_trades.nt_position_id` as the NT `position_id`; otherwise NT can
 record a spot SELL reduction as a new cache-side SHORT position.
 
-> **`live_trades.pos_dir` ownership rule (single source of truth)**:
+> **`live_trades.pos_dir` ownership matrix**:
 >
-> - **WS-2 (interim, current state at 3.1.10)**: the bridge owns the
->   column. `_project_cache_to_pg` (see
->   [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md))
->   writes `pos_dir` from NT Cache + venue truth on every projection
->   cycle. SDK callers MUST treat the column as read-only and must not
->   write `pos_dir` from their own code paths — any SDK-level write is a
->   layer violation that will get clobbered by the next bridge cycle.
-> - **WS-3 (end-state, post-Phase 6)**: `live_trades` becomes a VIEW
->   over `nautilus_positions LEFT JOIN live_trades_metadata` and `pos_dir`
->   becomes a derived column read from `nautilus_positions.side`. There
->   is no writer at that point — the column is materialised by NT-core
->   directly via `CachePostgresDatabase`.
+> | Phase | Writers (current code) | Authority on conflict |
+> |---|---|---|
+> | **WS-2 interim** (3.1.10, today) | (a) `nui/sdk/pg_trade_writer.py` writes `pos_dir` on every order insert (~`open_trade`/`upsert_trade` paths, lines 188–212 + 463 + 510) — this is the *fill-time* writer. (b) bridge `_project_cache_to_pg` rewrites `pos_dir` on every reconciliation cycle from NT-Cache + venue truth ([RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)) — this is the *steady-state* writer. | The bridge wins. SDK-side `pos_dir` is best-effort at insert; the next reconciliation cycle (≤ 60 s) reconciles the value against NT-Cache, so any SDK-side miscoding is self-healing. |
+> | **WS-3 end-state** (post-Phase 6) | `live_trades` becomes a VIEW over `nautilus_positions LEFT JOIN live_trades_metadata`; `pos_dir` is a derived expression off `nautilus_positions.side` written by NT-core's `CachePostgresDatabase`. | Single writer (NT-core). pg_trade_writer no longer writes `pos_dir` — the column ceases to exist as a base-table column. The pg_trade_writer pos_dir code paths get retired in WS-3 Phase 5 (writer cutoff, see [WS3_PHASE1_RUNBOOK.md](WS3_PHASE1_RUNBOOK.md) Phase plan). |
 >
-> Either way the read contract for SDK callers is identical: `pos_dir`
-> is owned upstream of the SDK and column semantics do not change across
-> the WS-2 → WS-3 transition. See
-> [BUILD_PROCESS.md](BUILD_PROCESS.md) for migration sequencing.
+> Read contract for SDK callers is unchanged across WS-2 → WS-3:
+> `pos_dir = 1` for long, `pos_dir = -1` for short. Don't *depend* on
+> SDK-side writes ever winning over the bridge — that's the bug class
+> the WS-2 reconciliation refactor (3.1.8) closed. See
+> [BUILD_PROCESS.md](BUILD_PROCESS.md) for full migration sequencing.
 The helper does not require that `nt_position_id` itself start with an
 `InstrumentId` prefix: when strategies use custom ownership keys
 (`ATV11-BNB-1-LONG`, etc.), the SDK resolves the instrument from the row's

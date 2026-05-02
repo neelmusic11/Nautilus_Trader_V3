@@ -81,11 +81,23 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Verify RUSTUP_INIT_SHA256 is set
+        # The Dockerfile fail-closes when RUSTUP_INIT_SHA256 is empty
+        # (CodeRabbit, c0fd5a1 review — TOFU fallback removed). Catch
+        # the missing-secret case at the workflow layer with a clear
+        # error message rather than letting the docker build fail
+        # opaquely 90s later.
+        run: |
+          sha="${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 }}"
+          if [ -z "$sha" ]; then
+            echo "::error::RUSTUP_INIT_SHA256 is not set in repo secrets or vars."
+            echo "::error::Look up the current rustup-init SHA-256 at:"
+            echo "::error::https://static.rust-lang.org/rustup/dist/<arch>/rustup-init.sha256"
+            echo "::error::and add it as either secrets.RUSTUP_INIT_SHA256 or vars.RUSTUP_INIT_SHA256."
+            exit 1
+          fi
+
       - name: Build canonical nt-core wheel
-        # For reproducible CI builds, pin RUSTUP_INIT_SHA256 as a repo variable
-        # (vars.RUSTUP_INIT_SHA256) or secret. If unset, the empty string falls
-        # through to the Dockerfile's soft-fallback (downloads .sha256 with a
-        # warning) — acceptable but not reproducible.
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -93,7 +105,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           outputs: type=local,dest=/tmp/ntcore-wheel/${{ matrix.arch }}
           build-args: |
-            RUSTUP_INIT_SHA256=${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 || '' }}
+            RUSTUP_INIT_SHA256=${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 }}
           cache-from: type=gha,scope=ntcore-wheel-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=ntcore-wheel-${{ matrix.arch }}
 
