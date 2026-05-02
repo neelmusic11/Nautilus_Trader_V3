@@ -68,13 +68,22 @@ Trim time-series tables to 180 days, keep operational tables, leave `portfolio_s
 
 ---
 
-## Stage 3 — pgBackRest live mirror (in-container + host systemd timers)
+## Stage 3 — pgBackRest live mirror (in-container archive + Docker scheduler container, dual-proxy)
 
 Replaces pg_dump with continuous WAL archiving + scheduled base backups.
-Architecture: pgBackRest binary lives **inside the postgres container** (so PG's
-`archive_command` can call it), with the on-disk archive bind-mounted from
-host (so it survives `docker compose down -v`). Backups invoked from host
-systemd timers via `docker exec`. See [STORAGE_TIERING.md §Layer 2](STORAGE_TIERING.md).
+**Architecture (final, v2.6)**: pgBackRest binary lives **inside the postgres
+container** (so PG's `archive_command` can call it), with the on-disk archive
+bind-mounted from host (so it survives `docker compose down -v`). Scheduled
+backups (full + diff) are invoked from a **dedicated container**,
+`nt-v3-backup-scheduler` (alpine + busybox crond + docker-cli + util-linux +
+su-exec + logrotate), which talks to PG via a **dedicated**
+`nt-v3-backup-socket-proxy` (`EXEC: 1`, `POST: 1`) on a private, internal-only
+`backup-net` network. The existing `nt-v3-docker-socket-proxy` keeps its
+`EXEC: 0` posture for everything else in the stack — the trust expansion is
+compartmentalized to `backup-net` only. The same scheduler also owns
+pg_dump and disk-watch schedules — eliminating ALL host crontab entries and
+ALL host systemd units. See [STORAGE_TIERING.md §Layer 2](STORAGE_TIERING.md)
+for the full architecture diagram and trust-boundary rationale.
 
 ### 3a. Image + host bind-mount dirs
 
@@ -174,24 +183,61 @@ Order is critical to avoid WAL accumulation between PG-up and stanza-create:
 - [ ] Verify: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows full
 - [ ] Verify WAL archiving: `ls data/pgbackrest-repo/archive/nt-v3/16-1/` shows recent segments
 
-### 3f. Systemd timers (host)
+### 3f. Backup scheduler container (`nt-v3-backup-scheduler`, v2.6 dual-proxy)
 
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-full.{timer,service}` (weekly Sunday 03:00)
-  - ExecStart: `/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full`
-- [ ] Write `/etc/systemd/system/pgbackrest-backup-diff.{timer,service}` (Mon..Sat 03:00)
-  - ExecStart: `/usr/bin/docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=diff`
-  - Optional escalation pre-check: if last full > 8 days, run `--type=full` instead
-- [ ] `systemctl enable --now pgbackrest-backup-full.timer pgbackrest-backup-diff.timer`
-- [ ] Verify: `systemctl list-timers | grep pgbackrest` shows next-run
+**v2.6** ships a hardened scheduler design that addresses 9 HIGH-severity
+issues found by the v2.5 design audit. The full per-task runbook lives in
+[`WS1_STAGE_2_3_PLAN.md` Stage 3g](WS1_STAGE_2_3_PLAN.md). The summary below
+captures the strategic shape; **implementers should follow the WS1 runbook
+verbatim, not this summary**.
+
+**v2.6 architecture** (compartmentalized trust):
+
+- Scheduler container `nt-v3-backup-scheduler`: alpine + busybox crond +
+  docker-cli + util-linux + su-exec + logrotate.
+- Crond runs as root (PID 1); each cron-spawned job drops to UID 1000:1000
+  via a shared wrapper `scheduler-run.sh` which also handles non-blocking
+  `flock` + per-job log redirect → files on host owned by operator UID.
+- Dedicated `nt-v3-backup-socket-proxy` (NEW, EXEC=1, POST=1, CONTAINERS=1
+  — everything else off) on a private internal-only `backup-net` network.
+  The existing `nt-v3-docker-socket-proxy` keeps `EXEC=0` for the rest of
+  the stack.
+- The scheduler is the only container on `backup-net` besides the dedicated
+  proxy — trust boundary holds.
+
+**v2.6 schedules** (9 cron lines):
+
+- `*/5` — heartbeat `touch /tmp/crond.alive` (drives container healthcheck)
+- `0 3 * * 0` — pgbackrest full (Sunday 03:00 UTC) via `docker exec`
+- `0 3 * * 1-6` — pgbackrest diff with auto-escalate (Mon-Sat 03:00 UTC)
+- `0 * * * *` — pg-backup hourly
+- `30 0 * * *` — pg-backup daily
+- `0 2 * * 0` — pg-backup weekly
+- `*/30 * * * *` — disk-watch (every 30 min)
+- `0 4 * * *` — backup-freshness-check (daily; alerts via Telegram if
+  full > 14 d or diff > 2 d — defends against silent backup-not-firing)
+- `30 4 * * 0` — logrotate (weekly Sunday 04:30 UTC)
+
+**v2.6 preflight gate** (mandatory; runs before bringing scheduler up):
+
+- `crontab -l | grep -E 'nt-v3-(pg-backup|disk-watch)'` returns 0 lines
+- `systemctl list-timers pgbackrest-backup-* --all` returns 0 timers
+- `ls /etc/systemd/system/pgbackrest-backup-*.timer` returns 0 files
+- Same Stage 3 commit `git rm`s `postgres/systemd/` and
+  `scripts/install-pgbackrest-timers.sh`
+
+See [`WS1_STAGE_2_3_PLAN.md` Stage 3g.0–3g.9](WS1_STAGE_2_3_PLAN.md) for the
+full 50-line runbook including Dockerfile, scheduler-run.sh, crontab,
+logrotate.conf, the dedicated proxy compose block, and the bring-up
+verification checklist.
 
 ### 3g. Helper script + restore drill
 
-- [ ] Write `scripts/pgbackrest-restore.sh` (wrapper for ops use; safety prompts; runs via `docker exec`)
-- [ ] Restore drill: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 --pg1-path=/tmp/pg-restore-test restore` (in-container scratch path)
-- [ ] Confirm scratch dir populated; `rm -rf` cleanup
-- [ ] Commit: `feat(storage): pgBackRest in-container archive + host systemd timers`
+- [ ] Write `scripts/pgbackrest-restore.sh` (wrapper for ops use; safety prompts; uses `docker run` with bind-mounts to a host scratch dir, NOT `docker exec` into the live postgres container)
+- [ ] Restore drill: `bash scripts/pgbackrest-restore.sh --target data/pg-restore-drill` followed by inspection + cleanup
+- [ ] Commit: `feat(storage): pgBackRest in-container archive + Docker-managed backup scheduler`
 
-**Acceptance:** `pgbackrest info` shows full backup; WAL segments accumulating in `data/pgbackrest-repo/archive/`; restore drill to scratch dir succeeded.
+**Acceptance:** `pgbackrest info` shows full backup; WAL segments accumulating in `data/pgbackrest-repo/archive/`; restore drill to host scratch dir succeeded; scheduler container up and crond logs show schedules parsed; one scheduled job has fired (e.g. `disk-watch`).
 
 ---
 
@@ -298,7 +344,7 @@ Each stage is independently revertible:
 
 - **Stage 1**: re-add WAL archive lines to `docker-compose.yml`. (Don't recommend — there's no anchor for it.)
 - **Stage 2**: stop the trim cron. Old data already gone is in cold archive (Stage 4) and pgBackRest (Stage 3).
-- **Stage 3**: `systemctl disable pgbackrest-backup-*.timer`, fall back to pg_dump (still present until Stage 5).
+- **Stage 3 (v2.6)**: `docker compose stop nt-v3-backup-scheduler nt-v3-backup-socket-proxy` (stops scheduler container + dedicated proxy); restore `docker-compose.yml.pre-stage3.bak`; `docker compose up -d postgres` reverts to plain `postgres:16-alpine` with `archive_mode=off`. pg_dump still present until Stage 5. (No host systemd timers ever shipped in v2.6, so nothing to disable on the host.)
 - **Stage 4**: stop cold-archive cron. Existing Parquet files remain readable.
 - **Stage 5**: restore `scripts/pg-backup.sh` from git history; re-enable cron.
 
