@@ -473,11 +473,11 @@ Before declaring this patch "fine":
 
 ---
 
-## 04 · CachePostgresAdapter init retry + structured drop log (PROPOSED)
+## 04 · CachePostgresAdapter init retry + structured drop log (APPLIED)
 
 ### Status
 
-**PROPOSED — not yet applied.** Audit-2026-05-02 verified two HIGH-severity bugs in NT-core's CachePostgresAdapter Rust + Python source while preparing WS-3 Phase 1 deploy. This patch carries the **minimum scope** to defuse them before Phase 1; deeper retry-with-backoff (Tier 3 in the audit) is deferred to Phase 4 prep.
+**APPLIED 2026-05-02.** Two HIGH-severity bugs (B-4, B-5) in NT-core's CachePostgresAdapter Rust source surfaced by audit-2026-05-02 while preparing WS-3 Phase 1. Compile-verified through the full toolchain: `cargo check -p nautilus-infrastructure` clean in 14.56 s; `cargo build -p nautilus-pyo3 --release --features postgres` clean in 17 min 55 s, exit 0. Runtime smoke deferred to actual Phase 1 canary deploy (runbook §"Phase 1 deploy checklist" T+0 boot verification = real-world stop-PG-then-start-strategy smoke; rollback per runbook §"Rollback procedure" if any acceptance criterion fails). Deeper retry-with-backoff (Tier 3 in the audit) is deferred to Phase 4 prep — see "Why we're not patching B-4 root cause now" in `docs/WS3_PHASE1_RUNBOOK.md` §"Known bugs catalog".
 
 ### Files
 
