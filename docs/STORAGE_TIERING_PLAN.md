@@ -16,7 +16,7 @@ _Branch: `Test`_
 | Stages done | Stage 1 (WAL kill) ✅ |
 | Next stage | Stage 2 — Hot-tier retention policy |
 | Hard sync gate before Stage 2 | **WS-2 Stage 5 (drop dead PG tables) gate REMOVED 2026-05-01.** Gate was aborted after verification revealed all four tables are still live; see [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md#stage-5--drop-dead-pg-tables--re-scoped-2026-05-01-not-executed-in-ws-2) for details. WS-1 Stage 2 is no longer gated by Stage 5; retention plan treats these as zero-row audit tables (no-op). |
-| WS-3 forward dep (Stage 2 + 4) | When WS-3 Phase 1 enables NT-core's `CachePostgresDatabase`, new tables `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` will appear in this PG cluster. **Stage 2 retention rules and Stage 4 CSV+zstd cold-archive table list MUST include them.** Coordinate ordering: WS-1 Stage 3 (pgBackRest) lands before WS-3 Phase 1 so coverage is automatic from day 1; Stage 2 retention and Stage 4 cold-archive are extended in WS-3 Phase 1 (5-line config additions; predicates added to §4d table). |
+| WS-3 forward dep (Stage 2 + 4) | When WS-3 Phase 1 enables NT-core's `CachePostgresAdapter`, new tables `"order"` / `"order_event"` / `"position"` / `"trade"` / `"account_event"` / `instrument` (singular, NOT `nautilus_*`-prefixed — see [WS3_PHASE1_RUNBOOK.md](WS3_PHASE1_RUNBOOK.md) §"Critical fact corrections") will appear in this PG cluster. Reference tables `general` / `trader` / `account` / `client` / `strategy` / `currency` / `chain` will also appear but have NO timestamp column and are NOT cold-archivable; pgBackRest covers them. **Stage 2 retention rules and Stage 4 CSV+zstd cold-archive table list MUST include the timestamped tables.** Coordinate ordering: WS-1 Stage 3 (pgBackRest) lands before WS-3 Phase 1 so coverage is automatic from day 1; Stage 2 retention and Stage 4 cold-archive are extended in WS-3 Phase 1 — predicates already locked into §4d below. |
 | Resume command | `git checkout Test && git log -1 --oneline a2eceba` to confirm baseline |
 
 Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
@@ -457,7 +457,14 @@ Modes (audit-3 F-AUDIT3-18 modes-table refresh + F-RECOV-1 + F-RECOV-2):
 | `live_trades` | `exit_ts` | `date_trunc('month', exit_ts)::date = $part AND exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` | `exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` |
 | `portfolio_stats` | `created_at` (per F4-7; live PG probe 2026-05-02 confirmed schema has `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, NOT `ts`) | `date_trunc('month', created_at)::date = $part` (no age filter — ARCHIVE-ONLY) | NEVER trim (user override) |
 | `reconciliation_log` | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
-| `nautilus_orders` / `_trades` / `_positions` (WS-3 Phase 1) | TBD | 5-line config addition; fail-closed pre-flight catches misses | TBD |
+| `"order"` (NT-core; WS-3 Phase 1) | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
+| `"order_event"` (NT-core; WS-3 Phase 1) | `created_at` | same | same |
+| `"position"` (NT-core; WS-3 Phase 1) | `created_at` | `date_trunc('month', created_at)::date = $part AND closing_order_id IS NOT NULL AND created_at < now() - INTERVAL '365 days'` | `closing_order_id IS NOT NULL AND created_at < now() - INTERVAL '365 days'` |
+| `"trade"` (NT-core; WS-3 Phase 1) | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
+| `"account_event"` (NT-core; WS-3 Phase 1) | `created_at` | same | same |
+| `instrument` (NT-core; WS-3 Phase 1) | `created_at` | `date_trunc('month', created_at)::date = $part` (no age filter — ARCHIVE-ONLY snapshot) | NEVER trim (reference data) |
+| `general` / `trader` / `account` / `client` / `strategy` / `currency` / `chain` (NT-core; reference) | n/a — NO timestamp column | NOT archived to cold tier (probed live PG 2026-05-02: these tables have only `id` + payload, no `created_at` / `ts_*`). They are pure reference data; pgBackRest covers them; total size < 1 KB each. | NEVER trim |
+| `"bar"` / `"quote"` / `"signal"` / `"custom"` (NT-core; deferred) | DEFER to Phase 2 | not used by ns4dca-ctl in Phase 1 | not used in Phase 1 |
 
 **`live_trades.status` enumeration drift watch (audit-4 F-AUDIT4-6)**: probed live PG 2026-05-02 — distinct values `{open, closed, reconciled_closed}`. The `IN ('closed', 'reconciled_closed')` archive predicate covers both terminal states. **If a future code change introduces a new terminal status** (e.g. `cancelled`), it will be silently excluded from BOTH archive AND trim — rows will accumulate forever in the hot tier. Pre-commit lint (§4h `validate-storage-predicates.sh`) MUST also probe `SELECT DISTINCT status FROM live_trades` against an allowlist baked into the lint script; mismatch fails the commit with `"new live_trades.status value <x> seen in PG; review §4d predicate before merging"`. T12 should also exercise this branch.
 
@@ -544,7 +551,8 @@ WITH eligible_months AS (
 
     -- portfolio_stats: NEVER trim (user override) — deliberately omitted
     -- reconciliation_log: included above (180-day window per §4d D-5)
-    -- nautilus_orders/_trades/_positions: added in WS-3 Phase 1
+    -- NT-core canonical tables ("order"/"order_event"/"position"/"trade"/
+    -- "account_event"): added in WS-3 Phase 1 (see WS3_PHASE1_RUNBOOK.md)
 )
 SELECT e.t, e.m, e.live_count, c.rows_archived, c.archive_version
   FROM eligible_months e
@@ -618,37 +626,245 @@ Behavior:
 
 ## Stage 5 — Decommission pg_dump
 
-Only after Stages 3 and 4 are running healthily for at least 24 h.
+**Eligibility gate** (audit-1 F-S5-1): only after Stages 3 + 4 healthy for ≥24 h, then 7 additional days clean before the destructive `rm -rf`. Earliest deletion = Stage-4-ship-date + 8 days = **2026-05-09 at earliest** (if no failures intervene).
 
-- [ ] Confirm pgBackRest has at least one successful full backup + 24 h of WAL
-- [ ] Confirm cold-archive has produced at least one nightly CSV+zstd partition (any row in `cold_archive_log`)
-- [ ] Run a restore drill from pgBackRest to scratch dir
-- [ ] Run a restore drill via `cold-restore.sh --temp-only` against one historical partition
-- [ ] Snapshot existing `data/postgres-backups/` to a `.tar.zst` for the historical record
-- [ ] Remove pg_dump cron lines from `scripts/install-backup-cron.sh`
-- [ ] Delete `scripts/pg-backup.sh` (or move to `scripts/_attic/`)
-- [ ] Update `scripts/restore.sh` to call `pgbackrest restore` instead of `pg_restore`
-- [ ] Update `docs/OPERATIONS.md` and `docs/QUICKSTART.md` recovery sections
-- [ ] After 7 days of clean operation: `rm -rf data/postgres-backups`
+### 5a. Pre-flight verification (read-only)
+
+- [ ] Confirm pgBackRest has at least one successful full backup + 24 h of WAL: `docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info` shows `db (current)` with `wal start/stop` ≥ 24 h apart
+- [ ] Confirm cold-archive has produced at least one nightly run: `docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT max(archived_at) FROM cold_archive_log"` is within last 26 hours
+- [ ] Stage 6 drills 1+2+3+4+5 ALL passed and documented in `STORAGE_TIERING.md` Recovery Scenarios section
+- [ ] Run pre-shrink size probe: `du -sh /home/neelesh/NT-V3/data/postgres-backups/` — record output in commit message (audit-1 F-S5-6)
+
+### 5b. `scripts/restore.sh` rewrite (audit-1 F-S5-3 — HIGH priority blocker)
+
+The current `scripts/restore.sh` is hardcoded for `*.sql.gz` files in `./backups/`. After Stage 5, those files no longer exist; without rewrite, `restore.sh` becomes a silent no-op.
+
+Rewrite contract:
+- [ ] Detect `data/pgbackrest-repo/` presence; abort with clear error if missing
+- [ ] Default behavior: `pgbackrest restore --stanza=nt-v3 --target-dir=/tmp/nt-v3-restore-$(date +%s)` (scratch path, NOT live cluster)
+- [ ] Retain existing schema-drop safety checks but apply against the scratch clone, not live PG
+- [ ] Add `--into-live` flag with HARD warning + confirmation prompt for the rare disaster recovery case
+- [ ] Add `--from-cold-archive --table T --partition P` mode that proxies to `cold-restore.sh` (one operator entry point for both restores)
+
+### 5c. Snapshot of `data/postgres-backups/` (audit-1 F-S5-4 — HIGH)
+
+- [ ] **Destination**: `data/_attic/postgres-backups-pre-decommission-$(date -u +%Y%m%d).tar.zst` (kept inside repo data dir under `_attic` subfolder; gitignored)
+- [ ] **Lifetime**: kept indefinitely — historical artifact for audit. Operator can manually delete after 1 year if disk pressure
+- [ ] **Size expectation**: ~16 GB historically, but Stage 8 cut hourly retention 24→6, so current estimate is < 8 GB. Confirm via pre-flight probe above.
+- [ ] Add `data/_attic/` to `.gitignore` if not already present
+- [ ] Snapshot command: `tar --use-compress-program='zstd -19 --long=24 -T2' -cf data/_attic/postgres-backups-pre-decommission-$(date -u +%Y%m%d).tar.zst -C data postgres-backups/`
+
+### 5d. Cron + script removal
+
+- [ ] Remove pg_dump cron lines (3 lines: hourly/daily/weekly) from `postgres/scheduler/crontab` lines 31-33
+- [ ] Move `scripts/pg-backup.sh` → `scripts/_attic/pg-backup.sh` (preserve git history; `git mv`)
+- [ ] Verify no other component depends on pg_dump output (audit-1 F-S5-7 confirmed clean as of 2026-05-02; re-verify with `grep -rl "pg-backup\|backups/hourly\|backups/daily\|backups/weekly" --include='*.sh' --include='*.yml' --include='*.py'` before commit)
+- [ ] `docker compose restart nt-v3-backup-scheduler` and confirm crond logs no errors
+
+### 5e. Doc updates
+
+- [ ] Update `docs/OPERATIONS.md` recovery section to point at `scripts/restore.sh` (rewritten) and `scripts/cold-restore.sh`
+- [ ] Update `docs/QUICKSTART.md` if it mentions `backups/{hourly,daily,weekly}/`
+- [ ] CHANGELOG `[3.1.12]` entry — pg_dump retired; disk reclamation + restore.sh rewrite (audit-1 F-S5-10)
 - [ ] Commit: `chore(storage): decommission pg_dump (replaced by pgBackRest + CSV+zstd cold tier)`
 
-**Acceptance:** all recovery flows go through pgBackRest or cold-restore; no remaining cron jobs invoking pg_dump.
+### 5f. Final deletion (after 7-day soak)
+
+- [ ] **Eligibility — define "clean"** (audit-2 F-G2-2): pgBackRest + cold-archive both clean for 7 consecutive days post-5d commit. Operational definition: `docker logs nt-v3-backup-scheduler --since 7d 2>&1 | grep -E "FAIL|FATAL|rc=2|rc=10|ERROR"` returns ZERO lines AND `cold_archive_log` has 7 daily rows for every retention-listed table (forward mode covers them) AND `pgbackrest --stanza=nt-v3 info` shows no missed full/diff. If any of these checks fails, restart the 7-day clock at the day the issue was resolved.
+- [ ] **Two-phase rollback strategy** (audit-2 F-A2-4 clarification — supersedes earlier text):
+  - **Days 1-7 (before `rm -rf`)**: rollback uses `pgbackrest restore` against the live pgBackRest archive. This handles any time-travel up to ~14 days back (limited by `repo1-retention-full=2 + diff=7` config). The `data/postgres-backups/` directory is still on disk during this window — if a problem demands recovery from > 14 days back, you can also `pg_restore` from there as the historical fallback.
+  - **Day 8+ (after `rm -rf`)**: live pgBackRest archive is the ONLY recovery path for recent state (< 14 days back). For state OLDER than the pgBackRest retention window, the **`.tar.zst` snapshot from §5c is the only artifact left** — extract it back to a scratch dir and `pg_restore` the relevant tier (the same procedure that worked pre-Stage-5). The `.tar.zst` is therefore both an audit artifact AND a deep-history rollback target; that's why §5c keeps it indefinitely.
+- [ ] `rm -rf data/postgres-backups`
+- [ ] Final disk-budget check: `du -sh data/` — should now be ~9.5 GB total per `STORAGE_TIERING.md` budget table
+- [ ] Commit: `chore(storage): rm pre-decommission pg_dump archive after 7-day soak`
+
+**Acceptance**: all recovery flows go through pgBackRest or cold-restore; no remaining cron jobs invoking pg_dump; restore.sh tested end-to-end on a scratch path; .tar.zst archive of the pre-decommission state preserved indefinitely.
 
 ---
 
 ## Stage 6 — Restore drill
 
-Practice the recovery procedures so they're known to work.
+Practice the recovery procedures so they're known to work. Five drills; drills 3+4+5 are read-only and safe on the live cluster, drills 1+2 MUST use a scratch path (audit-1 F-S5-11). Stage 6 runs BEFORE WS-3 Phase 1 so the simpler ~10-table recovery contract is validated before the 17 NT-core canonical tables (`account`, `"order"`, `"position"`, `trade`, `instrument`, etc.) enter the picture.
 
-- [ ] Drill 1: simulate primary corruption → restore from pgBackRest. Time it.
-- [ ] Drill 2: simulate `docker compose down -v` → restore from pgBackRest. Time it.
-- [ ] Drill 3: read 6-month-old candles directly from cold archive without PG. Time it.
-- [ ] Drill 4: load one month from cold archive back into a temp table for backtest.
-- [ ] Drill 5: schema-drift detection — manually `ALTER TABLE` something, run drift check, confirm it fires.
-- [ ] Document drill results in `docs/STORAGE_TIERING.md` "Recovery scenarios" section with measured times
-- [ ] Commit: `docs(storage): restore drill results and recovery timings`
+### Stage 6 pre-flight (audit-2 F-A2-6)
 
-**Acceptance:** every recovery scenario has been performed at least once and documented.
+Before any drill, verify the prerequisites the drills assume:
+
+```bash
+# 1. The derived postgres image used by drills 1+2 must exist
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -q '^nt-v3-postgres:16-pgbr$' \
+    || { echo "FATAL: nt-v3-postgres:16-pgbr image missing — run docker compose build postgres"; exit 1; }
+
+# 2. cold_archive_log must be populated (drill 3+4+5 need an archived partition to read)
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -tA -c \
+    "SELECT count(*) FROM cold_archive_log" | { read N; [ "$N" -gt 0 ] || { echo "FATAL: cold_archive_log empty"; exit 1; } }
+
+# 3. pgBackRest has at least one full backup (drills 1+2 restore from it)
+docker exec nt-v3-postgres pgbackrest --stanza=nt-v3 info --output=json \
+    | jq -e '.[0].backup | length >= 1' >/dev/null \
+    || { echo "FATAL: no pgBackRest full backup yet"; exit 1; }
+```
+
+### Drill 3 — read 6-month-old candles direct from cold archive (no PG)
+
+```bash
+# Pick a partition older than 6 months — backfill went back to 2019
+PART=/home/neelesh/NT-V3/data/cold-archive/candles/year=2025/month=01
+zstd -dc "$PART/data.csv.zst" | python3 -c "
+import csv, sys, time
+t0 = time.time()
+rows = list(csv.DictReader(sys.stdin))
+t1 = time.time()
+print(f'rows={len(rows)} first_ts={rows[0][\"ts\"]} last_ts={rows[-1][\"ts\"]} elapsed={t1-t0:.2f}s')
+"
+# Pass: rows count matches cold_archive_log.rows_archived for that partition
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "SELECT rows_archived FROM cold_archive_log WHERE table_name='candles' AND partition_key='2025-01-01'"
+```
+
+**Acceptance**: row count from CSV matches `cold_archive_log.rows_archived` exactly; elapsed < 30 s.
+
+### Drill 4 — load 1 month from cold archive into staging table
+
+```bash
+# Create empty staging table
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "CREATE TABLE IF NOT EXISTS candles_drill_staging (LIKE candles INCLUDING ALL);"
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "TRUNCATE candles_drill_staging;"
+
+# Restore from cold archive into the staging table (NOT live candles)
+time docker exec nt-v3-backup-scheduler /opt/nt-v3/scripts/cold-restore.sh \
+    --table candles --from 2025-08-01 --to 2025-08-31 \
+    --insert-into candles_drill_staging --force
+
+# Verify count matches audit row
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "SELECT (SELECT count(*) FROM candles_drill_staging) AS restored,
+            (SELECT rows_archived FROM cold_archive_log WHERE table_name='candles' AND partition_key='2025-08-01') AS expected;"
+
+# Clean up
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "DROP TABLE candles_drill_staging;"
+```
+
+**Acceptance**: `restored = expected`; SHA verify passes (cold-restore would exit rc=3 otherwise); elapsed recorded.
+
+### Drill 5 — schema drift detection
+
+```bash
+# Probe a non-critical column on a non-critical partition (use a fresh test column name)
+COL=drill_test_col_$(date +%s)
+
+# 1. Add column on live PG
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "ALTER TABLE funding_rates ADD COLUMN $COL INT;"
+
+# 2. Force re-archive of an existing partition (P-7 manual mode bumps archive_version)
+docker exec nt-v3-backup-scheduler /opt/nt-v3/scripts/cold-archive.sh \
+    --table funding_rates --partition 2025-08-01
+
+# 3. Verify archive_version bumped + new column appears in _schema.json sidecar
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "SELECT archive_version, predicate_canonical_v FROM cold_archive_log WHERE table_name='funding_rates' AND partition_key='2025-08-01';"
+jq ".columns[] | select(.name==\"$COL\")" \
+    /home/neelesh/NT-V3/data/cold-archive/funding_rates/year=2025/month=08/_schema.json
+
+# 4. **MANDATORY revert** — leave PG schema in original state to avoid affecting strategies
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+    "ALTER TABLE funding_rates DROP COLUMN $COL;"
+
+# 5. Verify the next ad-hoc cold-archive run produces a sidecar WITHOUT $COL
+docker exec nt-v3-backup-scheduler /opt/nt-v3/scripts/cold-archive.sh \
+    --table funding_rates --partition 2025-09-01
+jq ".columns[] | select(.name==\"$COL\")" \
+    /home/neelesh/NT-V3/data/cold-archive/funding_rates/year=2025/month=09/_schema.json
+# Should print nothing (column has been dropped)
+```
+
+**Acceptance**: archive_version increments; `_schema.json` for 2025-08 includes `$COL`; after revert, 2025-09 sidecar excludes it. PG schema is back to original state at end of drill (audit-1 F-S6-10 — operator must NOT skip step 4).
+
+### Drill 1 — primary corruption → pgbackrest restore (SCRATCH cluster, NOT live)
+
+**audit-1 F-S5-11 + F-S6-1**: corruption is simulated by drop-restore on scratch path; live cluster is untouched.
+
+```bash
+# 1. Run pgbackrest restore to a scratch path (does NOT touch live cluster)
+SCRATCH=/tmp/drill1-restore-$(date +%s)
+mkdir -p "$SCRATCH"
+time bash scripts/pgbackrest-restore.sh --target "$SCRATCH"
+
+# 2. Bring up a one-shot postgres container against the scratch dir
+docker run --rm -d --name nt-v3-drill1 \
+    -v "$SCRATCH:/var/lib/postgresql/data/pgdata" \
+    -e POSTGRES_PASSWORD=drill \
+    nt-v3-postgres:16-pgbr postgres -c hba_file=/dev/null
+
+# 3. Wait for ready, then verify count(*) on a known table
+sleep 15
+docker exec nt-v3-drill1 psql -U postgres -d postgres -c "SELECT count(*) FROM nt_trading.candles" || true
+
+# 4. Tear down scratch container + scratch dir
+docker stop nt-v3-drill1
+rm -rf "$SCRATCH"
+```
+
+**Acceptance**: restore completes < 5 min on the scratch path; row count from scratch ≈ live count (within ± rate of new inserts during the drill); live cluster never paused.
+
+### Drill 2 — `docker compose down -v` recovery (SCRATCH compose project)
+
+**audit-1 F-S6-2 + audit-2 F-A2-5**: do NOT run `compose down -v` on the production project. Use an isolated scratch compose project with the SAME image + bind-mount template at a different host path so the live cluster is never touched.
+
+```bash
+SCRATCH=/tmp/drill2-$(date +%s)
+mkdir -p "$SCRATCH"/{pgdata,pgbackrest-repo}
+
+# 1. Copy the live pgBackRest repo bind-mount (the only thing that survives `down -v`)
+cp -a /home/neelesh/NT-V3/data/pgbackrest-repo/. "$SCRATCH/pgbackrest-repo/"
+cp /home/neelesh/NT-V3/postgres/pgbackrest.conf "$SCRATCH/pgbackrest.conf"
+
+# 2. Run pgbackrest restore against the scratch path using the production's pgbackrest-restore.sh wrapper
+time bash scripts/pgbackrest-restore.sh \
+    --repo "$SCRATCH/pgbackrest-repo" \
+    --target "$SCRATCH/pgdata"
+
+# 3. Bring up a one-shot postgres container against the scratch dir (isolated name + ports + network)
+docker run --rm -d --name nt-v3-drill2 \
+    -v "$SCRATCH/pgdata:/var/lib/postgresql/data/pgdata" \
+    -e POSTGRES_HOST_AUTH_METHOD=trust \
+    -p 25432:5432 \
+    nt-v3-postgres:16-pgbr postgres
+
+# 4. Wait for ready, then verify
+sleep 15
+PGPASSWORD=trust psql -h localhost -p 25432 -U postgres -d nt_trading -c \
+    "SELECT count(*) FROM candles" || true
+
+# 5. Tear down scratch
+docker stop nt-v3-drill2
+rm -rf "$SCRATCH"
+```
+
+**Acceptance**: end-to-end recovery on scratch project < 10 min; row count matches live within tolerance (live continues to receive new rows during the drill; expect a small positive delta).
+
+### Common acceptance criteria (audit-1 F-S6-6, F-S6-7, F-S6-8)
+
+| Drill | Pass condition | Time SLA |
+|---|---|---|
+| 1 | restore rc=0; row count matches live ± fresh-insert rate | < 5 min |
+| 2 | bring-up + restore + start rc=0; row count matches | < 10 min |
+| 3 | CSV row count = `cold_archive_log.rows_archived` | < 30 s |
+| 4 | restored row count = audit row count; SHA OK | < 2 min |
+| 5 | archive_version bumped; sidecar contains new column; PG reverted | < 1 min |
+
+If ANY drill fails: STOP. Do NOT proceed with subsequent drills. Investigate root cause via `/opt/nt-v3/logs/backups/cold-archive.log` + `pgbackrest info` + container logs. Re-run only after fix lands.
+
+### Documentation
+
+- [ ] All 5 drill results recorded as a table in `STORAGE_TIERING.md` "Recovery scenarios" section with columns: `Drill | Date (UTC) | Time | Pass/Fail | Notes`
+- [ ] Commit: `docs(storage): WS-1 Stage 6 restore drill results`
+
+**Acceptance**: every recovery scenario performed and documented; no live cluster downtime.
 
 ---
 
