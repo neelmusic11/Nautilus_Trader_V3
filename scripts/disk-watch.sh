@@ -20,8 +20,10 @@ mkdir -p "$(dirname "$LOG")"
 # coexistence per docs/WS1_STAGE_2_3_PLAN.md disk-pressure math.
 THRESHOLD_GB="${DISK_WATCH_THRESHOLD_GB:-10}"
 
-# Path to monitor — defaults to repo root's filesystem.
-MOUNT="${DISK_WATCH_MOUNT:-/home/neelesh}"
+# Path to monitor — defaults to the filesystem this script lives on (so the
+# default is portable: a fresh clone on any operator's host points at the
+# right mount automatically).
+MOUNT="${DISK_WATCH_MOUNT:-$SCRIPT_DIR}"
 
 _log() {
     echo "$(date -u +'%Y-%m-%dT%H:%M:%SZ') [$1] $2" | tee -a "$LOG"

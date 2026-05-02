@@ -90,6 +90,17 @@ if [ -n "$INSERT_INTO" ] && [ "$INSERT_INTO" = "$TABLE" ]; then
     exit 2
 fi
 
+# Identifier safety: --insert-into is operator-supplied and gets interpolated
+# into SQL further down. Restrict it to the canonical PostgreSQL unquoted
+# identifier shape (letter/underscore start, then alnum/underscore) so a
+# malformed/malicious value can't break out of the identifier slot. This is
+# stricter than quote_ident() (which would happily quote `"; DROP TABLE …"`)
+# but matches every legitimate target table name in this repo.
+if [ -n "$INSERT_INTO" ] && ! printf '%s' "$INSERT_INTO" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$'; then
+    log "FATAL: --insert-into target '$INSERT_INTO' is not a valid plain identifier (rc=2)"
+    exit 2
+fi
+
 log "==== cold-restore.sh start table=$TABLE from=$FROM to=$TO mode=$( [ "$TEMP_ONLY" -eq 1 ] && echo --temp-only || echo "--insert-into=$INSERT_INTO" ) ===="
 
 # ─── Enumerate partitions in [FROM, TO] (monthly) ────────────────────────
@@ -150,7 +161,14 @@ TEMP_TABLE="${TABLE}_restored"
 if [ -n "$INSERT_INTO" ] && [ "$ALLOW_SCHEMA_DRIFT" -ne 1 ]; then
     log "INFO: comparing _schema.json column set to live $INSERT_INTO"
     SIDECAR_COLS="$(jq -r '.columns[] | .name + ":" + .pg_type' "$first_schema" | sort)"
-    LIVE_COLS="$(psql_q -c "SELECT column_name || ':' || data_type
+    # Use information_schema.columns.udt_name (canonical PG type name, e.g.
+    # "timestamptz", "int8", "numeric") to compare against the sidecar's
+    # `pg_type` field, which is itself written from pg_type.typname (i.e. the
+    # same identifier udt_name resolves to). Earlier code used `data_type`,
+    # which yields the SQL-standard form ("timestamp with time zone",
+    # "bigint", …) and never matched the sidecar — so every restore tripped
+    # the drift check spuriously and required --allow-schema-drift.
+    LIVE_COLS="$(psql_q -c "SELECT column_name || ':' || udt_name
                             FROM information_schema.columns
                             WHERE table_schema='public' AND table_name='$INSERT_INTO'
                             ORDER BY column_name;")"
@@ -186,7 +204,15 @@ trap 'rm -f "$PSQL_SCRIPT"' EXIT
         echo "\\COPY $TEMP_TABLE FROM PROGRAM 'zstd -dc $f' WITH (FORMAT csv, HEADER true);"
     done
     if [ -n "$INSERT_INTO" ]; then
-        echo "INSERT INTO $(quote_table_name "$INSERT_INTO") SELECT * FROM $TEMP_TABLE;"
+        # Belt-and-braces: even though INSERT_INTO is regex-validated above,
+        # delegate identifier quoting to PostgreSQL's quote_ident() via
+        # format(%I) inside a DO block so the binding is authoritative
+        # (handles every reserved word, never trusts the bash side).
+        echo "DO \$cold_restore\$"
+        echo "BEGIN"
+        echo "  EXECUTE format('INSERT INTO %I SELECT * FROM %I', '$INSERT_INTO', '$TEMP_TABLE');"
+        echo "END"
+        echo "\$cold_restore\$;"
     fi
     # Report row count to stdout (for operator visibility).
     echo "SELECT count(*) AS restored_rows FROM $TEMP_TABLE;"

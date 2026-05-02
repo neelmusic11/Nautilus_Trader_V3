@@ -34,7 +34,7 @@ Per "Always choose the long-term robust fix": no quick patches; the goal is the 
 
 **Hard sync points**:
 
-- WS-2 Stage 5 (drop dead PG tables) must land **before** WS-1 Stage 2 (hot-tier retention) — otherwise retention is designed for tables about to be dropped.
+- ~~WS-2 Stage 5 (drop dead PG tables) must land **before** WS-1 Stage 2 (hot-tier retention)~~ — **gate REMOVED 2026-05-01.** WS-2 Stage 5 was re-scoped: post-soak verification revealed all four candidate tables (`nautilus_position_state`, `position_history`, `executions`, `nt_orders`) are still live, so the drops were deferred to WS-3 Phase 6. WS-1 Stage 2 retention is now defined directly against the live table set (including the still-live tables that were originally on the drop list); see [BUILD_PROCESS.md](BUILD_PROCESS.md) Stage 5 row.
 - WS-2 Stage 6 (final commits) must land **before** WS-3 Phase 1 (enable `CachePostgresDatabase`) — WS-3 builds on Cache-as-truth model from WS-2.
 
 ---
@@ -283,7 +283,7 @@ Each stage is independently revertible:
 - **Stage 2 (hard delete)**: restore from `pg_dump` snapshot taken at start of stage. Re-run Stage 1 if needed.
 - **Stage 3 (refactor)**: `git revert` the commit; the OR-chain auto-adopt returns. Old bug returns with it. Use only if a critical regression is found.
 - **Stage 4 (deploy)**: revert deployment commit, rebuild and restart containers with the old code. Production buggy-but-stable state is recovered.
-- **Stage 5 (drop tables)**: re-apply original `CREATE TABLE` statements from git history. Tables come back empty; no data loss because there was no data.
+- **Stage 5 (drop tables)**: **N/A — no DROP migration shipped in WS-2.** Stage 5 was re-scoped after verification revealed all four candidate tables are still live; the drops were deferred to WS-3 Phase 6. There is therefore nothing to roll back at the WS-2 layer; if WS-3 Phase 6 later ships the drops, see that runbook for its own rollback path.
 - **Stage 6**: revert doc commits.
 
 ---

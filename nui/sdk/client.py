@@ -1546,12 +1546,29 @@ class NautilusUIClient:
         except Exception:
             return None
 
-        candidates: list[str] = []
+        # Exact-match wins unconditionally: if the caller asked for `BTCFDUSD`
+        # and a `BTCFDUSD` instrument is in the cache, return it even when
+        # `BTCUSDT` is also present (the quote-priority loop below would
+        # otherwise prefer USDT and silently route the order to the wrong pair).
+        exact_matches: list[str] = []
+        base_matches: list[str] = []
         for inst in instruments:
             inst_id = str(getattr(inst, "id", inst))
             inst_norm = self._normalize_symbol(inst_id)
-            if inst_norm == target or self._strip_quote_suffix(inst_norm) == target_base:
-                candidates.append(inst_id)
+            if inst_norm == target:
+                exact_matches.append(inst_id)
+            elif self._strip_quote_suffix(inst_norm) == target_base:
+                base_matches.append(inst_id)
+
+        if exact_matches:
+            if len(exact_matches) == 1:
+                return exact_matches[0]
+            # Multiple exact normalisations (e.g. spot + perp on different
+            # venues normalising the same way): fall through to quote-priority
+            # disambiguation against the exact-match set only.
+            candidates = exact_matches
+        else:
+            candidates = base_matches
 
         if not candidates:
             return None

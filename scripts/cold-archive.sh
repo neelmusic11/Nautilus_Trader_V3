@@ -581,11 +581,27 @@ archive_partition() {
         }' > "$schema_file"
 
     # STEP 6 — audit UPSERT (single PG tx).
-    if ! psql_q_alert <<EOF >>"$LOG_FILE" 2>&1
+    #
+    # SECURITY: pass `pred` via psql -v + :'predicate' quoting rather than
+    # interpolating into a $tag$...$tag$ dollar-quote. A predicate that
+    # happened to contain the literal sequence `$predicate_used$` (or any tag
+    # we picked) would otherwise close the dollar-quote early and let
+    # arbitrary SQL through. psql's :'name' substitution emits a single
+    # standard-conforming SQL string with proper escaping regardless of the
+    # bytes inside `pred`.
+    if ! psql_q_alert \
+            -v "table=$table" \
+            -v "part=$part" \
+            -v "rows=$rows" \
+            -v "bytes=$bytes" \
+            -v "sha=$sha" \
+            -v "predicate=$pred" \
+            -v "pcv=$pcv" \
+            <<'EOF' >>"$LOG_FILE" 2>&1
 INSERT INTO cold_archive_log
     (table_name, partition_key, rows_archived, csv_zst_bytes, csv_zst_sha256, predicate_used, predicate_canonical_v)
 VALUES
-    ('$table', '$part', $rows, $bytes, '$sha', \$predicate_used\$$pred\$predicate_used\$, $pcv)
+    (:'table', :'part', :rows, :bytes, :'sha', :'predicate', :pcv)
 ON CONFLICT (table_name, partition_key) DO UPDATE
     SET rows_archived = EXCLUDED.rows_archived,
         csv_zst_bytes = EXCLUDED.csv_zst_bytes,

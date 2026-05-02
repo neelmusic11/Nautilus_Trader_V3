@@ -46,8 +46,18 @@ NT-core's CachePostgresAdapter does NOT auto-apply schema files on connection â€
 
 ```bash
 # Order matters: types.sql defines enum/composite types referenced by tables.sql
-PGPASS=$(awk -F'[:@/]' '/^postgresql:\/\/nt_trading_ops:/{print $5}' \
-    /home/neelesh/NT-V3/secrets/trading_ops_dsn.secret)
+#
+# DSN parsing note: passwords may legitimately contain ':', '@', '/', '%'.
+# Use Python's urllib.parse so percent-encoding + special chars are handled
+# correctly (the prior `awk -F'[:@/]'` form silently truncated such passwords).
+PGPASS=$(python3 -c '
+import sys, urllib.parse as u
+dsn = open(sys.argv[1]).read().strip()
+parsed = u.urlparse(dsn)
+if parsed.password is None:
+    sys.exit("DSN has no password field: " + dsn[:30] + "...")
+print(parsed.password)
+' /home/neelesh/NT-V3/secrets/trading_ops_dsn.secret)
 
 for f in types.sql tables.sql partitions.sql functions.sql; do
     echo "=== applying $f ==="

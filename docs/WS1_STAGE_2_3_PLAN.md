@@ -489,27 +489,34 @@ become trivial.
 
 ```bash
 #!/bin/sh
-# scheduler-run.sh JOB_NAME COMMAND ...
+# scheduler-run.sh JOB_NAME COMMAND ARGS...
 # Runs COMMAND under flock + su-exec UID 1000:1000, logs to per-job file.
+#
+# IMPORTANT: COMMAND + ARGS are forwarded via "$@" (single-quoted inner sh -c
+# body, positional pass-through). Using $* here would word-split args that
+# contain spaces or shell metacharacters before flock ever sees them.
 set -eu
 JOB_NAME="$1"; shift
 LOG="/opt/nt-v3/logs/backups/${JOB_NAME}.log"
 LOCK="/tmp/${JOB_NAME}.lock"
-TS=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
 # All output (stdout + stderr) of su-exec'd command appended to LOG.
 # `-n` on flock = non-blocking: if held, exit immediately rather than queue.
 # Wrap in sh -c so the redirect happens INSIDE su-exec (file owned by 1000).
-exec su-exec 1000:1000 sh -c "
-    echo '[$TS] [scheduler-run/$JOB_NAME] start' >> '$LOG'
-    if flock -n '$LOCK' -- $* >> '$LOG' 2>&1; then
-        echo '[$(date -u +%FT%TZ)] [scheduler-run/$JOB_NAME] ok' >> '$LOG'
+# Body is single-quoted so JOB_NAME/LOG/LOCK and the command argv reach the
+# inner shell as positional args, preserving quoting end-to-end.
+exec su-exec 1000:1000 sh -c '
+    JOB_NAME=$1; LOG=$2; LOCK=$3
+    shift 3
+    echo "[$(date -u +%FT%TZ)] [scheduler-run/${JOB_NAME}] start" >> "$LOG"
+    if flock -n "$LOCK" -- "$@" >> "$LOG" 2>&1; then
+        echo "[$(date -u +%FT%TZ)] [scheduler-run/${JOB_NAME}] ok" >> "$LOG"
     else
-        rc=\$?
-        echo '[$(date -u +%FT%TZ)] [scheduler-run/$JOB_NAME] LOCK_HELD_OR_FAILED rc=\$rc' >> '$LOG'
-        exit \$rc
+        rc=$?
+        echo "[$(date -u +%FT%TZ)] [scheduler-run/${JOB_NAME}] LOCK_HELD_OR_FAILED rc=${rc}" >> "$LOG"
+        exit "$rc"
     fi
-"
+' sh "$JOB_NAME" "$LOG" "$LOCK" "$@"
 ```
 
 #### 3g.4 — Write `postgres/scheduler/crontab`

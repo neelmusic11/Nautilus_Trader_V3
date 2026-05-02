@@ -51,7 +51,7 @@ Closes WS-1 Stages 2 + 3. End-state architecture per [`docs/STORAGE_TIERING.md`]
 - pgBackRest archive: 1 full + 1 diff + 1 mid-day full triggered manually during Stage 3, ~903 MB on disk.
 - backup-scheduler container healthy; `*/5` heartbeat fresh; freshness check returns `full=0d diff=0d ok`.
 
-**Followups discovered during this session** (logged for next session):
+**Follow-ups discovered during this session** (logged for next session):
 
 - **F-17** (NEW, Low): at-v11-ho has 4 DOGE rows in `live_trades` (495, 496, 499, 500) where 499/500 are duplicates with the same `nt_position_id=ATV11-DOGE-1-LONG` from a 06:00 UTC entry today. Both legitimately strategy-prefixed; not phantoms. Investigate why the bridge / NT-core inferred a duplicate insert vs an in-place qty update.
 - **F-3** (Medium, pre-existing): AT-V11 Ed25519 signing failures across all Binance API endpoints. NT-core can't refresh AT-V11's cache from venue → admitted-cache cold-start guard fires → recon_status stays empty for at-v11-ho rows even though bridge is healthy.
