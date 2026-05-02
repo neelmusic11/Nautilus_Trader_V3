@@ -7,6 +7,58 @@ Dates: UTC
 
 ---
 
+## [3.1.13] — IN PROGRESS — WS-3 Phase 1 canary deploy (`nt-v3-ns4dca-ctl`)
+
+**Status**: 24 h soak window IN PROGRESS at the time this section is finalised. Section will be promoted from "IN PROGRESS" to "shipped" after the Phase 1 graduation gate (runbook §M acceptance) passes.
+
+**Scope**: enable NT-core's `CachePostgresAdapter` on the `nt-v3-ns4dca-ctl` canary so cache state writes through to the 17 canonical PG tables (`order`, `order_event`, `position`, `trade`, `account_event`, `instrument`, …). Bridge actor's `_project_cache_to_pg` → `live_trades` projection continues to run in parallel; Phase 4 cuts bridge reads over to the canonical tables.
+
+**Patch 05 — kernel dispatch** (PROPOSED → APPLIED in this entry):
+
+- `nautilus_core/nautilus_trader/system/kernel.py`: add `elif config.cache.database.type == "postgres":` branch around line 320. Pristine v1.224.0 kernel only accepts `type: "redis"` and raises `ValueError` for anything else, even though `CachePostgresAdapter` ships in the same codebase. The 4 audit rounds + 5 CodeRabbit review rounds on PR #2 didn't catch this gap (audits focused on `cache/adapter.py` and the Rust-side `cache.rs`/`pg.rs`). 8-line dispatch addition + small message tweak in the trailing `else` ValueError. Full rationale and forward-port plan in `nautilus_core/PATCHES.md` §05.
+
+**Compose changes**:
+
+- `strategies.d/ns4dca-ctl.yml`: add `POSTGRES_{HOST,PORT,USERNAME,DATABASE}` env vars (host/port/user/db are non-secret), add `pg_password` secret mount, prepend a `sh -c` command shim that exports `POSTGRES_PASSWORD` from `/run/secrets/pg_password` before exec'ing the Python runner. Keeps the password out of `docker inspect` and process listings.
+
+**Strategy YAML**:
+
+- `Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml`: add `nt.cache.database.type: postgres` stanza. Requires patch 05; without it the kernel raises ValueError at boot.
+
+**Operational mitigations** (R-2 per WS3_PHASE1_RUNBOOK §"Known bugs"):
+
+- `postgres/scheduler/crontab`: comment out the `cold-archive` (02:00 UTC) and `hot-tier-trim` (05:30 UTC) cron lines for the soak window. Re-enable after graduation. The cron lines themselves stay in the repo — leading `#` is the only difference.
+
+**Pre-deploy state on host**:
+
+- 17 NT-core canonical tables already CREATE-IF-NOT-EXIST applied (verified `SELECT count(*) FROM pg_tables WHERE …` returns 17).
+- 7 utility functions applied from `partitions.sql` + `functions.sql`.
+- Live `live_trades` projection has 11 open rows (7 ns4dca-ctl + 4 at-v11-ho) — bridge keeps writing those throughout Phase 1.
+
+**Files changed**:
+
+- `nautilus_core/nautilus_trader/system/kernel.py` (+10 LOC patch 05)
+- `nautilus_core/PATCHES.md` (+~120 LOC patch 05 entry)
+- `strategies.d/ns4dca-ctl.yml` (+~20 LOC env + secrets + command shim)
+- `postgres/scheduler/crontab` (cold-archive + hot-tier-trim commented for the soak)
+- `Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml` (+~20 LOC `cache.database` stanza)
+
+**Verification done before this entry was started**:
+
+- `python3 -m py_compile kernel.py`: clean
+- Compose merge validates: `docker compose -f docker-compose.yml -f strategies.d/ns4dca-ctl.yml config --quiet` exits 0
+- Schema apply on `nt-v3-postgres`: 17/17 tables, 7/7 functions
+
+**Pending verification (T+0 → T+24 h smokes per WS3_PHASE1_RUNBOOK §H)**:
+
+- B-5 retry smoke (Path A: PG within 10 s) and Path B (PG > 10 s + explicit restart)
+- B-4 `CACHEPG_DROP_QUERY` smoke (kill PG mid-write → confirm structured log line)
+- Stablecoin verification: `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$';` returns 0 rows
+- Hourly bridge↔NT-core row-count parity for 24 h
+- No panics in strategy log
+
+---
+
 ## [3.1.11] — 2026-05-02 (WS-1 Stages 2 + 3 shipped — Docker-native backup scheduler)
 
 ### WS-1 storage tiering: Layer 1 (hot) + Layer 2 (pgBackRest) live; ALL scheduling moved into Docker

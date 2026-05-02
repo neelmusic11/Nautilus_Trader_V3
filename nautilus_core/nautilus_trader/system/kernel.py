@@ -317,11 +317,28 @@ class NautilusKernel:
                 ),
                 config=config.cache,
             )
+        elif config.cache.database.type == "postgres":
+            # NT-V3 PATCH 05 (WS-3 Phase 1): wire CachePostgresAdapter into the
+            # kernel boot dispatch. The adapter calls
+            # `PostgresCacheDatabase.connect()` which reads the
+            # POSTGRES_{HOST,PORT,USERNAME,PASSWORD,DATABASE} env vars at
+            # connection time (see
+            # `crates/infrastructure/src/sql/pg.rs:148-170`). Patch 04 (Tier 1)
+            # bounds the init retry at 5 × 2 s on `process_commands`; Patch 04
+            # (Tier 2) emits structured CACHEPG_DROP_QUERY error logs from
+            # `drain_buffer`. Together patches 04 and 05 take pristine v1.224.0
+            # NT-core from "exists but unreachable" to "kernel-dispatched +
+            # observable + bounded-retry on init". See nautilus_core/PATCHES.md
+            # for forward-port plan.
+            from nautilus_trader.cache.adapter import CachePostgresAdapter
+
+            cache_db = CachePostgresAdapter(config=config.cache)
         else:
             raise ValueError(
                 f"Unrecognized `config.cache.database.type`, was '{config.cache.database.type}'. "
-                "The only database type currently supported is 'redis', if you don't want a cache database backing "
-                "then you can pass `None` for the `cache.database` ('in-memory' is no longer valid)",
+                "Supported types are 'redis' and 'postgres' (the latter via NT-V3 patch 05). "
+                "If you don't want a cache database backing, pass `None` for the `cache.database` "
+                "('in-memory' is no longer valid).",
             )
 
         ########################################################################

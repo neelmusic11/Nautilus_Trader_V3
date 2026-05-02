@@ -617,3 +617,81 @@ When `nautilus_core/` is bumped beyond `v1.224.0`:
 - [ ] Update `scripts/validate-storage-predicates.sh` if any new patch-04-related strings need to lint-check (probably no)
 - [ ] Bump status from PROPOSED to APPLIED in this section after smoke tests pass
 
+
+---
+
+## 05 · Kernel dispatch for `cache.database.type == "postgres"` (APPLIED)
+
+### Status
+
+**APPLIED 2026-05-02.** Single-line dispatch branch. Compile-check clean; syntax-only change to a Python file (no Rust rebuild required — the kernel is pure Python). Required for WS-3 Phase 1 canary deploy: pristine `v1.224.0` `kernel.py` only accepts `type: "redis"` and raises `ValueError` for anything else, even though `CachePostgresAdapter` ships in the same codebase. Audit-2026-05-02 (4 rounds) and CodeRabbit review (5 rounds on PR #2) didn't catch this gap because both audits focused on `cache/adapter.py` and the Rust-side `cache.rs` / `pg.rs` — the kernel's boot-time dispatch was outside the lens.
+
+### Files
+
+- `nautilus_core/nautilus_trader/system/kernel.py` — add `elif config.cache.database.type == "postgres":` branch after the existing `redis` branch (~10 LOC including the import + comment).
+
+### Rationale
+
+Pre-Patch-05 `kernel.py` (around line 320):
+
+```python
+elif config.cache.database.type == "redis":
+    cache_db = CacheDatabaseAdapter(...)
+else:
+    raise ValueError(f"Unrecognized ... was '{config.cache.database.type}'. "
+                     "The only database type currently supported is 'redis'...")
+```
+
+`CachePostgresAdapter` is defined at `nautilus_trader/cache/adapter.py:58` but the only callers in pristine NT-core are its own integration test file. Nothing in the kernel boot path constructs it, so any strategy YAML that says `cache.database.type: postgres` crashes at `_NautilusKernel.__init__` with the ValueError above before any trade-engine code runs.
+
+Patches 01–04 do not address this:
+- **01** synthesises `PositionStatusReport` from spot wallet (reconciliation path, not boot path).
+- **03** rewires `LiveExecutionEngine` native-report adoption (execution path).
+- **04** fixes `process_commands` init retry + `drain_buffer` observability (these run only AFTER `CachePostgresAdapter` is instantiated — patch 05 is the prerequisite that makes patch 04's Rust-side defenses reachable).
+
+### What the patch does
+
+Adds a `postgres` branch to the cache-database dispatch:
+
+```python
+elif config.cache.database.type == "postgres":
+    # NT-V3 PATCH 05 (WS-3 Phase 1): wire CachePostgresAdapter into the
+    # kernel boot dispatch. The adapter calls
+    # `PostgresCacheDatabase.connect()` which reads the
+    # POSTGRES_{HOST,PORT,USERNAME,PASSWORD,DATABASE} env vars at
+    # connection time (see
+    # `crates/infrastructure/src/sql/pg.rs:148-170`).
+    from nautilus_trader.cache.adapter import CachePostgresAdapter
+
+    cache_db = CachePostgresAdapter(config=config.cache)
+```
+
+Plus a small update to the trailing `else: raise ValueError(...)` to mention both supported types in the error message.
+
+### Why this is safe
+
+- **Boot-only code path** — runs once per container start. No effect on hot-path execution.
+- **Opt-in by YAML** — only strategies whose `cache.database.type` is set to `postgres` use it. The other 3 strategy containers in this fleet (`s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho`) have no `cache.database` block and fall into the `cache_db = None` branch, exactly as before.
+- **Reversible by config** — to roll back, remove the YAML stanza and restart the container. No state-migration concerns.
+- **Reversible by patch** — `git revert` of the kernel hunk + image rebuild restores the pre-patch behaviour. No side effects on already-written canonical PG tables (those rows just become unmaintained until either the patch comes back or another writer steps in).
+
+### Production impact
+
+- **Positive**: unblocks WS-3 Phase 1 canary on `nt-v3-ns4dca-ctl` and the entire WS-3 phase plan that follows.
+- **Negative**: `CachePostgresAdapter` carries the deferred B-1/B-2/B-3 LOW-severity bugs documented in patch 04. None of them affect Phase 1 because we use the default `CacheConfig` and rely on env vars for connection.
+
+### Forward-port plan when NT-core is upgraded
+
+When `nautilus_core/` is bumped beyond `v1.224.0`:
+
+1. `git diff v1.224.0:nautilus_core/nautilus_trader/system/kernel.py nautilus_core/nautilus_trader/system/kernel.py` — check whether upstream has added a `postgres` dispatch branch.
+2. If upstream branch is present and equivalent — drop our patch entirely.
+3. If upstream branch differs — adapt our hunk to match upstream's pattern; `CachePostgresAdapter(config=config.cache)` constructor signature is unlikely to change (it's been stable since the class was added).
+4. If upstream rejected the postgres dispatch concept entirely — file it as known-divergence in the next-version PATCHES.md and keep ours.
+
+### Verification
+
+- [x] `python3 -m py_compile nautilus_core/nautilus_trader/system/kernel.py` — clean
+- [ ] Boot smoke: restart `nt-v3-ns4dca-ctl` with `cache.database.type: postgres` in YAML → no ValueError, strategy boot logs show `[CachePG init] connected` (or equivalent post-Patch-04 message)
+- [ ] Row-count smoke: after first reconciliation cycle, `SELECT count(*) FROM "position"` returns ≥ the canary's open-position count
+- [ ] Rollback drill: revert YAML to no `cache.database` block, restart canary, confirm strategy boots cleanly with `cache_db = None`
