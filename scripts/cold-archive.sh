@@ -72,6 +72,13 @@ declare -A ARCHIVE_RETENTION_DAYS=(
     [reconciliation_log]=180
     # portfolio_stats: ARCHIVE-ONLY (no retention; never trim)
     [portfolio_stats]=0
+    # NT-core canonical tables (WS-3 Phase 1 — see WS3_PHASE1_RUNBOOK.md)
+    [order]=180         # NOTE: SQL must double-quote (reserved word); see quote_table_name()
+    [order_event]=180
+    [position]=365      # closed positions only (predicate filters); ts_init/created_at partition
+    [trade]=180
+    [account_event]=180
+    [instrument]=0      # ARCHIVE-ONLY snapshot (small reference; never trim)
 )
 
 # ─── §4d canonical predicates — SOURCE OF TRUTH (audit-3 F-OPS-6) ─────────
@@ -91,6 +98,16 @@ declare -A PARTITION_COLUMNS=(
     [live_trades]="exit_ts"
     [reconciliation_log]="created_at"
     [portfolio_stats]="created_at"
+    # NT-core canonical tables: created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    # (NT-core's own ts_init/ts_event/ts_closed are TEXT — nanosecond strings —
+    # not date_trunc-compatible; created_at is the only TIMESTAMPTZ option.
+    # Probed live PG 2026-05-02; runbook §"Critical fact corrections".)
+    [order]="created_at"
+    [order_event]="created_at"
+    [position]="created_at"
+    [trade]="created_at"
+    [account_event]="created_at"
+    [instrument]="created_at"
 )
 
 # ARCHIVE_PREDICATES holds the WHERE clause text. `\$part` is a literal
@@ -106,6 +123,13 @@ declare -A ARCHIVE_PREDICATES=(
     [live_trades]="date_trunc('month', exit_ts)::date = '\$part' AND exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')"
     [reconciliation_log]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
     [portfolio_stats]="date_trunc('month', created_at)::date = '\$part'"
+    # NT-core canonical tables (WS-3 Phase 1)
+    [order]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
+    [order_event]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
+    [position]="date_trunc('month', created_at)::date = '\$part' AND closing_order_id IS NOT NULL AND created_at < now() - INTERVAL '365 days'"
+    [trade]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
+    [account_event]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
+    [instrument]="date_trunc('month', created_at)::date = '\$part'"
 )
 
 declare -A PREDICATE_CANONICAL_VERSIONS=(
@@ -116,6 +140,13 @@ declare -A PREDICATE_CANONICAL_VERSIONS=(
     [live_trades]=1
     [reconciliation_log]=1
     [portfolio_stats]=1
+    # NT-core canonical (WS-3 Phase 1; baseline 1)
+    [order]=1
+    [order_event]=1
+    [position]=1
+    [trade]=1
+    [account_event]=1
+    [instrument]=1
 )
 
 # audit-4 F-AUDIT4-6: live_trades.status enum allowlist. Pre-commit lint
@@ -126,10 +157,20 @@ declare -A STATUS_ALLOWLIST=(
 )
 
 # Tables tracked at all (= keys above minus computed-only).
-ARCHIVE_TABLES=("candles" "candles_5m" "funding_rates" "order_events" "live_trades" "reconciliation_log" "portfolio_stats")
+ARCHIVE_TABLES=(
+    "candles" "candles_5m" "funding_rates" "order_events"
+    "live_trades" "reconciliation_log" "portfolio_stats"
+    # NT-core canonical (WS-3 Phase 1)
+    "order" "order_event" "position" "trade" "account_event" "instrument"
+)
 
-# Tables Stage 2 trims (subset of ARCHIVE_TABLES; portfolio_stats is excluded).
-RETENTION_TABLES=("candles" "candles_5m" "funding_rates" "order_events" "live_trades" "reconciliation_log")
+# Tables Stage 2 trims (subset of ARCHIVE_TABLES; ARCHIVE-ONLY tables excluded).
+RETENTION_TABLES=(
+    "candles" "candles_5m" "funding_rates" "order_events"
+    "live_trades" "reconciliation_log"
+    # NT-core canonical (instrument is ARCHIVE-ONLY → excluded from trim)
+    "order" "order_event" "position" "trade" "account_event"
+)
 
 # ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -150,6 +191,18 @@ psql_q() {
     PGOPTIONS="-c statement_timeout=$PG_TIMEOUT_MS -c idle_in_transaction_session_timeout=$PG_TIMEOUT_MS" \
     psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" \
          -v ON_ERROR_STOP=1 --tuples-only --no-align --quiet "$@"
+}
+
+# Quote a table name when it's a PG reserved word (WS-3 F-FINAL-3 + audit-1
+# F-WS3-D1). NT-core's `order` and `position` are reserved; SQL must double-
+# quote them. Bash array keys can't carry quotes, so we wrap at use-time.
+quote_table_name() {
+    local t="$1"
+    case "$t" in
+        order|position|user|group|role|select|table|join|where|from)
+            echo "\"$t\"" ;;
+        *) echo "$t" ;;
+    esac
 }
 
 # Substitute $part placeholder in a predicate template.
@@ -364,10 +417,12 @@ fi
 # Compute eligible partitions for $TABLE based on actual data dates.
 eligible_partitions_for() {
     local table="$1"
+    local qtable
+    qtable="$(quote_table_name "$table")"
     local col="${PARTITION_COLUMNS[$table]}"
     psql_q <<EOF
 SELECT DISTINCT date_trunc('month', $col)::date AS m
-FROM $table
+FROM $qtable
 WHERE $col IS NOT NULL
   AND $col < now() - (${ARCHIVE_RETENTION_DAYS[$table]} * INTERVAL '1 day')
 ORDER BY m;
@@ -377,9 +432,10 @@ EOF
 # Live row count for a (table, partition) tuple.
 live_count_for() {
     local table="$1" part="$2"
-    local pred
+    local qtable pred
+    qtable="$(quote_table_name "$table")"
     pred="$(predicate_for "$table" "$part")"
-    psql_q -c "SELECT count(*) FROM $table WHERE $pred;" | tr -d '[:space:]'
+    psql_q -c "SELECT count(*) FROM $qtable WHERE $pred;" | tr -d '[:space:]'
 }
 
 # Schema rows for a table (used for _schema.json and P-3 schema-mismatch).
@@ -409,9 +465,10 @@ audit_row_for() {
 archive_partition() {
     local table="$1" part="$2" force_bump="${3:-0}"
     local col="${PARTITION_COLUMNS[$table]}"
-    local pred pcv pcv_stored
+    local pred pcv pcv_stored qtable
     pred="$(predicate_for "$table" "$part")"
     pcv="${PREDICATE_CANONICAL_VERSIONS[$table]}"
+    qtable="$(quote_table_name "$table")"
 
     local final_dir="$COLD_ROOT/$table/year=${part:0:4}/month=${part:5:2}"
     local final_file="$final_dir/data.csv.zst"
@@ -476,7 +533,7 @@ archive_partition() {
     PGOPTIONS="-c statement_timeout=$PG_TIMEOUT_MS -c idle_in_transaction_session_timeout=$PG_TIMEOUT_MS" \
         psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" \
              -v ON_ERROR_STOP=1 --tuples-only --no-align --quiet \
-             -c "\\COPY (SELECT * FROM $table WHERE $pred ORDER BY $col) TO STDOUT WITH (FORMAT csv, HEADER true, FORCE_QUOTE *)" \
+             -c "\\COPY (SELECT * FROM $qtable WHERE $pred ORDER BY $col) TO STDOUT WITH (FORMAT csv, HEADER true, FORCE_QUOTE *)" \
              2>"$copy_err" \
         | zstd -19 --long=24 -T2 -o "$tmp_file" 2>>"$LOG_FILE"
     local copy_rc=${PIPESTATUS[0]} zstd_rc=${PIPESTATUS[1]}

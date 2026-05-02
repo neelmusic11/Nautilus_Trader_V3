@@ -27,6 +27,19 @@ PG_DB="${PG_DB:-nt_trading}"
 ts()  { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 log() { echo "[$(ts)] $*" >&2; }
 
+# Quote reserved-word table names (WS-3 F-FINAL-3). NT-core's `order`,
+# `position` are reserved; SQL must double-quote. TEMP table names get a
+# `_restored` suffix so they're never reserved, but INSERT_INTO targets
+# may be reserved words depending on operator input.
+quote_table_name() {
+    local t="$1"
+    case "$t" in
+        order|position|user|group|role|select|table|join|where|from)
+            echo "\"$t\"" ;;
+        *) echo "$t" ;;
+    esac
+}
+
 psql_q() {
     psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" \
          -v ON_ERROR_STOP=1 --tuples-only --no-align --quiet "$@"
@@ -173,7 +186,7 @@ trap 'rm -f "$PSQL_SCRIPT"' EXIT
         echo "\\COPY $TEMP_TABLE FROM PROGRAM 'zstd -dc $f' WITH (FORMAT csv, HEADER true);"
     done
     if [ -n "$INSERT_INTO" ]; then
-        echo "INSERT INTO $INSERT_INTO SELECT * FROM $TEMP_TABLE;"
+        echo "INSERT INTO $(quote_table_name "$INSERT_INTO") SELECT * FROM $TEMP_TABLE;"
     fi
     # Report row count to stdout (for operator visibility).
     echo "SELECT count(*) AS restored_rows FROM $TEMP_TABLE;"

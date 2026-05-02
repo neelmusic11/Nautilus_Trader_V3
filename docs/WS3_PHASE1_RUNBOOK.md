@@ -271,6 +271,21 @@ This pattern: (a) keeps secrets as files (project policy), (b) hands NT-core the
 
 ---
 
+## Bridge/cache coexistence — TRANSIENT, NOT PERMANENT (clarification)
+
+**The dual-writer state is ONLY active during Phases 1-3.** It's the standard expand-contract migration pattern, not an architectural flaw:
+
+| Phase | Bridge writes `live_trades` | NT-core writes canonical | Bridge reads from |
+| --- | --- | --- | --- |
+| 1-3 (canary + expand + backfill) | ✅ yes | ✅ yes (this is the dual-write) | `live_trades` |
+| 4 (cut reads) | ✅ yes | ✅ yes | `"position"` (or VIEW) |
+| 5 (stop dual-write) | ❌ disabled | ✅ yes | `"position"` |
+| 6 (drop legacy) | ❌ — `live_trades` table dropped | ✅ yes (sole writer) | `"position"` |
+
+End-state: NT-core canonical tables are sole truth, bridge becomes a permanent READER for reconciliation / NUI / kill-switch / Telegram-relay roles. Dual-write is the safety net that lets us cut over without big-bang risk.
+
+The risks below apply only during Phases 1-3 (the migration window). They are accepted trade-offs for that window — but they ARE real and need explicit mitigation, not just "we'll be careful."
+
 ## Coexistence model with WS-2 (audit-1 F-WS3-B1, B2, B3)
 
 During Phase 1-3, BOTH write paths run in parallel against the SAME source-of-truth (NT cache state).
@@ -509,6 +524,213 @@ Phase 1 is the canary deploy ONLY. Explicitly NOT in scope:
 - Onboarding the other 3 strategy containers (Phase 2)
 - Adding `bar` / `quote` / `signal` / `custom` to cold-archive (deferred)
 - Dedicated PoLP `nt_cache` PG role (audit-3 F-SEC-5 hardening pass)
+
+---
+
+## Known bugs & mitigations catalog (audit-2026-05-02)
+
+This catalog enumerates every defect/risk surfaced by the four adversarial-audit rounds + the post-audit Risk 2/3/5 verification. Bugs are partitioned into 4 categories. Implementation status reflects state at runbook publication time; graduate/defer decisions are pinned per-bug.
+
+### Category A — NT-core CachePostgresAdapter bugs (Python + Rust source)
+
+| ID | Bug | Source location | Severity | Phase 1 impact | Fix status |
+|----|---|---|---|---|---|
+| **B-1** | Inverted `if config:` conditional silently overwrites every user-supplied `CacheConfig` field | `nautilus_core/nautilus_trader/cache/adapter.py:63` | LOW (silent) | None — we use defaults; env vars carry connection | **Defer** — proposed as patch 04 Tier 3 (NOT implemented for Phase 1) |
+| **B-2** | `PostgresCacheDatabase.connect()` called with no args | `adapter.py:66` | LOW (by design upstream) | None — env vars route works | **Workaround in runbook §E** (env vars). True fix bundled with B-1 in deferred patch 04 Tier 3 |
+| **B-3** | `super().__init__(config)` propagates the post-overwrite default | `adapter.py:65` | LOW | None | **Defer** with B-1 |
+| **B-4** | `drain_buffer` on ANY query error: `log::error!`, drop the message, no retry, no re-queue | `crates/infrastructure/src/sql/cache.rs:1019` | **HIGH** (silent drift) | A 30-second PG bounce loses every cache→PG write that happened during the window. NT-core canonical tables silently drift from cache. | **Patch 04 Tier 2** — improve observability with structured error log. **Tier 3 retry deferred** (see "Why we're not patching B-4 root cause now" below) |
+| **B-5** | `process_commands` `.await.unwrap()` on initial `connect_pg` panics if PG isn't ready when strategy boots; channel becomes a black hole | `cache.rs:119` | **HIGH** (silent strategy break) | Strategy boots dead-channel if compose `depends_on: postgres: condition: service_healthy` fails to gate properly | **Patch 04 Tier 1** — replace `.unwrap()` with bounded retry loop |
+| **B-6** | `close()` graceful drain works but only if `dispose()` is actually called within container shutdown grace period (default 10 s SIGTERM) | `cache.rs:close()` + Python `dispose()` | LOW | Last few cache writes may be lost on `docker compose stop` if grace period exceeded | **Workaround**: extend compose `stop_grace_period` to 30 s for strategy services |
+
+### Category B — Cross-system risks during Phases 1-3 dual-write
+
+| ID | Risk | Verified | Phase 1 impact | Fix status |
+|----|---|---|---|---|
+| **R-2** | CachePostgresAdapter has no F-13-equivalent reconnect-on-PG-bounce | YES — direct source-code audit (B-4 + B-5) | **HIGH** if PG bounces during 24 h soak | **Patch 04 Tiers 1+2 partially mitigate** (panic→retry on init; structured drop log → Telegram alert). Tier 3 root-cause fix deferred. **Operational mitigation**: pause `cold-archive` and `hot-tier-trim` cron during the 24h Phase 1 soak window so we don't induce PG locks |
+| **R-3** | `closing_order_id` may not be set on patch-03 native-report path | RESOLVED for Phase 1 | None | NT-core default `generate_missing_orders=True` → reconcile synthesizes MARKET fill → `Position.apply` sets `closing_order_id` per `position.pyx:623`. Confirmed via NT-core source audit. **Phase 2 watchpoint**: any strategy that overrides `generate_missing_orders=False` re-introduces zombie-row failure mode. Add lint check before Phase 2. |
+| **R-5** | Cross-strategy phantom adoption via patch-03 per-instrument query | RESOLVED for Phase 1 | None | ns4dca-ctl is the sole spot strategy on the shared spot account; patch-03 cannot adopt foreign positions because none exist. **Phase 2 BLOCKER**: the 3 perp strategies share the perp account; before Phase 2 onboards any of them, the bridge log-truth filter MUST be ported into NT-core (out-of-tree patch 05) OR perp strategies must be moved to separate sub-accounts. |
+| **R-6** (NEW) | Compose `depends_on: condition: service_healthy` may not gate strongly enough; postgres healthcheck reports healthy before pg_isready accepts WAL archiver connections | OBSERVATIONAL — see audit-3 cluster restart timing | LOW with B-5 fix | **Patch 04 Tier 1** retry loop converts this from a panic to a 10-s retry window |
+
+### Category C — Schema + naming bugs caught + already fixed
+
+| ID | Bug | Caught | Fix landed in commit |
+|----|---|---|---|
+| **C-1** | NT-core uses singular table names (`account`, `"order"`, `"position"`...) NOT `nautilus_*`-prefixed as HANDOVER claimed | audit-3 | ✅ `48a26b1` — HANDOVER + STORAGE_TIERING_PLAN §4d + WS3_PHASE1_RUNBOOK |
+| **C-2** | NT-core's `ts_init`/`ts_event`/`ts_closed` are TEXT (NT nanosecond strings), not TIMESTAMPTZ — `date_trunc` fails | audit-3 | ✅ `48a26b1` — switched all NT-core archive/trim predicates to use `created_at TIMESTAMPTZ` |
+| **C-3** | Reference tables (`general`, `trader`, `account`, `client`, `strategy`, `currency`, `chain`) have NO timestamp column | audit-3 | ✅ `48a26b1` — excluded from cold archive (pgBackRest covers them) |
+| **C-4** | `order`, `position` are PG reserved words; SQL must double-quote | audit-3 F-FINAL-3 | ✅ Pending Phase 1 commit — `quote_table_name()` helper added; integrated into 3 SQL sites in `cold-archive.sh` + `INSERT_INTO` in `cold-restore.sh` + UNION ALL blocks in `hot-tier-trim.sh` |
+| **C-5** | `trade` has no `strategy_id` column — archive scope is global, not per-strategy | audit-4 F-FINAL-2 | ✅ `48a26b1` — documented in runbook scoping note |
+| **C-6** | docker-compose `secrets:` directive bind-mounts files, NOT env vars | audit-2 F-A2-3 | ✅ `48a26b1` — runbook §E entrypoint shim pattern |
+
+### Category D — Operational bugs in Stage 4/6 implementation already fixed
+
+| ID | Bug | Where caught | Fix commit |
+|----|---|---|---|
+| **D-1** | `pgbackrest restore` produces `postgresql.auto.conf` with `restore_command = ... --pg1-path=/restore-target` referencing in-restore-container path; runtime PG aborts with "invalid checkpoint record" | Stage 6 Drill 1 first execution | ✅ `f2ebd4c` — sed-fix `auto.conf` post-restore + runtime bind-mount of pgBackRest repo + config |
+| **D-2** | `--type=immediate` needed for clean drill (avoids WAL replay through chain) | Stage 6 Drill 1 | ✅ `f2ebd4c` |
+| **D-3** | `psql_q_alert <<EOF` wrapper buffered entire COPY output in memory, OOM'd 128m container on 386k-row partitions | Stage 4 backfill smoke 2026-05-02 | ✅ `0f65031` — refactored to stream `psql | zstd` directly (no `$()` capture); bumped scheduler `mem_limit: 128m → 512m` |
+| **D-4** | `data/cold-archive` rm-rf'd → docker auto-recreates root-owned → silent permission denied | audit-4 F-BOUND-7 | ✅ `0f65031` — write-probe pre-flight + rc=4 |
+
+### Why we're not patching B-4 root cause (Tier 3) NOW
+
+**Reframe**: during Phase 1-3 dual-write, NT cache is the source of truth. If `drain_buffer` drops a write, the CACHE STAYS CORRECT. The bridge keeps writing `live_trades` from cache (parallel, independent). Only NT-core canonical tables drift from cache. So:
+
+- **NOT data loss** (cache has truth + bridge has parallel projection)
+- **IS drift** (NT-core `"position"` lags cache by however long PG was unhealthy)
+- **Detected** by Q1 parity check during 24 h soak (`live_trades` count vs `"position"` count > ±1 → soak fails)
+- **Self-heals** on strategy restart (`load()` re-projects cache into PG, but may be stale if cache itself was lost — see B-6)
+
+For **Phase 4+** (when bridge cuts reads to NT-core canonical), drift becomes user-visible and Tier 3 retry OR an anti-drift sweep becomes mandatory. Defer the decision to Phase 4 prep — gives us another 4-6 weeks of operational data on Phase 1+2 to inform the right shape (Rust retry vs Python sweep vs both).
+
+**Tier 3 risk surface that argues for deferral**:
+- `DatabaseQuery` enum is move-consumed in match arms; retries need Clone (memory cost, ~few KB per query × queue depth)
+- Idempotency must be per-query-class audited (most use `INSERT ... ON CONFLICT DO UPDATE` — idempotent — but not all)
+- Each retry doubles network round-trips; under cascading PG slowness, retry layer can amplify load
+- 100+ LOC Rust fork with permanent maintenance burden across NT-core upgrades
+
+---
+
+## Patch 04 implementation checklist
+
+### Pre-implementation
+
+- [ ] Confirm Rust toolchain available: `rustc --version` in dev env (or build inside `nt-v3-postgres:16-pgbr` container if simpler)
+- [ ] Confirm cargo build of NT-core works on a clean tree: `cd nautilus_core && cargo check --workspace`
+- [ ] Snapshot current commit SHA of `nautilus_core/` so the patch is reversible
+
+### Tier 1 — `process_commands` init retry (B-5 fix)
+
+- [ ] Edit `crates/infrastructure/src/sql/cache.rs:119`
+- [ ] Replace `.await.unwrap()` with bounded retry loop (5 attempts × 2 s backoff = 10 s ceiling)
+- [ ] On retry exhaustion, return cleanly (don't panic) so the channel-sender path gets `SendError`
+- [ ] Verify with `cargo build --workspace` (no compile errors)
+
+### Tier 2 — structured drop log (B-4 observability)
+
+- [ ] Add helper `cmd_type_str(&DatabaseQuery) -> &'static str` mapping each variant to a stable string label
+- [ ] Add helper `sqlx_pgcode(&anyhow::Error) -> Option<&str>` extracting PG error code if it's a `sqlx::Error::Database`
+- [ ] Replace single `log::error!("Error on query: {e:?}")` at `cache.rs:1019` with structured line:
+  `log::error!("CACHEPG_DROP_QUERY type={} pgcode={:?} msg={:?}", cmd_type_str(&cmd), sqlx_pgcode(&e), e);`
+- [ ] **Wait** — `cmd` is consumed by the match arms above. Refactor: capture `let cmd_type = cmd_type_str(&cmd);` BEFORE the match, then log on error using captured label.
+- [ ] Verify `cargo build --workspace` passes
+
+### Build + integration
+
+- [ ] `cd nautilus_core && cargo build --workspace --release` — produces fresh `target/release/libnautilus_pyo3.so`
+- [ ] Rebuild Python wheel: `python build.py` (or whatever the existing build entry point is)
+- [ ] Update `nautilus_core/PATCHES.md` with patch 04 entry: status APPLIED, file refs, build hash
+- [ ] Update `nt-v3-telegram-relay`'s strategy-log scraper to detect `CACHEPG_DROP_QUERY` lines and Telegram-alert (config or code change in the relay container)
+
+### Smoke tests
+
+- [ ] **B-5 fix smoke**: stop nt-v3-postgres → start ns4dca-ctl → confirm strategy logs show retry attempts (NOT panic); start nt-v3-postgres → confirm worker recovers and writes resume
+- [ ] **B-4 observability smoke**: kill PG mid-write (intentional connection drop) → confirm `CACHEPG_DROP_QUERY` appears in ns4dca-ctl logs → confirm Telegram alert fires
+- [ ] **Forward-port smoke**: re-run `validate-storage-predicates.sh` to confirm no lint regressions
+
+### Documentation + commit
+
+- [ ] Update `nautilus_core/PATCHES.md` with the full patch 04 entry (rationale, files, forward-port plan)
+- [ ] Update `WS3_PHASE1_RUNBOOK.md` Category A table — flip B-4 Tier 2 + B-5 status to APPLIED
+- [ ] Commit message: `feat(nt-core): patch 04 — CachePostgresAdapter init retry + structured drop log (B-4 obs, B-5 fix)`
+- [ ] Push to `Test` branch
+
+**Total estimate**: 2-3 hours focused work.
+
+---
+
+## Phase 1 deploy checklist (after patch 04 lands)
+
+### T-30 min — pre-deploy verification
+
+- [ ] Patch 04 committed and pushed; latest NT-core build picked up by ns4dca-ctl image (rebuild if needed: `docker compose build nt-v3-ns4dca-ctl`)
+- [ ] `validate-storage-predicates.sh` passes
+- [ ] Pre-deploy snapshot of `live_trades` open positions on ns4dca-ctl:
+  ```bash
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "
+      SELECT id, strategy, symbol, qty, recon_status, nt_position_id
+        FROM live_trades
+       WHERE strategy = 'ns4dca_ctl' AND status = 'open'
+       ORDER BY id;
+  " | tee /tmp/ns4dca-pre-phase1-snapshot-$(date -u +%Y%m%dT%H%M%SZ).txt
+  ```
+- [ ] PAUSE cold-archive cron for the 24h soak window (mitigation for B-4 / R-2):
+  ```bash
+  # Comment out the `0 2 * * *` cold-archive line in postgres/scheduler/crontab
+  # AND the `30 5 * * *` hot-tier-trim line.
+  # Operator commits the change with message: "chore(scheduler): pause cold-archive + trim crons during WS-3 Phase 1 24h soak"
+  # Restart scheduler: docker compose restart nt-v3-backup-scheduler
+  ```
+- [ ] Confirm `secrets/pg_password.secret` is non-empty + readable (compose `secrets:` directive needs it)
+- [ ] Confirm Telegram relay is up + `CACHEPG_DROP_QUERY` scraper rule is loaded
+
+### T-0 — deploy
+
+- [ ] **In Strategies repo**: edit `S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml` to add `cache.database` block per runbook §D
+- [ ] **In Strategies repo**: extend the strategy entrypoint shim per runbook §E (read `/run/secrets/pg_password` → `POSTGRES_PASSWORD`)
+- [ ] Commit + push Strategies repo
+- [ ] **In NT-V3 repo**: edit `docker-compose.yml` to add `POSTGRES_HOST/PORT/USERNAME/DATABASE` env vars + `secrets: - pg_password` to nt-v3-ns4dca-ctl service
+- [ ] Commit + push NT-V3 repo
+- [ ] Rsync Strategies → user_data/strategies (per project policy)
+- [ ] `docker compose up -d nt-v3-ns4dca-ctl` (recreates container with new env + config)
+- [ ] Tail logs immediately:
+  ```bash
+  docker logs -f --since 1m nt-v3-ns4dca-ctl 2>&1 | grep -iE "cache|postgres|database|connect_pg|panic|error"
+  ```
+
+### T+0 to T+5 min — boot verification
+
+- [ ] Container reaches healthy state
+- [ ] No `panic` lines in logs
+- [ ] No `CACHEPG_DROP_QUERY` lines (any indicates PG instability or schema mismatch — abort + investigate)
+- [ ] At least 1 successful psql connection from strategy to PG (visible in PG logs at `nt-v3-postgres`)
+- [ ] Strategy reaches `RUNNING` state (visible in standard logs)
+
+### T+5 min to T+24 h — soak
+
+- [ ] At T+0, T+6 h, T+12 h, T+18 h, T+24 h: run Q1, Q2, Q3 from runbook test plan; record results
+- [ ] Q1 row-count delta: 0 ± 1 acceptable; > 1 sustained = soak failure → rollback
+- [ ] Q2 set-symmetric-difference: must return 0 rows
+- [ ] Q3 NT-core write rate: > 0 rows/hour confirms writes are landing
+- [ ] No Telegram alerts for `CACHEPG_DROP_QUERY` during the window
+- [ ] No container restarts of nt-v3-ns4dca-ctl during the window
+- [ ] At least 1 complete trade lifecycle observed (new order → fill → close) with parity across `live_trades` and `"order"`/`"position"`/`trade`
+
+### T+24 h — graduation decision
+
+- [ ] All 8 acceptance criteria from runbook §"Phase 1 success → Phase 2 trigger" met
+- [ ] Stablecoin verification (PATCHES.md line 468): `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT\|USDC\|BUSD)$'` returns 0 rows
+- [ ] Document Phase 1 completion as CHANGELOG `[3.1.13]` entry
+- [ ] **Re-enable** cold-archive + hot-tier-trim crons (un-pause from pre-deploy step)
+- [ ] Run forward-mode cold-archive manually once to verify NT-core canonical tables now archive (or correctly skip; depends on data age)
+
+### Rollback (any soak failure)
+
+- [ ] Per runbook §"Rollback procedure" — `docker compose stop nt-v3-ns4dca-ctl`, `git revert <Phase 1 commit>` in both repos, `docker compose up -d nt-v3-ns4dca-ctl`
+- [ ] Verify `live_trades` count restored to pre-deploy snapshot
+- [ ] NT-core canonical tables remain on disk (not dropped); empty until next Phase 1 attempt
+- [ ] Re-enable paused crons (cold-archive + trim) regardless of rollback or success
+- [ ] File a rollback investigation note in `docs/SESSION_STATE.md` or memory; capture root cause before next Phase 1 attempt
+
+---
+
+## Phase 1 → Phase 2 graduation checklist (deferred until Phase 1 proven)
+
+### Phase 2 prerequisites that MUST land before extending CachePostgresAdapter to s1-vd / s1-vd-v12-bidir / at-v11-ho
+
+- [ ] **R-5 mitigation chosen + implemented**: pick (a) port bridge log-truth filter into NT-core as out-of-tree patch 05; OR (b) per-strategy startup pre-check that filters venue position reports against the strategy's own scope; OR (c) move perp strategies to a separate Binance demo sub-account
+- [ ] **R-3 lint check added**: `validate-storage-predicates.sh` extended to fail any strategy config that sets `generate_missing_orders=False` (zombie-row failure mode)
+- [ ] **B-4 Tier 3 decision pinned**: Phase 4 will cut bridge reads to NT-core; if Tier 3 retry isn't applied by then, drift becomes user-visible. Decide BEFORE Phase 4: (a) build retry-with-backoff in Rust; (b) build periodic anti-drift sweep in Python; (c) accept Q1-style operator-monitored drift detection
+- [ ] **F-3 Ed25519 signing fix shipped** for AT-V11 (independent issue but needed before AT-V11 onboards Phase 2)
+
+### Phase 2 deploy checklist (per strategy)
+
+For each of `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho` (sequential, not parallel; each gets its own 24 h soak):
+
+- [ ] Run the Phase 1 deploy checklist as a TEMPLATE
+- [ ] R-5 mitigation verified active for THIS strategy (cross-strategy phantom defense)
+- [ ] Pre-deploy snapshot of THIS strategy's `live_trades` open rows
+- [ ] 24 h soak with same Q1/Q2/Q3 acceptance criteria
+- [ ] No regression of OTHER strategies' parity during the soak (perp strategies share account; check at-v11-ho `"position"` doesn't change while soaking s1-vd)
 
 ---
 
