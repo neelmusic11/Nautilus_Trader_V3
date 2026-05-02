@@ -26,7 +26,7 @@ cd "$SCRIPT_DIR"
 
 TIER="${1:-}"
 case "$TIER" in
-    hourly)  KEEP=24 ;;
+    hourly)  KEEP=6  ;;
     daily)   KEEP=7  ;;
     weekly)  KEEP=4  ;;
     test)    KEEP=0  ;;

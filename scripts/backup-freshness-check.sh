@@ -4,15 +4,11 @@
 # WS-1 Stage 3g v2.6 (B6 fix): defense against silent backup-not-firing.
 # Runs from the nt-v3-backup-scheduler crontab daily at 04:00 UTC. Probes
 # `pgbackrest info --output=json` and alerts via the existing
-# nt-v3-telegram-relay if:
-#   - last full backup is >14 days old, OR
-#   - last diff backup is >2 days old (and there's a non-zero diff retention)
+# nt-v3-telegram-relay if last full > FRESHNESS_FULL_DAYS days (default 14)
+# or last diff > FRESHNESS_DIFF_DAYS days (default 2).
 #
-# Exits non-zero on threshold breach (caller logs + scheduler-run.sh
-# captures the exit code in /opt/nt-v3/logs/backups/backup-freshness.log).
-#
-# Telegram alerting is opt-in via BACKUP_FRESHNESS_TELEGRAM=1 env (kept
-# off by default so first deployments don't spam during initial seeding).
+# Telegram alerting is opt-in via BACKUP_FRESHNESS_TELEGRAM=1 env (off by
+# default so first deployments don't spam during initial seeding).
 
 set -euo pipefail
 
@@ -34,9 +30,10 @@ if ! docker exec -u postgres "$CONTAINER" pgbackrest --stanza="$STANZA" info --o
     exit 2
 fi
 
-# Parse json. Emit `FULL_DAYS DIFF_DAYS` (use -1 for "no backup of that type").
-read -r FULL_DAYS DIFF_DAYS <<EOF
-$(python3 - "$TMP_JSON" <<'PYEOF'
+# Parse JSON via standalone python heredoc (single heredoc, no nesting).
+# Python prints a single line "FULL_DAYS DIFF_DAYS"; -1 = no backup of that
+# type, -2 = parse error (treated as missing in the freshness check below).
+AGES="$(python3 - "$TMP_JSON" <<'PYEOF'
 import datetime
 import json
 import sys
@@ -45,27 +42,32 @@ try:
     with open(sys.argv[1]) as f:
         data = json.load(f)
     if not data:
-        print(-1, -1)
+        print("-1 -1")
         sys.exit(0)
     backups = data[0].get("backup", [])
     fulls = [b for b in backups if b.get("type") == "full"]
     diffs = [b for b in backups if b.get("type") == "diff"]
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    def age(b):
+    def age_days(b):
         stop_ts = b["timestamp"]["stop"]
         bt = datetime.datetime.fromtimestamp(stop_ts, datetime.timezone.utc)
         return (now - bt).days
 
-    full_days = age(fulls[-1]) if fulls else -1
-    diff_days = age(diffs[-1]) if diffs else -1
-    print(full_days, diff_days)
-except Exception as exc:
-    print(-2, -2, file=sys.stderr)  # parse error
-    print(-1, -1)  # fall through to "no data" semantics
-EOF
-)
-EOF
+    full_days = age_days(fulls[-1]) if fulls else -1
+    diff_days = age_days(diffs[-1]) if diffs else -1
+    print(f"{full_days} {diff_days}")
+except Exception:
+    # Parse failure: emit -2 sentinels and let the freshness check trip.
+    print("-2 -2")
+PYEOF
+)"
+
+read -r FULL_DAYS DIFF_DAYS <<<"$AGES"
+
+# Coerce missing/parse-error sentinels into "very stale" so they trip alerts.
+if ! [[ "$FULL_DAYS" =~ ^-?[0-9]+$ ]]; then FULL_DAYS=999; fi
+if ! [[ "$DIFF_DAYS" =~ ^-?[0-9]+$ ]]; then DIFF_DAYS=999; fi
 
 ALERT=""
 if [[ "$FULL_DAYS" -lt 0 ]]; then
@@ -86,9 +88,8 @@ if [[ -n "$ALERT" ]]; then
 
     # Optional Telegram alert via existing relay
     if [[ "${BACKUP_FRESHNESS_TELEGRAM:-0}" == "1" ]]; then
-        # Stub — depends on relay endpoint contract (TBD).
-        # When wired, this should curl-POST to the telegram-relay's
-        # `/alert` endpoint (or whatever the relay exposes).
+        # Stub — depends on telegram-relay's exposed alert endpoint contract.
+        # When wired, this should curl-POST the alert message to the relay.
         echo "$(ts) [backup-freshness] WARN Telegram alert opt-in but relay endpoint stub not implemented" >&2
     fi
 
