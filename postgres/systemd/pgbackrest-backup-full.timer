@@ -3,8 +3,10 @@ Description=Weekly full pgBackRest backup
 Documentation=https://github.com/neelmusic11/Nautilus_Trader_V3/blob/main/docs/STORAGE_TIERING.md
 
 [Timer]
-OnCalendar=Sun *-*-* 03:00:00
-Timezone=UTC
+# F-16 (2026-05-02): `Timezone=` is NOT a valid Timer directive in our
+# systemd 255 — `systemd-analyze verify` reports it as "Unknown key name".
+# Append the timezone to the OnCalendar spec instead (per man systemd.time).
+OnCalendar=Sun *-*-* 03:00:00 UTC
 Persistent=true
 
 [Install]
