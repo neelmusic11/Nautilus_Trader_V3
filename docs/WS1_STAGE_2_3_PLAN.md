@@ -419,7 +419,7 @@ host files; routes `docker exec` through a NEW dedicated proxy
 Verify NO pre-existing host scheduler state would race with the new container:
 
 - [ ] `crontab -l 2>/dev/null | grep -E 'nt-v3-(pg-backup|disk-watch)' | wc -l` returns **0** (host cron entries removed)
-- [ ] `systemctl list-timers pgbackrest-backup-* --all 2>&1 | grep -c pgbackrest` returns **0** (no host systemd timers loaded)
+- [ ] `systemctl list-timers --all 2>&1 | grep -c '^pgbackrest-backup-'` returns **0** (no host systemd timers loaded — `systemctl list-timers` does not glob-expand its arguments, so let `grep` match the prefix)
 - [ ] `ls /etc/systemd/system/pgbackrest-backup-*.timer 2>/dev/null | wc -l` returns **0** (no installed unit files)
 
 If any check fails, run cleanup (operator action — sudo required only here):
@@ -523,7 +523,7 @@ exec su-exec 1000:1000 sh -c '
 
 ```cron
 # NT-V3 backup scheduler — all schedules in UTC (TZ=UTC env)
-# Edits to this file require: docker compose restart nt-v3-backup-scheduler
+# Edits to this file require: docker compose restart backup-scheduler
 # (busybox crond reads the file once at startup; no inotify watch.)
 
 # busybox crond honors KEY=value lines at file head — pass DOCKER_HOST and
@@ -603,7 +603,7 @@ services:
   # ... (existing services unchanged; in particular, nt-v3-docker-socket-proxy
   # keeps EXEC: 0 and stays on nautilus-net only)
 
-  nt-v3-backup-socket-proxy:
+  backup-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3
     container_name: nt-v3-backup-socket-proxy
     restart: unless-stopped
@@ -641,7 +641,7 @@ services:
       VERSION: "0"
       VOLUMES: "0"
 
-  nt-v3-backup-scheduler:
+  backup-scheduler:
     build: ./postgres/scheduler
     image: nt-v3-backup-scheduler:latest
     container_name: nt-v3-backup-scheduler
@@ -701,8 +701,8 @@ docker run --rm \
 
 #### 3g.9 — Bring up + verify
 
-- [ ] Build images: `docker compose build nt-v3-backup-scheduler`
-- [ ] Bring up: `docker compose up -d nt-v3-backup-socket-proxy nt-v3-backup-scheduler`
+- [ ] Build images: `docker compose build backup-scheduler` (service name; container_name remains `nt-v3-backup-scheduler`)
+- [ ] Bring up: `docker compose up -d backup-socket-proxy backup-scheduler`
 - [ ] Verify proxy reachable from scheduler:
       `docker exec nt-v3-backup-scheduler curl -s http://nt-v3-backup-socket-proxy:2375/_ping` returns `OK`
 - [ ] Verify exec works through dedicated proxy:

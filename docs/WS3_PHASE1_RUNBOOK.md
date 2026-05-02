@@ -712,7 +712,15 @@ For **Phase 4+** (when bridge cuts reads to NT-core canonical), drift becomes us
 ### T+24 h — graduation decision
 
 - [ ] All 8 acceptance criteria from runbook §"Phase 1 success → Phase 2 trigger" met
-- [ ] Stablecoin verification (PATCHES.md line 468): `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT\|USDC\|BUSD)$';` returns 0 rows. (Note: in markdown each pipe is escaped as `\|` so the table renders; the literal SQL passed to psql is `~* '(USDT|USDC|BUSD)$'` — PostgreSQL POSIX regex alternation, not a shell pipe.)
+- [ ] Stablecoin verification (PATCHES.md line 468):
+
+  ```sql
+  SELECT instrument_id
+    FROM "position"
+   WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$';
+  ```
+
+  Returns 0 rows. The fenced code block is verbatim — copy-paste straight into `psql`.
 - [ ] Document Phase 1 completion as CHANGELOG `[3.1.13]` entry
 - [ ] **Re-enable** cold-archive + hot-tier-trim crons (un-pause from pre-deploy step)
 - [ ] Run forward-mode cold-archive manually once to verify NT-core canonical tables now archive (or correctly skip; depends on data age)
