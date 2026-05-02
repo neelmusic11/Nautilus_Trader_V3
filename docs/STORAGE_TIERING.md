@@ -662,6 +662,24 @@ _Decision locked in 2026-04-30 after operator review._
 | Time-travel ("undo last hour") | `pgbackrest restore --target-time` | none for target |
 | Year-old data needed | read directly from `cold-archive/year=...` (no PG required) | none |
 
+### Stage 6 drill results — first run 2026-05-02
+
+All 5 drills exercised end-to-end against the live `nt-v3-postgres` cluster + cold-archive (no production downtime). Drills 1+2 used scratch path `/tmp/drill[12]-$(date +%s)` so the live cluster was never touched.
+
+| Drill | Date (UTC) | Time | Pass/Fail | Result |
+| --- | --- | --- | --- | --- |
+| 1 — primary corruption → pgBackRest restore (scratch cluster) | 2026-05-02 12:58 | **58 s** | ✅ PASS | 15,369,020 candles restored from latest full backup; live count 15,373,220 (delta 4,200 = fresh inserts during restore window — expected) |
+| 2 — `docker compose down -v` recovery (scratch project) | 2026-05-02 13:00 | **57 s** | ✅ PASS | Same restore flow on simulated post-`down -v` empty pgdata; same 15,369,020 candle count |
+| 3 — read 6-month-old candles directly from cold archive (no PG) | 2026-05-02 12:25 | **0.50 s** | ✅ PASS | candles 2025-01 partition (286,194 rows) decompressed via `zstd -dc \| python csv.DictReader`; row count + bytes match `cold_archive_log` exactly |
+| 4 — load 1 month from cold archive into staging table | 2026-05-02 12:31 | **2.3 s** | ✅ PASS | candles 2025-08 (403,722 rows) restored via `cold-restore.sh --insert-into candles_drill_staging --force`; SHA verified; restored count = audit-log expected exactly |
+| 5 — schema-drift detection (ALTER TABLE → re-archive → revert) | 2026-05-02 12:31 | **2 s** | ✅ PASS | `ALTER TABLE funding_rates ADD COLUMN drill_test_col_*` → P-7 force re-archive → `archive_version` 1→2, sidecar captured new column → `DROP COLUMN` → next-partition sidecar excludes column → live PG schema unmodified |
+
+All 5 drills well within their SLAs (drill 1 SLA < 5 min; drill 2 < 10 min; drill 3 < 30 s; drill 4 < 2 min; drill 5 < 1 min).
+
+**Drill 1+2 spec-gap fix** (caught at execute-time, will land in next PLAN edit): pgBackRest's auto-generated `postgresql.auto.conf` carries `restore_command = 'pgbackrest --pg1-path=/restore-target ...'` — but `/restore-target` is the PATH USED INSIDE the pgbackrest-restore container, not the runtime path. PG's startup recovery then calls that command, pgbackrest-archive-get tries to `chdir /restore-target`, fails. Fix: post-restore, sed `postgresql.auto.conf` to set `restore_command = 'pgbackrest --pg1-path=/var/lib/postgresql/data/pgdata --stanza=nt-v3 archive-get %f "%p"'` AND clear `archive_command = ''`. Bind-mount the live pgBackRest repo + config into the scratch container so the corrected restore_command can fetch WAL during recovery. Also: use `--type=immediate` so pgbackrest only restores up to the consistency point of the latest full backup (no need for diff/WAL replay through the entire chain).
+
+**Deployment-specific observation (Drill 2)**: the live `nt-v3-postgres` service uses ONLY host bind-mounts (no Docker volumes), so `docker compose down -v` is effectively a no-op for data persistence on this deployment. The drill confirms the recovery flow works on a **simulated** post-`down -v` empty pgdata. If a future architecture change introduces named Docker volumes, the drill becomes more meaningful.
+
 ## Disk budget
 
 | Component | Size |

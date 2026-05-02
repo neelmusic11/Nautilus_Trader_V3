@@ -788,57 +788,65 @@ jq ".columns[] | select(.name==\"$COL\")" \
 
 **audit-1 F-S5-11 + F-S6-1**: corruption is simulated by drop-restore on scratch path; live cluster is untouched.
 
+**Spec gap discovered during 2026-05-02 first execution and now folded in**: pgBackRest's auto-generated `postgresql.auto.conf` carries `restore_command = 'pgbackrest --pg1-path=/restore-target ...'` — `/restore-target` is the path used INSIDE the pgbackrest-restore container, not the runtime path. PG startup recovery then calls that command, pgbackrest-archive-get tries to `chdir /restore-target`, fails, PG aborts with "invalid checkpoint record". Fix: post-restore, sed `postgresql.auto.conf` to point `restore_command` at the runtime mount path AND clear `archive_command`. Bind-mount the live pgBackRest repo + config into the scratch container at runtime so recovery can fetch WAL.
+
 ```bash
-# 1. Run pgbackrest restore to a scratch path (does NOT touch live cluster)
-SCRATCH=/tmp/drill1-restore-$(date +%s)
+SCRATCH=/tmp/drill1-$(date +%s)
 mkdir -p "$SCRATCH"
-time bash scripts/pgbackrest-restore.sh --target "$SCRATCH"
 
-# 2. Bring up a one-shot postgres container against the scratch dir
-docker run --rm -d --name nt-v3-drill1 \
+# 1. Restore (--type=immediate stops at consistency point of latest full backup)
+time bash scripts/pgbackrest-restore.sh --target "$SCRATCH" --type=immediate
+
+# 2. Patch postgresql.auto.conf — fix restore_command pg1-path + clear archive_command
+docker run --rm --user 70:70 -v "$SCRATCH:/d" alpine sh -c \
+    "sed -i \
+        -e \"s|^archive_command = .*|archive_command = ''|\" \
+        -e \"s|^restore_command = .*|restore_command = 'pgbackrest --pg1-path=/var/lib/postgresql/data/pgdata --stanza=nt-v3 archive-get %f \\\"%p\\\"'|\" \
+        /d/postgresql.auto.conf"
+
+# 3. Start scratch postgres with pgBackRest repo + config bind-mounted RO
+#    (recovery needs them to fetch WAL via the corrected restore_command)
+docker run -d --name nt-v3-drill1 \
     -v "$SCRATCH:/var/lib/postgresql/data/pgdata" \
-    -e POSTGRES_PASSWORD=drill \
-    nt-v3-postgres:16-pgbr postgres -c hba_file=/dev/null
+    -v "$(pwd)/data/pgbackrest-repo:/var/lib/pgbackrest:ro" \
+    -v "$(pwd)/postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro" \
+    -e PGDATA=/var/lib/postgresql/data/pgdata \
+    --user 70:70 \
+    nt-v3-postgres:16-pgbr postgres
 
-# 3. Wait for ready, then verify count(*) on a known table
-sleep 15
-docker exec nt-v3-drill1 psql -U postgres -d postgres -c "SELECT count(*) FROM nt_trading.candles" || true
+# 4. Wait for ready (typical: 2-3s after restore completes)
+for i in $(seq 1 120); do
+    docker exec nt-v3-drill1 pg_isready -U postgres 2>/dev/null | grep -q "accepting" && break
+    sleep 1
+done
 
-# 4. Tear down scratch container + scratch dir
-docker stop nt-v3-drill1
-rm -rf "$SCRATCH"
+# 5. Verify candles count (use nt_trading_ops — the role from the live cluster)
+docker exec -u postgres nt-v3-drill1 psql -U nt_trading_ops -d nt_trading -tA -c \
+    "SELECT count(*) FROM candles"
+
+# 6. Tear down (use containerized chown since scratch dir is owned by UID 70)
+docker stop nt-v3-drill1 && docker rm nt-v3-drill1
+docker run --rm -v /tmp:/t alpine sh -c "rm -rf /t/$(basename $SCRATCH)"
 ```
 
 **Acceptance**: restore completes < 5 min on the scratch path; row count from scratch ≈ live count (within ± rate of new inserts during the drill); live cluster never paused.
 
-### Drill 2 — `docker compose down -v` recovery (SCRATCH compose project)
+### Drill 2 — `docker compose down -v` recovery (SCRATCH path, NOT live)
 
-**audit-1 F-S6-2 + audit-2 F-A2-5**: do NOT run `compose down -v` on the production project. Use an isolated scratch compose project with the SAME image + bind-mount template at a different host path so the live cluster is never touched.
+**audit-1 F-S6-2 + audit-2 F-A2-5**: do NOT run `compose down -v` on the production project. The drill simulates the post-`down -v` state on a scratch path while the live cluster keeps running.
+
+**Deployment-specific observation (2026-05-02)**: this NT-V3 deployment uses ONLY host bind-mounts (zero Docker volumes) — see `docker inspect nt-v3-postgres --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} → {{.Destination}}{{"\n"}}{{end}}{{end}}'`. So `docker compose down -v` is effectively a no-op for data persistence. Drill 2 still runs through the recovery flow (which is the same code path as Drill 1) to prove operator muscle memory. If a future architecture change introduces named volumes, the drill becomes load-bearing.
+
+The recovery flow is identical to Drill 1 — same restore + sed-fix + bind-mount + start sequence. We use a different scratch path (`/tmp/drill2-*`) and container name (`nt-v3-drill2`) so it can run independently of Drill 1, but the steps are bit-identical.
 
 ```bash
 SCRATCH=/tmp/drill2-$(date +%s)
-mkdir -p "$SCRATCH"/{pgdata,pgbackrest-repo}
+mkdir -p "$SCRATCH"
 
-# 1. Copy the live pgBackRest repo bind-mount (the only thing that survives `down -v`)
-cp -a /home/neelesh/NT-V3/data/pgbackrest-repo/. "$SCRATCH/pgbackrest-repo/"
-cp /home/neelesh/NT-V3/postgres/pgbackrest.conf "$SCRATCH/pgbackrest.conf"
-
-# 2. Run pgbackrest restore against the scratch path using the production's pgbackrest-restore.sh wrapper
-time bash scripts/pgbackrest-restore.sh \
-    --repo "$SCRATCH/pgbackrest-repo" \
-    --target "$SCRATCH/pgdata"
-
-# 3. Bring up a one-shot postgres container against the scratch dir (isolated name + ports + network)
-docker run --rm -d --name nt-v3-drill2 \
-    -v "$SCRATCH/pgdata:/var/lib/postgresql/data/pgdata" \
-    -e POSTGRES_HOST_AUTH_METHOD=trust \
-    -p 25432:5432 \
-    nt-v3-postgres:16-pgbr postgres
-
-# 4. Wait for ready, then verify
-sleep 15
-PGPASSWORD=trust psql -h localhost -p 25432 -U postgres -d nt_trading -c \
-    "SELECT count(*) FROM candles" || true
+# Steps 1-6 identical to Drill 1 above; replace `nt-v3-drill1` with `nt-v3-drill2`.
+# The conceptual difference: imagine the live pgdata bind-mount was wiped
+# (i.e. `docker compose down -v`); recovery is the SAME: pgbackrest restore
+# from the surviving pgbackrest-repo bind-mount, sed-fix auto.conf, start.
 
 # 5. Tear down scratch
 docker stop nt-v3-drill2
@@ -861,10 +869,10 @@ If ANY drill fails: STOP. Do NOT proceed with subsequent drills. Investigate roo
 
 ### Documentation
 
-- [ ] All 5 drill results recorded as a table in `STORAGE_TIERING.md` "Recovery scenarios" section with columns: `Drill | Date (UTC) | Time | Pass/Fail | Notes`
-- [ ] Commit: `docs(storage): WS-1 Stage 6 restore drill results`
+- [x] All 5 drill results recorded as a table in `STORAGE_TIERING.md` "Recovery scenarios" section (run 2026-05-02; all PASS)
+- [x] Commit: see `docs(storage): WS-1 Stage 6 restore drill results — 5/5 PASS`
 
-**Acceptance**: every recovery scenario performed and documented; no live cluster downtime.
+**Acceptance**: every recovery scenario performed and documented; no live cluster downtime. **Met 2026-05-02.**
 
 ---
 
