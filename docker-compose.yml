@@ -33,6 +33,17 @@ networks:
     name:   nt-v3-nautilus-net
   strategy-net:
     external: true   # shared trust zone for strategy ↔ manager IPC
+  # WS-1 Stage 3g v2.6 (2026-05-02): private network for the dedicated
+  # backup-socket-proxy + scheduler. `internal: true` removes the default
+  # gateway — no external internet access from this network — and
+  # explicitly compartmentalizes the EXEC=1 trust boundary. Only the two
+  # services on this network (nt-v3-backup-socket-proxy, nt-v3-backup-
+  # scheduler) can reach each other; nothing else in the stack can reach
+  # the EXEC-allowing proxy. See docs/STORAGE_TIERING.md §Layer 2.
+  backup-net:
+    driver: bridge
+    name:   nt-v3-backup-net
+    internal: true
 
 # ── Docker secrets ────────────────────────────────────────────────────────────
 secrets:
@@ -269,6 +280,129 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+  # ── Backup socket-proxy — DEDICATED, EXEC=1, on private backup-net only ───
+  # WS-1 Stage 3g v2.6 (2026-05-02): the existing docker-socket-proxy keeps
+  # EXEC=0 for nautilus-net (its security comment at line 248 still holds).
+  # The backup-scheduler container needs `docker exec` for pgBackRest backups,
+  # so we provision a SECOND, dedicated proxy with EXEC=1 — but isolate it
+  # on a private internal network where ONLY the scheduler can reach it.
+  # Nothing else in the stack is on backup-net, so the trust expansion is
+  # compartmentalized. See docs/STORAGE_TIERING.md §Layer 2 for the trust
+  # boundary diagram.
+  backup-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    container_name: nt-v3-backup-socket-proxy
+    restart: unless-stopped
+    networks:
+      - backup-net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      LOG_LEVEL: warning
+      # Allowlisted ops — minimal set the scheduler needs:
+      CONTAINERS: 1   # GET /containers/json — `docker ps`, identify nt-v3-postgres
+      EXEC:       1   # POST /containers/{id}/exec — the actual reason this proxy exists
+      POST:       1   # required for any POST endpoint (exec is one of them)
+      # Docker-cli probes during connection setup — without these, clients
+      # fail before exec runs:
+      EVENTS:     1   # GET /events stream
+      PING:       1   # GET /_ping
+      # Everything else explicitly OFF (defense in depth):
+      AUTH:           0
+      BUILD:          0
+      COMMIT:         0
+      CONFIGS:        0
+      DISTRIBUTION:   0
+      IMAGES:         0
+      INFO:           0
+      NETWORKS:       0
+      NODES:          0
+      PLUGINS:        0
+      SECRETS:        0
+      SERVICES:       0
+      SESSION:        0
+      SWARM:          0
+      SYSTEM:         0
+      TASKS:          0
+      VERSION:        0
+      VOLUMES:        0
+      ALLOW_RESTARTS: 0
+      ALLOW_START:    0
+      ALLOW_STOP:     0
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:2375/_ping || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    tmpfs:
+      - /run
+    mem_limit: 64m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ── Backup scheduler — owns ALL NT-V3 scheduled work ──────────────────────
+  # WS-1 Stage 3g v2.6 (2026-05-02): replaces host systemd timers + host
+  # crontab entries. busybox crond runs as PID 1 root inside; each cron job
+  # invocation is wrapped by /opt/scheduler-run.sh which uses flock + su-exec
+  # to drop to UID 1000:1000 before invoking the actual job. Files written
+  # through bind-mounts end up operator-owned. See docs/STORAGE_TIERING.md
+  # §Layer 2 + docs/WS1_STAGE_2_3_PLAN.md §Stage 3g for full design rationale.
+  #
+  # Networks: nautilus-net for pg-backup.sh → manager API; backup-net for
+  # docker exec via the dedicated backup-socket-proxy.
+  backup-scheduler:
+    build:
+      context: ./postgres/scheduler
+      dockerfile: Dockerfile
+    image: nt-v3-backup-scheduler:latest
+    container_name: nt-v3-backup-scheduler
+    restart: unless-stopped
+    networks:
+      - nautilus-net   # pg-backup.sh hits nt-v3-manager API
+      - backup-net     # docker exec via nt-v3-backup-socket-proxy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backup-socket-proxy:
+        condition: service_healthy
+    environment:
+      DOCKER_HOST: tcp://nt-v3-backup-socket-proxy:2375
+      TZ: UTC
+      # disk-watch.sh defaults DISK_WATCH_MOUNT to /home/neelesh which
+      # doesn't exist inside the scheduler container. Point it at the
+      # bind-mounted /opt/nt-v3 instead — same underlying host filesystem
+      # because /opt/nt-v3 → /home/neelesh/NT-V3 is the bind-mount, and
+      # `df` reports the filesystem the path lives on.
+      DISK_WATCH_MOUNT: /opt/nt-v3
+    volumes:
+      - ./postgres/scheduler/crontab:/etc/crontabs/root:ro
+      - ./postgres/scheduler/logrotate.conf:/etc/logrotate.conf:ro
+      - ./scripts:/opt/nt-v3/scripts:ro
+      - ./secrets:/opt/nt-v3/secrets:ro
+      - ./backups:/opt/nt-v3/backups
+      - ./logs/backups:/opt/nt-v3/logs/backups
+    working_dir: /opt/nt-v3
+    healthcheck:
+      # B6 (silent backup-not-firing) defense: heartbeat at line `*/5
+      # touch /tmp/crond.alive` keeps mtime fresh while crond is alive.
+      # If crond stalls or dies, mtime exceeds 10 min → healthcheck fails
+      # → container marked unhealthy → restart: unless-stopped resurrects.
+      test: ["CMD-SHELL", "find /tmp/crond.alive -mmin -10 | grep -q . || exit 1"]
+      interval: 60s
+      timeout: 5s
+      start_period: 5m
+      retries: 3
+    mem_limit: 128m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ── Telegram Relay — events → Telegram + bot commands + kill switch ───────
   # Listens on PG NOTIFY `nautilus_events`, formats + sends to Telegram, accepts
