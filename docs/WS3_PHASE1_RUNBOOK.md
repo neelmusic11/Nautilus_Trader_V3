@@ -626,10 +626,14 @@ For **Phase 4+** (when bridge cuts reads to NT-core canonical), drift becomes us
 
 **Verification on canary**:
 
-- [ ] Stop `nt-v3-postgres`; start `nt-v3-ns4dca-ctl`. Expected: strategy logs show "[CachePG init] attempt N/5" lines, no panic, no immediate process exit.
-- [ ] Start `nt-v3-postgres`; observe within 10 s the worker connects and resumes writes (compare row counts in `"order"` / `"position"` before vs after).
+Patch 04 caps the init retry at 5 attempts × 2 s = 10 s ceiling, after which the
+`process_commands` task exits cleanly and the channel-sender path observes
+`SendError`. The smoke test must stay inside that 10 s window OR add an
+explicit recovery step — there's no auto-retry past exhaustion.
 
-### Tier 2 — structured drop log (B-4 observability)  ✅ APPLIED at `97dafd4`
+- [ ] **Path A (within retry window)**: stop `nt-v3-postgres`; start `nt-v3-ns4dca-ctl`. Within 10 s, bring `nt-v3-postgres` back up. Expected: strategy logs show `"[CachePG init] attempt N/5"` retry lines, no panic, then exactly one success line and writes resume. Compare row counts in `"order"` / `"position"` before vs after.
+- [ ] **Path B (past retry window)**: stop `nt-v3-postgres`; start `nt-v3-ns4dca-ctl`. Wait > 10 s so the retry loop exhausts. Expected: strategy logs show all 5 `"[CachePG init] attempt N/5"` lines and a clean task exit (no panic, no traceback). Bring PG back. Then **restart** `nt-v3-ns4dca-ctl` (`docker compose restart nt-v3-ns4dca-ctl`) — the dead channel only resolves on restart, not on PG returning. Confirm writes resume after the restart.
+- [ ] Both paths: no `panicked at 'called \`Result::unwrap()\` on an \`Err\` value'` lines in the strategy log (that was the pre-Patch-04 failure mode).
 
 - [x] `cmd_type_str(&DatabaseQuery) -> &'static str` helper added
 - [x] `sqlx_pgcode(&anyhow::Error) -> Option<&str>` helper added

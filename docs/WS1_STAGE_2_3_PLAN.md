@@ -419,7 +419,7 @@ host files; routes `docker exec` through a NEW dedicated proxy
 Verify NO pre-existing host scheduler state would race with the new container:
 
 - [ ] `crontab -l 2>/dev/null | grep -E 'nt-v3-(pg-backup|disk-watch)' | wc -l` returns **0** (host cron entries removed)
-- [ ] `systemctl list-timers --all 2>&1 | grep -c '^pgbackrest-backup-'` returns **0** (no host systemd timers loaded — `systemctl list-timers` does not glob-expand its arguments, so let `grep` match the prefix)
+- [ ] `systemctl list-timers --all 2>&1 | grep -c 'pgbackrest-backup-'` returns **0** (no host systemd timers loaded — `systemctl list-timers` formats unit names in the UNIT column rather than at line start, so the `grep` pattern is unanchored and matches the substring anywhere on the line)
 - [ ] `ls /etc/systemd/system/pgbackrest-backup-*.timer 2>/dev/null | wc -l` returns **0** (no installed unit files)
 
 If any check fails, run cleanup (operator action — sudo required only here):
