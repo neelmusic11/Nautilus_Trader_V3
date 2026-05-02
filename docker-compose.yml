@@ -386,6 +386,12 @@ services:
       - ./secrets:/opt/nt-v3/secrets:ro
       - ./backups:/opt/nt-v3/backups
       - ./logs/backups:/opt/nt-v3/logs/backups
+      # WS-1 Stage 4 v3: CSV+zstd cold-tier archive output (bind-mounted host
+      # dir; survives `docker compose down -v`). User-overridable via
+      # NT_V3_COLD_ARCHIVE_PATH in .env. Pre-created chown 1000:1000 by
+      # scripts/setup-host-dirs.sh so cold-archive.sh can write as UID 1000
+      # (no root operations required — see PLAN §4c P-9 decision pin).
+      - ${NT_V3_COLD_ARCHIVE_PATH:-./data/cold-archive}:/opt/nt-v3/cold-archive:rw
     working_dir: /opt/nt-v3
     healthcheck:
       # B6 (silent backup-not-firing) defense: heartbeat at line `*/5

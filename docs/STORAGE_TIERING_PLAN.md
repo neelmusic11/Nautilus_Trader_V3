@@ -16,7 +16,7 @@ _Branch: `Test`_
 | Stages done | Stage 1 (WAL kill) ✅ |
 | Next stage | Stage 2 — Hot-tier retention policy |
 | Hard sync gate before Stage 2 | **WS-2 Stage 5 (drop dead PG tables) gate REMOVED 2026-05-01.** Gate was aborted after verification revealed all four tables are still live; see [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md#stage-5--drop-dead-pg-tables--re-scoped-2026-05-01-not-executed-in-ws-2) for details. WS-1 Stage 2 is no longer gated by Stage 5; retention plan treats these as zero-row audit tables (no-op). |
-| WS-3 forward dep (Stage 2 + 4) | When WS-3 Phase 1 enables NT-core's `CachePostgresDatabase`, new tables `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` will appear in this PG cluster. **Stage 2 retention rules and Stage 4 Parquet writer table list MUST include them.** Coordinate ordering: WS-1 Stage 3 (pgBackRest) lands before WS-3 Phase 1 so coverage is automatic from day 1; Stage 2 retention and Stage 4 Parquet are extended in WS-3 Phase 1 (5-line config additions). |
+| WS-3 forward dep (Stage 2 + 4) | When WS-3 Phase 1 enables NT-core's `CachePostgresDatabase`, new tables `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` will appear in this PG cluster. **Stage 2 retention rules and Stage 4 CSV+zstd cold-archive table list MUST include them.** Coordinate ordering: WS-1 Stage 3 (pgBackRest) lands before WS-3 Phase 1 so coverage is automatic from day 1; Stage 2 retention and Stage 4 cold-archive are extended in WS-3 Phase 1 (5-line config additions; predicates added to §4d table). |
 | Resume command | `git checkout Test && git log -1 --oneline a2eceba` to confirm baseline |
 
 Each stage is one focused commit. Mark items as done by replacing `[ ]` with `[x]`.
@@ -58,10 +58,10 @@ Trim time-series tables to 180 days, keep operational tables, leave `portfolio_s
   - [ ] Skip `portfolio_stats` (persistent per user)
   - [ ] VACUUM ANALYZE the trimmed tables
   - [ ] Log row counts before+after to PG audit table
-- [ ] **Verification gate**: Stage 4 cold-archive must successfully tier rows to Parquet **before** trim runs (verify-before-destroy)
-- [ ] Add cron line to `scripts/install-backup-cron.sh`: `30 3 * * * scripts/hot-tier-trim.sh` (after cold-archive at 03:00)
+- [ ] **Verification gate**: Stage 4 cold-archive must successfully tier rows to CSV+zstd **before** trim runs (verify-before-destroy via §4f pre-flight CTE)
+- [ ] Add cron line to `postgres/scheduler/crontab`: `30 5 * * * /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh` (05:30 UTC — 3.5 h after cold-archive at 02:00 UTC; gives the 04:00 UTC freshness-check time to surface a silent 02:00 UTC failure before any DELETE runs)
 - [ ] Dry-run the trim with `--dry-run` flag — print row counts, no DELETE
-- [ ] First real run: trim only after Stage 4 verifies Parquet writes
+- [ ] First real run: trim only after Stage 4 verify-before-destroy CTE returns 0 rows (i.e. every eligible partition has a `cold_archive_log` row with matching `rows_archived`)
 - [ ] Commit: `feat(storage): hot-tier retention policy (180d for time-series)`
 
 **Acceptance:** dry-run prints expected row counts; nightly cron entry present; trim only runs after cold-archive succeeds.
@@ -241,17 +241,19 @@ verification checklist.
 
 ---
 
-## Stage 4 — Cold-tier Parquet writer
+## Stage 4 — Cold-tier CSV+zstd writer (v3 PG-native)
 
-Append-only tool-independent archive. Runs nightly on host, writes to user-configurable path.
+**v3 (2026-05-02)**: writer is `psql COPY ... TO STDOUT (FORMAT csv, HEADER)` piped through `zstd -19 --long`. No pandas, no pyarrow, no DuckDB. Replaces the v1 (pandas+pyarrow, ~200 MB image bloat + OOM risk) and v2 (DuckDB, conflicts with PG-native architecture) drafts. See [`STORAGE_TIERING.md` Layer 3 v3](STORAGE_TIERING.md) for the full architecture and [`STORAGE_TIERING.md` rejection table](STORAGE_TIERING.md#why-other-options-were-rejected) for the v1/v2 decision rationale.
+
+Twelve audit findings (F4-1 through F4-12) addressed in this design — see "Verify-before-destroy contract" (4f) + "Failure-mode coverage" (4g) below.
 
 ### 4a. Config plumbing
 
 - [ ] Add `NT_V3_COLD_ARCHIVE_PATH` to `.env.example` with default `${REPO_ROOT}/data/cold-archive`
-- [ ] Edit `scripts/start.sh`: prompt for path on first run if unset
-- [ ] Edit `scripts/start.sh`: write chosen path back to `.env`
-- [ ] Edit `scripts/setup-host-dirs.sh`: `mkdir -p` the cold-archive path
-- [ ] Edit `docker-compose.yml`: bind-mount cold-archive path into manager (read-only enough for restore)
+- [ ] Edit `scripts/start.sh`: prompt for path on first run if unset; write chosen path back to `.env`
+- [ ] Edit `scripts/setup-host-dirs.sh`: `_create_owned ./data/cold-archive "$MGR_UID" "$MGR_GID" 750` (matches the existing dir-creation pattern in that file; ensures UID 1000:1000 ownership so cold-archive.sh can write without root — P-9 enforcement)
+- [ ] Edit `docker-compose.yml` (`backup-scheduler` service): bind-mount `${NT_V3_COLD_ARCHIVE_PATH:-./data/cold-archive}:/opt/nt-v3/cold-archive` (read-write for the writer) — **DONE 2026-05-02** in audit-2 D-4 patch
+- [ ] **Operator step (audit-2 F-AUDIT2-4 / Item 10)**: create `secrets/.pgpass.cold-archive` on the host with mode 0600, single line content `nt-v3-postgres:5432:nt_trading:nt_trading_ops:<password>` (replace `<password>` with the value of `NT_TRADING_OPS_PG_PASSWORD` from `.env`). The file is consumed read-only by cold-archive.sh via `PGPASSFILE` env-var (P-8); not auto-created — operator must materialize it before first scheduler bring-up. Add a check to `scripts/start.sh`: if `secrets/.pgpass.cold-archive` is absent or has wrong mode, prompt + create with 0600.
 
 ### 4b. Audit table
 
@@ -259,46 +261,358 @@ Append-only tool-independent archive. Runs nightly on host, writes to user-confi
 
   ```sql
   CREATE TABLE IF NOT EXISTS cold_archive_log (
-    id BIGSERIAL PRIMARY KEY,
-    table_name TEXT NOT NULL,
-    partition_key TEXT NOT NULL,
-    rows_archived BIGINT NOT NULL,
-    bytes_written BIGINT NOT NULL,
-    parquet_sha256 TEXT NOT NULL,
-    archived_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (table_name, partition_key)
+      id                    BIGSERIAL   PRIMARY KEY,
+      table_name            TEXT        NOT NULL,
+      partition_key         DATE        NOT NULL,         -- first-of-month, e.g. '2025-08-01'
+      rows_archived         BIGINT      NOT NULL,
+      csv_zst_bytes         BIGINT      NOT NULL,
+      csv_zst_sha256        TEXT        NOT NULL,         -- hex sha256 of data.csv.zst (P-2)
+      predicate_used        TEXT        NOT NULL,         -- exact WHERE clause text (R-2 drift comparison)
+      predicate_canonical_v INT         NOT NULL DEFAULT 1, -- §4d canonical predicate version writer used
+      archived_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+      archive_version       INT         NOT NULL DEFAULT 1, -- bumped on row-count drift OR schema mismatch (P-3)
+      UNIQUE (table_name, partition_key)
   );
+
+  CREATE INDEX IF NOT EXISTS idx_cold_archive_log_archived_at
+      ON cold_archive_log (archived_at DESC);
   ```
 
-### 4c. Writer
+  - On row-count drift the writer uses `INSERT ... ON CONFLICT (table_name, partition_key) DO UPDATE` to bump `archive_version` and refresh `csv_zst_sha256` (F4-2 fix).
+  - `predicate_canonical_v` (audit-2 F-IMPL2-4 fix): the writer records which version of the §4d canonical predicate text it used. R-2 drift detection compares this against the live `PREDICATE_CANONICAL_VERSIONS` table baked into `cold-archive.sh` (a bash associative array seeded from §4d). On mismatch, the writer bumps `archive_version` AND `predicate_canonical_v`, re-emits the partition under the new predicate, logs WARNING + Telegram alert.
+  - **`reconciliation_log` is tracked the same way as every other table** — `(table_name='reconciliation_log', partition_key='YYYY-MM-01')` rows in this same audit table; no separate column or schema needed (D-5 decision).
 
-- [ ] Write `scripts/cold-archive.sh` (or `.py` — Python is cleaner for Parquet):
-  - [ ] for each tiered table:
-    - [ ] determine months not yet in `cold_archive_log`
-    - [ ] for each missing month: `COPY ... TO STDOUT FORMAT csv` → pandas → `to_parquet` (zstd)
-    - [ ] verify written file: row count match, SHA256
-    - [ ] insert row into `cold_archive_log`
-  - [ ] update `_archive_manifest.json` (top-level summary)
-- [ ] Dry-run flag: `--dry-run` lists what would be written without touching disk
-- [ ] Cron line: `0 3 * * *` (before hot-tier trim at 03:30)
+### 4c. Writer (`scripts/cold-archive.sh`)
 
-### 4d. Restore
+Bash, ~150 lines. Invoked from `nt-v3-backup-scheduler` crontab via `/opt/scheduler-run.sh` (uniform locking + privilege-drop + per-job log redirect).
 
-- [ ] Write `scripts/cold-restore.sh`:
-  - [ ] args: `--table NAME --from YYYY-MM-DD --to YYYY-MM-DD [--into TARGET_TABLE]`
-  - [ ] enumerate matching Parquet partitions
-  - [ ] CREATE TEMP TABLE → COPY FROM Parquet → optional INSERT INTO real table
-  - [ ] safety: never overwrite hot tier without `--force`
+#### 4c.0 Decisions pinned (audit-2, 2026-05-02)
 
-### 4e. Verify
+These eleven decisions were locked in by the second adversarial audit and turn every "we'll figure it out at code-time" into a documented invariant. Implementers MUST follow these; deviations require a doc edit first.
 
-- [ ] Run cold-archive once manually
-- [ ] Confirm Parquet files exist with expected row counts
-- [ ] Read one back with `python -c "import pandas; print(pandas.read_parquet(...).shape)"`
-- [ ] Run cold-restore for a small range, confirm rows arrive in temp table
-- [ ] Commit: `feat(storage): cold-tier Parquet archive + user-configurable path`
+| # | Decision | Rationale |
+| - | --- | --- |
+| **P-1** | `--backfill` is **unbounded** (scans ALL eligible months not in audit log) and idempotent on re-run | First-run safety; the audit-log filter naturally caps work to gaps |
+| **P-2** | `csv_zst_sha256` is the SHA-256 of the **`.csv.zst` file bytes**, not the inner CSV | Matches what we actually store; cheap to compute via `sha256sum` |
+| **P-3** | `archive_version` is bumped on **row-count drift OR schema mismatch** vs the **partition-specific** prior `_schema.json` (whichever fires first; if no prior `_schema.json` exists for that partition, treat as match — first archive of a partition never bumps version). audit-2 F-INVAR-5: comparison target is the same `(table, month)` partition's own prior sidecar — NOT the most-recent sidecar across all partitions of the table | Catches the "ALTER TABLE adds column" case T9 covers — column would silently disappear if only row-count drift triggered re-archive. Per-partition target lets a re-archived 2025-06 partition record schema-v1 while a 2026-04 partition records schema-v2 in the same table without false drift alarms. |
+| **P-4** | Partial-failure exit code: **`rc=2`** if any partition fails. Audit rows written for the successes; failures logged. The 05:30 UTC trim CTE will detect the gap and abort. | Single source of truth — Diagram A line 399 contradiction is removed |
+| **P-5** | Log path: `/opt/nt-v3/logs/backups/cold-archive.log` (`scheduler-run.sh` redirect; weekly logrotate) | Matches existing scheduler-run convention (one log per job-name) |
+| **P-6** | `cold-restore.sh` default: **`--temp-only`** if neither `--temp-only` nor `--insert-into` passed. **Error** if both passed | Verify-before-destroy on the read side: nothing the operator does at the prompt can mutate live data without explicit `--insert-into` |
+| **P-7** | Manual `--table T --partition P` mode **forces** re-archive (bumps `archive_version` regardless of drift) | Manual invocation is an explicit operator action; idempotency is for cron, not for fixes |
+| **P-8** | psql connection: **direct TCP** `psql -h nt-v3-postgres -U nt_trading_ops -d nt_trading` over `nautilus-net`. Auth via **`PGPASSFILE=/opt/nt-v3/secrets/.pgpass.cold-archive`** env-var (NOT `~/.pgpass`, because `su-exec 1000:1000` does not set HOME in the alpine scheduler container — `~` would resolve to `/` or worse). Host file mode **0600**, format `nt-v3-postgres:5432:nt_trading:nt_trading_ops:<password>` | No `docker exec` for SQL; the EXEC=1 proxy is reserved for `pgbackrest backup` only. PGPASSFILE is the documented PostgreSQL pattern for non-interactive password supply (postgres.org/docs/16/libpq-pgpass.html). |
+| **P-9** | UID/GID: writer runs entirely as **1000:1000** via `scheduler-run.sh`'s `su-exec`; **no root operations**. `setup-host-dirs.sh` pre-creates `/opt/nt-v3/cold-archive` chown 1000:1000 | Matches every other scheduler job; no privilege escalation surface |
+| **P-10** | `flock` conflict exit code: **`99`** (matches existing `scheduler-run.sh --conflict-exit-code 99`). Diagram A's "exit 75 if held" is wrong and gets corrected | One number, one meaning, fleet-wide |
+| **P-11** | Atomic write: `fsync(2)` of the `.tmp` file + parent dir (via `python3 -c 'os.fsync(...)'` or `sync /tmp/.data.csv.zst.tmp`'s file-arg form on alpine), **not** global `sync(2)` | File-level durability is enough; whole-fs flush penalises the rest of the host |
 
-**Acceptance:** nightly run produces Parquet files; manifest updates; restore round-trip works; start.sh prompts on first run.
+Pre-flight (F4-4 + F4-9, plus R-1 first-run guard):
+
+- [ ] **R-1 first-run + coverage guard** (audit-2 F-INVAR-4 + audit-3 F-AUDIT3-15 fix): on every invocation, runs the same eligible-months CTE that §4f uses, **per retention-listed table**, and counts how many `(t, m)` pairs are missing from `cold_archive_log`. The "fresh enough for forward mode to heal" window is **`max(per-table retention)`** — currently **365 days** (live_trades; bumps if any retention window grows). Hardcoded constant `R1_FORWARD_HEAL_DAYS=$(get_max_retention_days)` derived at runtime from a bash array seeded by §4d, NOT a literal `18 months` (audit-3 F-AUDIT3-15: literal constants drift away from §4d Layer-1 retention).
+
+  Cases:
+  - **0 gaps + audit log non-empty** → proceed in forward mode (default).
+  - **Gaps that all fall inside last `R1_FORWARD_HEAL_DAYS`** → proceed in forward mode (default mode picks them up on this or next run; per-table eligible months window is taller than this constant).
+  - **Gaps older than `R1_FORWARD_HEAL_DAYS` OR audit log empty**, AND `--backfill` not in `$@` → **abort with `rc=9`** and log: `"audit log has <N> coverage gaps older than R1_FORWARD_HEAL_DAYS=<val> days for tables [t1, t2, ...]; --backfill required to plug them. (P-1; F-INVAR-4: forward-only mode silently skips deep history.)"`. This closes the foot-gun where `cold-archive.sh --backfill --table T --partition P` (single partition) populates the audit log with one row, then forward mode silently skips all other historical months.
+
+- [ ] **R-1 audit-table-missing graceful handling** (audit-3 F-RECOV-4 fix): the very first SELECT in R-1 may hit `ERROR: relation "cold_archive_log" does not exist` after a pgBackRest PITR to a time before the table existed, OR on a cluster that pre-dates Stage 4 deployment. Detect the SQLSTATE 42P01 (`undefined_table`), log INFO `"cold_archive_log absent — applying postgres/init/31_cold_archive_log.sql idempotently"`, then `psql -f /opt/nt-v3/postgres/init/31_cold_archive_log.sql` (the DDL uses `CREATE TABLE IF NOT EXISTS`, so re-applying is safe). Re-run the SELECT. If that ALSO fails, abort with `rc=12` and the original error.
+
+- [ ] **`.pgpass` startup validation** (audit-3 F-OPS-3 fix): before any psql call, `[[ -f /opt/nt-v3/secrets/.pgpass.cold-archive ]]` and `[[ "$(stat -c '%a' /opt/nt-v3/secrets/.pgpass.cold-archive)" == "600" ]]`; otherwise abort `rc=11` with: `"PGPASSFILE missing or wrong mode (want 0600). See PLAN §4a operator step."`. Telegram alert via existing relay so silent failure is impossible (the file's absence currently makes only the 04:00 freshness-check + 05:30 trim CTE fire-drill, with 8 h delay).
+
+- [ ] **Auth-error Telegram alert** (audit-3 F-AUDIT3-5 fix): if any psql exits with stderr matching `password authentication failed|FATAL.*role.*does not exist`, escalate to Telegram via existing relay (`curl -X POST` to nt-v3-telegram-relay) with message `"cold-archive auth FAIL — rotate .pgpass.cold-archive per OPERATIONS.md"` BEFORE the script exit. Otherwise the failure surfaces only via the 05:30 trim abort whose message says nothing about auth.
+- [ ] Fail-closed: every retention-listed table MUST be in `ARCHIVE_TABLES`; abort `rc=3` if not (defends WS-3 Phase 1 silent miss)
+- [ ] Script-level `flock --conflict-exit-code 99 /var/lock/nt-v3-cold-archive.lock` (defends manual + cron concurrent invocations; P-10)
+- [ ] Free-space check: refuse to start with `rc=4` if `df /opt/nt-v3/cold-archive` < 2× expected output
+- [ ] **Write-probe** (audit-4 F-BOUND-7): `touch /opt/nt-v3/cold-archive/.write-probe && rm -f /opt/nt-v3/cold-archive/.write-probe` — abort with `rc=4` and log `"cold-archive root not writable as UID 1000:1000 — re-run scripts/setup-host-dirs.sh and verify chown 1000:1000"` if the probe fails. Defends against the case where `data/cold-archive` got `rm -rf`'d on the host and Docker auto-recreated it root-owned.
+- [ ] **PG transaction-timeout pre-flight** (audit-4 F-AUDIT4-2): `psql -tA -c "SHOW idle_in_transaction_session_timeout"` — if non-zero AND < 1800000 (= 30 min in ms), log WARNING `"cluster idle_in_transaction_session_timeout=<val> is below recommended 30 min for slow zstd-19 streams; partition aborts may surface as transient rc=2"`. Doesn't block the run; informational.
+- [ ] **PG connection-slot pre-flight** (audit-4 F-BOUND-5): on `--backfill` mode only, probe `(SHOW max_connections) - (SELECT count(*) FROM pg_stat_activity)` — if available slots < 15, abort `rc=4` with `"only <N> connection slots free; --backfill needs ~15. Retry off-peak or raise PG max_connections."`
+
+Main loop (per (table, month), isolated try/except — F4-5):
+
+- [ ] Determine partitions to archive — backfill mode (`--backfill`) returns ALL eligible months not in audit log (P-1 unbounded); forward mode (default) gap-fills the months covered by the last `R1_FORWARD_HEAL_DAYS` days (= 365 days at present → ≈ last 12-13 monthly partitions per table). Audit-4 F-AUDIT4-7 + F-CONTRA-2: replaces stale "18 months" wording. Idempotent on re-run.
+- [ ] **Live row-count vs `cold_archive_log.rows_archived` comparison** → re-archive if drift (F4-2)
+- [ ] **Schema comparison vs prior `_schema.json`** (P-3) → if column set differs from `information_schema.columns`, re-archive AND bump `archive_version` (covers T9 ADD COLUMN case)
+- [ ] **R-2 predicate drift check** (audit-3 F-AUDIT3-6 disambiguation): TWO comparisons run in parallel: (1) `cold_archive_log.predicate_canonical_v < PREDICATE_CANONICAL_VERSIONS[$T]` (cheap integer, definitive — bumped by hand whenever §4d is edited); (2) `cold_archive_log.predicate_used != $current_predicate_text` (whitespace-insensitive after `tr -s ' \n\t' ' '`). EITHER triggers re-archive (bumps `archive_version` AND syncs `predicate_canonical_v`). The integer is the source of truth; the text comparison is a safety net catching the case where someone edits the bash array but forgets to bump the version. On mismatch, **log WARNING + Telegram alert** (`PREDICATE DRIFT: $T canonical_v=stored→current=...; archived with '$old' but §4d now says '$new'`); proceed with new predicate. Catches §4d edits that didn't propagate to the writer.
+- [ ] Atomic write: `psql --single-transaction -v ON_ERROR_STOP=1` BEGIN ISOLATION LEVEL REPEATABLE READ → `\COPY (SELECT * FROM $T WHERE $predicate ORDER BY $partition_col) TO STDOUT WITH (FORMAT csv, HEADER true, FORCE_QUOTE *)` → pipe to **`zstd -19 --long=24 -T2 -o $FINAL_DIR/.data.csv.zst.tmp`** (audit-3 F-OPS-1: `--long=24` caps the decompression window at 16 MB so the writer fits comfortably under the scheduler container's `mem_limit: 128m`; default `--long` is `--long=27` = 128 MB which would OOM the container under load. Compression ratio loss vs `--long=27` is < 2 % on real candles data) → **fsync the .tmp file + parent dir (P-11)** → `mv -f $FINAL_DIR/.data.csv.zst.tmp $FINAL_DIR/data.csv.zst`. **audit-4 F-AUDIT4-1 fix**: tmpfile is in the SAME directory as the final path (i.e. inside the bind-mount, NOT in `/tmp` which is tmpfs). Cross-FS `mv` is NOT atomic (it degrades to copy + unlink, vulnerable to mid-write kill-9 leaving a half-written file at FINAL); same-dir `mv` is the rename(2) syscall which is atomic on ext4 / xfs / btrfs.
+- [ ] **`_schema.json` sidecar** (D-7 schema below) emitted next to `data.csv.zst`
+- [ ] `csv_zst_sha256` computed via `sha256sum data.csv.zst | cut -d' ' -f1` (P-2)
+- [ ] `csv_zst_bytes` computed via `stat -c%s data.csv.zst`
+- [ ] **Audit-log UPSERT** in single PG transaction (TIERING.md Diagram A STEP 6 shows the exact INSERT … ON CONFLICT)
+- [ ] `_archive_manifest.json` jq-atomic update (D-6 schema below)
+- [ ] On any per-partition error: log to `/opt/nt-v3/logs/backups/cold-archive.log` (P-5), `rm -f /tmp/.data.csv.zst.tmp`, `continue` to next partition. **Exit `rc=2`** at end of run if any partition failed (P-4).
+
+**File-first durability (audit-3 F-AUDIT3-16 idempotency note)**: STEPS 4 (mv) and 6 (audit UPSERT) are NOT a single atomic transaction across the file system + PG. If the `mv` succeeds and the `INSERT … ON CONFLICT` then fails (PG bounce, network drop), the file exists on disk but the audit row is missing. This is **acceptable**: the next forward-mode run reads `cold_archive_log` and sees no row for that partition → re-archives → file is overwritten with new SHA → audit row inserted. `archive_version=1` (first audit-row UPSERT for that partition). Operator-visible side-effect: re-emitting the same data once is cheap and idempotent. **Truth-source rule (F-AUDIT3-16)**: `cold_archive_log` is the canonical truth; if the file exists on disk without an audit row, treat it as "not yet archived" and re-archive. Never the reverse — an audit row without a file is an integrity error and surfaces via `--verify` mode (rc=3).
+
+**Empty-partition rule (audit-4 F-BOUND-2)**: When `live_count = 0` for an eligible partition (zero source rows match the predicate), the writer **DOES** emit the partition: a CSV file containing only the header row + sidecar + audit row with `rows_archived=0, csv_zst_bytes=<header-only-size>, csv_zst_sha256=<computed>`. This keeps the trim CTE clean (`c.rows_archived < e.live_count` is FALSE for `0 < 0`, so the CTE returns no row, and trim proceeds). Skipping empty partitions would create false-positive trim aborts. Storage cost is negligible (~50 bytes per empty partition).
+
+**`_last_run.json` write order (audit-4 F-AUDIT4-4)**: `_last_run.json` is written **BEFORE** `_archive_manifest.json` (reverse of intuitive order). Reasoning: if both writes fail in sequence, `_last_run.json` is what `--retry-failures` consumes; we want it correct even if the manifest update later crashed. Manifest is regenerable from `cold_archive_log` truth on the next run; `_last_run.json` is the only durable record of "which partitions failed in the most recent attempt".
+
+**Concurrent restore-during-rearchive race (audit-4 F-BOUND-4)**: Briefly (sub-second), an operator-triggered `cold-restore.sh` may read the new file content (post-STEP 4) but the OLD audit-row SHA (pre-STEP 6). Restore fails rc=3 (SHA mismatch). Workaround: wait 1 minute and retry. Documented in OPERATIONS.md so operators don't escalate the false-positive.
+
+#### 4c.1 `_schema.json` sidecar — concrete schema (D-7)
+
+One file per partition, written next to `data.csv.zst`. Concrete example for `candles/year=2025/month=08/_schema.json`:
+
+```json
+{
+    "table_name": "candles",
+    "partition_key": "2025-08-01",
+    "archive_version": 1,
+    "archived_at": "2026-05-03T02:00:34Z",
+    "rows_archived": 11_184_532,
+    "csv_zst_sha256": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    "csv_zst_bytes": 142_867_104,
+    "predicate_used": "date_trunc('month', ts)::date = '2025-08-01' AND ts < now() - INTERVAL '180 days'",
+    "predicate_canonical_v": 1,
+    "columns": [
+        { "name": "ts",        "pg_type": "timestamp with time zone", "not_null": true,  "ordinal": 1 },
+        { "name": "symbol",    "pg_type": "text",                     "not_null": true,  "ordinal": 2 },
+        { "name": "interval",  "pg_type": "text",                     "not_null": true,  "ordinal": 3 },
+        { "name": "open",      "pg_type": "numeric(20,8)",            "not_null": false, "ordinal": 4 },
+        { "name": "high",      "pg_type": "numeric(20,8)",            "not_null": false, "ordinal": 5 },
+        { "name": "low",       "pg_type": "numeric(20,8)",            "not_null": false, "ordinal": 6 },
+        { "name": "close",     "pg_type": "numeric(20,8)",            "not_null": false, "ordinal": 7 },
+        { "name": "volume",    "pg_type": "numeric(20,8)",            "not_null": false, "ordinal": 8 }
+    ]
+}
+```
+
+Rules:
+
+- `pg_type` values **MUST** be the literal `information_schema.columns.data_type` text (e.g. `timestamp with time zone`, NOT `TIMESTAMPTZ`) so `cold-restore.sh` can paste them straight into a `CREATE TEMP TABLE` DDL without translation.
+- `not_null` is the **inverted** boolean of `information_schema.columns.is_nullable` (the latter returns `'YES'`/`'NO'` strings). Writer derivation: `not_null = (is_nullable == 'NO')`. Audit-3 F-SQL-6.
+- All timestamps in `_schema.json` and `_last_run.json` are **UTC** (Z suffix). Partition columns must be **TIMESTAMPTZ** (audit-3 F-SQL-4): on `timestamp without time zone`, `date_trunc('month', ts)::date` would respect session timezone, partitioning rows into the wrong month if the cron-runner's TZ differs from PG's. All currently-listed §4d tables verified TIMESTAMPTZ via live `\d` probe (2026-05-02).
+- `predicate_canonical_v` is the version of the §4d canonical predicate text the writer used. Bump in lockstep with §4d edits (the `validate-storage-predicates.sh` pre-commit hook in §4h enforces this). R-2 compares this to the live §4d table on the next run.
+- `predicate_used` is **for audit only** (audit-3 F-SQL-7). Never `eval` or shell-expand it; treat the column as inert text in any future tooling.
+- The whole file is a single JSON object — `jq -e .columns[].pg_type _schema.json` must parse cleanly.
+
+#### 4c.2 `_archive_manifest.json` — concrete schema (D-6)
+
+One file at the cold-archive root, atomically rewritten via `jq … > .tmp && mv`. Top-level structure:
+
+```json
+{
+    "schema_version": 1,
+    "last_run": "2026-05-03T02:01:47Z",
+    "tables": {
+        "candles": {
+            "predicate_canonical_v": 1,
+            "partitions": {
+                "2025-08-01": { "rows": 11184532, "bytes": 142867104, "sha256": "9f8e…", "archive_version": 1, "archived_at": "2026-05-03T02:00:34Z" },
+                "2025-09-01": { "rows": 10932118, "bytes": 138421095, "sha256": "ab12…", "archive_version": 2, "archived_at": "2026-05-03T02:00:51Z" }
+            }
+        },
+        "candles_5m":     { "predicate_canonical_v": 1, "partitions": { … } },
+        "funding_rates":  { "predicate_canonical_v": 1, "partitions": { … } },
+        "order_events":   { "predicate_canonical_v": 1, "partitions": { … } },
+        "live_trades":    { "predicate_canonical_v": 1, "partitions": { … } },
+        "portfolio_stats":{ "predicate_canonical_v": 1, "partitions": { … } },
+        "reconciliation_log": { "predicate_canonical_v": 1, "partitions": { … } }
+    }
+}
+```
+
+Rules:
+
+- File is **rewritten** atomically each run via `jq … > .tmp && mv .tmp _archive_manifest.json` (no append-with-truncate races).
+- `cold_archive_log` (PG audit table) is the canonical truth; the manifest is a **convenience read for operators** who want to `cat _archive_manifest.json | jq` without psql access. Any disagreement: trust PG.
+- **Hand-edits to `_archive_manifest.json` are silently overwritten** on the next `cold-archive.sh` run (audit-2 F-INVAR-2 doc gap). Operators wanting durable changes must edit `cold_archive_log` directly via psql — the next run will re-emit the manifest from PG truth.
+- A separate `_last_run.json` with `{ run_started, run_finished, rc, partitions_attempted, partitions_succeeded, partitions_failed }` is written for monitoring scrape (Telegram-relay can `cat` it on demand).
+- **busybox crond does NOT catch up missed runs** (audit-2 Item 8). If `nt-v3-backup-scheduler` is stopped at 02:00 UTC for any reason (host reboot, `docker compose stop`, container restart > 60 s), that day's cold-archive simply does not run. The next run fires at the NEXT scheduled 02:00 UTC. The 04:00 UTC `backup-freshness-check` Telegram alert + the 05:30 UTC trim CTE coverage gate together ensure no silent data loss — trim aborts the day after a missed cold-archive until the next run heals. This is the same design as every other scheduler job (pgbackrest, pg-backup tiers, disk-watch).
+
+Cron line:
+
+- [ ] Add to `postgres/scheduler/crontab`:
+
+  ```cron
+  # Cold-tier archive — 02:00 UTC daily, before pgbackrest at 03:00.
+  # audit-3 F-OPS-2: nominally collides with pg_dump weekly (`0 2 * * 0`) on
+  # Sundays. Both run via separate scheduler-run.sh invocations with their own
+  # flock files so they cannot block each other; combined I/O on Sunday 02:00
+  # UTC is acceptable on a quiet host. If the Sunday peak ever becomes a
+  # latency issue, stagger this line to `30 2 * * *` (cold-archive at 02:30)
+  # — but the trim-CTE 3.5h gap math at 05:30 UTC must be revisited if so.
+  0 2 * * * /opt/scheduler-run.sh cold-archive /opt/nt-v3/scripts/cold-archive.sh
+  ```
+
+Modes (audit-3 F-AUDIT3-18 modes-table refresh + F-RECOV-1 + F-RECOV-2):
+
+- [ ] `--dry-run`: prints partitions that would be archived; no DB read of source tables, no disk write. Cheap; safe on any state.
+- [ ] `--backfill`: scans ALL eligible historical months not yet in audit log (P-1 — unbounded). Required on first run AND any time R-1 detects a coverage gap older than `R1_FORWARD_HEAL_DAYS` (= max retention, 365 d at present).
+- [ ] `--table T --partition YYYY-MM-01`: single-partition manual mode (P-7 — forces re-archive regardless of drift; bumps `archive_version`). For surgical fixes after operator-side data corrections.
+- [ ] **`--retry-failures`** (audit-3 F-RECOV-1): reads `_last_run.json`, identifies partitions with `status=failed` from the most recent run, re-runs ONLY those (uses forward-mode logic, NOT P-7 force-bump). For healing a transient-error rc=2 run without manual reconstruction.
+- [ ] **`--verify [--table T] [--partition P]`** (audit-3 F-RECOV-2): SHA-only mode — re-hashes `data.csv.zst` files, compares to `cold_archive_log.csv_zst_sha256`, never reads from source tables nor writes anything. Output one line per partition: `STATUS T P sha_match bytes`. Exits `rc=0` if all match, `rc=3` on any mismatch. Safe on any cluster state.
+- [ ] (default) forward mode: gap-fills last `R1_FORWARD_HEAL_DAYS` months (idempotent — skips months already covered with matching row counts).
+
+### 4d. Per-table archive predicate table
+
+**The lemma being maintained (audit-2 F-INVAR-3 clarification)**: archive predicate is the trim predicate AND-d with a partition filter. The **union of archive predicates across all eligible $part values is logically equivalent to the trim predicate** — every row that the trim would delete is in exactly one archive partition, and every row in any archive partition would be deleted by trim. This is what F4-3 + F4-6 enforce, and it is what test T1 (§4g) verifies via _coverage equality_ (`sum_of_archive_counts = trim_count`), NOT via text equality of the WHERE clauses (which differ by the partition filter).
+
+**`predicate_canonical_v` baseline = 1** for every row in the table below as of 2026-05-02. Any future edit to a predicate in this table MUST: (a) bump that row's `predicate_canonical_v` here, (b) update the matching `PREDICATE_CANONICAL_VERSIONS` entry in `cold-archive.sh`, (c) commit both in the same change. R-2 drift detection then auto-heals on the next cold-archive run by re-emitting affected partitions under the new predicate. **Operator-visible side-effect of any §4d edit**: the trim CTE at 05:30 UTC will return rows for the day immediately following the edit (audit log still reflects the OLD predicate; live counts reflect the NEW). This is the verify-before-destroy circuit-breaker working as intended — trim aborts, Telegram alerts, the next 02:00 UTC run heals the gap, trim resumes the day after. Plan a §4d edit accordingly (e.g., merge in the morning so the abort/heal cycle completes before the operator's review window).
+
+| Table | Partition col | Archive predicate | Trim predicate (must match) |
+| --- | --- | --- | --- |
+| `candles` | `ts` | `date_trunc('month', ts)::date = $part AND ts < now() - INTERVAL '180 days'` | `ts < now() - INTERVAL '180 days'` |
+| `candles_5m` | `ts` | same | same |
+| `funding_rates` | `ts` | same | same |
+| `order_events` | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
+| `live_trades` | `exit_ts` | `date_trunc('month', exit_ts)::date = $part AND exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` | `exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` |
+| `portfolio_stats` | `ts` (per F4-7) | `date_trunc('month', ts)::date = $part` (no age filter — ARCHIVE-ONLY) | NEVER trim (user override) |
+| `reconciliation_log` | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
+| `nautilus_orders` / `_trades` / `_positions` (WS-3 Phase 1) | TBD | 5-line config addition; fail-closed pre-flight catches misses | TBD |
+
+**`live_trades.status` enumeration drift watch (audit-4 F-AUDIT4-6)**: probed live PG 2026-05-02 — distinct values `{open, closed, reconciled_closed}`. The `IN ('closed', 'reconciled_closed')` archive predicate covers both terminal states. **If a future code change introduces a new terminal status** (e.g. `cancelled`), it will be silently excluded from BOTH archive AND trim — rows will accumulate forever in the hot tier. Pre-commit lint (§4h `validate-storage-predicates.sh`) MUST also probe `SELECT DISTINCT status FROM live_trades` against an allowlist baked into the lint script; mismatch fails the commit with `"new live_trades.status value <x> seen in PG; review §4d predicate before merging"`. T12 should also exercise this branch.
+
+**`reconciliation_log` decision (audit-2 D-5, 2026-05-02)**: probed live PG — 18 586 rows, `created_at TIMESTAMPTZ NOT NULL` (already a clean partition column), date range 2026-04-19 → 2026-04-30. Table has gone silent post-WS-2.1 log-truth deploy (HANDOVER F-8 silence investigation pending). Stage 4 includes it on the same 180-day window as other audit/event tables: this guarantees the existing rows are tiered to cold storage even if F-8 ultimately decides to retire the table — the historical audit trail is preserved either way. If F-8 concludes the table should be dropped entirely, Stage 5/WS-3 cleanup can remove it from this list at that time; until then, the predicate above is the locked-in archive contract.
+
+### 4e. Restore (`scripts/cold-restore.sh`)
+
+```text
+Usage: cold-restore.sh --table NAME --from YYYY-MM-DD --to YYYY-MM-DD
+                       [--temp-only | --insert-into TARGET_TABLE]
+                       [--force] [--allow-schema-drift]
+```
+
+- [ ] **Default `--temp-only`**: `CREATE TEMP TABLE ${TABLE}_restored ...; \COPY FROM PROGRAM 'zstd -dc ...' WITH (FORMAT csv, HEADER true);`. No insertion into real tables.
+- [ ] `--insert-into TARGET`: appends to a real table; refuses non-empty target without `--force`
+- [ ] `--allow-schema-drift`: relaxes column-set match (compares against `_schema.json` instead of live target schema)
+- [ ] **SHA256 verify before read**: looks up `cold_archive_log.csv_zst_sha256` and re-hashes the file; abort on mismatch
+- [ ] Refuses to overwrite live cluster path
+
+### 4f. Verify-before-destroy contract (`scripts/hot-tier-trim.sh`)
+
+When Stage 2 trim is promoted to real, the trim script's pre-flight MUST run this query at 05:30 UTC and abort if it returns any rows (F4-1 + F4-4 + F4-6). Each `UNION ALL` block uses the **identical** WHERE-clause text from §4d archive predicates — when §4d changes, this CTE changes in lockstep (and R-2 detects writer/§4d mismatches).
+
+```sql
+WITH eligible_months AS (
+    -- candles
+    SELECT 'candles' AS t,
+           date_trunc('month', ts)::date AS m,
+           count(*) AS live_count
+      FROM candles
+     WHERE ts < now() - INTERVAL '180 days'
+     GROUP BY date_trunc('month', ts)
+
+    UNION ALL
+    -- candles_5m
+    SELECT 'candles_5m' AS t,
+           date_trunc('month', ts)::date AS m,
+           count(*) AS live_count
+      FROM candles_5m
+     WHERE ts < now() - INTERVAL '180 days'
+     GROUP BY date_trunc('month', ts)
+
+    UNION ALL
+    -- funding_rates
+    SELECT 'funding_rates' AS t,
+           date_trunc('month', ts)::date AS m,
+           count(*) AS live_count
+      FROM funding_rates
+     WHERE ts < now() - INTERVAL '180 days'
+     GROUP BY date_trunc('month', ts)
+
+    UNION ALL
+    -- order_events
+    SELECT 'order_events' AS t,
+           date_trunc('month', created_at)::date AS m,
+           count(*) AS live_count
+      FROM order_events
+     WHERE created_at < now() - INTERVAL '180 days'
+     GROUP BY date_trunc('month', created_at)
+
+    UNION ALL
+    -- live_trades (only terminal-closed and aged 365d+)
+    -- audit-3 F-SQL-1 + F-SQL-3: status set is {'open','closed','reconciled_closed'}
+    -- (probed live PG); both terminal statuses must be archived/trimmed.
+    -- exit_ts IS NOT NULL guards against the data-bug case where status flips
+    -- to a terminal value without exit_ts being populated.
+    SELECT 'live_trades' AS t,
+           date_trunc('month', exit_ts)::date AS m,
+           count(*) AS live_count
+      FROM live_trades
+     WHERE exit_ts IS NOT NULL
+       AND exit_ts < now() - INTERVAL '365 days'
+       AND status IN ('closed', 'reconciled_closed')
+     GROUP BY date_trunc('month', exit_ts)
+
+    UNION ALL
+    -- reconciliation_log (180-day window per §4d D-5 decision)
+    SELECT 'reconciliation_log' AS t,
+           date_trunc('month', created_at)::date AS m,
+           count(*) AS live_count
+      FROM reconciliation_log
+     WHERE created_at < now() - INTERVAL '180 days'
+     GROUP BY date_trunc('month', created_at)
+
+    -- portfolio_stats: NEVER trim (user override) — deliberately omitted
+    -- reconciliation_log: included above (180-day window per §4d D-5)
+    -- nautilus_orders/_trades/_positions: added in WS-3 Phase 1
+)
+SELECT e.t, e.m, e.live_count, c.rows_archived, c.archive_version
+  FROM eligible_months e
+  LEFT JOIN cold_archive_log c
+    ON c.table_name = e.t
+   AND c.partition_key = e.m
+ WHERE c.rows_archived IS NULL          -- never archived
+    OR c.rows_archived < e.live_count;  -- coverage drift
+```
+
+Behavior:
+
+- ROW COUNT = 0 → proceed to DELETE + VACUUM ANALYZE
+- ROW COUNT > 0 → abort with `rc=10`, log all returned rows to `/opt/nt-v3/logs/backups/hot-tier-trim.log`, alert via Telegram relay: `"TRIM ABORTED: <N> partitions un/under-archived; see cold_archive_log; cold-archive may have failed at 02 Z"`
+- Operator can override via `hot-tier-trim.sh --force-skip-verify` (logs a SECURITY-level event; intended for manual recovery, never automatic)
+
+### 4g. Test plan
+
+- [ ] T1 — predicate equivalence: archive predicate ≡ trim predicate per table (SQL comparison)
+- [ ] T2 — round-trip: archive small partition → `cold-restore.sh --temp-only` → `count(*)` matches `rows_archived`; sample-row hash matches source
+- [ ] T3 — backfill: clear audit log → `--backfill` → every eligible month covered for every retention-listed table
+- [ ] T4 — concurrency: parallel cron + manual invocations → second exits LOCK_HELD; no torn writes
+- [ ] T5 — drift re-archive: delete a row from PG → re-run → `archive_version` increments + new sha256
+- [ ] T6 — failure injection: kill -9 mid-zstd → re-run → `.tmp` cleaned up, no `data.csv.zst` corruption
+- [ ] T7 — tool independence: `zstd -dc data.csv.zst | python -c 'import csv,sys; print(len(list(csv.DictReader(sys.stdin))))'` matches audit count
+- [ ] T8 — verify-before-destroy: delete one `cold_archive_log` row → `hot-tier-trim.sh --dry-run` aborts with expected error
+- [ ] T9 — schema drift: `ALTER TABLE candles ADD COLUMN x int` → next archive run records new column in `_schema.json`; restore with `--allow-schema-drift` succeeds
+- [ ] T10 — disk pressure: force `df` below threshold → writer exits cleanly rc=4, no partial files
+- [ ] **T11 — R-1 first-run + coverage guard** (audit-3): `TRUNCATE cold_archive_log;` then run `cold-archive.sh` with no flags → exit `rc=9`, log message references "--backfill required". Re-run with `--backfill` → proceeds, all eligible months covered.
+- [ ] **T12 — predicate_canonical_v drift re-archive** (audit-3): bump `live_trades` row in §4d (e.g. add a status to the IN list) AND bump that row's `predicate_canonical_v` from 1 to 2 AND update `cold-archive.sh`'s `PREDICATE_CANONICAL_VERSIONS[live_trades]` literal. Run pre-commit lint → passes. Run `cold-archive.sh` → R-2 fires WARNING for affected partitions; `archive_version` AND `predicate_canonical_v` increment in `cold_archive_log`. Verify Telegram alert fires.
+- [ ] **T13 — `--verify` mode** (audit-3): run `cold-archive.sh --verify --table candles --partition 2025-08-01` → output line shows `OK candles 2025-08-01 sha_match bytes`. Tamper one byte in the file → re-run → `MISMATCH candles 2025-08-01` and rc=3.
+- [ ] **T14 — `--retry-failures`** (audit-3): inject a network blip (e.g. `iptables` block scheduler→postgres mid-run) so cold-archive exits rc=2 with two failed partitions. Restore connectivity. Run `cold-archive.sh --retry-failures` → only the two failed partitions re-archive; successful partitions left untouched (no `archive_version` bump).
+- [ ] **T15 — auth-failure Telegram alert** (audit-3): rotate `nt_trading_ops` password without updating `.pgpass.cold-archive`. Run `cold-archive.sh` → exits non-zero, Telegram message `"cold-archive auth FAIL — rotate .pgpass.cold-archive per OPERATIONS.md"` arrives.
+- [ ] **T16 — busybox crond no-catchup** (audit-3 Item 8): `docker compose stop nt-v3-backup-scheduler` at 01:55 UTC; `docker compose start` at 02:30 UTC. Verify no cold-archive ran for that day; trim CTE at 05:30 UTC aborts; next 02:00 UTC heals normally.
+- [ ] **T17 — post-PITR audit-table absent** (audit-3 F-RECOV-4): drop `cold_archive_log`. Run `cold-archive.sh` → R-1 detects 42P01, applies DDL idempotently, proceeds.
+- [ ] **T18 — predicate divergence pre-commit lint** (audit-3 F-OPS-6): edit one §4d row's WHERE text without updating `cold-archive.sh` or `hot-tier-trim.sh`. `git commit` → pre-commit hook aborts with diff message identifying the three drifted locations.
+
+### 4h. Image changes + lint
+
+- [ ] `postgres/scheduler/Dockerfile`: add `postgresql16-client zstd jq` to `apk add` (~15 MB total)
+- [ ] `postgres/scheduler/Dockerfile`: add `RUN adduser -D -u 1000 -g 1000 nt-runner` BEFORE the existing `chown -R 1000:1000 /opt/nt-v3/logs` line (audit-3 F-SEC-2: alpine doesn't auto-create UID 1000; without an `/etc/passwd` entry, `su-exec 1000:1000` works but `~` resolution and a few PG client edge-cases break — `nt-runner` is just a name for UID 1000, no shell login needed)
+- [ ] **Pre-commit hook** (audit-3 F-OPS-6): create `scripts/validate-storage-predicates.sh` — extracts archive predicate text from `STORAGE_TIERING_PLAN.md §4d` rows + the `PREDICATE_CANONICAL_VERSIONS` array literal in `cold-archive.sh` + the WHERE clauses inside `hot-tier-trim.sh`'s pre-flight CTE, compares them whitespace-insensitively, exits non-zero on any mismatch. Wire into `.husky/pre-commit` (or `.git/hooks/pre-commit`) so a §4d edit cannot ship without lockstep updates to writer + trim. Defends the verify-before-destroy invariant from silent erosion across edits.
+
+### 4h.1 Centralized exit-code table (audit-3 F-AUDIT3-11)
+
+| Script | Code | Meaning |
+| --- | --- | --- |
+| `cold-archive.sh` | 0 | All partitions archived; audit log + manifest in sync |
+| `cold-archive.sh` | 2 | At least one partition failed (per-partition try/except — P-4); successes audit-logged |
+| `cold-archive.sh` | 3 | Pre-flight: retention table missing from `ARCHIVE_TABLES` (fail-closed F4-4) |
+| `cold-archive.sh` | 4 | Pre-flight: `df` < 2× expected output (disk-full guard) |
+| `cold-archive.sh` | 9 | R-1 first-run guard: audit log empty/short of `R1_FORWARD_HEAL_DAYS` AND no `--backfill` |
+| `cold-archive.sh` | 11 | R-1 startup: PGPASSFILE missing or wrong mode (audit-3 F-OPS-3) |
+| `cold-archive.sh` | 12 | R-1 audit-table missing AND DDL re-apply also failed (audit-3 F-RECOV-4) |
+| `cold-archive.sh` | 99 | flock conflict (already running — P-10) |
+| `cold-restore.sh` | 0 | Restore to TEMP table (or `--insert-into TARGET`) succeeded |
+| `cold-restore.sh` | 3 | SHA-256 mismatch on a restore-target partition |
+| `cold-restore.sh` | 4 | Schema drift between archive sidecar and live target (without `--allow-schema-drift`) |
+| `cold-restore.sh` | 5 | `--insert-into TARGET` aimed at non-empty target without `--force` |
+| `cold-restore.sh` | 6 | `cold_archive_log` row missing for one of the requested partitions (without `--force`) |
+| `hot-tier-trim.sh` | 0 | Pre-flight CTE returned 0 rows; DELETE + VACUUM ANALYZE proceeded |
+| `hot-tier-trim.sh` | 10 | Pre-flight CTE returned ≥ 1 row; trim aborted (verify-before-destroy fail-closed) |
+
+### 4i. Commit
+
+- [ ] One commit: `feat(storage): cold-tier CSV+zstd writer (WS-1 Stage 4 v3 PG-native)`
+
+**Acceptance**: `cold-archive.sh --backfill` covers every eligible month for every retention-listed table; `cold_archive_log` populated; T1+T2+T7+T8 pass; cron line in scheduler crontab fires nightly; manual restore drill round-trip via `cold-restore.sh --temp-only` succeeds.
 
 ---
 
@@ -307,16 +621,16 @@ Append-only tool-independent archive. Runs nightly on host, writes to user-confi
 Only after Stages 3 and 4 are running healthily for at least 24 h.
 
 - [ ] Confirm pgBackRest has at least one successful full backup + 24 h of WAL
-- [ ] Confirm cold-archive has produced at least one nightly Parquet
+- [ ] Confirm cold-archive has produced at least one nightly CSV+zstd partition (any row in `cold_archive_log`)
 - [ ] Run a restore drill from pgBackRest to scratch dir
-- [ ] Run a restore drill from cold-archive Parquet
+- [ ] Run a restore drill via `cold-restore.sh --temp-only` against one historical partition
 - [ ] Snapshot existing `data/postgres-backups/` to a `.tar.zst` for the historical record
 - [ ] Remove pg_dump cron lines from `scripts/install-backup-cron.sh`
 - [ ] Delete `scripts/pg-backup.sh` (or move to `scripts/_attic/`)
 - [ ] Update `scripts/restore.sh` to call `pgbackrest restore` instead of `pg_restore`
 - [ ] Update `docs/OPERATIONS.md` and `docs/QUICKSTART.md` recovery sections
 - [ ] After 7 days of clean operation: `rm -rf data/postgres-backups`
-- [ ] Commit: `chore(storage): decommission pg_dump (replaced by pgBackRest + Parquet cold tier)`
+- [ ] Commit: `chore(storage): decommission pg_dump (replaced by pgBackRest + CSV+zstd cold tier)`
 
 **Acceptance:** all recovery flows go through pgBackRest or cold-restore; no remaining cron jobs invoking pg_dump.
 
@@ -345,11 +659,11 @@ Each stage is independently revertible:
 - **Stage 1**: re-add WAL archive lines to `docker-compose.yml`. (Don't recommend — there's no anchor for it.)
 - **Stage 2**: stop the trim cron. Old data already gone is in cold archive (Stage 4) and pgBackRest (Stage 3).
 - **Stage 3 (v2.6)**: `docker compose stop nt-v3-backup-scheduler nt-v3-backup-socket-proxy` (stops scheduler container + dedicated proxy); restore `docker-compose.yml.pre-stage3.bak`; `docker compose up -d postgres` reverts to plain `postgres:16-alpine` with `archive_mode=off`. pg_dump still present until Stage 5. (No host systemd timers ever shipped in v2.6, so nothing to disable on the host.)
-- **Stage 4**: stop cold-archive cron. Existing Parquet files remain readable.
+- **Stage 4**: stop cold-archive cron. Existing CSV+zstd files remain readable by `zstd -dc | head` and any pandas / polars / awk / `psql \COPY FROM` consumer; `cold_archive_log` audit table preserves SHA + version history for every partition.
 - **Stage 5**: restore `scripts/pg-backup.sh` from git history; re-enable cron.
 
 ## Open questions
 
 - [ ] Optional: encryption-at-rest for pgBackRest archive (`repo1-cipher-type=aes-256-cbc` + passphrase)? Default off until user opts in.
 - [ ] Optional: ship pgBackRest archive to a second disk via rsync? Same answer — opt-in.
-- [ ] Cold-archive lookback for first run: backfill last 12 months or just go forward from today? Default: forward only; user can manually backfill via `--from-date`.
+- [x] **Resolved 2026-05-02 (audit-2 P-1)**: Cold-archive `--backfill` is **mandatory on first run** and **unbounded** (scans ALL eligible historical months not yet in `cold_archive_log`). Idempotent on re-run because the audit-log filter naturally caps work to gaps. R-1 enforces this: `cold-archive.sh` aborts with `rc=9` if invoked without `--backfill` while the audit log is empty (see §4c first-run guard).
