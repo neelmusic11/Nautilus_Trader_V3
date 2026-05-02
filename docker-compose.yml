@@ -373,10 +373,10 @@ services:
     environment:
       DOCKER_HOST: tcp://nt-v3-backup-socket-proxy:2375
       TZ: UTC
-      # disk-watch.sh defaults DISK_WATCH_MOUNT to /home/neelesh which
+      # disk-watch.sh defaults DISK_WATCH_MOUNT to the operator HOME which
       # doesn't exist inside the scheduler container. Point it at the
       # bind-mounted /opt/nt-v3 instead — same underlying host filesystem
-      # because /opt/nt-v3 → /home/neelesh/NT-V3 is the bind-mount, and
+      # because /opt/nt-v3 → ${REPO_ROOT} is the bind-mount, and
       # `df` reports the filesystem the path lives on.
       DISK_WATCH_MOUNT: /opt/nt-v3
     volumes:

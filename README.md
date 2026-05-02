@@ -115,6 +115,7 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Reconciliation refactor — architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
 | Reconciliation refactor — staged plan | [docs/RECONCILIATION_PLAN.md](docs/RECONCILIATION_PLAN.md) |
 | Log-truth migration plan (WS-2.1) | [docs/LOG_TRUTH_MIGRATION_PLAN.md](docs/LOG_TRUTH_MIGRATION_PLAN.md) |
+| WS-3 Phase 1 canary deploy runbook (NT-core CachePostgresAdapter on `ns4dca-ctl`) | [docs/WS3_PHASE1_RUNBOOK.md](docs/WS3_PHASE1_RUNBOOK.md) |
 
 ## Two install paths
 
