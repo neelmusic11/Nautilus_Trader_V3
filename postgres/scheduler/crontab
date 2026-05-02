@@ -1,0 +1,62 @@
+# NT-V3 backup scheduler crontab (v2.6) — owns ALL NT-V3 scheduled work.
+#
+# All schedules in UTC (TZ=UTC env var on the container).
+# Edits to this file require: `docker compose restart nt-v3-backup-scheduler`
+# (busybox crond reads the file once at startup; no inotify watch).
+#
+# Cron lines call /opt/scheduler-run.sh JOB_NAME COMMAND... which provides
+# uniform job-locking (flock -n), privilege-drop (su-exec 1000:1000), and
+# per-job log redirect to /opt/nt-v3/logs/backups/<JOB_NAME>.log.
+
+# busybox crond honors KEY=value lines at file head — pass DOCKER_HOST,
+# NUI_HOST, NUI_PORT through to cron jobs (otherwise busybox strips most env).
+DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375
+NUI_HOST=nt-v3-manager
+NUI_PORT=8095
+
+# Healthcheck heartbeat — touched every 5 min by crond itself (no
+# scheduler-run wrapper). Container healthcheck:
+#   `find /tmp/crond.alive -mmin -10 || exit 1`
+# fails the container if crond stops firing.
+*/5 * * * * touch /tmp/crond.alive
+
+# pgBackRest weekly full backup (Sunday 03:00 UTC)
+0 3 * * 0 /opt/scheduler-run.sh pgbackrest-full docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
+
+# pgBackRest daily differential with auto-escalate to full if last full > 8 d
+# (Mon-Sat 03:00 UTC)
+0 3 * * 1-6 /opt/scheduler-run.sh pgbackrest-diff /opt/nt-v3/scripts/pgbackrest-diff-with-escalation.sh
+
+# pg_dump tiers (existing logic — hits manager API at NUI_HOST:NUI_PORT)
+0 * * * * /opt/scheduler-run.sh pg-backup-hourly /opt/nt-v3/scripts/pg-backup.sh hourly
+30 0 * * * /opt/scheduler-run.sh pg-backup-daily /opt/nt-v3/scripts/pg-backup.sh daily
+0 2 * * 0 /opt/scheduler-run.sh pg-backup-weekly /opt/nt-v3/scripts/pg-backup.sh weekly
+
+# WS-1 Stage 4 v3 — Cold-tier CSV+zstd writer (daily 02:00 UTC).
+# Runs BEFORE pgbackrest at 03:00 so cold-tier writes complete first
+# (pgBackRest then captures both WAL and the just-written cold-archive
+# files in its next archive cycle). audit-3 F-OPS-2: nominally collides
+# with `0 2 * * 0` (pg_dump weekly) on Sundays; both have separate flock
+# files so they cannot block each other; combined I/O is acceptable on
+# a quiet host. If Sunday peak ever becomes an issue, stagger to 02:30
+# (then revisit the 05:30 trim 3.5 h gap math).
+0 2 * * * /opt/scheduler-run.sh cold-archive /opt/nt-v3/scripts/cold-archive.sh
+
+# WS-1 Stage 2 hot-tier trim (daily 05:30 UTC) — gated by §4f
+# verify-before-destroy CTE that LEFT JOINs cold_archive_log. The 3.5 h
+# gap from 02:00 cold-archive lets the 04:00 freshness-check Telegram-
+# alert any silent writer failure before trim attempts a DELETE.
+30 5 * * * /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh --real
+
+# Disk-pressure circuit breaker (every 30 min)
+*/30 * * * * /opt/scheduler-run.sh disk-watch /opt/nt-v3/scripts/disk-watch.sh
+
+# Backup-freshness self-check (daily 04:00 UTC; alerts via Telegram if
+# full > 14 d or diff > 2 d — defense against silent backup-not-firing).
+0 4 * * * /opt/scheduler-run.sh backup-freshness /opt/nt-v3/scripts/backup-freshness-check.sh
+
+# Weekly logrotate (Sunday 04:30 UTC, after weekly full + freshness check).
+# Runs as root since logrotate touches files owned by 1000:1000 and needs
+# rename privileges. logrotate.conf has `su 1000 1000` so the rotated
+# files keep operator ownership.
+30 4 * * 0 logrotate -s /tmp/logrotate.state /etc/logrotate.conf

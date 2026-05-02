@@ -2,6 +2,7 @@
 secrets/*.secret
 secrets/*.key
 secrets/*.pem
+secrets/.pgpass*
 .env
 .env.*
 !.env.example

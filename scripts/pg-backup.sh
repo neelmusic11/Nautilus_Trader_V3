@@ -26,7 +26,7 @@ cd "$SCRIPT_DIR"
 
 TIER="${1:-}"
 case "$TIER" in
-    hourly)  KEEP=24 ;;
+    hourly)  KEEP=6  ;;
     daily)   KEEP=7  ;;
     weekly)  KEEP=4  ;;
     test)    KEEP=0  ;;
@@ -42,6 +42,12 @@ LOG="$LOG_DIR/pg-backup.log"
 
 _log() { echo "$(date -u +'%Y-%m-%dT%H:%M:%SZ') [$TIER] $*" | tee -a "$LOG"; }
 
+# NUI_HOST defaults to localhost for back-compat with host invocations.
+# When pg-backup.sh runs INSIDE the nt-v3-backup-scheduler container (v2.6),
+# `localhost` resolves to the scheduler itself — set NUI_HOST=nt-v3-manager
+# in that compose service so the manager API is reachable on the
+# nautilus-net Docker DNS.
+NUI_HOST="${NUI_HOST:-localhost}"
 NUI_PORT="${NUI_PORT:-8096}"
 NUI_PASSWORD_FILE="${NUI_PASSWORD_FILE:-$SCRIPT_DIR/secrets/nautilus_ui_password.secret}"
 COOKIES="$(mktemp)"
@@ -57,7 +63,7 @@ PASSWORD="$(cat "$NUI_PASSWORD_FILE")"
 HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -c "$COOKIES" \
     -X POST -H 'Content-Type: application/json' \
     -d "{\"password\":\"$PASSWORD\"}" \
-    "http://localhost:${NUI_PORT}/api/v1/token/login")
+    "http://${NUI_HOST}:${NUI_PORT}/api/v1/token/login")
 if [[ "$HTTP_CODE" != "200" ]]; then
     _log "ERROR: login failed HTTP $HTTP_CODE"
     exit 1
@@ -72,7 +78,7 @@ fi
 # 2. POST /admin/pg/backup
 RESPONSE=$(curl -s -b "$COOKIES" -X POST \
     -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{}' \
-    "http://localhost:${NUI_PORT}/api/v1/admin/pg/backup")
+    "http://${NUI_HOST}:${NUI_PORT}/api/v1/admin/pg/backup")
 SOURCE_PATH=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('path',''))" 2>/dev/null || echo "")
 SIZE=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('size',0))" 2>/dev/null || echo 0)
 

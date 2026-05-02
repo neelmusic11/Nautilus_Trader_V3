@@ -425,7 +425,7 @@ Operator retries are entries, not exits, so they must establish ownership
 before reconciliation sees the venue position. The default SDK
 `resubmit_order` path now performs three actions as one architectural unit:
 
-```
+```text
 Dashboard Retry / Modify
      │
      ▼

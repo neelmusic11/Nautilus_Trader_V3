@@ -469,3 +469,151 @@ Before declaring this patch "fine":
       production, verify `nautilus_positions` does NOT contain rows
       for stablecoins (or that the projection layer at `live_trades`
       VIEW filters them).
+
+
+---
+
+## 04 · CachePostgresAdapter init retry + structured drop log (APPLIED)
+
+### Status
+
+**APPLIED 2026-05-02.** Two HIGH-severity bugs (B-4, B-5) in NT-core's CachePostgresAdapter Rust source surfaced by audit-2026-05-02 while preparing WS-3 Phase 1. Compile-verified through the full toolchain: `cargo check -p nautilus-infrastructure` clean in 14.56 s; `cargo build -p nautilus-pyo3 --release --features postgres` clean in 17 min 55 s, exit 0. Runtime smoke deferred to actual Phase 1 canary deploy (runbook §"Phase 1 deploy checklist" T+0 boot verification = real-world stop-PG-then-start-strategy smoke; rollback per runbook §"Rollback procedure" if any acceptance criterion fails). Deeper retry-with-backoff (Tier 3 in the audit) is deferred to Phase 4 prep — see "Why we're not patching B-4 root cause now" in `docs/WS3_PHASE1_RUNBOOK.md` §"Known bugs catalog".
+
+### Files
+
+- `nautilus_core/crates/infrastructure/src/sql/cache.rs` — modify `process_commands` init (line 119) and `drain_buffer` error path (line ~1019)
+  Total LOC delta: ~35 lines (Tier 1 ~12 LOC + Tier 2 ~20 LOC + 2 helper fns).
+
+### Rationale (audit-verified bugs being fixed)
+
+**B-5 — `process_commands` panic on init (HIGH)**
+
+Original at `cache.rs:119`:
+```rust
+let pool = connect_pg(pg_connect_options).await.unwrap();
+```
+
+If postgres isn't ready when the strategy boots (race against `docker compose depends_on: condition: service_healthy`), the worker tokio task panics. The `tx` mpsc channel in `PostgresCacheDatabase` remains alive, accepting messages forever, but no consumer drains them. Strategy keeps running but every cache→PG write disappears into the void. **Silent data drift with no error signal.**
+
+**B-4 — `drain_buffer` log-and-drop on errors (HIGH observability deficit)**
+
+Original at `cache.rs:1019` (sole error handler in the entire 30-arm match block):
+```rust
+if let Err(e) = result {
+    log::error!("Error on query: {e:?}");
+}
+```
+
+Every database error — connection lost, FK violation, schema mismatch, anything — logs vaguely and drops the message. No retry, no re-queue, no structured error code. **The bridge actor's F-13 reconnect doesn't apply here**; this is an entirely different code path.
+
+For Phase 1-3 dual-write, the bridge keeps `live_trades` correct from cache, so this is drift not data loss — but it's invisible until Q1 parity check sees the divergence at the next 6-hour sample. We want a louder signal so the operator knows immediately.
+
+### What the patch does
+
+**Tier 1 — replace init `.unwrap()` with bounded retry**
+
+```rust
+// PATCH 04: bounded retry on init connect (5 × 2s = 10s ceiling).
+let pool = match {
+    let mut attempts = 0;
+    loop {
+        match connect_pg(pg_connect_options.clone()).await {
+            Ok(p) => break Ok(p),
+            Err(e) if attempts < 5 => {
+                log::warn!(
+                    "process_commands init connect failed (attempt {}/5): {e:?}; retrying in 2s",
+                    attempts + 1
+                );
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                attempts += 1;
+            }
+            Err(e) => break Err(e),
+        }
+    }
+} {
+    Ok(p) => p,
+    Err(e) => {
+        log::error!(
+            "FATAL CACHEPG_INIT_FAILED after 5 retries: {e:?}; channel will be unconsumed"
+        );
+        return; // exit task cleanly; senders see SendError on next .send()
+    }
+};
+```
+
+**Tier 2 — structured drop-log line + cmd-type label**
+
+Add two helpers above `drain_buffer`:
+```rust
+fn cmd_type_str(cmd: &DatabaseQuery) -> &'static str {
+    match cmd {
+        DatabaseQuery::Close => "Close",
+        DatabaseQuery::Add(_, _) => "Add",
+        DatabaseQuery::AddCurrency(_) => "AddCurrency",
+        DatabaseQuery::AddInstrument(_) => "AddInstrument",
+        DatabaseQuery::AddOrder(_, _, _) => "AddOrder",
+        DatabaseQuery::AddOrderSnapshot(_) => "AddOrderSnapshot",
+        DatabaseQuery::AddPositionSnapshot(_) => "AddPositionSnapshot",
+        DatabaseQuery::AddAccount(_, _) => "AddAccount",
+        DatabaseQuery::AddSignal(_) => "AddSignal",
+        DatabaseQuery::AddCustom(_) => "AddCustom",
+        DatabaseQuery::AddQuote(_) => "AddQuote",
+        DatabaseQuery::AddTrade(_) => "AddTrade",
+        DatabaseQuery::AddBar(_) => "AddBar",
+        DatabaseQuery::UpdateOrder(_) => "UpdateOrder",
+    }
+}
+
+fn sqlx_pgcode(e: &anyhow::Error) -> Option<String> {
+    e.downcast_ref::<sqlx::Error>().and_then(|sql_err| {
+        if let sqlx::Error::Database(db_err) = sql_err {
+            db_err.code().map(|c| c.to_string())
+        } else {
+            None
+        }
+    })
+}
+```
+
+Refactor the `for cmd in buffer.drain(..)` loop to capture `cmd_type` BEFORE the move-consuming match:
+```rust
+for cmd in buffer.drain(..) {
+    let cmd_type = cmd_type_str(&cmd);
+    let result: anyhow::Result<()> = match cmd {
+        // ... existing 30+ match arms unchanged ...
+    };
+
+    if let Err(e) = result {
+        log::error!(
+            "CACHEPG_DROP_QUERY type={} pgcode={:?} msg={:?}",
+            cmd_type, sqlx_pgcode(&e), e
+        );
+    }
+}
+```
+
+The `CACHEPG_DROP_QUERY` token is intended to be greppable by `nt-v3-telegram-relay`'s log scraper; any occurrence triggers a Telegram alert.
+
+### What the patch does NOT do (deferred)
+
+- **No retry-with-backoff inside drain_buffer** (Tier 3). Idempotency audit per query class still pending; `DatabaseQuery` clone cost still pending. Deferred to Phase 4 prep where bridge cuts reads to NT-core canonical and drift becomes user-visible.
+- **No fix for B-1/B-2/B-3** (inverted `if config:` + `connect()` no-args). LOW severity; defaults work; deferred until cache config tuning is needed (likely Phase 2+).
+
+### Forward-port plan when NT-core is upgraded
+
+When `nautilus_core/` is bumped beyond `v1.224.0`:
+1. `git diff v1.224.0:nautilus_core/crates/infrastructure/src/sql/cache.rs nautilus_core/crates/infrastructure/src/sql/cache.rs` — confirm hunks at `process_commands` line ~119 and `drain_buffer` line ~1019 still apply.
+2. If upstream has fixed B-5 (init retry) — drop our Tier 1.
+3. If upstream has added structured logging / classification — adapt our Tier 2 to match upstream's pattern.
+4. If upstream has added retry-with-backoff (Tier 3 equivalent) — drop our patch entirely.
+5. If conflicts: re-apply manually; lint via `scripts/validate-storage-predicates.sh` post-rebuild.
+
+### Verification (pre-promote-to-APPLIED)
+
+- [ ] `cargo build --workspace --release` passes
+- [ ] Unit test (if present) for `process_commands` init retry (likely needs new test under `crates/infrastructure/tests/`)
+- [ ] Smoke test: stop nt-v3-postgres → start ns4dca-ctl → confirm log shows 5 retry attempts NOT panic; start postgres → confirm worker recovers
+- [ ] Smoke test: kill PG mid-write → confirm `CACHEPG_DROP_QUERY` line appears in strategy log; confirm Telegram alert fires
+- [ ] Update `scripts/validate-storage-predicates.sh` if any new patch-04-related strings need to lint-check (probably no)
+- [ ] Bump status from PROPOSED to APPLIED in this section after smoke tests pass
+

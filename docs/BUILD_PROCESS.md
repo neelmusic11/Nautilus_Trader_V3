@@ -12,14 +12,14 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 
 | Property | Value |
 | --- | --- |
-| Goal | Replace pg_dump with pgBackRest (live mirror) + Parquet cold tier; enforce hot-tier retention |
+| Goal | Replace pg_dump with pgBackRest (live mirror) + CSV+zstd cold tier (per STORAGE_TIERING_PLAN.md v3 decision); enforce hot-tier retention |
 | Architecture | [STORAGE_TIERING.md](STORAGE_TIERING.md) |
 | Plan | [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) |
 | Branch | `Test` |
 | State | Stage 1 ✅ committed at `a2eceba` (WAL kill, 15 GB reclaimed). **Resume at Stage 2.** |
 | Owner | Operator (handed off 2026-04-30 evening) |
 | Hard dependency | ~~WS-2 Stage 5 must land before WS-1 Stage 2~~ — **gate REMOVED 2026-05-01.** WS-2 Stage 5 was re-scoped after verification revealed all four tables are still live; see [`STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) (Handover state) and [`RECONCILIATION_PLAN.md`](RECONCILIATION_PLAN.md) for details. WS-1 Stage 2 is now unblocked. |
-| Forward note | Stage 2 retention rules and Stage 4 Parquet writer must include the `nautilus_*` tables created in WS-3 Phase 1 — see WS-3 forward dependencies |
+| Forward note | Stage 2 retention rules and Stage 4 CSV+zstd writer must include the `nautilus_*` tables created in WS-3 Phase 1 — see WS-3 forward dependencies |
 
 ### WS-2 — Reconciliation Refactor (NT-core-native, INTERIM)
 
@@ -136,7 +136,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
    │                                                                      │
    │  ALL THREE ZONES PROTECTED BY:                                       │
    │    • pgBackRest WAL stream  (covers entire cluster automatically)    │
-   │    • Parquet cold writer    (config lists tables; add nautilus_* in  │
+   │    • CSV+zstd cold writer   (config lists tables; add nautilus_* in  │
    │                              WS-3 Phase 1 — 5 line change)           │
    │    • WS-1 Stage 2 retention (rules per table; nautilus_* added in    │
    │                              WS-3 Phase 1)                           │
@@ -374,7 +374,7 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
              │   ← Coverage gate   │   committed (b75b6cc)      │ Phase 1 lands AFTER          │
              │     into WS-3       │ Stage 5 ⏭ RE-SCOPED        │ WS-1 Stage 3 (pgBackRest    │
              │     Phase 1         │   verification: 4 tables   │ covers nautilus_* from       │
-             │ Stage 4 ⏳ Parquet   │   are dormant-but-live;    │ day 1).                      │
+             │ Stage 4 ⏳ CSV+zstd  │   are dormant-but-live;    │ day 1).                      │
              │   cold writer       │   drops deferred to WS-3   │                              │
              │ Stage 5 ⏳ pg_dump   │   Phase 6                  │                              │
              │   decommission      │ Stage 6 ✅ wrap shipped     │                              │

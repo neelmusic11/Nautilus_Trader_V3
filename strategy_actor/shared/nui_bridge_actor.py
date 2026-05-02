@@ -2104,7 +2104,15 @@ class NUIBridgeActor(Actor):
                     (strategy_id,),
                 )
         except Exception as exc:
+            # CodeRabbit (cb2e1ee → round 5): callers in
+            # `_project_cache_to_pg` invoke this INSIDE a manual
+            # autocommit=False transaction and rely on the exception
+            # propagating to the outer try/except so the projection's
+            # INSERT/UPDATE/CLOSE loop never runs on top of a half-de-
+            # duped table. Log with traceback then re-raise — do NOT
+            # swallow.
             self.log.exception("[NUIBridge] prepare reconciliation rows failed: %s", exc)
+            raise
 
     def _fetch_other_strategy_symbols(self, strategy_id: str) -> set[tuple[str, str]]:
         if not self._pg_available:
@@ -2613,6 +2621,13 @@ class NUIBridgeActor(Actor):
                     if cur.rowcount:
                         return
 
+                # Backfill nt_position_id when matching by (strategy, symbol,
+                # pos_dir): NULLIF('') coerces an empty incoming id back to
+                # NULL, then COALESCE keeps any existing non-empty value
+                # rather than overwriting a known-good ownership key with a
+                # missing one. See WS-2.1 audit finding (UPSERT was leaving
+                # nt_position_id untouched, causing operator-retry rows to
+                # never re-anchor against the venue PositionStatusReport).
                 cur.execute(
                     """
                     WITH target AS (
@@ -2633,11 +2648,12 @@ class NUIBridgeActor(Actor):
                         direction = %(direction)s,
                         side = %(side)s,
                         pos_dir = %(pos_dir)s,
+                        nt_position_id = COALESCE(NULLIF(nt_position_id, ''), NULLIF(%(nt_position_id)s, '')),
                         recon_status = 'confirmed',
                         recon_ts = now()
                     WHERE id IN (SELECT id FROM target)
                     """,
-                    params,
+                    {**params, "nt_position_id": nt_position_id},
                 )
                 if cur.rowcount:
                     return
@@ -2748,7 +2764,17 @@ class NUIBridgeActor(Actor):
             self.log.warning(f"[NUIBridge] cache.positions_open() failed: {exc}")
             return summary
 
-        # 2. PG-side current state for this strategy
+        # 2. PG-side current state for this strategy.
+        #
+        # NOTE: the dedupe sweep that used to live here as a separate
+        # `_prepare_reconciliation_open_rows()` call has been moved INTO
+        # the projection transaction below (CodeRabbit P1, c0fd5a1
+        # review). The fetch reads pre-dedupe rows; the projection's
+        # transaction body runs the dedupe UPDATEs as its first
+        # cursor.execute() pair, so dedupe + project commit/rollback
+        # together. Pre-fix the dedupe ran in autocommit=True and
+        # committed independently — if the projection later blew up,
+        # a partial dedupe stayed.
         try:
             pg_open = list(self._fetch_pg_open_trades(self._strategy_id))
         except Exception as exc:
@@ -2903,11 +2929,15 @@ class NUIBridgeActor(Actor):
             except Exception as exc:
                 self.log.warning(f"[NUIBridge] cache position key build failed: {exc}")
 
-        # 4. Issue SQL: INSERT new, UPDATE drift, CLOSE orphans.
-        # Wrap the multi-statement DML in an explicit transaction so a
-        # failure mid-loop does not leave PG with a partial projection.
-        # Mirrors the autocommit toggle pattern used in
-        # `_apply_reconciliation_actions`.
+        # 4. Issue SQL: dedupe → INSERT new → UPDATE drift → CLOSE orphans.
+        # Wrap the whole multi-statement DML in an explicit transaction so
+        # a failure mid-loop does not leave PG with a partial projection,
+        # AND so the dedupe sweep (4-pre, see below) commits/rolls-back
+        # alongside the projection rather than independently. CodeRabbit
+        # P1 (c0fd5a1 review): pre-fix the dedupe ran in autocommit=True
+        # via _prepare_reconciliation_open_rows() at the top of this
+        # method and committed on its own — leaving partial rewrites if
+        # the projection later blew up.
         old_autocommit = getattr(self._pg_conn, "autocommit", True)
         try:
             if old_autocommit:
@@ -2916,6 +2946,20 @@ class NUIBridgeActor(Actor):
                 except Exception:
                     pass
                 self._pg_conn.autocommit = False
+            # 4-pre. Dedupe sweep — runs INSIDE the projection
+            # transaction (autocommit=False already set above) so its
+            # writes commit/rollback with the rest. _prepare_reconciliation
+            # _open_rows opens its own cursor on the same connection, so
+            # SQL it emits joins this transaction.
+            #
+            # If the dedupe fails we MUST NOT proceed to the projection
+            # writes: a half-de-duped table is exactly the state the
+            # dedupe is meant to clean up, and committing projection
+            # rows on top of it would compound the inconsistency. The
+            # outer except below rolls the transaction back, calls
+            # _reconnect_pg, and returns summary unchanged.
+            self._prepare_reconciliation_open_rows(self._strategy_id)
+
             with self._pg_conn.cursor() as cur:
                 # 4a. Cache → PG: INSERT new, UPDATE qty drift
                 for key, payload in cache_index.items():
@@ -2957,13 +3001,18 @@ class NUIBridgeActor(Actor):
                             pg_qty = abs(Decimal(str(pg_row.get("qty") or "0")))
                             cache_qty = payload["qty"]
                             if (pg_qty - cache_qty).copy_abs() > Decimal("0.00000001"):
+                                # NULLIF('') prevents an empty-string cache
+                                # payload from clobbering an existing
+                                # nt_position_id (and from inserting '' as a
+                                # sentinel value into rows that legitimately
+                                # had NULL).
                                 cur.execute(
                                     """
                                     UPDATE live_trades
                                     SET qty = %s, qty_num = %s,
                                         recon_status = 'cache_qty_synced',
                                         recon_ts = now(),
-                                        nt_position_id = COALESCE(nt_position_id, %s)
+                                        nt_position_id = COALESCE(NULLIF(nt_position_id, ''), NULLIF(%s, ''))
                                     WHERE id = %s AND status = 'open'
                                     """,
                                     (

@@ -7,6 +7,73 @@ Dates: UTC
 
 ---
 
+## [3.1.11] — 2026-05-02 (WS-1 Stages 2 + 3 shipped — Docker-native backup scheduler)
+
+### WS-1 storage tiering: Layer 1 (hot) + Layer 2 (pgBackRest) live; ALL scheduling moved into Docker
+
+Closes WS-1 Stages 2 + 3. End-state architecture per [`docs/STORAGE_TIERING.md`](docs/STORAGE_TIERING.md) §Layer 2: pgBackRest archive runs in-container against a host-bind-mounted repo; ALL scheduled work (full + diff backups, pg_dump tiers, disk-watch, freshness probe, logrotate) runs from a single dedicated `nt-v3-backup-scheduler` container. Zero host crontab entries, zero host systemd units, zero sudo for backup ops.
+
+**v2.6 design — dual-proxy compartmentalization**: a NEW `nt-v3-backup-socket-proxy` (`EXEC: 1`) lives on a private internal-only `backup-net` network. The scheduler is the only container on `backup-net` besides the proxy. The existing `nt-v3-docker-socket-proxy` keeps its `EXEC: 0` posture for the rest of the stack — the trust expansion needed for `docker exec pgbackrest` is compartmentalized.
+
+**6 RuFlo audit passes** shaped the design (v1 → v2 → v2.1 → v2.2 → v2.3 → v2.4 → v2.5 → v2.6). The final v2.5-audit found 9 HIGH-severity issues; v2.6 addresses all of them with documented mitigations:
+
+| ID | Issue | Mitigation |
+| --- | --- | --- |
+| B0 | Existing socket-proxy has `EXEC: 0` with explicit security comment | Dedicated `nt-v3-backup-socket-proxy` on private `backup-net` |
+| B1 | `pg-backup.sh` hardcoded `localhost` | `NUI_HOST` env support; defaults to `localhost`, scheduler sets `nt-v3-manager` |
+| B2 | crond as root → root-owned host files | `scheduler-run.sh` uses `su-exec 1000:1000` BEFORE any file write |
+| B3 | busybox crond strips DOCKER_HOST | `KEY=value` lines at crontab head (busybox honors at file head) |
+| B4 | crontab path mismatches | Canonical `/opt/nt-v3/...` paths matching bind-mount layout |
+| B5 | No job locking | util-linux `flock --conflict-exit-code 99` in scheduler-run.sh |
+| B6 | Silent backup-not-firing | `scripts/backup-freshness-check.sh` daily probe + Telegram alert opt-in |
+| B7 | Unbounded log growth | `logrotate` weekly inside the same container |
+| B8 | Host scheduling state not gated | Mandatory preflight: zero host crontab + zero loaded timers + zero installed unit files; same Stage 3 commit `git rm`s `postgres/systemd/` + `scripts/install-pgbackrest-timers.sh` |
+| B9 | Single bad crontab line breaks all schedules | `scripts/validate-scheduler-crontab.sh` lints via disposable alpine + busybox crond |
+
+**Stage 2** (hot-tier retention dry-run): scripted via `scripts/hot-tier-trim.sh --dry-run` only; first real trim deferred behind WS-1 Stage 4 (Parquet cold-tier writer) per verify-before-destroy. Dry-run output: candles ~11.8M rows over 180d cutoff, candles_5m ~1.7M, funding_rates ~1.6M, order_events 0, live_trades 0.
+
+**Stage 3** (pgBackRest live mirror, dual-proxy):
+- Derived image `nt-v3-postgres:16-pgbr` (`postgres:16-alpine` + `apk add pgbackrest`).
+- archive_mode + archive_command + archive_timeout all set via ALTER SYSTEM (postgresql.auto.conf is the source of truth — compose has no `-c archive_mode` flag, by design, to avoid the GUC-precedence trap that broke v2.3).
+- First full backup: 5.1 GB DB → 893 MB compressed (zst-3, process-max=4, ~12 sec wall-clock).
+- 9 schedules: pgbackrest full Sun 03:00 UTC, pgbackrest diff with auto-escalate Mon-Sat 03:00 UTC, pg-backup hourly/daily/weekly, disk-watch every 30 min, daily 04:00 UTC backup-freshness probe, weekly Sun 04:30 UTC logrotate, plus `*/5` heartbeat for the container healthcheck.
+- Manual restore drill verified (5.1 GB → host scratch dir in 60 sec).
+
+**Stage 8 (this commit)**:
+- `pg-backup.sh` line 29: `KEEP=24` → `KEEP=6` for hourly tier (~9 GB freed on next cycle).
+- `ALTER SYSTEM SET archive_mode = on` persisted to `postgresql.auto.conf`; postgres restarted to activate; archive flow confirmed live (`archived_count` rising, `failed_count = 0`).
+- F-13 self-healing verified live: bridges that hit "PG connect failed" during the brief shutdown window auto-reconnected at the next 60s cycle via the v2.4 reconnect logic — no operator intervention needed.
+
+**Live state at ship time**:
+- 4 strategy containers healthy on log-truth image (`7f18f7ac6998`).
+- 11 open `live_trades` rows (7 ns4dca cache_qty_synced + 4 at-v11-ho DOGE — see F-17 below).
+- 975 WAL segments archived through pgBackRest, 0 archive failures.
+- pgBackRest archive: 1 full + 1 diff + 1 mid-day full triggered manually during Stage 3, ~903 MB on disk.
+- backup-scheduler container healthy; `*/5` heartbeat fresh; freshness check returns `full=0d diff=0d ok`.
+
+**Follow-ups discovered during this session** (logged for next session):
+
+- **F-17** (NEW, Low): at-v11-ho has 4 DOGE rows in `live_trades` (495, 496, 499, 500) where 499/500 are duplicates with the same `nt_position_id=ATV11-DOGE-1-LONG` from a 06:00 UTC entry today. Both legitimately strategy-prefixed; not phantoms. Investigate why the bridge / NT-core inferred a duplicate insert vs an in-place qty update.
+- **F-3** (Medium, pre-existing): AT-V11 Ed25519 signing failures across all Binance API endpoints. NT-core can't refresh AT-V11's cache from venue → admitted-cache cold-start guard fires → recon_status stays empty for at-v11-ho rows even though bridge is healthy.
+
+**Files added (v2.6)**: `postgres/scheduler/{Dockerfile, scheduler-run.sh, crontab, logrotate.conf}`, `scripts/{backup-freshness-check.sh, validate-scheduler-crontab.sh}`, `nt-v3-backup-socket-proxy` + `nt-v3-backup-scheduler` services in compose, `backup-net` network.
+
+**Files removed**: `postgres/systemd/` (4 unit files), `scripts/install-pgbackrest-timers.sh`. Host crontab `nt-v3-pg-backup` + `nt-v3-disk-watch` lines (operator action; snapshot at `/tmp/crontab.pre-v2.6.bak`). Host systemd units at `/etc/systemd/system/pgbackrest-backup-*` (operator sudo).
+
+**Commits**:
+
+```text
+947c36c  feat(storage): Docker-native backup scheduler v2.6 — dual-proxy compartmentalization
+3002d1b  docs(WS-1): plan v2.6 — Docker-native scheduler with dual-proxy compartmentalization
+6cc2537  feat(storage): hot-tier retention dry-run script + retention SQL stub (Stage 2)
+39b8090  feat(storage): pgBackRest in-container archive + host systemd timers (Stage 3 — superseded by v2.6)
+e098d7c  chore(storage): pre-pgbackrest hygiene — orphan cleanup + dead WAL-prune block + stale V2 cron
+```
+
+Plus this `[3.1.11]` finalize commit.
+
+---
+
 ## [3.1.10] — 2026-05-01 (shipped, see deploy timeline below)
 
 ### Cross-strategy cache pollution — full architectural fix (log-truth principle)

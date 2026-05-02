@@ -54,6 +54,8 @@ def test_compose_has_no_strategy_services():
         "health-monitor",         # B2
         "docker-socket-proxy",    # B4
         "telegram-relay",         # B1
+        "backup-scheduler",       # WS-1 Stage 3 v2.6 — Docker-native scheduler container
+        "backup-socket-proxy",    # WS-1 Stage 3 v2.6 — dedicated EXEC=1 proxy on internal backup-net
     }
     extras = set(service_names) - PLATFORM_SERVICES
     assert not extras, (

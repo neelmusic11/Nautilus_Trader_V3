@@ -56,10 +56,37 @@ def test_compose_health_monitor_service_present():
 
 
 def test_compose_health_monitor_uses_proxy_not_socket():
-    """B4 refactor — health-monitor reaches Docker via tcp proxy, not socket."""
+    """B4 refactor — health-monitor reaches Docker via tcp proxy, not socket.
+
+    The only socket mounts in the compose belong to docker-socket-proxy
+    (B4) and the WS-1 Stage 3 v2.6 backup-socket-proxy (dedicated EXEC=1
+    proxy on the internal backup-net). All non-proxy services reach Docker
+    via tcp DOCKER_HOST against one of these proxies.
+    """
     text = COMPOSE.read_text()
-    # The only socket mount in the compose belongs to docker-socket-proxy
     socket_mount_count = text.count("/var/run/docker.sock:/var/run/docker.sock:ro")
-    assert socket_mount_count == 1, (
-        f"expected exactly 1 docker.sock mount (proxy only), got {socket_mount_count}"
+    # Allow 1 (B4 only — pre-WS-1 Stage 3) or 2 (B4 + backup-socket-proxy).
+    # Anything else is a regression: a non-proxy service grew a direct mount.
+    assert socket_mount_count in (1, 2), (
+        f"expected 1 (B4 proxy only) or 2 (B4 + WS-1 backup-socket-proxy) "
+        f"docker.sock mounts, got {socket_mount_count}"
+    )
+    # Belt-and-braces: verify the ONLY services with the mount are proxies.
+    import re
+    # Find each docker.sock mount and the service block it belongs to
+    sock_owners = set()
+    for match in re.finditer(r"^  ([a-z][a-z0-9_-]*):\s*$", text, flags=re.M):
+        service_name = match.group(1)
+        # Walk forward in the file until next service or EOF, check for sock mount
+        end = text.find("\n  ", match.end())
+        if end == -1:
+            end = len(text)
+        block = text[match.end():end]
+        if "/var/run/docker.sock:/var/run/docker.sock:ro" in block:
+            sock_owners.add(service_name)
+    PROXY_SERVICES = {"docker-socket-proxy", "backup-socket-proxy"}
+    non_proxy_owners = sock_owners - PROXY_SERVICES
+    assert not non_proxy_owners, (
+        f"non-proxy services have direct docker.sock mount (B4 regression): "
+        f"{non_proxy_owners}"
     )

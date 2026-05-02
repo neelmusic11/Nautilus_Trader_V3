@@ -116,7 +116,38 @@ impl PostgresCacheDatabase {
     ) {
         log_task_started(CACHE_PROCESS);
 
-        let pool = connect_pg(pg_connect_options).await.unwrap();
+        // NT-V3 PATCH 04 Tier 1 (audit-2026-05-02 B-5 fix): replace .unwrap()
+        // with a bounded retry loop. The original .await.unwrap() panics if
+        // postgres is not yet ready when the strategy boots (race against
+        // docker-compose `depends_on: condition: service_healthy`), leaving
+        // the channel sender alive but the consumer task dead — every cache
+        // → PG write is silently dropped forever. 5 attempts × 2s backoff =
+        // 10s ceiling, well within typical PG-bring-up time. On exhaustion
+        // we exit the task cleanly so subsequent `tx.send()` calls receive
+        // a SendError (which sender code can detect) instead of an alive-
+        // but-dead worker. See PATCHES.md §04 for forward-port plan.
+        let pool = {
+            let mut attempts: u32 = 0;
+            loop {
+                match connect_pg(pg_connect_options.clone()).await {
+                    Ok(p) => break p,
+                    Err(e) if attempts < 5 => {
+                        log::warn!(
+                            "process_commands init connect failed (attempt {}/5): {e:?}; retrying in 2s",
+                            attempts + 1
+                        );
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        attempts += 1;
+                    }
+                    Err(e) => {
+                        log::error!(
+                            "FATAL CACHEPG_INIT_FAILED after 5 retries: {e:?}; channel will be unconsumed"
+                        );
+                        return;
+                    }
+                }
+            }
+        };
 
         // Buffering
         let mut buffer: VecDeque<DatabaseQuery> = VecDeque::new();
@@ -970,8 +1001,53 @@ impl CacheDatabaseAdapter for PostgresCacheDatabase {
     }
 }
 
+// NT-V3 PATCH 04 Tier 2 (audit-2026-05-02 B-4 observability fix): two
+// helpers that turn the bare `log::error!("Error on query: ...")` into a
+// structured grep-friendly line (`CACHEPG_DROP_QUERY`) the
+// `nt-v3-telegram-relay` log scraper can detect and alert on. The
+// underlying drop-on-error behaviour is unchanged (Tier 3
+// retry-with-backoff is deferred — see PATCHES.md §04). This is purely
+// observability so a silent drop becomes a loud alert.
+
+/// Stable label per `DatabaseQuery` variant — used for telemetry only.
+fn cmd_type_str(cmd: &DatabaseQuery) -> &'static str {
+    match cmd {
+        DatabaseQuery::Close => "Close",
+        DatabaseQuery::Add(_, _) => "Add",
+        DatabaseQuery::AddCurrency(_) => "AddCurrency",
+        DatabaseQuery::AddInstrument(_) => "AddInstrument",
+        DatabaseQuery::AddOrder(_, _, _) => "AddOrder",
+        DatabaseQuery::AddOrderSnapshot(_) => "AddOrderSnapshot",
+        DatabaseQuery::AddPositionSnapshot(_) => "AddPositionSnapshot",
+        DatabaseQuery::AddAccount(_, _) => "AddAccount",
+        DatabaseQuery::AddSignal(_) => "AddSignal",
+        DatabaseQuery::AddCustom(_) => "AddCustom",
+        DatabaseQuery::AddQuote(_) => "AddQuote",
+        DatabaseQuery::AddTrade(_) => "AddTrade",
+        DatabaseQuery::AddBar(_) => "AddBar",
+        DatabaseQuery::UpdateOrder(_) => "UpdateOrder",
+    }
+}
+
+/// Best-effort SQLSTATE-class extractor. Returns the 5-char Postgres SQLSTATE
+/// when the underlying error is a `sqlx::Error::Database`. `None` for other
+/// error kinds (pool timeout, IO, encoding etc.). Used only for telemetry.
+fn sqlx_pgcode(e: &anyhow::Error) -> Option<String> {
+    e.downcast_ref::<sqlx::Error>().and_then(|sqlx_err| {
+        if let sqlx::Error::Database(db_err) = sqlx_err {
+            db_err.code().map(|c| c.to_string())
+        } else {
+            None
+        }
+    })
+}
+
 async fn drain_buffer(pool: &PgPool, buffer: &mut VecDeque<DatabaseQuery>) {
     for cmd in buffer.drain(..) {
+        // NT-V3 PATCH 04: capture cmd type label BEFORE the move-consuming
+        // match below, so we can include it in the drop-log if anything
+        // fails downstream.
+        let cmd_type = cmd_type_str(&cmd);
         let result: anyhow::Result<()> = match cmd {
             DatabaseQuery::Close => Ok(()),
             DatabaseQuery::Add(key, value) => DatabaseQueries::add(pool, key, value).await,
@@ -1145,7 +1221,17 @@ async fn drain_buffer(pool: &PgPool, buffer: &mut VecDeque<DatabaseQuery>) {
         };
 
         if let Err(e) = result {
-            log::error!("Error on query: {e:?}");
+            // NT-V3 PATCH 04 Tier 2: structured drop log. Token
+            // `CACHEPG_DROP_QUERY` is greppable by nt-v3-telegram-relay's
+            // strategy-log scraper, which fires a Telegram alert on any
+            // occurrence. Operator response: investigate root cause,
+            // typically PG bounce or schema drift.
+            log::error!(
+                "CACHEPG_DROP_QUERY type={} pgcode={:?} msg={:?}",
+                cmd_type,
+                sqlx_pgcode(&e),
+                e
+            );
         }
     }
 }

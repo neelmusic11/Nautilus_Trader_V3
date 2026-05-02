@@ -134,7 +134,7 @@ docker run --rm --user 70:70 \
     -v "$SCRIPT_DIR/postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro" \
     -v "$TARGET:/restore-target" \
     nt-v3-postgres:16-pgbr \
-    pgbackrest --stanza=nt-v3 --pg1-path=/restore-target restore "${PGBACKREST_ARGS[@]}"
+    pgbackrest --stanza=nt-v3 --pg1-path=/restore-target restore ${PGBACKREST_ARGS[@]+"${PGBACKREST_ARGS[@]}"}
 
 echo
 echo "==> Restore complete. Inspect with:"
