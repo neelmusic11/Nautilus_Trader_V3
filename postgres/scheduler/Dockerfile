@@ -17,15 +17,18 @@
 FROM alpine:3.20
 
 # Package rationale (kept minimal):
-#   docker-cli  → `docker exec` to nt-v3-postgres via backup-socket-proxy
-#   bash        → pg-backup.sh + pgbackrest-diff-with-escalation.sh shebang
-#   curl        → pg-backup.sh hits manager API
-#   python3     → pgbackrest-diff-with-escalation.sh JSON parsing
-#   coreutils   → GNU date for `date -d 'N days ago'` arithmetic
-#   tzdata      → ENV TZ=UTC needs zone files
-#   util-linux  → `flock -n` (busybox flock lacks reliable -n behaviour)
-#   su-exec     → drop privilege to UID 1000:1000 in scheduler-run.sh
-#   logrotate   → weekly log rotation inside this same container
+#   docker-cli         → `docker exec` to nt-v3-postgres via backup-socket-proxy
+#   bash               → pg-backup.sh + cold-archive.sh + diff-escalate shebang
+#   curl               → pg-backup.sh + cold-archive.sh auth-fail Telegram alert
+#   python3            → pgbackrest-diff-with-escalation.sh JSON parsing
+#   coreutils          → GNU date for `date -d 'N days ago'` arithmetic
+#   tzdata             → ENV TZ=UTC needs zone files
+#   util-linux         → `flock -n --conflict-exit-code 99` (busybox flock lacks both)
+#   su-exec            → drop privilege to UID 1000:1000 in scheduler-run.sh
+#   logrotate          → weekly log rotation inside this same container
+#   postgresql16-client → cold-archive.sh psql COPY + cold_archive_log UPSERT (Stage 4 v3)
+#   zstd               → cold-archive.sh `zstd -19 --long=24` compression (Stage 4 v3)
+#   jq                 → cold-archive.sh _archive_manifest.json atomic update (Stage 4 v3)
 RUN apk add --no-cache \
         docker-cli \
         bash \
@@ -36,8 +39,19 @@ RUN apk add --no-cache \
         util-linux \
         su-exec \
         logrotate \
+        postgresql16-client \
+        zstd \
+        jq \
     && mkdir -p /opt/nt-v3/logs/backups /var/spool/cron \
     && chown -R 1000:1000 /opt/nt-v3/logs
+
+# audit-3 F-SEC-2: alpine doesn't auto-create UID 1000 in /etc/passwd. Without
+# an entry, su-exec 1000:1000 still drops privilege correctly, but `~`
+# expansion is unreliable and a few PG client edge-cases (psql lookup
+# of HOME for .psqlrc) misbehave. We don't depend on HOME (P-8 uses
+# explicit PGPASSFILE), but having the user defined keeps logs and
+# `id` output sane.
+RUN adduser -D -u 1000 -g "" -h /opt/nt-v3 -s /sbin/nologin nt-runner
 
 ENV TZ=UTC
 

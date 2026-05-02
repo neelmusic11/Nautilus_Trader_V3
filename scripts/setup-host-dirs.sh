@@ -55,6 +55,16 @@ _create_owned ./backups/weekly           "$MGR_UID" "$MGR_GID" 750
 # Telegram-relay state
 _create_owned ./relay_state              "$MGR_UID" "$MGR_GID" 750
 
+# WS-1 Stage 4 v3 cold-tier archive (CSV+zstd). Owned by UID 1000:1000
+# because cold-archive.sh runs as that UID (scheduler-run.sh su-exec drop).
+# Without this, Docker would auto-create the bind-mount target as root on
+# first compose up, and cold-archive.sh would silently fail every partition
+# with permission denied. The cold-archive.sh pre-flight write-probe (audit-4
+# F-BOUND-7) detects this and aborts rc=4 — but pre-creating here means
+# the probe never has to fire on a healthy deploy.
+COLD_ARCHIVE_PATH="${NT_V3_COLD_ARCHIVE_PATH:-./data/cold-archive}"
+_create_owned "$COLD_ARCHIVE_PATH"       "$MGR_UID" "$MGR_GID" 750
+
 # Strategy log dirs
 for s in s1-vd s1-vd-v12-bidir at-v11-ho ns4dca; do
     _create_owned "./logs/$s"            "$MGR_UID" "$MGR_GID" 755
@@ -63,4 +73,12 @@ done
 echo ""
 echo "✓ Host dirs ready. Next:"
 echo "    docker compose up -d"
-echo "    bash scripts/install-backup-cron.sh   # registers hourly/daily/weekly cron"
+echo ""
+echo "WS-1 Stage 4 v3 operator step (audit-2 F-AUDIT2-4 / Item 10):"
+echo "  Create the PG password file consumed by cold-archive.sh:"
+echo "    install -m 0600 /dev/null secrets/.pgpass.cold-archive"
+echo "    echo 'nt-v3-postgres:5432:nt_trading:nt_trading_ops:<PASSWORD>' \\"
+echo "         > secrets/.pgpass.cold-archive"
+echo "  (replace <PASSWORD> with the value of NT_TRADING_OPS_PG_PASSWORD"
+echo "   from .env). Cold-archive.sh's R-1 startup validation refuses to"
+echo "   run without this file at mode 0600."

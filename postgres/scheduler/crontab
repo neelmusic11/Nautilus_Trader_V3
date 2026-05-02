@@ -32,6 +32,22 @@ NUI_PORT=8095
 30 0 * * * /opt/scheduler-run.sh pg-backup-daily /opt/nt-v3/scripts/pg-backup.sh daily
 0 2 * * 0 /opt/scheduler-run.sh pg-backup-weekly /opt/nt-v3/scripts/pg-backup.sh weekly
 
+# WS-1 Stage 4 v3 — Cold-tier CSV+zstd writer (daily 02:00 UTC).
+# Runs BEFORE pgbackrest at 03:00 so cold-tier writes complete first
+# (pgBackRest then captures both WAL and the just-written cold-archive
+# files in its next archive cycle). audit-3 F-OPS-2: nominally collides
+# with `0 2 * * 0` (pg_dump weekly) on Sundays; both have separate flock
+# files so they cannot block each other; combined I/O is acceptable on
+# a quiet host. If Sunday peak ever becomes an issue, stagger to 02:30
+# (then revisit the 05:30 trim 3.5 h gap math).
+0 2 * * * /opt/scheduler-run.sh cold-archive /opt/nt-v3/scripts/cold-archive.sh
+
+# WS-1 Stage 2 hot-tier trim (daily 05:30 UTC) — gated by §4f
+# verify-before-destroy CTE that LEFT JOINs cold_archive_log. The 3.5 h
+# gap from 02:00 cold-archive lets the 04:00 freshness-check Telegram-
+# alert any silent writer failure before trim attempts a DELETE.
+30 5 * * * /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh --real
+
 # Disk-pressure circuit breaker (every 30 min)
 */30 * * * * /opt/scheduler-run.sh disk-watch /opt/nt-v3/scripts/disk-watch.sh
 

@@ -455,7 +455,7 @@ Modes (audit-3 F-AUDIT3-18 modes-table refresh + F-RECOV-1 + F-RECOV-2):
 | `funding_rates` | `ts` | same | same |
 | `order_events` | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
 | `live_trades` | `exit_ts` | `date_trunc('month', exit_ts)::date = $part AND exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` | `exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')` |
-| `portfolio_stats` | `ts` (per F4-7) | `date_trunc('month', ts)::date = $part` (no age filter — ARCHIVE-ONLY) | NEVER trim (user override) |
+| `portfolio_stats` | `created_at` (per F4-7; live PG probe 2026-05-02 confirmed schema has `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, NOT `ts`) | `date_trunc('month', created_at)::date = $part` (no age filter — ARCHIVE-ONLY) | NEVER trim (user override) |
 | `reconciliation_log` | `created_at` | `date_trunc('month', created_at)::date = $part AND created_at < now() - INTERVAL '180 days'` | `created_at < now() - INTERVAL '180 days'` |
 | `nautilus_orders` / `_trades` / `_positions` (WS-3 Phase 1) | TBD | 5-line config addition; fail-closed pre-flight catches misses | TBD |
 

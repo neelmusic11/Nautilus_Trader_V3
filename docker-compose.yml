@@ -386,6 +386,12 @@ services:
       - ./secrets:/opt/nt-v3/secrets:ro
       - ./backups:/opt/nt-v3/backups
       - ./logs/backups:/opt/nt-v3/logs/backups
+      # WS-1 Stage 4 v3: postgres/init/ is bind-mounted RO so cold-archive.sh's
+      # R-1 audit-table-absent recovery path (audit-3 F-RECOV-4) can re-apply
+      # postgres/init/31_cold_archive_log.sql idempotently after a pgBackRest
+      # PITR to a time before the table existed. Read-only: scheduler never
+      # writes to /opt/nt-v3/postgres/init.
+      - ./postgres/init:/opt/nt-v3/postgres/init:ro
       # WS-1 Stage 4 v3: CSV+zstd cold-tier archive output (bind-mounted host
       # dir; survives `docker compose down -v`). User-overridable via
       # NT_V3_COLD_ARCHIVE_PATH in .env. Pre-created chown 1000:1000 by
@@ -403,7 +409,15 @@ services:
       timeout: 5s
       start_period: 5m
       retries: 3
-    mem_limit: 128m
+    # WS-1 Stage 4 v3: scheduler mem_limit raised from 128m → 512m to give
+    # zstd -19 --long=24 + psql streaming COPY enough headroom for the
+    # largest cold-archive partitions (portfolio_stats 2026-04 = 2.9M rows /
+    # ~273 MB raw; current month grows by ~750k rows). At --long=24 zstd's
+    # encoder window is 16 MB; encoder state is ~20-40 MB; combined with
+    # psql client buffer + pipe buffers + OS overhead, 128m hit OOM-kill on
+    # 2.9M-row partitions during the 2026-05-02 backfill smoke. 512m is
+    # still trivial on the host (NT-V3 fleet has ~3 GB free routine).
+    mem_limit: 512m
     logging:
       driver: "json-file"
       options:
