@@ -48,11 +48,16 @@
 2. [Component Map](#2-component-map)
 3. [Data Flows](#3-data-flows)
 4. [Persistence Model](#4-persistence-model)
+   - 4.1 [PostgreSQL — two-writer dual schema](#41-postgresql--two-writer-dual-schema-3114) (3.1.14+)
+   - 4.2 [SQLite WAL](#42-sqlite-wal-manager-local-state)
+   - 4.3 [Redis — NT-core MessageBus stream broker](#43-redis-3114--nt-core-messagebus-stream-broker) (3.1.14+)
+   - 4.4 [Secrets](#44-secrets-file-based)
 5. [Frontend Architecture](#5-frontend-architecture)
 6. [Build Pipeline](#6-build-pipeline)
 7. [Trust Zones and Security Boundary](#7-trust-zones-and-security-boundary)
 8. [Failure Modes and Resilience](#8-failure-modes-and-resilience)
 9. [Durability Layer (Tier A)](#9-durability-layer-tier-a)
+10. [Reconciliation Architecture (NT-core-native)](#10-reconciliation-architecture-nt-core-native)
 
 ---
 
@@ -81,21 +86,48 @@ Docker networking). It does **not** contain a trading engine — it wraps one.
 └──────┬─────────────────────────────────────────────────────────────┘
        │  LISTEN/NOTIFY + psycopg2 + SQL
        ▼
-┌────────────────────────────────┐   ┌──────────────────────────────┐
-│  PostgreSQL 16                 │   │  NautilusTrader Strategy(ies) │
-│                                │   │                               │
-│  21 init migrations            │   │  nui_bridge_actor.py          │
-│  NOTIFY channels:              │◄──│   ↑ subscribes to NT msgbus   │
-│   upnl_update                  │   │   ↓ pg_notify() on events     │
-│   risk_state_change            │   │                               │
-│   heartbeat                    │   │  Runs in same Docker network  │
-│   command_result               │   │  OR on host network           │
-│   …12 more channels            │   │                               │
-└────────────────────────────────┘   └──────────────────────────────┘
+┌────────────────────────────────┐   ┌────────────────────────────────────┐
+│  PostgreSQL 16                 │   │  NautilusTrader Strategy(ies)      │
+│  ──────────────────────────────│   │                                    │
+│  WS-2 schema (bridge writes)   │   │  nui_bridge_actor.py               │
+│   live_trades, order_events,   │◄──│   ↑ subscribes to NT in-memory     │
+│   reconciliation_log,          │   │     MessageBus                     │
+│   equity_snapshots, …          │   │   ↓ pg_notify() on events          │
+│                                │   │   ↓ writes WS-2 schema             │
+│  WS-3 canonical (translator    │   │                                    │
+│   writes — see below)          │   │  NT-core publishes EVERY event     │
+│   "order", "order_event",      │   │  to BOTH the in-memory MsgBus      │
+│   "position", "trade",         │   │  AND nt-v3-redis (3.1.14+)         │
+│   "account", "account_event",  │   │                                    │
+│   "instrument", "currency",    │   │  Runs in same Docker network       │
+│   "trader", "strategy"         │   │                                    │
+│                                │   └─────────────────┬──────────────────┘
+│  31 init migrations            │                     │ XADD msgpack
+│  NOTIFY channels:              │                     │ trader-<ID>:nautilus_msgbus
+│   upnl_update,                 │                     ▼
+│   risk_state_change,           │   ┌────────────────────────────────────┐
+│   heartbeat,                   │   │  nt-v3-redis  (3.1.14+)            │
+│   command_result, …            │   │   AOF persistence + noeviction     │
+└────────────────────────────────┘   │   1 stream per running strategy    │
+       ▲                             │   autotrim_mins: 60                │
+       │                             └─────────────────┬──────────────────┘
+       │ idempotent UPSERT                             │ XREADGROUP
+       │                                               │ cdc-translator group
+┌──────┴─────────────────────────────────────┐         │
+│  nt-v3-cdc-translator  (3.1.14+)           │◄────────┘
+│  ──────────────────────────────────────────│
+│  Out-of-process Python service             │
+│  Decodes msgpack → dict → handler dispatch │
+│  by payload['type']                        │
+│  Idempotent INSERT/UPSERT to canonical     │
+│  NT-core schema (see PG box above)         │
+└────────────────────────────────────────────┘
 ```
 
 The strategy process **owns** NautilusTrader. The manager is a read-heavy
 observer that issues commands only when the operator clicks a button.
+
+**Two-writer end-state (3.1.14+, decided permanent)**: the bridge actor (in-process, per strategy) writes the WS-2 schema; the CDC translator (out-of-process, single instance) writes the WS-3 canonical NT-core schema. Disjoint table sets, no contention, ~zero operational cost of running both. The bridge is the production trading data plane; the CDC translator is the observability + future-portability layer. Bridge retirement was originally Phase 7 of WS-3 — formally cancelled. Full rationale: [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0.
 
 ---
 
@@ -539,39 +571,92 @@ Token refresh:
 
 ## 4. Persistence Model
 
-### 4.1 PostgreSQL (operational data — NautilusTrader owns this)
+### 4.1 PostgreSQL — two-writer dual schema (3.1.14+)
 
-The strategy process writes to Postgres via the standard NautilusTrader cache
-backend. NT-V3's manager only **reads** from Postgres (plus issuing NOTIFY
-commands). The manager never writes to strategy tables.
+The strategy process is the only writer for the WS-2 schema (via the in-process bridge actor). The CDC translator is the only writer for the WS-3 canonical schema. The manager **reads** from both schemas (plus issuing NOTIFY commands); it never writes to either.
 
-Key tables (owned by NautilusTrader schema):
+**Source of truth and ownership invariant** (carried forward from `[3.1.10]`, unchanged under Option E):
+
+> NT Cache (in-memory, inside each strategy process) is the truth source for position state, fill history, and order linkage. PostgreSQL is downstream projection — never authoritative for strategy ownership decisions.
+
+The reconciler reads from NT Cache. Two write-through paths project NT Cache events into PG, each with its own table set:
+
+#### 4.1.A — WS-2 schema (bridge actor writes; production data plane)
+
+In-process per strategy. Subscribes to NT-core's in-memory MessageBus, projects events into denormalized strategy-friendly tables. **Every UI consumer, alert, and dashboard reads from these tables today.**
 
 | Table | Owner | Description |
-|-------|-------|-------------|
-| `nautilus_orders` | NT core | All orders, all states |
-| `nautilus_trades` | NT core | Executed fills |
-| `nautilus_positions` | NT core | Current positions |
-| `nautilus_instruments` | NT core | Instrument definitions |
-| `strategies` | NT-V3 init | Strategy registry |
+|---|---|---|
+| `live_trades` | bridge actor | Open + closed positions; `nt_position_id` is the NT ownership key, `id` is the operator-routing key |
+| `order_events` (`dismissed_at`) | bridge actor + NT-V3 init | Failed-entry rows; `NULL` = visible to operator |
+| `reconciliation_log` | bridge actor | Reconciliation cycle outcomes per strategy |
+| `equity_snapshots` | bridge actor | Per-strategy equity timeseries |
+| `portfolio_stats` | bridge actor | Aggregated portfolio KPIs |
+
+#### 4.1.B — WS-3 canonical NT-core schema (CDC translator writes; observability)
+
+Out-of-process, single instance. Subscribes to per-trader Redis streams (XREADGROUP consumer group `cdc-translator`), decodes msgpack, projects to NT-core's normalized canonical schema. Idempotent (`ON CONFLICT DO NOTHING`/`UPDATE`). **No production consumer reads from these tables today** — they exist for analytics, future portability, and as a forensic second copy.
+
+| Table | Owner | Source events | Notes |
+|---|---|---|---|
+| `"instrument"` | translator | `CurrencyPair`, `CryptoPerpetual`, `CryptoFuture`, `Equity`, `Future`, `Option`, `Crypto`, `OptionsContract` | spot + perp + future definitions |
+| `"currency"` | translator | FK stub upserts via base/quote/settlement | populated lazily before `"instrument"` insert |
+| `"trader"` | translator | FK stub on first event referencing trader_id | one row per running strategy |
+| `"strategy"` | translator | FK stub on first event referencing strategy_id | NT internal strategy_id (e.g. `Newstrategy4dcaCTL_NTStrategy-000`) — distinct from logical id used in `live_trades` |
+| `"account"` | translator | `AccountState` initial | one row per Binance account |
+| `"account_event"` | translator | `AccountState` updates | jsonb `balances` + `margins` |
+| `"order"` | translator | `OrderInitialized`, `OrderAccepted`, `OrderFilled`, `OrderCanceled`, `OrderRejected`, `OrderExpired`, `OrderModified`, plus `OrderUpdated`/`OrderCancelRejected`/`OrderModifyRejected`/`OrderTriggered`/`OrderPendingUpdate`/`OrderPendingCancel`/`OrderSubmitted`/`OrderEmulated`/`OrderReleased`/`OrderDenied` | full lifecycle |
+| `"order_event"` | translator | every order event above | one row per event for full audit trail |
+| `"position"` | translator | `PositionOpened`, `PositionChanged`, `PositionClosed` | `PositionStatusReport` is intentionally in `SKIP_TYPES` (snapshot, not lifecycle); pre-existing positions backfill on next lifecycle event |
+| `"trade"` | translator | `OrderFilled` (one row per fill) | links to `"order"` and `"instrument"` |
+
+> **Quoted names**: NT-core's canonical schema uses reserved-word table names that require double-quoting in SQL (`"order"`, `"position"`, `"trade"`). Always quote them. Strategy-side scripts (`scripts/cold-archive.sh`, `scripts/hot-tier-trim.sh`, etc.) handle this — preserve the quoting if you fork them.
+
+#### 4.1.C — Manager-owned + supporting tables
+
+| Table | Owner | Description |
+|---|---|---|
+| `strategies` | NT-V3 init | Strategy registry (logical strategy_id, capabilities, account_type) |
 | `nui_strategy_metadata` | NT-V3 | UI-level key/value metadata |
 | `nui_heartbeats` | NT-V3 | Actor heartbeat log |
 | `nui_command_log` | NT-V3 | Command audit trail |
 | `nui_risk_state` | NT-V3 | Per-strategy risk circuit state |
 | `nui_audit_log` | NT-V3 | Operator command outcomes (`cmd_executed:*`) |
-| `order_events` (`dismissed_at`) | NT-V3 | Failed-entry rows; `NULL` = visible to operator |
+| `cold_archive_log` | WS-1 | One row per (table, month) archived to CSV+zstd by `cold-archive.sh` |
+| `cdc_metrics` (planned 3.1.15+) | translator | Counter for handler failures (sustained alert basis) |
 
-**Truth-source classification** (added 2026-04-30 as part of the Reconciliation Refactor — see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)):
+#### 4.1.D — Marketdata (separate writer)
 
-| Category | Tables | Role |
-| --- | --- | --- |
-| **Source of truth** | `NT Cache` (in-memory, in strategy process) — NOT a PG table | Position state, fill history, order linkage |
-| **Projection (write-through from Cache events)** | `live_trades` · `order_events` · `reconciliation_log` · `equity_snapshots` · `portfolio_stats` | UI / audit / analytics |
-| **Manager-owned** | `nui_*` | UI-level dashboard state |
-| **Marketdata (separate writer)** | `candles` · `candles_5m` · `funding_rates` · `market_caps` | Written by `nt-v3-binance-data-updater` container |
-| **Dormant — drops deferred to WS-3 Phase 6** | `fills` · `position_snapshots` · `position_check_events` · `reconciliation_events` | All empty in production today, but `reconciliation_events` and `position_check_events` have live writers (bridge subscribes to NT msgbus); `fills` and `position_snapshots` have live readers in manager/runner. Drops are deferred to WS-3 Phase 6 once the bridge becomes minimal. See [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) Stage 5 re-scope. |
+| Table | Writer |
+|---|---|
+| `candles`, `candles_5m`, `funding_rates`, `market_caps` | `nt-v3-binance-data-updater` container — independent of trading state |
 
-The reconciler reads from `NT Cache`, never from PG. PG projection tables exist for the manager UI and for audit/analytics consumers — they are **not** authoritative for strategy ownership decisions.
+#### 4.1.E — Dormant tables (Phase 7 was cancelled; no DROP planned)
+
+The original WS-2 plan included a Stage 5 to drop these as "dead." Verification revealed they have live writers + live readers — the rename was misleading, not the schema.
+
+| Table | Writer | Reader | Status |
+|---|---|---|---|
+| `fills` | translator (legacy projection) | manager analytics | live; keep |
+| `position_snapshots` | bridge (legacy projection) | runner reconciliation | live; keep |
+| `position_check_events` | bridge (NT msgbus subscription) | analytics | live; keep |
+| `reconciliation_events` | bridge | analytics | live; keep |
+
+**Drops were originally deferred to WS-3 Phase 6 (renumbered Phase 7). Phase 7 is formally CANCELLED 2026-05-03** — bridge stays permanently, so these tables stay too. The "dormant" classification is retained as a label only because they're low-volume; storage tiering treats them as zero-row audit tables.
+
+#### 4.1.F — Idempotency + replay model (translator)
+
+Translator writes are idempotent at every level:
+
+- `"instrument"` / `"currency"` / `"trader"` / `"strategy"` / `"account"`: `INSERT ... ON CONFLICT (id) DO NOTHING` (FK stubs)
+- `"order"`: `INSERT ... ON CONFLICT (client_order_id) DO UPDATE SET status = ...` (lifecycle progression)
+- `"order_event"`: `INSERT` (append-only; event_id is unique)
+- `"position"`: `INSERT ON CONFLICT (id) DO NOTHING` for opens; `UPDATE` for changes/closes
+- `"trade"`: `INSERT ON CONFLICT (id) DO NOTHING` (trade_id from venue is the natural key)
+
+Forensic replay procedure: stop translator → `XGROUP DESTROY` consumer group on the affected stream(s) → start translator. Stream entries replay from offset 0; idempotent inserts rebuild canonical state. Pre-existing rows are not overwritten (DO NOTHING) or are updated to the latest event (UPDATE) — both safe.
+
+#### 4.1.G — Schema migration scripts
 
 The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
 NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
@@ -613,7 +698,50 @@ state that is not stored in Postgres:
 
 SQLite is single-writer; WAL mode allows concurrent reads without blocking.
 
-### 4.3 Secrets (file-based)
+### 4.3 Redis (3.1.14+ — NT-core MessageBus stream broker)
+
+Redis 7 backs NT-core's `RedisMessageBusDatabase`. Each strategy publishes every NT-core MessageBus event (every order lifecycle transition, every position event, every account state, etc.) to a per-trader stream. The CDC translator consumes these streams via XREADGROUP and projects events into the canonical NT-core PG schema (§4.1.B).
+
+**Storage layout** (host bind-mount):
+
+```text
+./data/redis/
+  appendonlydir/             ← AOF segments (everysec fsync)
+```
+
+**Configuration** (in `docker-compose.yml`):
+
+| Setting | Value | Why |
+|---|---|---|
+| `--appendonly yes` | AOF persistence on | NT-core MessageBus events are not safe to lose; RDB snapshots alone leave a multi-second loss window |
+| `--appendfsync everysec` | fsync once per second | At-most 1s of write loss on Redis crash; ~10× write throughput vs `always`. Producer is local (same host) so this is the right balance |
+| `--maxmemory 1gb` | hard cap | Prevents unbounded growth |
+| `--maxmemory-policy noeviction` | overflow ⇒ OOM error, not silent loss | Stream entries cannot be evicted — losing one means losing a trading event. NT-core's mpsc buffers on OOM until reconnect |
+| `--save ""` | RDB snapshots disabled | AOF is the single source of persistence; RDB on top would compete for disk I/O during AOF rewrites |
+| `autotrim_mins: 60` (per stream, set in strategy YAML) | NT-core trims old entries every 60 min | Caps stream length; prevents AOF growth |
+
+**Stream naming**: `trader-<TRADER_ID>:nautilus_msgbus`. One stream per running strategy. Examples (3.1.14 production):
+
+- `trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus`
+- `trader-S1-VD-BINANCE-NT:nautilus_msgbus`
+- `trader-S1-VD-V12-BIDIR-BINANCE-NT:nautilus_msgbus`
+- `trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus`
+
+**Stream entry format** (per XADD):
+
+```text
+field "topic"   = bytes  e.g. b"events.fills.BNBUSDT-PERP.BINANCE"
+field "payload" = bytes  msgpack-encoded NT-core domain event dict
+                          (encoding governed by MessageBusConfig.encoding)
+```
+
+**Consumer group**: `cdc-translator` (single group, single consumer `translator-1`). Translator joins each stream on first discovery (XGROUP CREATE id=0 mkstream); replays from offset 0 if the group is destroyed. At-least-once delivery semantics; idempotent translator inserts handle replay safely.
+
+**Backup policy**: `data/redis/appendonlydir/` is bind-mounted on the host filesystem. **Not** covered by pgBackRest. Add to host-level snapshot procedure (same tier as `data/postgres/` and `data/pgbackrest-repo/`). At ~10 events/sec aggregate with 60-min autotrim, steady-state AOF size is ~50-300 MB; growth is bounded by autotrim + AOF rewrite.
+
+**Network**: `redis:6379` is published only on the internal `nautilus-net` Docker network. Not exposed to host or external. No password — the network boundary is the trust boundary. See [§7 Trust Zones](#7-trust-zones-and-security-boundary).
+
+### 4.4 Secrets (file-based)
 
 All secrets live in `secrets/*.secret` files, mounted into the manager
 container as Docker secrets (or plain volume mounts in dev):
@@ -765,22 +893,44 @@ deploy.
 │   Auth boundary: JWT Bearer required on all /api/v1/* routes   │
 │   Exception: /api/v1/ping, /api/v1/token/login (public)        │
 └─────────────────────────────────────────────────────────────────┘
-                    ↓ Docker network (nautilus_net)
+                    ↓ Docker network (nautilus-net)
 ┌─────────────────────────────────────────────────────────────────┐
 │  TRUSTED ZONE  (internal Docker network — not exposed)          │
 │                                                                 │
-│   PostgreSQL :5432  (no external port binding in prod)          │
-│   Strategy containers  (inbound: none; outbound: exchange APIs) │
+│   PostgreSQL :5432       (no external port binding in prod)     │
+│   Redis :6379  (3.1.14+) (no external port binding; no auth —   │
+│                            network boundary IS the trust        │
+│                            boundary; no password)               │
+│   nt-v3-cdc-translator    (inbound: none; outbound: redis +     │
+│                            postgres on internal net only)       │
+│   nt-v3-health-monitor    (inbound: none; outbound: redis +     │
+│                            postgres + docker-socket-proxy)      │
+│   nt-v3-telegram-relay    (inbound: none; outbound: postgres +  │
+│                            external Telegram API)               │
+│   Strategy containers     (inbound: none; outbound: postgres +  │
+│                            redis + exchange APIs)               │
+│                                                                 │
+│  Bridge sub-net (3.1.14+):                                      │
+│   nt-v3-backup-net  (private, scheduler ↔ backup-socket-proxy   │
+│                      only — see §6 + STORAGE_TIERING.md)        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 **Critical rules:**
 - Postgres port `5432` must **not** be bound to `0.0.0.0` in production.
-  It should only be reachable on `nautilus_net`.
+  It should only be reachable on `nautilus-net`.
+- Redis port `6379` must **not** be bound to `0.0.0.0` in production.
+  It should only be reachable on `nautilus-net`. **Redis runs without a
+  password** — the network boundary is the trust boundary. If Redis is
+  ever exposed beyond `nautilus-net`, switch to `requirepass` + a
+  Docker secret immediately.
 - The manager's `8095` port should be firewalled and accessed only through
   the reverse proxy.
 - JWT secrets rotate by replacing `secrets/jwt_secret.secret` and
   restarting the manager (all sessions invalidated).
+- The CDC translator's PG password (`secrets/pg_password.secret`) is
+  the same one used by the bridge — rotation procedure must restart
+  both consumers.
 
 ---
 
@@ -965,38 +1115,53 @@ on top of Tier A without replacing it.
 
 Detailed in a dedicated document — this section is a pointer.
 
-NT-V3's strategy reconciler is being refactored to honour
-the NT-core-native architecture mandate (V2 dev repo, internal audit doc):
-position state lives in **NT Cache**, not in PG. PG `live_trades` and friends
-are downstream projections, not the source of truth.
+NT-V3's strategy reconciler honours the NT-core-native architecture mandate:
+position state lives in **NT Cache**, not in PG. PG schemas are downstream
+projections, not the source of truth.
 
 ```text
    NT Cache  ◄═════ TRUTH ═════►  NT ExecutionEngine  ◄────  Binance
        │                                                     (via venue
        │ events (msgbus)                                      adapter)
        ▼
-   NUI Bridge  ──── write-through ────►  PG projections (live_trades,
-                                                          order_events,
-                                                          reconciliation_log,
-                                                          equity_snapshots)
-                                                ▲
-                                                │ read-only
-                                       NT-V3 Manager UI
+   ┌────────────────────────────────────────────────────────────┐
+   │  Two-writer projection (3.1.14+)                           │
+   │                                                            │
+   │  In-memory MsgBus  ─────►  NUIBridgeActor  ─►  WS-2 schema │
+   │   (in-process, every            (per strategy)  live_trades │
+   │   strategy)                                     order_events│
+   │                                                 reconcil_log│
+   │                                                 equity_snap │
+   │  Redis MsgBus      ─────►  cdc-translator  ─►  WS-3 canon. │
+   │   (out-of-process,             (single             "order" │
+   │   one stream per                instance)        "position"│
+   │   trader)                                          "trade" │
+   │                                                  "account" │
+   │                                                  …         │
+   └────────────────────────────────────────────────────────────┘
+                              ▲
+                              │ read-only
+                     NT-V3 Manager UI (reads WS-2)
+                     Future: analytics / NT Cloud (read WS-3)
 ```
 
-The custom DB-driven reconciler in `position_reconciler.py` is being replaced
+The custom DB-driven reconciler in `position_reconciler.py` was replaced
 by NT's own `ExecutionEngine.reconcile_state()` plus a small Cache→PG
-projection step in the bridge. This eliminates the re-latch bug
+projection step in the bridge. This eliminated the re-latch bug
 (2026-04-30 incident: ZRO cycled `adopt → close → re-adopt` 7 times) and
 the stablecoin-as-position bug (USDC, USDTUSD adopted as `live_trades`
 positions because the spot adapter emits PositionStatusReport per non-zero
 asset balance).
 
+**End-state (2026-05-03)**: two writers permanent. Bridge owns the WS-2 schema (production data plane); CDC translator owns the WS-3 canonical schema (observability). Bridge retirement (formerly Phase 7) is **off the roadmap**. See [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0 for the full decision log + production-readiness gate.
+
 | Topic | See |
 | --- | --- |
-| Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
-| Staged plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
-| Where this fits in the active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+| End-state plan + decision log | [WS3_OPTION_E_PLAN.md](WS3_OPTION_E_PLAN.md) §0 |
+| Bridge architecture (interim + final) | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| WS-2 staged migration history | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| CDC translator operator runbook | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
+| Where this fits across all active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
 
 ---
 
@@ -1013,4 +1178,10 @@ asset balance).
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
 | Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
 | Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) · [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) |
-| Reconciliation refactor (active) | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) · [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| Reconciliation architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) · [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| **WS-3 Option E canonical plan** (3.1.14+) | [WS3_OPTION_E_PLAN.md](WS3_OPTION_E_PLAN.md) — §0 final-state decision log |
+| **CDC translator operator runbook** (3.1.14+) | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
+| WS-3 historical (CachePostgresAdapter — abandoned) | [WS3_PHASE1_RUNBOOK.md](WS3_PHASE1_RUNBOOK.md) — banner: DO NOT FOLLOW |
+| Session handover (2026-05-03 — full backlog reference) | [HANDOVER_2026-05-03.md](HANDOVER_2026-05-03.md) |
+| NT-core out-of-tree patches | [../nautilus_core/PATCHES.md](../nautilus_core/PATCHES.md) |
+| Production CHANGELOG | [../CHANGELOG.md](../CHANGELOG.md) |
