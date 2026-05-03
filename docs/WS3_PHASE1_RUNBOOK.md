@@ -1,6 +1,12 @@
 # WS-3 Phase 1 Runbook — Enable NT-core CachePostgresAdapter on `ns4dca-ctl` canary
 
-> **🛑 SUPERSEDED 2026-05-02 — see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) for the active plan.**
+> **🛑 SUPERSEDED 2026-05-02 — DO NOT FOLLOW THIS RUNBOOK.**
+>
+> **Active plan**: [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) — fleet rollout SHIPPED 2026-05-03 (`[3.1.14]`). All 4 strategies on Redis MsgBus + CDC translator. Phases 6-7 (cache=redis, bridge retirement) formally CANCELLED. See `WS3_OPTION_E_PLAN.md` §0 for the final-state decision log.
+>
+> **Operational runbook for the shipped system**: [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) — translator lag, Redis crash, stablecoin breach, replay procedures.
+>
+> **Why this runbook is preserved (not deleted)**: forensic record of the 2026-05-02 Patch 05 boot-smoke attempt that uncovered the `CachePostgresAdapter` partial-implementation gap. Useful only as historical context if the cache=postgres approach is ever revisited (no current plan to do so).
 >
 > This runbook documented the original plan to enable NT-core's `CachePostgresAdapter`
 > as the cache backing on the canary strategy. The 2026-05-02 boot smoke against

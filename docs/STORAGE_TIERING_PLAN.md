@@ -553,7 +553,8 @@ WITH eligible_months AS (
     -- portfolio_stats: NEVER trim (user override) — deliberately omitted
     -- reconciliation_log: included above (180-day window per §4d D-5)
     -- NT-core canonical tables ("order"/"order_event"/"position"/"trade"/
-    -- "account_event"): added in WS-3 Phase 1 (see WS3_PHASE1_RUNBOOK.md)
+    -- "account_event"): populated by CDC translator under WS-3 Option E
+    -- (see WS3_OPTION_E_PLAN.md; the older WS3_PHASE1_RUNBOOK.md is superseded)
 )
 SELECT e.t, e.m, e.live_count, c.rows_archived, c.archive_version
   FROM eligible_months e

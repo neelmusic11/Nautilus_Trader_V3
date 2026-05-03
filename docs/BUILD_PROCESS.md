@@ -56,9 +56,9 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Goal | Populate NT-core's canonical PG schema (`"order"`, `"order_event"`, `"position"`, `"trade"`, `"account"`, `"account_event"`, …) by consuming events from NT-core's Redis MessageBus stream via a small out-of-process CDC translator service. Provides the same end-state visibility (NT-core canonical schema queryable in PG) without patching NT-core's incomplete `CachePostgresAdapter`. |
 | Architecture | [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) — canonical plan as of 2026-05-02 pivot. [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) — bridge actor + translator role. |
 | Branch | `main` (Phase 1 was attempted directly on `main` after PR #2 merge; Patch 05 reverted; pivot lands on `main`). |
-| State | **Pivoted 2026-05-02 from "enable CachePostgresAdapter" to Option E** after canary boot smoke uncovered that pristine v1.224.0 `CachePostgresAdapter` is partial (15 of 41 abstract methods overridden). Upstream v1.225.0 and v1.226.0 are byte-identical — the gap is not closing on upstream's roadmap visible to us. See [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §1 "Why we pivoted". |
+| State | **Phase 5 (fleet-wide rollout) SHIPPED 2026-05-03** in `[3.1.14]`. All 4 strategies on Redis MsgBus. Phase 6 (cache=redis) and Phase 7 (bridge retirement) **formally CANCELLED** as production-readiness work — see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0 final-state decision log. Original pivot context: 2026-05-02 boot smoke uncovered `CachePostgresAdapter` partial (15 of 41 methods); upstream v1.225.0/v1.226.0 byte-identical. |
 | Trigger | NT-core-native mandate + canonical-schema visibility for analytics, while staying on NT-core's officially-maintained code paths (`RedisMessageBusDatabase` is complete and kernel-wired natively). |
-| Forward note | The bridge actor (NUIBridgeActor, in-process per strategy) stays running through all WS-3 phases as the WS-2 truth source. The translator (out-of-process, single instance) writes the WS-3 canonical schema in parallel. Two writers, disjoint table sets, no contention. Bridge retirement (former Phase 6 of WS-3) becomes optional rather than required. |
+| Forward note | **End-state architecture (decided 2026-05-03)**: two writers permanent. Bridge actor (`NUIBridgeActor`, in-process per strategy) writes WS-2 schema (`live_trades`, `order_events`); CDC translator (out-of-process, single instance) writes WS-3 canonical NT-core schema. Disjoint table sets, no contention, ~zero operational cost of running both. Bridge retirement is **off the roadmap** — see WS3_OPTION_E_PLAN §0.1-0.2 for the rationale (independent failure domains, different update cadences, forensic redundancy, strategy-friendly schema, log-truth filter ownership). |
 
 ---
 
@@ -76,19 +76,25 @@ This document is the **single entry point** for all in-flight NT-V3 development 
    │  (new branch)                          │                               │
    │                                        │ ─── HAND-OFF ───              │
    │                                        ▼                               │
-   │  WS-3                                  Phase 1 → 2 → 3 → 4 → 5 → 6     │
-   │  (new branch)                                                          │
-   │                                          • parallel writes             │
-   │                                          • verify equivalence          │
-   │                                          • split metadata table        │
-   │                                          • VIEW + manager reads        │
-   │                                          • stop bridge live_trades     │
-   │                                          • cleanup                     │
-   │                                                                        │
+   │  WS-3 (Option E — REVISED 2026-05-02)                                   │
+   │                                                                         │
+   │  Phase 1 → 2 → 3 → 4 → 5 ✅  |  Phase 6 ❌ CANCELLED  |  Phase 7 ❌      │
+   │                                                                         │
+   │  • Phase 1 — Redis infra (zero strategy touch)               SHIPPED    │
+   │  • Phase 2 — CDC translator service                          SHIPPED    │
+   │  • Phase 3 — Strategy YAML wiring (canary first)             SHIPPED    │
+   │  • Phase 4 — Smoke + soak (canary acceptance)                SHIPPED    │
+   │  • Phase 5 — Extend to remaining 3 strategies                SHIPPED    │
+   │  • Phase 6 — Cache backing on Redis (optional)               CANCELLED  │
+   │  • Phase 7 — Bridge retirement (DROP TABLE live_trades)      CANCELLED  │
+   │                                                                         │
+   │  End-state: bridge writes WS-2 schema; translator writes canonical.     │
+   │  Two writers permanent. See WS3_OPTION_E_PLAN.md §0 for full rationale. │
+   │                                                                         │
    │  Soft coordination: WS-2 Stage 4 (deploy) and WS-1 Stage 3              │
-   │  (pgBackRest) both touch prod infra — stagger by ≥24h.                 │
-   │  WS-3 Phase 1 should land AFTER WS-1 Stage 3 so pgBackRest covers      │
-   │  the new nautilus_* tables from day one.                               │
+   │  (pgBackRest) both touched prod infra — staggered by ≥24h.              │
+   │  WS-3 Phase 1 landed AFTER WS-1 Stage 3 so pgBackRest covered           │
+   │  the new nautilus_* tables from day one.                                │
    └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -333,40 +339,38 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
 
 ```text
               ┌─── WS-1 Storage ───┬─── WS-2 Reconciliation ──┬─── WS-3 NT-canonical PG ────┐
-   Doc       │ ✅ STORAGE_TIERING  │ ✅ RECONCILIATION_         │ ✅ in BUILD_PROCESS,         │
-             │ ✅ STORAGE_TIERING_ │    ARCHITECTURE §1-13      │    RECONCILIATION_           │
-             │    PLAN             │ ✅ RECONCILIATION_PLAN     │    ARCHITECTURE §12          │
-             │                     │                            │                              │
-   Stage     │ Stage 1 ✅          │ Stage 0 ✅ json.dumps      │ Phase 1 ⏳ enable           │
-             │ ✅ WAL kill          │ Stage 1 ✅ classify        │    CachePostgresDatabase     │
-             │   (a2eceba)         │ Stage 2 ✅ delete + close  │ Phase 2 ⏳ verify equiv      │
-             │                     │ Stage 3 ✅ NT-Cache→PG     │ Phase 3 ⏳ split metadata    │
-             │ Stage 2 ⏳ hot-tier  │   3a ✅ stablecoin guard   │ Phase 4 ⏳ VIEW + reads      │
-             │   retention         │   3b ✅ Cache→PG project   │ Phase 5 ⏳ stop bridge       │
-             │   no longer gated   │   3c ⏭ deferred to WS-3 P4 │    live_trades writes        │
-             │   by WS-2 (re-      │   3d ✅ startup sweep      │ Phase 6 ⏳ cleanup +         │
-             │   scoped)           │   3e ✅ tests + wire-up    │    drop dead tables          │
-             │ Stage 3 ⏳           │ Stage 4 ✅ deploy + soak    │                              │
-             │   pgBackRest        │   regression caught + fix  │ Starts AFTER WS-2 Stage 6.   │
-             │   ← Coverage gate   │   committed (b75b6cc)      │ Phase 1 lands AFTER          │
-             │     into WS-3       │ Stage 5 ⏭ RE-SCOPED        │ WS-1 Stage 3 (pgBackRest    │
-             │     Phase 1         │   verification: 4 tables   │ covers nautilus_* from       │
-             │ Stage 4 ⏳ CSV+zstd  │   are dormant-but-live;    │ day 1).                      │
-             │   cold writer       │   drops deferred to WS-3   │                              │
-             │ Stage 5 ⏳ pg_dump   │   Phase 6                  │                              │
-             │   decommission      │ Stage 6 ✅ wrap shipped     │                              │
-             │ Stage 6 ⏳ restore   │   (CHANGELOG [3.1.8],      │                              │
-             │   drills            │                            │                              │
+   Doc       │ ✅ STORAGE_TIERING  │ ✅ RECONCILIATION_         │ ✅ WS3_OPTION_E_PLAN.md      │
+             │ ✅ STORAGE_TIERING_ │    ARCHITECTURE §1-13      │    (canonical, restructured  │
+             │    PLAN             │ ✅ RECONCILIATION_PLAN     │     2026-05-03 with §0 final-│
+             │                     │                            │     state decision log)      │
+   Stage     │ Stage 1 ✅          │ Stage 0 ✅ json.dumps      │ Phase 1 ✅ Redis infra       │
+             │ ✅ WAL kill          │ Stage 1 ✅ classify        │ Phase 2 ✅ CDC translator    │
+             │   (a2eceba)         │ Stage 2 ✅ delete + close  │ Phase 3 ✅ canary YAML       │
+             │                     │ Stage 3 ✅ NT-Cache→PG     │ Phase 4 ✅ smoke + soak       │
+             │ Stage 2 ⏳ hot-tier  │   3a ✅ stablecoin guard   │ Phase 5 ✅ fleet rollout      │
+             │   retention (real    │   3b ✅ Cache→PG project   │   ([3.1.14] 2026-05-03)      │
+             │   trim verifying     │   3c ⏭ deferred / moot     │ Phase 6 ❌ CANCELLED         │
+             │   2026-05-04+)       │   3d ✅ startup sweep      │   (cache=redis was opt-in)   │
+             │ Stage 3 ✅ pgBackRest│   3e ✅ tests + wire-up    │ Phase 7 ❌ CANCELLED         │
+             │   live mirror        │ Stage 4 ✅ deploy + soak    │   (bridge stays permanent)   │
+             │ Stage 4 ✅ CSV+zstd  │   regression caught + fix  │                              │
+             │   cold writer        │   committed (b75b6cc)      │ Production-readiness gate    │
+             │ Stage 5 ⏭ no-op      │ Stage 5 ⏭ RE-SCOPED        │   5/10 items shipped today;  │
+             │   (re-scoped)        │   verification: 4 tables   │   5 remain (24h soak, DR     │
+             │ Stage 6 ✅ DR drills  │   dormant-but-live; bridge │   drill, Redis-loss, hot-    │
+             │   (5/5 PASS — re-    │   keeps reading them per   │   tier-trim verify,          │
+             │   run vs canonical   │   final-state decision)    │   [3.1.16] gate close).      │
+             │   pending post-soak) │ Stage 6 ✅ wrap shipped     │ Target: 2026-05-07.          │
    ─────────────────────────────────────────────────────────────────────────────────────────────
-   Branch    │ Test                │ Strategies feature/        │ (new, off main)              │
-             │                     │  week1-audit-fixes;        │                              │
-             │                     │  NT-V3 Test (docs)         │                              │
-   Risk      │ Medium              │ DEPLOYED — 5h soak clean   │ Medium (phased + rollback   │
-             │                     │   (2026-04-30 21:42 UTC)   │   gates per phase)           │
-             │                     │                            │                              │
+   Branch    │ main (Test merged)  │ Strategies feature/        │ main (post-pivot, no         │
+             │                     │  week1-audit-fixes;        │  separate branch)            │
+             │                     │  merged via PR #2          │                              │
+   Risk      │ Low (post-shipping) │ DEPLOYED — clean since     │ Low (Phase 5 shipped clean;  │
+             │                     │   2026-04-30 21:42 UTC     │  2 regressions caught +      │
+             │                     │                            │  fixed during rollout)       │
    ───────────┴─────────────────────┴────────────────────────────┴──────────────────────────────┘
 
-   Legend:  ✅ done   🔄 in flight   ⏳ pending   ⏭ deferred / re-scoped
+   Legend:  ✅ done   🔄 in flight   ⏳ pending   ⏭ deferred / re-scoped   ❌ cancelled
 ```
 
 ### Status board addendum — WS-2.1 (log-truth migration)

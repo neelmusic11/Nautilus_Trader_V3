@@ -17,6 +17,28 @@
 > `live_trades.pos_dir` so spot LONGs close with SELL and futures SHORTs
 > close with BUY — strategy-side direction logic is no longer in the
 > operator close path. See [§3.2.1 Position close / reduce flow](#321-position-close--reduce-flow-31x-sdk-central-api).
+>
+> **Recent updates (3.1.14, 2026-05-03):** WS-3 Option E shipped fleet-wide.
+> Two new runtime processes joined the platform:
+>
+> - **`nt-v3-redis`** — Redis 7 with AOF persistence + `noeviction`. Each
+>   strategy publishes every NT-core MessageBus event (OrderFilled,
+>   PositionOpened, AccountState, …) to a per-trader stream
+>   (`trader-<TRADER_ID>:nautilus_msgbus`).
+> - **`nt-v3-cdc-translator`** — out-of-process Python service that
+>   consumes the Redis streams via XREADGROUP and projects events into
+>   the canonical NT-core PG schema (`"order"`, `"order_event"`,
+>   `"position"`, `"trade"`, `"account"`, `"account_event"`,
+>   `"instrument"`, `"currency"`, `"trader"`, `"strategy"`).
+>
+> The bridge actor (in-process, per strategy) continues writing the WS-2
+> schema (`live_trades`, `order_events`) unchanged. **Two writers
+> permanent, disjoint table sets, no contention.** Bridge retirement
+> was originally Phase 7 — formally cancelled. Full plan and decision
+> log: [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0.
+>
+> Related runbook for translator + Redis incidents:
+> [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md).
 
 ---
 
@@ -135,11 +157,16 @@ NT-V3/
 |-----------|-------|------|
 | `manager` | Python 3.12-slim (custom) | FastAPI dashboard + SSE server |
 | `postgres` | postgres:16-alpine | Primary operational database |
-| `<strategy>` | User-supplied | NautilusTrader + bridge actor |
+| `redis` (3.1.14+) | redis:7-alpine | NT-core MessageBus stream broker (AOF persistence, noeviction) |
+| `cdc-translator` (3.1.14+) | nt-v3-cdc-translator:latest | XREADGROUP consumer; projects NT-core events to canonical PG schema |
+| `health-monitor` | nt-v3-health-monitor:latest | Container health watch + translator-lag + stablecoin canary alerts |
+| `telegram-relay` | nt-v3-telegram-relay:latest | Outbound Telegram alerts |
+| `backup-scheduler` | nt-v3-backup-scheduler:latest | pgBackRest backups + cold archive + hot-tier-trim cron |
+| `<strategy>` | User-supplied | NautilusTrader + bridge actor + Redis MsgBus publisher (3.1.14+) |
 
 Strategy containers are **not** defined in NT-V3's `docker-compose.yml`. They
 run independently (or in their own compose file) and connect to the same
-`postgres` instance via the `nautilus_net` Docker network.
+`postgres` and `redis` instances via the `nautilus-net` Docker network.
 
 ---
 
@@ -788,6 +815,38 @@ deploy.
 - Commands issued while the strategy is offline are queued in the PG
   `manager_command` channel; the bridge actor will consume them on
   reconnect if still listening.
+
+### 8.3.1 Redis goes down (3.1.14+)
+
+- **Trading impact**: NONE. NT-core's `RedisMessageBusDatabase` is the
+  publisher; it buffers events in an unbounded mpsc channel during
+  disconnect and drains on reconnect. The strategy's in-process
+  bridge actor is on the in-memory MessageBus and is unaffected — it
+  keeps writing `live_trades` (WS-2 schema) regardless of Redis state.
+- **Translator impact**: stops consuming new events; existing canonical
+  PG state is durable and unaffected. Telegram alert fires via
+  `nt-v3-health-monitor` if Redis container is unhealthy.
+- **Recovery**: `docker compose start redis`. Strategies auto-reconnect
+  within seconds; translator picks up where it left off via the
+  `cdc-translator` consumer group.
+- **Long outage risk**: NT-core's mpsc channel is unbounded. Sustained
+  outages > 1 hour at high event volume could grow strategy container
+  memory; sub-minute outages are imperceptible. See
+  [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) §4.
+
+### 8.3.2 CDC translator goes down (3.1.14+)
+
+- **Trading impact**: NONE. Bridge actor keeps writing `live_trades`
+  via the in-process MessageBus subscriber.
+- **Canonical schema impact**: stops growing until restart.
+  Already-written rows are durable. Health-monitor's container
+  watchdog fires Telegram alert if heartbeat file goes stale > 120 s.
+- **Recovery**: `docker compose restart cdc-translator`. Consumer-group
+  state survives — restart resumes from last-ack offset (idempotent
+  inserts via `ON CONFLICT DO NOTHING`/`UPDATE`).
+- **Forensic recovery**: if canonical schema is corrupted, full
+  XGROUP DESTROY + restart replays from offset 0; idempotent inserts
+  rebuild canonical state. See [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) §6.
 
 ### 8.4 SSE client disconnect
 

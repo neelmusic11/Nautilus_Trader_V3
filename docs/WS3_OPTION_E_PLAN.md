@@ -1,7 +1,144 @@
 # WS-3 Option E — Redis MessageBus + CDC translator (canonical plan)
 
-_Status: ACTIVE. Supersedes the original `WS3_PHASE1_RUNBOOK.md` (now historical)._
-_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap._
+> **Status — 2026-05-03**: Phase 5 (fleet-wide rollout) SHIPPED in `[3.1.14]`. All 4 live strategies on Redis MsgBus. Phase 6 (cache=redis) and Phase 7 (bridge retirement) **formally cancelled** as production-readiness work — see [§0 Final-state decision log](#0-final-state-decision-log). Bridge stays permanently as the WS-2 truth source; CDC translator runs in parallel as the canonical-schema observability layer.
+
+_Single canonical document for WS-3. Supersedes:_
+- `WS3_PHASE1_RUNBOOK.md` (CachePostgresAdapter approach — abandoned 2026-05-02)
+- All Phase A/B/2-6 nomenclature in `HANDOVER_2026-05-03.md` §3-§5 (operational shorthand only; the §4 Phase 1-7 numbering below is canonical)
+- The "WS-3 Phase 1-6" table in `BUILD_PROCESS.md` line ~340 (CachePostgresAdapter roadmap; superseded by §4 of this doc)
+
+_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped._
+
+---
+
+## 0. Final-state decision log
+
+_This section is the load-bearing one. Read it before §1-9._
+
+### 0.1 — End-state architecture (decision: bridge stays permanently)
+
+**Decision (2026-05-03)**: Two writers run permanently, each writing to a disjoint table set in the same PostgreSQL database.
+
+| Writer | Process | Subscribes to | PG tables (write) | Status |
+|---|---|---|---|---|
+| **Bridge actor** (`NUIBridgeActor`) | in-process per strategy (×4) | NT-core in-memory MessageBus | `live_trades`, `order_events` (WS-2 schema) | permanent |
+| **CDC translator** (`nt-v3-cdc-translator`) | out-of-process, single instance | NT-core Redis stream MessageBus (publishes from all 4 strategies) | `"order"`, `"order_event"`, `"position"`, `"trade"`, `"account"`, `"account_event"`, `"instrument"`, `"currency"`, `"trader"`, `"strategy"` (WS-3 canonical NT-core schema) | permanent |
+
+The two writers do not contend for the same rows — bridge writes WS-2 tables, translator writes WS-3 canonical tables. Both run indefinitely in parallel. Bridge retirement (formerly Phase 7) is **not on the roadmap**.
+
+### 0.2 — Why the bridge stays (rationale)
+
+The original Phase 7 plan ("after weeks of canonical schema running clean, migrate read consumers from `live_trades` to canonical, then `DROP TABLE live_trades`") is **rejected** for these reasons:
+
+| Reason | Detail |
+|---|---|
+| **Independent failure domains** | Translator can crash, restart, fall behind, or be dropped entirely without affecting the path that drives trading. Removing the bridge welds previously-independent failure domains together. |
+| **Different update cadences** | Bridge is in-process — it sees events in microseconds, before the strategy responds. Translator processes in ~5s batches with PG round-trips. Different perf profiles, different consumers want different things. |
+| **Forensic redundancy** | If canonical schema gets corrupted (bad migration, bad replay, FK constraint violation cascade), `live_trades` is the second copy of position truth — written by a completely different code path. |
+| **Strategy-friendly schema** | `live_trades` carries strategy-meaningful columns (`entry_tag`, `entry_carry_mult`, `regime_state`, `pnl_pct`) that NT-core's normalized schema doesn't carry. Re-implementing those as PG VIEWs or extra canonical columns is ~1 week of work. |
+| **Log-truth filter ownership** | Bridge owns the rule-a/rule-b log-truth filter (per `[3.1.10]`). Moving that into the translator OR each consumer is ~3 days of work. |
+| **Operational cost of keeping it** | ~zero. Bridge is in-process — no extra container, no extra socket, no extra disk. |
+| **Operational cost of dropping it** | 6-8 weeks: Phase 3 (backfill) + Phase 4 (migrate every consumer: manager UI, telegram-relay, analytics, strategy mixins) + Phase 5 (cache=redis) + Phase 7 (drop tables). Net work removes a working safety net. |
+
+The CDC translator + canonical schema is the **observability + future-portability** layer: any new consumer that wants the NT-core-shaped view (manager UI v3, third-party analytics, NT Cloud sync) can read it. The bridge + `live_trades` is the **production trading data plane**: every strategy queries it, every alert reads it, every dashboard renders from it.
+
+### 0.3 — Production-readiness gate (final readiness checkpoint)
+
+These 10 items define "production-hardened across the full fleet". 5 shipped today; 5 remain:
+
+| Gate item | Status as of 2026-05-03 | Remaining work |
+|---|---|---|
+| All 4 strategies on Redis MsgBus | ✅ Phase 5 shipped | 0 |
+| 24h fleet-wide soak with parity holding for every strategy | ⏳ in progress (closes 2026-05-04 11:02 UTC) | passive observation |
+| Stablecoin filter returns 0 rows continuously | ✅ verified | 0 |
+| Translator lag < 60s sustained | ✅ verified (lag=0 across all 4 streams) | 0 |
+| Telegram alerts wired (translator-lag, stablecoin) | ✅ shipped | drift alert intentionally deferred (see §0.5) |
+| DR drills re-run against canonical schema | ⏳ post-soak operational task | ~4h |
+| Redis-loss recovery rehearsal completed and documented | ⏳ post-soak operational task | ~2h |
+| WS-1 Stage 2 hot-tier real-trim cron fired and verified | ⏳ next 05:30 UTC + 30 min review | passive + review |
+| F-3 Ed25519 signing fix shipped | ✅ shipped (Strategies `81d5bb0`) | 0 |
+| CHANGELOG `[3.1.14]` entry documenting fleet-wide Phase 2 graduation | ✅ shipped | `[3.1.16]` will document gate-closure |
+
+**Total remaining work to declare production-hardened**: ~12 hours of focused work + the soak window + one cron observation. Target: `[3.1.16]` ships 2026-05-07.
+
+### 0.4 — Phase status table (canonical 1-7 numbering)
+
+| Phase | Description | Status | Disposition |
+|---|---|---|---|
+| **1** — Redis infra | `nt-v3-redis` container with AOF + noeviction | ✅ shipped 2026-05-02 | done |
+| **2** — CDC translator service | `services/cdc-translator/` consumer + handlers + idempotent UPSERT writers | ✅ shipped 2026-05-02 | done |
+| **3** — Strategy YAML wiring (canary first) | `nt.message_bus.database.type: redis` on ns4dca-ctl | ✅ shipped 2026-05-02 (`[3.1.13]` Phase A) | done |
+| **4** — Smoke + soak (canary acceptance) | 7≡7 bridge↔canonical parity, handler-schema alignment | ✅ shipped 2026-05-03 (`[3.1.13]` Phase B) | done |
+| **5** — Extend to remaining strategies | s1-vd, s1-vd-v12-bidir, at-v11-ho on Redis MsgBus | ✅ shipped 2026-05-03 (`[3.1.14]`) | done |
+| **6** — Cache backing on Redis (optional) | `nt.cache.database.type: redis` for boot-state persistence | ❌ **CANCELLED** as production-readiness work | available as ~1-day opt-in if boot latency becomes a concern |
+| **7** — Bridge retirement (optional) | Migrate read consumers, `DROP TABLE live_trades` | ❌ **CANCELLED** | bridge stays permanently; see §0.1-0.2 |
+
+The "Phase A / Phase B / Phase 2 / Phase 5 / Phase 6" nomenclature in `HANDOVER_2026-05-03.md` is operational shorthand from the session that shipped Phases 3-5; it maps onto the canonical 1-7 table above. Going forward, use 1-7.
+
+### 0.5 — KEEP/DROP triage (production-hardening scope)
+
+The remaining work fits into three buckets — KEEP (gate items + cheap wins), KEEP-LIGHT (bundle into other commits), or DROP (don't ship until concrete demand arrives).
+
+**KEEP — must ship before declaring production-hardened (§0.3 gate)**
+
+| Item | Why kept | Effort |
+|---|---|---|
+| 24h fleet-wide soak | Without it, slow leaks (memory growth, stale connections) go undetected | passive (running) |
+| DR drill against canonical schema | Untested backup = no backup. Canonical tables are now part of production state | ~4h |
+| WS-1 Stage 2 hot-tier real-trim verified | Disk fills are an outage class | ~30 min review |
+| Translator handler-failure metric/alert | Soak watcher caught two silent-drop bugs today (heartbeat, CryptoPerpetual). Without this, future drops go undetected | ~1.5h |
+| Redis disk-growth alert | `autotrim_mins=60` not foolproof; AOF rewrite can balloon. Disk-fill = outage | ~1h |
+| 7 pre-existing test failures triage | Red CI = broken quality gate | ~4h |
+| Binance recvWindow tuning (5000→10000ms) | Saw real production -1021 today at 04:45 UTC; 30-min fix | ~30 min |
+| Translator crash rehearsal — single verification | Confirm idempotency on restart (one run, not a full DR plan) | ~30 min |
+
+**KEEP-LIGHT — bundle into other commits, no standalone work**
+
+| Item | Bundle with |
+|---|---|
+| `ARCHITECTURE.md` end-to-end diagram update (add Redis + CDC translator) | Same commit as `[3.1.16]` gate-confirmation entry |
+| Redis AOF backup policy doc | Same commit as DR drills doc update |
+| `candles_5m` staleness workaround documented in runbook | Add 1 paragraph to existing `OPERATIONS.md` or `CDC_TRANSLATOR_RUNBOOK.md` |
+
+**DROP — explicitly out of scope for production-readiness**
+
+| Item | Why dropped |
+|---|---|
+| Bridge↔canonical drift alert | The lag alert (already shipped) catches translator failure. Drift is a Phase 4-style consumer-migration concern. Re-evaluate only if a downstream consumer ever reads canonical |
+| Long Redis outage simulation (>1h) | Theoretical mpsc OOM scenario. Real outages are sub-minute (NT-core auto-reconnect). YAGNI |
+| Translator throughput baseline + scaling plan | ~10 events/sec aggregate today, lag=0. Re-measure only if lag grows |
+| F-17 (at-v11-ho DOGE 499/500 duplicate) | 4 rows of historical clutter. Doesn't affect trading. Investigate when bored |
+| M-tier cosmetic cache reads (`_current_equity`, `_compute_open_upnl`, `_publish_nui_leg_overlays`) | "Cannot drive a venue order" per the description. Pure UI display drift |
+| Exit-path step-quantizer apply | Each strategy's exit code already has a defensive iterative loop. Refactor for consistency, not a bug fix. YAGNI |
+| CodeRabbit nits from PR #2 | Cosmetic. Address opportunistically when touching the same file |
+| Item 52 — Modify-stop UI re-enable | Operator decision was to remove. Product decision, not quality gate |
+| Index/basis/funding panels refinement | Feature work, not readiness |
+| `CUTOVER_PORT_LOG.md` backlog | Backlog-of-backlogs |
+| **Phase 3** — historical canonical backfill | Optional. Bridge has the history. Only matters if a consumer demands canonical-only |
+| **Phase 4** — read-consumer migration | Strictly optional. Bridge can stay forever |
+| **Phase 6** — `cache.database.type: redis` | ~10s boot speedup. Not a readiness concern. Latency optimization |
+| **Phase 7** — bridge retirement / `DROP TABLE live_trades` | See §0.1-0.2 — formally cancelled |
+| Patch 04 standalone retirement | Dead code, harmless. Drops in next NT-core bump diff naturally |
+| `SDK_INTEGRATION.md` refresh | Defer with Phase 4 itself (which won't happen) |
+| Phase 4 read-consumer migration playbook | Defer with Phase 4 itself |
+| `pg_password.secret` rotation policy update | Edit-in-place at next rotation |
+| `nt-v3-backup-scheduler` cosmetic unhealthy | Real cron jobs fire. Cosmetic only |
+
+### 0.6 — Final-state suggested shipping order
+
+```text
+NOW              → 24h soak runs (closes 2026-05-04 11:02 UTC)
+2026-05-04 AM    → re-verify gate metrics; write [3.1.15] entry (soak passed)
+2026-05-04 PM    → recvWindow tuning + 7 test-failures triage (one strategies-repo commit batch)
+2026-05-05       → translator handler-failure metric + Redis disk-growth alert + ARCHITECTURE.md
+                   diagram (one NT-V3 commit batch)
+2026-05-06       → Quiet window: DR drill against canonical + Redis-loss verification
+                   + translator-crash rehearsal (one ops session, ~6h)
+2026-05-07       → Watch 05:30 UTC hot-tier-trim cron run; verify
+2026-05-07 PM    → DECLARE PRODUCTION-HARDENED — [3.1.16] entry + close gate
+```
+
+After `[3.1.16]`, the WS-3 workstream is **done**. Phases 3-7 stay in §4 below as historical reference, formally cancelled, available as opt-in if a future need arrives.
 
 ---
 
@@ -107,9 +244,11 @@ Patches 01 and 03 carry independent of cache strategy. Patch 04 stays in the tre
 | B — stub-and-bridge + views | ~4 hours | low-medium | 1 (Patch 05 + Python no-ops) | medium | partially | ✗ — leaves CachePostgresAdapter half-broken in the tree |
 | C — pure SQL views over `live_trades` | ~2 hours | near-zero | 0 (drop Patch 05) | none | no | viable for read-only canonical-schema visibility |
 | D — custom Python adapter | 1-2 days | medium | 1 (Patch 05) | medium | yes | reinvents NT-core's Rust crate in Python |
-| **E — Redis msgbus + CDC translator** | **~3 days** | **LOW** | **0 (drop Patch 05)** | **none** | **yes (eventually)** | ✓ this plan |
+| **E — Redis msgbus + CDC translator** | **~3 days** | **LOW** | **0 (drop Patch 05)** | **none** | **n/a — bridge stays** | ✓ this plan |
 
 Option E uses NT-core's officially-maintained, kernel-wired Redis path. The translator is small (~400 LOC of our own code we already understand from the bridge), and the bridge stays in place as a safety net throughout. If translator development hits any unforeseen blocker, the strategy keeps trading on WS-2 infrastructure while we debug.
+
+> **Note (2026-05-03)**: the "Bridge retirable" column for Option E originally said "yes (eventually)". Updated to "n/a — bridge stays" after the Phase 5 fleet-wide rollout shipped and the §0 final-state decision was recorded. Bridge retirement is no longer on the WS-3 roadmap.
 
 ---
 
@@ -353,31 +492,47 @@ SELECT instrument_id FROM "position"
 - [ ] Stablecoin filter returns 0 rows
 - [ ] No strategy log `panic` lines
 
-### Phase 5 — Extend to remaining strategies
+### Phase 5 — Extend to remaining strategies — ✅ SHIPPED 2026-05-03 (`[3.1.14]`)
 
-After canary graduation, repeat Phase 3 (YAML stanza + overlay env) for the other three strategies one at a time, with a 6-h soak between each. Translator scales horizontally only if needed (single instance handles all 4 traders' streams via consumer group).
+Repeated Phase 3 (YAML stanza + overlay env) for s1-vd, s1-vd-v12-bidir, at-v11-ho one at a time. Translator handles all 4 traders' streams via the single `cdc-translator` consumer group; horizontal scale not needed at current throughput (~10 events/sec aggregate, lag=0 sustained).
 
-### Phase 6 (optional, deferred) — Cache backing on Redis
+Two regressions surfaced + fixed during the rollout:
 
-Once translator + Redis msgbus is stable for ≥1 week:
+- `health:heartbeat` non-msgpack payload (s1-vd's `heartbeat_interval_secs: 30` AL-P2-DENG-004) — fix at NT-V3 main `450612f` (`SKIP_TOPIC_PREFIXES`)
+- `CryptoPerpetual` missing from `TYPE_ROUTES` (at-v11-ho futures) — fix at NT-V3 main `30ca471`
+
+See [`CHANGELOG.md`](../CHANGELOG.md) `[3.1.14]` for the full rollout report.
+
+### Phase 6 — Cache backing on Redis — ❌ CANCELLED as production-readiness work
+
+> **Status (2026-05-03)**: Removed from the production-readiness roadmap. Available as opt-in if a future need arises (e.g. boot latency becomes user-visible, or a CI farm with frequent restarts demands faster cold starts).
+
+Original plan (recorded for reference):
 
 - Add `nt.cache.database.type: redis` to each strategy config
 - NT-core's `CacheDatabaseAdapter` (Redis variant — fully implemented in `redis/cache.rs`, unlike CachePostgresAdapter) handles cache state persistence
 - Benefit: container restart no longer requires re-querying Binance for instrument list / open positions
 - Strategy boot becomes ~10 s faster per cold start
-- This is a strategy-side change — canary one strategy, soak, then extend
 
-### Phase 7 (optional, much later) — Bridge retirement
+**Why cancelled**: A latency optimization, not a production-readiness concern. The current cold-start is acceptable. Adding Redis as a cache dependency increases the blast radius of a Redis outage (today: only canonical-schema population stops; with cache=redis: strategies can't cold-start). Net trade — small latency win for larger failure surface — is unattractive at current scale.
 
-Once translator has been writing canonical schema cleanly for weeks/months:
+**Re-evaluate**: if (a) frequent restarts become routine, OR (b) Binance instrument-list queries become rate-limited, OR (c) a planned migration requires faster cold starts. Effort: ~1 day per strategy when activated.
+
+### Phase 7 — Bridge retirement — ❌ CANCELLED (formal)
+
+> **Status (2026-05-03)**: Formally cancelled. Bridge stays permanently as the WS-2 truth source. See [§0.1-0.2](#0-final-state-decision-log) for full rationale.
+
+Original plan (recorded for reference):
 
 - Migrate dashboards from `live_trades` → `"position"`
 - Migrate Telegram alerts from `order_events` → `"order_event"`
 - Migrate analytics from WS-2 schema → WS-3 canonical schema
 - Retire NUIBridgeActor (in-process subscriber)
-- Drop `live_trades` table
+- `DROP TABLE live_trades`
 
-This step is **not required for Option E to be valuable**. Many production systems will choose to keep the bridge as a safety net indefinitely.
+**Why cancelled**: 6-8 weeks of consumer-migration work that removes a working safety net. Two writers running permanently with disjoint table sets is the recommended end state — bridge handles WS-2 schema (production trading data plane), translator handles WS-3 canonical schema (observability + future-portability). See [§0.2 Why the bridge stays](#02--why-the-bridge-stays-rationale) for the full reason set: independent failure domains, different update cadences, forensic redundancy, strategy-friendly schema columns, log-truth filter ownership, and ~zero operational cost.
+
+**This decision is final unless a concrete consumer demands canonical-only data**. If that ever happens, revisit by first running Phase 4 (consumer migration to canonical) for that consumer alone; only consider `DROP TABLE live_trades` after all four (manager UI, telegram-relay, analytics scripts, strategy mixins) have been migrated and soaked for ≥2 weeks each.
 
 ---
 
@@ -628,3 +783,8 @@ The translator targets the 17 NT-core canonical tables already applied to `nt_tr
 | 2026-05-02 | Cache backing stays in-memory for Phase 1 | Lower-risk first step; persistence-on-Redis is a Phase 6 follow-on, not a Phase 1 dependency. |
 | 2026-05-02 | Translator is one out-of-process service, not per-strategy | Single consumer group sufficient for ~10 events/sec aggregate across 4 strategies; horizontal scale is trivial if needed. |
 | 2026-05-02 | Bridge stays running through all phases | Provides safety net during translator development; retirement (former Phase 6 of WS-3) becomes optional. |
+| 2026-05-03 | Phase 5 (fleet rollout) SHIPPED; canonical phase numbering pinned to 1-7 | All 4 strategies on Redis MsgBus per `[3.1.14]`. The "Phase A/B/2-6" nomenclature in `HANDOVER_2026-05-03.md` is operational shorthand; `WS3_OPTION_E_PLAN.md` §4 is canonical going forward. |
+| 2026-05-03 | Phase 6 (cache=redis) CANCELLED as production-readiness work | Boot-latency optimization, not a readiness concern. Adding Redis as a cache dependency increases blast radius of a Redis outage. Re-evaluate only on concrete demand (frequent restarts, Binance rate-limits, planned migration). |
+| 2026-05-03 | Phase 7 (bridge retirement / `DROP TABLE live_trades`) CANCELLED — formal | Two writers permanent: bridge handles WS-2 schema (production data plane), translator handles WS-3 canonical (observability). Reasons: independent failure domains, different update cadences, forensic redundancy, strategy-friendly columns, log-truth filter ownership, ~zero operational cost. Cost-benefit of dropping bridge is 6-8 weeks of work that removes a working safety net. See §0.1-0.2. |
+| 2026-05-03 | Production-hardened gate defined (10 items, §0.3) | 5 items shipped today (`[3.1.14]`); 5 remain (24h soak passive, DR drill, Redis-loss rehearsal, hot-tier-trim verification, `[3.1.16]` gate-closure entry). Target: declare hardened 2026-05-07. |
+| 2026-05-03 | KEEP/DROP triage (§0.5) — drop ~60% of HANDOVER §13.7 backlog | Items kept gate against known failure modes (silent translator drops, disk fill, untested backups, transient Binance -1021 blips). Items dropped were YAGNI / cosmetic / theoretical edge cases / consumer-migration prerequisites that won't happen because Phase 7 is cancelled. |

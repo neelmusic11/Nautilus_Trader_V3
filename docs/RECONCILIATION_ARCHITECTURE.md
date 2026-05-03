@@ -581,19 +581,32 @@ This refactor is complete when:
 
 ## 12. End-state succession — WS-3 Option E (Redis MessageBus + CDC translator)
 
-_Confirmed 2026-05-01. Pivoted 2026-05-02 from "enable CachePostgresAdapter" to Option E. Full plan in [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md); high-level sequencing in [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 section._
+_Confirmed 2026-05-01. Pivoted 2026-05-02 from "enable CachePostgresAdapter" to Option E. **Phase 5 (fleet rollout) SHIPPED 2026-05-03 in `[3.1.14]`. Phases 6-7 formally CANCELLED.** Full plan in [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0 (decision log + production-readiness gate); high-level sequencing in [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 section._
 
-### Why a succession is needed
+### Final-state decision (2026-05-03): two writers permanent
 
-This architecture (WS-2) eliminates the re-latch bug and the stablecoin-as-position bug, but leaves one architectural compromise: PG `live_trades` is still a write-through projection of NT Cache. The bridge maintains it via `_project_cache_to_pg` (Stage 3b) and event handlers. That projection has properties:
+WS-3 advances the NT-core-native journey by populating NT-core's canonical schema (`"order"`, `"position"`, `"trade"`, `"account"`, …) so analytics / UI / Telegram **could** read from it directly. The original migration plan called for eventually retiring the bridge once consumers migrate. **That plan is now cancelled.**
+
+The end-state architecture is **two writers running permanently**, each writing to a disjoint table set:
+
+| Writer | Process | Schema |
+|---|---|---|
+| **NUIBridgeActor** (this doc's subject) | in-process per strategy | WS-2: `live_trades`, `order_events` |
+| **CDC translator** (out-of-process, single instance) | reads Redis MsgBus stream | WS-3 canonical: `"order"`, `"position"`, `"trade"`, `"account_event"`, `"instrument"`, `"currency"`, `"trader"`, `"strategy"` |
+
+The two writers do not contend for the same rows. Both run indefinitely. **Bridge retirement is off the roadmap** — see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0.1-0.2 for the rationale (independent failure domains, different update cadences, forensic redundancy, strategy-friendly schema columns, log-truth filter ownership, ~zero operational cost of running both).
+
+### Why a succession was originally considered (preserved for context)
+
+WS-2 eliminates the re-latch bug and the stablecoin-as-position bug, but leaves one architectural compromise: PG `live_trades` is a write-through projection of NT Cache. The bridge maintains it via `_project_cache_to_pg` (Stage 3b) and event handlers. That projection has properties:
 
 - **Pro**: backwards-compatible with current schema, manager, dashboard
 - **Pro**: NT Cache remains the truth source (read side is fully NT-core-native)
-- **Con**: bridge must keep projection in sync forever
-- **Con**: `live_trades` columns duplicate NT-state (qty, side, prices) that NT-core could own directly
-- **Con**: schema drift risk between NT Position semantics and our projection
+- **Con (original framing)**: "bridge must keep projection in sync forever" — re-evaluated 2026-05-03 as a _feature_, not a bug. The bridge is the production trading data plane; keeping it owned by strategy code (rather than depending on an out-of-process service) is exactly what we want for a live trading system.
+- **Con (original framing)**: "`live_trades` columns duplicate NT-state (qty, side, prices) that NT-core could own directly" — re-evaluated as _strategy-friendly schema_ carrying columns NT-core's normalized model can't represent (`entry_tag`, `entry_carry_mult`, `regime_state`, `pnl_pct`).
+- **Con (original framing)**: "schema drift risk between NT Position semantics and our projection" — log-truth filter (per `[3.1.10]`) bounds this risk; the filter ownership is itself a bridge-side concern.
 
-The NT-core-native mandate ultimately says: **don't carry projections of state NT-core already owns**. WS-3 advances that journey by populating NT-core's canonical schema (`"order"`, `"position"`, `"trade"`, `"account"`, …) so analytics / UI / Telegram can read from it directly. Whether the bridge eventually retires (former WS-3 Phase 6) is now optional — both writers can run indefinitely in parallel under Option E.
+The NT-core-native mandate said _"don't carry projections of state NT-core already owns"_, but the post-Phase-5 evaluation refines that: _populate the canonical schema as the observability layer, but keep the bridge-driven WS-2 schema as the production data plane_. New analytics / UI / Telegram consumers can read canonical schema for the NT-core-shaped view; existing consumers keep reading `live_trades`. Both stay valid forever.
 
 ### Why we pivoted from "enable CachePostgresAdapter" to Option E
 

@@ -436,8 +436,13 @@ Retire the patch when **any** of the following becomes true:
 - Upstream merges configurable spot wallet → position synthesis
   (track <https://github.com/nautechsystems/nautilus_trader/issues>
   searches for "spot position reports").
-- WS-3 Phase 5+ delivers a balance-delta-based reconciler that does not
-  depend on `PositionStatusReport`s for spot.
+- ~~WS-3 Phase 5+ delivers a balance-delta-based reconciler that does not
+  depend on `PositionStatusReport`s for spot.~~ **No longer on roadmap
+  (2026-05-03)**: the original WS-3 Phase 5 was "stop bridge live_trades
+  writes" under the abandoned CachePostgresAdapter plan. Under the
+  Option E end-state (bridge stays permanently), the bridge keeps
+  filtering stablecoins via `_STABLECOIN_LOGICAL_SYMBOLS`; this patch's
+  adapter-side filter remains permanent belt-and-suspenders defence.
 - A clean separation of "tradable assets" from "wallet base currencies"
   in NT-core upstream removes the need for `_STABLECOIN_LOGICAL_SYMBOLS`
   guards.
@@ -596,7 +601,7 @@ The `CACHEPG_DROP_QUERY` token is intended to be greppable by `nt-v3-telegram-re
 
 ### What the patch does NOT do (deferred)
 
-- **No retry-with-backoff inside drain_buffer** (Tier 3). Idempotency audit per query class still pending; `DatabaseQuery` clone cost still pending. Deferred to Phase 4 prep where bridge cuts reads to NT-core canonical and drift becomes user-visible.
+- **No retry-with-backoff inside drain_buffer** (Tier 3). ~~Deferred to Phase 4 prep where bridge cuts reads to NT-core canonical and drift becomes user-visible.~~ **2026-05-03 — irrelevant**: under Option E (`WS3_OPTION_E_PLAN.md` §0), Phase 4 (read-consumer migration) is cancelled; CDC translator owns the canonical-schema write path entirely, not `CachePostgresAdapter`. This whole patch (Tiers 1+2+3) is **APPLIED but UNUSED** under Option E — kept in the tree only as a reference if `CachePostgresAdapter` is ever revisited. Tier 3 retry-with-backoff is no longer scheduled; if `cache=postgres` is reactivated in the future (Option E Phase 6 was also cancelled), revisit then.
 - **No fix for B-1/B-2/B-3** (inverted `if config:` + `connect()` no-args). LOW severity; defaults work; deferred until cache config tuning is needed (likely Phase 2+).
 
 ### Forward-port plan when NT-core is upgraded
@@ -700,7 +705,10 @@ When `nautilus_core/` is bumped beyond `v1.224.0`:
 - [ ] Row-count smoke: BLOCKED by the gap below. `Cache.cache_instruments()` calls `load_instruments` (plural) on the adapter, which is unimplemented in pristine v1.224.0 — strategy restart-loops with `NotImplementedError: method 'load_instruments' must be implemented in the subclass`.
 - [x] Rollback drill 2026-05-02 19:10 UTC: removed `cache.database` block from `ns4dca_ctl_nt_config.yaml`, force-recreated canary, strategy booted cleanly with `has_cache_backing=False`. 7 open `live_trades` positions for ns4dca-ctl preserved. No data loss.
 
-### Forward-blocker for Phase 1 deploy: Patch 06+ scope
+### Forward-blocker for Phase 1 deploy: Patch 06+ scope (HISTORICAL — superseded 2026-05-02 by Option E)
+
+> **Status update 2026-05-03**: This subsection is preserved for historical context. Patch 06 is **not on the roadmap**. The original CachePostgresAdapter approach was abandoned after the 2026-05-02 boot smoke; Option E (Redis MessageBus + out-of-process CDC translator) is the active and now-shipped (Phase 5 fleet-wide rollout in `[3.1.14]`) end-state. See [`docs/WS3_OPTION_E_PLAN.md`](../docs/WS3_OPTION_E_PLAN.md) §0. Patch 06 will only be revisited if Option E hits a fundamental blocker (none observed across Phases 1-5 fleet rollout).
+
 
 Patch 05 wires the kernel correctly. The runner-side change (`Nautilus_Strategies/strategies/run.py` `_build_cache_config()`) reads the YAML stanza correctly. NT-core's `CachePostgresAdapter` constructor + Rust-side `PostgresCacheDatabase.connect()` work. The gap is in the Python-side adapter's method coverage.
 
