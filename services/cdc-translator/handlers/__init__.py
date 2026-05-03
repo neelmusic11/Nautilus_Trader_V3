@@ -33,6 +33,14 @@ TYPE_ROUTES: dict[str, callable] = {
     "Future": instrument_events.handle,
     "Option": instrument_events.handle,
     "Crypto": instrument_events.handle,
+    # 2026-05-03 Phase 2.3: at-v11-ho (futures) surfaced FK violations
+    # because Binance USD-M perpetuals publish as CryptoPerpetual / CryptoFuture
+    # in NT-core, not Crypto. The instrument_events handler already accepts
+    # every CryptoPerpetual field via payload.get(...) — only the route was
+    # missing. OptionsContract added defensively for the same reason.
+    "CryptoPerpetual": instrument_events.handle,
+    "CryptoFuture": instrument_events.handle,
+    "OptionsContract": instrument_events.handle,
 
     # Order lifecycle
     "OrderInitialized": order_events.handle,

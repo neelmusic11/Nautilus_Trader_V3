@@ -69,6 +69,50 @@ def test_dispatch_handles_non_dict_payload():
 
 # ─── instrument handler ─────────────────────────────────────────────────────
 
+def test_crypto_perpetual_routes_to_instrument_handler():
+    # Phase 2.3 regression: at-v11-ho futures surfaced that NT-core publishes
+    # Binance USD-M perpetuals as `CryptoPerpetual` (not `Crypto`), so the
+    # translator silently dropped them and subsequent Position events
+    # FK-violated against the empty instrument table for futures pairs.
+    cur = _RecordingCursor()
+    dispatch(
+        "data.instrument.BINANCE.BNBUSDT-PERP",
+        {
+            "type": "CryptoPerpetual",
+            "id": "BNBUSDT-PERP.BINANCE",
+            "raw_symbol": "BNBUSDT",
+            "base_currency": "BNB",
+            "quote_currency": "USDT",
+            "settlement_currency": "USDT",
+            "is_inverse": False,
+            "price_precision": 3,
+            "price_increment": "0.010",
+            "size_precision": 2,
+            "size_increment": "0.01",
+            "multiplier": "1",
+            "lot_size": "1",
+            "max_quantity": "10000.00",
+            "min_quantity": "0.01",
+            "max_notional": None,
+            "min_notional": "5.00000000 USDT",
+            "max_price": "100000.000",
+            "min_price": "6.600",
+            "margin_init": "1",
+            "margin_maint": "1",
+            "maker_fee": "0.000200",
+            "taker_fee": "0.000500",
+            "ts_event": 1777453269216999936,
+            "ts_init": 1777806133088255611,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "instrument"' in s for s in sqls), (
+        f"CryptoPerpetual dispatch failed; calls={sqls}"
+    )
+    assert any('INSERT INTO "currency"' in s for s in sqls)
+
+
 def test_currency_pair_upserts_currency_stubs_and_instrument():
     cur = _RecordingCursor()
     dispatch(
