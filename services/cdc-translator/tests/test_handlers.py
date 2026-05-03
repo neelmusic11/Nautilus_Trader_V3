@@ -11,6 +11,30 @@ import pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 from handlers import dispatch  # noqa: E402
+from translator import is_skip_topic  # noqa: E402
+
+
+# ─── translator topic skip ──────────────────────────────────────────────────
+
+def test_is_skip_topic_skips_health_heartbeat():
+    # NT-core publishes a plain ISO-8601 string on this topic when
+    # nt.message_bus.heartbeat_interval_secs > 0 (s1-vd / s1-vd-v12-bidir).
+    # Decoding as msgpack would raise; we drain without decode.
+    assert is_skip_topic("health:heartbeat") is True
+
+
+def test_is_skip_topic_passes_domain_events():
+    assert is_skip_topic("events.order.Newstrategy4dcaCTL_NTStrategy-000") is False
+    assert is_skip_topic("events.position.X") is False
+    assert is_skip_topic("events.fills.AAVEUSDT.BINANCE") is False
+    assert is_skip_topic("data.instrument.BINANCE.ETHBTC") is False
+    assert is_skip_topic("events.system.DataEngine") is False
+
+
+def test_is_skip_topic_skips_any_health_subtopic():
+    # Defensive: any future health:* sub-topic gets the same treatment.
+    assert is_skip_topic("health:liveness") is True
+    assert is_skip_topic("health:") is True
 
 
 class _RecordingCursor:

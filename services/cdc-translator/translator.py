@@ -38,6 +38,25 @@ STREAM_PATTERN = os.environ.get(
 HEARTBEAT_PATH = pathlib.Path("/tmp/cdc_translator_alive")
 DISCOVERY_INTERVAL_SECS = 30  # rediscover streams when a new strategy boots
 
+# Topic prefixes published by NT-core that are NOT msgpack-encoded domain
+# events. These get drained from the stream (XACK) without attempting to
+# decode the payload — calling msgspec.msgpack.decode on a plain ASCII
+# string would raise DecodeError every cycle and fire false-positive
+# handler-failure alerts.
+#
+#   health:heartbeat  — NT-core MessageBus liveness signal. Payload is a
+#                       plain ISO-8601 timestamp string. Published every
+#                       nt.message_bus.heartbeat_interval_secs (AL-P2-DENG-004
+#                       on s1-vd / s1-vd-v12-bidir).
+SKIP_TOPIC_PREFIXES: tuple[str, ...] = (
+    "health:",
+)
+
+
+def is_skip_topic(topic: str) -> bool:
+    """Return True if a topic should be acked without decoding."""
+    return topic.startswith(SKIP_TOPIC_PREFIXES)
+
 log = logging.getLogger("cdc.translator")
 
 
@@ -109,12 +128,18 @@ def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple
                 )
                 ack_ids.setdefault(stream, []).append(msg_id)
                 continue
+            topic = topic_bytes.decode()
+            if is_skip_topic(topic):
+                # Non-domain MsgBus topic (e.g. health:heartbeat).
+                # Drain from stream without decode/dispatch.
+                ack_ids.setdefault(stream, []).append(msg_id)
+                acked += 1
+                continue
             sp = f"sp_{msg_id.decode().replace('-', '_')}"
             try:
                 with pg.cursor(conn) as cur:
                     cur.execute(f"SAVEPOINT {sp}")
                     try:
-                        topic = topic_bytes.decode()
                         payload = decode(payload_bytes)
                         dispatch(topic, payload, cur)
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
