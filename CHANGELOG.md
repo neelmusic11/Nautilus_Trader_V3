@@ -7,6 +7,160 @@ Dates: UTC
 
 ---
 
+## [3.1.14] — SHIPPED — WS-3 Option E Phase 2: fleet-wide Redis MsgBus rollout
+
+**Status update 2026-05-03 11:08 UTC — Phase 2 SHIPPED**: all 4 live strategies now publish NT-core MessageBus events to Redis, the CDC translator projects them into the canonical NT-core PG schema, and the bridge actor continues writing `live_trades` (WS-2 schema) in parallel. Two writers, disjoint table sets, zero contention.
+
+```text
+Strategy             | Phase  | Stream                                            | Step-quantizer
+---------------------+--------+---------------------------------------------------+----------------
+ns4dca-ctl (canary)  | A+B    | trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus      | active
+s1-vd                | 2.1    | trader-S1-VD-BINANCE-NT:nautilus_msgbus           | loaded (no-op for futures)
+s1-vd-v12-bidir      | 2.2    | trader-S1-VD-V12-BIDIR-BINANCE-NT:nautilus_msgbus | loaded (no-op for futures)
+at-v11-ho            | 2.3    | trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus       | loaded (no-op for futures)
+```
+
+**Acceptance criteria met for fleet-wide rollout**:
+
+- ✅ All 4 strategies on Redis MsgBus (4 streams active)
+- ✅ Translator consumer-group on every stream: pending=0, lag=0
+- ✅ Stablecoin canary: 0 rows in canonical `"position"` (continuous since canary boot)
+- ✅ Bridge ↔ canonical position-count parity for ns4dca-ctl: 8 ≡ 8 (+1 since [3.1.13])
+- ✅ Translator handler failures: 0 sustained post-fix
+- ✅ Telegram alerts wired and verified silent on healthy state
+
+**Canonical PG state after fleet rollout** (delta vs `[3.1.13]`):
+
+| Table | `[3.1.13]` | `[3.1.14]` | Source |
+|---|---|---|---|
+| `instrument` | 3577 | **3607** (+30) | now includes Binance USD-M perpetuals from at-v11-ho |
+| `currency` | 752 | growing | upserts via at-v11-ho's CryptoPerpetual settlement_currency stubs |
+| `order` | 32 | **76** (+44) | live trading + at-v11-ho boot reconciliation |
+| `order_event` | 63 | **174** (+111) | full lifecycle visibility |
+| `position` | 7 | **8** (+1) | one new ns4dca-ctl entry during the soak |
+| `trade` | 62 | **126** (+64) | live fills |
+
+**Known gap (acceptable, documented)**: at-v11-ho's pre-existing 1 open position (in `live_trades` since before the Phase 2.3 wiring) does not yet appear in canonical `"position"`. NT-core publishes it as `PositionStatusReport` (snapshot, not lifecycle), which is in translator `SKIP_TYPES` by design. Will backfill naturally on next `PositionOpened` / `PositionClosed` for that strategy.
+
+### Phase 2 rollout work
+
+Per HANDOVER §3 procedure, each strategy's wiring is identical: extend (or add) `nt.message_bus` block to enable `database.type: redis`, add `REDIS_HOST`/`REDIS_PORT` to the operator overlay, force-recreate, verify boot smoke + stream creation + translator pickup.
+
+| Strategy | Strategies-repo SHA | YAML changes |
+|---|---|---|
+| ns4dca-ctl | `bba4c75` | working-tree commit (canary YAML had been uncommitted at handover) |
+| s1-vd | `bd1220d` | extend existing `message_bus:` block (heartbeat preserved) |
+| s1-vd-v12-bidir | `7cecfa3` | extend existing `message_bus:` block (heartbeat preserved) |
+| at-v11-ho | `7553fad` | ADD entire `message_bus:` block (no pre-existing block) |
+
+### Translator regressions caught + fixed during the rollout
+
+The soak watchers caught two production-relevant bugs that would have fired false-positive handler-failure alerts at scale.
+
+**1. `health:heartbeat` non-msgpack payload** (`450612f`):
+
+s1-vd's pre-existing `nt.message_bus.heartbeat_interval_secs: 30` (AL-P2-DENG-004) caused NT-core to publish a plain ISO-8601 timestamp string on the `health:heartbeat` topic every 30 s. Translator's msgpack decoder choked with `msgspec.DecodeError: trailing characters` every cycle. The canary doesn't set heartbeat, so Phase B never saw this; Phase 2.1 surfaced it within 8 minutes.
+
+Fix: `SKIP_TOPIC_PREFIXES = ('health:',)` in `services/cdc-translator/translator.py:32-49`. Topic decoded early, checked against the prefix tuple, ack'd as a no-op if matched — never reaches the decoder. 3 unit tests added.
+
+**2. `CryptoPerpetual` not in `TYPE_ROUTES`** (`30ca471`):
+
+Phase 2.3 surfaced FK violations on every `Position` event for at-v11-ho's futures pairs. Root cause: NT-core publishes Binance USD-M perpetuals as `CryptoPerpetual`, but `services/cdc-translator/handlers/__init__.TYPE_ROUTES` only had `Crypto`. 30 instrument events at boot were silently dropped → subsequent Position events FK-violated against the empty `"instrument"` rows for futures.
+
+Fix: added `CryptoPerpetual`, `CryptoFuture`, `OptionsContract` to `TYPE_ROUTES`. The existing `instrument_events.handle()` already accepts every `CryptoPerpetual` field via `.get(...)` — only the route was missing.
+
+Recovery: surgical XGROUP DESTROY on the at-v11-ho consumer group + translator restart → 30 perp instruments replayed into canonical. Documented in [`docs/CDC_TRANSLATOR_RUNBOOK.md`](docs/CDC_TRANSLATOR_RUNBOOK.md) §6.
+
+### Operational hardening (HANDOVER §13.7 HIGH priority)
+
+Wired `nt-v3-health-monitor` with two new periodic checks via Redis + PG queries (`2bfdb87`):
+
+- **`check_translator_lag`** (every 5 min): `XINFO GROUPS` lag per stream, alert when > 100 unread entries sustained 5 min, 15-min cooldown per stream. Steady-state log: `[cdc.lag] streams=4 lag=[…=0, …=0, …=0, …=0]`.
+- **`check_stablecoin_canary`** (daily, 24h cooldown): `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$'`. Silent on 0 rows; CRITICAL alert with sample on > 0.
+- **Bridge↔canonical drift alert deferred** — strategy-id name mapping (bridge uses logical `ns4dca_ctl_binance_nt`; canonical uses NT internal `Newstrategy4dcaCTL_NTStrategy-000`) makes a global count compare misleading until per-strategy mapping ships.
+
+Counters initialized to fire both checks on the FIRST iteration (~30 s post-boot) so deployment regressions surface immediately.
+
+### Track C MEDIUM (CI + runbook) (`6a9a105`)
+
+- **`.github/workflows/ci.yml`**: new `cdc-translator-tests` job pinning `redis==5.0.8` / `psycopg2-binary==2.9.12` / `msgspec==0.18.6` (identical to `services/cdc-translator/Dockerfile`). Runs the 15-test pytest suite on every push/PR. Independent from `test` job — translator changes don't wait on the migration suite.
+- **`docs/CDC_TRANSLATOR_RUNBOOK.md`**: on-call playbook covering translator-lag alert, translator unhealthy, Redis crash, stablecoin breach, "I don't trust canonical schema right now" recovery (XGROUP DESTROY + truncate canonical + restart). First-60s triage confirms `live_trades` parity (bridge proof-of-life) before touching CDC state — production trading is safe even when CDC is broken.
+
+### Strategy-side fixes shipped during the soak window
+
+**F-3 — Ed25519 signing auto-detect** (Strategies `81d5bb0`):
+
+`strategies/shared/signing.py` `sign_query` now auto-detects Ed25519 PKCS#8 PEM keys via NT-core's `_ED25519_OID` byte sequence, routes to `cryptography.Ed25519PrivateKey` signing, base64-encodes + URL-quotes the signature. HMAC path byte-identical to before (deterministic test pin). 15 unit tests in `tests/test_signing.py` including cryptographic round-trip verification.
+
+Mirrors NT-core's `nautilus_trader/adapters/binance/common/credentials.is_ed25519_private_key` so detection is consistent between live adapter and strategy-side signer.
+
+**LOT_SIZE step-aware order quantizer** (Strategies `63c2d49` + `748248a`):
+
+Phase 2.1 soak surfaced ns4dca-ctl retrying BABYUSDT entries every 5 min, all rejected with Binance `-1013 Filter failure: LOT_SIZE`. Root cause: NT-core's `Instrument.make_qty(raw)` only enforces `size_precision` (decimal places), not `size_increment` (Binance's LOT_SIZE step). For BABYUSDT (`size_precision=8`, `size_increment=1.0`), the strategy submitted 3976.14314115 BABY when Binance demands a whole integer.
+
+NT-core has no public step-aware quantizer (verified via exhaustive grep across `nautilus_trader/`). New shared helper:
+
+- `strategies/shared/order_sizing.quantize_qty_to_step(qty_raw, instrument, price=None)`: floors to `size_increment` via `math.floor(qty/step)*step` (ALWAYS rounds DOWN — never crosses caller's capital intent), then enforces `min_quantity` and `min_notional` gates. Returns `None` when nothing fits → call site short-circuits with explicit log.
+- 17 unit tests in `tests/test_order_sizing.py` including a parametrized "ALWAYS round DOWN, NEVER up" matrix and a property test (`result <= input` for any input).
+
+Universal apply across all 4 live strategies (`748248a`):
+
+- S11 ns4dca CTL: entry site at line 993 (`63c2d49`)
+- S1 V1C (s1-vd): entry site at line 1538
+- S1 V1.2 (s1-vd-v12-bidir): LONG entry at 1475, SHORT entry at 1575
+- S6 AT-V11 (at-v11-ho): entry site at line 3022
+
+Behaviour on properly-configured futures pairs is a no-op (where `size_increment == 10^-precision`, `floor(qty/step)*step == truncate-to-precision`). Patch is therefore safe across the fleet — no change in steady state, real safety net the moment a Binance pair changes filter values. Exit/reduce paths are not patched in this entry; each strategy already has a defensive iterative loop that compensates for `make_qty` rounding behaviour.
+
+### Files changed (summary)
+
+NT-V3 repo (4 commits):
+
+- `services/cdc-translator/translator.py` (+27 LOC — `SKIP_TOPIC_PREFIXES`)
+- `services/cdc-translator/handlers/__init__.py` (+9 LOC — CryptoPerpetual route)
+- `services/cdc-translator/tests/test_handlers.py` (+50 LOC — 4 new tests)
+- `ops/health-monitor/Dockerfile` (+1 LOC — redis dep)
+- `ops/health-monitor/health_monitor.py` (+~200 LOC — translator-lag + stablecoin checks)
+- `.github/workflows/ci.yml` (+~25 LOC — cdc-translator-tests job)
+- `docs/CDC_TRANSLATOR_RUNBOOK.md` (+~340 LOC — operator playbook)
+- `CHANGELOG.md` (this entry)
+
+Nautilus_Strategies repo (7 commits, branch `feature/week1-audit-fixes`):
+
+- `strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml` (canary YAML enable)
+- `strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py` (+13 LOC — quantizer)
+- `strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml` (Phase 2.1)
+- `strategies/S1/S1_VisionDonchian_Binance/s1_vd_v12_config.yaml` (Phase 2.2)
+- `strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml` (Phase 2.3)
+- `strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py` (+16 LOC — quantizer)
+- `strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py` (+27 LOC — quantizer LONG+SHORT)
+- `strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py` (+10 LOC — quantizer)
+- `strategies/shared/order_sizing.py` (NEW, 125 LOC)
+- `strategies/shared/signing.py` (rewritten — Ed25519 auto-detect)
+- `tests/test_signing.py` (NEW, 221 LOC, 15 tests)
+- `tests/test_order_sizing.py` (NEW, 221 LOC, 17 tests)
+
+Image rebuilds: `nt-v3-cdc-translator:latest` (3× during the session for the two regression fixes); `nt-v3-health-monitor:latest` (1× for the redis dep).
+
+### Production-readiness gate (HANDOVER §13.9)
+
+Status as of this commit:
+
+- [x] All 4 strategies on Redis MsgBus
+- [ ] **24h fleet-wide soak with parity holding** — soak window opened at 11:02 UTC, closes 2026-05-04 11:02 UTC
+- [x] Stablecoin filter returns 0 rows continuously
+- [x] Translator lag < 60s sustained (currently 0 across all 4 streams)
+- [x] Telegram alerts wired (translator-lag + stablecoin) — drift alert deferred
+- [ ] DR drills re-run against canonical schema (post-soak operational task)
+- [ ] Redis-loss recovery rehearsal completed and documented
+- [ ] WS-1 Stage 2 hot-tier real-trim cron fired at least once and verified
+- [x] F-3 Ed25519 signing fix shipped
+- [x] CHANGELOG `[3.1.14]` entry documenting fleet-wide Phase 2 graduation (this entry)
+
+5 of 10 gate items complete. Remaining 5 are time-bound (24h soak) or operational rehearsals (DR drills, Redis-loss).
+
+---
+
 ## [3.1.13] — SHIPPED — WS-3 Option E (Redis MessageBus + CDC translator) end-to-end working
 
 **Status update 2026-05-03 01:50 UTC — Phase B SHIPPED**: canary `nt-v3-ns4dca-ctl` running with `nt.message_bus.database.type: redis`, NT-core publishing to a single shared Redis stream (`trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus`), `nt-v3-cdc-translator` consuming via XREADGROUP and writing canonical PG tables idempotently. Bridge unchanged. **Bridge ↔ canonical position-count parity: 7 ≡ 7.** Translator lag < 1 second. Zero handler errors across 59,646 stream entries.
