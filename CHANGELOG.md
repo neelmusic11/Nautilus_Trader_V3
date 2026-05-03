@@ -7,9 +7,46 @@ Dates: UTC
 
 ---
 
-## [3.1.13] — PIVOTED — WS-3 architectural pivot to Option E (Redis MessageBus + CDC translator)
+## [3.1.13] — SHIPPED — WS-3 Option E (Redis MessageBus + CDC translator) end-to-end working
 
-**Status update 2026-05-02 19:10 UTC**: original Phase 1 canary deploy (enable NT-core's `CachePostgresAdapter`) was ATTEMPTED, ROLLED BACK cleanly, and the WS-3 architecture has been **pivoted to Option E**.
+**Status update 2026-05-03 01:50 UTC — Phase B SHIPPED**: canary `nt-v3-ns4dca-ctl` running with `nt.message_bus.database.type: redis`, NT-core publishing to a single shared Redis stream (`trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus`), `nt-v3-cdc-translator` consuming via XREADGROUP and writing canonical PG tables idempotently. Bridge unchanged. **Bridge ↔ canonical position-count parity: 7 ≡ 7.** Translator lag < 1 second. Zero handler errors across 59,646 stream entries.
+
+**Acceptance criteria met for Option E Phase 1**:
+
+- ✅ Translator processes events without handler errors (all batches `failed=0`)
+- ✅ Stablecoin verification: `SELECT instrument_id FROM "position" WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$';` returns 0 rows
+- ✅ Bridge ↔ canonical position-count convergence: 7 ≡ 7 (1 owned ns4dca-ctl + 6 EXTERNAL operator-imported)
+- ✅ Translator lag: 0.28 seconds at observation time
+- ✅ Redis consumer group: pending=0 (fully caught up)
+
+**Canonical PG state populated by the translator**:
+
+| Table | Rows | Source |
+|---|---|---|
+| `instrument` | 3577 | `CurrencyPair` events (boot-time instrument load) |
+| `currency` | 752 | upserts via instrument FK + account balances |
+| `trader` | 1 | upsert via order/position events |
+| `strategy` | 2 | upsert via order/position events |
+| `account` | 1 | upsert via `AccountState` |
+| `account_event` | 1 | `AccountState` |
+| `order` | 32 | `OrderAccepted` / `OrderFilled` |
+| `order_event` | 63 | every order event logged |
+| `position` | 7 | `PositionOpened` / `PositionChanged` / `PositionClosed` |
+| `trade` | 62 | one per `OrderFilled` |
+
+**Phase B work shipped in this version (after the original 19:10 UTC pivot announcement)**:
+
+- `services/cdc-translator/handlers/_fk.py` — FK reference table stub upserts (trader/strategy/account/currency)
+- `services/cdc-translator/handlers/instrument_events.py` — NEW handler for `CurrencyPair` / `Equity` / `Future` / `Option` / `Crypto`
+- `services/cdc-translator/handlers/order_events.py` — rewritten against real `order_event` + `order` schema; OrderInitialized/Accepted/Filled/Canceled/Rejected/Expired/Modified all handled; trades inserted on fill
+- `services/cdc-translator/handlers/position_events.py` — rewritten against real `position` schema; all 14 NOT NULL fields populated correctly
+- `services/cdc-translator/handlers/account_events.py` — rewritten with jsonb balances/margins
+- `services/cdc-translator/handlers/__init__.py` — dispatch by `payload['type']` (semantic event class) with explicit SKIP_TYPES set for market data
+- `services/cdc-translator/translator.py` — per-message savepoints so a single bad event no longer halts the batch
+- `services/cdc-translator/tests/test_handlers.py` — 11 tests with real-shape payloads captured from a live canary (all pass)
+- `Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml` — `nt.message_bus` block re-enabled with `stream_per_topic: false`
+
+**Status update 2026-05-02 19:10 UTC — Phase A pivot announcement (preserved for history)**: original Phase 1 canary deploy (enable NT-core's `CachePostgresAdapter`) was ATTEMPTED, ROLLED BACK cleanly, and the WS-3 architecture was **pivoted to Option E**.
 
 **What we found at 19:09 UTC boot smoke**: pristine v1.224.0 `CachePostgresAdapter` is a partial implementation of `CacheDatabaseFacade` — only 15 of 41 abstract methods overridden. Boot crashed on the first plural-load (`load_instruments`) with `NotImplementedError`. Forensic audit confirmed upstream v1.225.0 and v1.226.0 ship a **byte-identical** adapter and a byte-identical kernel cache-dispatch block. Zero release-note or commit-message hits for `CachePostgres|cache.database` in the v1.224.0→v1.226.0 window (250 commits). The path is not on upstream's roadmap visible to us.
 

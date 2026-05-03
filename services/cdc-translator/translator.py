@@ -80,53 +80,74 @@ def heartbeat() -> None:
 
 # ─── Main consume loop ──────────────────────────────────────────────────────
 
-def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> int:
-    """Consume one batch of messages. Returns the number of acked messages."""
+def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple[int, int]:
+    """Consume one batch of messages. Returns (acked, failed)."""
     entries = r.xreadgroup(
         GROUP, CONSUMER, streams_arg,
         block=5000, count=100,
     )
     if not entries:
-        return 0
+        return 0, 0
 
     acked = 0
+    failed = 0
     ack_ids: dict[bytes, list[bytes]] = {}
-    with pg.cursor(conn) as cur:
-        for stream, msgs in entries:
-            for msg_id, fields in msgs:
-                topic_bytes = fields.get(b"topic")
-                payload_bytes = fields.get(b"payload")
-                if topic_bytes is None or payload_bytes is None:
-                    log.warning(
-                        "[cdc] malformed message stream=%s id=%s fields=%s",
-                        stream, msg_id, list(fields.keys()),
-                    )
-                    # Ack and skip — don't get stuck on a bad message.
-                    ack_ids.setdefault(stream, []).append(msg_id)
-                    continue
-                try:
-                    topic = topic_bytes.decode()
-                    payload = decode(payload_bytes)
-                    dispatch(topic, payload, cur)
-                    ack_ids.setdefault(stream, []).append(msg_id)
-                    acked += 1
-                except Exception:
-                    log.exception(
-                        "[cdc] handler failed for topic=%s msg_id=%s — "
-                        "halting batch (will redeliver)",
-                        topic_bytes, msg_id,
-                    )
-                    # Don't ack — the next loop will redeliver this and
-                    # any later messages in the batch via XPENDING.
-                    conn.rollback()
-                    return 0
-        conn.commit()
 
-    # Ack only after successful PG commit.
+    # Process each message in its own savepoint so a single bad event
+    # doesn't poison the whole batch. We commit the batch at the end;
+    # on per-message failure we rollback to the savepoint, log, and ack
+    # the message anyway (it's broken on payload shape — redelivering
+    # would just reproduce the same error every loop).
+    for stream, msgs in entries:
+        for msg_id, fields in msgs:
+            topic_bytes = fields.get(b"topic")
+            payload_bytes = fields.get(b"payload")
+            if topic_bytes is None or payload_bytes is None:
+                log.warning(
+                    "[cdc] malformed message stream=%s id=%s fields=%s",
+                    stream, msg_id, list(fields.keys()),
+                )
+                ack_ids.setdefault(stream, []).append(msg_id)
+                continue
+            sp = f"sp_{msg_id.decode().replace('-', '_')}"
+            try:
+                with pg.cursor(conn) as cur:
+                    cur.execute(f"SAVEPOINT {sp}")
+                    try:
+                        topic = topic_bytes.decode()
+                        payload = decode(payload_bytes)
+                        dispatch(topic, payload, cur)
+                        cur.execute(f"RELEASE SAVEPOINT {sp}")
+                        ack_ids.setdefault(stream, []).append(msg_id)
+                        acked += 1
+                    except Exception:
+                        cur.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        cur.execute(f"RELEASE SAVEPOINT {sp}")
+                        log.exception(
+                            "[cdc] handler failed for topic=%s msg_id=%s — "
+                            "rolled back to savepoint, ack'd to skip",
+                            topic_bytes, msg_id,
+                        )
+                        ack_ids.setdefault(stream, []).append(msg_id)
+                        failed += 1
+            except Exception:
+                # Savepoint manipulation itself failed — likely a connection
+                # error. Bail out, reset, retry the whole batch.
+                log.exception("[cdc] savepoint plumbing failed; rolling back batch")
+                conn.rollback()
+                return 0, failed
+
+    try:
+        conn.commit()
+    except Exception:
+        log.exception("[cdc] commit failed; rolling back batch (will redeliver)")
+        conn.rollback()
+        return 0, failed
+
     for stream, ids in ack_ids.items():
         if ids:
             r.xack(stream, GROUP, *ids)
-    return acked
+    return acked, failed
 
 
 def main_loop():
@@ -161,9 +182,9 @@ def main_loop():
                 time.sleep(2)
                 continue
 
-            acked = consume_once(r, conn, streams_arg)
-            if acked > 0:
-                log.debug("[cdc] acked %d messages", acked)
+            acked, failed = consume_once(r, conn, streams_arg)
+            if acked > 0 or failed > 0:
+                log.info("[cdc] batch acked=%d failed=%d", acked, failed)
         except redis.ConnectionError:
             log.exception("[cdc] redis connection error; reconnecting in 5s")
             try:

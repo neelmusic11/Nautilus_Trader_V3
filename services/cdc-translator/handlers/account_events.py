@@ -2,76 +2,85 @@
 Account event handler — projects NT-core AccountState events into the
 canonical "account" + "account_event" PG tables.
 
-Topic shape: `events.account.state` (and similar variants).
+Real payload (v1.224.0):
+    type           : str  AccountState
+    account_id     : str  e.g. BINANCE-SPOT-master
+    account_type   : str  CASH | MARGIN | BETTING
+    base_currency  : str | None
+    balances       : list[dict]  [{type, total, locked, free, currency}, ...]
+    margins        : list[dict]
+    reported       : bool
+    info           : dict
+    event_id       : str  UUID
+    ts_event       : int  nanoseconds
+    ts_init        : int  nanoseconds
 
-Common payload fields:
-    account_id    : str  e.g. "BINANCE-SPOT-master"
-    account_type  : str  CASH | MARGIN | BETTING
-    base_currency : str  e.g. "USDT"
-    balances      : list of {currency, total, free, locked}
-    margins       : list of {instrument_id, initial, maintenance}
-    is_reported   : bool
-    ts_event      : int  nanoseconds
+Canonical schema:
+
+  "account" — id is the only column; just upsert the id.
+
+  "account_event" — id, kind, account_id, base_currency,
+    balances (jsonb), margins (jsonb), is_reported, ts_event, ts_init
 """
 from __future__ import annotations
 
 import json
 import logging
 
+from . import _fk
+
 log = logging.getLogger("cdc.account")
 
 
-def handle(topic: str, payload: dict, cur) -> None:
-    account_id = payload.get("account_id")
-    if not account_id:
-        log.warning("[cdc.account] missing account_id on topic=%s", topic)
+def handle(payload: dict, cur) -> None:
+    et = payload.get("type")
+    if et != "AccountState":
+        # Some event variants we may see but don't model: AccountStateChanged
+        # (renamed historically). Skip silently.
+        log.debug("[cdc.account] unhandled event type=%s", et)
         return
 
-    # Always log the raw event into "account_event" for full audit trail.
+    account_id = payload.get("account_id")
+    if not account_id:
+        log.debug("[cdc.account] missing account_id")
+        return
+
+    # FK: account, currency (base_currency may reference one)
+    _fk.upsert_account_stub(cur, account_id)
+    base_currency = payload.get("base_currency")
+    _fk.upsert_currency_stub(cur, base_currency)
+
+    # account_event row — full audit trail of every state change
     cur.execute(
         """
         INSERT INTO "account_event" (
-            id, account_id, ts_event, payload
+            id, kind, account_id, base_currency,
+            balances, margins, is_reported,
+            ts_event, ts_init
         ) VALUES (
-            %(event_id)s, %(account_id)s, %(ts_event)s, %(payload)s
+            %(id)s, %(kind)s, %(account_id)s, %(base_currency)s,
+            %(balances)s::jsonb, %(margins)s::jsonb, %(is_reported)s,
+            %(ts_event)s, %(ts_init)s
         )
         ON CONFLICT (id) DO NOTHING
         """,
         {
-            "event_id": payload.get("event_id") or f"{account_id}:{payload.get('ts_event', 0)}",
+            "id": payload.get("event_id") or f"{account_id}:{payload.get('ts_event', 0)}",
+            "kind": "AccountState",
             "account_id": account_id,
-            "ts_event": payload.get("ts_event"),
-            "payload": _payload_blob(payload),
-        },
-    )
-
-    # Upsert the current account snapshot.
-    cur.execute(
-        """
-        INSERT INTO "account" (
-            id, account_type, base_currency, is_reported,
-            ts_event, ts_last
-        ) VALUES (
-            %(id)s, %(account_type)s, %(base_currency)s, %(is_reported)s,
-            %(ts_event)s, %(ts_event)s
-        )
-        ON CONFLICT (id) DO UPDATE
-            SET base_currency = EXCLUDED.base_currency,
-                is_reported = EXCLUDED.is_reported,
-                ts_last = GREATEST("account".ts_last, EXCLUDED.ts_last)
-        """,
-        {
-            "id": account_id,
-            "account_type": payload.get("account_type"),
-            "base_currency": payload.get("base_currency"),
-            "is_reported": payload.get("is_reported", False),
-            "ts_event": payload.get("ts_event"),
+            "base_currency": base_currency,
+            "balances": json.dumps(payload.get("balances") or [], default=str),
+            "margins": json.dumps(payload.get("margins") or [], default=str),
+            "is_reported": _coerce_bool(payload.get("reported", payload.get("is_reported"))),
+            "ts_event": str(payload.get("ts_event", 0)),
+            "ts_init": str(payload.get("ts_init", 0)),
         },
     )
 
 
-def _payload_blob(payload: dict) -> str:
-    try:
-        return json.dumps(payload, default=str)
-    except Exception:
-        return "{}"
+def _coerce_bool(v):
+    if v is None:
+        return False
+    if isinstance(v, bool):
+        return v
+    return str(v).lower() in ("true", "1", "yes")

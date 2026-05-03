@@ -19,6 +19,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 WORKDIR /app
 COPY translator.py pg.py encoding.py /app/
 COPY handlers/ /app/handlers/
+COPY tests/ /app/tests/
 
 RUN useradd -m -u 1000 translator && chown -R translator:translator /app
 USER translator

@@ -1,40 +1,107 @@
 """
-Topic → handler dispatch for NT-core MessageBus events.
+Event-type → handler dispatch for NT-core MessageBus events.
 
-Each handler is a `(topic: str, payload: dict, cur) -> None` callable.
-Topics use NT-core's natural namespacing (`events.order.filled`,
-`events.position.opened`, etc.). The dispatch table here matches the
-LONGEST prefix first — order of insertion matters because Python dict
-order is insertion order in 3.7+.
+Dispatch is by the `type` field on the decoded payload (semantic event class
+name like `OrderFilled`, `PositionOpened`, `AccountState`), NOT by topic
+prefix. This is more reliable because NT-core's topic structure varies
+slightly across event categories — e.g. fills come on `events.fills.<INST>`
+but order accepts on `events.order.<STRATEGY>`. Using `payload['type']`
+gives us the canonical event class regardless of topic.
 
 Add a new handler:
-    1. Create handlers/<name>.py with `def handle(topic, payload, cur)`
-    2. Import it here and add a (prefix, handle) entry to ROUTES
-    3. Restart the translator container
+  1. Create handlers/<name>.py with `def handle(payload, cur)`
+  2. Map the relevant payload['type'] keys to it in TYPE_ROUTES below
+  3. Restart the translator container
 
-Unknown topics are logged at DEBUG and silently skipped — they do NOT
-ack-fail (so the translator doesn't get stuck on an unknown event class).
+Unknown / uninteresting types (QuoteTick, TradeTick from market data,
+ComponentStateChanged, GenerateExecutionMassStatus, etc.) are silently
+skipped.
 """
 from __future__ import annotations
 
 import logging
 
-from . import account_events, order_events, position_events, trade_events
+from . import account_events, instrument_events, order_events, position_events
 
 log = logging.getLogger("cdc.dispatch")
 
-# Longest prefix wins. Order matters: more specific prefixes go first.
-ROUTES: list[tuple[str, callable]] = [
-    ("events.order.", order_events.handle),
-    ("events.position.", position_events.handle),
-    ("events.account.", account_events.handle),
-    ("data.trade.", trade_events.handle),
-]
+# event class → handler.handle(payload, cur)
+TYPE_ROUTES: dict[str, callable] = {
+    # Reference data — populates FK targets for position/trade/order
+    "CurrencyPair": instrument_events.handle,
+    "Equity": instrument_events.handle,
+    "Future": instrument_events.handle,
+    "Option": instrument_events.handle,
+    "Crypto": instrument_events.handle,
+
+    # Order lifecycle
+    "OrderInitialized": order_events.handle,
+    "OrderAccepted": order_events.handle,
+    "OrderFilled": order_events.handle,
+    "OrderCanceled": order_events.handle,
+    "OrderRejected": order_events.handle,
+    "OrderExpired": order_events.handle,
+    "OrderModified": order_events.handle,
+    "OrderUpdated": order_events.handle,
+    "OrderCancelRejected": order_events.handle,
+    "OrderModifyRejected": order_events.handle,
+    "OrderTriggered": order_events.handle,
+    "OrderPendingUpdate": order_events.handle,
+    "OrderPendingCancel": order_events.handle,
+    "OrderSubmitted": order_events.handle,
+    "OrderEmulated": order_events.handle,
+    "OrderReleased": order_events.handle,
+    "OrderDenied": order_events.handle,
+
+    # Position lifecycle
+    "PositionOpened": position_events.handle,
+    "PositionChanged": position_events.handle,
+    "PositionClosed": position_events.handle,
+
+    # Account
+    "AccountState": account_events.handle,
+}
+
+# Skip these silently — not canonical-schema relevant
+SKIP_TYPES: frozenset[str] = frozenset({
+    "QuoteTick",
+    "TradeTick",
+    "Bar",
+    "OrderBookDelta",
+    "OrderBookDeltas",
+    "OrderBookDepth10",
+    "ComponentStateChanged",
+    "TradingStateChanged",
+    "GenerateExecutionMassStatus",
+    "ExecutionMassStatus",
+    "PositionStatusReport",
+    "OrderStatusReport",
+    "FillReport",
+    "MarkPriceUpdate",
+    "IndexPriceUpdate",
+    "FundingRateUpdate",
+    "InstrumentStatus",
+    "InstrumentClose",
+})
 
 
 def dispatch(topic: str, payload: dict, cur) -> None:
-    for prefix, handler in ROUTES:
-        if topic.startswith(prefix):
-            handler(topic, payload, cur)
-            return
-    log.debug("[cdc.dispatch] unknown topic=%s (skipping)", topic)
+    """Dispatch a decoded NT-core MessageBus event to the right handler."""
+    if not isinstance(payload, dict):
+        log.debug("[cdc.dispatch] non-dict payload on topic=%s, skipping", topic)
+        return
+
+    event_type = payload.get("type")
+    if not event_type:
+        log.debug("[cdc.dispatch] no `type` field in payload on topic=%s", topic)
+        return
+
+    if event_type in SKIP_TYPES:
+        return
+
+    handler = TYPE_ROUTES.get(event_type)
+    if handler is None:
+        log.debug("[cdc.dispatch] unrouted event type=%s topic=%s", event_type, topic)
+        return
+
+    handler(payload, cur)

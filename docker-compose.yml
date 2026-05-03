@@ -661,12 +661,13 @@ services:
       CDC_LAG_ALERT_SECS: "60"
       CDC_MSGBUS_ENCODING: msgpack
       CDC_LOG_LEVEL: INFO
-      # NT-core v1.224.0 writes one Redis stream per topic regardless of
-      # `stream_per_topic: false` in the YAML — appears to be a v1.224.0
-      # quirk; investigation deferred to Phase B. For now the translator
-      # discovers all `trader-*:nautilus_msgbus:events.*` streams (skips
-      # data.* market ticks) and creates a consumer group per stream.
-      CDC_STREAM_PATTERN: "trader-*:nautilus_msgbus:events.*"
+      # With `stream_per_topic: false` set in each strategy YAML's
+      # nt.message_bus block, NT-core writes ONE shared stream per trader
+      # at `trader-<TRADER_ID>:<streams_prefix>`. The translator discovers
+      # all matching streams via SCAN and dispatches by payload['type'].
+      # Market data events (QuoteTick, TradeTick, Bar, etc.) arrive on
+      # the same stream and are skipped via SKIP_TYPES in handlers/__init__.
+      CDC_STREAM_PATTERN: "trader-*:nautilus_msgbus"
     secrets:
       - pg_password
     # Source POSTGRES_PASSWORD from the docker secret file before exec'ing

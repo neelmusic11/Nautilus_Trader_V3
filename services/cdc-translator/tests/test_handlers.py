@@ -1,4 +1,8 @@
-"""Sanity tests for handler dispatch + payload shape."""
+"""Sanity tests for handler dispatch with real-shape NT-core v1.224.0 payloads.
+
+The payloads below were captured from a live `nt-v3-ns4dca-ctl` Redis stream
+on 2026-05-03. They reflect actual on-the-wire event structure.
+"""
 from __future__ import annotations
 
 import sys
@@ -11,76 +15,253 @@ from handlers import dispatch  # noqa: E402
 
 class _RecordingCursor:
     def __init__(self):
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, object]] = []
 
     def execute(self, sql: str, params=None):
+        # capture the leading SQL keyword + first quoted table for assertion clarity
         self.calls.append((sql.strip().split("\n")[0], params))
 
 
-def test_dispatch_unknown_topic_does_not_raise():
+# ─── dispatch sanity ────────────────────────────────────────────────────────
+
+def test_dispatch_skips_unknown_payload_type():
     cur = _RecordingCursor()
-    dispatch("foo.bar.baz", {}, cur)
+    dispatch("foo.bar.baz", {"type": "TotallyMadeUpEvent"}, cur)
     assert cur.calls == []
 
 
-def test_position_opened_inserts_into_position():
+def test_dispatch_skips_skip_types():
+    cur = _RecordingCursor()
+    dispatch("data.quotes.BINANCE.BTCUSDT", {"type": "QuoteTick"}, cur)
+    dispatch("events.system.DataEngine", {"type": "ComponentStateChanged"}, cur)
+    assert cur.calls == []
+
+
+def test_dispatch_handles_non_dict_payload():
+    cur = _RecordingCursor()
+    dispatch("data.foo", b"raw bytes", cur)
+    assert cur.calls == []
+
+
+# ─── instrument handler ─────────────────────────────────────────────────────
+
+def test_currency_pair_upserts_currency_stubs_and_instrument():
     cur = _RecordingCursor()
     dispatch(
-        "events.position.opened",
+        "data.instrument.BINANCE.ETHBTC",
         {
-            "position_id": "BTCUSDT-PERP.BINANCE-NS4DCA-OPEN1",
-            "trader_id": "NS4DCA",
-            "strategy_id": "ns4dca_ctl_binance_nt",
-            "instrument_id": "BTCUSDT-PERP.BINANCE",
-            "account_id": "BINANCE-FUTURES-master",
-            "side": "LONG",
-            "quantity": "0.001",
-            "avg_px_open": "65000",
-            "ts_event": 1234567890,
+            "type": "CurrencyPair",
+            "id": "ETHBTC.BINANCE",
+            "raw_symbol": "ETHBTC",
+            "base_currency": "ETH",
+            "quote_currency": "BTC",
+            "price_precision": 8,
+            "price_increment": "0.00001000",
+            "size_precision": 8,
+            "size_increment": "0.00010000",
+            "margin_init": 0,
+            "margin_maint": 0,
+            "ts_event": 1777772372187000064,
+            "ts_init": 1777772378000086121,
         },
         cur,
     )
-    assert any('INSERT INTO "position"' in sql for sql, _ in cur.calls)
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "currency"' in s for s in sqls), f"no currency stub in {sqls}"
+    assert any('INSERT INTO "instrument"' in s for s in sqls), f"no instrument insert in {sqls}"
 
 
-def test_order_filled_inserts_event_and_updates_order_and_inserts_trade():
+# ─── order handler ──────────────────────────────────────────────────────────
+
+def test_order_accepted_inserts_order_event_and_upserts_order():
     cur = _RecordingCursor()
     dispatch(
-        "events.order.filled",
+        "events.order.Newstrategy4dcaCTL_NTStrategy-000",
         {
+            "type": "OrderAccepted",
+            "trader_id": "NS4DCA-CTL-BINANCE-NT",
+            "strategy_id": "Newstrategy4dcaCTL_NTStrategy-000",
+            "instrument_id": "AAVEUSDT.BINANCE",
+            "client_order_id": "e210694c-798e-4d81-bb75-e008f2c090ca",
+            "venue_order_id": "473728430",
+            "account_id": "BINANCE-SPOT-master",
+            "event_id": "81b82464-4cf6-46b5-8b8d-005fff1ee3d6",
+            "ts_event": 1776932945803000064,
+            "ts_init": 1777772381731741946,
+            "reconciliation": True,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "order_event"' in s for s in sqls)
+    assert any('INSERT INTO "order"' in s for s in sqls)
+    assert any('INSERT INTO "trader"' in s for s in sqls)
+    assert any('INSERT INTO "account"' in s for s in sqls)
+    assert any('INSERT INTO "strategy"' in s for s in sqls)
+
+
+def test_order_filled_writes_event_order_update_and_trade():
+    cur = _RecordingCursor()
+    dispatch(
+        "events.fills.AAVEUSDT.BINANCE",
+        {
+            "type": "OrderFilled",
+            "trader_id": "NS4DCA-CTL-BINANCE-NT",
+            "strategy_id": "Newstrategy4dcaCTL_NTStrategy-000",
+            "instrument_id": "AAVEUSDT.BINANCE",
+            "client_order_id": "e210694c-798e-4d81-bb75-e008f2c090ca",
+            "venue_order_id": "473728430",
+            "account_id": "BINANCE-SPOT-master",
+            "trade_id": "27977256",
+            "position_id": "AAVEUSDT.BINANCE-Newstrategy4dcaCTL_NTStrategy-000",
+            "order_side": "BUY",
+            "order_type": "MARKET",
+            "last_qty": "2.95700000",
+            "last_px": "91.55000000",
+            "currency": "USDT",
+            "commission": "0.00295700 AAVE",
+            "liquidity_side": "TAKER",
+            "event_id": "7d4d7da4-1e1a-4e5c-92dd-daa297fe4b3f",
+            "ts_event": 1776932945803000064,
+            "ts_init": 1777772381733418004,
+            "reconciliation": True,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "order_event"' in s for s in sqls)
+    assert any('INSERT INTO "order"' in s for s in sqls)
+    assert any('INSERT INTO "trade"' in s for s in sqls)
+
+
+def test_order_canceled_updates_status():
+    cur = _RecordingCursor()
+    dispatch(
+        "events.order.X",
+        {
+            "type": "OrderCanceled",
+            "strategy_id": "X",
             "client_order_id": "C1",
-            "trade_id": "T1",
-            "instrument_id": "BTCUSDT-PERP.BINANCE",
-            "account_id": "BINANCE-FUTURES-master",
-            "side": "BUY",
-            "filled_qty": "0.001",
-            "last_qty": "0.001",
-            "last_px": "65000",
-            "quantity": "0.001",
-            "ts_event": 1234567890,
-            "ts_init": 1234567880,
+            "event_id": "evt-1",
+            "ts_event": 1, "ts_init": 1,
         },
         cur,
     )
-    sqls = [sql for sql, _ in cur.calls]
-    assert any('INSERT INTO "order_event"' in s for s in sqls), f"missing order_event insert in {sqls}"
-    assert any('UPDATE "order"' in s for s in sqls), f"missing order update in {sqls}"
-    assert any('INSERT INTO "trade"' in s for s in sqls), f"missing trade insert in {sqls}"
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "order_event"' in s for s in sqls)
+    assert any('UPDATE "order"' in s for s in sqls)
 
 
-def test_account_state_upserts_account_and_logs_event():
+# ─── position handler ───────────────────────────────────────────────────────
+
+def test_position_opened_inserts_with_all_required_fields():
     cur = _RecordingCursor()
     dispatch(
-        "events.account.state",
+        "events.position.Newstrategy4dcaCTL_NTStrategy-000",
         {
+            "type": "PositionOpened",
+            "trader_id": "NS4DCA-CTL-BINANCE-NT",
+            "strategy_id": "Newstrategy4dcaCTL_NTStrategy-000",
+            "instrument_id": "AAVEUSDT.BINANCE",
+            "position_id": "AAVEUSDT.BINANCE-Newstrategy4dcaCTL_NTStrategy-000",
+            "account_id": "BINANCE-SPOT-master",
+            "opening_order_id": "e210694c-798e-4d81-bb75-e008f2c090ca",
+            "entry": "BUY",
+            "side": "LONG",
+            "signed_qty": 2.954043,
+            "quantity": "2.95404300",
+            "peak_qty": "2.95404300",
+            "currency": "USDT",
+            "avg_px_open": 91.55,
+            "realized_pnl": "0.00000000 USDT",
+            "duration_ns": "0",
+            "event_id": "eeeee16b-a2af-4301-8748-cbf8d1735a70",
+            "ts_event": 1776932945803000064,
+            "ts_init": 1777772381733506365,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('INSERT INTO "position"' in s for s in sqls), f"no position insert in {sqls}"
+    # FKs upserted
+    assert any('INSERT INTO "trader"' in s for s in sqls)
+    assert any('INSERT INTO "strategy"' in s for s in sqls)
+    assert any('INSERT INTO "account"' in s for s in sqls)
+    assert any('INSERT INTO "currency"' in s for s in sqls)
+
+
+def test_position_changed_updates_existing_row():
+    cur = _RecordingCursor()
+    dispatch(
+        "events.position.X",
+        {
+            "type": "PositionChanged",
+            "trader_id": "T",
+            "strategy_id": "X",
+            "position_id": "P1",
+            "account_id": "A",
+            "signed_qty": 3.05,
+            "quantity": "3.05",
+            "peak_qty": "3.05",
+            "avg_px_open": 91.93,
+            "avg_px_close": 0.0,
+            "realized_pnl": "0",
+            "unrealized_pnl": "34.7",
+            "ts_event": 1, "ts_init": 1,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('UPDATE "position"' in s for s in sqls)
+
+
+def test_position_closed_sets_ts_closed_and_realized():
+    cur = _RecordingCursor()
+    dispatch(
+        "events.position.X",
+        {
+            "type": "PositionClosed",
+            "trader_id": "T",
+            "strategy_id": "X",
+            "position_id": "P1",
+            "account_id": "A",
+            "closing_order_id": "C99",
+            "avg_px_close": 95.0,
+            "realized_pnl": "+10 USDT",
+            "duration_ns": "1000",
+            "ts_event": 2, "ts_init": 2,
+            "ts_closed": 2,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    assert any('UPDATE "position"' in s for s in sqls)
+
+
+# ─── account handler ────────────────────────────────────────────────────────
+
+def test_account_state_writes_event_and_upserts_account():
+    cur = _RecordingCursor()
+    dispatch(
+        "events.account.BINANCE-SPOT-master",
+        {
+            "type": "AccountState",
             "account_id": "BINANCE-SPOT-master",
             "account_type": "CASH",
-            "base_currency": "USDT",
-            "is_reported": True,
-            "ts_event": 1234567890,
+            "base_currency": None,
+            "balances": [
+                {"type": "AccountBalance", "total": "0.00000000",
+                 "locked": "0.00000000", "free": "0.00000000", "currency": "BTC"},
+            ],
+            "margins": [],
+            "reported": True,
+            "info": {},
+            "event_id": "7c998806-a535-4049-81c1-4a79746e9179",
+            "ts_event": 1777652711823000064,
+            "ts_init": 1777772378641285655,
         },
         cur,
     )
-    sqls = [sql for sql, _ in cur.calls]
+    sqls = [s for s, _ in cur.calls]
     assert any('INSERT INTO "account_event"' in s for s in sqls)
     assert any('INSERT INTO "account"' in s for s in sqls)

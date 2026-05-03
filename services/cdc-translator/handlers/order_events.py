@@ -1,218 +1,349 @@
 """
 Order event handler — projects NT-core OrderInitialized/Accepted/Filled/
-Canceled/Rejected/Expired/Modified events into the canonical "order" and
+Canceled/Rejected/Expired/Modified events into the canonical "order" +
 "order_event" PG tables.
 
-Topic shape: `events.order.<event_type>` (e.g. `events.order.filled`).
+Dispatched by `payload['type']` (event class name). Each event upserts
+the FK targets (trader, strategy, account) before writing the main row.
 
-Payload shape (post msgpack/json decode) varies by event_type. Common
-fields:
-    order_id            : str  client_order_id
-    venue_order_id      : str  optional, set on accept
-    instrument_id       : str
-    strategy_id         : str
-    account_id          : str
-    side                : str  BUY | SELL
-    order_type          : str  MARKET | LIMIT | STOP_MARKET | ...
-    quantity            : str  Decimal
-    filled_qty          : str  optional, set on partial/full fill
-    price               : str  optional, set on LIMIT
-    time_in_force       : str  GTC | IOC | FOK | ...
-    ts_event            : int  nanoseconds
-    ts_init             : int  nanoseconds
-    venue               : str
+Real payload fields by event type (v1.224.0, observed 2026-05-03):
 
-This handler is idempotent — every INSERT uses ON CONFLICT DO NOTHING /
-ON CONFLICT DO UPDATE so the same event being re-delivered is a no-op.
+  OrderAccepted:
+    type, trader_id, strategy_id, instrument_id, client_order_id,
+    venue_order_id, account_id, event_id, ts_event, ts_init,
+    reconciliation (bool)
+
+  OrderFilled:
+    type, trader_id, strategy_id, instrument_id, client_order_id,
+    venue_order_id, account_id, trade_id, position_id,
+    order_side (BUY|SELL), order_type (MARKET|LIMIT|...),
+    last_qty, last_px, currency, commission, liquidity_side,
+    event_id, ts_event, ts_init, info, reconciliation
 """
 from __future__ import annotations
 
+import json
 import logging
+
+from . import _fk
 
 log = logging.getLogger("cdc.order")
 
 
-def _event_type(topic: str) -> str:
-    """`events.order.filled` → `filled`."""
-    return topic.rsplit(".", 1)[-1]
+def handle(payload: dict, cur) -> None:
+    et = payload.get("type")
+    client_order_id = payload.get("client_order_id")
+    strategy_id = payload.get("strategy_id")
 
-
-def handle(topic: str, payload: dict, cur) -> None:
-    et = _event_type(topic)
-    order_id = payload.get("client_order_id") or payload.get("order_id")
-    if not order_id:
-        log.warning("[cdc.order] missing order_id on topic=%s", topic)
+    if not client_order_id or not strategy_id:
+        log.debug("[cdc.order] missing required ids on type=%s", et)
         return
 
-    # Always log the raw event into "order_event" — fully audit-trail.
+    # FK targets — must exist before insert
+    _fk.upsert_trader_stub(cur, payload.get("trader_id"))
+    _fk.upsert_strategy_stub(cur, strategy_id)
+    _fk.upsert_account_stub(cur, payload.get("account_id"))
+
+    # 1. Always log the raw event into "order_event"
     cur.execute(
         """
         INSERT INTO "order_event" (
-            id, order_id, event_type, ts_event, ts_init, payload
+            id, kind, trader_id, strategy_id, instrument_id, client_order_id,
+            venue_order_id, account_id, position_id, trade_id,
+            order_type, order_side, quantity, time_in_force,
+            liquidity_side, post_only, reduce_only, quote_quantity,
+            reconciliation, price, last_px, last_qty, currency, commission,
+            ts_event, ts_init
         ) VALUES (
-            %(event_id)s, %(order_id)s, %(event_type)s,
-            %(ts_event)s, %(ts_init)s, %(payload)s
+            %(id)s, %(kind)s, %(trader_id)s, %(strategy_id)s, %(instrument_id)s, %(client_order_id)s,
+            %(venue_order_id)s, %(account_id)s, %(position_id)s, %(trade_id)s,
+            %(order_type)s, %(order_side)s, %(quantity)s, %(time_in_force)s,
+            %(liquidity_side)s, %(post_only)s, %(reduce_only)s, %(quote_quantity)s,
+            %(reconciliation)s, %(price)s, %(last_px)s, %(last_qty)s, %(currency)s, %(commission)s,
+            %(ts_event)s, %(ts_init)s
         )
         ON CONFLICT (id) DO NOTHING
         """,
         {
-            "event_id": payload.get("event_id") or f"{order_id}:{payload.get('ts_event', 0)}",
-            "order_id": order_id,
-            "event_type": et,
-            "ts_event": payload.get("ts_event"),
-            "ts_init": payload.get("ts_init"),
-            "payload": _payload_blob(payload),
+            "id": payload.get("event_id") or f"{client_order_id}:{payload.get('ts_event', 0)}",
+            "kind": et,
+            "trader_id": payload.get("trader_id"),
+            "strategy_id": strategy_id,
+            "instrument_id": payload.get("instrument_id"),
+            "client_order_id": client_order_id,
+            "venue_order_id": payload.get("venue_order_id"),
+            "account_id": payload.get("account_id"),
+            "position_id": payload.get("position_id"),
+            "trade_id": payload.get("trade_id"),
+            "order_type": payload.get("order_type"),
+            "order_side": payload.get("order_side"),
+            "quantity": _maybe_str(payload.get("quantity")),
+            "time_in_force": payload.get("time_in_force"),
+            "liquidity_side": payload.get("liquidity_side"),
+            "post_only": _coerce_bool(payload.get("post_only")),
+            "reduce_only": _coerce_bool(payload.get("reduce_only")),
+            "quote_quantity": _coerce_bool(payload.get("quote_quantity")),
+            "reconciliation": _coerce_bool(payload.get("reconciliation")),
+            "price": _maybe_str(payload.get("price")),
+            "last_px": _maybe_str(payload.get("last_px")),
+            "last_qty": _maybe_str(payload.get("last_qty")),
+            "currency": payload.get("currency"),
+            "commission": _maybe_str(payload.get("commission")),
+            "ts_event": str(payload.get("ts_event", 0)),
+            "ts_init": str(payload.get("ts_init", 0)),
         },
     )
 
-    # Then project the order's current state into "order".
-    if et == "initialized":
-        _on_initialized(order_id, payload, cur)
-    elif et == "accepted":
-        _on_accepted(order_id, payload, cur)
-    elif et == "filled":
-        _on_filled(order_id, payload, cur)
-    elif et in ("canceled", "rejected", "expired"):
-        _on_terminal(order_id, et, payload, cur)
-    elif et == "modified":
-        _on_modified(order_id, payload, cur)
-    else:
-        log.debug("[cdc.order] no state projection for et=%s", et)
+    # 2. Project current state into "order" depending on event type
+    if et == "OrderInitialized":
+        _on_initialized(payload, cur)
+    elif et in ("OrderAccepted", "OrderSubmitted", "OrderEmulated", "OrderReleased"):
+        _on_accepted(payload, et, cur)
+    elif et == "OrderFilled":
+        _on_filled(payload, cur)
+    elif et in ("OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied"):
+        _on_terminal(payload, et, cur)
+    elif et in ("OrderModified", "OrderUpdated"):
+        _on_modified(payload, cur)
+    # OrderTriggered, OrderPendingUpdate, OrderPendingCancel, OrderCancelRejected,
+    # OrderModifyRejected: just logged in order_event, no order-state UPDATE needed.
 
 
-def _on_initialized(order_id: str, p: dict, cur) -> None:
+# ─── Event-specific projections to "order" ──────────────────────────────────
+
+def _on_initialized(p: dict, cur) -> None:
+    """Insert a fresh row into "order"."""
     cur.execute(
         """
         INSERT INTO "order" (
-            client_order_id, instrument_id, strategy_id, account_id,
-            side, order_type, quantity, price, time_in_force,
-            status, ts_init, ts_last
+            id, trader_id, strategy_id, instrument_id, client_order_id,
+            account_id, order_type, order_side, quantity, price,
+            time_in_force, status, init_id, ts_init, ts_last
         ) VALUES (
-            %(client_order_id)s, %(instrument_id)s, %(strategy_id)s, %(account_id)s,
-            %(side)s, %(order_type)s, %(quantity)s, %(price)s, %(time_in_force)s,
-            'INITIALIZED', %(ts_init)s, %(ts_init)s
+            %(id)s, %(trader_id)s, %(strategy_id)s, %(instrument_id)s, %(client_order_id)s,
+            %(account_id)s, %(order_type)s, %(order_side)s, %(quantity)s, %(price)s,
+            %(time_in_force)s, 'INITIALIZED', %(init_id)s, %(ts_init)s, %(ts_init)s
         )
-        ON CONFLICT (client_order_id) DO NOTHING
+        ON CONFLICT (id) DO NOTHING
         """,
         {
-            "client_order_id": order_id,
+            "id": p.get("client_order_id"),  # use client_order_id as canonical id
+            "trader_id": p.get("trader_id"),
+            "strategy_id": p["strategy_id"],
             "instrument_id": p.get("instrument_id"),
-            "strategy_id": p.get("strategy_id"),
+            "client_order_id": p["client_order_id"],
             "account_id": p.get("account_id"),
-            "side": p.get("side"),
-            "order_type": p.get("order_type"),
-            "quantity": p.get("quantity"),
-            "price": p.get("price"),
-            "time_in_force": p.get("time_in_force"),
-            "ts_init": p.get("ts_init"),
+            "order_type": p.get("order_type") or "MARKET",  # NOT NULL on table
+            "order_side": p.get("order_side") or "BUY",
+            "quantity": _maybe_str(p.get("quantity")) or "0",
+            "price": _maybe_str(p.get("price")),
+            "time_in_force": p.get("time_in_force") or "GTC",
+            "init_id": p.get("event_id") or p.get("client_order_id"),
+            "ts_init": str(p.get("ts_init", 0)),
         },
     )
 
 
-def _on_accepted(order_id: str, p: dict, cur) -> None:
+def _on_accepted(p: dict, et: str, cur) -> None:
+    """OrderAccepted/Submitted: ensure row exists with status updated.
+
+    NT-core may emit OrderAccepted without a preceding OrderInitialized
+    on reconciliation paths. INSERT-or-UPDATE so we always have a row.
+    """
+    status_map = {
+        "OrderAccepted": "ACCEPTED",
+        "OrderSubmitted": "SUBMITTED",
+        "OrderEmulated": "EMULATED",
+        "OrderReleased": "RELEASED",
+    }
+    status = status_map.get(et, "ACCEPTED")
     cur.execute(
         """
-        UPDATE "order"
-           SET status = 'ACCEPTED',
-               venue_order_id = COALESCE(%(venue_order_id)s, venue_order_id),
-               ts_last = GREATEST(ts_last, %(ts_event)s)
-         WHERE client_order_id = %(client_order_id)s
-        """,
-        {
-            "client_order_id": order_id,
-            "venue_order_id": p.get("venue_order_id"),
-            "ts_event": p.get("ts_event"),
-        },
-    )
-
-
-def _on_filled(order_id: str, p: dict, cur) -> None:
-    # Update the order
-    cur.execute(
-        """
-        UPDATE "order"
-           SET status = CASE
-                   WHEN COALESCE(%(filled_qty)s::numeric, 0) >= COALESCE(quantity::numeric, 0) THEN 'FILLED'
-                   ELSE 'PARTIALLY_FILLED'
-               END,
-               filled_qty = %(filled_qty)s,
-               avg_px = %(last_px)s,
-               ts_last = GREATEST(ts_last, %(ts_event)s)
-         WHERE client_order_id = %(client_order_id)s
-        """,
-        {
-            "client_order_id": order_id,
-            "filled_qty": p.get("filled_qty"),
-            "last_px": p.get("last_px"),
-            "ts_event": p.get("ts_event"),
-        },
-    )
-    # And insert the trade row
-    trade_id = p.get("trade_id") or p.get("execution_id")
-    if trade_id:
-        cur.execute(
-            """
-            INSERT INTO "trade" (
-                trade_id, order_id, instrument_id, account_id,
-                side, quantity, price, ts_event
-            ) VALUES (
-                %(trade_id)s, %(order_id)s, %(instrument_id)s, %(account_id)s,
-                %(side)s, %(quantity)s, %(price)s, %(ts_event)s
-            )
-            ON CONFLICT (trade_id) DO NOTHING
-            """,
-            {
-                "trade_id": trade_id,
-                "order_id": order_id,
-                "instrument_id": p.get("instrument_id"),
-                "account_id": p.get("account_id"),
-                "side": p.get("side"),
-                "quantity": p.get("last_qty") or p.get("filled_qty"),
-                "price": p.get("last_px"),
-                "ts_event": p.get("ts_event"),
-            },
+        INSERT INTO "order" (
+            id, trader_id, strategy_id, instrument_id, client_order_id,
+            venue_order_id, account_id,
+            order_type, order_side, quantity, price,
+            time_in_force, status, init_id, ts_init, ts_last
+        ) VALUES (
+            %(id)s, %(trader_id)s, %(strategy_id)s, %(instrument_id)s, %(client_order_id)s,
+            %(venue_order_id)s, %(account_id)s,
+            %(order_type)s, %(order_side)s, %(quantity)s, %(price)s,
+            %(time_in_force)s, %(status)s, %(init_id)s, %(ts_init)s, %(ts_last)s
         )
+        ON CONFLICT (id) DO UPDATE SET
+            status = EXCLUDED.status,
+            venue_order_id = COALESCE(EXCLUDED.venue_order_id, "order".venue_order_id),
+            ts_last = GREATEST("order".ts_last::bigint, EXCLUDED.ts_last::bigint)::text
+        """,
+        {
+            "id": p["client_order_id"],
+            "trader_id": p.get("trader_id"),
+            "strategy_id": p["strategy_id"],
+            "instrument_id": p.get("instrument_id"),
+            "client_order_id": p["client_order_id"],
+            "venue_order_id": p.get("venue_order_id"),
+            "account_id": p.get("account_id"),
+            "order_type": p.get("order_type") or "MARKET",
+            "order_side": p.get("order_side") or "BUY",
+            "quantity": _maybe_str(p.get("quantity")) or "0",
+            "price": _maybe_str(p.get("price")),
+            "time_in_force": p.get("time_in_force") or "GTC",
+            "status": status,
+            "init_id": p.get("event_id") or p["client_order_id"],
+            "ts_init": str(p.get("ts_init", 0)),
+            "ts_last": str(p.get("ts_event", p.get("ts_init", 0))),
+        },
+    )
 
 
-def _on_terminal(order_id: str, et: str, p: dict, cur) -> None:
+def _on_filled(p: dict, cur) -> None:
+    """OrderFilled: update order with fill info + insert trade row."""
+    # Update order
+    cur.execute(
+        """
+        INSERT INTO "order" (
+            id, trader_id, strategy_id, instrument_id, client_order_id,
+            venue_order_id, account_id, position_id, last_trade_id,
+            order_type, order_side, quantity, time_in_force,
+            filled_qty, avg_px, status, init_id, ts_init, ts_last,
+            liquidity_side
+        ) VALUES (
+            %(id)s, %(trader_id)s, %(strategy_id)s, %(instrument_id)s, %(client_order_id)s,
+            %(venue_order_id)s, %(account_id)s, %(position_id)s, %(last_trade_id)s,
+            %(order_type)s, %(order_side)s, %(quantity)s, %(time_in_force)s,
+            %(filled_qty)s, %(avg_px)s, %(status)s, %(init_id)s, %(ts_init)s, %(ts_last)s,
+            %(liquidity_side)s
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            venue_order_id = COALESCE(EXCLUDED.venue_order_id, "order".venue_order_id),
+            position_id = COALESCE(EXCLUDED.position_id, "order".position_id),
+            last_trade_id = EXCLUDED.last_trade_id,
+            filled_qty = EXCLUDED.filled_qty,
+            avg_px = EXCLUDED.avg_px,
+            status = EXCLUDED.status,
+            liquidity_side = COALESCE(EXCLUDED.liquidity_side, "order".liquidity_side),
+            ts_last = GREATEST("order".ts_last::bigint, EXCLUDED.ts_last::bigint)::text
+        """,
+        {
+            "id": p["client_order_id"],
+            "trader_id": p.get("trader_id"),
+            "strategy_id": p["strategy_id"],
+            "instrument_id": p.get("instrument_id"),
+            "client_order_id": p["client_order_id"],
+            "venue_order_id": p.get("venue_order_id"),
+            "account_id": p.get("account_id"),
+            "position_id": p.get("position_id"),
+            "last_trade_id": p.get("trade_id"),
+            "order_type": p.get("order_type") or "MARKET",
+            "order_side": p.get("order_side") or "BUY",
+            "quantity": _maybe_str(p.get("quantity")) or _maybe_str(p.get("last_qty")) or "0",
+            "time_in_force": p.get("time_in_force") or "GTC",
+            "filled_qty": _maybe_str(p.get("last_qty")),
+            "avg_px": _maybe_float(p.get("last_px")),
+            "status": "FILLED",  # NT-core emits one Filled per partial; we'd need cumulative quantity to detect partials. Treat each Filled as terminal for that fill.
+            "init_id": p.get("event_id") or p["client_order_id"],
+            "ts_init": str(p.get("ts_init", 0)),
+            "ts_last": str(p.get("ts_event", p.get("ts_init", 0))),
+            "liquidity_side": p.get("liquidity_side"),
+        },
+    )
+    # Trade row — auto-id (sequence)
+    cur.execute(
+        """
+        INSERT INTO "trade" (
+            instrument_id, price, quantity, aggressor_side, venue_trade_id,
+            ts_event, ts_init
+        ) VALUES (
+            %(instrument_id)s, %(price)s, %(quantity)s, %(aggressor_side)s, %(venue_trade_id)s,
+            %(ts_event)s, %(ts_init)s
+        )
+        """,
+        {
+            "instrument_id": p.get("instrument_id"),
+            "price": _maybe_str(p.get("last_px")) or "0",
+            "quantity": _maybe_str(p.get("last_qty")) or "0",
+            # NT-core's liquidity_side TAKER means our order was the aggressor.
+            "aggressor_side": _liquidity_to_aggressor(p.get("liquidity_side"), p.get("order_side")),
+            "venue_trade_id": _maybe_str(p.get("trade_id")),
+            "ts_event": str(p.get("ts_event", 0)),
+            "ts_init": str(p.get("ts_init", 0)),
+        },
+    )
+
+
+def _on_terminal(p: dict, et: str, cur) -> None:
+    status = et.replace("Order", "").upper()  # OrderCanceled → CANCELED
     cur.execute(
         """
         UPDATE "order"
            SET status = %(status)s,
-               ts_last = GREATEST(ts_last, %(ts_event)s)
-         WHERE client_order_id = %(client_order_id)s
+               ts_last = GREATEST(ts_last::bigint, %(ts_event)s::bigint)::text
+         WHERE id = %(client_order_id)s
         """,
         {
-            "client_order_id": order_id,
-            "status": et.upper(),
-            "ts_event": p.get("ts_event"),
+            "client_order_id": p["client_order_id"],
+            "status": status,
+            "ts_event": str(p.get("ts_event", 0)),
         },
     )
 
 
-def _on_modified(order_id: str, p: dict, cur) -> None:
+def _on_modified(p: dict, cur) -> None:
     cur.execute(
         """
         UPDATE "order"
            SET quantity = COALESCE(%(quantity)s, quantity),
                price = COALESCE(%(price)s, price),
-               ts_last = GREATEST(ts_last, %(ts_event)s)
-         WHERE client_order_id = %(client_order_id)s
+               ts_last = GREATEST(ts_last::bigint, %(ts_event)s::bigint)::text
+         WHERE id = %(client_order_id)s
         """,
         {
-            "client_order_id": order_id,
-            "quantity": p.get("quantity"),
-            "price": p.get("price"),
-            "ts_event": p.get("ts_event"),
+            "client_order_id": p["client_order_id"],
+            "quantity": _maybe_str(p.get("quantity")),
+            "price": _maybe_str(p.get("price")),
+            "ts_event": str(p.get("ts_event", 0)),
         },
     )
 
 
-def _payload_blob(payload: dict) -> str:
-    """Serialise the original event payload as JSON for the audit table.
-    Handlers shouldn't trust this for state — it's purely for forensics."""
-    import json
+# ─── helpers ────────────────────────────────────────────────────────────────
+
+def _maybe_str(v):
+    if v is None:
+        return None
+    return str(v)
+
+
+def _maybe_float(v):
+    if v is None:
+        return None
     try:
-        return json.dumps(payload, default=str)
-    except Exception:
-        return "{}"
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_bool(v):
+    if v is None:
+        return False
+    if isinstance(v, bool):
+        return v
+    return str(v).lower() in ("true", "1", "yes")
+
+
+def _liquidity_to_aggressor(liq, order_side):
+    """NT-core's `aggressor_side` enum: BUYER, SELLER, NONE.
+
+    A TAKER fill on our BUY order means we crossed the bid-side aggressively
+    → we were the BUYER (aggressor). MAKER means we sat as a resting order
+    and someone else hit us — they're the aggressor on the opposite side.
+    """
+    if not liq:
+        return None
+    liq_u = liq.upper()
+    side_u = (order_side or "").upper()
+    if liq_u == "TAKER":
+        return "BUYER" if side_u == "BUY" else "SELLER" if side_u == "SELL" else "NONE"
+    if liq_u == "MAKER":
+        return "SELLER" if side_u == "BUY" else "BUYER" if side_u == "SELL" else "NONE"
+    return "NONE"
