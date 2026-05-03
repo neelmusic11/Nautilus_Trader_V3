@@ -24,6 +24,7 @@ from pathlib import Path
 
 import docker
 import psycopg2
+import redis
 import requests
 
 log = logging.getLogger("health_monitor")
@@ -72,11 +73,46 @@ POSTGRES_DSN = _read_pg_dsn()
 UNHEALTHY_THRESHOLD = 2  # consecutive unhealthy checks before alerting
 _STALE_ALERT_COOLDOWN_SECS = 3600  # 1h between successive stale-data alerts
 
+# WS-3 Option E (2026-05-03) — CDC translator + stablecoin canary monitoring.
+REDIS_HOST_HM = os.environ.get("REDIS_HOST", "nt-v3-redis")
+REDIS_PORT_HM = int(os.environ.get("REDIS_PORT", "6379"))
+CDC_GROUP_NAME = os.environ.get("CDC_GROUP_NAME", "cdc-translator")
+CDC_STREAM_PATTERN = os.environ.get(
+    "CDC_STREAM_PATTERN", "trader-*:nautilus_msgbus"
+)
+
+# Translator-lag alert: trip when consumer-group lag > N entries sustained
+# for AGE seconds. Cooldown stops repeats from spamming the channel.
+_CDC_LAG_THRESHOLD = int(os.environ.get("CDC_LAG_THRESHOLD", "100"))
+_CDC_LAG_AGE_SECS = int(os.environ.get("CDC_LAG_AGE_SECS", "300"))   # 5 min sustained
+_CDC_LAG_COOLDOWN_SECS = int(os.environ.get("CDC_LAG_COOLDOWN_SECS", "900"))  # 15 min between repeats
+_cdc_lag_first_seen: dict[str, float] = {}
+_cdc_lag_last_alert: dict[str, float] = {}
+
+# Stablecoin canary: daily check that canonical "position" never holds
+# stablecoin instruments (regression signal — always 0 in production).
+_STABLECOIN_COOLDOWN_SECS = int(os.environ.get("STABLECOIN_COOLDOWN_SECS", "86400"))
+_last_stablecoin_alert_ts: float = 0.0
+
 _unhealthy_counts: dict[str, int] = {}
 _alerted: dict[str, bool] = {}
 _last_restart_count: dict[str, int] = {}
 _last_stale_alert_ts: float = 0.0
 _HEARTBEAT_FILE = Path("/tmp/health_monitor_alive")
+_redis_client: redis.Redis | None = None
+
+
+def _get_redis() -> redis.Redis:
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.Redis(
+            host=REDIS_HOST_HM,
+            port=REDIS_PORT_HM,
+            decode_responses=True,
+            socket_timeout=5,
+            socket_keepalive=True,
+        )
+    return _redis_client
 
 
 def send_telegram(message: str, severity: str = "INFO") -> None:
@@ -276,6 +312,154 @@ def check_data_freshness(_client: docker.DockerClient) -> None:
     _last_stale_alert_ts = now_s
 
 
+def _xinfo_groups_to_dicts(raw) -> list[dict]:
+    """Normalize XINFO GROUPS output to a list[dict].
+
+    Some redis-py paths return a list of dicts; raw execute_command returns
+    a flat list-of-list. Handle both for resilience across redis-py versions.
+    """
+    out: list[dict] = []
+    for item in raw or []:
+        if isinstance(item, dict):
+            out.append(item)
+        elif isinstance(item, (list, tuple)):
+            d = {}
+            for i in range(0, len(item), 2):
+                if i + 1 < len(item):
+                    d[item[i]] = item[i + 1]
+            out.append(d)
+    return out
+
+
+def check_translator_lag() -> None:
+    """Alert when the CDC translator falls behind a strategy stream.
+
+    Uses Redis consumer-group lag (unread entries) — a true "translator
+    can't keep up" signal. The translator's per-batch ack=N failed=0 line
+    is the steady-state baseline; lag growing means messages are arriving
+    faster than they can be processed.
+
+    Trip condition: lag > threshold sustained for >= AGE_SECS, with
+    COOLDOWN_SECS between repeat alerts on the same stream.
+    """
+    try:
+        r = _get_redis()
+        streams = r.execute_command("KEYS", CDC_STREAM_PATTERN)
+    except Exception as exc:
+        log.warning("[cdc.lag] redis discover failed: %s", exc)
+        return
+
+    now_s = time.time()
+    seen_streams: set[str] = set()
+    snapshot: list[str] = []  # for one-line steady-state info log
+
+    for stream in streams or []:
+        seen_streams.add(stream)
+        try:
+            raw = r.execute_command("XINFO", "GROUPS", stream)
+            groups = _xinfo_groups_to_dicts(raw)
+        except Exception as exc:
+            log.warning("[cdc.lag] XINFO GROUPS failed for %s: %s", stream, exc)
+            continue
+
+        cdc = next((g for g in groups if g.get("name") == CDC_GROUP_NAME), None)
+        if cdc is None:
+            # Translator hasn't joined this stream yet (new strategy boot).
+            continue
+        try:
+            lag = int(cdc.get("lag") or 0)
+        except (TypeError, ValueError):
+            continue
+
+        snapshot.append(f"{stream}={lag}")
+
+        if lag <= _CDC_LAG_THRESHOLD:
+            _cdc_lag_first_seen.pop(stream, None)
+            continue
+
+        first_seen = _cdc_lag_first_seen.get(stream)
+        if first_seen is None:
+            _cdc_lag_first_seen[stream] = now_s
+            log.info("[cdc.lag] stream=%s lag=%d (above threshold; arming sustain timer)",
+                     stream, lag)
+            continue
+
+        sustained_s = now_s - first_seen
+        if sustained_s < _CDC_LAG_AGE_SECS:
+            continue
+
+        last_alert = _cdc_lag_last_alert.get(stream, 0.0)
+        if now_s - last_alert < _CDC_LAG_COOLDOWN_SECS:
+            continue
+
+        send_telegram(
+            f"<b>CDC translator lag</b> on <code>{stream}</code>\n"
+            f"unread entries: <b>{lag}</b> (threshold: {_CDC_LAG_THRESHOLD})\n"
+            f"sustained: {int(sustained_s)}s (alert age: {_CDC_LAG_AGE_SECS}s)\n"
+            f"Investigate: <code>docker logs --tail 50 nt-v3-cdc-translator</code>\n"
+            f"Recover:     <code>docker compose restart cdc-translator</code>",
+            severity="HIGH",
+        )
+        _cdc_lag_last_alert[stream] = now_s
+
+    # Drop sustain-timer state for streams that disappeared (strategy stopped).
+    for stale in list(_cdc_lag_first_seen.keys()):
+        if stale not in seen_streams:
+            _cdc_lag_first_seen.pop(stale, None)
+
+    if snapshot:
+        log.info("[cdc.lag] streams=%d lag=[%s]", len(snapshot), ", ".join(snapshot))
+
+
+def check_stablecoin_canary() -> None:
+    """Alert if canonical 'position' table holds any stablecoin instruments.
+
+    The reconciliation pipeline filters stablecoin balances from positions
+    everywhere — appearance in canonical "position" is a regression signal
+    (typically: a new stablecoin symbol slipped through the filter).
+
+    Daily check, 24h cooldown between repeat alerts. Healthy = silent.
+    """
+    global _last_stablecoin_alert_ts
+    now_s = time.time()
+    if now_s - _last_stablecoin_alert_ts < _STABLECOIN_COOLDOWN_SECS:
+        return
+
+    if not POSTGRES_DSN:
+        return
+
+    try:
+        with psycopg2.connect(POSTGRES_DSN, connect_timeout=5) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT instrument_id
+                      FROM "position"
+                     WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$'
+                       AND closing_order_id IS NULL
+                """)
+                rows = cur.fetchall()
+    except Exception as exc:
+        log.warning("[stablecoin] PG query failed: %s", exc)
+        return
+
+    if not rows:
+        log.info("[stablecoin] canary clean — 0 stablecoin rows in canonical position")
+        _last_stablecoin_alert_ts = now_s  # mark as checked-clean to avoid re-running for 24h
+        return
+
+    sample = ", ".join(r[0] for r in rows[:10])
+    extra = f" (+{len(rows) - 10} more)" if len(rows) > 10 else ""
+    send_telegram(
+        f"<b>Stablecoin canary BREACHED</b>\n"
+        f"canonical \"position\" has <b>{len(rows)}</b> stablecoin row(s):\n"
+        f"<code>{sample}{extra}</code>\n"
+        f"Reconciliation filter has regressed. Check WS-3 Option E "
+        f"translator handlers / bridge actor stablecoin filter.",
+        severity="CRITICAL",
+    )
+    _last_stablecoin_alert_ts = now_s
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     log.info("Health monitor started (V3)")
@@ -294,6 +478,11 @@ def main() -> None:
     )
 
     freshness_counter = 0
+    # Trigger the new checks on the very next iteration (~30s after boot)
+    # so deployment issues surface immediately instead of waiting for the
+    # full cadence. After the first run the cooldowns / counters take over.
+    cdc_lag_counter = 9
+    stablecoin_counter = 2879
     while True:
         check_containers(client)
 
@@ -301,6 +490,20 @@ def main() -> None:
         if freshness_counter >= 20:  # every 10 min (20 × 30s)
             check_data_freshness(client)
             freshness_counter = 0
+
+        # WS-3 Option E translator-lag check — every 5 min (10 × 30s).
+        cdc_lag_counter += 1
+        if cdc_lag_counter >= 10:
+            check_translator_lag()
+            cdc_lag_counter = 0
+
+        # Stablecoin canary — daily (2880 × 30s = 24h). The function's
+        # internal cooldown handles the actual day-cadence; the counter
+        # avoids running the PG query too often.
+        stablecoin_counter += 1
+        if stablecoin_counter >= 2880:
+            check_stablecoin_canary()
+            stablecoin_counter = 0
 
         try:
             _HEARTBEAT_FILE.write_text(str(time.time()))

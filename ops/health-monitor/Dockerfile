@@ -3,7 +3,7 @@ FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends gcc \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir docker requests psycopg2-binary
+RUN pip install --no-cache-dir docker requests psycopg2-binary redis
 
 WORKDIR /app
 COPY health_monitor.py /app/health_monitor.py
