@@ -49,16 +49,16 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Audit findings | [LOG_TRUTH_MIGRATION_PLAN.md "Audit findings traceability"](LOG_TRUTH_MIGRATION_PLAN.md) — D1, D1b, D2, D3, D4, A1-A10 each mapped to a stage |
 | Next action | Stage 0 — pre-flight verification (read-only inventory). See plan doc. |
 
-### WS-3 — NT-core canonical PG persistence (END-STATE) — proposed
+### WS-3 — NT-core canonical PG persistence via Redis MessageBus + CDC translator (END-STATE)
 
 | Property | Value |
 | --- | --- |
-| Goal | Enable NT-core's `CachePostgresDatabase` so NT itself owns its tables (`nautilus_orders`, `nautilus_trades`, `nautilus_positions`, `nautilus_accounts`, `nautilus_instruments`). NUI manager reads them directly (read-only) JOINed with our `live_trades_metadata` table for business context. Eliminates `live_trades` projection drift permanently. |
-| Architecture | [RECONCILIATION_ARCHITECTURE.md §12](RECONCILIATION_ARCHITECTURE.md#12-end-state-succession--ws-3-nt-core-canonical-pg-persistence) — end-state succession |
-| Branch | new branch off `main` (do NOT use `Test` or WS-2 branch); name suggested `ws3-nt-canonical` |
-| State | Confirmed 2026-05-01 by operator. **Starts after WS-2.1 ships** (log-truth principle must hold under WS-3 too). |
-| Trigger | "real money, no silly mistakes" + NT-core-native mandate: WS-2 leaves a projection table (`live_trades`) that duplicates NT-state. WS-3 removes that duplication by routing NT-state to NT's own tables and limiting our writes to business metadata only. |
-| Forward note | Log-truth principle from WS-2.1 carries forward — `nautilus_positions` table will be filtered through the same log-truth check (or replaced with VIEW that JOINs against the `live_trades_metadata` log truth). |
+| Goal | Populate NT-core's canonical PG schema (`"order"`, `"order_event"`, `"position"`, `"trade"`, `"account"`, `"account_event"`, …) by consuming events from NT-core's Redis MessageBus stream via a small out-of-process CDC translator service. Provides the same end-state visibility (NT-core canonical schema queryable in PG) without patching NT-core's incomplete `CachePostgresAdapter`. |
+| Architecture | [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) — canonical plan as of 2026-05-02 pivot. [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) — bridge actor + translator role. |
+| Branch | `main` (Phase 1 was attempted directly on `main` after PR #2 merge; Patch 05 reverted; pivot lands on `main`). |
+| State | **Pivoted 2026-05-02 from "enable CachePostgresAdapter" to Option E** after canary boot smoke uncovered that pristine v1.224.0 `CachePostgresAdapter` is partial (15 of 41 abstract methods overridden). Upstream v1.225.0 and v1.226.0 are byte-identical — the gap is not closing on upstream's roadmap visible to us. See [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §1 "Why we pivoted". |
+| Trigger | NT-core-native mandate + canonical-schema visibility for analytics, while staying on NT-core's officially-maintained code paths (`RedisMessageBusDatabase` is complete and kernel-wired natively). |
+| Forward note | The bridge actor (NUIBridgeActor, in-process per strategy) stays running through all WS-3 phases as the WS-2 truth source. The translator (out-of-process, single instance) writes the WS-3 canonical schema in parallel. Two writers, disjoint table sets, no contention. Bridge retirement (former Phase 6 of WS-3) becomes optional rather than required. |
 
 ---
 
@@ -108,152 +108,129 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 - **WS-3 branch** — new branch off `main`, name `ws3-nt-canonical` (or as preferred). Do NOT branch off `Test` or the WS-2 branch.
 - Never cross-merge between branches directly. All three workstreams merge to `main` at completion of their final stage/phase.
 
-## Table ownership zones (target state under WS-3)
+## Table ownership zones (target state under WS-3 Option E)
 
 ```text
-   ┌─── ONE PG CLUSTER, THREE OWNERSHIP ZONES ────────────────────────────┐
-   │                                                                      │
-   │  ZONE                  WRITER                    READS               │
-   │  ────────────────────  ────────────────────────  ──────────────────  │
-   │  Marketdata            nt-v3-binance-data-       Strategies (boot    │
-   │  candles, candles_5m,  updater container         warmup), DBV3       │
-   │  funding_rates,        (REST polls)              freshness check     │
-   │  market_caps                                                         │
-   │                                                                      │
-   │  NT-core canonical     NT-core's                 Manager (UI),       │
-   │  nautilus_orders,      CachePostgresDatabase     strategy restart    │
-   │  nautilus_trades,      (auto-persist Cache       (Cache rebuild      │
-   │  nautilus_positions,   mutations atomically)     from PG, fast)      │
-   │  nautilus_accounts,    SINGLE WRITER             READ-ONLY for       │
-   │  nautilus_instruments  per table                 everyone else       │
-   │                                                                      │
-   │  NUI metadata + audit  Bridge (events.position.* Manager (UI),       │
-   │  live_trades_metadata, → metadata)               audit / analytics,  │
-   │  order_events extras,                            Telegram relay      │
-   │  reconciliation_log,                                                 │
-   │  equity_snapshots,                                                   │
-   │  nui_*, portfolio_stats                                              │
-   │                                                                      │
-   │  ALL THREE ZONES PROTECTED BY:                                       │
-   │    • pgBackRest WAL stream  (covers entire cluster automatically)    │
-   │    • CSV+zstd cold writer   (config lists tables; add nautilus_* in  │
-   │                              WS-3 Phase 1 — 5 line change)           │
-   │    • WS-1 Stage 2 retention (rules per table; nautilus_* added in    │
-   │                              WS-3 Phase 1)                           │
-   └──────────────────────────────────────────────────────────────────────┘
+   ┌─── ONE PG CLUSTER, THREE OWNERSHIP ZONES (REVISED 2026-05-02) ──────────┐
+   │                                                                        │
+   │  ZONE                  WRITER                    READS                 │
+   │  ────────────────────  ────────────────────────  ────────────────────  │
+   │  Marketdata            nt-v3-binance-data-       Strategies (boot      │
+   │  candles, candles_5m,  updater container         warmup), DBV3         │
+   │  funding_rates,        (REST polls)              freshness check       │
+   │  market_caps                                                           │
+   │                                                                        │
+   │  NT-core canonical     nt-v3-cdc-translator      Manager (UI),         │
+   │  "order"               container — consumes      strategy restart      │
+   │  "order_event"         from Redis MessageBus     (future Phase 6,      │
+   │  "position"            stream that NT-core       Cache rebuild from    │
+   │  "trade"               publishes natively from   Redis-cache backing), │
+   │  "account"             every running strategy.   Telegram relay,       │
+   │  "account_event"       Idempotent INSERTs +      analytics             │
+   │  + reference data      ON CONFLICT updates.                            │
+   │  ("currency",          SINGLE WRITER             READ-ONLY for         │
+   │  "instrument", ...)    per table                 everyone else         │
+   │                                                                        │
+   │  NUI metadata + WS-2   NUIBridgeActor (in-       Manager (UI),         │
+   │  projection            process per strategy)     audit / analytics,    │
+   │  live_trades,          subscribed to NT-core's   Telegram relay,       │
+   │  order_events,         in-memory MessageBus —    bridge reconcile      │
+   │  reconciliation_log,   _project_cache_to_pg.     loop                  │
+   │  equity_snapshots,     STAYS RUNNING through                           │
+   │  live_trades_metadata, all WS-3 phases as the                          │
+   │  nui_*, portfolio_stats WS-2 truth source.                             │
+   │                                                                        │
+   │  ALL THREE ZONES PROTECTED BY:                                         │
+   │    • pgBackRest WAL stream  (covers entire PG cluster automatically)   │
+   │    • CSV+zstd cold writer   (NT-core canonical tables included from    │
+   │                              Phase 1; the 6-table active set is the    │
+   │                              same one the translator writes)           │
+   │    • WS-1 Stage 2 retention (rules per table; canonical tables get     │
+   │                              their own retention windows)              │
+   │                                                                        │
+   │  REDIS PROTECTED BY:                                                   │
+   │    • AOF persistence (everysec fsync) — survives Redis restart         │
+   │    • In-host volume bind-mount; backed up via host-level snapshot      │
+   │    • NT-core auto-trim of stream entries > 60 min keeps disk bounded   │
+   └────────────────────────────────────────────────────────────────────────┘
 ```
 
-## WS-3 — 6-phase migration plan
+## WS-3 — phased migration plan (Option E, REVISED 2026-05-02)
 
-Each phase is one focused commit with rollback path. Soak windows between phases.
+The original 6-phase plan assumed `CachePostgresAdapter` was complete in pristine NT-core. The 2026-05-02 boot smoke falsified that assumption (see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §1). The revised plan uses NT-core's complete, kernel-wired `RedisMessageBusDatabase` as a publish channel and a small CDC translator service to consume + project to canonical PG tables. Bridge stays running as the WS-2 truth source through all phases.
 
 ```text
-   PHASE 1 — Enable parallel writes  (LOW RISK · 24h soak)
+   PHASE 1 — Redis infra + CDC translator + canary  (LOW RISK · 24h soak)
    ────────────────────────────────────────────────────────────────────
-   • Add cache_database_config=PostgresDatabase to ONE strategy
-     (ns4dca-ctl) TradingNodeConfig
-   • NT-core auto-creates nautilus_* tables on first start
-   • Bridge KEEPS writing live_trades (no change yet)
-   • NT-core writes nautilus_* in PARALLEL — both populated from same Cache
-   • Add nautilus_* to Parquet writer table list (WS-1 Stage 4 dep)
-   • Soak: 24h. Verify both sources agree.
-   • Rollback: remove cache_database_config; nautilus_* tables sit empty
-   
-                         Bridge      NT-core
-                          │           │
-                          ▼           ▼
-                  live_trades  nautilus_positions
-                  (existing)   (NEW, populated by NT)
+   • Add nt-v3-redis service (redis:7-alpine, AOF persistence,
+     noeviction policy, no RDB)
+   • Add nt-v3-cdc-translator service (Python, ~400 LOC)
+     - Consumes from Redis msgbus stream as XREAD consumer group
+     - Idempotent INSERTs / ON CONFLICT updates into canonical PG
+       tables ("order", "position", "trade", "account", ...)
+   • One canary strategy (ns4dca-ctl) gets:
+       nt.message_bus.database.type: redis
+   • All other strategies stay in-memory MessageBus (no change)
+   • Bridge KEEPS writing live_trades on canary AND others — unchanged
+   • Soak: 24h. Verify translator lag < 60s, canonical row counts
+     populate, bridge↔canonical position-count convergence.
+   • Rollback: set nt.message_bus.database: null in canary YAML, restart.
+     Strategy returns to in-memory MsgBus. Bridge unaffected.
 
 
-   PHASE 2 — Verify equivalence  (READ-ONLY · 1-2 weeks)
+   PHASE 2 — Extend Redis MsgBus to remaining strategies  (~6h/strategy)
    ────────────────────────────────────────────────────────────────────
-   • Daily reconciliation query per strategy:
-       SELECT COUNT(*) FROM live_trades WHERE status='open' AND strategy_id=X
-       vs
-       SELECT COUNT(*) FROM nautilus_positions WHERE quantity != 0
-                                                AND strategy_id=X
-       → must agree (within sub-second timing tolerance)
-   • If divergence: bug in bridge OR in NT-core, investigate
-   • Roll Phase 1 to all 4 strategies once first soak passes
-   • Soak: 1-2 weeks of clean parallel writes across all strategies
-   • Rollback: still safe — both sources still being populated independently
+   • One at a time, with a 6-h soak between each:
+       s1-vd, s1-vd-v12-bidir, at-v11-ho
+   • Each gets the same nt.message_bus.database.type: redis stanza
+   • Translator (single instance) handles all 4 traders' streams via
+     consumer group — no service scaling needed at this volume
+   • Soak: 6h per strategy, 24h after the last one is added
 
 
-   PHASE 3 — Split into live_trades_metadata  (1 week soak)
+   PHASE 3 — Backfill historical canonical schema (optional)
    ────────────────────────────────────────────────────────────────────
-   • New table:
-       CREATE TABLE live_trades_metadata (
-           nt_position_id   TEXT PRIMARY KEY,
-           strategy_id      TEXT NOT NULL,
-           entry_tag        TEXT,
-           regime_state     TEXT,
-           entry_carry_mult DOUBLE PRECISION,
-           hold_bars        INTEGER,
-           recon_status     TEXT,
-           reason           TEXT,
-           opening_order_id TEXT,
-           closing_order_id TEXT,
-           ...   -- every UI/audit field that's not in nautilus_positions
-           FOREIGN KEY (nt_position_id) REFERENCES nautilus_positions(position_id)
-       );
-   • Backfill from existing live_trades (one-time migration script)
-   • Bridge writes BOTH live_trades AND live_trades_metadata
-     (triple-write: nautilus_* + live_trades + live_trades_metadata)
-   • Soak: 1 week
-   • Rollback: drop metadata table; bridge stops writing it
+   • If we want the canonical tables to have full history (not just
+     events from Phase 1+ onward), backfill from live_trades using a
+     one-shot migration script.
+   • Or: accept that canonical tables only have data from Phase 1
+     onward and treat live_trades as the historical record.
+   • This phase is OPTIONAL — the system works either way.
 
 
-   PHASE 4 — Switch reads via VIEW  (1 week soak)
+   PHASE 4 — Migrate read consumers to canonical tables  (incremental)
    ────────────────────────────────────────────────────────────────────
-   • Create VIEW live_trades_v AS
-       SELECT
-           p.position_id    AS nt_position_id,
-           p.strategy_id,
-           p.instrument_id,
-           p.position_side  AS direction,
-           p.quantity       AS qty,
-           p.avg_px_open    AS entry_price,
-           p.avg_px_close   AS exit_price,
-           p.realized_pnl   AS pnl_usdt,
-           p.ts_opened      AS entry_ts,
-           p.ts_closed      AS exit_ts,
-           m.entry_tag, m.regime_state, m.entry_carry_mult,
-           m.hold_bars, m.recon_status, m.reason
-       FROM nautilus_positions p
-       LEFT JOIN live_trades_metadata m
-         ON p.position_id = m.nt_position_id
-       WHERE p.quantity != 0;
-   • Manager queries point at live_trades_v (rename existing
-     live_trades → live_trades_legacy; create VIEW with the NAME live_trades)
-   • Dashboard JOIN signatures unchanged (same column names via VIEW)
-   • Compare: live_trades_v output vs live_trades_legacy → must agree
-   • Soak: 1 week
-   • Rollback: drop VIEW, point manager back at live_trades_legacy
+   • Migrate one read consumer at a time:
+       Manager UI position list:    live_trades → "position"
+       Telegram alerts:             order_events → "order_event"
+       Analytics queries:           live_trades → "position" + "order"
+   • Each migration is a code change in the read consumer; live_trades
+     stays as a fallback for the migration window.
+   • Soak: 1 week per consumer.
+   • Rollback: revert the consumer's query.
 
 
-   PHASE 5 — Stop writing live_trades  (THE CUTOVER · 30 day soak)
+   PHASE 5 (OPTIONAL) — Cache backing on Redis
    ────────────────────────────────────────────────────────────────────
-   • Bridge stops writing live_trades_legacy (events.position.* writes
-     ONLY to live_trades_metadata going forward)
-   • Bridge's _project_cache_to_pg method DELETED (NT-core handles it)
-   • Bridge's _apply_reconciliation_actions DELETED
-   • Bridge code shrinks ~30%
-   • live_trades_legacy preserved for 30 days as historical snapshot
-   • Manager keeps querying via live_trades VIEW (no change)
-   • Soak: 30 days of pure VIEW-based reads
-   • Rollback: re-enable bridge writes to live_trades_legacy (code
-     preserved behind feature flag for rollback window)
+   • Add nt.cache.database.type: redis to strategy configs (per-canary
+     rollout, same pattern as Phase 1/2).
+   • NT-core's CacheDatabaseAdapter (Redis variant — fully implemented
+     in redis/cache.rs, unlike the partial CachePostgresAdapter) handles
+     cache state persistence.
+   • Strategy boot becomes ~10s faster on cold start (no Binance
+     re-query for instrument list / open positions).
+   • Optional — Phase 1 works with cache=in-memory.
 
 
-   PHASE 6 — Cleanup
+   PHASE 6 (OPTIONAL, MUCH LATER) — Bridge retirement
    ────────────────────────────────────────────────────────────────────
-   • DROP TABLE live_trades_legacy (30 days post Phase 5)
-   • Remove feature flag for bridge writes (code paths deleted)
-   • Bridge: minimal — events → metadata, NOTIFY for SSE, that's it
-   • Update RECONCILIATION_ARCHITECTURE.md to flag Architecture 2
-     as historical
-   • Done.
+   • Once translator has been writing canonical schema cleanly for
+     weeks/months and all consumers have migrated (Phase 4 complete):
+       - Retire NUIBridgeActor (in-process subscriber)
+       - DROP TABLE live_trades, order_events (legacy WS-2 schema)
+   • Optional — the bridge is well-audited and there's no urgency.
+     Many production systems will choose to keep it indefinitely as a
+     safety net.
 ```
 
 ## No-regression scorecard (WS-3 end-state)

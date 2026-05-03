@@ -7,11 +7,19 @@ Dates: UTC
 
 ---
 
-## [3.1.13] — PARTIAL (deploy BLOCKED on Patch 06) — WS-3 Phase 1 prerequisites shipped, canary deferred
+## [3.1.13] — PIVOTED — WS-3 architectural pivot to Option E (Redis MessageBus + CDC translator)
 
-**Status update 2026-05-02 19:10 UTC**: Phase 1 canary deploy ATTEMPTED and ROLLED BACK cleanly. The boot uncovered a deeper gap than the runbook anticipated: pristine v1.224.0 `CachePostgresAdapter` is a *partial* implementation of `CacheDatabaseFacade`, missing the plural `load_instruments`/`load_orders`/`load_positions`/etc. methods. Strategy boot restart-looped with `NotImplementedError: method 'load_instruments' must be implemented in the subclass`. YAML stanza disabled in `ns4dca_ctl_nt_config.yaml`, canary booted cleanly back into WS-2 mode, 7 open `live_trades` positions preserved, no data loss. See `nautilus_core/PATCHES.md` §05 "Forward-blocker for Phase 1 deploy: Patch 06+ scope" for follow-up work.
+**Status update 2026-05-02 19:10 UTC**: original Phase 1 canary deploy (enable NT-core's `CachePostgresAdapter`) was ATTEMPTED, ROLLED BACK cleanly, and the WS-3 architecture has been **pivoted to Option E**.
 
-**Permanent gains shipped in this version (deploy-independent)**:
+**What we found at 19:09 UTC boot smoke**: pristine v1.224.0 `CachePostgresAdapter` is a partial implementation of `CacheDatabaseFacade` — only 15 of 41 abstract methods overridden. Boot crashed on the first plural-load (`load_instruments`) with `NotImplementedError`. Forensic audit confirmed upstream v1.225.0 and v1.226.0 ship a **byte-identical** adapter and a byte-identical kernel cache-dispatch block. Zero release-note or commit-message hits for `CachePostgres|cache.database` in the v1.224.0→v1.226.0 window (250 commits). The path is not on upstream's roadmap visible to us.
+
+**The pivot**: rather than ship a "Patch 06" of ~500 LOC across Rust impl + pyo3 + Python (carrying it indefinitely against an upstream that isn't progressing), use NT-core's **complete, kernel-wired `RedisMessageBusDatabase`** as a publish channel and consume events out-of-process via a small **CDC translator service** (~400 LOC, fully under our control). Same end-state visibility (canonical NT-core PG schema queryable in PG), zero NT-core patches, no hot-path Rust changes, bridge stays running as a safety net. See [`docs/WS3_OPTION_E_PLAN.md`](docs/WS3_OPTION_E_PLAN.md) for the canonical plan.
+
+**Patch 05 reverted**: kernel.py dispatch for `cache.database.type: postgres` is no longer needed under Option E (we don't use the postgres cache backing at all). Hunk reverted; PATCHES.md §05 marked OBSOLETE.
+
+**Production state preserved**: canary force-recreated to WS-2 mode at 19:10 UTC. 7 open `live_trades` positions for `ns4dca-ctl` intact, no data loss. Cold-archive + hot-tier-trim crons re-enabled (no soak window in flight). Bridge unchanged on all 4 strategies.
+
+**Permanent gains kept on `main` (deploy-independent)**:
 
 **Scope**: enable NT-core's `CachePostgresAdapter` on the `nt-v3-ns4dca-ctl` canary so cache state writes through to the 17 canonical PG tables (`order`, `order_event`, `position`, `trade`, `account_event`, `instrument`, …). Bridge actor's `_project_cache_to_pg` → `live_trades` projection continues to run in parallel; Phase 4 cuts bridge reads over to the canonical tables.
 

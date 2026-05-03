@@ -1,6 +1,33 @@
 # WS-3 Phase 1 Runbook — Enable NT-core CachePostgresAdapter on `ns4dca-ctl` canary
 
-_Status: DRAFT 2026-05-02 — produced from adversarial audit of WS-3 Phase 1 readiness (audit-1 findings F-WS3-A1..F-WS3-F4). Not yet executed._
+> **🛑 SUPERSEDED 2026-05-02 — see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) for the active plan.**
+>
+> This runbook documented the original plan to enable NT-core's `CachePostgresAdapter`
+> as the cache backing on the canary strategy. The 2026-05-02 boot smoke against
+> `nt-v3-ns4dca-ctl` (Patch 05 applied) uncovered that pristine NT-core v1.224.0
+> ships `CachePostgresAdapter` as a **partial implementation**: only 15 of 41
+> abstract methods on `CacheDatabaseFacade` are overridden. The boot path crashed
+> on the first plural-load (`load_instruments`), and a forensic audit found
+> upstream v1.225.0 and v1.226.0 ship a byte-identical adapter — the gap is
+> not closing on upstream's roadmap visible to us.
+>
+> The active plan **pivots to Option E**: use NT-core's officially-supported,
+> kernel-wired Redis MessageBus (`type: redis`) as a publish channel, plus a
+> small out-of-process **CDC translator service** that consumes from the Redis
+> stream and projects events into the canonical PG schema we already applied.
+> Zero NT-core patches (Patch 05 is reverted), bridge stays running as a safety
+> net, no hot-path Rust changes.
+>
+> **Read [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) for the current
+> architecture, phased rollout, schema mapping, and acceptance criteria.**
+>
+> The content below is preserved as historical record of the Patch 05 attempt
+> and the audit chain that produced the pivot. Do not execute anything from
+> this runbook against production.
+
+---
+
+_Original status (2026-05-02, pre-pivot): DRAFT — produced from adversarial audit of WS-3 Phase 1 readiness (audit-1 findings F-WS3-A1..F-WS3-F4). Not yet executed._
 
 This runbook captures every decision, prerequisite, command, and rollback step for enabling NT-core's `CachePostgresAdapter` (the canonical PG persistence layer) on the `ns4dca-ctl` canary strategy. Phase 1 is the first of six WS-3 phases; the others (Phase 2 = expand to other 3 strategies, Phase 3 = backfill, Phase 4 = cut bridge reads to NT-core tables, Phase 5 = retire WS-2 projection, Phase 6 = drop `live_trades`) are out of scope here.
 

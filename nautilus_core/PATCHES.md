@@ -620,11 +620,15 @@ When `nautilus_core/` is bumped beyond `v1.224.0`:
 
 ---
 
-## 05 · Kernel dispatch for `cache.database.type == "postgres"` (APPLIED)
+## 05 · Kernel dispatch for `cache.database.type == "postgres"` (OBSOLETE — REVERTED)
 
 ### Status
 
-**APPLIED 2026-05-02.** Single-line dispatch branch. Compile-check clean; syntax-only change to a Python file (no Rust rebuild required — the kernel is pure Python). Required for WS-3 Phase 1 canary deploy: pristine `v1.224.0` `kernel.py` only accepts `type: "redis"` and raises `ValueError` for anything else, even though `CachePostgresAdapter` ships in the same codebase. Audit-2026-05-02 (4 rounds) and CodeRabbit review (5 rounds on PR #2) didn't catch this gap because both audits focused on `cache/adapter.py` and the Rust-side `cache.rs` / `pg.rs` — the kernel's boot-time dispatch was outside the lens.
+**REVERTED 2026-05-02 (same day as APPLIED).** The patch worked exactly as designed — `CachePostgresAdapter: READY` appeared in the strategy log on canary boot smoke at 19:09 UTC — but the immediate next call (`Cache.cache_instruments()` → `adapter.load_instruments()`) hit a deeper architectural gap: pristine v1.224.0 `CachePostgresAdapter` overrides only 15 of 41 abstract methods on `CacheDatabaseFacade`. Strategy entered restart-loop. Forensic audit confirmed upstream v1.225.0 and v1.226.0 ship a byte-identical adapter (no fix on upstream's roadmap visible to us).
+
+**Architectural pivot 2026-05-02**: switched to Option E — use NT-core's complete, kernel-wired `RedisMessageBusDatabase` (`type: redis`) as a publish channel and consume events out-of-process via a CDC translator service. See [`docs/WS3_OPTION_E_PLAN.md`](../docs/WS3_OPTION_E_PLAN.md). Patch 05 is no longer needed — kernel doesn't need to dispatch `cache.database.type: postgres` if we're not using the postgres cache backing at all. The kernel.py hunk has been reverted; this section is preserved for historical context and as a reference if Patch 06 (complete CachePostgresAdapter ourselves) is ever revisited.
+
+**Original APPLIED 2026-05-02 (now reverted)**: Single-line dispatch branch. Compile-check clean; syntax-only change to a Python file (no Rust rebuild required — the kernel is pure Python). Was required for the original WS-3 Phase 1 canary deploy: pristine `v1.224.0` `kernel.py` only accepts `type: "redis"` and raises `ValueError` for anything else, even though `CachePostgresAdapter` ships in the same codebase. Audit-2026-05-02 (4 rounds) and CodeRabbit review (5 rounds on PR #2) didn't catch this gap because both audits focused on `cache/adapter.py` and the Rust-side `cache.rs` / `pg.rs` — the kernel's boot-time dispatch was outside the lens.
 
 ### Files
 

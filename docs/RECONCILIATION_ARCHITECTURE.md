@@ -579,9 +579,9 @@ This refactor is complete when:
 
 ---
 
-## 12. End-state succession — WS-3 (NT-core canonical PG persistence)
+## 12. End-state succession — WS-3 Option E (Redis MessageBus + CDC translator)
 
-_Confirmed 2026-05-01. Starts after WS-2 (this document) ships. Full plan in [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 section._
+_Confirmed 2026-05-01. Pivoted 2026-05-02 from "enable CachePostgresAdapter" to Option E. Full plan in [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md); high-level sequencing in [BUILD_PROCESS.md](BUILD_PROCESS.md) WS-3 section._
 
 ### Why a succession is needed
 
@@ -593,7 +593,47 @@ This architecture (WS-2) eliminates the re-latch bug and the stablecoin-as-posit
 - **Con**: `live_trades` columns duplicate NT-state (qty, side, prices) that NT-core could own directly
 - **Con**: schema drift risk between NT Position semantics and our projection
 
-The NT-core-native mandate ultimately says: **don't carry projections of state NT-core already owns**. WS-3 finishes that journey.
+The NT-core-native mandate ultimately says: **don't carry projections of state NT-core already owns**. WS-3 advances that journey by populating NT-core's canonical schema (`"order"`, `"position"`, `"trade"`, `"account"`, …) so analytics / UI / Telegram can read from it directly. Whether the bridge eventually retires (former WS-3 Phase 6) is now optional — both writers can run indefinitely in parallel under Option E.
+
+### Why we pivoted from "enable CachePostgresAdapter" to Option E
+
+The original WS-3 Phase 1 plan (enable NT-core's `CachePostgresDatabase` so NT-core itself writes its 17 canonical tables) was attempted on 2026-05-02 and rolled back. Pristine v1.224.0 NT-core `CachePostgresAdapter` overrides only 15 of 41 abstract methods on `CacheDatabaseFacade`; boot calls the unimplemented plural `load_instruments` and crashes with `NotImplementedError`. Upstream v1.225.0 and v1.226.0 ship a byte-identical adapter — the gap is not closing on upstream's roadmap visible to us. Our local "Patch 06" to complete the adapter would be ~500 LOC across Rust impl + pyo3 + Python, on the live-trading hot path.
+
+Investigating what NT-core's Rust crate **does** support natively at v1.224.0 surfaced the alternative: `RedisMessageBusDatabase` is **complete, kernel-wired, and publishes every domain event** as it happens. We consume that stream out-of-process via a CDC translator and project to canonical PG. Same end-state visibility, zero NT-core patches, no hot-path code changes.
+
+### CDC translator role (the Option E component)
+
+The CDC translator is a single out-of-process service that:
+
+- **Subscribes to** every running strategy's Redis MessageBus stream via XREAD consumer group (`cdc-translator`)
+- **Decodes** each NT-core domain event (`OrderFilled`, `PositionOpened`, `PositionChanged`, `PositionClosed`, `AccountState`, …) using msgpack/json (matches NT-core's `MessageBusConfig.encoding`)
+- **Writes** idempotent INSERT / ON CONFLICT UPDATE rows to the canonical NT-core schema in PG: `"order"`, `"order_event"`, `"position"`, `"trade"`, `"account"`, `"account_event"`
+- **Acknowledges** stream entries only after PG commit succeeds (at-least-once delivery; replay on translator crash via XPENDING)
+- **Coexists with the bridge** — bridge writes WS-2 schema (`live_trades`, `order_events`), translator writes WS-3 canonical schema. Disjoint table sets.
+
+```text
+   strategy A ──┐
+   strategy B ──┤   in-memory MessageBus  ◄── bridge subscribes here
+   strategy C ──┤   (every NT-core event)
+   strategy D ──┘             │
+                              │
+                              ▼
+                     RedisMessageBusDatabase
+                     (NT-core Rust pyo3, kernel-wired)
+                              │
+                              ▼
+                     Redis stream per trader
+                     <trader>:msgbus:stream
+                              │
+                              ▼
+                     CDC translator (XREAD consumer group)
+                              │
+                              ▼
+                     PG canonical tables:
+                     "order", "position", "trade", ...
+```
+
+The translator is documented in detail in [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §5 "Translator implementation outline".
 
 ### WS-2 → WS-3 architectural evolution
 
