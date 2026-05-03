@@ -67,6 +67,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from nui.sdk.client import NautilusUIClient  # noqa: E402
+from nui.sdk.order_sizing import quantize_qty_to_step  # noqa: E402
 
 log = logging.getLogger("minimal_strategy")
 
@@ -277,12 +278,42 @@ def _real_ntv_strategy_class():
 
             # Place real market order if in paper/live mode
             if MODE in ("paper", "live"):
+                # Step-aware order sizing — see nui/sdk/order_sizing.py.
+                #
+                # NT-core's `Quantity(value, precision)` only enforces decimal
+                # places. Binance enforces a stricter LOT_SIZE filter on
+                # `size_increment` (the step). For low-priced or coarse-step
+                # instruments (e.g. BABYUSDT step=1.0, BTCUSDT-PERP step=0.001)
+                # the raw `Quantity(self.trade_size, precision=3)` call may
+                # emit a value that violates LOT_SIZE and gets rejected with
+                # `-1013 Filter failure: LOT_SIZE`.
+                #
+                # `quantize_qty_to_step` floors to size_increment, then
+                # enforces min_quantity + min_notional, then calls make_qty.
+                # ALWAYS rounds DOWN — never crosses the caller's intent.
+                #
+                # If the helper returns None, no valid order fits the
+                # filters at this size — skip the entry rather than submit
+                # an order Binance will reject.
+                instrument = self.cache.instrument(self.instrument_id)
+                qty = quantize_qty_to_step(
+                    float(self.trade_size),
+                    instrument,
+                    price=close_px,
+                )
+                if qty is None or float(qty) <= 0:
+                    log.warning(
+                        "ENTRY skipped: trade_size=%s does not satisfy "
+                        "LOT_SIZE/min_quantity/min_notional for %s",
+                        self.trade_size, self.instrument_id,
+                    )
+                    return
                 order = MarketOrder(
                     trader_id    = self.trader_id,
                     strategy_id  = self.id,
                     instrument_id = self.instrument_id,
                     order_side   = OrderSide.BUY,
-                    quantity     = Quantity(self.trade_size, precision=3),
+                    quantity     = qty,
                     init_id      = self.clock.timestamp_ns(),
                     ts_init      = self.clock.timestamp_ns(),
                     time_in_force = TimeInForce.GTC,
@@ -313,6 +344,14 @@ def _real_ntv_strategy_class():
                      close_px, pnl_abs, pnl_pct, hold_s)
 
             if MODE in ("paper", "live"):
+                # Exit via the SDK's central close_all_positions API. As of
+                # 3.1.15+ the SDK's _submit_close_via_pg + close_all_positions
+                # paths apply quantize_qty_to_step internally — they floor
+                # the close quantity to size_increment before submitting,
+                # so a stuck-fractional residual position (LOT_SIZE bug class)
+                # can never block an exit. If you bypass the SDK and submit
+                # a close order yourself, call quantize_qty_to_step
+                # explicitly on the close quantity — same as for entries.
                 self.close_all_positions(self.instrument_id)
 
             _UI.report_closed_trade(

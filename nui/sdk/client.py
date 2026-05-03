@@ -33,6 +33,18 @@ from typing import Optional, Any, Callable
 import psycopg2
 import psycopg2.extras
 
+# Step-aware quantizer — see nui/sdk/order_sizing.py header for context.
+# Multiple import paths needed because the SDK ships into both the
+# manager container (`nui.sdk.*`) and the strategy container
+# (`sdk.*` — bind-mounted at /app/sdk). Try every form.
+try:
+    from .order_sizing import quantize_qty_to_step  # relative; works in both contexts
+except ImportError:
+    try:
+        from nui.sdk.order_sizing import quantize_qty_to_step
+    except ImportError:
+        from sdk.order_sizing import quantize_qty_to_step
+
 _log = logging.getLogger("nautilus_ui.sdk")
 
 
@@ -1833,9 +1845,20 @@ class NautilusUIClient:
         if not (0.0 < fraction <= 1.0):
             raise ValueError(f"fraction must be in (0, 1], got {fraction}")
         close_qty_raw = abs(float(pg_row["qty"])) * fraction
-        qty = instrument.make_qty(close_qty_raw)
-        if float(qty) <= 0.0:
-            raise ValueError(f"close_position: qty<=0 raw={close_qty_raw} after rounding")
+        # Floor to size_increment + min_quantity / min_notional gates.
+        # See nui/sdk/order_sizing.py — landed 2026-05-04 after BABYUSDT
+        # exit-side LOT_SIZE rejections (qty=4186.809, step=1.0).
+        # Always rounds DOWN — never sells more than NT thinks we own.
+        try:
+            ref_price = float(pg_row.get("current_price") or pg_row.get("entry_price") or 0.0)
+        except (TypeError, ValueError):
+            ref_price = 0.0
+        qty = quantize_qty_to_step(close_qty_raw, instrument, price=ref_price)
+        if qty is None or float(qty) <= 0.0:
+            raise ValueError(
+                f"close_position: qty<=0 raw={close_qty_raw} — "
+                f"doesn't satisfy LOT_SIZE/min_quantity/min_notional"
+            )
 
         # pos_dir: 1=LONG → SELL to close; -1=SHORT → BUY to close
         opposite_side = OrderSide.SELL if int(pg_row["pos_dir"]) == 1 else OrderSide.BUY
@@ -1966,9 +1989,21 @@ class NautilusUIClient:
 
         fraction = self._resolve_reduce_fraction(payload, abs(float(target.quantity)))
         reduce_qty_raw = abs(float(target.quantity)) * fraction
-        qty = instrument.make_qty(reduce_qty_raw)
-        if float(qty) <= 0.0:
-            raise ValueError(f"reduce_position: computed qty<=0 raw={reduce_qty_raw} after rounding")
+        # Floor to size_increment + min_quantity / min_notional gates
+        # (same LOT_SIZE-step rationale as _submit_close_via_pg).
+        ref_price = 0.0
+        try:
+            avg_open = getattr(target, "avg_px_open", None)
+            if avg_open is not None and hasattr(avg_open, "as_double"):
+                ref_price = float(avg_open.as_double())
+        except Exception:
+            ref_price = 0.0
+        qty = quantize_qty_to_step(reduce_qty_raw, instrument, price=ref_price)
+        if qty is None or float(qty) <= 0.0:
+            raise ValueError(
+                f"reduce_position: computed qty<=0 raw={reduce_qty_raw} — "
+                f"doesn't satisfy LOT_SIZE/min_quantity/min_notional"
+            )
 
         opposite_side = OrderSide.SELL if target.side == PositionSide.LONG else OrderSide.BUY
         order_kwargs: dict[str, Any] = dict(
@@ -2052,7 +2087,19 @@ class NautilusUIClient:
         if instrument is None:
             raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
 
-        qty = instrument.make_qty(qty_raw)
+        # Floor to size_increment + min_quantity / min_notional gates.
+        # Operator retries are entries; same LOT_SIZE-step contract as
+        # strategy entry sites (commit 63c2d49 + 748248a).
+        try:
+            ref_price = float(payload.get("limit_price") or 0.0)
+        except (TypeError, ValueError):
+            ref_price = 0.0
+        qty = quantize_qty_to_step(qty_raw, instrument, price=ref_price)
+        if qty is None:
+            raise ValueError(
+                f"resubmit_order: qty_raw={qty_raw} doesn't satisfy "
+                f"LOT_SIZE/min_quantity/min_notional"
+            )
         position_suffix = "LONG" if direction == "long" else "SHORT"
         operator_position_id = PositionId(
             f"{instrument.id}-{actor.id}-OPERATOR_RETRY-{uuid.uuid4().hex[:10]}-{position_suffix}"
