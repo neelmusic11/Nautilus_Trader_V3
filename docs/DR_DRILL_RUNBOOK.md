@@ -14,17 +14,22 @@
 
 ## 1. Pre-flight
 
+Manual checklist:
+
+- ✅ Live fleet healthy (4 strategies running, lag=0, no -2015 errors)
+- ✅ Disk space: ≥10 GB free for the parallel restore
+- ✅ Operator has 4 hours of uninterrupted time
+- ✅ Live trading is in a "safe-to-observe" window (no high-volatility events, no manual restarts planned)
+
+Backup-presence check (the pgBackRest repo is at `data/pgbackrest-repo/` — NOT `backups/cold-archive/`; the latter is `pg_dump` rolling backups, a separate tier):
+
 ```bash
-✅ Live fleet healthy (4 strategies running, lag=0, no -2015 errors)
-✅ At least one full pgBackRest backup exists in cold archive
-   ls -la backups/cold-archive/ | head -5
-✅ Disk space: ≥10 GB free for the parallel restore
-✅ Operator has 4 hours of uninterrupted time
-✅ Live trading is in a "safe-to-observe" window
-   (no high-volatility events, no manual restarts planned)
+docker exec -i nt-v3-postgres pgbackrest --stanza=nt-v3 info 2>&1 | head -30
 ```
 
-If anything is unchecked: defer.
+Pass criteria: at least one `full backup` line with a recent timestamp.
+
+If anything is unchecked or `pgbackrest info` shows no backups: defer.
 
 ---
 
@@ -35,8 +40,8 @@ Single copy-paste block (no shell-escaping issues; pulls user/db straight from t
 ```bash
 docker exec -i nt-v3-postgres psql \
   -U "$(docker exec nt-v3-postgres printenv POSTGRES_USER)" \
-  -d "$(docker exec nt-v3-postgres printenv POSTGRES_DB)" 2>&1 \
-  | tee /tmp/dr_drill_pre.txt <<'SQL'
+  -d "$(docker exec nt-v3-postgres printenv POSTGRES_DB)" \
+  <<'SQL' 2>&1 | tee /tmp/dr_drill_pre.txt
 \dt
 SELECT 'position'    AS tbl, count(*) FROM "position"
 UNION ALL SELECT 'order',         count(*) FROM "order"
@@ -47,7 +52,7 @@ ORDER BY tbl;
 SQL
 ```
 
-(One Docker exec, one psql session, one heredoc — `position` and `order` are reserved words so the quotes around them are essential.)
+> **Heredoc placement matters.** In a pipeline `cmd1 | cmd2 <<EOF`, bash binds the heredoc to the *last* command (`cmd2`), not the first. So `psql ... | tee FILE <<'SQL'` would attach the heredoc to `tee` — `psql` gets EOF immediately and runs nothing. Place the heredoc on `psql` *before* the `|`, as above.
 
 Record the row counts. The DR restore must reach these (or higher, if trading happens during the drill — that's fine).
 
@@ -69,9 +74,12 @@ DR_DATA=/home/neelesh/NT-V3/data/pg-restore-dr-$(date +%s)
 cd /home/neelesh/NT-V3 \
   && ./scripts/pgbackrest-restore.sh --target "$DR_DATA" 2>&1 \
        | tee /tmp/dr_drill_phase2_restore.txt \
+  && docker run --rm --user 70:70 \
+       -v "$DR_DATA":/d \
+       alpine:3 sh -c "sed -i '/^restore_command/d; /^recovery_target/d' /d/postgresql.auto.conf && touch /d/recovery.signal" \
   && docker run -d \
        --name "$DR_NAME" \
-       --network nt-v3_nautilus-net \
+       --network nt-v3-nautilus-net \
        -p "$DR_PORT":5432 \
        -v "$DR_DATA":/var/lib/postgresql/data \
        -e POSTGRES_USER="$(docker exec nt-v3-postgres printenv POSTGRES_USER)" \
@@ -79,30 +87,35 @@ cd /home/neelesh/NT-V3 \
        -e POSTGRES_DB="$(docker exec nt-v3-postgres printenv POSTGRES_DB)" \
        nt-v3-postgres:16-pgbr 2>&1 \
        | tee /tmp/dr_drill_phase2_container.txt \
-  && sleep 8 \
-  && docker logs --since 30s "$DR_NAME" 2>&1 | grep -E 'database system is ready|listening on' | head -3 \
-  && docker inspect "$DR_NAME" --format 'Status: {{.State.Status}} | Health: {{.State.Health.Status}}'
+  && sleep 12 \
+  && docker logs --since 30s "$DR_NAME" 2>&1 | grep -E 'database system is ready|archive recovery complete|listening on' | head -5 \
+  && docker inspect "$DR_NAME" --format 'Status: {{.State.Status}} | Health: {{if .State.Health}}{{.State.Health.Status}}{{else}}none (image has no healthcheck — OK){{end}}'
 ```
 
 What each step does:
+
 1. **`DR_PORT / DR_NAME / DR_DATA`** — three vars; data dir is timestamped so reruns don't collide
-2. **`cd /home/neelesh/NT-V3`** — anchor cwd (the script + docker-compose network are repo-relative)
-3. **`pgbackrest-restore.sh --target "$DR_DATA"`** — restores latest backup into the DR data dir; tee'd for the audit log
-4. **`docker run -d ... nt-v3-postgres:16-pgbr`** — spins up a parallel PG container on port 5434, mounting the just-restored data dir; reuses the live PG's user/password/db env so `psql` from anywhere works the same as live
-5. **`sleep 8`** — short wait for PG to finish opening sockets
-6. **`docker logs ... grep`** — confirms `database system is ready to accept connections`
-7. **`docker inspect`** — final status/health snapshot
+2. **`cd /home/neelesh/NT-V3`** — anchor cwd (script + docker-compose network are repo-relative)
+3. **`pgbackrest-restore.sh --target "$DR_DATA"`** — restores latest backup into the DR data dir; tee'd for audit log
+4. **`docker run --rm alpine:3 sed ... + touch recovery.signal`** — strip `restore_command` from `postgresql.auto.conf` (writes `--pg1-path=/restore-target` and stanza `nt-v3` which exist only in the restore container, not in the DR container) and drop a `recovery.signal` so PG performs **immediate** crash recovery and finishes WAL replay locally. Without this step the DR PG aborts with `could not locate required checkpoint record`.
+5. **`docker run -d ... nt-v3-postgres:16-pgbr`** — parallel PG on port 5434, mounting the restored+patched data dir
+6. **`sleep 12`** — wait for archive recovery + socket open (slightly longer than naked startup because of crash-recovery)
+7. **`docker logs ... grep`** — confirms `database system is ready to accept connections`
+8. **`docker inspect`** — final status snapshot; the `{{if .State.Health}}` guard handles the no-healthcheck case cleanly
 
 **Pass criteria for Phase 2**:
+
 - `pgbackrest-restore.sh` exits 0 (chain stops on failure thanks to `&&`)
-- DR container reaches `Status: running` (Health may show `none` since `nt-v3-postgres:16-pgbr` has no healthcheck baked into the image; that's OK)
+- DR container reaches `Status: running` (Health prints `none (image has no healthcheck — OK)` — that's correct, not an error)
 - `docker logs` shows `database system is ready to accept connections`
 - All canonical tables exist (verified in Phase 3 below)
 
-**If anything fails:**
-- Restore failed → check `/tmp/dr_drill_phase2_restore.txt` for pgBackRest error; common cause is the cold-archive backup is missing or older than expected
-- Container won't start → check `/tmp/dr_drill_phase2_container.txt` for image/mount/port errors; port 5434 may already be taken (try `DR_PORT=5435`)
-- `database system is ready` not in logs → PG is still starting; wait 20s and retry the `docker logs` line
+**If anything fails**:
+
+- Restore failed → check `/tmp/dr_drill_phase2_restore.txt` for pgBackRest error; if it says `no backup` you have no recoverable state
+- DR container exits within seconds → check `docker logs nt-v3-postgres-dr` for `could not locate required checkpoint record` (means the `restore_command` strip step didn't run; verify Step 4 in the chain executed)
+- Port 5434 taken → set `DR_PORT=5435` (or any free high port) at the top
+- `database system is ready` not in logs → PG is still in archive recovery; wait 30s and retry the `docker logs` line
 
 ---
 
@@ -110,15 +123,15 @@ What each step does:
 
 Inside the DR container, PG listens on its default port 5432 (the 5434 is only the HOST-side mapping for external connections). So `psql` invoked via `docker exec` uses the default port — no `-p` flag needed.
 
-Single copy-paste block (same shape as Phase 1):
+Single copy-paste block (same shape as Phase 1 — heredoc on `psql`, not on `tee`):
 
 ```bash
 DR_NAME=nt-v3-postgres-dr
 
 docker exec -i "$DR_NAME" psql \
   -U "$(docker exec "$DR_NAME" printenv POSTGRES_USER)" \
-  -d "$(docker exec "$DR_NAME" printenv POSTGRES_DB)" 2>&1 \
-  | tee /tmp/dr_drill_post.txt <<'SQL'
+  -d "$(docker exec "$DR_NAME" printenv POSTGRES_DB)" \
+  <<'SQL' 2>&1 | tee /tmp/dr_drill_post.txt
 \dt
 SELECT 'position'    AS tbl, count(*) FROM "position"
 UNION ALL SELECT 'order',         count(*) FROM "order"
@@ -213,11 +226,12 @@ docker stop nt-v3-cdc-translator-dr 2>/dev/null || true \
        trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus; do \
        docker exec nt-v3-redis redis-cli XGROUP DESTROY "$stream" cdc-translator-dr 2>/dev/null || true; \
      done \
-  && sudo rm -rf /home/neelesh/NT-V3/data/pg-restore-dr-* \
+  && docker run --rm -v /home/neelesh/NT-V3/data:/d alpine:3 \
+       sh -c 'rm -rf /d/pg-restore-dr-*' \
   && docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'nt-v3-' | head -10
 ```
 
-The `sudo rm -rf` is needed because the data dir was created with `postgres` UID 70 inside the container, owned by that UID on the host. Live PG, translator, and the rest of the fleet are unaffected by the drill — the final `docker ps | grep nt-v3-` line confirms.
+Why a chown-trick container instead of `sudo rm -rf`: the DR data dir was created with `postgres` UID 70 inside the container, owned by that UID on the host. Plain `rm` from the host (as user `neelesh`) gets EACCES. `sudo` works on most setups but **hangs silently** on hosts where sudo prompts for a password in a non-interactive shell. The throwaway alpine container has full FS access to the bind-mount and just deletes the dir cleanly. No password, no hang. Live PG, translator, and the rest of the fleet are unaffected by the drill — the final `docker ps | grep nt-v3-` line confirms.
 
 ---
 
