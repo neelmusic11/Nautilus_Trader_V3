@@ -656,7 +656,45 @@ Translator writes are idempotent at every level:
 
 Forensic replay procedure: stop translator → `XGROUP DESTROY` consumer group on the affected stream(s) → start translator. Stream entries replay from offset 0; idempotent inserts rebuild canonical state. Pre-existing rows are not overwritten (DO NOTHING) or are updated to the latest event (UPDATE) — both safe.
 
-#### 4.1.G — Schema migration scripts
+#### 4.1.G — Bridge↔canonical cross-writer reconciliation (3.1.15+)
+
+The two writers have **independent failure domains**: the bridge actor is in-process per strategy and shares the strategy's lifecycle (stops on graceful shutdown, dies on crash); the CDC translator is out-of-process and continues consuming events from the Redis stream regardless of strategy state. The translator can therefore capture events the bridge missed, and the WS-3 canonical schema can be ahead of WS-2 `live_trades` in pathological cases.
+
+The most common case is the **shutdown-race**: a strategy's `on_stop` calls `close_position()` for graceful flatten, NT-core stops the bridge actor first as part of its shutdown sequence, then the resulting `PositionClosed` event fires *after* the bridge has unsubscribed from the in-process MessageBus. The translator (subscribed via Redis, out-of-process) captures the same event and updates `"position".ts_closed` correctly. The bridge's `live_trades` row is left at `status='open'`. The cold-start guard added during WS-2.1 hardening (`[3.1.10]`) correctly refuses to close it (it can't distinguish "stale-from-shutdown-race" from "fresh-cold-start-cache-not-loaded-yet"), so the row stays stale until the next position event clears it — which may never happen.
+
+The fix (NT-core-aligned, shipped 3.1.15+): the bridge's `_project_cache_to_pg` runs a one-shot idempotent `UPDATE ... FROM "position"` at the start of every projection cycle. For any `live_trades` row where `status='open'`, `nt_position_id` is non-empty and not `-EXTERNAL`, and the canonical row keyed by that exact `PositionId` says `signed_qty=0` with a populated `ts_closed`, the bridge projects the canonical close into WS-2: `status='reconciled_closed'`, `recon_status='reconciled_closed'`, `exit_ts` copied from canonical's `ts_closed` (NT-core's actual close timestamp).
+
+A **freshness guard** prevents re-open races: only rows where `live_trades.created_ts < canonical.ts_closed` are touched, so a fresh open with a re-used `PositionId` can't be falsely closed by stale canonical state before the translator processes the new `PositionOpened`.
+
+This is exactly NT-core's `_check_position_discrepancy` philosophy applied between the two writers rather than between cache and venue: explicit comparison with the authoritative source, then projection of the correct state. State is reconstructed from authoritative storage on bridge boot rather than retained-and-patched from the previous session. EXTERNAL rows are excluded; the cold-start guard remains as the second-line defense for the rarer case where canonical also has no record.
+
+```
+┌─────────────────┐  PositionClosed   ┌─────────────────┐
+│ NT-core         │ ──── (event) ───▶ │ in-proc bridge  │  graceful shutdown:
+│ MessageBus      │                   │ actor (per      │  bridge stops BEFORE
+│ (in-process)    │                   │ strategy)       │  this event ⇒ MISSED
+└────────┬────────┘                   └─────────────────┘  ⇒ live_trades stale
+         │  same event also
+         │  goes to Redis
+         ▼
+┌─────────────────┐                   ┌─────────────────┐
+│ Redis stream    │ ──── (XREAD) ───▶ │ CDC translator  │  out-of-process,
+│ (RedisMessage   │                   │ (single inst)   │  doesn't share
+│ BusDatabase)    │                   │                 │  strategy lifecycle
+└─────────────────┘                   └────────┬────────┘  ⇒ canonical CORRECT
+                                               │
+                                               ▼
+                                      "position".signed_qty=0,
+                                      ts_closed=<actual close ts>
+
+On next bridge boot, _project_cache_to_pg's pre-fetch step
+joins live_trades open rows to "position" by PositionId and
+projects canonical's truth into WS-2. live_trades catches up.
+```
+
+Implementation: `nui_bridge_actor._reconcile_open_pg_against_canonical(strategy_id)` (see source for full SQL). Called from `_project_cache_to_pg` before `_fetch_pg_open_trades`, so the cold-start guard sees the post-reconciliation state. Failure is non-fatal (try/except with rollback). Idempotent — safe on every cycle, not just startup.
+
+#### 4.1.H — Schema migration scripts
 
 The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
 NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
