@@ -7,7 +7,7 @@ _Single canonical document for WS-3. Supersedes:_
 - All Phase A/B/2-6 nomenclature in `HANDOVER_2026-05-03.md` §3-§5 (operational shorthand only; the §4 Phase 1-7 numbering below is canonical)
 - The "WS-3 Phase 1-6" table in `BUILD_PROCESS.md` line ~340 (CachePostgresAdapter roadmap; superseded by §4 of this doc)
 
-_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped._
+_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped. Updated 2026-05-04 with §0.3.1 logging operational fixes shipped during the soak window._
 
 ---
 
@@ -60,6 +60,21 @@ These 10 items define "production-hardened across the full fleet". 5 shipped tod
 | CHANGELOG `[3.1.14]` entry documenting fleet-wide Phase 2 graduation | ✅ shipped | `[3.1.16]` will document gate-closure |
 
 **Total remaining work to declare production-hardened**: ~12 hours of focused work + the soak window + one cron observation. Target: `[3.1.16]` ships 2026-05-07.
+
+### 0.3.1 — Operational fixes shipped during the soak window (2026-05-04)
+
+The 24h Phase 5 soak (opened 2026-05-03 11:02 UTC) uncovered four production-relevant defects on the live fleet that had to be fixed before the gate could close. None of these are gating items per §0.3 — they're operational repairs the soak surfaced — but they're shipped and should be documented in `[3.1.15]` alongside the soak-passed declaration.
+
+| # | Fix | Symptom uncovered during soak | Commits | Effort | Outcome |
+|---|---|---|---|---|---|
+| 1 | **Cold-start adoption — managed-format `nt_position_id` is sufficient proof** | After exit-side fix restart, BABY/LA fell into permanent EXTERNAL classification because the bridge's `_project_cache_to_pg` UPSERT had erased the audit-trail proof fields (`reason`, `entry_tag`, `opening_order_id`) that `_pg_claim_symbols_for_strategy`'s `EXISTS` subquery required. SQL split: `status='open'` uses format-only proof (managed nt_position_id is itself NT-core's ownership claim); `status='reconciled_closed'` keeps the audit-trail `EXISTS` requirement. | Strategies `b24500a` | ~2h | 7/8 ns4dca positions re-claimed as MANAGED on next restart; verified end-to-end |
+| 2 | **LOT_SIZE entry-side step quantizer (universal)** | BABYUSDT-class entries were occasionally rejected with `-1013 LOT_SIZE` because `instrument.make_qty()` only enforces `size_precision` (decimal places), not `size_increment` (LOT_SIZE step). New helper `quantize_qty_to_step()` floors to step, enforces min_quantity + min_notional, ALWAYS rounds DOWN to never cross intended budget. | Strategies `748248a`, NT-V3 SDK mirror; demo `examples/minimal_strategy.py` | ~3h | All 4 strategies pick up the helper at deploy; no entry-side LOT_SIZE rejections post-deploy |
+| 3 | **LOT_SIZE exit-side step quantizer (universal)** | BABYUSDT stoploss spammed 171 LOT_SIZE rejections in 24h because the exit path used `instrument.make_qty()` not the step-quantizer. SDK central close API (`client.close_position` / `reduce_position` / `resubmit_order`) and S6/S11 direct exit paths now route through the step-aware helper. | Strategies `e4f171b`, NT-V3 `189d91c` | ~2h | Zero new LOT_SIZE rejections post-deploy |
+| 4 | **Position-check scoping — universal Path B silencer** | NT-core's continuous position-check loop walked every venue position every `position_check_interval_secs` and trip Path B (`_process_venue_reported_positions`, `live/execution_engine.py:1091`), which skips the `is_within_single_unit_tolerance` check applied in Path A. Result: ~85 errors/hour fleet-wide on commission-net cache vs step-rounded venue dust deltas. Runner now wires `reconciliation_instrument_ids` from the same source as `external_order_claims` (universe ∪ live PG claims). Universal fallback: when no managed instruments to scope to, set `position_check_interval_secs=None` (continuous loop disabled; startup recon + open-order checks + own-books audits remain). | Strategies `31afbf0`, NT-V3 `69db35f` | ~3h | Fleet-wide: ~85 errors/hour → 0 sustained. Boot-time blip on ns4dca-ctl AAVE/LA exhausts after 3 retries (NT-core `position_check_retries=3` ceiling) then permanent silence. |
+
+**Why these mattered for production-readiness**: items 2 and 3 are LOT_SIZE rejections (real fills failing); item 1 unblocked auto-recovery of orphaned positions on restart; item 4 eliminated alert noise that was masking the real translator/health-monitor signals during the soak. Without these fixes the soak gate would have been declared "passed but flapping" — items 1-3 are bugs, item 4 is signal-to-noise hygiene.
+
+**Memory**: `project_nt_v3_position_check_scoping.md` documents item 4 in detail (RCA, audit trail, fallback rationale).
 
 ### 0.4 — Phase status table (canonical 1-7 numbering)
 
@@ -126,12 +141,16 @@ The remaining work fits into three buckets — KEEP (gate items + cheap wins), K
 
 ### 0.6 — Final-state suggested shipping order
 
+Updated 2026-05-04: AM block was consumed by the operational fixes in §0.3.1 (cold-start adoption, LOT_SIZE entry+exit, position-check scoping). Subsequent days are unchanged.
+
 ```text
-NOW              → 24h soak runs (closes 2026-05-04 11:02 UTC)
-2026-05-04 AM    → re-verify gate metrics; write [3.1.15] entry (soak passed)
-2026-05-04 PM    → recvWindow tuning + 7 test-failures triage (one strategies-repo commit batch)
-2026-05-05       → translator handler-failure metric + Redis disk-growth alert + ARCHITECTURE.md
-                   diagram (one NT-V3 commit batch)
+2026-05-03 11:02 → 24h fleet soak opened
+2026-05-04 AM    → ✅ §0.3.1 operational fixes shipped (4 commits across 2 repos);
+                   ⏳ soak gate still closes 2026-05-04 11:02 UTC; [3.1.15] entry
+                     drafts at 11:07 UTC wakeup (soak-passed + §0.3.1 fixes)
+2026-05-04 PM    → recvWindow tuning + 7 test-failures triage (one Strategies-repo commit batch)
+2026-05-05       → translator handler-failure metric + Redis disk-growth alert
+                   + ARCHITECTURE.md diagram (one NT-V3 commit batch)
 2026-05-06       → Quiet window: DR drill against canonical + Redis-loss verification
                    + translator-crash rehearsal (one ops session, ~6h)
 2026-05-07       → Watch 05:30 UTC hot-tier-trim cron run; verify
@@ -787,4 +806,5 @@ The translator targets the 17 NT-core canonical tables already applied to `nt_tr
 | 2026-05-03 | Phase 6 (cache=redis) CANCELLED as production-readiness work | Boot-latency optimization, not a readiness concern. Adding Redis as a cache dependency increases blast radius of a Redis outage. Re-evaluate only on concrete demand (frequent restarts, Binance rate-limits, planned migration). |
 | 2026-05-03 | Phase 7 (bridge retirement / `DROP TABLE live_trades`) CANCELLED — formal | Two writers permanent: bridge handles WS-2 schema (production data plane), translator handles WS-3 canonical (observability). Reasons: independent failure domains, different update cadences, forensic redundancy, strategy-friendly columns, log-truth filter ownership, ~zero operational cost. Cost-benefit of dropping bridge is 6-8 weeks of work that removes a working safety net. See §0.1-0.2. |
 | 2026-05-03 | Production-hardened gate defined (10 items, §0.3) | 5 items shipped today (`[3.1.14]`); 5 remain (24h soak passive, DR drill, Redis-loss rehearsal, hot-tier-trim verification, `[3.1.16]` gate-closure entry). Target: declare hardened 2026-05-07. |
+| 2026-05-04 | NT-core continuous position-check scoping is universal: scope to `external_order_claims` set if non-empty, else disable `position_check_interval_secs` entirely | Production observation during the soak revealed Path B (`_process_venue_reported_positions`) bypasses NT-core's tolerance check, producing ~85 errors/hour on cross-strategy holdings (multi-strategy single-account fleet). Considered: per-strategy YAML setting (rejected — duplicate per-strategy state), source-patching the tolerance check (rejected — NT-core fork burden), `position_check_interval_secs=null` blanket disable (rejected — auditor caught loss of safety properties for managed positions). Final: hybrid scoping in runner. Strategies with managed positions get scoped continuous checks; those without (dynamic universe, no holdings) get the loop disabled entirely. Other safety nets remain: startup reconciliation, in-flight checks, open-order polls, own-books audits. See §0.3.1 item 4 + memory `project_nt_v3_position_check_scoping.md`. |
 | 2026-05-03 | KEEP/DROP triage (§0.5) — drop ~60% of HANDOVER §13.7 backlog | Items kept gate against known failure modes (silent translator drops, disk fill, untested backups, transient Binance -1021 blips). Items dropped were YAGNI / cosmetic / theoretical edge cases / consumer-migration prerequisites that won't happen because Phase 7 is cancelled. |
