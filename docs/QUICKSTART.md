@@ -61,8 +61,8 @@ default for any prompt. Every value lands either in `./secrets/<name>.secret`
 | 3 | Postgres password | **required** | random hex (Enter) | accept random — DSNs (pg_dsn, pg_marketdata_dsn, trading_ops_dsn) are auto-built from it |
 | 4 | Telegram bot token | optional | blank | create a bot via [@BotFather](https://t.me/BotFather) → `/newbot` → paste the token |
 | 5 | Telegram chat ID | optional | blank | message your bot once, then `https://api.telegram.org/bot<TOKEN>/getUpdates` → copy the `"id"` from the first `chat` object |
-| 6 | Binance **demo** API key | **required to trade demo** | blank | https://testnet.binance.vision/ → Log in → API Management → Create HMAC API Key |
-| 7 | Binance **demo** API secret | **required to trade demo** | blank | (same as #6 — secret is shown once at creation) |
+| 6 | Binance **demo** API key | **required to trade demo** | blank | Binance.com → Demo Trading → API Management → Create API. **Full walkthrough including Ed25519 keypair generation: [BINANCE_API_SETUP.md](BINANCE_API_SETUP.md)** |
+| 7 | Binance **demo** API secret | **required to trade demo** | blank | (same as #6 — HMAC string OR Ed25519 PEM private key, auto-detected at runtime) |
 | 8 | Binance **live** API key | optional | blank | https://www.binance.com/en/my/settings/api-management — **only set if `BINANCE_MODE=live`** |
 | 9 | Binance **live** API secret | optional | blank | (same as #8) |
 | 10 | CoinMarketCap API key | optional | blank | https://coinmarketcap.com/api/ → free Basic tier — only used by the data-updater for daily market-cap snapshots |
@@ -167,9 +167,9 @@ Modes:
 | Flag | Trading | Data source | Use for |
 |---|---|---|---|
 | `--dry-run` | none — zero orders | Binance live websocket | Sanity check on fresh deploy, no API key needed |
-| `--demo` | testnet (paper) | testnet.binance.vision | Default — gated by `BINANCE_MODE=demo` |
-| `--live` | **REAL FUNDS** | api.binance.com | Production — gated by `BINANCE_MODE=live` |
-| `--testnet` | testnet | testnet | Same as `--demo` (legacy alias) |
+| `--demo` | demo (paper) | demo-api.binance.com / demo-fapi.binance.com | Default — gated by `BINANCE_MODE=demo` |
+| `--live` | **REAL FUNDS** | api.binance.com / fapi.binance.com | Production — gated by `BINANCE_MODE=live` |
+| `--testnet` | legacy testnet | testnet.binance.vision / testnet.binancefuture.com | Legacy sandbox — prefer `--demo` for new deploys |
 
 The mode flag in the overlay's `command:` should generally be omitted —
 let `BINANCE_MODE` in `.env` drive it via the secret-source switch (see

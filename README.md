@@ -112,6 +112,7 @@ in [strategies.d/README.md](strategies.d/README.md).
 |---|---|
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
 | **Fresh-deploy inputs checklist** (every credential + env var an operator supplies) | [docs/FRESH_DEPLOY_INPUTS.md](docs/FRESH_DEPLOY_INPUTS.md) |
+| **Binance API key setup** (Demo + Live, HMAC + Ed25519 walkthroughs, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
 | **Strategy deployment full reference** (BYOS, overlays, demo↔live, troubleshooting) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
 | Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |

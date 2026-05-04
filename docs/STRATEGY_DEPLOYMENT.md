@@ -111,9 +111,9 @@ python /app/strategies/run.py --config <abs-path-to-yaml> [--dry-run|--demo|--li
 | Flag | Trading | Data source | Use when |
 |---|---|---|---|
 | `--dry-run` | none — zero orders, in-process simulation | Binance live websocket | Smoke-testing wiring on a fresh deploy |
-| `--demo` | testnet (paper money) | testnet.binance.vision | Default — gated by `BINANCE_MODE=demo` |
-| `--live` | **REAL FUNDS** | api.binance.com | Production — gated by `BINANCE_MODE=live` |
-| `--testnet` | testnet (paper money) | testnet.binance.vision | Legacy alias for `--demo` |
+| `--demo` | demo (paper money) | demo-api.binance.com / demo-fapi.binance.com | Default — gated by `BINANCE_MODE=demo` |
+| `--live` | **REAL FUNDS** | api.binance.com / fapi.binance.com | Production — gated by `BINANCE_MODE=live` |
+| `--testnet` | legacy testnet (paper money) | testnet.binance.vision / testnet.binancefuture.com | Legacy sandbox — prefer `--demo` |
 
 The mode flag in the overlay's `command:` line is **optional** when
 `STRATEGY_MODE=${BINANCE_MODE:-demo}` is set in the env block — `run.py`
@@ -409,11 +409,11 @@ If all five pass, the strategy is fully wired.
 | Strategy registered but `last_heartbeat` is stale | Strategy crashed mid-loop without exiting; or PG NOTIFY connection lost | Tail logs for stack trace. If Postgres NOTIFY connection error, check `data pipeline` events in `notification_log` — the SDK auto-reconnects on read but a wedged write needs a restart. |
 | Dashboard shows strategy in red, "stale heartbeat" alert | Same as above | Same as above |
 | Telegram /status shows 0 positions even though strategy has open trades | `pg_live_trades.py` can't resolve the DSN | `docker exec nt-v3-telegram-relay env \| grep DSN` — must include either `TRADING_OPS_DSN_FILE=/run/secrets/trading_ops_dsn` (V3 native) or `TRADING_OPS_DSN=postgresql://...` (legacy). The fix is in `ops/telegram-relay/pg_live_trades.py:_read_dsn()` (commit 2a93d7c). |
-| OrderDenied on every entry, no trade ever opens | Insufficient margin / wrong account type / symbol-rules violation | Tail logs — the classifier emits `OrderDenied (reason=...)`. For `INSUFFICIENT_MARGIN`, top up testnet wallet at testnet.binance.vision; for `INVALID_LOT_SIZE`, your `trade_size` doesn't match symbol step size. |
+| OrderDenied on every entry, no trade ever opens | Insufficient margin / wrong account type / symbol-rules violation | Tail logs — the classifier emits `OrderDenied (reason=...)`. For `INSUFFICIENT_MARGIN`, top up demo wallet via Binance.com → Demo Trading dashboard; for `INVALID_LOT_SIZE`, your `trade_size` doesn't match symbol step size. |
 | `connection already closed` warnings flooding manager logs | SDK cached PG connection went stale | Already fixed in `nui/sdk/client.py:_conn_alive()` (commit 03bdd15) — pre-checks on every `_conn()` call. If you see this on a recent build, restart the manager: `docker compose restart manager`. |
 | Strategy's bridge actor never publishes uPnL | `nautilus.monitor=true` label missing OR `NUIBridgeActor` not in `actors=[...]` of `TradingNodeConfig` | Check overlay labels first. Then check the strategy module's `TradingNodeConfig` block — `actors` must include an `ImportableActorConfig` for `nui_bridge_actor`. See `examples/minimal_strategy.py:357-385`. |
 | Force-exit from dashboard does nothing | Strategy isn't draining `commands` queue | Strategy must call `_UI.check_commands()` on every bar/tick and dispatch via `_UI.handle_command()` — see `examples/minimal_strategy.py:198-205`. |
-| Can't switch from demo to live — strategies still using testnet | Forgot to recreate after `.env` change | `docker compose ... up -d --force-recreate <alias>` (a `restart` re-uses the same env). |
+| Can't switch from demo to live — strategies still using demo URL | Forgot to recreate after `.env` change | `docker compose ... up -d --force-recreate <alias>` (a `restart` re-uses the same env). |
 | Health-monitor flags strategy as "missing" but `docker ps` shows it running | Label mismatch — `nautilus.strategy_id` overlay label ≠ `nui.strategy_id` in YAML | Reconcile the three values: overlay `nautilus.strategy_id` label, overlay `NAUTILUS_UI_STRATEGY_ID` env, YAML `nui.strategy_id`. All three MUST match. |
 | `read_only: true` causes runtime errors writing to `/app/...` | Strategy writes outside the explicitly-allowed mounts | The only writable paths are `/app/logs` (mount), `/tmp` (tmpfs), `/app/nui_db` (tmpfs). Move any file write into one of these. |
 
@@ -421,7 +421,7 @@ If all five pass, the strategy is fully wired.
 
 | Log line | What it means | Action |
 |---|---|---|
-| `RiskEngine: OrderDenied — INSUFFICIENT_MARGIN` | Order rejected before send | Top up wallet (testnet at testnet.binance.vision/wallet). |
+| `RiskEngine: OrderDenied — INSUFFICIENT_MARGIN` | Order rejected before send | Top up wallet via Binance.com → Demo Trading (or live wallet for `BINANCE_MODE=live`). |
 | `RiskEngine: OrderDenied — DUPLICATE_CLIENT_ID` | Strategy sent same `client_order_id` twice | Strategy is buggy — `client_order_id` must be unique. Check entry helper. |
 | `OrderRejected — Reduce only order is rejected` | Trying to reduce a position that's already 0 | Position-state out of sync between strategy memory and exchange. Restart picks up fresh state. |
 | `WS reconnected (attempt N)` | Binance websocket dropped, NT auto-reconnected | Informational — only worry if N keeps climbing without recovery. |

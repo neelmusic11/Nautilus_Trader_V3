@@ -22,10 +22,10 @@ the affected feature.
 | 1.5 | `telegram_bot_token` | optional | [@BotFather](https://t.me/BotFather) → `/newbot` | no Telegram alerts; relay logs the events anyway |
 | 1.6 | `telegram_chat_id` | optional | message your bot, then `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the chat id | same as above |
 | **Binance demo (paper trading)** | | | | |
-| 1.7 | `binance_demo_api_key` | required for demo | https://testnet.binance.vision/ → API Management | demo strategies can't trade |
-| 1.8 | `binance_demo_api_secret` | required for demo | same | same |
+| 1.7 | `binance_demo_api_key` | required for demo | https://www.binance.com/en/demo-trading → API Management. **Step-by-step including Ed25519 keypair generation: [BINANCE_API_SETUP.md](BINANCE_API_SETUP.md)** | demo strategies can't trade |
+| 1.8 | `binance_demo_api_secret` | required for demo | same — **HMAC string OR Ed25519 PEM private key** (auto-detected) | same |
 | **Binance live (real funds, optional)** | | | | |
-| 1.9 | `binance_live_api_key` | optional | https://www.binance.com/en/my/settings/api-management | live strategies can't trade — leave blank to stay demo-only |
+| 1.9 | `binance_live_api_key` | optional | https://www.binance.com/en/my/settings/api-management. Same Ed25519/HMAC choice as demo | live strategies can't trade — leave blank to stay demo-only |
 | 1.10 | `binance_live_api_secret` | optional | same | same |
 | **Market-data API keys (optional)** | | | | |
 | 1.11 | `cmc_api_key` | optional | https://coinmarketcap.com/api/ → free tier | binance-data-updater skips daily market-cap snapshots |
@@ -111,7 +111,7 @@ host who needs to override paths should set them in `.env` before that step.
 
 A brand-new operator with NO existing infra needs **only**:
 
-1. **Binance demo API key + secret** (1.7 + 1.8) — sign up at testnet.binance.vision
+1. **Binance demo API key + secret** (1.7 + 1.8) — log in to Binance.com → enable Demo Trading → create API key. Full walkthrough including Ed25519 keypair generation: [BINANCE_API_SETUP.md](BINANCE_API_SETUP.md).
 2. **`STRATEGIES_DIR`** (2.1) — path to a clone of any strategy repo with at least one strategy
 3. At least one **`strategies.d/<name>.yml`** overlay pointing at a strategy in that repo
 
