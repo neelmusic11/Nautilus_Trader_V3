@@ -57,6 +57,28 @@ password you set when prompted by `start.sh` (default: `admin`, which
 
 Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
+### Faster install — pre-built wheel (skip Rust toolchain)
+
+The default build mode (`local`) compiles the vendored nautilus_core from
+source on first `start.sh`, which needs the Rust toolchain inside the
+builder image (~5–10 min one-time cost). To skip that, drop a maintainer-
+built wheel into `runner/wheelhouse/<arch>/` and rebuild with:
+
+```bash
+docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel runner
+```
+
+If you're the maintainer producing the wheel, run:
+
+```bash
+./scripts/build-nautilus-wheel.sh                 # current arch
+ARCH=arm64 ./scripts/build-nautilus-wheel.sh      # cross-build for arm64
+```
+
+The wheel is binary-portable across machines with the same arch + glibc
+generation; ship it with each NT-core upgrade so end-users get a clone-
+and-run experience.
+
 ## Adding a strategy (BYOS)
 
 V3 ships with **zero strategy services**. Add yours by dropping a
