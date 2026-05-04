@@ -86,6 +86,25 @@ else
   done
 fi
 
+# ── Strategy plugin overlays ────────────────────────────────────────────────
+# Validate that operator has provided STRATEGIES_DIR + at least one overlay.
+# Without this, start.sh succeeds but no trading occurs (silent failure mode).
+echo ""
+echo "── Strategy plugins ──"
+overlay_count=$(find strategies.d -maxdepth 1 -name '*.yml' -not -name '*.example' 2>/dev/null | wc -l | tr -d ' ')
+if [[ "$overlay_count" -eq 0 ]]; then
+  warn "No strategy overlays found in strategies.d/*.yml — platform will run with zero strategies. Copy strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example to <name>.yml to add one."
+else
+  chk "$overlay_count strategy overlay(s) found in strategies.d/"
+  if [[ -z "${STRATEGIES_DIR:-}" ]]; then
+    fail "STRATEGIES_DIR not set in .env — overlays will fail to mount strategy code. Set STRATEGIES_DIR=<absolute host path to your strategy code repo> in .env."
+  elif [[ ! -d "${STRATEGIES_DIR}" ]]; then
+    fail "STRATEGIES_DIR=${STRATEGIES_DIR} does not exist on host. Verify path or update .env."
+  else
+    chk "STRATEGIES_DIR=${STRATEGIES_DIR} exists"
+  fi
+fi
+
 # ── Compose validation ──────────────────────────────────────────────────────
 echo ""
 echo "── Compose ──"

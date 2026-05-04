@@ -1,0 +1,105 @@
+# strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example
+#
+# Strategy plugin overlay TEMPLATE. Copy this file, rename, fill in the
+# REPLACE_ME fields, drop into strategies.d/<your-name>.yml. Operator-side
+# overlays in strategies.d/ are gitignored by default — only this template
+# (the .yml.example file) is committed.
+#
+# Activation:
+#   1. cp strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example strategies.d/my_strategy.yml
+#   2. Replace every REPLACE_ME marker below.
+#   3. Set STRATEGIES_DIR in .env (the host path to your strategy code repo).
+#   4. ./scripts/start.sh — picks up the new overlay automatically.
+#
+# Required edits (REPLACE_ME):
+#   - service-name (line 26):    matches your file's basename minus .yml
+#   - container_name:            nt-v3-<your-strategy-id>
+#   - command --config:          path to your strategy YAML inside ${STRATEGIES_DIR}
+#   - logs/ subdir:              isolated dir per strategy
+#   - NAUTILUS_UI_STRATEGY_ID:   stable across restarts; goes into PG `strategies` table
+#   - tmpfs health-check path:   matches your strategy's heartbeat file
+#   - labels nautilus.strategy_id: same value as NAUTILUS_UI_STRATEGY_ID
+#
+# Reference: see strategies.d/ns4dca-ctl.yml (live operator overlay) for the
+# fully-fleshed-out pattern this template is derived from.
+# Documentation: docs/STRATEGY_DEPLOYMENT.md (full BYOS contract).
+
+services:
+  REPLACE_ME_strategy_name:
+    image: ${NT_V3_RUNNER_IMAGE:-nt-v3-nautilus-runner:latest}
+    container_name: nt-v3-REPLACE_ME_strategy_name
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+      - strategy-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Demo (paper) trading by default. Switch to --live by flipping
+    # BINANCE_MODE=live in .env (no command edit needed if you remove the
+    # explicit --demo flag and let STRATEGY_MODE drive run.py).
+    command: >-
+      python /app/strategies/run.py
+      --demo
+      --config /app/strategies/REPLACE_ME/path/to/your_strategy_config.yaml
+    volumes:
+      - ${STRATEGIES_DIR}:/app/strategies:ro
+      - ./nui/sdk:/app/sdk:ro
+      - ./logs/REPLACE_ME_strategy_name:/app/logs:rw
+    tmpfs:
+      - /tmp:size=64m
+      - /app/nui_db:size=16m   # SQLite compat shim
+    environment:
+      PYTHONPATH:              /app
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED:        "1"
+      NAUTILUS_UI_STRATEGY_ID: REPLACE_ME_strategy_id      # stable, unique
+      STRATEGY_MODE:           ${BINANCE_MODE:-demo}
+      POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
+      TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
+      # WS-3 Option E [3.1.14+]: NT-core's RedisMessageBusDatabase publishes
+      # MessageBus events to Redis on the internal nautilus-net. The CDC
+      # translator (nt-v3-cdc-translator) consumes these out-of-process and
+      # projects them to the canonical NT-core PG schema. Strategies wire
+      # it via nt.message_bus.database.type: redis in the strategy YAML.
+      REDIS_HOST:              nt-v3-redis
+      REDIS_PORT:              "6379"
+    secrets:
+      - source: binance_${BINANCE_MODE:-demo}_api_key
+        target: binance_api_key
+      - source: binance_${BINANCE_MODE:-demo}_api_secret
+        target: binance_api_secret
+      - source: pg_dsn
+        target: pg_strategy_dsn
+      - pg_dsn
+      - trading_ops_dsn
+      - telegram_bot_token
+    labels:
+      nautilus.monitor:     "true"
+      nautilus.strategy_id: "REPLACE_ME_strategy_id"        # MUST match NAUTILUS_UI_STRATEGY_ID
+      nautilus.venue:       "BINANCE"
+      nautilus.engine:      "nautilus_trader"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"           # Tune per strategy CPU profile
+          memory: 2048M         # 2 GiB default; raise for large universes
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    healthcheck:
+      # Strategy must touch this file periodically (most strategies do this
+      # via nui/sdk/heartbeat.py). The 7200s window allows for warmup +
+      # data-engine subscriptions to settle before the first tick.
+      test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/REPLACE_ME_strategy_id_health'); assert f.exists() and (time.time()-float(f.read_text().strip()))<7200\""]
+      interval: 15m
+      start_period: 15m
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"

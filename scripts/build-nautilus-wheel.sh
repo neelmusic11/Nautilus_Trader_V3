@@ -32,7 +32,27 @@ echo "[wheel] Building nautilus_trader wheel for arch=$ARCH"
 echo "[wheel] Output: $OUT_DIR/"
 
 DOCKER_BUILD_ARGS=()
-[ -n "${RUSTUP_INIT_SHA256:-}" ] && DOCKER_BUILD_ARGS+=(--build-arg "RUSTUP_INIT_SHA256=$RUSTUP_INIT_SHA256")
+
+# rustup-init SHA256 pin — Dockerfile.ntcore-wheel requires this for a
+# verifiable build (no TOFU). Caller can pin via env var; otherwise we
+# fetch the upstream-published SHA256 once and use it. The fetch is over
+# https from the canonical static.rust-lang.org host; if you don't trust
+# this auto-fetch, override with RUSTUP_INIT_SHA256=<hex> before invoking.
+if [ -z "${RUSTUP_INIT_SHA256:-}" ]; then
+  case "$ARCH" in
+    amd64) rust_arch='x86_64-unknown-linux-gnu' ;;
+    arm64) rust_arch='aarch64-unknown-linux-gnu' ;;
+  esac
+  RUSTUP_INIT_SHA256_URL="https://static.rust-lang.org/rustup/dist/${rust_arch}/rustup-init.sha256"
+  echo "[wheel] fetching rustup-init SHA256 from $RUSTUP_INIT_SHA256_URL"
+  RUSTUP_INIT_SHA256="$(curl -sSL --proto '=https' --tlsv1.2 "$RUSTUP_INIT_SHA256_URL" | awk '{print $1}')"
+  if [ -z "$RUSTUP_INIT_SHA256" ] || ! [[ "$RUSTUP_INIT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "[wheel] ERROR: failed to fetch valid rustup-init SHA256" >&2
+    exit 1
+  fi
+  echo "[wheel] rustup-init SHA256 = $RUSTUP_INIT_SHA256"
+fi
+DOCKER_BUILD_ARGS+=(--build-arg "RUSTUP_INIT_SHA256=$RUSTUP_INIT_SHA256")
 [ -n "${RUST_TOOLCHAIN_VERSION:-}" ] && DOCKER_BUILD_ARGS+=(--build-arg "RUST_TOOLCHAIN_VERSION=$RUST_TOOLCHAIN_VERSION")
 
 # Build the wheel inside a throw-away builder image, then copy the artifact

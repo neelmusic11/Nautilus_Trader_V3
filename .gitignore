@@ -56,8 +56,11 @@ yarn-error.log*
 .npm
 
 # ── Frontend dist — intentionally committed (belt-and-suspenders) ─────────────
-# dist/ files in nui/manager/static/v3/dist/ are committed.
-# Do NOT add a dist/ exclude here.
+# dist/ files in nui/manager/static/v3/dist/ are committed so end users get
+# a working dashboard immediately after clone (no `npm run build` step).
+# Re-include rule MUST come AFTER the generic `dist/` exclude on line 39.
+!nui/manager/static/v3/dist/
+!nui/manager/static/v3/dist/**
 
 # ── Docker ───────────────────────────────────────────────────────────────────
 *.env.docker
