@@ -191,7 +191,7 @@ NT-V3/
 | `postgres` | postgres:16-alpine | Primary operational database |
 | `redis` (3.1.14+) | redis:7-alpine | NT-core MessageBus stream broker (AOF persistence, noeviction) |
 | `cdc-translator` (3.1.14+) | nt-v3-cdc-translator:latest | XREADGROUP consumer; projects NT-core events to canonical PG schema |
-| `health-monitor` | nt-v3-health-monitor:latest | Container health watch + translator-lag + stablecoin canary alerts |
+| `health-monitor` | nt-v3-health-monitor:latest | Container health watch + translator-lag + translator handler-failure + Redis disk-growth + stablecoin canary alerts (3.1.15+) |
 | `telegram-relay` | nt-v3-telegram-relay:latest | Outbound Telegram alerts |
 | `backup-scheduler` | nt-v3-backup-scheduler:latest | pgBackRest backups + cold archive + hot-tier-trim cron |
 | `<strategy>` | User-supplied | NautilusTrader + bridge actor + Redis MsgBus publisher (3.1.14+) |

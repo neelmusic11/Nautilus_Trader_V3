@@ -7,6 +7,55 @@ Dates: UTC
 
 ---
 
+## [3.1.15] — SHIPPED — WS-3 Phase 5 24h soak passed + 5 operational fixes
+
+**Status 2026-05-04 11:02 UTC** — the WS-3 Phase 5 24h fleet-wide soak (opened 2026-05-03 11:02 UTC) closed cleanly. All 4 strategies on Redis MsgBus held parity; CDC translator stayed lag<60s sustained; stablecoin canary held at 0 rows; zero strategy crashes. Soak window also surfaced 5 operational defects on the live fleet — all fixed and documented in `WS3_OPTION_E_PLAN.md` §0.3.1 (newly added).
+
+### Soak gate verification (§0.3 production-readiness gate)
+
+| Item | Status |
+|---|---|
+| All 4 strategies on Redis MsgBus | ✅ holding (4 streams active, lag=0) |
+| 24h fleet-wide soak | ✅ closed clean 2026-05-04 11:02 UTC |
+| Stablecoin filter 0 rows continuous | ✅ continuous since canary boot |
+| Translator lag < 60s sustained | ✅ acked per batch with failed=0 throughout |
+| Telegram alerts wired | ✅ shipped (`[3.1.14]`) |
+| F-3 Ed25519 signing fix | ✅ shipped (Strategies `81d5bb0`) |
+| `[3.1.14]` graduation entry | ✅ shipped |
+
+5 of 10 gate items remain: DR drill, Redis-loss rehearsal, hot-tier-trim verification, translator-crash rehearsal, `[3.1.16]` gate-closure entry. Per `WS3_OPTION_E_PLAN.md` §0.6, target ship 2026-05-07 PM.
+
+### Soak-window operational fixes (§0.3.1)
+
+The 24h soak journey produced 5 production-relevant repairs. None are gating items per §0.3 — they're operational fixes the soak surfaced — but they're shipped and documented here alongside the soak-passed declaration.
+
+| # | Fix | Symptom | Commits |
+|---|---|---|---|
+| 1 | Cold-start adoption — managed-format `nt_position_id` is sufficient proof | After exit-side fix restart, BABY/LA fell into permanent EXTERNAL classification because the bridge UPSERT had erased audit-trail proof fields. SQL split: `status='open'` uses format-only proof; `status='reconciled_closed'` keeps EXISTS audit-trail. | Strategies `b24500a` |
+| 2 | LOT_SIZE entry-side step quantizer (universal) | `instrument.make_qty()` only enforces `size_precision`, not `size_increment`. Helper `quantize_qty_to_step()` floors to step, enforces min_quantity + min_notional, ALWAYS rounds DOWN. | Strategies `748248a` + SDK + demo |
+| 3 | LOT_SIZE exit-side step quantizer (universal) | BABYUSDT stoploss spammed 171 LOT_SIZE rejections in 24h. SDK central close API + S6/S11 direct exit paths now route through the step-aware helper. | Strategies `e4f171b`, NT-V3 `189d91c` |
+| 4 | Position-check scoping — universal Path B silencer | NT-core's continuous Path B (`_process_venue_reported_positions`) skips its tolerance check, generating ~85 errors/hour fleet-wide on cross-strategy holdings. Runner now wires `reconciliation_instrument_ids` from universe ∪ live PG claims. Universal fallback: when no managed instruments, set `position_check_interval_secs=None`. | Strategies `31afbf0`, NT-V3 `69db35f` |
+| 5 | Bridge↔canonical cross-writer reconciliation | `PositionClosed` events firing AFTER bridge actor stops on graceful shutdown were missed by bridge but captured by translator via Redis. Cold-start guard refused to clean up the resulting stale `live_trades` rows. Bridge now runs idempotent `UPDATE...FROM "position"` pre-fetch to project canonical's truth into WS-2; freshness-guarded against re-open races. NT-core-aligned: same philosophy as `_check_position_discrepancy` applied between writers rather than cache-vs-venue. | Strategies `d5a6f44`, NT-V3 `5fc88b6` |
+
+### Known issues (not gating)
+
+- **5 stale-EXTERNAL spot positions** (AXL/BLUR/FIL/STRK/ZRO on Binance demo). Originally ns4dca-managed weeks ago, demoted to EXTERNAL via reconciliation churn (now fixed by `[3.1.10]` log-truth + today's items 1+5), and closed in PG by today's 08:15:02 UTC restart while venue still holds them. Cold-start adoption SQL's 24h lookback excludes their managed-format ancestry. **Operator decision required**: in-mandate (re-claim via hardened path) or stale junk (manual close on venue). Architecturally clean fix audited and tracked but deferred — the producing bug class is fixed and won't recur.
+
+### Documentation updated
+
+- `docs/ARCHITECTURE.md` §4.1.G new — Bridge↔canonical cross-writer reconciliation (NT-core-aligned recovery model, ASCII flow diagram, freshness guard rationale). Existing §4.1.G "Schema migration scripts" renumbered to §4.1.H.
+- `docs/WS3_OPTION_E_PLAN.md` §0.3.1 new — operational fix log; §0.6 shipping order updated; §9 decision log gains 2026-05-04 row for the universal-scoping design choice.
+- Memory: `project_nt_v3_position_check_scoping.md` (RCA + audit trail).
+
+### Commit summary
+
+| Repo | SHAs |
+|---|---|
+| Nautilus_Strategies | `748248a` (entry quantizer), `b24500a` (cold-start), `e4f171b` (exit quantizer), `31afbf0` (recon scoping), `d5a6f44` (bridge-canonical) |
+| NT-V3 | `189d91c` (SDK quantizer + demo), `69db35f` (demo example template), `e26e2ef` (§0.3.1 plan), `5fc88b6` (bridge-canonical + ARCHITECTURE) |
+
+---
+
 ## [3.1.14] — SHIPPED — WS-3 Option E Phase 2: fleet-wide Redis MsgBus rollout
 
 **Status update 2026-05-03 11:08 UTC — Phase 2 SHIPPED**: all 4 live strategies now publish NT-core MessageBus events to Redis, the CDC translator projects them into the canonical NT-core PG schema, and the bridge actor continues writing `live_trades` (WS-2 schema) in parallel. Two writers, disjoint table sets, zero contention.

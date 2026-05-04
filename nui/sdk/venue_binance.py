@@ -231,7 +231,8 @@ def _signed_get(
 ) -> dict | list:
     p = dict(params or {})
     p["timestamp"] = int(time.time() * 1000)
-    p["recvWindow"] = 5000
+    # 2026-05-04: bumped from 5000ms; see strategies/shared/signing.py
+    p["recvWindow"] = 10000
     qs = urlencode(p)
     sig = sign(qs.encode())
     url = f"{base_url}{path}?{qs}&signature={quote(sig)}"

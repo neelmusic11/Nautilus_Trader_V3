@@ -34,7 +34,12 @@ from urllib.parse import quote, urlencode
 
 __all__ = ["now_timestamp_ms", "sign_query", "binance_headers"]
 
-_DEFAULT_RECV_WINDOW_MS = 5000
+_DEFAULT_RECV_WINDOW_MS = 10000  # Doubled 2026-05-04 from 5000ms after observing
+                                  # production -1021 (timestamp outside recvWindow) at
+                                  # 04:45 UTC under transient API gateway latency. 10s
+                                  # is still well below Binance's 60s upper limit and
+                                  # gives headroom for normal demo+prod tail latency
+                                  # without compromising replay-attack mitigation.
 
 
 def now_timestamp_ms() -> int:

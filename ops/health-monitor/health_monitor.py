@@ -94,6 +94,27 @@ _cdc_lag_last_alert: dict[str, float] = {}
 _STABLECOIN_COOLDOWN_SECS = int(os.environ.get("STABLECOIN_COOLDOWN_SECS", "86400"))
 _last_stablecoin_alert_ts: float = 0.0
 
+# Translator handler-failure alert (3.1.15+): the translator's per-batch
+# log line is "[cdc] batch acked=N failed=M". The §0.3 gate criterion is
+# failed=0 sustained. Soak (2026-05-03→04) caught two handler bugs that
+# silently dropped messages without setting failed>0, but going forward
+# any non-zero failed count means a translator handler bug — alert
+# immediately so we don't lose canonical events.
+_CDC_FAIL_COOLDOWN_SECS = int(os.environ.get("CDC_FAIL_COOLDOWN_SECS", "1800"))
+_last_cdc_fail_alert_ts: float = 0.0
+_last_cdc_fail_cursor: dict[str, int] = {"acked": 0, "failed": 0}
+
+# Redis disk-growth alert (3.1.15+): NT-core's RedisMessageBusDatabase
+# autotrim is configured for 60min retention. AOF rewrite can transiently
+# balloon disk during snapshotting; long-running translator outages would
+# defeat the autotrim. Alert when used_memory_dataset crosses thresholds
+# so disk-fill never silently degrades the cluster.
+_REDIS_MEM_WARN_BYTES = int(os.environ.get("REDIS_MEM_WARN_BYTES", str(512 * 1024 * 1024)))   # 512 MiB
+_REDIS_MEM_CRIT_BYTES = int(os.environ.get("REDIS_MEM_CRIT_BYTES", str(1024 * 1024 * 1024)))  # 1 GiB
+_REDIS_MEM_COOLDOWN_SECS = int(os.environ.get("REDIS_MEM_COOLDOWN_SECS", "1800"))
+_last_redis_mem_alert_ts: float = 0.0
+_last_redis_mem_severity: str | None = None  # tracks WARN→CRIT transitions
+
 _unhealthy_counts: dict[str, int] = {}
 _alerted: dict[str, bool] = {}
 _last_restart_count: dict[str, int] = {}
@@ -460,6 +481,140 @@ def check_stablecoin_canary() -> None:
     _last_stablecoin_alert_ts = now_s
 
 
+def check_translator_handler_failures(client: docker.DockerClient) -> None:
+    """Alert when the CDC translator reports handler failures in its
+    per-batch log line.
+
+    The translator emits ``[cdc] batch acked=N failed=M`` once per batch.
+    Soak (2026-05-03→04) caught two silently-dropped message classes
+    (``health:heartbeat`` non-msgpack payload, CryptoPerpetual handler
+    routing miss) that did NOT bump failed>0; those required separate
+    fixes (`450612f`). Going forward, any non-zero ``failed`` count
+    represents a NEW handler bug that drops canonical events — alert
+    immediately.
+
+    Cursor-based: tracks the last seen acked/failed cumulative deltas.
+    A growing failed counter trips the alert; matched-acked is healthy.
+    """
+    global _last_cdc_fail_alert_ts
+    now_s = time.time()
+    if now_s - _last_cdc_fail_alert_ts < _CDC_FAIL_COOLDOWN_SECS:
+        return
+    try:
+        container = client.containers.get("nt-v3-cdc-translator")
+    except docker.errors.NotFound:
+        return
+    except Exception as exc:
+        log.warning("[cdc.fail] translator container lookup failed: %s", exc)
+        return
+
+    # Pull a slice of recent stdout (last ~5 min). The translator emits
+    # multiple batch lines per second; tail bound prevents unbounded reads.
+    try:
+        logs = container.logs(since=int(now_s - 300), tail=2000).decode("utf-8", errors="replace")
+    except Exception as exc:
+        log.warning("[cdc.fail] translator log read failed: %s", exc)
+        return
+
+    total_failed = 0
+    total_acked = 0
+    for line in logs.splitlines():
+        if "[cdc] batch acked=" not in line:
+            continue
+        try:
+            # "... [cdc] batch acked=N failed=M"
+            tail = line.split("[cdc] batch acked=", 1)[1]
+            acked_str, _, rest = tail.partition(" failed=")
+            failed_str = rest.strip().split()[0] if rest else "0"
+            total_acked += int(acked_str)
+            total_failed += int(failed_str)
+        except (ValueError, IndexError):
+            continue
+
+    cursor_acked = _last_cdc_fail_cursor.get("acked", 0)
+    cursor_failed = _last_cdc_fail_cursor.get("failed", 0)
+    delta_failed = max(0, total_failed - cursor_failed)
+    delta_acked = max(0, total_acked - cursor_acked)
+    _last_cdc_fail_cursor["acked"] = total_acked
+    _last_cdc_fail_cursor["failed"] = total_failed
+
+    if delta_failed > 0:
+        send_telegram(
+            f"<b>CDC translator handler failures</b>\n"
+            f"failed batches in last 5 min: <b>{delta_failed}</b>\n"
+            f"alongside acked: {delta_acked}\n"
+            f"This is a handler-routing or schema-mismatch bug — "
+            f"canonical events are being dropped. Investigate now:\n"
+            f"<code>docker logs --since 5m nt-v3-cdc-translator | "
+            f"grep -B2 'failed=[1-9]'</code>",
+            severity="HIGH",
+        )
+        _last_cdc_fail_alert_ts = now_s
+    elif delta_acked > 0:
+        log.info("[cdc.fail] healthy: acked=%d failed=0 over 5m", delta_acked)
+
+
+def check_redis_disk_growth() -> None:
+    """Alert when Redis dataset memory crosses warn/crit thresholds.
+
+    NT-core's RedisMessageBusDatabase autotrim retains 60 min of stream
+    history. Under steady-state at ~10 events/sec aggregate, dataset size
+    is well under 100 MiB. Growth above that signals one of:
+      - autotrim disabled or misconfigured
+      - translator stopped consuming (XADD without XACK accumulates
+        pending entries indefinitely)
+      - AOF rewrite stuck mid-rewrite (transient bloat)
+      - new high-volume publisher added without retention tuning
+
+    Defaults: 512 MiB WARN, 1 GiB CRIT. Cooldown stops repeated alerts.
+    Tracks WARN→CRIT severity transitions so an escalation re-alerts even
+    inside the cooldown.
+    """
+    global _last_redis_mem_alert_ts, _last_redis_mem_severity
+    now_s = time.time()
+    try:
+        r = _get_redis()
+        info = r.info(section="memory")
+    except Exception as exc:
+        log.warning("[redis.mem] info failed: %s", exc)
+        return
+
+    used = int(info.get("used_memory_dataset") or info.get("used_memory") or 0)
+    severity: str | None = None
+    if used >= _REDIS_MEM_CRIT_BYTES:
+        severity = "CRIT"
+    elif used >= _REDIS_MEM_WARN_BYTES:
+        severity = "WARN"
+
+    if severity is None:
+        # Healthy. Reset transition tracking so the next breach is fresh.
+        _last_redis_mem_severity = None
+        log.info("[redis.mem] %d bytes (%.1f MiB) — within bounds",
+                 used, used / (1024 * 1024))
+        return
+
+    is_escalation = (severity == "CRIT" and _last_redis_mem_severity == "WARN")
+    if (now_s - _last_redis_mem_alert_ts < _REDIS_MEM_COOLDOWN_SECS
+            and not is_escalation):
+        return
+
+    threshold = _REDIS_MEM_CRIT_BYTES if severity == "CRIT" else _REDIS_MEM_WARN_BYTES
+    send_telegram(
+        f"<b>Redis dataset memory {severity}</b>\n"
+        f"used_memory_dataset: <b>{used / (1024 * 1024):.1f} MiB</b>\n"
+        f"threshold: {threshold / (1024 * 1024):.0f} MiB\n"
+        f"Investigate:\n"
+        f"<code>docker exec nt-v3-redis redis-cli INFO memory</code>\n"
+        f"<code>docker exec nt-v3-redis redis-cli XINFO STREAM "
+        f"trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus FULL | head -30</code>\n"
+        f"Likely cause: translator-lag (XADD without XACK), autotrim "
+        f"disabled, or new high-volume publisher.",
+        severity="HIGH" if severity == "CRIT" else "WARN",
+    )
+    _last_redis_mem_alert_ts = now_s
+    _last_redis_mem_severity = severity
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     log.info("Health monitor started (V3)")
@@ -483,6 +638,8 @@ def main() -> None:
     # full cadence. After the first run the cooldowns / counters take over.
     cdc_lag_counter = 9
     stablecoin_counter = 2879
+    cdc_fail_counter = 9      # 5-min cadence, fire on first iteration
+    redis_mem_counter = 9     # 5-min cadence, fire on first iteration
     while True:
         check_containers(client)
 
@@ -496,6 +653,19 @@ def main() -> None:
         if cdc_lag_counter >= 10:
             check_translator_lag()
             cdc_lag_counter = 0
+
+        # CDC handler-failure check (3.1.15+) — every 5 min (10 × 30s).
+        # Reads the translator's recent stdout for non-zero failed= counts.
+        cdc_fail_counter += 1
+        if cdc_fail_counter >= 10:
+            check_translator_handler_failures(client)
+            cdc_fail_counter = 0
+
+        # Redis dataset-memory growth (3.1.15+) — every 5 min (10 × 30s).
+        redis_mem_counter += 1
+        if redis_mem_counter >= 10:
+            check_redis_disk_growth()
+            redis_mem_counter = 0
 
         # Stablecoin canary — daily (2880 × 30s = 24h). The function's
         # internal cooldown handles the actual day-cadence; the counter
