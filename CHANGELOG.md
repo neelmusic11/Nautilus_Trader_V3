@@ -7,6 +7,70 @@ Dates: UTC
 
 ---
 
+## [3.1.16] — DRAFT (development complete, 2 ops items pending) — Production-hardened gate closure
+
+**Status 2026-05-04 12:30 UTC** — All development work for the production-hardened gate is complete and shipped. 8 of 10 §0.3 gate items are satisfied. The remaining 2 items (DR drill against canonical schema; Redis-loss recovery rehearsal) are destructive operations requiring an operator-in-loop session — scheduled for 2026-05-06 per `WS3_OPTION_E_PLAN.md` §0.6. This entry is DRAFT pending those rehearsals; the final declaration of "production-hardened" lands at the same SHA after both rehearsals pass.
+
+### Gate verification snapshot at draft time
+
+| §0.3 gate item | Status |
+|---|---|
+| All 4 strategies on Redis MsgBus | ✅ holding (Phase 5 / `[3.1.14]`) |
+| 24h fleet-wide soak | ✅ closed clean 2026-05-04 11:02 UTC |
+| Stablecoin filter 0 rows continuous | ✅ verified continuous |
+| Translator lag < 60s sustained | ✅ verified (lag=0 across all 4 streams) |
+| Telegram alerts wired | ✅ shipped |
+| F-3 Ed25519 signing fix | ✅ shipped |
+| `[3.1.14]` graduation entry | ✅ shipped |
+| **DR drill against canonical schema** | ⏳ operator session 2026-05-06 |
+| **Redis-loss recovery rehearsal** | ⏳ operator session 2026-05-06 |
+| **`[3.1.16]` gate-closure entry** | this entry — finalized after rehearsals |
+
+### Additionally shipped in this draft (§0.5 KEEP items)
+
+| Item | Status | Reference |
+|---|---|---|
+| Binance recvWindow 5000→10000ms | ✅ shipped | Strategies `0c551fa`, NT-V3 `0f77ace` |
+| Translator handler-failure metric/alert | ✅ shipped + verified firing | NT-V3 `0f77ace` (`ops/health-monitor`) |
+| Redis disk-growth alert | ✅ shipped + verified firing (223.4 MiB within bounds) | NT-V3 `0f77ace` (`ops/health-monitor`) |
+| Translator-crash rehearsal — single verification | ✅ done 2026-05-04 11:33 UTC (idempotent recovery confirmed: acked=142 failed=0 first batch post-restart, 0 dropped events) | passive verification |
+| 7 pre-existing test failures triage | ✅ resolved — 3 obsolete deleted (modify-stop UI dropped per §0.5 DROP), 2 README/whitelist updates, 1 frontend tech debt marked xfail with auto-flip-on-fix | `tests/` |
+| ARCHITECTURE.md container row + diagram refresh | ✅ shipped | NT-V3 `0f77ace` |
+
+### Test suite state
+
+```text
+NT-V3 (excluding tests requiring live manager + nautilus_trader):
+  188 passed, 1 skipped, 1 xfailed (frontend login-overlay babel — tracked for [3.1.17])
+
+Nautilus_Strategies (runner tests):
+  10 passed, 2 skipped (require nautilus_trader wheel; logic verified inside container)
+```
+
+### Auth incident + recovery (2026-05-04)
+
+A separate incident during the day required Binance Demo API key rotation:
+- Operator initially uploaded the **public** half of an Ed25519 keypair into the secret file slated for the private key. NT-core's adapter and the strategy-side helper both auto-detected "Ed25519 PEM" but failed signing at different layers, producing -2015 fleet-wide.
+- Resolved by uploading the correct **private** key + new API key + container restart (Docker secrets don't hot-reload).
+- All 4 strategies returned to `running/healthy` with `-2015 = 0 / -1022 = 0` after the post-rotation restart at 12:24 UTC.
+- One credential exposure event during diagnostics (the API key was echoed in a `head -1` output); operator rotated the leaked key immediately.
+- Architectural follow-up: parallel Path-1 (NT-core adapter) and Path-2 (`strategies/shared/signing.py`) signing surfaces both broke independently for the same root cause. Unification scoped for `[3.1.17]` (see `docs/SIGNING_UNIFICATION_PLAN.md`).
+
+### Known issues carried forward
+
+- **5 stale-EXTERNAL spot positions on Binance demo** (AXL/BLUR/FIL/STRK/ZRO) — venue-side coins held by ns4dca's historical lineage but >24h outside the cold-start adoption SQL's lookback. Operator decision pending: re-claim via hardened SQL ([3.1.17]+) or manually close on venue. Bug-class that produced these orphans is fixed (see §0.3.1 items 1+5).
+- **NT-core's `manage_stop=True` graceful-flatten path bypasses the SDK step-quantizer** — at 11:17:31 UTC restart, BABY+LA MARKET_EXIT orders rejected with -1013 LOT_SIZE because NT-core's internal close uses `instrument.make_qty()` not our step-aware helper. Bounded effect (~15min boot-time noise per restart with non-step-aligned positions); does not affect ongoing trading. Tracked for `[3.1.17]+`.
+
+### Pending for finalization
+
+After the 2026-05-06 ops session:
+1. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop)
+2. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop)
+3. Hot-tier-trim cron observation: passive verification of next 05:30 UTC trim run
+4. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet"
+
+---
+
 ## [3.1.15] — SHIPPED — WS-3 Phase 5 24h soak passed + 5 operational fixes
 
 **Status 2026-05-04 11:02 UTC** — the WS-3 Phase 5 24h fleet-wide soak (opened 2026-05-03 11:02 UTC) closed cleanly. All 4 strategies on Redis MsgBus held parity; CDC translator stayed lag<60s sustained; stablecoin canary held at 0 rows; zero strategy crashes. Soak window also surfaced 5 operational defects on the live fleet — all fixed and documented in `WS3_OPTION_E_PLAN.md` §0.3.1 (newly added).

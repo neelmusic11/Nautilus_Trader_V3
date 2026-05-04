@@ -116,6 +116,9 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Reconciliation refactor — staged plan | [docs/RECONCILIATION_PLAN.md](docs/RECONCILIATION_PLAN.md) |
 | Log-truth migration plan (WS-2.1) | [docs/LOG_TRUTH_MIGRATION_PLAN.md](docs/LOG_TRUTH_MIGRATION_PLAN.md) |
 | WS-3 Phase 1 canary deploy runbook (NT-core CachePostgresAdapter on `ns4dca-ctl`) | [docs/WS3_PHASE1_RUNBOOK.md](docs/WS3_PHASE1_RUNBOOK.md) |
+| WS-3 Option E plan — Redis MsgBus + CDC translator (canonical, post-pivot) | [docs/WS3_OPTION_E_PLAN.md](docs/WS3_OPTION_E_PLAN.md) |
+| CDC translator runbook (Option E operations) | [docs/CDC_TRANSLATOR_RUNBOOK.md](docs/CDC_TRANSLATOR_RUNBOOK.md) |
+| 2026-05-03 handover (WS-3 Option E Phases 3-5 shipped) | [docs/HANDOVER_2026-05-03.md](docs/HANDOVER_2026-05-03.md) |
 
 ## Two install paths
 

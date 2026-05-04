@@ -149,13 +149,17 @@ Updated 2026-05-04: AM block was consumed by the operational fixes in §0.3.1 (c
 2026-05-04 AM    → ✅ §0.3.1 operational fixes shipped (4 commits across 2 repos);
                    ⏳ soak gate still closes 2026-05-04 11:02 UTC; [3.1.15] entry
                      drafts at 11:07 UTC wakeup (soak-passed + §0.3.1 fixes)
-2026-05-04 PM    → recvWindow tuning + 7 test-failures triage (one Strategies-repo commit batch)
-2026-05-05       → translator handler-failure metric + Redis disk-growth alert
-                   + ARCHITECTURE.md diagram (one NT-V3 commit batch)
-2026-05-06       → Quiet window: DR drill against canonical + Redis-loss verification
-                   + translator-crash rehearsal (one ops session, ~6h)
-2026-05-07       → Watch 05:30 UTC hot-tier-trim cron run; verify
-2026-05-07 PM    → DECLARE PRODUCTION-HARDENED — [3.1.16] entry + close gate
+2026-05-04 PM    → recvWindow tuning ✅ shipped + 7 test-failures triage ✅ resolved
+                   (one Strategies-repo + NT-V3 commit batch)
+                   ALSO completed today (compressed schedule):
+                   • translator handler-failure alert ✅ shipped + verified firing
+                   • Redis disk-growth alert ✅ shipped + verified firing
+                   • translator-crash rehearsal ✅ done (idempotent recovery)
+                   • API key Ed25519 rotation ✅ resolved (operator incident)
+                   • [3.1.16] DRAFT entry ✅ written
+2026-05-05       → Hot-tier-trim cron observation 05:30 UTC (passive, autonomous)
+2026-05-06       → DR drill against canonical + Redis-loss verification (~6h ops session)
+2026-05-07 PM    → Promote [3.1.16] from DRAFT to SHIPPED — close gate
 ```
 
 After `[3.1.16]`, the WS-3 workstream is **done**. Phases 3-7 stay in §4 below as historical reference, formally cancelled, available as opt-in if a future need arrives.
