@@ -30,45 +30,79 @@ If anything is unchecked: defer.
 
 ## 2. Phase 1 — Inventory the canonical state on live PG
 
+Single copy-paste block (no shell-escaping issues; pulls user/db straight from the running container's env):
+
 ```bash
-docker exec nt-v3-postgres bash -c \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    -c "\dt" -c "SELECT count(*) FROM \"position\"" \
-    -c "SELECT count(*) FROM \"order\"" \
-    -c "SELECT count(*) FROM trade" \
-    -c "SELECT count(*) FROM order_event" \
-    -c "SELECT count(*) FROM live_trades"' \
-  | tee /tmp/dr_drill_pre.txt
+docker exec -i nt-v3-postgres psql \
+  -U "$(docker exec nt-v3-postgres printenv POSTGRES_USER)" \
+  -d "$(docker exec nt-v3-postgres printenv POSTGRES_DB)" 2>&1 \
+  | tee /tmp/dr_drill_pre.txt <<'SQL'
+\dt
+SELECT 'position'    AS tbl, count(*) FROM "position"
+UNION ALL SELECT 'order',         count(*) FROM "order"
+UNION ALL SELECT 'trade',         count(*) FROM trade
+UNION ALL SELECT 'order_event',   count(*) FROM order_event
+UNION ALL SELECT 'live_trades',   count(*) FROM live_trades
+ORDER BY tbl;
+SQL
 ```
+
+(One Docker exec, one psql session, one heredoc — `position` and `order` are reserved words so the quotes around them are essential.)
 
 Record the row counts. The DR restore must reach these (or higher, if trading happens during the drill — that's fine).
 
 ---
 
-## 3. Phase 2 — pgBackRest restore to a parallel container
+## 3. Phase 2 — pgBackRest restore + parallel PG container
+
+The `pgbackrest-restore.sh` script restores into a host directory (`--target`); it does NOT manage container lifecycle. So Phase 2 is two steps: (a) restore the data dir, (b) spin up a parallel PG container pointing at it. Both are chained below.
+
+The DR container uses the **same custom image** as live (`nt-v3-postgres:16-pgbr`) so the PG version, locale, and pgBackRest binary match exactly.
+
+Single copy-paste block:
 
 ```bash
-# Choose a parallel port (5434 — adjust if taken)
 DR_PORT=5434
 DR_NAME=nt-v3-postgres-dr
+DR_DATA=/home/neelesh/NT-V3/data/pg-restore-dr-$(date +%s)
 
-# Restore from the latest pgBackRest backup into a parallel container.
-# The script handles standing up the parallel PG, pointing it at a
-# disposable data dir, and running pgbackrest restore.
-./scripts/pgbackrest-restore.sh \
-  --target-port "$DR_PORT" \
-  --target-name "$DR_NAME" \
-  --data-dir /tmp/dr-pgdata-$(date +%s) \
-  | tee /tmp/dr_drill_phase2.txt
-
-# Confirm the parallel PG is up
-docker logs --since 1m "$DR_NAME" 2>&1 | grep -E 'database system is ready|listening on' | head -3
+cd /home/neelesh/NT-V3 \
+  && ./scripts/pgbackrest-restore.sh --target "$DR_DATA" 2>&1 \
+       | tee /tmp/dr_drill_phase2_restore.txt \
+  && docker run -d \
+       --name "$DR_NAME" \
+       --network nt-v3_nautilus-net \
+       -p "$DR_PORT":5432 \
+       -v "$DR_DATA":/var/lib/postgresql/data \
+       -e POSTGRES_USER="$(docker exec nt-v3-postgres printenv POSTGRES_USER)" \
+       -e POSTGRES_PASSWORD="$(docker exec nt-v3-postgres printenv POSTGRES_PASSWORD)" \
+       -e POSTGRES_DB="$(docker exec nt-v3-postgres printenv POSTGRES_DB)" \
+       nt-v3-postgres:16-pgbr 2>&1 \
+       | tee /tmp/dr_drill_phase2_container.txt \
+  && sleep 8 \
+  && docker logs --since 30s "$DR_NAME" 2>&1 | grep -E 'database system is ready|listening on' | head -3 \
+  && docker inspect "$DR_NAME" --format 'Status: {{.State.Status}} | Health: {{.State.Health.Status}}'
 ```
 
+What each step does:
+1. **`DR_PORT / DR_NAME / DR_DATA`** — three vars; data dir is timestamped so reruns don't collide
+2. **`cd /home/neelesh/NT-V3`** — anchor cwd (the script + docker-compose network are repo-relative)
+3. **`pgbackrest-restore.sh --target "$DR_DATA"`** — restores latest backup into the DR data dir; tee'd for the audit log
+4. **`docker run -d ... nt-v3-postgres:16-pgbr`** — spins up a parallel PG container on port 5434, mounting the just-restored data dir; reuses the live PG's user/password/db env so `psql` from anywhere works the same as live
+5. **`sleep 8`** — short wait for PG to finish opening sockets
+6. **`docker logs ... grep`** — confirms `database system is ready to accept connections`
+7. **`docker inspect`** — final status/health snapshot
+
 **Pass criteria for Phase 2**:
-- pgbackrest-restore.sh exits 0
-- DR container is healthy
-- All canonical tables exist (run `\dt` in the parallel PG)
+- `pgbackrest-restore.sh` exits 0 (chain stops on failure thanks to `&&`)
+- DR container reaches `Status: running` (Health may show `none` since `nt-v3-postgres:16-pgbr` has no healthcheck baked into the image; that's OK)
+- `docker logs` shows `database system is ready to accept connections`
+- All canonical tables exist (verified in Phase 3 below)
+
+**If anything fails:**
+- Restore failed → check `/tmp/dr_drill_phase2_restore.txt` for pgBackRest error; common cause is the cold-archive backup is missing or older than expected
+- Container won't start → check `/tmp/dr_drill_phase2_container.txt` for image/mount/port errors; port 5434 may already be taken (try `DR_PORT=5435`)
+- `database system is ready` not in logs → PG is still starting; wait 20s and retry the `docker logs` line
 
 ---
 
