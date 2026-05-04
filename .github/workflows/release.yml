@@ -81,21 +81,27 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Verify RUSTUP_INIT_SHA256 is set
-        # The Dockerfile fail-closes when RUSTUP_INIT_SHA256 is empty
-        # (CodeRabbit, c0fd5a1 review — TOFU fallback removed). Catch
-        # the missing-secret case at the workflow layer with a clear
-        # error message rather than letting the docker build fail
-        # opaquely 90s later.
+      - name: Resolve per-arch RUSTUP_INIT_SHA256
+        # rustup-init binaries differ per architecture, so the SHA pin must
+        # also be per-arch. Look up vars.RUSTUP_INIT_SHA256_<ARCH> first;
+        # for amd64 fall back to legacy vars.RUSTUP_INIT_SHA256 (single-arch
+        # name, pre-2026-05-04). arm64 has no fallback — must be configured.
+        id: rustup-sha
         run: |
-          sha="${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 }}"
+          case "${{ matrix.arch }}" in
+            amd64) sha="${{ vars.RUSTUP_INIT_SHA256_AMD64 || vars.RUSTUP_INIT_SHA256 }}" ;;
+            arm64) sha="${{ vars.RUSTUP_INIT_SHA256_ARM64 }}" ;;
+            *)     echo "::error::Unknown arch: ${{ matrix.arch }}"; exit 1 ;;
+          esac
           if [ -z "$sha" ]; then
-            echo "::error::RUSTUP_INIT_SHA256 is not set in repo secrets or vars."
-            echo "::error::Look up the current rustup-init SHA-256 at:"
-            echo "::error::https://static.rust-lang.org/rustup/dist/<arch>/rustup-init.sha256"
-            echo "::error::and add it as either secrets.RUSTUP_INIT_SHA256 or vars.RUSTUP_INIT_SHA256."
+            echo "::error::No RUSTUP_INIT_SHA256 configured for arch=${{ matrix.arch }}."
+            echo "::error::Set vars.RUSTUP_INIT_SHA256_AMD64 / RUSTUP_INIT_SHA256_ARM64."
+            echo "::error::Look up the current value at:"
+            echo "::error::  https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256"
+            echo "::error::  https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init.sha256"
             exit 1
           fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Build canonical nt-core wheel
         uses: docker/build-push-action@v6
@@ -105,7 +111,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           outputs: type=local,dest=/tmp/ntcore-wheel/${{ matrix.arch }}
           build-args: |
-            RUSTUP_INIT_SHA256=${{ secrets.RUSTUP_INIT_SHA256 || vars.RUSTUP_INIT_SHA256 }}
+            RUSTUP_INIT_SHA256=${{ steps.rustup-sha.outputs.sha }}
           cache-from: type=gha,scope=ntcore-wheel-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=ntcore-wheel-${{ matrix.arch }}
 
