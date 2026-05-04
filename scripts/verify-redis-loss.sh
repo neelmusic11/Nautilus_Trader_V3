@@ -45,10 +45,17 @@ snapshot() {
   : > "$f"
   echo "ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$f"
 
+  # Pull POSTGRES_USER/DB from the running container's env once. Reuse for
+  # every psql call below — avoids the brittle nested-quote escape pattern.
+  local PG_USER PG_DB
+  PG_USER=$(docker exec nt-v3-postgres printenv POSTGRES_USER 2>/dev/null)
+  PG_DB=$(docker exec nt-v3-postgres printenv POSTGRES_DB 2>/dev/null)
+
+  # Per-table row counts. Using -c '"...identifier..."' with a single-quoted
+  # bash arg lets us pass quoted SQL identifiers without shell-escape gymnastics.
   for tbl in "position" "order" "trade" "live_trades"; do
-    n=$(docker exec nt-v3-postgres bash -c \
-      "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc 'SELECT count(*) FROM \"$tbl\"'" \
-      2>/dev/null | tr -d ' ' || echo "?")
+    n=$(docker exec -i nt-v3-postgres psql -U "$PG_USER" -d "$PG_DB" -tAc \
+        "SELECT count(*) FROM \"$tbl\"" 2>/dev/null | tr -d ' ' || echo "?")
     echo "${tbl}_count=$n" >> "$f"
   done
 
@@ -126,13 +133,21 @@ else
   fail "Translator failed=$post_failed over last 5m (expected 0)"
 fi
 
-# Bridge ↔ canonical reconciliation: no stale rows
-stale=$(docker exec nt-v3-postgres bash -c \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
-    "SELECT count(*) FROM live_trades wt
-     JOIN \"position\" c ON c.id = wt.nt_position_id
-     WHERE wt.status='\''open'\'' AND c.signed_qty=0 AND c.ts_closed IS NOT NULL"' \
-  2>/dev/null | tr -d ' ' || echo "?")
+# Bridge ↔ canonical reconciliation: no stale rows.
+# Heredoc keeps the SQL readable and dodges the nested-quote escape mess.
+PG_USER=$(docker exec nt-v3-postgres printenv POSTGRES_USER 2>/dev/null)
+PG_DB=$(docker exec nt-v3-postgres printenv POSTGRES_DB 2>/dev/null)
+stale=$(docker exec -i nt-v3-postgres psql -U "$PG_USER" -d "$PG_DB" -tA \
+  2>/dev/null <<'SQL' | tr -d ' '
+SELECT count(*)
+FROM live_trades wt
+JOIN "position" c ON c.id = wt.nt_position_id
+WHERE wt.status = 'open'
+  AND c.signed_qty = 0
+  AND c.ts_closed IS NOT NULL;
+SQL
+)
+[ -z "$stale" ] && stale="?"
 if [[ "$stale" == "0" ]]; then
   chk "Bridge↔canonical: no stale open rows ($stale)"
 else
