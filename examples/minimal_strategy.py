@@ -466,9 +466,20 @@ def run_dashboard_only_loop():
 def run_nt_mode():
     """Paper or live mode: start a real NT TradingNode."""
     from nautilus_trader.live.node import TradingNode
-    from nautilus_trader.config import TradingNodeConfig, ImportableStrategyConfig
+    from nautilus_trader.config import (
+        TradingNodeConfig,
+        ImportableStrategyConfig,
+        LiveExecEngineConfig,
+    )
+    from nautilus_trader.model.identifiers import InstrumentId
 
     StrategyCls, StrategyConfigCls = _real_ntv_strategy_class()
+
+    # The set of instruments this strategy trades or holds. In production
+    # this should be derived from the strategy's universe + any cold-start
+    # adopted positions (live PG ownership ledger). For the minimal demo
+    # we hardcode the single instrument we trade.
+    MANAGED_INSTRUMENTS = [InstrumentId.from_str("BTCUSDT-PERP.BINANCE")]
 
     # Actor wiring (optional — enables uPnL streaming via PG NOTIFY)
     actors = []
@@ -489,17 +500,47 @@ def run_nt_mode():
     except ImportError:
         log.warning("NUIBridgeActor not available; strategy will use SDK polling only")
 
+    # On accounts shared by multiple strategy processes, NT-core's
+    # continuous position-check loop (LiveExecutionEngine) walks every
+    # venue position every position_check_interval_secs. For instruments
+    # this strategy doesn't manage (sibling-strategy holdings on the same
+    # account), Path B (_process_venue_reported_positions) bypasses the
+    # tolerance check and produces "Position discrepancy unresolved",
+    # "Order overfill rejected", and "rounded to zero" error storms on
+    # commission-net cache vs step-rounded venue dust deltas.
+    #
+    # Setting reconciliation_instrument_ids to the strategy's managed set
+    # scopes both startup and continuous reconciliation to instruments we
+    # actually own — the documented NT-core mechanism for multi-strategy
+    # single-account setups (live/config.py:91, docs/concepts/live.md).
+    #
+    # external_order_claims complements this on the strategy side: it tells
+    # NT-core which strategy_id should own venue position reports for each
+    # instrument (otherwise they default to StrategyId("EXTERNAL") and
+    # become permanent orphans).
+    exec_engine_cfg = LiveExecEngineConfig(
+        reconciliation = True,
+        reconciliation_instrument_ids = MANAGED_INSTRUMENTS,
+        open_check_interval_secs = 10.0,
+        position_check_interval_secs = 30.0,
+        reconciliation_lookback_mins = 120,
+    )
+
     config = TradingNodeConfig(
         trader_id = "MINIMAL-SMA",
+        exec_engine = exec_engine_cfg,
         strategies = [
             ImportableStrategyConfig(
                 strategy_path = "examples.minimal_strategy:MinimalSmaStrategy",
                 config_path   = "examples.minimal_strategy:MinimalSmaStrategyConfig",
                 config = {
-                    "instrument_id": "BTCUSDT-PERP.BINANCE",
-                    "bar_type":      "BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL",
-                    "sma_period":    20,
-                    "trade_size":    0.01,
+                    "instrument_id":        "BTCUSDT-PERP.BINANCE",
+                    "bar_type":             "BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL",
+                    "sma_period":           20,
+                    "trade_size":           0.01,
+                    # Tells NT-core to attribute venue position reports for
+                    # this instrument to this strategy on cold start.
+                    "external_order_claims": [str(iid) for iid in MANAGED_INSTRUMENTS],
                 },
             ),
         ],
