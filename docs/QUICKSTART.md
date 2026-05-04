@@ -390,18 +390,27 @@ The script is idempotent — safe to re-run if anything's missing or perms drift
 This runs preflight again, then `docker compose up -d --build`. First time builds:
 - `node:20-alpine` (~50 MB pull) — compiles V3 frontend JSX → JS
 - `python:3.12-slim` (~120 MB pull) — installs manager deps
-- local `nautilus_core/` source install — builds the strategy runner against the vendored NT core
+- local `nautilus_core/` source install — builds the strategy runner against the vendored NT core (~5-10 min Rust compile, cached afterwards)
 - `postgres:16-alpine` (~230 MB pull) — runs 21 init SQL migrations
-- **Total**: ~400 MB pull + ~5 min of compile on a modern machine
+- **Total**: ~400 MB pull + ~5-10 min of compile on a modern machine
+
+> **Faster path for production deploys** (skip the Rust compile entirely): once a release tag exists with published GHCR images, switch to:
+> ```
+> export GHCR_OWNER=<your-github-username-or-org>
+> docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+> docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+> ```
+> See [DISTRIBUTION_MODEL.md](DISTRIBUTION_MODEL.md) for the three deployment paths
+> (developer / maintainer / operator) and [RELEASE_PROCESS.md](RELEASE_PROCESS.md) for
+> the maintainer's tag-and-publish flow.
 
 > **Critical checkpoint:** trusted NT core runtimes are the local NT core build
-> (`local`) and `release-wheel`.
-> If you force `NT_CORE_BUILD_MODE=vendor`, the platform
-> disables managed reduce and execution reconciliation at runtime. Do not use
-> vendor mode for live/demo strategies that need operator reductions or
-> reconciliation healing. If a user deploys from a pre-built vendor image
-> instead of a trusted runtime, they must keep reduce/reconciliation workflows
-> switched off.
+> (`local`) and `release-wheel`. If you force `NT_CORE_BUILD_MODE=vendor`, the
+> platform disables managed reduce and execution reconciliation at runtime. Do
+> not use vendor mode for live/demo strategies that need operator reductions or
+> reconciliation healing. If a user deploys from a pre-built vendor image instead
+> of a trusted runtime, they must keep reduce/reconciliation workflows switched
+> off.
 
 When complete:
 ```

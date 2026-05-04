@@ -8,11 +8,23 @@
 # Built automatically by ./scripts/start.sh, or manually from the repo root:
 #   docker build -t nt-v3-nautilus-runner:latest -f runner/Dockerfile .
 #
-# Default build mode is LOCAL vendored NT core. Trusted modes are:
-#   - local         : build from the vendored nautilus_core tree
-#   - release-wheel : install a CI-built wheel from runner/wheelhouse/
-# Vendor mode exists solely as an explicit fallback and disables those
-# workflows at runtime.
+# Default build mode is `local` (compile from vendored nautilus_core source).
+# Reason: `release-wheel` mode requires a wheel in runner/wheelhouse/<arch>/,
+# which we deliberately do NOT commit to git (see docs/DISTRIBUTION_MODEL.md).
+# CI's release.yml workflow overrides to `release-wheel` after building the
+# wheel in a prior job; operators using docker-compose.prod.yml pull the
+# pre-built image from GHCR (which was built with release-wheel mode).
+#
+# Trusted modes:
+#   - local         : build from the vendored nautilus_core tree (Rust toolchain required)  ← DEFAULT
+#                     Used by: developer first-clone, CI dev branch, fallback if release-wheel unavailable.
+#                     ~5-10 min Rust compile on first build; cached afterwards.
+#   - release-wheel : install a pre-built wheel from runner/wheelhouse/<arch>/
+#                     Used by: CI release pipeline (release.yml), operators staging wheels via
+#                     `gh release download` for restricted-network deploys.
+#                     Override via: docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel
+# Vendor mode exists solely as an explicit fallback and disables managed
+# reduce / reconciliation workflows at runtime.
 
 ARG NT_CORE_BUILD_MODE=local
 

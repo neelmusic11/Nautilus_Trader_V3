@@ -57,27 +57,39 @@ password you set when prompted by `start.sh` (default: `admin`, which
 
 Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
-### Faster install — pre-built wheel (skip Rust toolchain)
+### Three deployment paths
 
-The default build mode (`local`) compiles the vendored nautilus_core from
-source on first `start.sh`, which needs the Rust toolchain inside the
-builder image (~5–10 min one-time cost). To skip that, drop a maintainer-
-built wheel into `runner/wheelhouse/<arch>/` and rebuild with:
+```text
+Developer  →  git clone + docker compose build  (NT_CORE_BUILD_MODE=local default)
+              Use when: modifying nautilus_core source / testing patches.
+              Cost: ~5-10 min Rust compile on first build (cached after).
 
-```bash
-docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel runner
+Maintainer →  git tag v3.x.y && git push --tags
+              Use when: cutting a release. CI builds wheels (amd64+arm64),
+              pushes 5 images to GHCR with provenance attestation, attaches
+              wheels to GitHub Release with SHA256SUMS.txt.
+              Runbook: docs/RELEASE_PROCESS.md.
+
+Operator   →  export GHCR_OWNER=<your-github-username-or-org>
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+              docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+              Use when: production deploy from a tagged release.
+              Cost: ~1.5 GB pull (layered; only changed layers re-pulled).
+
+Operator   →  gh release download v3.x.y --pattern '*.whl' \
+(restricted)    --dir runner/wheelhouse/amd64/
+              docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel runner
+              Use when: GHCR unreachable (firewall, corporate policy).
+              Cost: ~230 MB wheel download + ~2 min image build.
 ```
 
-If you're the maintainer producing the wheel, run:
+Full architecture rationale (why GHCR not git-LFS, why custom wheel not vanilla
+PyPI, etc.): [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md).
 
-```bash
-./scripts/build-nautilus-wheel.sh                 # current arch
-ARCH=arm64 ./scripts/build-nautilus-wheel.sh      # cross-build for arm64
-```
-
-The wheel is binary-portable across machines with the same arch + glibc
-generation; ship it with each NT-core upgrade so end-users get a clone-
-and-run experience.
+> **Important**: NT-V3 vendors NautilusTrader with **5 custom patches**
+> ([nautilus_core/PATCHES.md](nautilus_core/PATCHES.md)). The upstream
+> `pip install nautilus_trader` from PyPI is **not compatible** and is
+> disabled by design — you must use a wheel built from this repo.
 
 ## Adding a strategy (BYOS)
 
@@ -113,6 +125,10 @@ in [strategies.d/README.md](strategies.d/README.md).
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
 | **Fresh-deploy inputs checklist** (every credential + env var an operator supplies) | [docs/FRESH_DEPLOY_INPUTS.md](docs/FRESH_DEPLOY_INPUTS.md) |
 | **Binance API key setup** (Demo + Live, HMAC + Ed25519 walkthroughs, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
+| **Distribution model** (why GHCR; why custom-built wheel; three deployment paths) | [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md) |
+| **Release process** (maintainer's tag-and-publish runbook) | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
+| **DR drill runbook** (pgBackRest restore + canonical translator replay) | [docs/DR_DRILL_RUNBOOK.md](docs/DR_DRILL_RUNBOOK.md) |
+| **Redis-loss rehearsal runbook** (transient outage + recovery validation) | [docs/REDIS_LOSS_REHEARSAL.md](docs/REDIS_LOSS_REHEARSAL.md) |
 | **Strategy deployment full reference** (BYOS, overlays, demo↔live, troubleshooting) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
 | Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |

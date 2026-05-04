@@ -55,31 +55,29 @@ fi
 DOCKER_BUILD_ARGS+=(--build-arg "RUSTUP_INIT_SHA256=$RUSTUP_INIT_SHA256")
 [ -n "${RUST_TOOLCHAIN_VERSION:-}" ] && DOCKER_BUILD_ARGS+=(--build-arg "RUST_TOOLCHAIN_VERSION=$RUST_TOOLCHAIN_VERSION")
 
-# Build the wheel inside a throw-away builder image, then copy the artifact
-# out via a temporary container.
-IMG="nt-v3-wheel-builder-$ARCH"
-docker build \
+# Use buildx with --output=type=local so the artifact materializes directly
+# on the host filesystem. The Dockerfile.ntcore-wheel's final stage
+# (FROM scratch + COPY /dist/ /) places the wheel at the image root, which
+# buildx then unpacks into our destination dir.
+EXTRACT_DIR="/tmp/_wheelhouse-$ARCH"
+rm -rf "$EXTRACT_DIR" && mkdir -p "$EXTRACT_DIR"
+docker buildx build \
   --platform "linux/$ARCH" \
   -f runner/Dockerfile.ntcore-wheel \
   "${DOCKER_BUILD_ARGS[@]}" \
-  -t "$IMG" \
+  --output "type=local,dest=$EXTRACT_DIR" \
   .
 
-CID="$(docker create --platform "linux/$ARCH" "$IMG" /bin/true)"
-trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
-docker cp "$CID:/wheelhouse/" "/tmp/_wheelhouse-$ARCH"
-docker rm -f "$CID" >/dev/null
-
-# Move only the nautilus_trader-*.whl artifact (skip pip/setuptools wheels)
+# Move only the nautilus_trader-*.whl artifact into the wheelhouse dir.
 shopt -s nullglob
 moved=0
-for w in /tmp/_wheelhouse-$ARCH/nautilus_trader-*.whl; do
+for w in "$EXTRACT_DIR"/nautilus_trader-*.whl; do
   [ -f "$w" ] || continue
   mv "$w" "$OUT_DIR/"
   echo "[wheel] $(basename "$w") → $OUT_DIR/"
   moved=$((moved + 1))
 done
-rm -rf "/tmp/_wheelhouse-$ARCH"
+rm -rf "$EXTRACT_DIR"
 
 if [ "$moved" -eq 0 ]; then
   echo "[wheel] ERROR: no nautilus_trader-*.whl produced" >&2
