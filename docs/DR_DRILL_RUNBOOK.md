@@ -108,20 +108,26 @@ What each step does:
 
 ## 4. Phase 3 — Verify canonical row counts on DR vs live
 
+Inside the DR container, PG listens on its default port 5432 (the 5434 is only the HOST-side mapping for external connections). So `psql` invoked via `docker exec` uses the default port — no `-p` flag needed.
+
+Single copy-paste block (same shape as Phase 1):
+
 ```bash
-DR_PORT=5434
 DR_NAME=nt-v3-postgres-dr
 
-docker exec "$DR_NAME" bash -c \
-  'psql -p '"$DR_PORT"' -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    -c "SELECT count(*) FROM \"position\"" \
-    -c "SELECT count(*) FROM \"order\"" \
-    -c "SELECT count(*) FROM trade" \
-    -c "SELECT count(*) FROM order_event" \
-    -c "SELECT count(*) FROM live_trades"' \
-  | tee /tmp/dr_drill_post.txt
+docker exec -i "$DR_NAME" psql \
+  -U "$(docker exec "$DR_NAME" printenv POSTGRES_USER)" \
+  -d "$(docker exec "$DR_NAME" printenv POSTGRES_DB)" 2>&1 \
+  | tee /tmp/dr_drill_post.txt <<'SQL'
+\dt
+SELECT 'position'    AS tbl, count(*) FROM "position"
+UNION ALL SELECT 'order',         count(*) FROM "order"
+UNION ALL SELECT 'trade',         count(*) FROM trade
+UNION ALL SELECT 'order_event',   count(*) FROM order_event
+UNION ALL SELECT 'live_trades',   count(*) FROM live_trades
+ORDER BY tbl;
+SQL
 
-# Diff
 diff /tmp/dr_drill_pre.txt /tmp/dr_drill_post.txt | tee /tmp/dr_drill_diff.txt
 ```
 
@@ -137,26 +143,49 @@ If counts differ negatively: pgBackRest restored an older snapshot. Either backu
 
 This is the load-bearing check: **can we rebuild canonical state from Redis stream replay alone?**
 
+The translator container talks to PG over the docker network using the DR container's hostname (`nt-v3-postgres-dr`) on its INTERNAL port 5432 — not the 5434 host-side mapping. We use the **local** image (`nt-v3-cdc-translator:latest`), not GHCR, since the GHCR pipeline hasn't been triggered yet.
+
+We reset all 4 strategy streams' consumer groups (`cdc-translator-dr`) to offset 0 so the replay rebuilds canonical state from the beginning. `XGROUP DESTROY` is wrapped in `|| true` so a non-existent group doesn't kill the chain.
+
+Single copy-paste block:
+
 ```bash
-# Start a temporary translator pointed at DR PG
+DR_NAME=nt-v3-postgres-dr
+
 docker run --rm -d \
   --name nt-v3-cdc-translator-dr \
-  --network nt-v3_nautilus-net \
-  -e POSTGRES_DSN_FILE=/run/secrets/pg_dsn \
+  --network nt-v3-nautilus-net \
+  -e POSTGRES_HOST="$DR_NAME" \
+  -e POSTGRES_PORT=5432 \
+  -e POSTGRES_USER="$(docker exec "$DR_NAME" printenv POSTGRES_USER)" \
+  -e POSTGRES_DB="$(docker exec "$DR_NAME" printenv POSTGRES_DB)" \
+  -e POSTGRES_PASSWORD="$(docker exec "$DR_NAME" printenv POSTGRES_PASSWORD)" \
   -e REDIS_HOST=nt-v3-redis \
-  -e POSTGRES_PORT=$DR_PORT \
-  -v /run/secrets:/run/secrets:ro \
-  ghcr.io/neelmusic11/nt-v3-cdc-translator:latest
+  -e CDC_GROUP_NAME=cdc-translator-dr \
+  nt-v3-cdc-translator:latest \
+  && for stream in \
+       trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus \
+       trader-S1-VD-BINANCE-NT:nautilus_msgbus \
+       trader-S1-VD-V12-BIDIR-BINANCE-NT:nautilus_msgbus \
+       trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus; do \
+       docker exec nt-v3-redis redis-cli XGROUP DESTROY "$stream" cdc-translator-dr 2>/dev/null || true; \
+       docker exec nt-v3-redis redis-cli XGROUP CREATE "$stream" cdc-translator-dr 0 MKSTREAM; \
+     done \
+  && sleep 30 \
+  && docker logs --since 60s nt-v3-cdc-translator-dr 2>&1 | grep -E '\[cdc\] batch' | tail -10
+```
 
-# Reset its consumer group to offset 0 so it replays from beginning
-docker exec nt-v3-redis redis-cli \
-  XGROUP DESTROY trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus cdc-translator-dr
-docker exec nt-v3-redis redis-cli \
-  XGROUP CREATE trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus cdc-translator-dr 0
+To watch the full replay live (don't paste this — it tails forever; run in a separate terminal):
 
-# Watch replay progress
+```bash
 docker logs --since 5m -f nt-v3-cdc-translator-dr 2>&1 | grep -E '\[cdc\] batch'
 ```
+
+Pass criteria for Phase 4:
+
+- Translator processes the entire backlog within 5 min (translator is idempotent: `ON CONFLICT DO NOTHING` for inserts, `DO UPDATE` for changes)
+- `failed=0` throughout — any non-zero indicates a handler bug
+- Final canonical row counts on DR ≥ pre-rehearsal counts (replay reproduces every event)
 
 **Pass criteria for Phase 4**:
 - Translator processes the entire backlog within 5 min (translator is idempotent; ON CONFLICT DO NOTHING / DO UPDATE)
@@ -167,15 +196,28 @@ docker logs --since 5m -f nt-v3-cdc-translator-dr 2>&1 | grep -E '\[cdc\] batch'
 
 ## 6. Phase 5 — Cleanup
 
-```bash
-docker stop nt-v3-cdc-translator-dr
-docker stop "$DR_NAME"
-docker rm "$DR_NAME"
-rm -rf /tmp/dr-pgdata-*  # disposable data dir from Phase 2
+The DR data dir was timestamped (`pg-restore-dr-<unix-ts>` under `data/`), so a glob is enough to clean up after this drill. Also tear down the per-stream Redis consumer groups created in Phase 4 so future drills start fresh.
 
-# Live PG and translator are unaffected by the drill.
-docker ps | grep -E 'nt-v3-' | head  # confirm normal fleet still running
+Single copy-paste block:
+
+```bash
+DR_NAME=nt-v3-postgres-dr
+
+docker stop nt-v3-cdc-translator-dr 2>/dev/null || true \
+  && docker stop "$DR_NAME" 2>/dev/null || true \
+  && docker rm "$DR_NAME" 2>/dev/null || true \
+  && for stream in \
+       trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus \
+       trader-S1-VD-BINANCE-NT:nautilus_msgbus \
+       trader-S1-VD-V12-BIDIR-BINANCE-NT:nautilus_msgbus \
+       trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus; do \
+       docker exec nt-v3-redis redis-cli XGROUP DESTROY "$stream" cdc-translator-dr 2>/dev/null || true; \
+     done \
+  && sudo rm -rf /home/neelesh/NT-V3/data/pg-restore-dr-* \
+  && docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'nt-v3-' | head -10
 ```
+
+The `sudo rm -rf` is needed because the data dir was created with `postgres` UID 70 inside the container, owned by that UID on the host. Live PG, translator, and the rest of the fleet are unaffected by the drill — the final `docker ps | grep nt-v3-` line confirms.
 
 ---
 
@@ -188,11 +230,19 @@ DR drill PASSES `[3.1.16]` gate item if all four of:
 4. ✅ Live trading remained healthy throughout the drill
 
 Document the outcome:
+
 ```bash
-# Append to the [3.1.16] DRAFT entry under "Pending for finalization":
-echo "DR drill: PASSED 2026-05-XX — pgBackRest + translator replay verified" \
-  >> /tmp/dr_drill_outcome.md
+{ echo "## DR drill outcome";
+  echo "Date:    $(date -u +%Y-%m-%d)";
+  echo "Outcome: PASSED";
+  echo "Notes:   pgBackRest restore + translator replay verified against DR-PG.";
+  echo "         All canonical row counts ≥ live; failed=0 throughout replay.";
+  echo "Operator: $(whoami)@$(hostname)";
+  echo;
+} | tee -a /home/neelesh/NT-V3/docs/_OPS_LOG.md
 ```
+
+Then paste the same one-liner from `_OPS_LOG.md` into the `[3.1.16]` DRAFT entry's "Pending for finalization" → "DR drill" line in `CHANGELOG.md` before promoting DRAFT to SHIPPED.
 
 If any check fails: do NOT promote `[3.1.16]` from DRAFT. Investigate the failure; fix; rerun. The gate is "DR is provably operational", not "DR was attempted."
 
@@ -200,12 +250,22 @@ If any check fails: do NOT promote `[3.1.16]` from DRAFT. Investigate the failur
 
 ## 8. Verification helper
 
-`scripts/verify-dr-drill.sh` (next to this doc) automates §3, §4, and §6 once §2 has run successfully. Run it as the last step:
+`scripts/verify-dr-drill.sh` (next to this doc) automates §3 and §4 once §2 has run successfully. Run it as the last step before cleanup (§6):
 
 ```bash
-./scripts/verify-dr-drill.sh \
-  --dr-port 5434 \
-  --dr-name nt-v3-postgres-dr
+cd /home/neelesh/NT-V3 && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr
 ```
 
-It exits 0 if all pass criteria are met; non-zero otherwise.
+To skip the translator-replay check (e.g., if you didn't run Phase 4):
+
+```bash
+cd /home/neelesh/NT-V3 && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr --skip-translator-replay
+```
+
+Exits 0 if all pass criteria are met; non-zero otherwise. Output goes to stdout — capture with `tee` if you want a permanent record:
+
+```bash
+cd /home/neelesh/NT-V3 \
+  && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr 2>&1 \
+       | tee /tmp/dr_drill_verify_$(date -u +%Y%m%dT%H%M%SZ).txt
+```

@@ -10,10 +10,13 @@
 # Usage:
 #   ./scripts/verify-dr-drill.sh \
 #       --dr-name nt-v3-postgres-dr \
-#       --dr-port 5434 \
 #       [--skip-translator-replay]
 #
 # Exits 0 if all pass criteria met; non-zero on failure.
+#
+# Note: --dr-port was removed in c9311b0+ — psql inside the DR container
+# uses default 5432 (the host-side 5434 mapping isn't needed for
+# docker-exec connections).
 
 set -euo pipefail
 
@@ -28,12 +31,11 @@ warn() { echo -e "${YEL}[warn]${RST} $*"; }
 
 # ── Args ───────────────────────────────────────────────────────────────────
 DR_NAME="nt-v3-postgres-dr"
-DR_PORT="5434"
 SKIP_TRANSLATOR=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dr-name)                 DR_NAME="$2"; shift 2 ;;
-    --dr-port)                 DR_PORT="$2"; shift 2 ;;
+    --dr-port)                 shift 2 ;;     # accepted for backward compat; no-op
     --skip-translator-replay)  SKIP_TRANSLATOR=1; shift ;;
     -h|--help)
       grep -E '^# (Usage|Run|Exits)' "$0" | sed 's/^# //'; exit 0 ;;
@@ -41,7 +43,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-echo -e "${BLU}DR drill verification${RST} — DR=$DR_NAME:$DR_PORT"
+echo -e "${BLU}DR drill verification${RST} — DR=$DR_NAME"
 echo ""
 
 # ── Phase 1: confirm DR container is up ────────────────────────────────────
@@ -64,8 +66,11 @@ for tbl in "${TABLES[@]}"; do
   LIVE_COUNTS[$tbl]=$(docker exec nt-v3-postgres bash -c \
     "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc 'SELECT count(*) FROM \"$tbl\"'" \
     2>/dev/null | tr -d ' ')
+  # PG inside the DR container listens on default 5432; the 5434 host-side
+  # mapping is only for external connections. docker exec talks via the
+  # container's localhost, so no -p flag.
   DR_COUNTS[$tbl]=$(docker exec "$DR_NAME" bash -c \
-    "psql -p $DR_PORT -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc 'SELECT count(*) FROM \"$tbl\"'" \
+    "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc 'SELECT count(*) FROM \"$tbl\"'" \
     2>/dev/null | tr -d ' ')
 
   live="${LIVE_COUNTS[$tbl]:-?}"
