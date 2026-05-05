@@ -32,7 +32,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && useradd -m -u 1000 nautilusui
 
 COPY manager/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# psutil==5.9.8 ships no manylinux_aarch64 wheel for cp312, so pip falls back
+# to a from-source build. Install gcc transiently for the pip step, then purge
+# to keep the image lean. Image grows ~5MB after purge vs ~150MB if we kept gcc.
+RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y gcc python3-dev \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY manager/manager.py            .
 COPY manager/auth.py               .

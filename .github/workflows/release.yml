@@ -250,6 +250,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
       - name: Generate provenance attestation
+        # GitHub's attest-build-provenance is unavailable on user-owned
+        # private repositories — the API returns "Feature not available".
+        # We attempt it anyway so attestations start landing automatically
+        # if the repo's visibility ever changes; until then the failure is
+        # informational and must not fail the release.
+        continue-on-error: true
         uses: actions/attest-build-provenance@v1
         with:
           subject-name: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
