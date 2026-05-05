@@ -59,16 +59,25 @@ jobs:
 
   build-nt-core-wheels:
     name: nt-core wheel (${{ matrix.arch }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runs_on }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
+        # Native runners per-arch. Previous attempt used `ubuntu-latest`
+        # (amd64) for both with QEMU emulation for arm64; the Rust compile
+        # of nautilus_core takes >6h under emulation and hits GitHub's
+        # job timeout (run 25329852844 cancelled at 6h 5min).
+        # GitHub's `ubuntu-24.04-arm` is real arm64 hardware (Graviton);
+        # native compile completes in ~15min. ~$0.005/min for private
+        # repos = ~$5/release at our quarterly cadence.
         include:
           - arch: amd64
             platform: linux/amd64
+            runs_on: ubuntu-latest
           - arch: arm64
             platform: linux/arm64
+            runs_on: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v4
