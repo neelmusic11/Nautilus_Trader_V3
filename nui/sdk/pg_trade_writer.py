@@ -195,6 +195,26 @@ class PgTradeWriter:
         pg_id = None
         try:
             with self._conn.cursor() as cur:
+                if nt_position_id:
+                    lock_key = f"{self._strategy_id}:{nt_position_id}"
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lock_key,))
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM live_trades
+                        WHERE strategy_id = %s
+                          AND nt_position_id = %s
+                          AND status = 'open'
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (self._strategy_id, nt_position_id),
+                    )
+                    row = cur.fetchone()
+                    if row:
+                        self._conn.commit()
+                        return row[0]
+
                 cur.execute(
                     """
                     INSERT INTO live_trades

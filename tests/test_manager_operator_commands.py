@@ -69,3 +69,45 @@ def test_reduce_position_rejects_unmanaged_integer_trade_row(monkeypatch):
         )
 
     assert excinfo.value.status_code == 409
+
+
+def test_operator_retry_symbol_normalizer_handles_nt_futures_instrument_ids():
+    assert manager._normalize_operator_retry_symbol("BTCUSDT-PERP.BINANCE") == "BTC"
+    assert manager._normalize_operator_retry_symbol("1000PEPEUSDT-PERP.BINANCE") == "PEPE"
+    assert manager._normalize_operator_retry_symbol("DOGE") == "DOGE"
+
+
+def test_resubmit_order_queues_normalized_symbol(monkeypatch):
+    captured = {}
+
+    def fake_queue_command(sid, action, payload):
+        captured["sid"] = sid
+        captured["action"] = action
+        captured["payload"] = payload
+        return {"ok": True}
+
+    monkeypatch.setattr(manager, "_queue_command", fake_queue_command)
+
+    result = manager.resubmit_order(
+        "at-v11-ho-binance-demo",
+        {
+            "symbol": "1000PEPEUSDT-PERP.BINANCE",
+            "side": "buy",
+            "qty": 12.5,
+            "order_type": "market",
+        },
+        None,
+        None,
+    )
+
+    assert result == {"ok": True}
+    assert captured == {
+        "sid": "at-v11-ho-binance-demo",
+        "action": "resubmit_order",
+        "payload": {
+            "symbol": "PEPE",
+            "side": "buy",
+            "qty": 12.5,
+            "order_type": "market",
+        },
+    }

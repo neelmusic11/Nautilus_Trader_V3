@@ -55,6 +55,49 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelna
 
 API_VER = "1.0"
 
+
+def _fallback_normalize_logical_symbol(value: str) -> str:
+    raw = str(value or "").upper().strip()
+    if "." in raw:
+        raw = raw.split(".", 1)[0]
+    if "-" in raw:
+        raw = raw.split("-", 1)[0]
+    if raw.endswith("USDT"):
+        raw = raw[:-4]
+    futures_map = {
+        "1000PEPE": "PEPE",
+        "1000SHIB": "SHIB",
+        "1000BONK": "BONK",
+        "1000FLOKI": "FLOKI",
+        "1000XEC": "XEC",
+        "1000LUNC": "LUNC",
+        "1000SATS": "SATS",
+        "1000RATS": "RATS",
+        "1000CAT": "CAT",
+        "1000CHEEMS": "CHEEMS",
+        "1000000MOG": "MOG",
+    }
+    raw = futures_map.get(raw, raw)
+    if raw.startswith("1000000"):
+        return raw[7:]
+    if raw.startswith("1000"):
+        return raw[4:]
+    if raw.startswith("1M"):
+        return raw[2:]
+    return raw
+
+
+def _normalize_operator_retry_symbol(value: str) -> str:
+    """Normalize failed-entry instrument IDs to strategy logical symbols."""
+    try:
+        from strategies.shared.symbol_normalization import normalize_logical_symbol
+    except ImportError:
+        try:
+            from strategy_actor.shared.symbol_normalization import normalize_logical_symbol
+        except ImportError:
+            normalize_logical_symbol = _fallback_normalize_logical_symbol
+    return normalize_logical_symbol(value)
+
 # ── C9: trades projection source ─────────────────────────────────────────────
 # W2-004: PostgreSQL `live_trades` is the single canonical trade store.
 # All trade reads go through pg_trades unconditionally.
@@ -3477,7 +3520,11 @@ def resubmit_order(sid: str, body: dict,
         qty = body.get("qty")
         if not (sym and side and qty is not None):
             raise HTTPException(400, "order_event_id OR (symbol + side + qty) required")
-        payload.update({"symbol": sym, "side": side, "qty": qty})
+        payload.update({
+            "symbol": _normalize_operator_retry_symbol(sym),
+            "side": side,
+            "qty": qty,
+        })
     for opt in ("order_type", "limit_price", "leg", "reason"):
         if opt in body and body[opt] is not None:
             payload[opt] = body[opt]
@@ -3990,7 +4037,7 @@ def get_failed_entries(
             # operator can clear individual rows or the whole panel.
             "row_id":     r.get("id"),
             "strat":      manager_sid,
-            "sym":        r.get("instrument_id"),
+            "sym":        _normalize_operator_retry_symbol(r.get("instrument_id")),
             "side":   str(r.get("side") or "").lower(),
             "qty":    float(r.get("quantity") or 0),
             "px":     float(r.get("avg_px") or 0),
