@@ -7,9 +7,11 @@ Dates: UTC
 
 ---
 
-## [3.1.16] — DRAFT (development complete, 2 ops items pending) — Production-hardened gate closure
+## [3.1.16] — DRAFT (ops blockers pending) — Production-hardened gate closure
 
-**Status 2026-05-04 12:30 UTC** — All development work for the production-hardened gate is complete and shipped. 8 of 10 §0.3 gate items are satisfied. The remaining 2 items (DR drill against canonical schema; Redis-loss recovery rehearsal) are destructive operations requiring an operator-in-loop session — scheduled for 2026-05-06 per `WS3_OPTION_E_PLAN.md` §0.6. This entry is DRAFT pending those rehearsals; the final declaration of "production-hardened" lands at the same SHA after both rehearsals pass.
+**Status 2026-05-04 12:30 UTC** — All development work for the production-hardened gate is complete and shipped. This entry remains DRAFT until the operator-in-loop rehearsals pass.
+
+**Status update 2026-05-06** — OPS-BACKUP-001 added to the work queue: `nt-v3-backup-scheduler` cron has not fired since 2026-05-02 19:12 UTC, causing ~3 days of missed backups plus missed `hot-tier-trim`. This supersedes the older "backup-scheduler cosmetic unhealthy" classification in `WS3_OPTION_E_PLAN.md`; `[3.1.16]` is blocked until scheduler recovery, missed-backup verification, hot-tier-trim verification, DR drill, and Redis-loss rehearsal are complete.
 
 ### Gate verification snapshot at draft time
 
@@ -20,6 +22,7 @@ Dates: UTC
 | Stablecoin filter 0 rows continuous | ✅ verified continuous |
 | Translator lag < 60s sustained | ✅ verified (lag=0 across all 4 streams) |
 | Telegram alerts wired | ✅ shipped |
+| **WS-1 Stage 2 hot-tier real-trim cron fired and verified** | 🚨 BLOCKED — scheduler cron not firing since 2026-05-02 19:12 UTC |
 | F-3 Ed25519 signing fix | ✅ shipped |
 | `[3.1.14]` graduation entry | ✅ shipped |
 | **DR drill against canonical schema** | ⏳ operator session 2026-05-06 |
@@ -60,14 +63,15 @@ A separate incident during the day required Binance Demo API key rotation:
 
 - **5 stale-EXTERNAL spot positions on Binance demo** (AXL/BLUR/FIL/STRK/ZRO) — venue-side coins held by ns4dca's historical lineage but >24h outside the cold-start adoption SQL's lookback. Operator decision pending: re-claim via hardened SQL ([3.1.17]+) or manually close on venue. Bug-class that produced these orphans is fixed (see §0.3.1 items 1+5).
 - **NT-core's `manage_stop=True` graceful-flatten path bypasses the SDK step-quantizer** — at 11:17:31 UTC restart, BABY+LA MARKET_EXIT orders rejected with -1013 LOT_SIZE because NT-core's internal close uses `instrument.make_qty()` not our step-aware helper. Bounded effect (~15min boot-time noise per restart with non-step-aligned positions); does not affect ongoing trading. Tracked for `[3.1.17]+`.
+- **OPS-BACKUP-001 backup-scheduler cron outage** — `nt-v3-backup-scheduler` cron not firing since 2026-05-02 19:12 UTC; ~3 days missed backups plus missed `hot-tier-trim`. Promoted from "cosmetic unhealthy" to production-hardening blocker; tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.2.
 
 ### Pending for finalization
 
-After the 2026-05-06 ops session:
-1. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop)
-2. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop)
-3. Hot-tier-trim cron observation: passive verification of next 05:30 UTC trim run
-4. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet"
+After OPS-BACKUP-001 recovery and the 2026-05-06 ops session:
+1. Restore `nt-v3-backup-scheduler` cron, backfill/verify missed backup jobs where safe, and verify `hot-tier-trim` completes.
+2. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop).
+3. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop).
+4. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet".
 
 ---
 

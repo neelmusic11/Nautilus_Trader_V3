@@ -7,7 +7,7 @@ _Single canonical document for WS-3. Supersedes:_
 - All Phase A/B/2-6 nomenclature in `HANDOVER_2026-05-03.md` §3-§5 (operational shorthand only; the §4 Phase 1-7 numbering below is canonical)
 - The "WS-3 Phase 1-6" table in `BUILD_PROCESS.md` line ~340 (CachePostgresAdapter roadmap; superseded by §4 of this doc)
 
-_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped. Updated 2026-05-04 with §0.3.1 logging operational fixes shipped during the soak window._
+_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped. Updated 2026-05-04 with §0.3.1 logging operational fixes shipped during the soak window. Updated 2026-05-06 with OPS-BACKUP-001 after `nt-v3-backup-scheduler` cron silence was reported._
 
 ---
 
@@ -55,11 +55,11 @@ These 10 items define "production-hardened across the full fleet". 5 shipped tod
 | Telegram alerts wired (translator-lag, stablecoin) | ✅ shipped | drift alert intentionally deferred (see §0.5) |
 | DR drills re-run against canonical schema | ⏳ post-soak operational task | ~4h |
 | Redis-loss recovery rehearsal completed and documented | ⏳ post-soak operational task | ~2h |
-| WS-1 Stage 2 hot-tier real-trim cron fired and verified | ⏳ next 05:30 UTC + 30 min review | passive + review |
+| WS-1 Stage 2 hot-tier real-trim cron fired and verified | 🚨 BLOCKED — `nt-v3-backup-scheduler` cron not firing since 2026-05-02 19:12 UTC | Restore scheduler cron, recover/verify missed backups, then verify hot-tier trim |
 | F-3 Ed25519 signing fix shipped | ✅ shipped (Strategies `81d5bb0`) | 0 |
 | CHANGELOG `[3.1.14]` entry documenting fleet-wide Phase 2 graduation | ✅ shipped | `[3.1.16]` will document gate-closure |
 
-**Total remaining work to declare production-hardened**: ~12 hours of focused work + the soak window + one cron observation. Target: `[3.1.16]` ships 2026-05-07.
+**Total remaining work to declare production-hardened**: blocked on OPS-BACKUP-001 recovery, then DR drill + Redis-loss rehearsal. Target date must be reset after scheduler recovery and backfill verification.
 
 ### 0.3.1 — Operational fixes shipped during the soak window (2026-05-04)
 
@@ -76,6 +76,25 @@ The 24h Phase 5 soak (opened 2026-05-03 11:02 UTC) uncovered four production-rel
 **Why these mattered for production-readiness**: items 2 and 3 are LOT_SIZE rejections (real fills failing); item 1 unblocked auto-recovery of orphaned positions on restart; item 4 eliminated alert noise that was masking the real translator/health-monitor signals during the soak. Without these fixes the soak gate would have been declared "passed but flapping" — items 1-3 are bugs, item 4 is signal-to-noise hygiene.
 
 **Memory**: `project_nt_v3_position_check_scoping.md` documents item 4 in detail (RCA, audit trail, fallback rationale).
+
+### 0.3.2 — OPS-BACKUP-001: backup-scheduler cron outage (added 2026-05-06)
+
+| Field | Value |
+|---|---|
+| Severity | P0/P1 production-hardening blocker |
+| Reported fact | `nt-v3-backup-scheduler` cron has not fired since 2026-05-02 19:12 UTC |
+| Impact | ~3 days of missed backups plus missed `hot-tier-trim` execution |
+| Gate effect | Supersedes the prior "cosmetic unhealthy" classification; `[3.1.16]` cannot be finalized until recovery is verified |
+| Status | TODO — restore scheduler, backfill/verify backups, verify hot-tier trim |
+
+Required work queue:
+
+1. Confirm scheduler container/process health, cron daemon status, and last successful job timestamps.
+2. Identify why cron stopped firing after 2026-05-02 19:12 UTC.
+3. Restore scheduled backup and `hot-tier-trim` execution.
+4. Manually run/backfill missed backup jobs where safe and record exact artifacts produced.
+5. Verify backup freshness and successful `hot-tier-trim` completion after recovery.
+6. Add or adjust monitoring so scheduler cron silence pages as a real data-protection incident, not cosmetic container health.
 
 ### 0.4 — Phase status table (canonical 1-7 numbering)
 
@@ -101,7 +120,7 @@ The remaining work fits into three buckets — KEEP (gate items + cheap wins), K
 |---|---|---|
 | 24h fleet-wide soak | Without it, slow leaks (memory growth, stale connections) go undetected | passive (running) |
 | DR drill against canonical schema | Untested backup = no backup. Canonical tables are now part of production state | ~4h |
-| WS-1 Stage 2 hot-tier real-trim verified | Disk fills are an outage class | ~30 min review |
+| Backup-scheduler cron outage remediation + missed-backup recovery | Missed backups are a data-protection incident; missed hot-tier trim can become a disk-fill outage | ~1-2h diagnosis + backfill; verify before gate |
 | Translator handler-failure metric/alert | Soak watcher caught two silent-drop bugs today (heartbeat, CryptoPerpetual). Without this, future drops go undetected | ~1.5h |
 | Redis disk-growth alert | `autotrim_mins=60` not foolproof; AOF rewrite can balloon. Disk-fill = outage | ~1h |
 | 7 pre-existing test failures triage | Red CI = broken quality gate | ~4h |
@@ -138,7 +157,7 @@ The remaining work fits into three buckets — KEEP (gate items + cheap wins), K
 | `SDK_INTEGRATION.md` refresh | Defer with Phase 4 itself (which won't happen) |
 | Phase 4 read-consumer migration playbook | Defer with Phase 4 itself |
 | `pg_password.secret` rotation policy update | Edit-in-place at next rotation |
-| `nt-v3-backup-scheduler` cosmetic unhealthy | Real cron jobs fire. Cosmetic only |
+| ~~`nt-v3-backup-scheduler` cosmetic unhealthy~~ | **SUPERSEDED 2026-05-06**: cron silence is real (`nt-v3-backup-scheduler` not firing since 2026-05-02 19:12 UTC); moved to KEEP blocker OPS-BACKUP-001 |
 
 ### 0.6 — Final-state suggested shipping order
 
@@ -157,9 +176,14 @@ Updated 2026-05-04: AM block was consumed by the operational fixes in §0.3.1 (c
                    • translator-crash rehearsal ✅ done (idempotent recovery)
                    • API key Ed25519 rotation ✅ resolved (operator incident)
                    • [3.1.16] DRAFT entry ✅ written
-2026-05-05       → Hot-tier-trim cron observation 05:30 UTC (passive, autonomous)
-2026-05-06       → DR drill against canonical + Redis-loss verification (~6h ops session)
-2026-05-07 PM    → Promote [3.1.16] from DRAFT to SHIPPED — close gate
+2026-05-05       → Hot-tier-trim cron observation FAILED/BLOCKED:
+                   scheduler cron not firing since 2026-05-02 19:12 UTC
+2026-05-06       → FIRST: OPS-BACKUP-001 recovery — restore scheduler cron,
+                   backfill/verify missed backups, verify hot-tier trim.
+                   THEN: DR drill against canonical + Redis-loss verification
+                   (~6h ops session) after backup recovery is clean.
+2026-05-07 PM    → Promote [3.1.16] from DRAFT to SHIPPED only after
+                   OPS-BACKUP-001 + DR drill + Redis-loss verification pass
 
 POST-[3.1.16] roadmap:
 2026-05-12 →    [3.1.17] Stage 1+2 — Binance signing unification through NT-core's
