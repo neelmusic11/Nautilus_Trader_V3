@@ -7,7 +7,7 @@ _Single canonical document for WS-3. Supersedes:_
 - All Phase A/B/2-6 nomenclature in `HANDOVER_2026-05-03.md` §3-§5 (operational shorthand only; the §4 Phase 1-7 numbering below is canonical)
 - The "WS-3 Phase 1-6" table in `BUILD_PROCESS.md` line ~340 (CachePostgresAdapter roadmap; superseded by §4 of this doc)
 
-_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped. Updated 2026-05-04 with §0.3.1 logging operational fixes shipped during the soak window. Updated 2026-05-06 with OPS-BACKUP-001 after `nt-v3-backup-scheduler` cron silence was reported._
+_Authored 2026-05-02 after the Patch 05 canary attempt uncovered a deeper NT-core gap. Restructured 2026-05-03 with §0 decision log + production-readiness gate after fleet rollout shipped. Updated 2026-05-04 with §0.3.1 logging operational fixes shipped during the soak window. Updated 2026-05-06 with OPS-BACKUP-001 after `nt-v3-backup-scheduler` cron silence was reported, and OPS-CDC-LAG-001 after a CDC translator lag/error check was requested._
 
 ---
 
@@ -96,6 +96,25 @@ Required work queue:
 5. Verify backup freshness and successful `hot-tier-trim` completion after recovery.
 6. Add or adjust monitoring so scheduler cron silence pages as a real data-protection incident, not cosmetic container health.
 
+### 0.3.3 — OPS-CDC-LAG-001: CDC translator lag/error audit (added 2026-05-06)
+
+| Field | Value |
+|---|---|
+| Severity | P1 production observability / recovery-confidence blocker until scoped |
+| Reported fact | CDC translator lag/error check requested; exact error window, affected streams, and recovery state must be established from runtime evidence |
+| Impact | Canonical NT-core tables can lag or miss events, weakening bridge-vs-canonical reconciliation, DR replay confidence, and translator-lag alert credibility |
+| Gate effect | `[3.1.16]` cannot be finalized with an unexplained active translator lag/error; if historical and recovered, document RCA + bounded impact |
+| Status | TODO — inspect translator logs, Redis stream lag, PG canonical freshness, and alert path |
+
+Required work queue:
+
+1. Capture `nt-v3-cdc-translator` health, restart history, and logs around the reported lag/error window.
+2. Measure Redis stream lag and pending/acked state for every live strategy stream, not just container health.
+3. Query translator failure counters/log markers and canonical table max timestamps for `"order"`, `"order_event"`, `"position"`, `"trade"`, and account tables.
+4. Cross-check canonical freshness against bridge tables (`live_trades`, `order_events`) for recent strategy activity.
+5. Verify the health-monitor translator-lag alert threshold/path fires on real lag and clears after catch-up.
+6. Record RCA, affected time range, missed/delayed rows if any, and recovery verification evidence.
+
 ### 0.4 — Phase status table (canonical 1-7 numbering)
 
 | Phase | Description | Status | Disposition |
@@ -121,6 +140,7 @@ The remaining work fits into three buckets — KEEP (gate items + cheap wins), K
 | 24h fleet-wide soak | Without it, slow leaks (memory growth, stale connections) go undetected | passive (running) |
 | DR drill against canonical schema | Untested backup = no backup. Canonical tables are now part of production state | ~4h |
 | Backup-scheduler cron outage remediation + missed-backup recovery | Missed backups are a data-protection incident; missed hot-tier trim can become a disk-fill outage | ~1-2h diagnosis + backfill; verify before gate |
+| CDC translator lag/error audit + recovery verification | Canonical tables are the recovery/reconciliation evidence layer; unexplained lag breaks trust in replay and alerts | ~1h diagnosis + evidence capture |
 | Translator handler-failure metric/alert | Soak watcher caught two silent-drop bugs today (heartbeat, CryptoPerpetual). Without this, future drops go undetected | ~1.5h |
 | Redis disk-growth alert | `autotrim_mins=60` not foolproof; AOF rewrite can balloon. Disk-fill = outage | ~1h |
 | 7 pre-existing test failures triage | Red CI = broken quality gate | ~4h |
@@ -180,10 +200,13 @@ Updated 2026-05-04: AM block was consumed by the operational fixes in §0.3.1 (c
                    scheduler cron not firing since 2026-05-02 19:12 UTC
 2026-05-06       → FIRST: OPS-BACKUP-001 recovery — restore scheduler cron,
                    backfill/verify missed backups, verify hot-tier trim.
+                   ALSO: OPS-CDC-LAG-001 — scope CDC translator lag/error,
+                   verify Redis stream lag, canonical freshness, and alert clear.
                    THEN: DR drill against canonical + Redis-loss verification
                    (~6h ops session) after backup recovery is clean.
 2026-05-07 PM    → Promote [3.1.16] from DRAFT to SHIPPED only after
-                   OPS-BACKUP-001 + DR drill + Redis-loss verification pass
+                   OPS-BACKUP-001 + OPS-CDC-LAG-001 + DR drill +
+                   Redis-loss verification pass
 
 POST-[3.1.16] roadmap:
 2026-05-12 →    [3.1.17] Stage 1+2 — Binance signing unification through NT-core's

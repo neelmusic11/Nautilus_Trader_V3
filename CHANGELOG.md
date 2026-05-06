@@ -13,6 +13,8 @@ Dates: UTC
 
 **Status update 2026-05-06** — OPS-BACKUP-001 added to the work queue: `nt-v3-backup-scheduler` cron has not fired since 2026-05-02 19:12 UTC, causing ~3 days of missed backups plus missed `hot-tier-trim`. This supersedes the older "backup-scheduler cosmetic unhealthy" classification in `WS3_OPTION_E_PLAN.md`; `[3.1.16]` is blocked until scheduler recovery, missed-backup verification, hot-tier-trim verification, DR drill, and Redis-loss rehearsal are complete.
 
+**Status update 2026-05-06** — OPS-CDC-LAG-001 added to the work queue: audit the reported CDC translator lag/error, including Redis stream lag, pending/acked state, canonical table freshness, bridge-vs-canonical parity, and health-monitor alert behavior. `[3.1.16]` cannot be finalized while an active translator lag/error remains unexplained.
+
 ### Gate verification snapshot at draft time
 
 | §0.3 gate item | Status |
@@ -64,14 +66,16 @@ A separate incident during the day required Binance Demo API key rotation:
 - **5 stale-EXTERNAL spot positions on Binance demo** (AXL/BLUR/FIL/STRK/ZRO) — venue-side coins held by ns4dca's historical lineage but >24h outside the cold-start adoption SQL's lookback. Operator decision pending: re-claim via hardened SQL ([3.1.17]+) or manually close on venue. Bug-class that produced these orphans is fixed (see §0.3.1 items 1+5).
 - **NT-core's `manage_stop=True` graceful-flatten path bypasses the SDK step-quantizer** — at 11:17:31 UTC restart, BABY+LA MARKET_EXIT orders rejected with -1013 LOT_SIZE because NT-core's internal close uses `instrument.make_qty()` not our step-aware helper. Bounded effect (~15min boot-time noise per restart with non-step-aligned positions); does not affect ongoing trading. Tracked for `[3.1.17]+`.
 - **OPS-BACKUP-001 backup-scheduler cron outage** — `nt-v3-backup-scheduler` cron not firing since 2026-05-02 19:12 UTC; ~3 days missed backups plus missed `hot-tier-trim`. Promoted from "cosmetic unhealthy" to production-hardening blocker; tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.2.
+- **OPS-CDC-LAG-001 CDC translator lag/error audit** — translator lag/error check requested; exact window, affected streams, canonical freshness, and alert behavior still need evidence. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.3.
 
 ### Pending for finalization
 
 After OPS-BACKUP-001 recovery and the 2026-05-06 ops session:
 1. Restore `nt-v3-backup-scheduler` cron, backfill/verify missed backup jobs where safe, and verify `hot-tier-trim` completes.
-2. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop).
-3. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop).
-4. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet".
+2. Audit OPS-CDC-LAG-001: confirm or clear the reported CDC translator lag/error with Redis stream, canonical PG, bridge parity, and alert-path evidence.
+3. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop).
+4. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop).
+5. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet".
 
 ---
 
