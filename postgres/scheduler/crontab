@@ -8,8 +8,9 @@
 # uniform job-locking (flock -n), privilege-drop (su-exec 1000:1000), and
 # per-job log redirect to /opt/nt-v3/logs/backups/<JOB_NAME>.log.
 
-# busybox crond honors KEY=value lines at file head — pass DOCKER_HOST,
-# NUI_HOST, NUI_PORT through to cron jobs (otherwise busybox strips most env).
+# Defaults for humans/manual shells. Cron job lines below pass required env
+# explicitly as VAR=value prefixes; this avoids relying on BusyBox crond's
+# environment propagation behavior for critical backup paths.
 DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375
 NUI_HOST=nt-v3-manager
 NUI_PORT=8095
@@ -21,16 +22,16 @@ NUI_PORT=8095
 */5 * * * * touch /tmp/crond.alive
 
 # pgBackRest weekly full backup (Sunday 03:00 UTC)
-0 3 * * 0 /opt/scheduler-run.sh pgbackrest-full docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
+0 3 * * 0 DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh pgbackrest-full docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 backup --type=full
 
 # pgBackRest daily differential with auto-escalate to full if last full > 8 d
 # (Mon-Sat 03:00 UTC)
-0 3 * * 1-6 /opt/scheduler-run.sh pgbackrest-diff /opt/nt-v3/scripts/pgbackrest-diff-with-escalation.sh
+0 3 * * 1-6 DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh pgbackrest-diff /opt/nt-v3/scripts/pgbackrest-diff-with-escalation.sh
 
 # pg_dump tiers (existing logic — hits manager API at NUI_HOST:NUI_PORT)
-0 * * * * /opt/scheduler-run.sh pg-backup-hourly /opt/nt-v3/scripts/pg-backup.sh hourly
-30 0 * * * /opt/scheduler-run.sh pg-backup-daily /opt/nt-v3/scripts/pg-backup.sh daily
-0 2 * * 0 /opt/scheduler-run.sh pg-backup-weekly /opt/nt-v3/scripts/pg-backup.sh weekly
+0 * * * * NUI_HOST=nt-v3-manager NUI_PORT=8095 /opt/scheduler-run.sh pg-backup-hourly /opt/nt-v3/scripts/pg-backup.sh hourly
+30 0 * * * NUI_HOST=nt-v3-manager NUI_PORT=8095 /opt/scheduler-run.sh pg-backup-daily /opt/nt-v3/scripts/pg-backup.sh daily
+0 2 * * 0 NUI_HOST=nt-v3-manager NUI_PORT=8095 /opt/scheduler-run.sh pg-backup-weekly /opt/nt-v3/scripts/pg-backup.sh weekly
 
 # WS-1 Stage 4 v3 — Cold-tier CSV+zstd writer (daily 02:00 UTC).
 # Runs BEFORE pgbackrest at 03:00 so cold-tier writes complete first
@@ -46,14 +47,14 @@ NUI_PORT=8095
 # verify-before-destroy CTE that LEFT JOINs cold_archive_log. The 3.5 h
 # gap from 02:00 cold-archive lets the 04:00 freshness-check Telegram-
 # alert any silent writer failure before trim attempts a DELETE.
-30 5 * * * /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh --real
+30 5 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh --real
 
 # Disk-pressure circuit breaker (every 30 min)
-*/30 * * * * /opt/scheduler-run.sh disk-watch /opt/nt-v3/scripts/disk-watch.sh
+*/30 * * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 DISK_WATCH_MOUNT=/opt/nt-v3 /opt/scheduler-run.sh disk-watch /opt/nt-v3/scripts/disk-watch.sh
 
 # Backup-freshness self-check (daily 04:00 UTC; alerts via Telegram if
 # full > 14 d or diff > 2 d — defense against silent backup-not-firing).
-0 4 * * * /opt/scheduler-run.sh backup-freshness /opt/nt-v3/scripts/backup-freshness-check.sh
+0 4 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh backup-freshness /opt/nt-v3/scripts/backup-freshness-check.sh
 
 # Weekly logrotate (Sunday 04:30 UTC, after weekly full + freshness check).
 # Runs as root since logrotate touches files owned by 1000:1000 and needs

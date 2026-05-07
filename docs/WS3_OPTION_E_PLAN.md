@@ -85,16 +85,34 @@ The 24h Phase 5 soak (opened 2026-05-03 11:02 UTC) uncovered four production-rel
 | Reported fact | `nt-v3-backup-scheduler` cron has not fired since 2026-05-02 19:12 UTC |
 | Impact | ~3 days of missed backups plus missed `hot-tier-trim` execution |
 | Gate effect | Supersedes the prior "cosmetic unhealthy" classification; `[3.1.16]` cannot be finalized until recovery is verified |
-| Status | TODO — restore scheduler, backfill/verify backups, verify hot-tier trim |
+| Status | FIXED 2026-05-07 — scheduler restored; hourly/daily backups, disk-watch, and cold-archive firing again; hot-tier-trim next scheduled verification still pending |
+
+RCA:
+
+1. `postgres/scheduler/crontab` was bind-mounted directly onto BusyBox's spool as a host-owned `1000:1000` / `0664` file. BusyBox `crond` silently ignored it; it only fired when the crontab was root-owned and mode `0600`.
+2. `scripts/validate-scheduler-crontab.sh` only checked that `crond` started. It did not prove the crontab was accepted and executed.
+3. The healthcheck correctly detected missing `/tmp/crond.alive`, but Docker does not restart containers merely because they are `unhealthy`; `restart: unless-stopped` only reacts to process exit.
+4. After the crontab started firing, the first hourly job still failed because critical network env (`NUI_HOST`, `NUI_PORT`, `DOCKER_HOST`, `DISK_WATCH_MOUNT`) was not safely available to every cron job. The crontab now prefixes each affected command with the env it needs.
+5. The first recovered cold-archive cron run at 2026-05-07 02:00 UTC fired but failed 23/24 partitions because existing archive directories were owned by `nobody:nogroup`. The root write-probe only checked `$COLD_ROOT`, not existing partition directories. Live ownership was repaired to `1000:1000`, and `cold-archive.sh` now fails fast with rc=4 if any existing archive directory is not writable by the scheduler runtime user.
+
+Recovery evidence:
+
+- Live scheduler runtime crontab is copied into `/var/spool/cron/crontabs/root` as `root:root` / `0600`.
+- `/tmp/crond.alive` is fresh and the container healthcheck is `healthy`.
+- `pg-backup-hourly` succeeded from cron every hour through 2026-05-07 03:00:59 UTC.
+- `pg-backup-daily` succeeded from cron at 2026-05-07 00:30:58 UTC.
+- `disk-watch` succeeded from cron every 30 minutes through 2026-05-07 03:00 UTC.
+- `cold-archive` succeeded through the scheduler wrapper at 2026-05-07 02:53:44 UTC with `attempted=24 succeeded=24 failed=0 rc=0` after ownership repair.
 
 Required work queue:
 
-1. Confirm scheduler container/process health, cron daemon status, and last successful job timestamps.
-2. Identify why cron stopped firing after 2026-05-02 19:12 UTC.
-3. Restore scheduled backup and `hot-tier-trim` execution.
-4. Manually run/backfill missed backup jobs where safe and record exact artifacts produced.
-5. Verify backup freshness and successful `hot-tier-trim` completion after recovery.
-6. Add or adjust monitoring so scheduler cron silence pages as a real data-protection incident, not cosmetic container health.
+1. DONE — Confirm scheduler container/process health, cron daemon status, and last successful job timestamps.
+2. DONE — Identify why cron stopped firing after 2026-05-02 19:12 UTC.
+3. DONE — Restore scheduled backup execution.
+4. DONE — Produce a fresh backup artifact after recovery.
+5. TODO — Verify the next scheduled `hot-tier-trim` completes after recovery (next scheduled 2026-05-07 05:30 UTC).
+6. DONE — Harden monitoring/self-heal path so stale heartbeat exits PID 1 and `restart: unless-stopped` can recover the container.
+7. DONE — Repair cold-archive bind-mount ownership and add fail-fast detection for non-writable existing archive directories.
 
 ### 0.3.3 — OPS-CDC-LAG-001: CDC translator lag/error audit (added 2026-05-06)
 

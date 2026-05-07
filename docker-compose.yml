@@ -437,7 +437,10 @@ services:
       # `df` reports the filesystem the path lives on.
       DISK_WATCH_MOUNT: /opt/nt-v3
     volumes:
-      - ./postgres/scheduler/crontab:/etc/crontabs/root:ro
+      # Mounted away from BusyBox's spool; the scheduler entrypoint copies it
+      # into /var/spool/cron/crontabs/root as root:root 0600. BusyBox crond
+      # silently ignores host bind-mounted operator-owned/group-writable files.
+      - ./postgres/scheduler/crontab:/opt/nt-v3/postgres/scheduler/crontab:ro
       - ./postgres/scheduler/logrotate.conf:/etc/logrotate.conf:ro
       - ./scripts:/opt/nt-v3/scripts:ro
       - ./secrets:/opt/nt-v3/secrets:ro
@@ -459,9 +462,10 @@ services:
     healthcheck:
       # B6 (silent backup-not-firing) defense: heartbeat at line `*/5
       # touch /tmp/crond.alive` keeps mtime fresh while crond is alive.
-      # If crond stalls or dies, mtime exceeds 10 min → healthcheck fails
-      # → container marked unhealthy → restart: unless-stopped resurrects.
-      test: ["CMD-SHELL", "find /tmp/crond.alive -mmin -10 | grep -q . || exit 1"]
+      # If crond stalls while PID 1 remains alive, Docker will not restart the
+      # container on `unhealthy` alone. Kill PID 1 on stale heartbeat so the
+      # `restart: unless-stopped` policy performs the intended resurrection.
+      test: ["CMD-SHELL", "find /tmp/crond.alive -mmin -10 | grep -q . || { echo 'stale crond heartbeat'; kill -TERM 1; exit 1; }"]
       interval: 60s
       timeout: 5s
       start_period: 5m
@@ -711,4 +715,3 @@ services:
 # host bind-mount at ./data/postgres/. Rollback: re-add `volumes:` block
 # with `postgres_data: { name: nt-v3-postgres-data }` and swap the
 # postgres service's mount line back.
-

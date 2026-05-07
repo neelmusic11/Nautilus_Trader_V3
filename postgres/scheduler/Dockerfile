@@ -42,7 +42,7 @@ RUN apk add --no-cache \
         postgresql16-client \
         zstd \
         jq \
-    && mkdir -p /opt/nt-v3/logs/backups /var/spool/cron \
+    && mkdir -p /opt/nt-v3/logs/backups /opt/nt-v3/postgres/scheduler /var/spool/cron \
     && chown -R 1000:1000 /opt/nt-v3/logs
 
 # audit-3 F-SEC-2: alpine doesn't auto-create UID 1000 in /etc/passwd. Without
@@ -58,13 +58,18 @@ ENV TZ=UTC
 # scheduler-run.sh is the shared job wrapper (job-locking + privilege-drop +
 # structured logging). Cron lines call it instead of invoking commands
 # directly so locking and logging are uniform across all schedules.
+COPY entrypoint.sh /opt/scheduler-entrypoint.sh
 COPY scheduler-run.sh /opt/scheduler-run.sh
-RUN chmod 755 /opt/scheduler-run.sh
+RUN chmod 755 /opt/scheduler-entrypoint.sh /opt/scheduler-run.sh
 
-# Crontab and logrotate.conf are bind-mounted at runtime (see
-# docker-compose.yml) so schedule edits don't require image rebuilds.
+# The source crontab and logrotate.conf are bind-mounted at runtime (see
+# docker-compose.yml) so schedule edits don't require image rebuilds. The
+# entrypoint copies the source crontab into BusyBox's spool as root:root 0600;
+# crond silently ignores the host bind-mounted operator-owned file otherwise.
 
-# crond -f runs in foreground; -l 5 = log notice and above (skips noisy
-# "cron job started" lines but keeps "cron job exited" and parse errors);
+# crond -f runs in foreground; -l 8 keeps normal stdout quiet. Per-job output
+# is captured by scheduler-run.sh logs, and crontab parsing/execution is
+# covered by scripts/validate-scheduler-crontab.sh plus the health heartbeat.
 # -L /dev/stdout routes log output to stdout for `docker logs` capture.
-CMD ["crond", "-f", "-l", "5", "-L", "/dev/stdout"]
+ENTRYPOINT ["/opt/scheduler-entrypoint.sh"]
+CMD ["crond", "-f", "-l", "8", "-L", "/dev/stdout"]

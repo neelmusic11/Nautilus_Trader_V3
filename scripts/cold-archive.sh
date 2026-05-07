@@ -186,6 +186,25 @@ telegram_alert() {
         >/dev/null 2>&1 || log "WARN: Telegram alert failed (relay down?) — original msg: $msg"
 }
 
+validate_existing_archive_dirs_writable() {
+    local dir bad=0 shown=0
+    while IFS= read -r dir; do
+        if [ ! -w "$dir" ]; then
+            bad=$((bad + 1))
+            if [ "$shown" -lt 20 ]; then
+                log "FATAL: cold-archive directory not writable as uid=$(id -u) gid=$(id -g): $dir"
+                shown=$((shown + 1))
+            fi
+        fi
+    done < <(find "$COLD_ROOT" -type d -print 2>/dev/null || true)
+
+    if [ "$bad" -ne 0 ]; then
+        log "FATAL: $bad existing cold-archive directories are not writable; repair host ownership with scripts/setup-host-dirs.sh or chown -R 1000:1000 $COLD_ROOT (rc=4)"
+        telegram_alert "cold-archive has $bad non-writable archive dirs — repair ownership to 1000:1000"
+        exit 4
+    fi
+}
+
 # psql wrapper — bounded statement_timeout for safety (audit-4 F-AUDIT4-2).
 psql_q() {
     PGOPTIONS="-c statement_timeout=$PG_TIMEOUT_MS -c idle_in_transaction_session_timeout=$PG_TIMEOUT_MS" \
@@ -296,6 +315,7 @@ if ! ( touch "$PROBE" 2>/dev/null && rm -f "$PROBE" ); then
     telegram_alert "cold-archive root $COLD_ROOT not writable"
     exit 4
 fi
+validate_existing_archive_dirs_writable
 
 # Free-space check — refuse to start if < 2 GB free (heuristic; tunable).
 FREE_KB="$(df -P "$COLD_ROOT" | awk 'NR==2 {print $4}')"

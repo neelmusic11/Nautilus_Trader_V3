@@ -23,18 +23,47 @@ if [[ ! -f "$CRONTAB" ]]; then
     exit 2
 fi
 
-# Run busybox crond in debug mode against the crontab; capture output;
-# kill it after a few seconds (it would otherwise daemonize and idle).
-# Parse-time errors appear as "process error" / "bad" / "cannot parse" in
-# the debug output — grep for them.
+# Run BusyBox crond in debug mode against a runtime-shaped crontab; capture
+# output; kill it after a bounded wait. This intentionally mimics the
+# scheduler entrypoint: the host-mounted source is copied into BusyBox's spool
+# as root:root 0600. A direct bind-mount to /etc/crontabs/root can parse but be
+# silently ignored at runtime when the host file is operator-owned/group-
+# writable.
+#
+# To avoid running real backup commands in the disposable container, preserve
+# each schedule's first five fields but replace the command with ":". Add one
+# validator heartbeat line and prove crond executes at least one job.
+#
+# Parse-time errors appear as "process error" / "bad" / "cannot parse" in the
+# debug output — grep for them.
 OUTPUT=$(docker run --rm \
     --entrypoint /bin/sh \
-    -v "$CRONTAB:/etc/crontabs/root:ro" \
+    -v "$CRONTAB:/mnt/scheduler-crontab:ro" \
     alpine:3.20 \
-    -c 'crond -d 8 -f -L /dev/stdout 2>&1 &
-        sleep 2
-        kill %1 2>/dev/null || true
-        wait
+    -c 'set -eu
+        mkdir -p /var/spool/cron/crontabs
+        awk '"'"'
+            /^[[:space:]]*($|#)/ { print; next }
+            /^[A-Za-z_][A-Za-z0-9_]*=/ { print; next }
+            { print $1, $2, $3, $4, $5, ":" }
+        '"'"' /mnt/scheduler-crontab > /var/spool/cron/crontabs/root
+        printf "* * * * * touch /tmp/scheduler-crontab-validator.alive\n" >> /var/spool/cron/crontabs/root
+        chown root:root /var/spool/cron/crontabs/root
+        chmod 600 /var/spool/cron/crontabs/root
+        crond -f -l 0 -L /tmp/crond.log &
+        pid=$!
+        rc=42
+        for _ in $(seq 1 75); do
+            if [ -e /tmp/scheduler-crontab-validator.alive ]; then
+                rc=0
+                break
+            fi
+            sleep 1
+        done
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        cat /tmp/crond.log 2>/dev/null || true
+        exit "$rc"
        ' 2>&1 || true)
 
 # busybox crond's parse-error vocabulary
@@ -42,6 +71,12 @@ ERRORS=$(echo "$OUTPUT" | grep -iE 'process error|bad cmd|invalid|cannot parse|f
 if [[ -n "$ERRORS" ]]; then
     echo "ERROR: crontab parse errors detected:" >&2
     echo "$ERRORS" >&2
+    exit 1
+fi
+
+if ! echo "$OUTPUT" | grep -q 'scheduler-crontab-validator.alive'; then
+    echo "ERROR: crond did not execute the validator heartbeat from the runtime crontab" >&2
+    echo "$OUTPUT" >&2
     exit 1
 fi
 
@@ -59,5 +94,5 @@ if ! echo "$OUTPUT" | grep -qE 'crond.*started'; then
     exit 1
 fi
 
-echo "OK: crontab parsed without errors; $SCHEDULE_LINES schedule lines"
+echo "OK: crontab parsed and executed heartbeat; $SCHEDULE_LINES schedule lines"
 exit 0
