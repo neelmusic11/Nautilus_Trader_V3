@@ -122,16 +122,25 @@ Required work queue:
 | Reported fact | CDC translator lag/error check requested; exact error window, affected streams, and recovery state must be established from runtime evidence |
 | Impact | Canonical NT-core tables can lag or miss events, weakening bridge-vs-canonical reconciliation, DR replay confidence, and translator-lag alert credibility |
 | Gate effect | `[3.1.16]` cannot be finalized with an unexplained active translator lag/error; if historical and recovered, document RCA + bounded impact |
-| Status | TODO — inspect translator logs, Redis stream lag, PG canonical freshness, and alert path |
+| Status | ACTIVE INCIDENT FIXED 2026-05-07 — translator PG reconnect + Redis pending replay shipped; all production streams verified `pending=0` / `lag=0`; alert-path rehearsal still pending |
+
+2026-05-07 RCA + recovery:
+
+1. `nt-v3-cdc-translator` held one long-lived psycopg2 connection. Postgres restarted during the backup-scheduler recovery window, leaving the translator process alive with a closed PG connection.
+2. The main loop caught `psycopg2.InterfaceError: connection already closed`, slept 5s, then reused the same dead connection. This created the repeated CDC error loop reported from AT-V11.
+3. Messages delivered by `XREADGROUP` before commit/XACK remained in Redis' pending-entry list. The old loop only read `">"` new messages, so those pending entries were not replayed after a restart.
+4. Fix: `services/cdc-translator/translator.py` now reconnects closed PG connections, rolls back quietly when rollback itself hits a closed connection, drains this consumer's pending entries with stream id `0` before reading new `">"` messages, and debug-logs tombstoned pending entries without log flooding.
+5. Live mitigation: `nt-v3-cdc-translator` was restarted, then rebuilt/recreated with the patch. AT-V11 recovered from `pending=1,449,336` / `lag=0` after initial restart to `pending=0` / `lag=0` after the patched replay. NS4DCA, S1, and S1 V12 were also verified `pending=0` / `lag=0`.
+6. Canonical freshness after recovery: `"account_event"` updated at 2026-05-07 08:00:03 UTC. `"order"`, `"order_event"`, `"trade"`, and `"position"` had older max `created_at` values because no newer order/position lifecycle activity was observed in the bridge tables during the incident window (`live_trades` max activity 2026-05-06 09:03:22 UTC, `order_events` max 2026-05-05 06:00:02 UTC).
 
 Required work queue:
 
-1. Capture `nt-v3-cdc-translator` health, restart history, and logs around the reported lag/error window.
-2. Measure Redis stream lag and pending/acked state for every live strategy stream, not just container health.
-3. Query translator failure counters/log markers and canonical table max timestamps for `"order"`, `"order_event"`, `"position"`, `"trade"`, and account tables.
-4. Cross-check canonical freshness against bridge tables (`live_trades`, `order_events`) for recent strategy activity.
-5. Verify the health-monitor translator-lag alert threshold/path fires on real lag and clears after catch-up.
-6. Record RCA, affected time range, missed/delayed rows if any, and recovery verification evidence.
+1. DONE — Capture `nt-v3-cdc-translator` health, restart history, and logs around the reported lag/error window.
+2. DONE — Measure Redis stream lag and pending/acked state for every live strategy stream, not just container health.
+3. DONE — Query translator failure markers and canonical table max timestamps for `"order"`, `"order_event"`, `"position"`, `"trade"`, and account tables.
+4. DONE — Cross-check canonical freshness against bridge tables (`live_trades`, `order_events`) for recent strategy activity.
+5. TODO — Verify the health-monitor translator-lag alert threshold/path fires on real lag and clears after catch-up.
+6. DONE — Record RCA, affected time range, missed/delayed rows if any, and recovery verification evidence.
 
 ### 0.4 — Phase status table (canonical 1-7 numbering)
 

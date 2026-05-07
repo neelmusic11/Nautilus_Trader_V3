@@ -17,6 +17,8 @@ Dates: UTC
 
 **Status update 2026-05-07** — OPS-BACKUP-001 scheduler recovery shipped. RCA: BusyBox `crond` silently ignored the host-owned/group-writable bind-mounted crontab; the validator only proved crond startup, not execution; Docker does not restart a container merely because it is `unhealthy`; cron-fired backup jobs needed explicit network env; and the first recovered cold-archive cron run hit stale `nobody:nogroup` partition-directory ownership. Fix: scheduler entrypoint now copies the source crontab into BusyBox's spool as `root:root` / `0600`, healthcheck exits PID 1 on stale heartbeat, crontab commands carry required env prefixes, validator proves heartbeat execution, and `cold-archive.sh` fails fast if existing archive directories are not writable by UID/GID `1000:1000`.
 
+**Status update 2026-05-07** — OPS-CDC-LAG-001 active incident fixed. RCA: the CDC translator reused one psycopg2 connection after Postgres restarted, then kept retrying with `connection already closed`; Redis pending entries also stayed behind because the old loop only read `">"` new messages. Fix: translator now reconnects closed PG connections, replays this consumer's pending entries before new messages, and avoids log flooding on tombstoned pending entries. Live recovery verified all four production streams at `pending=0` / `lag=0` after the rebuilt translator was deployed.
+
 ### Gate verification snapshot at draft time
 
 | §0.3 gate item | Status |
@@ -24,7 +26,7 @@ Dates: UTC
 | All 4 strategies on Redis MsgBus | ✅ holding (Phase 5 / `[3.1.14]`) |
 | 24h fleet-wide soak | ✅ closed clean 2026-05-04 11:02 UTC |
 | Stablecoin filter 0 rows continuous | ✅ verified continuous |
-| Translator lag < 60s sustained | ✅ verified (lag=0 across all 4 streams) |
+| Translator lag < 60s sustained | ✅ restored 2026-05-07 — all 4 streams `pending=0` / `lag=0` after OPS-CDC-LAG-001 fix |
 | Telegram alerts wired | ✅ shipped |
 | **WS-1 Stage 2 hot-tier real-trim cron fired and verified** | 🚨 BLOCKED — scheduler recovered; next scheduled `hot-tier-trim` verification pending at 2026-05-07 05:30 UTC |
 | F-3 Ed25519 signing fix | ✅ shipped |
@@ -68,13 +70,13 @@ A separate incident during the day required Binance Demo API key rotation:
 - **5 stale-EXTERNAL spot positions on Binance demo** (AXL/BLUR/FIL/STRK/ZRO) — venue-side coins held by ns4dca's historical lineage but >24h outside the cold-start adoption SQL's lookback. Operator decision pending: re-claim via hardened SQL ([3.1.17]+) or manually close on venue. Bug-class that produced these orphans is fixed (see §0.3.1 items 1+5).
 - **NT-core's `manage_stop=True` graceful-flatten path bypasses the SDK step-quantizer** — at 11:17:31 UTC restart, BABY+LA MARKET_EXIT orders rejected with -1013 LOT_SIZE because NT-core's internal close uses `instrument.make_qty()` not our step-aware helper. Bounded effect (~15min boot-time noise per restart with non-step-aligned positions); does not affect ongoing trading. Tracked for `[3.1.17]+`.
 - **OPS-BACKUP-001 backup-scheduler cron outage** — fixed 2026-05-07. Fresh hourly backups verified every hour through 2026-05-07 03:00:59 UTC; daily backup verified at 2026-05-07 00:30:58 UTC; disk-watch verified through 2026-05-07 03:00 UTC; cold-archive rerun verified `attempted=24 succeeded=24 failed=0 rc=0` at 2026-05-07 02:53:44 UTC after ownership repair. Next remaining check is the next scheduled `hot-tier-trim`. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.2.
-- **OPS-CDC-LAG-001 CDC translator lag/error audit** — translator lag/error check requested; exact window, affected streams, canonical freshness, and alert behavior still need evidence. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.3.
+- **OPS-CDC-LAG-001 CDC translator lag/error audit** — active `connection already closed` loop fixed 2026-05-07. Rebuilt translator verified all 4 streams `pending=0` / `lag=0`; remaining follow-up is health-monitor alert-path rehearsal. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.3.
 
 ### Pending for finalization
 
 After OPS-BACKUP-001 recovery and the 2026-05-06 ops session:
 1. Verify the next scheduled `hot-tier-trim` completes after the scheduler recovery (next scheduled 2026-05-07 05:30 UTC).
-2. Audit OPS-CDC-LAG-001: confirm or clear the reported CDC translator lag/error with Redis stream, canonical PG, bridge parity, and alert-path evidence.
+2. Complete OPS-CDC-LAG-001 alert-path rehearsal: confirm health-monitor translator-lag alert fires on real lag and clears after catch-up.
 3. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop).
 4. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop).
 5. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet".

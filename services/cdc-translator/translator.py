@@ -32,6 +32,7 @@ REDIS_PORT = int(os.environ.get("REDIS_PORT", "6379"))
 GROUP = os.environ.get("CDC_CONSUMER_GROUP", "cdc-translator")
 CONSUMER = os.environ.get("CDC_CONSUMER_NAME", "translator-1")
 LAG_ALERT_SECS = int(os.environ.get("CDC_LAG_ALERT_SECS", "60"))
+BATCH_COUNT = int(os.environ.get("CDC_BATCH_COUNT", "100"))
 STREAM_PATTERN = os.environ.get(
     "CDC_STREAM_PATTERN", "nautilus_msgbus:*:msgbus:stream"
 )
@@ -97,13 +98,54 @@ def heartbeat() -> None:
     HEARTBEAT_PATH.write_text(str(time.time()))
 
 
+def pg_connection_closed(conn) -> bool:
+    return conn is None or getattr(conn, "closed", 1) != 0
+
+
+def rollback_quietly(conn) -> None:
+    if conn is None:
+        return
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+
+
+def close_quietly(conn) -> None:
+    if conn is None:
+        return
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def ensure_pg_connection(conn):
+    if not pg_connection_closed(conn):
+        return conn
+    close_quietly(conn)
+    log.warning("[cdc] PG connection closed; reconnecting")
+    return pg.connect()
+
+
+def stream_read_args(streams: Iterable[bytes], stream_id: bytes) -> dict[bytes, bytes]:
+    return {s: stream_id for s in streams}
+
+
 # ─── Main consume loop ──────────────────────────────────────────────────────
 
-def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple[int, int]:
+def consume_once(
+    r: redis.Redis,
+    conn,
+    streams_arg: dict[bytes, bytes],
+    *,
+    block_ms: int = 5000,
+    count: int = BATCH_COUNT,
+) -> tuple[int, int]:
     """Consume one batch of messages. Returns (acked, failed)."""
     entries = r.xreadgroup(
         GROUP, CONSUMER, streams_arg,
-        block=5000, count=100,
+        block=block_ms, count=count,
     )
     if not entries:
         return 0, 0
@@ -122,11 +164,18 @@ def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple
             topic_bytes = fields.get(b"topic")
             payload_bytes = fields.get(b"payload")
             if topic_bytes is None or payload_bytes is None:
-                log.warning(
-                    "[cdc] malformed message stream=%s id=%s fields=%s",
-                    stream, msg_id, list(fields.keys()),
-                )
+                if fields:
+                    log.warning(
+                        "[cdc] malformed message stream=%s id=%s fields=%s",
+                        stream, msg_id, list(fields.keys()),
+                    )
+                else:
+                    log.debug(
+                        "[cdc] acking tombstoned pending message stream=%s id=%s",
+                        stream, msg_id,
+                    )
                 ack_ids.setdefault(stream, []).append(msg_id)
+                acked += 1
                 continue
             topic = topic_bytes.decode()
             if is_skip_topic(topic):
@@ -159,14 +208,14 @@ def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple
                 # Savepoint manipulation itself failed — likely a connection
                 # error. Bail out, reset, retry the whole batch.
                 log.exception("[cdc] savepoint plumbing failed; rolling back batch")
-                conn.rollback()
+                rollback_quietly(conn)
                 return 0, failed
 
     try:
         conn.commit()
     except Exception:
         log.exception("[cdc] commit failed; rolling back batch (will redeliver)")
-        conn.rollback()
+        rollback_quietly(conn)
         return 0, failed
 
     for stream, ids in ack_ids.items():
@@ -177,9 +226,10 @@ def consume_once(r: redis.Redis, conn, streams_arg: dict[bytes, bytes]) -> tuple
 
 def main_loop():
     r = make_redis()
-    conn = pg.connect()
+    conn = None
     streams: list[bytes] = []
-    streams_arg: dict[bytes, bytes] = {}
+    new_streams_arg: dict[bytes, bytes] = {}
+    pending_streams_arg: dict[bytes, bytes] = {}
     last_discovery = 0.0
 
     log.info("[cdc] starting (group=%s consumer=%s pattern=%s)",
@@ -187,6 +237,8 @@ def main_loop():
 
     while True:
         try:
+            conn = ensure_pg_connection(conn)
+
             # Periodic stream rediscovery (new strategy may have come online).
             now = time.monotonic()
             if now - last_discovery > DISCOVERY_INTERVAL_SECS or not streams:
@@ -197,7 +249,8 @@ def main_loop():
                              [s.decode() for s in new_streams])
                     ensure_consumer_groups(r, new_streams)
                     streams = new_streams
-                    streams_arg = {s: b">" for s in streams}
+                    new_streams_arg = stream_read_args(streams, b">")
+                    pending_streams_arg = stream_read_args(streams, b"0")
                 last_discovery = now
 
             heartbeat()
@@ -207,23 +260,30 @@ def main_loop():
                 time.sleep(2)
                 continue
 
-            acked, failed = consume_once(r, conn, streams_arg)
+            # Drain this consumer's pending entries first. A PG disconnect
+            # after XREADGROUP but before XACK leaves events in Redis' PEL;
+            # reading only ">" would skip those indefinitely.
+            acked, failed = consume_once(
+                r, conn, pending_streams_arg, block_ms=1, count=BATCH_COUNT
+            )
+            if acked > 0 or failed > 0:
+                log.info("[cdc] pending batch acked=%d failed=%d", acked, failed)
+                continue
+
+            acked, failed = consume_once(r, conn, new_streams_arg)
             if acked > 0 or failed > 0:
                 log.info("[cdc] batch acked=%d failed=%d", acked, failed)
         except redis.ConnectionError:
             log.exception("[cdc] redis connection error; reconnecting in 5s")
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            rollback_quietly(conn)
             time.sleep(5)
             r = make_redis()
         except Exception as exc:  # noqa: BLE001
             log.exception("[cdc] unexpected error; pausing 5s: %s", exc)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            if pg_connection_closed(conn):
+                conn = None
+            else:
+                rollback_quietly(conn)
             time.sleep(5)
 
 
