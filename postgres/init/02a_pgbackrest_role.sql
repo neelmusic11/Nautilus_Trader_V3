@@ -24,6 +24,10 @@ DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'postgres') THEN
         CREATE ROLE postgres WITH LOGIN SUPERUSER REPLICATION;
+    ELSE
+        -- Role exists but may lack required attributes (e.g. after a restore
+        -- or manual role creation without full privileges). Enforce them.
+        ALTER ROLE postgres WITH LOGIN SUPERUSER REPLICATION;
     END IF;
 END
 $$;

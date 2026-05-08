@@ -455,7 +455,7 @@ def check_stablecoin_canary() -> None:
                 cur.execute("""
                     SELECT instrument_id
                       FROM "position"
-                     WHERE instrument_id ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$'
+                     WHERE split_part(instrument_id, '.', 1) ~* '(USDT|USDC|BUSD|FDUSD|TUSD)$'
                        AND closing_order_id IS NULL
                 """)
                 rows = cur.fetchall()

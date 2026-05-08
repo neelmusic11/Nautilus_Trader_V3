@@ -143,14 +143,12 @@ The `release.yml` workflow has been authored but never executed end-to-end. The 
 | Image push hits rate limits | Free-tier GHCR pulls/pushes throttled | Authenticate via `GITHUB_TOKEN`; not a real concern at our scale |
 | Wheel SHA mismatch in GitHub Release | `actions/upload-release-asset` clobbered an in-flight asset | Re-run with `--clobber` (already in workflow) |
 
-If the first tag fails: **delete the tag**, fix the workflow, retag.
+If the first tag fails: **keep the failed tag immutable** — deleting and re-pushing the same tag rewrites history and confuses consumers that already fetched it. Fix the workflow, then publish a new patch or rc tag instead.
 
 ```bash
-git push --delete origin v3.1.16
-git tag -d v3.1.16
 # fix release.yml, commit, push to main
-git tag -a v3.1.16 -m "..."
-git push origin v3.1.16
+git tag -a v3.1.16-rc1 -m "retry: fix release workflow"
+git push origin v3.1.16-rc1
 ```
 
 The DRAFT CHANGELOG entry is your safety net — it stays DRAFT until a successful release end-to-end.

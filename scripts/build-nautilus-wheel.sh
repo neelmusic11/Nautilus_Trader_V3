@@ -27,6 +27,7 @@ esac
 
 OUT_DIR="$REPO_ROOT/runner/wheelhouse/$ARCH"
 mkdir -p "$OUT_DIR"
+rm -f "$OUT_DIR"/nautilus_trader-*.whl
 
 echo "[wheel] Building nautilus_trader wheel for arch=$ARCH"
 echo "[wheel] Output: $OUT_DIR/"

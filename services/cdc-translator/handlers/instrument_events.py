@@ -90,11 +90,11 @@ def handle(payload: dict, cur) -> None:
             "base_currency": base_ccy,
             "quote_currency": quote_ccy,
             "settlement_currency": settlement_ccy,
-            "price_precision": int(payload.get("price_precision") or 8),
+            "price_precision": _maybe_int(payload.get("price_precision")) or 8,
             "price_increment": str(payload.get("price_increment", "0")),
             "size_precision": _maybe_int(payload.get("size_precision")),
             "size_increment": _maybe_str(payload.get("size_increment")),
-            "is_inverse": bool(payload.get("is_inverse", False)),
+            "is_inverse": _maybe_bool(payload.get("is_inverse"), default=False),
             "multiplier": _maybe_str(payload.get("multiplier")),
             "lot_size": _maybe_str(payload.get("lot_size")),
             "max_quantity": _maybe_str(payload.get("max_quantity")),
@@ -120,6 +120,17 @@ def _maybe_int(v):
         return int(v)
     except (TypeError, ValueError):
         return None
+
+
+def _maybe_bool(v, *, default: bool = False) -> bool:
+    """Coerce payload value to bool, treating string 'false'/'0' correctly."""
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "0", "no", "")
+    return bool(v)
 
 
 def _maybe_str(v):

@@ -82,8 +82,9 @@ Operator   →  export GHCR_OWNER=<your-github-username-or-org>
               Use when: production deploy from a tagged release.
               Cost: ~1.5 GB pull (layered; only changed layers re-pulled).
 
-Operator   →  gh release download v3.x.y --pattern '*.whl' \
-(restricted)    --dir runner/wheelhouse/amd64/
+Operator   →  ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+(restricted)  gh release download v3.x.y --pattern "*${ARCH}*.whl" \
+                --dir "runner/wheelhouse/${ARCH}/"
               docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel runner
               Use when: GHCR unreachable (firewall, corporate policy).
               Cost: ~230 MB wheel download + ~2 min image build.

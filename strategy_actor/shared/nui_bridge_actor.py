@@ -2095,6 +2095,7 @@ class NUIBridgeActor(Actor):
                        AND COALESCE(wt.nt_position_id, '') <> ''
                        AND COALESCE(wt.nt_position_id, '') NOT LIKE '%%-EXTERNAL'
                        AND canonical.id = wt.nt_position_id
+                       AND canonical.strategy_id = wt.strategy_id
                        AND canonical.signed_qty = 0
                        AND canonical.ts_closed IS NOT NULL
                        AND canonical.ts_closed NOT IN ('', '0')

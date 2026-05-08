@@ -22,8 +22,9 @@ state and rollback paths see
   strategy's stream via `XREADGROUP` consumer group `cdc-translator`,
   decodes msgpack payloads, projects events into the canonical NT-core
   PG schema (`"order"`, `"position"`, `"trade"`, `"account_event"`).
-  Idempotent (`ON CONFLICT`); failed messages get ack'd to skip rather
-  than retried indefinitely.
+  Idempotent (`ON CONFLICT`); decode/validation failures are ack'd to
+  skip (non-retriable); DB/handler failures are left pending and replayed
+  on the next reconnect cycle.
 - **The bridge actor (in-process, per strategy)** keeps writing
   `live_trades` / WS-2 schema independently. Disjoint from the
   translator — no contention, no double-write. Either can fail without
@@ -53,7 +54,8 @@ observability and future-direction. Time to act is hours, not minutes.
 docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'redis|cdc-translator|s1-vd|ns4dca-ctl|s1-vd-v12-bidir|at-v11-ho'
 
 # Is the bridge still healthy? (production-trading proof of life)
-PGPASS=$(python3 -c 'import urllib.parse as u; print(u.urlparse(open("/home/neelesh/NT-V3/secrets/trading_ops_dsn.secret").read().strip()).password)')
+NT_V3=$(git rev-parse --show-toplevel)
+PGPASS=$(python3 -c "import urllib.parse as u; print(u.urlparse(open('$NT_V3/secrets/trading_ops_dsn.secret').read().strip()).password)")
 PGPASSWORD="$PGPASS" docker exec -i -e PGPASSWORD="$PGPASS" nt-v3-postgres \
   psql -U nt_trading_ops -d nt_trading -c "
     SELECT count(*) FROM live_trades WHERE status='open';"

@@ -67,7 +67,8 @@ snapshot() {
   redis_status=$(docker inspect nt-v3-redis --format '{{.State.Status}}' 2>/dev/null || echo missing)
   echo "redis_status=$redis_status" >> "$f"
 
-  translator_failed=$(docker logs --since 5m nt-v3-cdc-translator 2>&1 | grep -oE 'failed=[0-9]+' | awk -F= '{s+=$2} END{print s+0}')
+  translator_failed=$(docker logs --since 5m nt-v3-cdc-translator 2>&1 \
+    | awk 'match($0, /failed=([0-9]+)/, m) { s += m[1] } END { print s + 0 }')
   echo "translator_failed_5m=$translator_failed" >> "$f"
 }
 
@@ -93,18 +94,26 @@ echo "── Comparing pre vs post ──"
 
 pre_position=$(grep '^position_count=' "$SNAP_DIR/pre.txt" | cut -d= -f2)
 post_position=$(grep '^position_count=' "$SNAP_DIR/post.txt" | cut -d= -f2)
-if [[ "$post_position" -ge "$pre_position" ]]; then
-  chk "position rows: pre=$pre_position post=$post_position (≥ baseline)"
+if [[ "$pre_position" =~ ^[0-9]+$ && "$post_position" =~ ^[0-9]+$ ]]; then
+  if [[ "$post_position" -ge "$pre_position" ]]; then
+    chk "position rows: pre=$pre_position post=$post_position (≥ baseline)"
+  else
+    fail "position rows shrank: pre=$pre_position post=$post_position"
+  fi
 else
-  fail "position rows shrank: pre=$pre_position post=$post_position"
+  fail "position row counts unavailable (pre='$pre_position' post='$post_position') — psql query failed"
 fi
 
 pre_order=$(grep '^order_count=' "$SNAP_DIR/pre.txt" | cut -d= -f2)
 post_order=$(grep '^order_count=' "$SNAP_DIR/post.txt" | cut -d= -f2)
-if [[ "$post_order" -ge "$pre_order" ]]; then
-  chk "order rows: pre=$pre_order post=$post_order (≥ baseline)"
+if [[ "$pre_order" =~ ^[0-9]+$ && "$post_order" =~ ^[0-9]+$ ]]; then
+  if [[ "$post_order" -ge "$pre_order" ]]; then
+    chk "order rows: pre=$pre_order post=$post_order (≥ baseline)"
+  else
+    fail "order rows shrank: pre=$pre_order post=$post_order"
+  fi
 else
-  fail "order rows shrank: pre=$pre_order post=$post_order"
+  fail "order row counts unavailable (pre='$pre_order' post='$post_order') — psql query failed"
 fi
 
 # All 4 strategies must be running/healthy AFTER recovery

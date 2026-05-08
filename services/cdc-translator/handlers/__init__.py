@@ -25,6 +25,9 @@ from . import account_events, instrument_events, order_events, position_events
 
 log = logging.getLogger("cdc.dispatch")
 
+# Tracks event types seen without a handler — warn once per type, not per message.
+_SEEN_UNROUTED_TYPES: set[str] = set()
+
 # event class → handler.handle(payload, cur)
 TYPE_ROUTES: dict[str, callable] = {
     # Reference data — populates FK targets for position/trade/order
@@ -109,7 +112,13 @@ def dispatch(topic: str, payload: dict, cur) -> None:
 
     handler = TYPE_ROUTES.get(event_type)
     if handler is None:
-        log.debug("[cdc.dispatch] unrouted event type=%s topic=%s", event_type, topic)
+        if event_type not in _SEEN_UNROUTED_TYPES:
+            _SEEN_UNROUTED_TYPES.add(event_type)
+            log.warning(
+                "[cdc.dispatch] unrouted event type=%s (first occurrence) topic=%s "
+                "— canonical tables will not be updated for this type",
+                event_type, topic,
+            )
         return
 
     handler(payload, cur)

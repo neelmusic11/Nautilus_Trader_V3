@@ -258,7 +258,7 @@ Document the outcome (consistent with DR drill format — appends to `_OPS_LOG.m
   echo "         reconcile: zero stale rows.";
   echo "Operator: $(whoami)@$(hostname)";
   echo;
-} | tee -a /home/neelesh/NT-V3/docs/_OPS_LOG.md
+} | tee -a "$(git rev-parse --show-toplevel)/docs/_archive/_OPS_LOG.md"
 ```
 
 Then paste the same one-liner from `_OPS_LOG.md` into the `[3.1.16]` DRAFT entry's "Pending for finalization" → "Redis-loss rehearsal" line in `CHANGELOG.md` before promoting DRAFT to SHIPPED.
@@ -270,13 +270,13 @@ Then paste the same one-liner from `_OPS_LOG.md` into the `[3.1.16]` DRAFT entry
 `scripts/verify-redis-loss.sh` automates the pre/post snapshot diff. Run it before and after the rehearsal:
 
 ```bash
-cd /home/neelesh/NT-V3 && ./scripts/verify-redis-loss.sh --phase pre
+cd "$(git rev-parse --show-toplevel)" && ./scripts/verify-redis-loss.sh --phase pre
 ```
 
 (perform Phases 2-7 above)
 
 ```bash
-cd /home/neelesh/NT-V3 && ./scripts/verify-redis-loss.sh --phase post
+cd "$(git rev-parse --show-toplevel)" && ./scripts/verify-redis-loss.sh --phase post
 ```
 
 It compares the two snapshots and reports pass/fail. To capture the full output:

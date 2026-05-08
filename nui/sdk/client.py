@@ -1648,14 +1648,14 @@ class NautilusUIClient:
                 conn = self._conn()
                 if trade_row_id is not None:
                     row = conn.execute(
-                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id, entry_price FROM live_trades "
                         "WHERE strategy_id = ? AND id = ? "
                         "AND status = 'open' LIMIT 1",
                         (self.strategy_id, trade_row_id),
                     ).fetchone()
                 else:
                     row = conn.execute(
-                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id FROM live_trades "
+                        "SELECT id, symbol, venue, qty, pos_dir, nt_position_id, entry_price FROM live_trades "
                         "WHERE strategy_id = ? AND nt_position_id = ? "
                         "AND status = 'open' LIMIT 1",
                         (self.strategy_id, raw_ref),

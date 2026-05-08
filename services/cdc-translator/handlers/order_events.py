@@ -273,17 +273,38 @@ def _on_filled(p: dict, cur) -> None:
 
 def _on_terminal(p: dict, et: str, cur) -> None:
     status = et.replace("Order", "").upper()  # OrderCanceled → CANCELED
+    # Upsert: if the row is missing (out-of-order terminal before init/accepted),
+    # insert a minimal stub so the terminal status is never silently lost.
     cur.execute(
         """
-        UPDATE "order"
-           SET status = %(status)s,
-               ts_last = GREATEST(ts_last::bigint, %(ts_event)s::bigint)::text
-         WHERE id = %(client_order_id)s
+        INSERT INTO "order" (
+            id, trader_id, strategy_id, instrument_id, client_order_id,
+            account_id, order_type, order_side, quantity, time_in_force,
+            status, init_id, ts_init, ts_last
+        ) VALUES (
+            %(id)s, %(trader_id)s, %(strategy_id)s, %(instrument_id)s, %(client_order_id)s,
+            %(account_id)s, %(order_type)s, %(order_side)s, %(quantity)s, %(time_in_force)s,
+            %(status)s, %(init_id)s, %(ts_init)s, %(ts_last)s
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            status  = EXCLUDED.status,
+            ts_last = GREATEST("order".ts_last::bigint, EXCLUDED.ts_last::bigint)::text
         """,
         {
+            "id": p["client_order_id"],
+            "trader_id": p.get("trader_id"),
+            "strategy_id": p.get("strategy_id"),
+            "instrument_id": p.get("instrument_id"),
             "client_order_id": p["client_order_id"],
+            "account_id": p.get("account_id"),
+            "order_type": p.get("order_type") or "MARKET",
+            "order_side": p.get("order_side") or "BUY",
+            "quantity": _maybe_str(p.get("quantity")) or "0",
+            "time_in_force": p.get("time_in_force") or "GTC",
             "status": status,
-            "ts_event": str(p.get("ts_event", 0)),
+            "init_id": p.get("event_id") or p["client_order_id"],
+            "ts_init": str(p.get("ts_init", 0)),
+            "ts_last": str(p.get("ts_event", p.get("ts_init", 0))),
         },
     )
 

@@ -132,6 +132,41 @@ def _on_changed(p: dict, cur) -> None:
             "ts_event": str(p.get("ts_event", 0)),
         },
     )
+    if cur.rowcount == 0:
+        log.warning(
+            "[cdc.position] PositionChanged matched 0 rows for id=%s strategy=%s "
+            "— synthesizing PositionOpened row from available payload fields",
+            p.get("position_id"), p.get("strategy_id"),
+        )
+        _on_opened(p, cur)
+        # Retry the change update now that the row exists.
+        cur.execute(
+            """
+            UPDATE "position"
+               SET signed_qty = %(signed_qty)s,
+                   quantity = %(quantity)s,
+                   peak_qty = %(peak_qty)s,
+                   avg_px_open = %(avg_px_open)s,
+                   avg_px_close = %(avg_px_close)s,
+                   realized_return = %(realized_return)s,
+                   realized_pnl = %(realized_pnl)s,
+                   unrealized_pnl = %(unrealized_pnl)s,
+                   ts_last = GREATEST(ts_last::bigint, %(ts_event)s::bigint)::text
+             WHERE id = %(id)s
+            """,
+            {
+                "id": p["position_id"],
+                "signed_qty": _coerce_float(p.get("signed_qty"), 0.0),
+                "quantity": _maybe_str(p.get("quantity")) or "0",
+                "peak_qty": _maybe_str(p.get("peak_qty")) or "0",
+                "avg_px_open": _coerce_float(p.get("avg_px_open"), 0.0),
+                "avg_px_close": _coerce_float(p.get("avg_px_close")),
+                "realized_return": _coerce_float(p.get("realized_return")),
+                "realized_pnl": _maybe_str(p.get("realized_pnl")),
+                "unrealized_pnl": _maybe_str(p.get("unrealized_pnl")),
+                "ts_event": str(p.get("ts_event", 0)),
+            },
+        )
 
 
 def _on_closed(p: dict, cur) -> None:
@@ -162,6 +197,41 @@ def _on_closed(p: dict, cur) -> None:
             "ts_event": str(p.get("ts_event", 0)),
         },
     )
+    if cur.rowcount == 0:
+        log.warning(
+            "[cdc.position] PositionClosed matched 0 rows for id=%s strategy=%s "
+            "— synthesizing PositionOpened row then applying close",
+            p.get("position_id"), p.get("strategy_id"),
+        )
+        _on_opened(p, cur)
+        # Retry the close update now that the row exists.
+        cur.execute(
+            """
+            UPDATE "position"
+               SET ts_closed = %(ts_closed)s,
+                   closing_order_id = %(closing_order_id)s,
+                   avg_px_close = %(avg_px_close)s,
+                   realized_return = %(realized_return)s,
+                   realized_pnl = %(realized_pnl)s,
+                   duration_ns = %(duration_ns)s,
+                   signed_qty = COALESCE(%(signed_qty)s, signed_qty),
+                   quantity = COALESCE(%(quantity)s, quantity),
+                   ts_last = GREATEST(ts_last::bigint, %(ts_event)s::bigint)::text
+             WHERE id = %(id)s
+            """,
+            {
+                "id": p["position_id"],
+                "ts_closed": str(p.get("ts_closed", p.get("ts_event", 0))),
+                "closing_order_id": p.get("closing_order_id"),
+                "avg_px_close": _coerce_float(p.get("avg_px_close"), 0.0),
+                "realized_return": _coerce_float(p.get("realized_return")),
+                "realized_pnl": _maybe_str(p.get("realized_pnl")),
+                "duration_ns": _maybe_str(p.get("duration_ns")),
+                "signed_qty": _coerce_float(p.get("signed_qty")),
+                "quantity": _maybe_str(p.get("quantity")),
+                "ts_event": str(p.get("ts_event", 0)),
+            },
+        )
 
 
 def _maybe_str(v):

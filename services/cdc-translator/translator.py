@@ -188,8 +188,21 @@ def consume_once(
             try:
                 with pg.cursor(conn) as cur:
                     cur.execute(f"SAVEPOINT {sp}")
+                    # Decode first — malformed bytes are non-retriable; ACK to skip.
                     try:
                         payload = decode(payload_bytes)
+                    except Exception:
+                        cur.execute(f"RELEASE SAVEPOINT {sp}")
+                        log.exception(
+                            "[cdc] decode failed for topic=%s msg_id=%s — "
+                            "malformed payload, ack'd to skip",
+                            topic_bytes, msg_id,
+                        )
+                        ack_ids.setdefault(stream, []).append(msg_id)
+                        failed += 1
+                        continue
+                    # Dispatch — DB/handler failures are retriable; do NOT ACK.
+                    try:
                         dispatch(topic, payload, cur)
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
                         ack_ids.setdefault(stream, []).append(msg_id)
@@ -199,10 +212,9 @@ def consume_once(
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
                         log.exception(
                             "[cdc] handler failed for topic=%s msg_id=%s — "
-                            "rolled back to savepoint, ack'd to skip",
+                            "rolled back to savepoint, leaving pending for replay",
                             topic_bytes, msg_id,
                         )
-                        ack_ids.setdefault(stream, []).append(msg_id)
                         failed += 1
             except Exception:
                 # Savepoint manipulation itself failed — likely a connection
