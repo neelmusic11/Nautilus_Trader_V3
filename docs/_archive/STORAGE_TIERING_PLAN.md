@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # NT-V3 Storage Tiering — Implementation Plan
 
 _Architecture: see [STORAGE_TIERING.md](STORAGE_TIERING.md)_

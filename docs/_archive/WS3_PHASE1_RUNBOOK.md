@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # WS-3 Phase 1 Runbook — Enable NT-core CachePostgresAdapter on `ns4dca-ctl` canary
 
 > **🛑 SUPERSEDED 2026-05-02 — DO NOT FOLLOW THIS RUNBOOK.**

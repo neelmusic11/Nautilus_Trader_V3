@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # WS-1 Stage 2 + Stage 3 — Execution Plan (v2.6 — Docker-native scheduler, dual-proxy)
 
 _Status: **DESIGN — Stages 0-3 + 7 already shipped (commits e098d7c → 39b8090 → 6cc2537); v2.6 redesigns Stage 3g+3h ahead of Stage 8.**_

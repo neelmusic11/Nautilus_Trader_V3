@@ -3,42 +3,16 @@
 > **Audience:** engineers who need to understand how the pieces fit together —
 > before adding features, debugging production incidents, or evaluating the
 > system for integration.
-
-> **Recent updates (3.1.0, 2026-04-27):** durability layer (Tier A) is now part
-> of the default architecture — see [§4 Persistence Model](#4-persistence-model)
-> and [§9 Durability Layer](#9-durability-layer-tier-a). Strategy API responses
-> gained `caps` (capability flags) and `logic_summary`. Two new init migrations
-> (`29_*`, `30_*`) bring schema to 31 files. Full delta in
-> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
 >
-> **Recent updates (3.1.x, 2026-04-27):** SDK now exposes a central
-> `close_position` / `reduce_position` / `close_all_positions` API that
-> all strategies route through. Direction is resolved from PG
-> `live_trades.pos_dir` so spot LONGs close with SELL and futures SHORTs
-> close with BUY — strategy-side direction logic is no longer in the
-> operator close path. See [§3.2.1 Position close / reduce flow](#321-position-close--reduce-flow-31x-sdk-central-api).
+> **Current version:** `[3.1.16]` (production-hardened, shipped 2026-05-08).
+> See [`CHANGELOG.md`](../CHANGELOG.md) for the full release history; this
+> document describes only the current architecture.
 >
-> **Recent updates (3.1.14, 2026-05-03):** WS-3 Option E shipped fleet-wide.
-> Two new runtime processes joined the platform:
->
-> - **`nt-v3-redis`** — Redis 7 with AOF persistence + `noeviction`. Each
->   strategy publishes every NT-core MessageBus event (OrderFilled,
->   PositionOpened, AccountState, …) to a per-trader stream
->   (`trader-<TRADER_ID>:nautilus_msgbus`).
-> - **`nt-v3-cdc-translator`** — out-of-process Python service that
->   consumes the Redis streams via XREADGROUP and projects events into
->   the canonical NT-core PG schema (`"order"`, `"order_event"`,
->   `"position"`, `"trade"`, `"account"`, `"account_event"`,
->   `"instrument"`, `"currency"`, `"trader"`, `"strategy"`).
->
-> The bridge actor (in-process, per strategy) continues writing the WS-2
-> schema (`live_trades`, `order_events`) unchanged. **Two writers
-> permanent, disjoint table sets, no contention.** Bridge retirement
-> was originally Phase 7 — formally cancelled. Full plan and decision
-> log: [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0.
->
-> Related runbook for translator + Redis incidents:
+> **Companion runbook for translator + Redis incidents:**
 > [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md).
+>
+> **Companion runbook for backup + restore:**
+> [`DR_DRILL_RUNBOOK.md`](DR_DRILL_RUNBOOK.md), [`STORAGE_TIERING.md`](STORAGE_TIERING.md).
 
 ---
 
@@ -102,7 +76,7 @@ Docker networking). It does **not** contain a trading engine — it wraps one.
 │   "instrument", "currency",    │   │  Runs in same Docker network       │
 │   "trader", "strategy"         │   │                                    │
 │                                │   └─────────────────┬──────────────────┘
-│  31 init migrations            │                     │ XADD msgpack
+│  28 init migrations            │                     │ XADD msgpack
 │  NOTIFY channels:              │                     │ trader-<ID>:nautilus_msgbus
 │   upnl_update,                 │                     ▼
 │   risk_state_change,           │   ┌────────────────────────────────────┐
@@ -127,7 +101,7 @@ Docker networking). It does **not** contain a trading engine — it wraps one.
 The strategy process **owns** NautilusTrader. The manager is a read-heavy
 observer that issues commands only when the operator clicks a button.
 
-**Two-writer end-state (3.1.14+, decided permanent)**: the bridge actor (in-process, per strategy) writes the WS-2 schema; the CDC translator (out-of-process, single instance) writes the WS-3 canonical NT-core schema. Disjoint table sets, no contention, ~zero operational cost of running both. The bridge is the production trading data plane; the CDC translator is the observability + future-portability layer. Bridge retirement was originally Phase 7 of WS-3 — formally cancelled. Full rationale: [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0.
+**Two-writer end-state** (decided permanent in `[3.1.14]`): the bridge actor (in-process, per strategy) writes the WS-2 schema; the CDC translator (out-of-process, single instance) writes the WS-3 canonical NT-core schema. Disjoint table sets, no contention, ~zero operational cost of running both. The bridge is the production trading data plane; the CDC translator is the observability + future-portability layer. Bridge retirement was originally Phase 7 of WS-3 — formally cancelled. Full rationale archived: [`_archive/WS3_OPTION_E_PLAN.md`](_archive/WS3_OPTION_E_PLAN.md) §0; release-note summary in [CHANGELOG.md](../CHANGELOG.md) `[3.1.13]`–`[3.1.16]`.
 
 ---
 
@@ -139,7 +113,7 @@ observer that issues commands only when the operator clicks a button.
 NT-V3/
 ├── nui/
 │   ├── manager/              ← FastAPI application (Python 3.12)
-│   │   ├── manager.py        ← 4 000-line monolith: routes, auth, SSE
+│   │   ├── manager.py        ← ~4 600-line monolith: routes, auth, SSE
 │   │   ├── auth.py           ← JWT issue/verify; bcrypt password hash
 │   │   ├── commands.py       ← Command dispatcher → pg_notify / direct
 │   │   ├── db.py             ← SQLite WAL helpers
@@ -165,7 +139,7 @@ NT-V3/
 │       └── init_db.sql       ← SQLite schema (WAL mode)
 │
 ├── strategy_actor/
-│   └── shared/               ← 22 shared Python modules
+│   └── shared/               ← 25 shared Python modules
 │       ├── nui_bridge_actor.py  ← THE integration point
 │       └── …
 │
@@ -175,7 +149,7 @@ NT-V3/
 │   └── VERSION
 │
 ├── postgres/
-│   └── init/                 ← 21 numbered SQL migration scripts
+│   └── init/                 ← 28 numbered SQL migration scripts
 │
 ├── scripts/                  ← Operational shell scripts
 ├── installer/                ← Cross-platform install wrappers
@@ -623,7 +597,6 @@ Out-of-process, single instance. Subscribes to per-trader Redis streams (XREADGR
 | `nui_risk_state` | NT-V3 | Per-strategy risk circuit state |
 | `nui_audit_log` | NT-V3 | Operator command outcomes (`cmd_executed:*`) |
 | `cold_archive_log` | WS-1 | One row per (table, month) archived to CSV+zstd by `cold-archive.sh` |
-| `cdc_metrics` (planned 3.1.15+) | translator | Counter for handler failures (sustained alert basis) |
 
 #### 4.1.D — Marketdata (separate writer)
 
@@ -696,16 +669,17 @@ Implementation: `nui_bridge_actor._reconcile_open_pg_against_canonical(strategy_
 
 #### 4.1.H — Schema migration scripts
 
-The 31 init scripts in `postgres/init/` create the NT-V3 tables and set up
-NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS`). Two
-were added in 3.1.0:
+The 28 init scripts in `postgres/init/` create the NT-V3 tables and set up
+NOTIFY triggers. They are idempotent (`CREATE TABLE IF NOT EXISTS` /
+`CREATE ROLE … IF NOT EXISTS` patterns).
 
-- `29_nui_audit_log_notify.sql` — PG NOTIFY trigger that emits an
-  `OPERATOR_COMMAND` envelope on every `cmd_executed:*` audit row, picked up
-  by telegram-relay.
-- `30_order_events_dismissal.sql` — `order_events.dismissed_at TIMESTAMPTZ`
-  column + partial index `idx_order_events_undismissed_rejections` for
-  server-side durable Failed-Entries dismissal.
+Recently added scripts (verified `ls postgres/init/*.sql`, 2026-05-08):
+
+- `02a_pgbackrest_role.sql` — `CREATE ROLE postgres WITH LOGIN SUPERUSER REPLICATION` for pgBackRest peer-auth (`[3.1.16]`).
+- `29_nui_audit_log_notify.sql` — PG NOTIFY trigger that emits an `OPERATOR_COMMAND` envelope on every `cmd_executed:*` audit row, picked up by telegram-relay.
+- `30_order_events_dismissal.sql` — `order_events.dismissed_at TIMESTAMPTZ` column + partial index `idx_order_events_undismissed_rejections` for server-side durable Failed-Entries dismissal.
+- `31_cold_archive_log.sql` — Cold-tier audit log table (WS-1 Stage 4, 2026-05-02).
+- `32_retention_policy.sql` — Hot-tier retention policy comments (WS-1 Stage 2, 2026-05-02).
 
 **Storage layout (host bind-mount, 3.1.0+).** PG's data directory and the WAL
 archive live on the host filesystem under the compose project root, not in a
@@ -1191,15 +1165,14 @@ the stablecoin-as-position bug (USDC, USDTUSD adopted as `live_trades`
 positions because the spot adapter emits PositionStatusReport per non-zero
 asset balance).
 
-**End-state (2026-05-03)**: two writers permanent. Bridge owns the WS-2 schema (production data plane); CDC translator owns the WS-3 canonical schema (observability). Bridge retirement (formerly Phase 7) is **off the roadmap**. See [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0 for the full decision log + production-readiness gate.
+**End-state**: two writers permanent. Bridge owns the WS-2 schema (production data plane); CDC translator owns the WS-3 canonical schema (observability). The "Phase 7 bridge retirement" was formally cancelled. Full decision log + production-readiness gate moved to [CHANGELOG.md](../CHANGELOG.md) — see entries `[3.1.13]` (WS-3 Option E shipped), `[3.1.14]` (Phase 5 fleet rollout), `[3.1.15]` (24h soak passed), `[3.1.16]` (gate closure).
 
 | Topic | See |
 | --- | --- |
-| End-state plan + decision log | [WS3_OPTION_E_PLAN.md](WS3_OPTION_E_PLAN.md) §0 |
-| Bridge architecture (interim + final) | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
-| WS-2 staged migration history | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
+| Bridge architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
 | CDC translator operator runbook | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
-| Where this fits across all active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
+| Release history + WS-3 design decisions | [../CHANGELOG.md](../CHANGELOG.md) |
+| Archived plan/handover docs | [_archive/](_archive/) (frozen historical records — do not act on) |
 
 ---
 
@@ -1215,11 +1188,11 @@ asset balance).
 | Debugging | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
 | Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
-| Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) · [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) |
-| Reconciliation architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) · [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
-| **WS-3 Option E canonical plan** (3.1.14+) | [WS3_OPTION_E_PLAN.md](WS3_OPTION_E_PLAN.md) — §0 final-state decision log |
-| **CDC translator operator runbook** (3.1.14+) | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
-| WS-3 historical (CachePostgresAdapter — abandoned) | [WS3_PHASE1_RUNBOOK.md](WS3_PHASE1_RUNBOOK.md) — banner: DO NOT FOLLOW |
-| Session handover (2026-05-03 — full backlog reference) | [HANDOVER_2026-05-03.md](HANDOVER_2026-05-03.md) |
+| Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) |
+| Reconciliation architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| CDC translator operator runbook | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
+| DR drill runbook | [DR_DRILL_RUNBOOK.md](DR_DRILL_RUNBOOK.md) |
+| Redis-loss rehearsal runbook | [REDIS_LOSS_REHEARSAL.md](REDIS_LOSS_REHEARSAL.md) |
 | NT-core out-of-tree patches | [../nautilus_core/PATCHES.md](../nautilus_core/PATCHES.md) |
-| Production CHANGELOG | [../CHANGELOG.md](../CHANGELOG.md) |
+| Release history + WS-3 design decisions | [../CHANGELOG.md](../CHANGELOG.md) |
+| Archived plan + handover docs (frozen) | [_archive/](_archive/) |

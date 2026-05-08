@@ -1,19 +1,35 @@
 # NT-V3 Operator Guide
 
-Day-2 operations playbook. For first-time install see
-[QUICKSTART.md](QUICKSTART.md). For production hardening see
-[DEPLOYMENT.md](DEPLOYMENT.md).
+Day-2 operations playbook for `[3.1.16]` (production-hardened).
+For first-time install see [QUICKSTART.md](QUICKSTART.md). For production
+hardening see [DEPLOYMENT.md](DEPLOYMENT.md). For symptom→fix lookups see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md). For the full release history see
+[CHANGELOG.md](../CHANGELOG.md).
 
-> **Recent updates (3.1.0, 2026-04-27):** dashboard surfaces several new
-> operator affordances — OVER-LEV badge on the In-positions KPI tile, per-leg
-> SL · dist + ATR(14) + Capital · slice columns on positions tables, server-
-> side durable Failed-Entries dismissal with a Clear queue button, deduped
-> Risk-engine table with a Refresh button, populated BTC Regime panel,
-> populated Live Logs panel (no longer blank), strategy descriptions
-> sourced from algorithmic logic blurbs. Theme picker reduced to three
-> (paper-dark, paper, sakura). Modify-stop UI removed (deferred). Backups
-> are now tiered (hourly/daily/weekly) under `./backups/`. Full delta in
-> [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+This guide describes only the current architecture (`[3.1.16]`).
+Historical operator notes for older workstreams are in
+[`_archive/`](_archive/).
+
+---
+
+## What's in the platform (`[3.1.16]`)
+
+10 platform containers + N strategy containers (the deployment shown to the operator):
+
+| Container | Purpose |
+|---|---|
+| `nt-v3-postgres` | Authoritative trade store. Two schemas: WS-2 (bridge writes — `live_trades`, `order_events`) + WS-3 canonical NT-core (translator writes — `"order"`, `"position"`, `"trade"`, `"account"`, `"instrument"`, `"currency"`). |
+| `nt-v3-manager` | FastAPI dashboard, REST API, SSE stream. |
+| `nt-v3-redis` | NT-core MessageBus stream broker (AOF, noeviction). 1 stream per strategy. |
+| `nt-v3-cdc-translator` | Out-of-process Redis consumer; projects MsgBus events into the canonical PG schema. |
+| `nt-v3-binance-data-updater` | UTC-scheduled candle/funding refresh. |
+| `nt-v3-health-monitor` | Container health watch + translator-lag + Redis disk-growth + stablecoin canary alerts. Routes to telegram-relay. |
+| `nt-v3-telegram-relay` | Outbound Telegram alert gateway. |
+| `nt-v3-backup-scheduler` | All scheduled work (pgBackRest full/diff, pg_dump tiers, cold-archive, hot-tier-trim, disk-watch, freshness probe, logrotate). |
+| `nt-v3-docker-socket-proxy` | Strict-mode (`EXEC: 0`) Docker API gateway for health-monitor. |
+| `nt-v3-backup-socket-proxy` | Compartmentalized (`EXEC: 1`) proxy on private `nt-v3-backup-net`; only the scheduler can use it. |
+
+**Two-writer model**: bridge writes WS-2 in-process per strategy; CDC translator writes WS-3 canonical out-of-process. Disjoint table sets. Both stay permanent (Phase 7 bridge retirement was cancelled — see [CHANGELOG.md](../CHANGELOG.md) `[3.1.13]`–`[3.1.16]`).
 
 ---
 

@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # Reconciliation Refactor — Implementation Plan
 
 _Architecture: see [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md)_

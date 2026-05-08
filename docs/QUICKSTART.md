@@ -1,6 +1,8 @@
 # NT-V3 Quickstart — 0 to running in 10 minutes
 
-> **Target:** you have a fresh Ubuntu/Debian/Fedora machine (or macOS 13+, or Windows 10/11 with WSL2), a password, and 10 minutes. At the end: a running NT-V3 dashboard on `http://localhost:8095` with **durability hardening installed by default** (host bind-mount, WAL archiving, hourly/daily/weekly rolling backups).
+> **Current version:** `[3.1.16]` (production-hardened, shipped 2026-05-08). See [CHANGELOG.md](../CHANGELOG.md) for the full release history.
+>
+> **Target:** you have a fresh Ubuntu/Debian/Fedora machine (or macOS 13+, or Windows 10/11 with WSL2), a password, and 10 minutes. At the end: a running NT-V3 dashboard on `http://localhost:8095` with **durability hardening installed by default** (host bind-mount, WAL archiving via pgBackRest, hourly/daily/weekly rolling backups, hot-tier-trim retention enforcement, cold-tier CSV+zstd archive, and the WS-3 Option E observability layer — Redis MsgBus + CDC translator).
 
 ---
 

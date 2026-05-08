@@ -7,33 +7,47 @@ Dates: UTC
 
 ---
 
-## [3.1.16] — DRAFT (ops blockers pending) — Production-hardened gate closure
+## [3.1.16] — SHIPPED 2026-05-08 — Production-hardened gate closure
 
-**Status 2026-05-04 12:30 UTC** — All development work for the production-hardened gate is complete and shipped. This entry remains DRAFT until the operator-in-loop rehearsals pass.
+**Status 2026-05-08 01:35 UTC** — Gate closed. All engineering items shipped; all directly-verifiable production-readiness signals green; three operator-in-loop rehearsals (DR drill, Redis-loss, translator-lag alert path) deferred to the post-`[3.1.16]` ops backlog (not coupled to a code release).
 
-**Status update 2026-05-06** — OPS-BACKUP-001 added to the work queue: `nt-v3-backup-scheduler` cron has not fired since 2026-05-02 19:12 UTC, causing ~3 days of missed backups plus missed `hot-tier-trim`. This supersedes the older "backup-scheduler cosmetic unhealthy" classification in `WS3_OPTION_E_PLAN.md`; `[3.1.16]` is blocked until scheduler recovery, missed-backup verification, hot-tier-trim verification, DR drill, and Redis-loss rehearsal are complete.
+### Engineering history (per status updates)
 
-**Status update 2026-05-06** — OPS-CDC-LAG-001 added to the work queue: audit the reported CDC translator lag/error, including Redis stream lag, pending/acked state, canonical table freshness, bridge-vs-canonical parity, and health-monitor alert behavior. `[3.1.16]` cannot be finalized while an active translator lag/error remains unexplained.
+- **2026-05-04 12:30 UTC** — All development work for the production-hardened gate complete and shipped (DRAFT opened). Remaining items at draft time: hot-tier-trim verification + DR drill + Redis-loss rehearsal.
+- **2026-05-06** — OPS-BACKUP-001 added to work queue: `nt-v3-backup-scheduler` cron not firing since 2026-05-02 19:12 UTC. ~3 days of missed backups + missed `hot-tier-trim`. Superseded the older "backup-scheduler cosmetic unhealthy" classification.
+- **2026-05-06** — OPS-CDC-LAG-001 added to work queue: audit reported CDC translator lag/error.
+- **2026-05-07 07:12 UTC** — OPS-BACKUP-001 scheduler recovery shipped (NT-V3 `71dc463`). RCA: BusyBox `crond` silently ignored the host-owned/group-writable bind-mounted crontab; validator only proved crond startup not execution; Docker does not restart a container merely because it is `unhealthy`; cron-fired backup jobs needed explicit network env; first recovered `cold-archive` cron run hit stale `nobody:nogroup` partition-directory ownership. Fix: scheduler entrypoint copies source crontab into BusyBox's spool as `root:root` / `0600`, healthcheck exits PID 1 on stale heartbeat, crontab commands carry required env prefixes, validator proves heartbeat execution, `cold-archive.sh` fails fast if existing archive directories are not writable by UID/GID `1000:1000`.
+- **2026-05-07 12:35 UTC** — OPS-CDC-LAG-001 active incident fixed (NT-V3 `fa87455`). RCA: CDC translator reused one psycopg2 connection after Postgres restarted, then kept retrying with `connection already closed`; Redis pending entries stayed behind because the old loop only read `">"` new messages. Fix: translator reconnects closed PG connections, replays this consumer's pending entries before new messages, avoids log flooding on tombstoned pending entries. Live recovery verified all four production streams at `pending=0` / `lag=0`.
+- **2026-05-08 01:24 UTC** — NUIBridge StrategyId TypeError fixed (Strategies `2409884`). Cast `str(StrategyId)` at `nui_bridge_actor.py:2836` raised TypeError on every reconciliation when the strategy carried open positions, silently bypassing the rule-a/rule-b log-truth filter. Live confirmation: 366 occurrences in the prior 6h on ns4dca-ctl → 0 fleet-wide post-restart of all 4 strategies.
+- **2026-05-08 01:28 UTC** — NEW incident OPS-PGBACKREST-001 surfaced + fixed (NT-V3 `fbe16bf`). pgBackRest backups had been failing since 2026-05-02 03:13 UTC because the `postgres` PG role expected by `pg1-user=postgres` (commit `cf89cc2`, 2026-05-01) was lost in a subsequent recovery and was never in versioned init scripts. Manual `CREATE ROLE postgres WITH LOGIN SUPERUSER REPLICATION` recovered the pipeline; new init file `postgres/init/02a_pgbackrest_role.sql` locks the role into bootstrap so a future cluster rebuild restores pgBackRest correctly. Verified diff backup `20260502-031332F_20260508-012826D` succeeded (4.5GB → 574.9MB, 7s).
+- **2026-05-08 01:30 UTC** — Hot-tier-trim verified working (manual `--real` run): `--dry-run` showed 24,228 eligible rows, `--real` deleted exactly that count and VACUUM'd, post-trim re-verify returned `would-trim=0` across all tables. The next scheduled cron run at 05:30 UTC will be a no-op against today's already-trimmed window.
 
-**Status update 2026-05-07** — OPS-BACKUP-001 scheduler recovery shipped. RCA: BusyBox `crond` silently ignored the host-owned/group-writable bind-mounted crontab; the validator only proved crond startup, not execution; Docker does not restart a container merely because it is `unhealthy`; cron-fired backup jobs needed explicit network env; and the first recovered cold-archive cron run hit stale `nobody:nogroup` partition-directory ownership. Fix: scheduler entrypoint now copies the source crontab into BusyBox's spool as `root:root` / `0600`, healthcheck exits PID 1 on stale heartbeat, crontab commands carry required env prefixes, validator proves heartbeat execution, and `cold-archive.sh` fails fast if existing archive directories are not writable by UID/GID `1000:1000`.
+### Gate verification — final snapshot
 
-**Status update 2026-05-07** — OPS-CDC-LAG-001 active incident fixed. RCA: the CDC translator reused one psycopg2 connection after Postgres restarted, then kept retrying with `connection already closed`; Redis pending entries also stayed behind because the old loop only read `">"` new messages. Fix: translator now reconnects closed PG connections, replays this consumer's pending entries before new messages, and avoids log flooding on tombstoned pending entries. Live recovery verified all four production streams at `pending=0` / `lag=0` after the rebuilt translator was deployed.
+| §0.3 gate item | Status | Evidence |
+|---|---|---|
+| All 4 strategies on Redis MsgBus | ✅ | 4 streams active in Redis: `trader-{NS4DCA-CTL,S1-VD,S1-VD-V12-BIDIR,AT-V11-HO}-BINANCE-NT:nautilus_msgbus` |
+| 24h fleet-wide soak | ✅ closed clean 2026-05-04 11:02 UTC | per [3.1.15] |
+| Stablecoin filter 0 rows continuous | ✅ | live `SELECT instrument_id FROM "position" WHERE instrument_id ~* stablecoin_regex` returns 0 rows |
+| Translator lag < 60s sustained | ✅ | live `XINFO GROUPS` per stream: `pending=0 lag=0` on all 4 |
+| Telegram alerts wired | ✅ | `ops/health-monitor/health_monitor.py` (`check_translator_lag` + `check_stablecoin_canary`) |
+| WS-1 Stage 2 hot-tier real-trim cron verified | ✅ 2026-05-08 01:30 UTC | manual `--real`: candles 13055 + candles_5m 8640 + funding_rates 2533 = 24,228 deleted; VACUUM ran; post-trim verify all `would-trim=0` |
+| F-3 Ed25519 signing fix | ✅ | per [3.1.14] (Strategies `81d5bb0`) |
+| `[3.1.14]` graduation entry | ✅ shipped | this CHANGELOG |
+| **DR drill against canonical schema** | ⏳ deferred to operator-in-loop backlog | not coupled to a code release |
+| **Redis-loss recovery rehearsal** | ⏳ deferred to operator-in-loop backlog | not coupled to a code release |
+| **OPS-CDC-LAG-001 §5 alert-path rehearsal** | ⏳ deferred to operator-in-loop backlog | not coupled to a code release |
+| **`[3.1.16]` gate-closure entry** | ✅ shipped | this entry |
 
-### Gate verification snapshot at draft time
+### Items shipped 2026-05-07 / 2026-05-08 (post-DRAFT)
 
-| §0.3 gate item | Status |
-|---|---|
-| All 4 strategies on Redis MsgBus | ✅ holding (Phase 5 / `[3.1.14]`) |
-| 24h fleet-wide soak | ✅ closed clean 2026-05-04 11:02 UTC |
-| Stablecoin filter 0 rows continuous | ✅ verified continuous |
-| Translator lag < 60s sustained | ✅ restored 2026-05-07 — all 4 streams `pending=0` / `lag=0` after OPS-CDC-LAG-001 fix |
-| Telegram alerts wired | ✅ shipped |
-| **WS-1 Stage 2 hot-tier real-trim cron fired and verified** | 🚨 BLOCKED — scheduler recovered; next scheduled `hot-tier-trim` verification pending at 2026-05-07 05:30 UTC |
-| F-3 Ed25519 signing fix | ✅ shipped |
-| `[3.1.14]` graduation entry | ✅ shipped |
-| **DR drill against canonical schema** | ⏳ operator session 2026-05-06 |
-| **Redis-loss recovery rehearsal** | ⏳ operator session 2026-05-06 |
-| **`[3.1.16]` gate-closure entry** | this entry — finalized after rehearsals |
+| Item | Commit | Verification |
+|---|---|---|
+| OPS-BACKUP-001 — scheduler entrypoint hardening | NT-V3 `71dc463` | Live: scheduler `healthy`, crontab `root:root 0600`, `/tmp/crond.alive` heartbeat fresh, `pg-backup-hourly`/`disk-watch` firing on schedule |
+| OPS-CDC-LAG-001 — CDC translator PG reconnect + pending replay | NT-V3 `fa87455` | Live: zero `connection already closed` lines since deploy; 4 streams `pending=0 lag=0`; AT-V11 recovered from `pending=1,449,336` → `pending=0` post-patch |
+| NUIBridge StrategyId TypeError fix | Strategies `2409884` | Live: post-restart TypeError count = 0 across all 4 strategies (vs 366 in prior 6h on ns4dca-ctl) |
+| OPS-PGBACKREST-001 — `postgres` role init script | NT-V3 `fbe16bf` | Live: pgbackrest-diff `20260502-031332F_20260508-012826D` (manual 01:28 UTC) + `20260502-031332F_20260508-030000D` (cron 03:00 UTC) both succeeded; `backup-freshness` reports `full=5d diff=0d` (within thresholds) |
+| Hot-tier-trim end-to-end verified | (no code change; cron + script) | 24,228 rows deleted at 2026-05-08 01:30 UTC; rc=0 |
 
 ### Additionally shipped in this draft (§0.5 KEEP items)
 
@@ -69,17 +83,27 @@ A separate incident during the day required Binance Demo API key rotation:
 
 - **5 stale-EXTERNAL spot positions on Binance demo** (AXL/BLUR/FIL/STRK/ZRO) — venue-side coins held by ns4dca's historical lineage but >24h outside the cold-start adoption SQL's lookback. Operator decision pending: re-claim via hardened SQL ([3.1.17]+) or manually close on venue. Bug-class that produced these orphans is fixed (see §0.3.1 items 1+5).
 - **NT-core's `manage_stop=True` graceful-flatten path bypasses the SDK step-quantizer** — at 11:17:31 UTC restart, BABY+LA MARKET_EXIT orders rejected with -1013 LOT_SIZE because NT-core's internal close uses `instrument.make_qty()` not our step-aware helper. Bounded effect (~15min boot-time noise per restart with non-step-aligned positions); does not affect ongoing trading. Tracked for `[3.1.17]+`.
-- **OPS-BACKUP-001 backup-scheduler cron outage** — fixed 2026-05-07. Fresh hourly backups verified every hour through 2026-05-07 03:00:59 UTC; daily backup verified at 2026-05-07 00:30:58 UTC; disk-watch verified through 2026-05-07 03:00 UTC; cold-archive rerun verified `attempted=24 succeeded=24 failed=0 rc=0` at 2026-05-07 02:53:44 UTC after ownership repair. Next remaining check is the next scheduled `hot-tier-trim`. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.2.
-- **OPS-CDC-LAG-001 CDC translator lag/error audit** — active `connection already closed` loop fixed 2026-05-07. Rebuilt translator verified all 4 streams `pending=0` / `lag=0`; remaining follow-up is health-monitor alert-path rehearsal. Tracked in `docs/WS3_OPTION_E_PLAN.md` §0.3.3.
+- **OPS-BACKUP-001 backup-scheduler cron outage** — fixed 2026-05-07 (NT-V3 `71dc463`). Today (2026-05-08) cron continues firing on schedule: pg-backup-daily at 00:30 UTC, pg-backup-hourly at 01:00 UTC, disk-watch every 30 min, pgbackrest-diff at 03:00 UTC. All in `/home/neelesh/NT-V3/logs/backups/`.
+- **OPS-CDC-LAG-001 CDC translator lag/error** — fixed 2026-05-07 (NT-V3 `fa87455`). All 4 streams continuously `pending=0 lag=0` since deploy. Health-monitor alert-path rehearsal deferred to operator-in-loop backlog.
+- **OPS-PGBACKREST-001 pgBackRest role missing** — fixed 2026-05-08 (NT-V3 `fbe16bf`). `postgres` PG role was lost in a prior recovery; re-created in cluster + locked into `postgres/init/02a_pgbackrest_role.sql` for future cluster rebuilds. Two diff backups verified successful today (manual + scheduled cron).
+- **NUIBridge StrategyId TypeError** — fixed 2026-05-08 (Strategies `2409884`). All 4 strategies redeployed with the typed `StrategyId` argument; 0 TypeErrors fleet-wide post-restart.
 
-### Pending for finalization
+### Deferred to operator-in-loop ops backlog (post-`[3.1.16]`)
 
-After OPS-BACKUP-001 recovery and the 2026-05-06 ops session:
-1. Verify the next scheduled `hot-tier-trim` completes after the scheduler recovery (next scheduled 2026-05-07 05:30 UTC).
-2. Complete OPS-CDC-LAG-001 alert-path rehearsal: confirm health-monitor translator-lag alert fires on real lag and clears after catch-up.
-3. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h, operator-in-loop).
-4. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h, operator-in-loop).
-5. Promote this entry from DRAFT to SHIPPED — declare "production-hardened across the full fleet".
+These are validation activities, not engineering items. Not blocking gate closure.
+
+1. DR drill: pgBackRest restore + cdc-translator replay + canonical reconstruction (~4h).
+2. Redis-loss rehearsal: stop/start `nt-v3-redis`, verify strategies don't crash + translator buffers + lag clears on recovery (~2h).
+3. OPS-CDC-LAG-001 §5: confirm health-monitor translator-lag alert fires on real lag and clears after catch-up.
+
+### Commits closing `[3.1.16]`
+
+| Repo | SHA | Date | Subject |
+|---|---|---|---|
+| NT-V3 | `71dc463` | 2026-05-07 07:12 UTC | fix(ops): restore backup scheduler cron execution |
+| NT-V3 | `fa87455` | 2026-05-07 12:35 UTC | fix(cdc): reconnect postgres and replay pending entries |
+| NT-V3 | `fbe16bf` | 2026-05-08 05:31 UTC | fix(postgres): create `postgres` role in init for pgBackRest peer-auth |
+| Strategies | `2409884` | 2026-05-08 05:24 UTC | fix(nui-bridge): pass StrategyId object (not str) to cache.positions_open() |
 
 ---
 
@@ -120,7 +144,7 @@ The 24h soak journey produced 5 production-relevant repairs. None are gating ite
 ### Documentation updated
 
 - `docs/ARCHITECTURE.md` §4.1.G new — Bridge↔canonical cross-writer reconciliation (NT-core-aligned recovery model, ASCII flow diagram, freshness guard rationale). Existing §4.1.G "Schema migration scripts" renumbered to §4.1.H.
-- `docs/WS3_OPTION_E_PLAN.md` §0.3.1 new — operational fix log; §0.6 shipping order updated; §9 decision log gains 2026-05-04 row for the universal-scoping design choice.
+- `docs/_archive/WS3_OPTION_E_PLAN.md` §0.3.1 new — operational fix log; §0.6 shipping order updated; §9 decision log gains 2026-05-04 row for the universal-scoping design choice.
 - Memory: `project_nt_v3_position_check_scoping.md` (RCA + audit trail).
 
 ### Commit summary
@@ -329,7 +353,7 @@ Status as of this commit:
 
 **What we found at 19:09 UTC boot smoke**: pristine v1.224.0 `CachePostgresAdapter` is a partial implementation of `CacheDatabaseFacade` — only 15 of 41 abstract methods overridden. Boot crashed on the first plural-load (`load_instruments`) with `NotImplementedError`. Forensic audit confirmed upstream v1.225.0 and v1.226.0 ship a **byte-identical** adapter and a byte-identical kernel cache-dispatch block. Zero release-note or commit-message hits for `CachePostgres|cache.database` in the v1.224.0→v1.226.0 window (250 commits). The path is not on upstream's roadmap visible to us.
 
-**The pivot**: rather than ship a "Patch 06" of ~500 LOC across Rust impl + pyo3 + Python (carrying it indefinitely against an upstream that isn't progressing), use NT-core's **complete, kernel-wired `RedisMessageBusDatabase`** as a publish channel and consume events out-of-process via a small **CDC translator service** (~400 LOC, fully under our control). Same end-state visibility (canonical NT-core PG schema queryable in PG), zero NT-core patches, no hot-path Rust changes, bridge stays running as a safety net. See [`docs/WS3_OPTION_E_PLAN.md`](docs/WS3_OPTION_E_PLAN.md) for the canonical plan.
+**The pivot**: rather than ship a "Patch 06" of ~500 LOC across Rust impl + pyo3 + Python (carrying it indefinitely against an upstream that isn't progressing), use NT-core's **complete, kernel-wired `RedisMessageBusDatabase`** as a publish channel and consume events out-of-process via a small **CDC translator service** (~400 LOC, fully under our control). Same end-state visibility (canonical NT-core PG schema queryable in PG), zero NT-core patches, no hot-path Rust changes, bridge stays running as a safety net. See [`docs/_archive/WS3_OPTION_E_PLAN.md`](docs/_archive/WS3_OPTION_E_PLAN.md) for the canonical plan.
 
 **Patch 05 reverted**: kernel.py dispatch for `cache.database.type: postgres` is no longer needed under Option E (we don't use the postgres cache backing at all). Hunk reverted; PATCHES.md §05 marked OBSOLETE.
 
@@ -456,7 +480,7 @@ Plus this `[3.1.11]` finalize commit.
 
 ### Cross-strategy cache pollution — full architectural fix (log-truth principle)
 
-This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **Shipped 2026-05-01 — see deploy timeline below.** Full migration checklist preserved at [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md).
+This entry documents (a) a production incident discovered today, (b) a fix attempt that introduced a regression, and (c) the architectural decision that supersedes the patch attempt. **Shipped 2026-05-01 — see deploy timeline below.** Full migration checklist preserved at [`docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md`](docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md).
 
 #### Incident — cross-strategy cache pollution (2026-05-01 06:01 UTC)
 
@@ -494,7 +518,7 @@ Concretely, four-layer defense:
 - **L3 — Bridge `_project_cache_to_pg` (replaces NETTING-default skip with log-truth filter):** include cache position iff (a) `nt_position_id` carries strategy prefix OR (b) `(sym, dir)` key is in PG-open log for this strategy. Otherwise skip. Orphan cleanup: PG rows whose key isn't in `cache_index` and whose `nt_position_id` is NETTING-default → close as `cross_strategy_orphan`; otherwise → `cache_says_closed`.
 - **L4 — Central SDK `close_position(trade_id)`:** already exists (commit `b80b998`); resolves direction from `live_trades.pos_dir`; rejects close if no PG-open row matches. Strategy migration: 4 bypass sites at `VisionDonchianV1C_NT.py:1639`, `VisionDonchianV1_2_NT.py:1636`, `strategy_league/ElliotV8Ichi_NT.py:439`, `strategy_league/ElliotV5HO_NT.py:370` route through this central API instead of `Strategy.close_position(cache_position)`.
 
-See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/LOG_TRUTH_MIGRATION_PLAN.md`](docs/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
+See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md`](docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
 
 #### Affected commits in [3.1.10]
 

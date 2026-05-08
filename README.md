@@ -27,18 +27,24 @@ platform supplies everything else.
   ALL, no-new-privileges; only one container holds the docker socket
   (Strict mode tecnativa proxy — read-only API)
 
-## Platform services (5 containers)
+## Platform services (`[3.1.16]`, 10 containers + strategies)
 
 | Container | Image | Purpose |
 |---|---|---|
-| `nt-v3-postgres` | postgres:16-alpine | Authoritative trade/event store |
+| `nt-v3-postgres` | nt-v3-postgres:16-pgbr (postgres:16-alpine + pgBackRest) | Authoritative trade/event store; canonical NT-core schema + WS-2 schema; pgBackRest archive |
 | `nt-v3-manager` | nt-v3-manager (built / pulled) | FastAPI dashboard + REST API + SSE stream |
+| `nt-v3-redis` | redis:7-alpine | NT-core MessageBus stream broker (AOF, noeviction); 1 stream per strategy |
+| `nt-v3-cdc-translator` | nt-v3-cdc-translator | Out-of-process XREADGROUP consumer; projects MsgBus events into canonical PG schema |
 | `nt-v3-binance-data-updater` | nt-v3-binance-data-updater | UTC-scheduled candle/funding refresh |
-| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies; Telegram alerts |
-| `nt-v3-docker-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Strict-mode read-only Docker API gateway |
+| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies + translator-lag + Redis disk-growth + stablecoin canary; Telegram alerts |
+| `nt-v3-telegram-relay` | nt-v3-telegram-relay | Outbound Telegram alert gateway |
+| `nt-v3-backup-scheduler` | nt-v3-backup-scheduler | All scheduled work: pgBackRest full/diff, pg_dump tiers, cold-archive, hot-tier-trim, disk-watch, freshness probe |
+| `nt-v3-docker-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Strict-mode read-only Docker API gateway (`EXEC: 0`) for health-monitor |
+| `nt-v3-backup-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Compartmentalized `EXEC: 1` proxy on private `nt-v3-backup-net`; only the scheduler can use it |
 
 Plus your strategies (defined in `strategies.d/*.yml`, share the
-`nt-v3-nautilus-runner` image).
+`nt-v3-nautilus-runner` image — currently 4 in this deployment:
+`nt-v3-ns4dca-ctl`, `nt-v3-s1-vd`, `nt-v3-s1-vd-v12-bidir`, `nt-v3-at-v11-ho`).
 
 ## Quick start
 
@@ -136,8 +142,6 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Production deploy (TLS, HA) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | Day-2 runbooks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Migrating from V2 | [docs/MIGRATING_FROM_V2.md](docs/MIGRATING_FROM_V2.md) |
-| V2 → V3 cutover playbook | [docs/CUTOVER_PLAYBOOK.md](docs/CUTOVER_PLAYBOOK.md) |
-| 3.1.0 cutover port log (item-by-item issue tracking) | [docs/CUTOVER_PORT_LOG.md](docs/CUTOVER_PORT_LOG.md) |
 | Cutting a release (GHCR pipeline) | [docs/RELEASING.md](docs/RELEASING.md) |
 | REST + SSE API | [docs/API.md](docs/API.md) |
 | Python SDK | [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) |
@@ -147,17 +151,11 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Canonical NT core release checklist | [docs/NT_CORE_RELEASE_CHECKLIST.md](docs/NT_CORE_RELEASE_CHECKLIST.md) |
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
 | Active workstreams + sync gates | [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md) |
-| 2026-05-01 handover (post-WS-2.1 deploy) | [docs/HANDOVER_2026-05-01.md](docs/HANDOVER_2026-05-01.md) |
 | Storage tiering — architecture | [docs/STORAGE_TIERING.md](docs/STORAGE_TIERING.md) |
-| Storage tiering — strategic plan | [docs/STORAGE_TIERING_PLAN.md](docs/STORAGE_TIERING_PLAN.md) |
-| Storage tiering — WS-1 Stage 2+3 execution runbook | [docs/WS1_STAGE_2_3_PLAN.md](docs/WS1_STAGE_2_3_PLAN.md) |
-| Reconciliation refactor — architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
-| Reconciliation refactor — staged plan | [docs/RECONCILIATION_PLAN.md](docs/RECONCILIATION_PLAN.md) |
-| Log-truth migration plan (WS-2.1) | [docs/LOG_TRUTH_MIGRATION_PLAN.md](docs/LOG_TRUTH_MIGRATION_PLAN.md) |
-| WS-3 Phase 1 canary deploy runbook (NT-core CachePostgresAdapter on `ns4dca-ctl`) | [docs/WS3_PHASE1_RUNBOOK.md](docs/WS3_PHASE1_RUNBOOK.md) |
-| WS-3 Option E plan — Redis MsgBus + CDC translator (canonical, post-pivot) | [docs/WS3_OPTION_E_PLAN.md](docs/WS3_OPTION_E_PLAN.md) |
-| CDC translator runbook (Option E operations) | [docs/CDC_TRANSLATOR_RUNBOOK.md](docs/CDC_TRANSLATOR_RUNBOOK.md) |
-| 2026-05-03 handover (WS-3 Option E Phases 3-5 shipped) | [docs/HANDOVER_2026-05-03.md](docs/HANDOVER_2026-05-03.md) |
+| Reconciliation architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
+| CDC translator runbook (WS-3 Option E operations) | [docs/CDC_TRANSLATOR_RUNBOOK.md](docs/CDC_TRANSLATOR_RUNBOOK.md) |
+| Release history (full version history) | [CHANGELOG.md](CHANGELOG.md) |
+| Archived plan + handover docs (frozen historical records) | [docs/_archive/](docs/_archive/) |
 
 ## Two install paths
 
@@ -181,8 +179,8 @@ or fresh-source builds.
    (see [docs/RELEASING.md](docs/RELEASING.md)), operators pull the GHCR
    images that were built from this repo's canonical NT core wheels:
    ```bash
-   GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.0 \
-   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.0 \
+   GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.16 \
+   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.16 \
      docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
    ```
@@ -278,12 +276,12 @@ NT-V3/
 ├── strategies.d/              ← Operator strategy plugins (gitignored)
 ├── nautilus_core/             ← Vendored NautilusTrader 1.224.0
 ├── postgres/
-│   ├── init/                  ← 22 forward migrations
-│   └── rollback/              ← 22 reverse migrations + README
+│   ├── init/                  ← 28 forward migrations
+│   └── rollback/              ← reverse migrations + README
 ├── scripts/                   ← start, stop, init-secrets, watchdog, backup, …
 ├── installer/                 ← Cross-platform install wrappers
 ├── examples/                  ← integration_example.py, minimal_strategy.py
-├── tests/                     ← pytest suite (90+ tests)
+├── tests/                     ← pytest suite (~197 test functions)
 ├── docs/                      ← All documentation
 ├── .github/workflows/         ← release.yml (GHCR multi-arch CI)
 ├── docker-compose.yml         ← Platform services (no strategies)

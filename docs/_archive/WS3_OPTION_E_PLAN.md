@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # WS-3 Option E — Redis MessageBus + CDC translator (canonical plan)
 
 > **Status — 2026-05-03**: Phase 5 (fleet-wide rollout) SHIPPED in `[3.1.14]`. All 4 live strategies on Redis MsgBus. Phase 6 (cache=redis) and Phase 7 (bridge retirement) **formally cancelled** as production-readiness work — see [§0 Final-state decision log](#0-final-state-decision-log). Bridge stays permanently as the WS-2 truth source; CDC translator runs in parallel as the canonical-schema observability layer.

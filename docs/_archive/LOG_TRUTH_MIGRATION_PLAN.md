@@ -1,3 +1,8 @@
+> **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
+> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> [`CHANGELOG.md`](../../CHANGELOG.md). See
+> [`docs/_archive/README.md`](README.md) for the archive index.
+
 # Log-truth migration plan — final, complete
 
 _Status (2026-05-01): pre-deploy. Final iteration. Addresses every drift and adversarial finding from the deep audit. No more option splits._

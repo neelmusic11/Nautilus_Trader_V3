@@ -3,14 +3,12 @@
 > **How to use this guide:** find your symptom in the left column, follow the
 > diagnosis steps, apply the fix. If nothing here matches, check the logs
 > (`make logs-manager`) and search for the error string.
-
-> **Recent updates (3.1.0, 2026-04-27):** new section
-> [§11 Durability + backup issues](#11-durability--backup-issues) covers
-> setup-host-dirs perms, cron not firing, pg-backup auth failures, and
-> postgresql-client version mismatches. New section
-> [§12 Telegram-relay issues](#12-telegram-relay-issues) covers
-> staleness-alert flap, 999-hour bogus alerts, command-broadcast spam.
-> Full delta in [CHANGELOG.md §3.1.0](../CHANGELOG.md).
+>
+> **Current version:** `[3.1.16]`. See
+> [CHANGELOG.md](../CHANGELOG.md) for the full release history. This guide
+> covers symptoms in the current architecture only — see
+> [`_archive/`](_archive/) for historical incident notes from older
+> workstreams.
 
 ---
 
@@ -28,6 +26,9 @@
 10. [Log reference](#10-log-reference)
 11. [Durability + backup issues](#11-durability--backup-issues)
 12. [Telegram-relay issues](#12-telegram-relay-issues)
+13. [WS-3 CDC translator + Redis issues](#13-ws-3-cdc-translator--redis-issues)
+14. [Bridge actor reconciliation issues](#14-bridge-actor-reconciliation-issues)
+15. [Strategy boot-time issues (Binance demo API)](#15-strategy-boot-time-issues-binance-demo-api)
 
 ---
 
@@ -752,3 +753,242 @@ Auto-remediation was looking for V2-era container name
 `at-binance-data-updater`. Fixed in 3.1.0
 (`ops/telegram-relay/auto_remediation.py`). If you've forked the file,
 update the constant.
+
+---
+
+## 13. WS-3 CDC translator + Redis issues
+
+### CDC translator stuck on `connection already closed` after Postgres restart
+
+```
+Symptom:  nt-v3-cdc-translator logs show repeating
+          "psycopg2.InterfaceError: connection already closed"
+          and Redis stream `pending` count grows.
+
+Verify:   docker exec nt-v3-redis redis-cli XINFO GROUPS \
+              "trader-<TRADER_ID>:nautilus_msgbus"
+          # If `pending` > 0 sustained, translator is broken.
+
+Cause:    Translator held one long-lived psycopg2 connection through a PG
+          restart. Old loop reused the dead connection without reconnect
+          and only read ">" new messages — pending entries from before
+          restart never replayed.
+
+Fixed:    NT-V3 commit fa87455 ([3.1.16]). Translator now:
+            - reconnects closed PG connections
+            - drains pending entries with stream id 0 before reading new
+            - rolls back quietly when rollback hits a closed connection
+            - debug-logs tombstoned pending entries without flooding
+
+Recovery: docker compose restart nt-v3-cdc-translator
+          # On boot, the patched translator drains pending entries first.
+          # Verify all 4 streams: pending=0 / lag=0
+```
+
+See [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) for the full
+operator playbook (translator-lag alert, Redis crash recovery, "I don't
+trust canonical right now" rebuild from `XGROUP DESTROY`).
+
+### Translator handler logs `acked` but `position` table not updated
+
+```
+Symptom:  Bridge live_trades shows status=closed for a position;
+          canonical "position" still shows ts_closed empty + non-zero qty.
+
+Verify:   docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+              'SELECT id, signed_qty, ts_closed FROM "position";'
+          # Compare against live_trades for same nt_position_id.
+
+Cause:    NT-core never fired PositionClosed because position has dust
+          residual below LOT_SIZE step (e.g. 0.00129 TON after 38.67
+          exit on 38.67129 holding). Canonical correctly reflects
+          NT-core's view; bridge's heuristic marked it closed.
+
+Action:   This is a *true* state divergence at the venue level — there
+          really is dust holding. Operator decision: manually close on
+          venue (small dust write-off) or wait for the holding to be
+          step-aligned again. Bridge `live_trades` row is informational
+          only; trading will not be inadvertently re-opened on it.
+```
+
+### `nt-v3-redis` healthy but no streams
+
+```
+Symptom:  docker exec nt-v3-redis redis-cli KEYS "trader-*:nautilus_msgbus"
+          returns empty.
+
+Cause:    No strategy is currently configured with
+          nt.message_bus.database.type: redis
+          OR strategies haven't started/connected yet.
+
+Verify:   For each strategy YAML:
+            grep -A 5 "message_bus:" \
+              Nautilus_Strategies/strategies/*/<strategy>_nt_config.yaml
+          Look for: database: { type: redis }
+
+Fix:      All 4 production strategies should have this stanza per
+          [3.1.14]. If a new strategy doesn't, add:
+
+            nt:
+              message_bus:
+                database:
+                  type: redis
+                encoding: msgpack
+                autotrim_mins: 60
+                use_trader_prefix: true
+                use_instance_id: false
+                streams_prefix: nautilus_msgbus
+```
+
+---
+
+## 14. Bridge actor reconciliation issues
+
+### `[NUIBridge] cache.positions_open() failed: Argument 'strategy_id' has incorrect type`
+
+```
+Symptom:  Strategy log shows ~1 occurrence per minute on every
+          reconciliation cycle when the strategy holds open positions.
+
+Verify:   docker logs nt-v3-<strategy> --since 1h \
+              | grep -c "cache.positions_open() failed"
+
+Cause:    Strategies repo had str() cast on _last_seen_nt_strategy_id
+          before passing to cache.positions_open(strategy_id=...).
+          NT-core's Cache requires StrategyId object, not str.
+          Silent reconciliation failure; bridge couldn't enumerate
+          open positions; live_trades misclassification possible.
+
+Fixed:    Strategies commit 2409884 ([3.1.16]).
+            strategies/shared/nui_bridge_actor.py:2836
+
+Recovery: After deploying the fix, restart all 4 strategy containers
+          sequentially. Verify post-restart count is 0.
+```
+
+### Bridge marks `live_trades` row closed when canonical still shows open
+
+See [§13 — Translator handler logs `acked` but position table not updated](#13-ws-3-cdc-translator--redis-issues). The bridge↔canonical cross-writer reconciliation (added in `[3.1.15]`, see [`ARCHITECTURE.md`](ARCHITECTURE.md) §4.1.G) handles the inverse case (translator captured a close that the bridge missed during shutdown race). The dust-residual case is intentional behavior, not a bug.
+
+---
+
+## 15. Strategy boot-time issues (Binance demo API)
+
+### Strategy declares `TradingNode: RUNNING` but engines never connect
+
+```
+Symptom:  Strategy log shows
+          "WARN TradingNode: Timed out (120.0s) waiting for engines to
+           connect and initialize"
+          followed by
+          "INFO TradingNode: RUNNING"
+          but no further activity. NUIBridge stays at READY (never
+          reaches RUNNING). No HEARTBEAT lines.
+
+Verify:   time docker exec nt-v3-<strategy> python3 -c "
+            import urllib.request, time
+            t=time.time()
+            with urllib.request.urlopen(
+              'https://demo-api.binance.com/api/v3/exchangeInfo',
+              timeout=300) as r: r.read()
+            print(f'{time.time()-t:.1f}s')"
+          # If > 60s, Binance demo cluster is throttling.
+
+Cause:    NT-core's Binance Spot adapter calls /api/v3/exchangeInfo
+          once at boot. Demo cluster occasionally throttles this
+          endpoint to 120-220s (vs production 1.8-2.5s). When
+          response > 120s timeout_connection, TradingNode declares
+          RUNNING in degraded state and skips the actor on_start()
+          lifecycle. NUIBridge never starts.
+
+Workaround for slow window:
+            Wait until demo speeds up, then restart cleanly. Probe
+            latency before each restart attempt.
+
+Permanent fix (per-config):
+            Add to strategy YAML:
+              nt:
+                timeout_connection: 300.0
+            Runner already supports this knob (Strategies repo
+            run.py — verified during [3.1.16] gate work).
+
+Recovery: docker compose -f docker-compose.yml \
+            -f strategies.d/<strategy>.yml restart <strategy>
+          Watch for instrument-load completion in logs:
+            "Loaded N instruments" → "DataClient: Connected" →
+            "ExecClient: Connected" → "NUIBridgeActor: RUNNING" →
+            "[HEARTBEAT] equity=…"
+```
+
+### `OPS-PGBACKREST-001` — pgBackRest fails with `role "postgres" does not exist`
+
+```
+Symptom:  /opt/nt-v3/logs/backups/pgbackrest-diff.log shows
+          "FATAL: role 'postgres' does not exist
+           ERROR: [056]: unable to find primary cluster"
+          backup-freshness alert: "LAST DIFF is N days old"
+
+Cause:    postgres/pgbackrest.conf sets pg1-user=postgres and relies
+          on local peer-auth. The official postgres image only
+          auto-creates POSTGRES_USER (nt_trading_ops in NT-V3); the
+          'postgres' PG role must be created separately. Pre-3.1.16
+          this was not in versioned init scripts; if the role was
+          ever lost (cluster recovery, manual drop), pgBackRest
+          silently broke.
+
+Fixed:    NT-V3 commit fbe16bf ([3.1.16]) — new init file
+          postgres/init/02a_pgbackrest_role.sql creates the role
+          idempotently on every cluster init.
+
+Recovery (existing cluster missing the role):
+            docker exec nt-v3-postgres psql -U nt_trading_ops -d postgres \
+              -c "CREATE ROLE postgres WITH LOGIN SUPERUSER REPLICATION;"
+            docker exec nt-v3-backup-scheduler sh -c \
+              'DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 \
+               /opt/scheduler-run.sh pgbackrest-diff \
+               /opt/nt-v3/scripts/pgbackrest-diff-with-escalation.sh'
+            # Verify:
+            docker exec -u postgres nt-v3-postgres pgbackrest \
+              --stanza=nt-v3 info | tail -5
+```
+
+### `OPS-BACKUP-001` — Backup-scheduler healthy but cron jobs not firing
+
+```
+Symptom:  /tmp/crond.alive is fresh inside the container, but no log
+          files in /opt/nt-v3/logs/backups/ are being updated. Backups
+          stop without any container restart.
+
+Cause:    BusyBox crond silently ignores a crontab that is not
+          root-owned + mode 0600. NT-V3's bind-mounted crontab is
+          host-owned (1000:1000, 0664), so the in-container symlink
+          must be re-copied as root:root / 0600 at entrypoint.
+
+Fixed:    NT-V3 commit 71dc463 ([3.1.16]). Scheduler entrypoint:
+            - copies crontab into /var/spool/cron/crontabs/root as
+              root:root / 0600
+            - healthcheck exits PID 1 on stale heartbeat (so
+              restart: unless-stopped recovers)
+            - validate-scheduler-crontab.sh now proves heartbeat
+              execution (not just crond startup)
+            - cold-archive.sh fails fast if existing archive
+              directories are not writable by UID/GID 1000:1000
+
+Verify:   docker exec nt-v3-backup-scheduler ls -la \
+              /var/spool/cron/crontabs/root
+          # Must show: -rw------- 1 root root ... root
+          docker exec nt-v3-backup-scheduler cat /tmp/crond.alive
+          # Must be fresh (within last 5 min — touched every */5 min by cron)
+
+Recovery (if cron stopped firing on an old image):
+            docker compose pull nt-v3-backup-scheduler
+            docker compose up -d --force-recreate nt-v3-backup-scheduler
+            # Verify next /5 min heartbeat update.
+            # If hot-tier-trim's daily 05:30 UTC window was missed,
+            # run manually:
+            docker exec nt-v3-backup-scheduler sh -c \
+              'DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 \
+               /opt/scheduler-run.sh hot-tier-trim \
+               /opt/nt-v3/scripts/hot-tier-trim.sh --dry-run'
+            # If dry-run looks right, repeat with --real.
+```
