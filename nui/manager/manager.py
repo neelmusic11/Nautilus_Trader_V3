@@ -384,14 +384,21 @@ def _db_change_broadcaster():
 
 
 def _reap_stale_pg_commands() -> None:
-    """Expire PG commands stuck in PENDING state for >24h every hour."""
+    """Expire PG commands stuck in PENDING state for >24h every hour.
+
+    Uses the module-level `_pg_conn` pool (initialised once during lifespan
+    startup). Previously this loop called `_init_pg_conn()` on every tick,
+    which built a fresh `ThreadedConnectionPool` per hour, AND then called
+    `conn.cursor()` on the `_PGConnManager` wrapper — which has no such
+    method, so the loop never actually expired anything (the AttributeError
+    was caught by the broad except below and silently logged).
+    """
     while True:
         time.sleep(3600)
         try:
-            conn = _init_pg_conn()
-            if conn is None:
+            if _pg_conn is None:
                 continue
-            try:
+            with _pg_conn.connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         """
@@ -405,10 +412,8 @@ def _reap_stale_pg_commands() -> None:
                     )
                     expired = cur.rowcount
                 conn.commit()
-                if expired:
-                    log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
-            finally:
-                conn.close()
+            if expired:
+                log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
         except Exception as exc:
             log.warning(f"[cmd-reaper-pg] error: {exc}")
 
@@ -3923,10 +3928,42 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     ts = int(time.time())
     fname = f"nautilus_pg_{ts}.dump"
     path = os.path.join(backup_dir, fname)
+    # Parse DSN so we can pass the password via the subprocess env (PGPASSWORD)
+    # instead of as an argv element. argv is visible to anyone with read access
+    # to /proc/<pid>/cmdline (e.g. another process inside the same container,
+    # an attacker with code-exec via a hypothetical injection bug). The env
+    # of a child process is only readable by root and the process owner — much
+    # tighter blast radius.
+    from urllib.parse import urlparse, unquote
+    try:
+        u = urlparse(dsn)
+    except ValueError as e:
+        raise HTTPException(500, f"invalid DSN: {e}")
+    if u.scheme not in ("postgres", "postgresql"):
+        raise HTTPException(500, f"unsupported DSN scheme: {u.scheme!r}")
+    pg_host = u.hostname or ""
+    pg_port = str(u.port or 5432)
+    pg_user = unquote(u.username or "")
+    pg_password = unquote(u.password or "")
+    pg_db = (u.path or "/").lstrip("/")
+    if not (pg_host and pg_user and pg_db):
+        raise HTTPException(500, "DSN missing host/user/database")
+    pg_env = {**os.environ}
+    if pg_password:
+        pg_env["PGPASSWORD"] = pg_password
+    cmd = [
+        "pg_dump",
+        "--host", pg_host,
+        "--port", pg_port,
+        "--username", pg_user,
+        "--dbname", pg_db,
+        "--format=custom",
+        "--compress=6",
+        "--no-password",
+    ]
     try:
         with open(path, "wb") as fh:
-            p = subprocess.Popen(["pg_dump", dsn, "--format=custom", "--compress=6"],
-                                 stdout=fh, stderr=subprocess.PIPE)
+            p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
             _, err = p.communicate(timeout=600)
             if p.returncode != 0:
                 raise RuntimeError(err.decode("utf-8", errors="replace")[:500])

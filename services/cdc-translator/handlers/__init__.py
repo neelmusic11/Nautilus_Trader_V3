@@ -20,6 +20,7 @@ skipped.
 from __future__ import annotations
 
 import logging
+from typing import Callable
 
 from . import account_events, instrument_events, order_events, position_events
 
@@ -29,7 +30,7 @@ log = logging.getLogger("cdc.dispatch")
 _SEEN_UNROUTED_TYPES: set[str] = set()
 
 # event class → handler.handle(payload, cur)
-TYPE_ROUTES: dict[str, callable] = {
+TYPE_ROUTES: dict[str, Callable[[dict, object], None]] = {
     # Reference data — populates FK targets for position/trade/order
     "CurrencyPair": instrument_events.handle,
     "Equity": instrument_events.handle,

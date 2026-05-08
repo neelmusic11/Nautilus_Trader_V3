@@ -17,6 +17,7 @@ import pathlib
 import signal
 import sys
 import time
+from collections import OrderedDict
 from typing import Iterable
 
 import redis
@@ -44,13 +45,31 @@ DISCOVERY_INTERVAL_SECS = 30  # rediscover streams when a new strategy boots
 # new ">" messages never get read, but the heartbeat stays fresh so Docker
 # reports the container healthy.
 POISON_RETRY_LIMIT = int(os.environ.get("CDC_POISON_RETRY_LIMIT", "5"))
+# Hard cap on the in-memory poison-counter. A pathological producer or a
+# bug that loses the success-eviction path could otherwise grow the dict
+# without bound across the translator's lifetime. Oldest entries are
+# evicted FIFO when the cap is reached — they re-enter at retry=1 if they
+# fail again, which is the same behaviour as a translator restart.
+POISON_COUNTER_MAX = int(os.environ.get("CDC_POISON_COUNTER_MAX", "10000"))
 
 # Module-level per-msg_id failure counter. Survives the lifetime of the
 # translator process; a restart resets it (and the message will get fresh
 # retries — that's fine, the limit is small relative to typical PEL size).
+# Single-threaded access only — the consume loop is the sole writer.
 import re as _re
 _VALID_MSG_ID = _re.compile(rb"^\d+-\d+$")
-_pending_fail_counts: dict[bytes, int] = {}
+_pending_fail_counts: "OrderedDict[bytes, int]" = OrderedDict()
+
+
+def _bump_pending_fail(msg_id: bytes) -> int:
+    """Increment and return the failure counter for `msg_id`, bounded by
+    POISON_COUNTER_MAX. FIFO-evicts the oldest entry on overflow."""
+    retries = _pending_fail_counts.get(msg_id, 0) + 1
+    _pending_fail_counts[msg_id] = retries
+    _pending_fail_counts.move_to_end(msg_id)
+    while len(_pending_fail_counts) > POISON_COUNTER_MAX:
+        _pending_fail_counts.popitem(last=False)
+    return retries
 
 # Topic prefixes published by NT-core that are NOT msgpack-encoded domain
 # events. These get drained from the stream (XACK) without attempting to
@@ -242,8 +261,7 @@ def consume_once(
                     except Exception:
                         cur.execute(f"ROLLBACK TO SAVEPOINT {sp}")
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
-                        retries = _pending_fail_counts.get(msg_id, 0) + 1
-                        _pending_fail_counts[msg_id] = retries
+                        retries = _bump_pending_fail(msg_id)
                         if retries >= POISON_RETRY_LIMIT:
                             log.error(
                                 "[cdc] poison message msg_id=%s topic=%s on "
@@ -349,6 +367,15 @@ def main():
         level=os.environ.get("CDC_LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+    # Fail fast on misconfiguration. A missing POSTGRES_* var would
+    # otherwise surface as a KeyError inside the retry loop, where the
+    # heartbeat keeps refreshing and Docker reports healthy.
+    try:
+        pg.validate_env()
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        sys.exit(1)
 
     def shutdown(signum, _frame):
         log.info("[cdc] received signal=%s, exiting", signum)

@@ -100,8 +100,11 @@ jobs:
             "msgspec==0.18.6"
 
       - name: Run translator unit tests
-        # Pure dispatch + decode logic; no Redis or PG connection needed.
-        # tests/test_handlers.py inserts services/cdc-translator on sys.path,
-        # so PYTHONPATH does not need configuration here.
+        # Pure dispatch + decode logic + runtime resilience (savepoint
+        # plumbing, tombstoned-pending acks, reconnect, poison-message
+        # force-XACK). No Redis or PG connection needed — both files use
+        # in-process stubs. Runtime suite was previously omitted from CI
+        # despite covering exactly the failure mode that caused the
+        # 2026-05-08 OPS-CDC-LAG-001 outage.
         working-directory: services/cdc-translator
-        run: pytest -v tests/test_handlers.py
+        run: pytest -v tests/test_handlers.py tests/test_translator_runtime.py

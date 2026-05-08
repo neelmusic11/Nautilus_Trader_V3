@@ -16,6 +16,30 @@ import psycopg2.extras
 
 log = logging.getLogger("cdc.pg")
 
+_REQUIRED_ENV = (
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "POSTGRES_USERNAME",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_DATABASE",
+)
+
+
+def validate_env() -> None:
+    """Fail fast at startup if any required PG env var is missing.
+
+    Without this, missing vars surface as a `KeyError` inside the main
+    consume loop's broad-except retry path, which keeps the heartbeat
+    fresh while making zero forward progress — Docker reports the
+    container healthy but no events flow.
+    """
+    missing = [k for k in _REQUIRED_ENV if not os.environ.get(k)]
+    if missing:
+        raise RuntimeError(
+            f"[cdc.pg] missing required env vars: {', '.join(missing)}. "
+            "Set POSTGRES_HOST/PORT/USERNAME/PASSWORD/DATABASE before starting."
+        )
+
 
 def connect():
     """Open a single PG connection from env vars.
@@ -24,6 +48,7 @@ def connect():
     sourced into the env by the docker-compose command shim from
     /run/secrets/pg_password before this process starts.
     """
+    validate_env()
     conn = psycopg2.connect(
         host=os.environ["POSTGRES_HOST"],
         port=int(os.environ["POSTGRES_PORT"]),

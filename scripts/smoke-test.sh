@@ -28,9 +28,9 @@ if [[ -s secrets/nautilus_ui_password.secret ]]; then
   login_resp=$(curl -sS -o /tmp/nt-v3-smoke.login -w '%{http_code}' \
     -H 'Content-Type: application/json' \
     -d "{\"password\":\"${PASSWORD}\"}" \
-    "${BASE}/api/v1/login" || echo "FAIL")
+    "${BASE}/api/v1/token/login" || echo "FAIL")
   if [[ "$login_resp" == "200" ]] && grep -q "access_token" /tmp/nt-v3-smoke.login; then
-    pass "POST /api/v1/login with configured password → 200 + access_token"
+    pass "POST /api/v1/token/login with configured password → 200 + access_token"
     TOKEN=$(python3 -c "import json; print(json.load(open('/tmp/nt-v3-smoke.login'))['access_token'])")
   else
     fail "Login failed (resp=$login_resp)"

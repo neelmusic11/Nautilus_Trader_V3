@@ -58,6 +58,25 @@ docker compose "${COMPOSE_ARGS[@]}" stop manager health-monitor binance-data-upd
 mapfile -t RUNNING_STRAT < <(docker ps --filter "label=nautilus.monitor=true" --format '{{.Names}}')
 [[ ${#RUNNING_STRAT[@]} -gt 0 ]] && docker stop "${RUNNING_STRAT[@]}" >/dev/null 2>&1 || true
 
+# Pre-overwrite snapshot — written to backups/pre-restore/ so a botched
+# restore can be reversed. We do NOT skip this: if the heredoc DROP
+# succeeds but the gunzip|psql load fails halfway, the operator's only
+# fallback is this snapshot.
+PRE_DUMP_DIR="${BACKUP_DIR}/pre-restore"
+mkdir -p "$PRE_DUMP_DIR"
+PRE_DUMP_FILE="${PRE_DUMP_DIR}/pre-restore_$(date -u +%Y%m%d_%H%M%S).sql.gz"
+echo -e "${BLU}[restore]${RST} taking pre-overwrite snapshot to ${PRE_DUMP_FILE}..."
+if docker exec -i "$V3_PG_CONTAINER" pg_dump -U "$V3_PG_USER" -d "$V3_PG_DB" 2>/dev/null \
+    | gzip -6 > "$PRE_DUMP_FILE"; then
+  PRE_DUMP_SIZE=$(du -h "$PRE_DUMP_FILE" | cut -f1)
+  echo -e "${GRN}[restore]${RST} pre-overwrite snapshot saved (${PRE_DUMP_SIZE})"
+else
+  rm -f "$PRE_DUMP_FILE"
+  echo -e "${YEL}[restore]${RST} pre-overwrite snapshot failed (current DB may be empty/unreachable). Continue anyway?"
+  read -rp "Type 'yes' to proceed without snapshot: " confirm_no_snap
+  [[ "$confirm_no_snap" == "yes" ]] || { echo "aborted"; exit 0; }
+fi
+
 echo -e "${BLU}[restore]${RST} dropping + recreating $V3_PG_DB schema..."
 docker exec -i "$V3_PG_CONTAINER" psql -U "$V3_PG_USER" -d postgres <<SQL
 DROP DATABASE IF EXISTS ${V3_PG_DB};
@@ -65,7 +84,11 @@ CREATE DATABASE ${V3_PG_DB} OWNER ${V3_PG_USER};
 SQL
 
 echo -e "${BLU}[restore]${RST} loading backup..."
-gunzip -c "$BACKUP_FILE" | docker exec -i "$V3_PG_CONTAINER" psql -U "$V3_PG_USER" -d "$V3_PG_DB" -v ON_ERROR_STOP=1 >/dev/null
+if ! gunzip -c "$BACKUP_FILE" | docker exec -i "$V3_PG_CONTAINER" psql -U "$V3_PG_USER" -d "$V3_PG_DB" -v ON_ERROR_STOP=1 >/dev/null; then
+  echo -e "${RED}[restore]${RST} load failed. To recover from the pre-overwrite snapshot:"
+  echo "  ./scripts/restore.sh ${PRE_DUMP_FILE}"
+  exit 1
+fi
 echo -e "${GRN}[restore]${RST} backup loaded"
 
 echo -e "${BLU}[restore]${RST} bringing services back up..."

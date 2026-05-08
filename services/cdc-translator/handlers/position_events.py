@@ -36,7 +36,15 @@ def handle(payload: dict, cur) -> None:
     position_id = payload.get("position_id")
     strategy_id = payload.get("strategy_id")
     if not position_id or not strategy_id:
-        log.debug("[cdc.position] missing required ids on type=%s", et)
+        # WARN, not DEBUG: missing IDs on a position event imply an
+        # NT-core schema regression we want operator-visible. Health
+        # monitor's translator-handler-failures alert only counts
+        # exceptions, not silent skips, so this is the only signal.
+        log.warning(
+            "[cdc.position] missing required ids on type=%s "
+            "(position_id=%r strategy_id=%r event_id=%r)",
+            et, position_id, strategy_id, payload.get("event_id"),
+        )
         return
 
     # FK targets

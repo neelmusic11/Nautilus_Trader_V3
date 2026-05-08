@@ -636,48 +636,58 @@ def main() -> None:
         severity="INFO",
     )
 
+    # Counter cadences (each tick = CHECK_INTERVAL seconds, default 30s).
+    FRESHNESS_EVERY = 20    # 10 min
+    CDC_LAG_EVERY = 10      # 5 min
+    CDC_FAIL_EVERY = 10     # 5 min
+    REDIS_MEM_EVERY = 10    # 5 min
+    STABLECOIN_EVERY = 2880  # 24h (function has its own cooldown)
+
     freshness_counter = 0
-    # Trigger the new checks on the very next iteration (~30s after boot)
-    # so deployment issues surface immediately instead of waiting for the
-    # full cadence. After the first run the cooldowns / counters take over.
-    cdc_lag_counter = 9
-    stablecoin_counter = 2879
-    cdc_fail_counter = 9      # 5-min cadence, fire on first iteration
-    redis_mem_counter = 9     # 5-min cadence, fire on first iteration
+    # Boot-immediate: first iteration runs the 5-min checks so deployment
+    # issues surface ~30s after boot instead of after the full cadence.
+    # We toggle this flag off after the first loop iteration; after that
+    # the regular counters take over.
+    boot_immediate = True
+    cdc_lag_counter = 0
+    stablecoin_counter = 0
+    cdc_fail_counter = 0
+    redis_mem_counter = 0
+
     while True:
         check_containers(client)
 
         freshness_counter += 1
-        if freshness_counter >= 20:  # every 10 min (20 × 30s)
+        if freshness_counter >= FRESHNESS_EVERY:
             check_data_freshness(client)
             freshness_counter = 0
 
-        # WS-3 Option E translator-lag check — every 5 min (10 × 30s).
         cdc_lag_counter += 1
-        if cdc_lag_counter >= 10:
+        if boot_immediate or cdc_lag_counter >= CDC_LAG_EVERY:
             check_translator_lag()
             cdc_lag_counter = 0
 
-        # CDC handler-failure check (3.1.15+) — every 5 min (10 × 30s).
-        # Reads the translator's recent stdout for non-zero failed= counts.
         cdc_fail_counter += 1
-        if cdc_fail_counter >= 10:
+        if boot_immediate or cdc_fail_counter >= CDC_FAIL_EVERY:
+            # Reads the translator's recent stdout for non-zero failed= counts.
             check_translator_handler_failures(client)
             cdc_fail_counter = 0
 
-        # Redis dataset-memory growth (3.1.15+) — every 5 min (10 × 30s).
         redis_mem_counter += 1
-        if redis_mem_counter >= 10:
+        if boot_immediate or redis_mem_counter >= REDIS_MEM_EVERY:
             check_redis_disk_growth()
             redis_mem_counter = 0
 
-        # Stablecoin canary — daily (2880 × 30s = 24h). The function's
-        # internal cooldown handles the actual day-cadence; the counter
-        # avoids running the PG query too often.
+        # Stablecoin canary — daily. The function's internal cooldown handles
+        # the actual day-cadence; this counter avoids re-running the PG query
+        # more than once per day. We do NOT include this in the boot-immediate
+        # set because it hits PG, and a manual rerun is cheap if needed.
         stablecoin_counter += 1
-        if stablecoin_counter >= 2880:
+        if stablecoin_counter >= STABLECOIN_EVERY:
             check_stablecoin_canary()
             stablecoin_counter = 0
+
+        boot_immediate = False
 
         try:
             _HEARTBEAT_FILE.write_text(str(time.time()))

@@ -102,13 +102,17 @@ _ACCESS_TOKEN_TTL = 900
 _REFRESH_TOKEN_TTL = 86400 * 30
 
 def create_token(payload: dict, token_type: str = "access") -> str:
-    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    # Canonical JWT requires the JSON payload to omit whitespace between
+    # tokens; otherwise consumers performing strict signature recomputation
+    # over the canonical form would compute a different b64 input than us.
+    # json.dumps default uses ", " and ": " — pass separators=(",", ":").
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
     if token_type == "access":
         ttl = _ACCESS_TOKEN_TTL
     else:
         ttl = _REFRESH_TOKEN_TTL
     exp = time.time() + ttl
-    body = _b64url(json.dumps({**payload, "exp": exp, "type": token_type}).encode())
+    body = _b64url(json.dumps({**payload, "exp": exp, "type": token_type}, separators=(",", ":")).encode())
     sig = _b64url(hmac.new(UI_SECRET.encode(), f"{header}.{body}".encode(), "sha256").digest())
     return f"{header}.{body}.{sig}"
 

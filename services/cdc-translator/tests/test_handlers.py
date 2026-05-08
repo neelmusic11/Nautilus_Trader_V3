@@ -320,6 +320,84 @@ def test_position_closed_sets_ts_closed_and_realized():
     assert any('UPDATE "position"' in s for s in sqls)
 
 
+def test_position_changed_synthesizes_base_row_on_rowcount_zero():
+    """Out-of-order delivery: PositionChanged arrives before PositionOpened.
+
+    The first UPDATE matches 0 rows → handler synthesizes a base row via
+    _on_opened (INSERT) and retries the UPDATE so the change isn't lost.
+    """
+    cur = _RecordingCursor()
+    cur.rowcount = 0  # simulate "no row yet"
+    dispatch(
+        "events.position.X",
+        {
+            "type": "PositionChanged",
+            "trader_id": "T",
+            "strategy_id": "X",
+            "instrument_id": "AAVEUSDT.BINANCE",
+            "position_id": "P1",
+            "account_id": "A",
+            "entry": "BUY",
+            "side": "LONG",
+            "signed_qty": 3.05,
+            "quantity": "3.05",
+            "peak_qty": "3.05",
+            "currency": "USDT",
+            "avg_px_open": 91.93,
+            "avg_px_close": 0.0,
+            "realized_pnl": "0",
+            "unrealized_pnl": "34.7",
+            "ts_event": 1, "ts_init": 1,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    update_sqls = [s for s in sqls if 'UPDATE "position"' in s]
+    insert_sqls = [s for s in sqls if 'INSERT INTO "position"' in s]
+    # Initial UPDATE → synth INSERT → retry UPDATE: at least 2 UPDATEs and 1 INSERT.
+    assert len(update_sqls) >= 2, f"expected synth-then-retry, got UPDATEs={update_sqls}"
+    assert len(insert_sqls) >= 1, f"expected synth INSERT, got INSERTs={insert_sqls}"
+
+
+def test_position_closed_synthesizes_base_row_on_rowcount_zero():
+    """Out-of-order delivery: PositionClosed arrives before PositionOpened.
+
+    Mirror of the PositionChanged synth path — see _on_closed in
+    handlers/position_events.py.
+    """
+    cur = _RecordingCursor()
+    cur.rowcount = 0
+    dispatch(
+        "events.position.X",
+        {
+            "type": "PositionClosed",
+            "trader_id": "T",
+            "strategy_id": "X",
+            "instrument_id": "AAVEUSDT.BINANCE",
+            "position_id": "P1",
+            "account_id": "A",
+            "entry": "BUY",
+            "side": "LONG",
+            "signed_qty": 0.0,
+            "quantity": "0",
+            "currency": "USDT",
+            "avg_px_open": 91.55,
+            "closing_order_id": "C99",
+            "avg_px_close": 95.0,
+            "realized_pnl": "+10 USDT",
+            "duration_ns": "1000",
+            "ts_event": 2, "ts_init": 2,
+            "ts_closed": 2,
+        },
+        cur,
+    )
+    sqls = [s for s, _ in cur.calls]
+    update_sqls = [s for s in sqls if 'UPDATE "position"' in s]
+    insert_sqls = [s for s in sqls if 'INSERT INTO "position"' in s]
+    assert len(update_sqls) >= 2, f"expected synth-then-retry, got UPDATEs={update_sqls}"
+    assert len(insert_sqls) >= 1, f"expected synth INSERT, got INSERTs={insert_sqls}"
+
+
 # ─── account handler ────────────────────────────────────────────────────────
 
 def test_account_state_writes_event_and_upserts_account():

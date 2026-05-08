@@ -41,6 +41,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# Default catastrophic-floor distance (20%). Strategies can override per-call
+# via the `floor_pct` kwarg. Picked so the stop only triggers on extreme
+# adverse moves (e.g. flash crash) — normal volatility should never reach it.
+DEFAULT_FLOOR_PCT: float = 0.20
+
 
 def compute_floor_price(
     entry_price: float,
@@ -72,7 +77,7 @@ def submit_hard_floor_stop(
     quantity: float,
     position_id: PositionId | None = None,
     position_key: str = "",
-    floor_pct: float = 0.20,
+    floor_pct: float = DEFAULT_FLOOR_PCT,
     reduce_only: bool = True,
     trigger_type: TriggerType = TriggerType.LAST_PRICE,
 ) -> None:
