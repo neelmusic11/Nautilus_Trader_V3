@@ -34,10 +34,23 @@ CONSUMER = os.environ.get("CDC_CONSUMER_NAME", "translator-1")
 LAG_ALERT_SECS = int(os.environ.get("CDC_LAG_ALERT_SECS", "60"))
 BATCH_COUNT = int(os.environ.get("CDC_BATCH_COUNT", "100"))
 STREAM_PATTERN = os.environ.get(
-    "CDC_STREAM_PATTERN", "nautilus_msgbus:*:msgbus:stream"
+    "CDC_STREAM_PATTERN", "trader-*:nautilus_msgbus"
 )
 HEARTBEAT_PATH = pathlib.Path("/tmp/cdc_translator_alive")
 DISCOVERY_INTERVAL_SECS = 30  # rediscover streams when a new strategy boots
+# Force-XACK threshold for messages that fail handler dispatch repeatedly.
+# Without this, a poison message (persistent FK violation, schema mismatch)
+# loops forever in the pending drain — failed > 0 keeps `continue` firing,
+# new ">" messages never get read, but the heartbeat stays fresh so Docker
+# reports the container healthy.
+POISON_RETRY_LIMIT = int(os.environ.get("CDC_POISON_RETRY_LIMIT", "5"))
+
+# Module-level per-msg_id failure counter. Survives the lifetime of the
+# translator process; a restart resets it (and the message will get fresh
+# retries — that's fine, the limit is small relative to typical PEL size).
+import re as _re
+_VALID_MSG_ID = _re.compile(rb"^\d+-\d+$")
+_pending_fail_counts: dict[bytes, int] = {}
 
 # Topic prefixes published by NT-core that are NOT msgpack-encoded domain
 # events. These get drained from the stream (XACK) without attempting to
@@ -184,6 +197,17 @@ def consume_once(
                 ack_ids.setdefault(stream, []).append(msg_id)
                 acked += 1
                 continue
+            # Defense-in-depth: Redis stream IDs are normally <ms>-<seq>, but
+            # a malicious or malformed XADD could ship an id with characters
+            # that break SAVEPOINT identifier syntax. Validate before use.
+            if not _VALID_MSG_ID.match(msg_id):
+                log.error(
+                    "[cdc] rejecting malformed msg_id=%s on stream=%s — ack'd to skip",
+                    msg_id, stream,
+                )
+                ack_ids.setdefault(stream, []).append(msg_id)
+                failed += 1
+                continue
             sp = f"sp_{msg_id.decode().replace('-', '_')}"
             try:
                 with pg.cursor(conn) as cur:
@@ -202,20 +226,41 @@ def consume_once(
                         failed += 1
                         continue
                     # Dispatch — DB/handler failures are retriable; do NOT ACK.
+                    # …unless we've hit POISON_RETRY_LIMIT consecutive failures
+                    # on this exact msg_id, in which case we force-ACK and emit
+                    # an ERROR. Without this, a single message that always fails
+                    # its handler (persistent FK violation, schema mismatch)
+                    # would loop forever in the pending drain — heartbeat stays
+                    # fresh, Docker reports healthy, but the fleet's new events
+                    # accumulate behind it with zero forward progress.
                     try:
                         dispatch(topic, payload, cur)
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
                         ack_ids.setdefault(stream, []).append(msg_id)
                         acked += 1
+                        _pending_fail_counts.pop(msg_id, None)
                     except Exception:
                         cur.execute(f"ROLLBACK TO SAVEPOINT {sp}")
                         cur.execute(f"RELEASE SAVEPOINT {sp}")
-                        log.exception(
-                            "[cdc] handler failed for topic=%s msg_id=%s — "
-                            "rolled back to savepoint, leaving pending for replay",
-                            topic_bytes, msg_id,
-                        )
-                        failed += 1
+                        retries = _pending_fail_counts.get(msg_id, 0) + 1
+                        _pending_fail_counts[msg_id] = retries
+                        if retries >= POISON_RETRY_LIMIT:
+                            log.error(
+                                "[cdc] poison message msg_id=%s topic=%s on "
+                                "stream=%s failed %d times — force-acking; "
+                                "payload=%r",
+                                msg_id, topic_bytes, stream, retries, payload,
+                            )
+                            ack_ids.setdefault(stream, []).append(msg_id)
+                            _pending_fail_counts.pop(msg_id, None)
+                            failed += 1
+                        else:
+                            log.exception(
+                                "[cdc] handler failed for topic=%s msg_id=%s "
+                                "(retry %d/%d) — rolled back, leaving pending",
+                                topic_bytes, msg_id, retries, POISON_RETRY_LIMIT,
+                            )
+                            failed += 1
             except Exception:
                 # Savepoint manipulation itself failed — likely a connection
                 # error. Bail out, reset, retry the whole batch.

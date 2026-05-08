@@ -247,7 +247,11 @@ def _on_filled(p: dict, cur) -> None:
             "liquidity_side": p.get("liquidity_side"),
         },
     )
-    # Trade row — auto-id (sequence)
+    # Trade row — auto-id (sequence). Idempotent on replay: the partial
+    # unique index ux_trade_venue_id (init/33) gates this on
+    # (instrument_id, venue_trade_id) when venue_trade_id IS NOT NULL.
+    # Rows with NULL venue_trade_id can still duplicate on replay — there
+    # is no logical key to dedupe against in that case.
     cur.execute(
         """
         INSERT INTO "trade" (
@@ -257,6 +261,8 @@ def _on_filled(p: dict, cur) -> None:
             %(instrument_id)s, %(price)s, %(quantity)s, %(aggressor_side)s, %(venue_trade_id)s,
             %(ts_event)s, %(ts_init)s
         )
+        ON CONFLICT (instrument_id, venue_trade_id) WHERE venue_trade_id IS NOT NULL
+        DO NOTHING
         """,
         {
             "instrument_id": p.get("instrument_id"),

@@ -69,9 +69,10 @@ Single copy-paste block:
 ```bash
 DR_PORT=5434
 DR_NAME=nt-v3-postgres-dr
-DR_DATA=/home/neelesh/NT-V3/data/pg-restore-dr-$(date +%s)
+NT_V3=$(git rev-parse --show-toplevel)
+DR_DATA="$NT_V3/data/pg-restore-dr-$(date +%s)"
 
-cd /home/neelesh/NT-V3 \
+cd "$NT_V3" \
   && ./scripts/pgbackrest-restore.sh --target "$DR_DATA" 2>&1 \
        | tee /tmp/dr_drill_phase2_restore.txt \
   && docker run --rm --user 70:70 \
@@ -83,8 +84,9 @@ cd /home/neelesh/NT-V3 \
        -p "$DR_PORT":5432 \
        -v "$DR_DATA":/var/lib/postgresql/data \
        -e POSTGRES_USER="$(docker exec nt-v3-postgres printenv POSTGRES_USER)" \
-       -e POSTGRES_PASSWORD="$(docker exec nt-v3-postgres printenv POSTGRES_PASSWORD)" \
+       -e POSTGRES_PASSWORD_FILE=/run/secrets/pg_password \
        -e POSTGRES_DB="$(docker exec nt-v3-postgres printenv POSTGRES_DB)" \
+       -v "$NT_V3/secrets/pg_password.secret:/run/secrets/pg_password:ro" \
        nt-v3-postgres:16-pgbr 2>&1 \
        | tee /tmp/dr_drill_phase2_container.txt \
   && sleep 12 \
@@ -95,7 +97,7 @@ cd /home/neelesh/NT-V3 \
 What each step does:
 
 1. **`DR_PORT / DR_NAME / DR_DATA`** — three vars; data dir is timestamped so reruns don't collide
-2. **`cd /home/neelesh/NT-V3`** — anchor cwd (script + docker-compose network are repo-relative)
+2. **`cd "$NT_V3"`** — anchor cwd (script + docker-compose network are repo-relative; `NT_V3` was set above via `git rev-parse --show-toplevel`)
 3. **`pgbackrest-restore.sh --target "$DR_DATA"`** — restores latest backup into the DR data dir; tee'd for audit log
 4. **`docker run --rm alpine:3 sed ... + touch recovery.signal`** — strip `restore_command` from `postgresql.auto.conf` (writes `--pg1-path=/restore-target` and stanza `nt-v3` which exist only in the restore container, not in the DR container) and drop a `recovery.signal` so PG performs **immediate** crash recovery and finishes WAL replay locally. Without this step the DR PG aborts with `could not locate required checkpoint record`.
 5. **`docker run -d ... nt-v3-postgres:16-pgbr`** — parallel PG on port 5434, mounting the restored+patched data dir
@@ -165,14 +167,15 @@ Single copy-paste block:
 ```bash
 DR_NAME=nt-v3-postgres-dr
 
+NT_V3=$(git rev-parse --show-toplevel)
 docker run --rm -d \
   --name nt-v3-cdc-translator-dr \
   --network nt-v3-nautilus-net \
   -e POSTGRES_HOST="$DR_NAME" \
   -e POSTGRES_PORT=5432 \
-  -e POSTGRES_USER="$(docker exec "$DR_NAME" printenv POSTGRES_USER)" \
-  -e POSTGRES_DB="$(docker exec "$DR_NAME" printenv POSTGRES_DB)" \
-  -e POSTGRES_PASSWORD="$(docker exec "$DR_NAME" printenv POSTGRES_PASSWORD)" \
+  -e POSTGRES_USERNAME="$(docker exec "$DR_NAME" printenv POSTGRES_USER)" \
+  -e POSTGRES_DATABASE="$(docker exec "$DR_NAME" printenv POSTGRES_DB)" \
+  -e POSTGRES_PASSWORD="$(cat "$NT_V3/secrets/pg_password.secret")" \
   -e REDIS_HOST=nt-v3-redis \
   -e CDC_GROUP_NAME=cdc-translator-dr \
   nt-v3-cdc-translator:latest \
@@ -226,7 +229,7 @@ docker stop nt-v3-cdc-translator-dr 2>/dev/null || true \
        trader-AT-V11-HO-BINANCE-NT:nautilus_msgbus; do \
        docker exec nt-v3-redis redis-cli XGROUP DESTROY "$stream" cdc-translator-dr 2>/dev/null || true; \
      done \
-  && docker run --rm -v /home/neelesh/NT-V3/data:/d alpine:3 \
+  && docker run --rm -v "$(git rev-parse --show-toplevel)/data:/d" alpine:3 \
        sh -c 'rm -rf /d/pg-restore-dr-*' \
   && docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'nt-v3-' | head -10
 ```
@@ -253,7 +256,7 @@ Document the outcome:
   echo "         All canonical row counts ≥ live; failed=0 throughout replay.";
   echo "Operator: $(whoami)@$(hostname)";
   echo;
-} | tee -a /home/neelesh/NT-V3/docs/_OPS_LOG.md
+} | tee -a "$(git rev-parse --show-toplevel)/docs/_archive/_OPS_LOG.md"
 ```
 
 Then paste the same one-liner from `_OPS_LOG.md` into the `[3.1.16]` DRAFT entry's "Pending for finalization" → "DR drill" line in `CHANGELOG.md` before promoting DRAFT to SHIPPED.
@@ -267,19 +270,19 @@ If any check fails: do NOT promote `[3.1.16]` from DRAFT. Investigate the failur
 `scripts/verify-dr-drill.sh` (next to this doc) automates §3 and §4 once §2 has run successfully. Run it as the last step before cleanup (§6):
 
 ```bash
-cd /home/neelesh/NT-V3 && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr
+cd "$(git rev-parse --show-toplevel)" && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr
 ```
 
 To skip the translator-replay check (e.g., if you didn't run Phase 4):
 
 ```bash
-cd /home/neelesh/NT-V3 && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr --skip-translator-replay
+cd "$(git rev-parse --show-toplevel)" && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr --skip-translator-replay
 ```
 
 Exits 0 if all pass criteria are met; non-zero otherwise. Output goes to stdout — capture with `tee` if you want a permanent record:
 
 ```bash
-cd /home/neelesh/NT-V3 \
+cd "$(git rev-parse --show-toplevel)" \
   && ./scripts/verify-dr-drill.sh --dr-name nt-v3-postgres-dr 2>&1 \
        | tee /tmp/dr_drill_verify_$(date -u +%Y%m%dT%H%M%SZ).txt
 ```

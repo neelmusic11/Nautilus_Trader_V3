@@ -11,7 +11,13 @@ ROLLBACK_DIR = REPO_ROOT / "postgres" / "rollback"
 
 
 def _init_files() -> list[Path]:
-    return sorted(INIT_DIR.glob("[0-9][0-9]_*.sql"))
+    # Match both NN_*.sql (e.g. 27_manager_tables.sql) and NNa_*.sql
+    # (e.g. 02a_pgbackrest_role.sql) — the suffix-letter variant is reserved
+    # for fix-up migrations that must run between two existing numbered
+    # scripts without renumbering everything below.
+    nn = INIT_DIR.glob("[0-9][0-9]_*.sql")
+    nna = INIT_DIR.glob("[0-9][0-9][a-z]_*.sql")
+    return sorted({*nn, *nna})
 
 
 def test_rollback_dir_exists():

@@ -98,6 +98,12 @@ else
   chk "$overlay_count strategy overlay(s) found in strategies.d/"
   if [[ -z "${STRATEGIES_DIR:-}" ]]; then
     fail "STRATEGIES_DIR not set in .env — overlays will fail to mount strategy code. Set STRATEGIES_DIR=<absolute host path to your strategy code repo> in .env."
+  elif [[ "${STRATEGIES_DIR}" != /* ]]; then
+    # Compose resolves bind-mount sources from the CWD of the `docker compose`
+    # invocation, not the compose file location. A relative STRATEGIES_DIR
+    # silently mounts the wrong path if compose is ever run from a different
+    # directory — fail loudly here instead.
+    fail "STRATEGIES_DIR=${STRATEGIES_DIR} is not an absolute path. Compose resolves bind mounts from the invocation CWD; a relative path can silently mount the wrong directory. Use an absolute path."
   elif [[ ! -d "${STRATEGIES_DIR}" ]]; then
     fail "STRATEGIES_DIR=${STRATEGIES_DIR} does not exist on host. Verify path or update .env."
   else

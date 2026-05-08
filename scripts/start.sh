@@ -14,6 +14,14 @@ log() { echo -e "${BLU}[start]${RST} $*"; }
 log "Running preflight..."
 ./scripts/preflight.sh || { echo -e "${RED}preflight failed — fix above and retry${RST}"; exit 1; }
 
+# ── External Docker network ─────────────────────────────────────────────────
+# `nt-v3-strategy-net` is declared `external: true` in docker-compose.yml so
+# strategy overlays can attach to it without compose recreating it on each
+# `up`. On a fresh machine (or after `docker network prune`) the network
+# doesn't exist yet and `docker compose up` fails immediately. Create it
+# idempotently here.
+docker network create nt-v3-strategy-net >/dev/null 2>&1 || true
+
 # ── Build the shared nautilus-runner image (every strategy uses this) ───────
 # Always rebuild — fast on no-change because Docker layer cache hits.
 NT_CORE_BUILD_MODE="${NT_CORE_BUILD_MODE:-local}"

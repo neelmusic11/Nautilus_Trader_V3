@@ -38,8 +38,18 @@ def test_is_skip_topic_skips_any_health_subtopic():
 
 
 class _RecordingCursor:
+    """Test stub that records execute() calls and exposes a configurable
+    rowcount so handlers that branch on `cur.rowcount` (e.g. position_events
+    upsert-on-miss) work correctly under test.
+
+    Default rowcount is 1 (happy path: UPDATE matched a row). Override per
+    test via `cur.rowcount = 0` after construction to exercise the
+    synthesize-then-retry fallback path.
+    """
+
     def __init__(self):
         self.calls: list[tuple[str, object]] = []
+        self.rowcount: int = 1
 
     def execute(self, sql: str, params=None):
         # capture the leading SQL keyword + first quoted table for assertion clarity
@@ -217,7 +227,11 @@ def test_order_canceled_updates_status():
     )
     sqls = [s for s, _ in cur.calls]
     assert any('INSERT INTO "order_event"' in s for s in sqls)
-    assert any('UPDATE "order"' in s for s in sqls)
+    # _on_terminal is upsert-on-miss: INSERT ... ON CONFLICT (id) DO UPDATE
+    # rather than a bare UPDATE, so that a terminal event arriving before
+    # OrderInitialized doesn't silently drop. Match either form so the test
+    # survives future refactors of the same idempotency intent.
+    assert any('INSERT INTO "order"' in s or 'UPDATE "order"' in s for s in sqls)
 
 
 # ─── position handler ───────────────────────────────────────────────────────

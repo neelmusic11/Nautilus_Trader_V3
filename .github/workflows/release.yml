@@ -250,6 +250,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
       - name: Generate provenance attestation
+        id: attest
         # GitHub's attest-build-provenance is unavailable on user-owned
         # private repositories — the API returns "Feature not available".
         # We attempt it anyway so attestations start landing automatically
@@ -261,3 +262,12 @@ jobs:
           subject-name: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+
+      - name: Surface skipped attestation
+        # Without this, a silent attestation failure produces a green CI run
+        # that merely lacks SLSA provenance — consumers using `gh attestation
+        # verify` would only discover the gap when they tried to verify.
+        # GitHub Actions surfaces this as an annotation on the workflow run.
+        if: steps.attest.outcome == 'failure'
+        run: |
+          echo "::warning::Provenance attestation failed or was skipped for ${{ matrix.image.name }}@${{ steps.push.outputs.digest }} — this release has no SLSA provenance for that image. Expected on private repos; on public repos investigate the previous step's logs."

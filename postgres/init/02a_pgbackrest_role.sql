@@ -7,6 +7,13 @@
 -- the same name. The role needs LOGIN, SUPERUSER (file-level reads on
 -- pg_wal/PGDATA), and REPLICATION (start/stop backup, walsender).
 --
+-- TODO(security): PG 13+ supports a non-superuser pgBackRest role via
+-- GRANT EXECUTE on pg_backup_start/_stop, pg_switch_wal, pg_read_binary_file,
+-- plus pg_monitor + REPLICATION. Reducing here requires regenerating the
+-- stanza and validating a full backup/restore cycle, so keep SUPERUSER for
+-- [3.1.16] and tackle the privilege reduction in a dedicated PR after a DR
+-- drill confirms the smaller grant set works end-to-end.
+--
 -- The official postgres docker image only auto-creates the role specified by
 -- $POSTGRES_USER (we use `nt_trading_ops`). It does NOT also create a
 -- `postgres` role — so we create it idempotently here. Without this, every

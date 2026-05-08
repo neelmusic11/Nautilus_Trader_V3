@@ -239,7 +239,10 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${NT_V3_MANAGER_HOST_BIND:-0.0.0.0}:${NT_V3_MANAGER_PORT:-8095}:8095"
+      # Default 127.0.0.1 — exposing the dashboard on all interfaces is an
+      # explicit choice the operator must make in `.env`. Set
+      # NT_V3_MANAGER_HOST_BIND=0.0.0.0 only behind a reverse proxy or firewall.
+      - "${NT_V3_MANAGER_HOST_BIND:-127.0.0.1}:${NT_V3_MANAGER_PORT:-8095}:8095"
     secrets:
       - nautilus_ui_password
       - nautilus_ui_secret
@@ -443,7 +446,13 @@ services:
       - ./postgres/scheduler/crontab:/opt/nt-v3/postgres/scheduler/crontab:ro
       - ./postgres/scheduler/logrotate.conf:/etc/logrotate.conf:ro
       - ./scripts:/opt/nt-v3/scripts:ro
-      - ./secrets:/opt/nt-v3/secrets:ro
+      # Least-privilege: mount ONLY the two secret files the scheduler scripts
+      # actually read (pg-backup.sh → NUI password; cold-archive.sh → PG
+      # libpq password file). Mounting the whole ./secrets directory would
+      # expose Binance API keys, JWT, Telegram tokens, etc. to the backup
+      # container — none of which it needs.
+      - ./secrets/nautilus_ui_password.secret:/opt/nt-v3/secrets/nautilus_ui_password.secret:ro
+      - ./secrets/.pgpass.cold-archive:/opt/nt-v3/secrets/.pgpass.cold-archive:ro
       - ./backups:/opt/nt-v3/backups
       - ./logs/backups:/opt/nt-v3/logs/backups
       # WS-1 Stage 4 v3: postgres/init/ is bind-mounted RO so cold-archive.sh's
@@ -574,7 +583,7 @@ services:
       POSTGRES_DSN_FILE:     /run/secrets/pg_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
-      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy"
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-cdc-translator,nt-v3-backup-scheduler"
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/health_monitor_alive'); assert f.exists() and (time.time()-float(f.read_text().strip()))<90\" || exit 1"]
       interval: 60s
@@ -684,7 +693,7 @@ services:
         if [ -f /run/secrets/pg_password ] && [ -z "$$POSTGRES_PASSWORD" ]; then
           export POSTGRES_PASSWORD="$$(cat /run/secrets/pg_password)"
         fi
-        exec python /app/translator.py
+        exec python3 /app/translator.py
     healthcheck:
       test:
         - CMD-SHELL
@@ -698,9 +707,16 @@ services:
         limits:
           cpus: "0.5"
           memory: 512M
+    # Defense-in-depth: the Dockerfile already creates user `translator` with
+    # uid 1000 and switches to it via `USER translator`, but make the
+    # constraint explicit at compose level so a Dockerfile regression that
+    # accidentally drops the USER directive doesn't silently regress to root.
+    user: "1000:1000"
     read_only: true
     tmpfs:
-      - /tmp:size=16m
+      # uid/gid match the user above so the heartbeat file write at
+      # /tmp/cdc_translator_alive succeeds.
+      - /tmp:size=16m,uid=1000,gid=1000
     security_opt:
       - no-new-privileges:true
     cap_drop:

@@ -365,7 +365,11 @@ def check_translator_lag() -> None:
     """
     try:
         r = _get_redis()
-        streams = r.execute_command("KEYS", CDC_STREAM_PATTERN)
+        # SCAN, not KEYS — KEYS is O(N) and blocks Redis' single-threaded
+        # event loop for the duration. Under load that stalls every other
+        # client (translator, strategy MessageBus publishers). SCAN
+        # cursor-iterates and never blocks long enough to matter.
+        streams = list(r.scan_iter(match=CDC_STREAM_PATTERN, count=100))
     except Exception as exc:
         log.warning("[cdc.lag] redis discover failed: %s", exc)
         return
