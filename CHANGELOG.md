@@ -7,6 +7,48 @@ Dates: UTC
 
 ---
 
+## [3.1.17] — SHIPPED 2026-05-08 — Whole-repo audit hardening + canonical fast-install
+
+**Status 2026-05-08 18:00 UTC** — `main` is now the single canonical branch. `Test` and `release/v3.1.16` retired (zero unique commits vs. main). PRs #3 and #4 closed. Fresh-machine end-user install now goes through `scripts/install-from-release.sh` (pre-built wheel from GitHub Release, no Rust compile, ~5-10 min).
+
+### Distribution
+
+- `scripts/install-from-release.sh` — new fast-install entry script. Resolves the latest release tag (or honours `TAG=vX.Y.Z`), downloads the matching `nautilus_trader-*-manylinux_2_36_<arch>.whl` from the GitHub Release, verifies SHA-256 against `SHA256SUMS.txt`, drops it into `runner/wheelhouse/<arch>/`, and runs `./scripts/start.sh` with `NT_CORE_BUILD_MODE=release-wheel`. Idempotent — re-runs no-op if the wheel is already on disk and its SHA still matches.
+- `README.md` — top-level Quick Start now uses `install-from-release.sh`. The "deployment paths" diagram extended to four (end-user / developer / maintainer / GHCR operator), with the end-user path featured first.
+- `docs/QUICKSTART.md` — Step 6 split into "recommended (pre-built wheel)" vs. "alternative (build from vendored source)". Header banner notes the fast-install path.
+
+### Whole-repo audit fixes (3 Critical + 7 Important + 5 Minor)
+
+Surfaced by an Opus full-repo review of HEAD `9626e9a`. All fixes shipped in commit `8b973dd`:
+
+#### Critical
+- `scripts/smoke-test.sh` — login URL `/api/v1/login` → `/api/v1/token/login`. Manager exposes the token-prefixed path; the smoke check was failing on every successful deploy and training operators to ignore `[FAIL]`.
+- `services/cdc-translator/translator.py` — `_pending_fail_counts` now bounded by an `OrderedDict` capped at `CDC_POISON_COUNTER_MAX=10000` with FIFO eviction. Without this, a pathological retry pattern could grow the dict without bound.
+- `postgres/init/02a_pgbackrest_role.sql` — fresh clusters now create the `postgres` role with `LOGIN+REPLICATION+pg_monitor` and explicit `EXECUTE` grants on backup-control functions only — no `SUPERUSER`. New `scripts/migrate-pgbackrest-role-least-privilege.sql` is the documented downgrade path for the existing live cluster after a DR-drill validates. Rollback updated to revoke `pg_monitor` and `DROP OWNED` before dropping the role.
+
+#### Important
+- `services/cdc-translator/pg.py` — `validate_env()` called at translator startup. Missing `POSTGRES_*` vars now exit 1 with a clear message instead of silently looping in the broad-except retry path with a fresh heartbeat.
+- `.github/workflows/ci.yml` — CI now runs `tests/test_translator_runtime.py` alongside `test_handlers.py`. The runtime suite covers exactly the resilience path that caused the 2026-05-08 OPS-CDC-LAG-001 outage and was previously absent from CI.
+- `services/cdc-translator/tests/test_handlers.py` — two new tests for the synth-then-retry path in `_on_changed`/`_on_closed` (rowcount=0 → INSERT synth → retry UPDATE). Previously unreachable under test because the `_RecordingCursor` stub defaulted `rowcount=1`.
+- `nui/manager/manager.py` `pg_backup` — DSN now parsed and the password passed via `PGPASSWORD` env var to the `pg_dump` subprocess instead of as an argv element. argv is visible via `/proc/<pid>/cmdline`; env is only readable by root and the process owner.
+- `nui/manager/manager.py` `_reap_stale_pg_commands` — uses the lifespan-managed `_pg_conn.connection()` context manager. Old code called `_init_pg_conn()` per tick (built a fresh `ThreadedConnectionPool` every hour) AND invoked `.cursor()` on the `_PGConnManager` wrapper — which has no such method, so the loop never actually expired anything.
+- `services/cdc-translator/handlers/position_events.py` — missing `position_id`/`strategy_id` now logs WARN with full payload context instead of DEBUG. The health-monitor failure-counter alert only fires on exceptions; a silent skip on a malformed position event would otherwise have no operator-visible signal.
+- `scripts/restore.sh` — pre-overwrite `pg_dump` snapshot to `backups/pre-restore/` before the `DROP DATABASE`. If the load fails halfway, the recovery command is printed in red. Operator can opt out with an explicit "yes" if the current DB is empty/unreachable.
+
+#### Minor
+- `services/cdc-translator/handlers/__init__.py` — `TYPE_ROUTES` annotated as `Callable[[dict, object], None]` instead of bare `callable` (a builtin function, not a type).
+- `ops/health-monitor/health_monitor.py` — replaced the `cdc_lag_counter=9` / `cdc_fail_counter=9` / `redis_mem_counter=9` boot-immediate hack with an explicit `boot_immediate` flag toggled false after the first iteration. Cadence constants extracted (`FRESHNESS_EVERY` / `CDC_LAG_EVERY` / etc.) so the schedule is greppable.
+- `strategy_actor/shared/hard_floor_stop.py` — extracted `DEFAULT_FLOOR_PCT = 0.20` module constant.
+- `nui/manager/auth.py` — JWT JSON now uses `separators=(",", ":")` for canonical compact encoding.
+- `strategy_actor/shared/circuit_breaker.py` — `_bind_for_test` and `_unbind` refuse to override the engine binding outside a pytest context (or with explicit `CIRCUIT_BREAKER_ALLOW_TEST_BIND=1` escape hatch).
+
+### Verification
+
+- 17 cdc-translator handler tests + 5 runtime tests + 8 schema-rollback tests + 11 ops-scripts tests + 17 release-pipeline tests — all green.
+- All P0/P3 fixes from `9626e9a` and `fe34eb9` re-verified at file:line.
+
+---
+
 ## [3.1.16] — SHIPPED 2026-05-08 — Production-hardened gate closure
 
 **Status 2026-05-08 01:35 UTC** — Gate closed. All engineering items shipped; all directly-verifiable production-readiness signals green; three operator-in-loop rehearsals (DR drill, Redis-loss, translator-lag alert path) deferred to the post-`[3.1.16]` ops backlog (not coupled to a code release).

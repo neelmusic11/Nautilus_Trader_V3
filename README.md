@@ -49,45 +49,50 @@ Plus your strategies (defined in `strategies.d/*.yml`, share the
 ## Quick start
 
 ```bash
-git clone https://github.com/<your-org>/NT-V3.git
+git clone https://github.com/neelmusic11/Nautilus_Trader_V3.git NT-V3
 cd NT-V3
-./scripts/bootstrap.sh        # install Docker (Linux) — skip if already installed
-./scripts/init-secrets.sh     # interactive: passwords, optional Telegram, optional Binance keys
-./scripts/preflight.sh        # verify hosts ports + secret files
-./scripts/start.sh            # LOCAL NT core build by default; brings platform up and auto-includes strategies.d/*.yml
+./scripts/bootstrap.sh                 # install Docker (Linux) — skip if already installed
+./scripts/init-secrets.sh              # interactive: passwords, optional Telegram, optional Binance keys
+./scripts/preflight.sh                 # verify host ports + secret files
+./scripts/install-from-release.sh      # downloads pre-built wheel + brings up the stack (~5-10 min)
 ```
 
 Open **http://localhost:${NT_V3_MANAGER_PORT:-8095}** → log in with the
 password you set when prompted by `start.sh` (default: `admin`, which
 `start.sh` nags you to change on every run until you do).
 
+`install-from-release.sh` resolves the latest GitHub release tag, downloads
+the pre-built `nautilus_trader-*.whl` for your architecture (~115 MB), verifies
+its SHA-256 against the release's `SHA256SUMS.txt`, drops it into
+`runner/wheelhouse/<arch>/`, then runs `start.sh` with `NT_CORE_BUILD_MODE=
+release-wheel` — no Rust toolchain or Cython compile required.
+
 Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
-### Three deployment paths
+### Four deployment paths
 
 ```text
-Developer  →  git clone + docker compose build  (NT_CORE_BUILD_MODE=local default)
-              Use when: modifying nautilus_core source / testing patches.
-              Cost: ~5-10 min Rust compile on first build (cached after).
+End user    →  git clone + ./scripts/install-from-release.sh    ← Recommended
+(fast)         Use when: deploying on a fresh VPS or workstation; you do not
+               need to modify nautilus_core source.
+               Cost: ~30-60 s wheel download + ~3-5 min image builds.
 
-Maintainer →  git tag v3.x.y && git push --tags
-              Use when: cutting a release. CI builds wheels (amd64+arm64),
-              pushes 5 images to GHCR with provenance attestation, attaches
-              wheels to GitHub Release with SHA256SUMS.txt.
-              Runbook: docs/RELEASE_PROCESS.md.
+Developer   →  git clone + docker compose build  (NT_CORE_BUILD_MODE=local default)
+               Use when: modifying nautilus_core source / testing patches.
+               Cost: ~5-10 min Rust compile on first build (cached after).
 
-Operator   →  export GHCR_OWNER=<your-github-username-or-org>
-              docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-              docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-              Use when: production deploy from a tagged release.
-              Cost: ~1.5 GB pull (layered; only changed layers re-pulled).
+Maintainer  →  git tag v3.x.y && git push --tags
+               Use when: cutting a release. CI builds wheels (amd64+arm64),
+               pushes 5 images to GHCR with provenance attestation, attaches
+               wheels to GitHub Release with SHA256SUMS.txt.
+               Runbook: docs/RELEASE_PROCESS.md.
 
-Operator   →  ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
-(restricted)  gh release download v3.x.y --pattern "*${ARCH}*.whl" \
-                --dir "runner/wheelhouse/${ARCH}/"
-              docker compose build --build-arg NT_CORE_BUILD_MODE=release-wheel runner
-              Use when: GHCR unreachable (firewall, corporate policy).
-              Cost: ~230 MB wheel download + ~2 min image build.
+Operator    →  export GHCR_OWNER=neelmusic11
+(GHCR)         export NT_V3_VERSION=v3.1.17
+               docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+               docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+               Use when: GHCR is reachable AND images are public/authed.
+               Cost: ~1.5 GB pull (layered; only changed layers re-pulled).
 ```
 
 Full architecture rationale (why GHCR not git-LFS, why custom wheel not vanilla

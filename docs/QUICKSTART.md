@@ -1,8 +1,10 @@
 # NT-V3 Quickstart — 0 to running in 10 minutes
 
-> **Current version:** `[3.1.16]` (production-hardened, shipped 2026-05-08). See [CHANGELOG.md](../CHANGELOG.md) for the full release history.
+> **Current version:** `[3.1.17]` (audit-hardened, shipped 2026-05-08). See [CHANGELOG.md](../CHANGELOG.md) for the full release history.
 >
 > **Target:** you have a fresh Ubuntu/Debian/Fedora machine (or macOS 13+, or Windows 10/11 with WSL2), a password, and 10 minutes. At the end: a running NT-V3 dashboard on `http://localhost:8095` with **durability hardening installed by default** (host bind-mount, WAL archiving via pgBackRest, hourly/daily/weekly rolling backups, hot-tier-trim retention enforcement, cold-tier CSV+zstd archive, and the WS-3 Option E observability layer — Redis MsgBus + CDC translator).
+>
+> **Fast path:** for a typical end-user deploy on a fresh VPS or workstation, run `./scripts/install-from-release.sh` after Step 4 — it downloads the pre-built `nautilus_trader-*.whl` from the latest GitHub Release, verifies its SHA-256, and brings up the stack with `NT_CORE_BUILD_MODE=release-wheel`. **No Rust toolchain or Cython compile required.** Steps 5 + 6 below remain valid for the developer-mode `local` build path.
 
 ---
 
@@ -384,26 +386,44 @@ This creates the runtime directories that the stack mounts in:
 
 The script is idempotent — safe to re-run if anything's missing or perms drifted.
 
-## Step 6 — Start the stack (3-5 min first time, 10 s after)
+## Step 6 — Start the stack (3-10 min first time, 10 s after)
+
+### Recommended: pre-built wheel (no Rust compile)
+
+```bash
+./scripts/install-from-release.sh
+```
+This is the fast path for end users on fresh machines. The script:
+1. Resolves the latest release tag from `github.com/neelmusic11/Nautilus_Trader_V3` (or honours `TAG=vX.Y.Z`).
+2. Downloads `nautilus_trader-*-manylinux_2_36_<arch>.whl` (~115 MB) into `runner/wheelhouse/<arch>/`.
+3. Verifies the wheel against the release's `SHA256SUMS.txt`.
+4. Sets `NT_CORE_BUILD_MODE=release-wheel` and runs `./scripts/start.sh`.
+
+Total cost: ~30-60 s wheel download + ~3-5 min image builds (no Rust/Cython compile). Re-running the script no-ops the download if the wheel is already on disk and its SHA still matches.
+
+### Alternative: build from vendored source (developer path)
 
 ```bash
 ./scripts/start.sh
 ```
-This runs preflight again, then `docker compose up -d --build`. First time builds:
+Direct call uses `NT_CORE_BUILD_MODE=local` by default and compiles `nautilus_core/` from the vendored Rust source on the host. First time builds:
 - `node:20-alpine` (~50 MB pull) — compiles V3 frontend JSX → JS
 - `python:3.12-slim` (~120 MB pull) — installs manager deps
 - local `nautilus_core/` source install — builds the strategy runner against the vendored NT core (~5-10 min Rust compile, cached afterwards)
-- `postgres:16-alpine` (~230 MB pull) — runs 21 init SQL migrations
+- `postgres:16-alpine` (~230 MB pull) — runs 32 init SQL migrations
 - **Total**: ~400 MB pull + ~5-10 min of compile on a modern machine
 
-> **Faster path for production deploys** (skip the Rust compile entirely): once a release tag exists with published GHCR images, switch to:
+Use this when you're iterating on `nautilus_core/` patches.
+
+> **GHCR-pulled images** (skip every local build): once a release tag exists and the GHCR packages are public/authed:
 > ```
-> export GHCR_OWNER=<your-github-username-or-org>
+> export GHCR_OWNER=neelmusic11
+> export NT_V3_VERSION=v3.1.17
 > docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 > docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 > ```
-> See [DISTRIBUTION_MODEL.md](DISTRIBUTION_MODEL.md) for the three deployment paths
-> (developer / maintainer / operator) and [RELEASE_PROCESS.md](RELEASE_PROCESS.md) for
+> See [DISTRIBUTION_MODEL.md](DISTRIBUTION_MODEL.md) for the four deployment paths
+> (end user / developer / maintainer / GHCR operator) and [RELEASE_PROCESS.md](RELEASE_PROCESS.md) for
 > the maintainer's tag-and-publish flow.
 
 > **Critical checkpoint:** trusted NT core runtimes are the local NT core build
@@ -665,4 +685,4 @@ The Tier-A layer above protects against the most common failure modes (Docker vo
 - **Tier B** — off-site backup (rclone/restic to B2/S3), trade-shadow JSON files, local PG warm-standby replica
 - **Tier C** — ZFS/Btrfs filesystem snapshots, off-site PG replica, pgBackRest
 
-When you need them, see the "Durability layer" section in [CUTOVER_PORT_LOG.md](CUTOVER_PORT_LOG.md) for the design notes.
+When you need them, see the "Durability layer" section in [CUTOVER_PORT_LOG.md](_archive/CUTOVER_PORT_LOG.md) for the design notes.
