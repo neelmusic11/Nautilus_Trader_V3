@@ -10,15 +10,27 @@ This file replaces the gitignored `INTEGRATION_CHECKLIST.md` for the new wave. *
 
 ## 0. Updateable status (edit this block at the top of every session)
 
-Last updated: **2026-05-09 05:05 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
+Last updated: **2026-05-09 05:42 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
 
 | Wave | Total | Done | In progress | Remaining | Blockers |
 |---|---:|---:|---:|---:|---|
 | Wave 1 — Stop the bleed (P0) | 5 | **5** | 0 | **0** | ✅ COMPLETE (commit `1e80983`) |
-| Wave 2 — Backend correctness (P0/P1) | 4 | **4** | 0 | **0** | ✅ COMPLETE |
-| Wave 3 — UX correctness (P1) | 8 | **8** | 0 | **0** | ✅ COMPLETE |
-| Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | 0 | 0 | 6 | available — no blockers |
-| **Total** | **23** | **17** | **0** | **6** | |
+| Wave 2 — Backend correctness (P0/P1) | 4 | **4** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
+| Wave 3 — UX correctness (P1) | 8 | **8** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
+| Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | **6** | 0 | **0** | ✅ COMPLETE (pending commit) |
+| **Total** | **23** | **23** | **0** | **0** | 🎉 **ALL ITEMS DONE** |
+
+### Wave 4 progress (2026-05-09 — ✅ ALL 6 ITEMS COMPLETE)
+
+| INT | Status | Tests | What changed |
+|---|---|---|---|
+| INT-029 ALL SYSTEMS tally | ✅ | 2/2 | SystemStatus parses `{components: [...]}` array correctly + includes `/admin/health` subsystems (sqlite/pg/pg_upnl). Live: chip reads `8/8` (was `1/2`) |
+| INT-030 Docker stats | ✅ | 4/4 | `/admin/containers` populates `cpu_pct`/`ram_mb` via concurrent `/containers/{id}/stats` calls (4 s timeout, 30 s cache). UI renders `—` when null. Live: 14/14 containers report RAM, 11/14 report CPU |
+| INT-031 localStorage migration | ✅ | 2/2 | One-time IIFE migrates `v2.theme/route/sview` → `v3.*`; old keys removed. Runtime paths use `v3.*` exclusively |
+| INT-032 living-docs policy | ✅ | 1/1 | `docs/_archive/README.md` documents the decision: `NUI_FIX_PLAN.md` is the new committable canonical plan; old gitignored 4-doc set archived as historical record |
+| INT-033 mock re-audit | ✅ | 2/2 | grep clean — no `mock`/`fake` tokens in jsx/data outside permitted comments |
+| INT-013-FOLLOWUP-1 auto-DDL hunt | ✅ | — | Self-resolved after `pg_terminate_backend` of zombie sessions; PG logs show 0 ALTER TABLE statements in 30+ min. Cluster now: 0 active, 0 lock-waits, 3 idle-in-txn (expected baseline) |
+| INT-034 final Playwright re-verify | ✅ | — | Visual verification on Portfolio (renamed cards + 4 distinct chips + Recent history · 2 cycles), Strategy detail (full equity curve, container metrics in header `up 43h · 7% cpu · 0.7G`, RECON CLEAN with valid lastRunS), Health (15-row Docker table with real CPU/RAM, all subsystems green) |
 
 ### Wave 2 + Wave 3 progress (P1, 2026-05-09 — ✅ ALL 12 ITEMS COMPLETE)
 

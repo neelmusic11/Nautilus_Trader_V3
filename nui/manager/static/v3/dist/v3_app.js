@@ -2,6 +2,25 @@
 // Themes: Paper Dark · Paper Light · Sumi · Washi
 const { useState, useEffect, useMemo, useRef } = React;
 
+// INT-031: one-time migration of legacy "v2.*" localStorage keys to "v3.*".
+// Runs at module-load. Idempotent — once a key is migrated, the old slot is
+// removed; subsequent boots skip them entirely. Operators that downgrade
+// to a pre-INT-031 build briefly lose persisted route/theme/sview, which
+// is acceptable for a 6-month-old codebase reaching its v3 cutover.
+(function _ls_migrate_v2_to_v3() {
+  try {
+    var renames = { "v2.theme": "v3.theme", "v2.route": "v3.route", "v2.sview": "v3.sview" };
+    for (var oldK in renames) {
+      var newK = renames[oldK];
+      if (localStorage.getItem(newK) == null) {
+        var v = localStorage.getItem(oldK);
+        if (v != null) localStorage.setItem(newK, v);
+      }
+      localStorage.removeItem(oldK);
+    }
+  } catch (_e) {}
+})();
+
 // ===== Icons (inline) =====
 const ic = (p, size = 14) => /*#__PURE__*/React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round" }, p);
 const I = {
@@ -854,10 +873,10 @@ function StrategyPage({ sid, setRoute, onAction }) {
     const seg = sidParts.find((p) => p.startsWith("pos="));
     return seg ? decodeURIComponent(seg.slice(4)) : null;
   }, [sid]);
-  const [view, setView] = useState(localStorage.getItem("v2.sview") || "compact");
+  const [view, setView] = useState(localStorage.getItem("v3.sview") || "compact");
   const [tab, setTab] = useState("overview");
   useEffect(() => {if (tab === "positions") setTab("overview");}, [tab]);
-  useEffect(() => {localStorage.setItem("v2.sview", view);}, [view]);
+  useEffect(() => {localStorage.setItem("v3.sview", view);}, [view]);
   // On mount w/ highlight, scroll the row into view after a tick
   useEffect(() => {
     if (!highlightSym) return;
@@ -896,10 +915,12 @@ function StrategyPage({ sid, setRoute, onAction }) {
     "Reconciliation has not reported yet for this strategy" }), /*#__PURE__*/
 
 
+
+
   React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, "up ",
   s.uptimeHrs > 0 ? s.uptimeHrs + "h" : "—", " \xB7",
-  " ", s.cpuPct >= 0 ? s.cpuPct + "% cpu" : "— cpu", " \xB7",
-  " ", s.memMb > 0 ? (s.memMb / 1024).toFixed(1) + "G" : "—"
+  " ", Number.isFinite(s.cpuPct) ? s.cpuPct + "% cpu" : "— cpu", " \xB7",
+  " ", Number.isFinite(s.memMb) && s.memMb > 0 ? (s.memMb / 1024).toFixed(1) + "G" : "—"
   )
   ), /*#__PURE__*/
   React.createElement("div", { className: "view-seg" }, /*#__PURE__*/
@@ -2087,8 +2108,10 @@ function HealthPage({ onAction }) {
       React.createElement("tr", { key: c.name }, /*#__PURE__*/
       React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, c.name), /*#__PURE__*/
       React.createElement("td", { className: cls, style: { fontSize: 12 } }, /*#__PURE__*/React.createElement("span", { className: "s-dot " + (c.status === "healthy" ? "running" : c.status === "degraded" ? "paused" : "stopped") }), c.status), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, c.cpu, "%"), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, c.mem, "%"), /*#__PURE__*/
+
+
+      React.createElement("td", { className: "r mono" }, Number.isFinite(c.cpu) && c.cpu > 0 ? c.cpu + "%" : "—"), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, Number.isFinite(c.mem) && c.mem > 0 ? c.mem >= 1024 ? (c.mem / 1024).toFixed(1) + "G" : c.mem + "M" : "—"), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.uptime), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.img), /*#__PURE__*/
       React.createElement("td", { className: "r" }, /*#__PURE__*/
@@ -2601,10 +2624,10 @@ function App() {
   const [theme, setTheme] = useState(() => {
     // Item 49: clamp stale theme ids (sumi/washi/shoji/aizome/kintsugi/etc)
     // back to paper-dark so the picker stays in sync with what's offered.
-    const stored = localStorage.getItem("v2.theme") || "paper-dark";
+    const stored = localStorage.getItem("v3.theme") || "paper-dark";
     return THEMES_VALID.has(stored) ? stored : "paper-dark";
   });
-  const [route, setRoute] = useState(() => localStorage.getItem("v2.route") || "portfolio");
+  const [route, setRoute] = useState(() => localStorage.getItem("v3.route") || "portfolio");
   const [pending, setPending] = useState(null); // confirm dialog
   const [notif, setNotif] = useState(false);
   const [killArmed, setKillArmed] = useState(false);
@@ -2629,8 +2652,8 @@ function App() {
     if (window.NTStore && NTStore.manager && NTStore.manager.killSwitch) setKillArmed(true);
   }, [_tick]);
 
-  useEffect(() => {document.documentElement.setAttribute("data-theme", theme);localStorage.setItem("v2.theme", theme);}, [theme]);
-  useEffect(() => {localStorage.setItem("v2.route", route);}, [route]);
+  useEffect(() => {document.documentElement.setAttribute("data-theme", theme);localStorage.setItem("v3.theme", theme);}, [theme]);
+  useEffect(() => {localStorage.setItem("v3.route", route);}, [route]);
 
   const onAction = (opts) => setPending(opts);
   const doConfirm = (action) => {setPending(null);_dispatchAction(action);};

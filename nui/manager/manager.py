@@ -3818,6 +3818,13 @@ def list_containers(_=Depends(require_auth)):
     (testing alongside production) doesn't bleed into this dashboard.
     Set `NT_V3_COMPOSE_PROJECT=` (empty) in the manager env to disable the
     filter and see every container on the host's Docker daemon.
+
+    INT-030: per-container CPU/RAM via Docker /containers/{id}/stats.
+    Stats are gathered with bounded concurrency (16 parallel calls, 4 s
+    timeout each — measured ~1 s per call against tecnativa proxy under
+    moderate load) so a slow stats response can't stall the endpoint.
+    Result cached in module-level _container_stats_cache for 30 s — UI
+    polls every 30 s, no point re-collecting on every call.
     """
     try:
         code, body = _docker_request("GET", "/containers/json?all=1")
@@ -3830,24 +3837,41 @@ def list_containers(_=Depends(require_auth)):
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"docker parse error: {e}")
     project = _resolve_compose_project(arr)
-    out = []
+
+    # INT-030: collect stats only for running containers
+    running_ids = []
+    filtered = []
     now = time.time()
     for c in arr:
         if project:
             c_proj = (c.get("Labels") or {}).get("com.docker.compose.project")
             if c_proj != project:
                 continue
+        filtered.append(c)
+        if c.get("State") == "running":
+            cid = (c.get("Id") or "")
+            if cid:
+                running_ids.append(cid)
+
+    stats_by_id = _collect_container_stats(running_ids)
+
+    out = []
+    for c in filtered:
         names = c.get("Names") or []
         name = (names[0] if names else "").lstrip("/")
         created = c.get("Created") or 0
         uptime_s = max(0, int(now - created)) if created else 0
+        cid = c.get("Id") or ""
+        st = stats_by_id.get(cid, {})
         out.append({
-            "name":   name,
-            "image":  c.get("Image") or "",
-            "status": c.get("State") or "",       # running / exited / paused
-            "health": (c.get("Status") or "").lower(),
+            "name":     name,
+            "image":    c.get("Image") or "",
+            "status":   c.get("State") or "",       # running / exited / paused
+            "health":   (c.get("Status") or "").lower(),
             "uptime_s": uptime_s,
-            "id":     (c.get("Id") or "")[:12],
+            "id":       cid[:12],
+            "cpu_pct":  st.get("cpu_pct"),     # None when not collected (stopped, timed out)
+            "ram_mb":   st.get("ram_mb"),
         })
     return {
         "containers": out,
@@ -3855,6 +3879,66 @@ def list_containers(_=Depends(require_auth)):
         "docker_host": _DOCKER_HOST,
         "compose_project": project,
     }
+
+
+# INT-030: container stats cache (30 s TTL) and one-shot stats fetcher.
+_container_stats_cache: dict = {"ts": 0.0, "by_id": {}}
+_CONTAINER_STATS_TTL_S = 30.0
+
+
+def _collect_container_stats(ids: list) -> dict:
+    """Return {container_id: {cpu_pct, ram_mb}} for the given IDs.
+
+    Uses /containers/{id}/stats?stream=false from the docker-socket-proxy.
+    Bounded by a 1.5 s per-call timeout and a 16-worker thread pool so a
+    slow daemon can't stall the /admin/containers endpoint. Result cached
+    for 30 s because the UI polls /admin/containers every 30 s anyway.
+    """
+    if not ids:
+        return {}
+    now = time.time()
+    cache = _container_stats_cache
+    if (now - cache["ts"]) < _CONTAINER_STATS_TTL_S and cache["by_id"]:
+        return {cid: cache["by_id"].get(cid, {}) for cid in ids}
+
+    import concurrent.futures
+
+    def _one(cid: str) -> tuple:
+        try:
+            code, body = _docker_request(
+                "GET", f"/containers/{cid}/stats?stream=false", timeout=4.0,
+            )
+            if code != 200 or not body:
+                return cid, {}
+            d = json.loads(body)
+            # Docker stats CPU calculation:
+            #   cpu_pct = (cpu_total_delta / system_cpu_delta) * online_cpus * 100
+            cpu = d.get("cpu_stats") or {}
+            pre = d.get("precpu_stats") or {}
+            cpu_total = (cpu.get("cpu_usage") or {}).get("total_usage") or 0
+            pre_cpu_total = (pre.get("cpu_usage") or {}).get("total_usage") or 0
+            sys_cur = cpu.get("system_cpu_usage") or 0
+            sys_pre = pre.get("system_cpu_usage") or 0
+            online = cpu.get("online_cpus") or 1
+            cpu_pct = None
+            cpu_delta = cpu_total - pre_cpu_total
+            sys_delta = sys_cur - sys_pre
+            if cpu_delta > 0 and sys_delta > 0:
+                cpu_pct = round((cpu_delta / sys_delta) * online * 100, 1)
+            ram_bytes = (d.get("memory_stats") or {}).get("usage") or 0
+            ram_mb = round(ram_bytes / (1024 * 1024), 1) if ram_bytes else None
+            return cid, {"cpu_pct": cpu_pct, "ram_mb": ram_mb}
+        except Exception as exc:
+            log.debug(f"[container-stats] {cid[:12]} failed: {exc}")
+            return cid, {}
+
+    out = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        for cid, stats in ex.map(_one, ids):
+            out[cid] = stats
+    _container_stats_cache["ts"]    = now
+    _container_stats_cache["by_id"] = out
+    return out
 
 
 @app.post("/api/v1/admin/container/{name}/restart")

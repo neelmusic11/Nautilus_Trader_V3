@@ -33,3 +33,16 @@ Current canonical sources:
 | `_OPS_LOG.md` | Loose ops log | n/a (point-in-time only) |
 | `MIGRATION_LEDGER.md` | Migration tracking ledger | n/a (migrations complete) |
 | `OPEN_QUESTIONS.md` | Open-questions tracker | n/a (resolved or moved to issues) |
+| `INTEGRATION_CHECKLIST.md` | NUI integration checklist (INT-001..011, all complete 2026-04-25) | `../NUI_FIX_PLAN.md` (INT-012 onwards) |
+
+## INT-032 — living-docs policy (decided 2026-05-09)
+
+The four documents that the prior session called "living docs" — `INTEGRATION_CHECKLIST.md`, `NUI_INTEGRATION_MAP.md`, `OPEN_QUESTIONS.md`, `SESSION_STATE.md` — are split into two new categories going forward:
+
+1. **Frozen historical records** (this directory) — committed read-only references for completed waves. The old INT-001..011 wave is here as `INTEGRATION_CHECKLIST.md`. Operators may read but never edit these files except to add an "→ superseded by" pointer.
+
+2. **Active checklist** (committed at `docs/NUI_FIX_PLAN.md`) — the canonical, committable, edit-as-you-go plan for in-flight INT items. Replaces the gitignored `INTEGRATION_CHECKLIST.md` pattern. Survives session loss because it is in git.
+
+The `.gitignore` rules excluding the four old names remain in place so a stray operator local copy of the historical docs doesn't accidentally get committed and overwrite the archived one.
+
+**Why this is the long-term-robust choice:** the prior pattern's failure mode was "operator's local working copy is the only source of truth and disappears with the session". Today's incident (2026-05-09) almost lost the audit trail because three of the four files were missing locally. Moving the active plan into git eliminates that risk; archiving the historical wave alongside it preserves the forensic context.

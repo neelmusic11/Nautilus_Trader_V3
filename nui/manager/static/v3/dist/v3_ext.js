@@ -15,14 +15,37 @@
     }, []);
     const dp = NTStore.dataPipeline;
     const fresh = dp.upnlStream.freshS;
+    // INT-029: /component-health returns {components: [{component_id, state,
+    // severity, …}]} — an ARRAY, not the {name: {state, note}} shape the
+    // OLD code assumed. Map to the chip-friendly shape; severity-derived
+    // tone respects RUNNING/DEGRADED/STOPPED states.
     const ch = NTData._componentHealth || {};
-    const liveServices = Object.entries(ch).map(([k, v]) => ({ k, state: v.state || "unknown", note: v.note || "" }));
-    const services = liveServices.length > 0 ? [
-    { k: "SSE / uPnL stream", state: fresh < 1 ? "running" : fresh < 5 ? "degraded" : "stopped", note: "fresh " + fresh.toFixed(1) + "s · " + dp.sseClients.length + " client(s) · " + dp.upnlStream.inEvtS.toFixed(1) + " evt/s" },
-    ...liveServices] :
-    [
-    { k: "SSE / uPnL stream", state: fresh < 1 ? "running" : fresh < 5 ? "degraded" : "stopped", note: "fresh " + fresh.toFixed(1) + "s · " + dp.sseClients.length + " client(s)" },
-    { k: "Manager process", state: "running", note: "awaiting component health data…" }];
+    const componentRows = Array.isArray(ch.components) ? ch.components : [];
+    const liveServices = componentRows.map((c) => {
+      const st = String(c.state || "").toUpperCase();
+      const norm = st === "RUNNING" ? "running" : st === "DEGRADED" ? "degraded" : st === "STOPPED" || st === "ERROR" ? "stopped" : "unknown";
+      return {
+        k: c.component_type ? c.component_type.replace(/_NTStrategy$/, "") : c.component_id,
+        state: norm,
+        note: (c.trader_id || "") + (c.severity ? " · " + c.severity : "")
+      };
+    });
+    // INT-029: also surface the three /admin/health subsystems (sqlite, pg,
+    // pg_upnl) so the operator's "ALL SYSTEMS N/M" tally reflects the
+    // backend-reported subsystem count, not just the SSE-stream pseudo-row.
+    const adminH = NTData._adminHealth && NTData._adminHealth.subsystems || {};
+    const subsystemRows = ["sqlite", "pg", "pg_upnl"].map((k) => {
+      const s = adminH[k];
+      if (!s || !s.configured) return null;
+      const norm = s.ok ? "running" : "stopped";
+      return { k, state: norm, note: s.reason ? String(s.reason).slice(0, 80) : "ok" };
+    }).filter(Boolean);
+    const services = [
+    { k: "SSE / uPnL stream", state: fresh < 1 ? "running" : fresh < 5 ? "degraded" : "stopped",
+      note: "fresh " + fresh.toFixed(1) + "s · " + dp.sseClients.length + " client(s)" + (
+      liveServices.length ? " · " + dp.upnlStream.inEvtS.toFixed(1) + " evt/s" : "") },
+    ...subsystemRows,
+    ...liveServices];
 
     const degraded = services.filter((s) => s.state === "degraded").length;
     const down = services.filter((s) => s.state === "stopped").length;

@@ -732,7 +732,7 @@ window.NTStore = {
 
   function _transformAudit(rows) {
     // Backend rows: {id, ts, source, actor, strategy_id, action, payload, result, detail, command_id}
-    // Mock shape:  {t, user, action, target, severity, ip, note}
+    // UI shape:     {t, user, action, target, severity, ip, note}
     if (!Array.isArray(rows)) return [];
     return rows.map(function (r) {
       var tsMs = _num(r.ts);
@@ -755,7 +755,7 @@ window.NTStore = {
 
   function _transformNotifFeed(rows) {
     // Backend: {id, strategy_id, event_type, payload (JSON), created_at, sent_at, status}
-    // Mock:    {t, kind, strat, sym, title, body, sent, state, id}
+    // UI shape: {t, kind, strat, sym, title, body, sent, state, id}
     if (!Array.isArray(rows)) return [];
     return rows.map(function (r) {
       var payload = r.payload;
@@ -1765,7 +1765,11 @@ window.NTStore = {
             var st = (c.status === "running") ? "healthy"
                    : (c.status === "exited" || c.status === "dead") ? "stopped"
                    : "degraded";
-            return {name: c.name, status: st, cpu: c.cpu_pct || 0, mem: c.ram_mb || 0, uptime: uptime, img: c.image, uptime_s: c.uptime_s || 0};
+            // INT-030: preserve null for unknown stats (do NOT coalesce to 0).
+            return {name: c.name, status: st,
+                    cpu: (c.cpu_pct == null) ? null : c.cpu_pct,
+                    mem: (c.ram_mb  == null) ? null : c.ram_mb,
+                    uptime: uptime, img: c.image, uptime_s: c.uptime_s || 0};
           });
           // INT-027: per-strategy container metrics. The strategy id maps to
           // a container by sid → "nt-v3-{slug}" where slug is the YAML
@@ -1800,8 +1804,11 @@ window.NTStore = {
             }
             if (match) {
               s.uptimeHrs = Math.round((match.uptime_s || 0) / 3600);
-              s.cpuPct    = Math.round((match.cpu_pct || 0));
-              s.memMb     = Math.round((match.ram_mb || 0));
+              // INT-030: cpu_pct / ram_mb are now null when stats unavailable
+              // (stopped container, slow daemon, timeout). Preserve null so
+              // the header renders "—" instead of "0% cpu".
+              s.cpuPct = (match.cpu_pct == null) ? null : Math.round(match.cpu_pct);
+              s.memMb  = (match.ram_mb == null)  ? null : Math.round(match.ram_mb);
             }
           });
         })
