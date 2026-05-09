@@ -465,6 +465,44 @@ def _start_background_threads():
 # App
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _seed_nui_metadata_baseline() -> None:
+    """INT-017: ensure key system metadata rows exist on a fresh deploy.
+
+    The MetadataTab in the UI lists rows from `metadata WHERE strategy_id =
+    '__system__'` plus a fixed allow-list of high-value keys. On a fresh
+    install this query returns 0 rows because nothing has written them yet,
+    leading to an empty tab and a broken UX hint that the manager isn't
+    populating its state.
+
+    This function inserts the baseline keys with safe defaults using
+    `ON CONFLICT (strategy_id, key) DO NOTHING`, so re-runs preserve any
+    operator-set values verbatim. Runtime transitions (kill_switch arm/disarm,
+    schema upgrade, etc.) update these via existing write paths.
+    """
+    baseline = [
+        ("schema_version",                "1.0"),
+        ("kill_switch",                   "false"),
+        ("maintenance_mode",              "false"),
+        ("telegram_enabled",              "true"),
+        ("market_direction",              "neutral"),
+        ("portfolio_stats_interval_s",    "300"),
+        ("regime_classify_interval_h",    "4"),
+    ]
+    try:
+        with get_db() as db:
+            for key, default in baseline:
+                db.execute(
+                    "INSERT INTO metadata (strategy_id, key, value, updated_at) "
+                    "VALUES ('__system__', ?, ?, ?) "
+                    "ON CONFLICT(strategy_id, key) DO NOTHING",
+                    (key, default, time.time()),
+                )
+            db.commit()
+        log.info(f"[seed] nui_metadata baseline ensured ({len(baseline)} keys)")
+    except Exception as exc:
+        log.warning(f"[seed] nui_metadata seed failed (non-fatal): {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _event_loop, _pg_conn, _pg_marketdata_conn
@@ -481,6 +519,10 @@ async def lifespan(app: FastAPI):
     # at 90% sustained, recreates the pool at 95% sustained.
     if _pg_conn is not None:
         _start_pool_watchdog(_pg_conn, broadcast_sse_fn=_broadcast_sse)
+    # INT-017: ensure baseline nui_metadata rows exist on every startup so the
+    # UI's MetadataTab is never empty on a fresh deploy. Idempotent — uses
+    # ON CONFLICT DO NOTHING so existing values are preserved verbatim.
+    _seed_nui_metadata_baseline()
     yield
     if _pg_conn is not None:
         try:

@@ -525,12 +525,32 @@ window.NTStore = {
   // Derive short strategy code (e.g., "S6") from a display_name or id
   function _deriveCode(displayName, id, idx) {
     var src = String(displayName || id || "").trim();
+    // INT-020: prefer the most-specific token. "V1.2" → V12 (preserves the
+    // ".2" minor version that distinguishes V1 from V1.2). Without this fix,
+    // both s1_vd_binance_nt and s1_vd_v12_bidir_binance_nt collapse to "V1"
+    // and PositionsReport / Logs filter chips dedup, dropping a strategy.
     var m = src.match(/\b(s\d{1,3})\b/i);
     if (m) return m[1].toUpperCase();
-    m = src.match(/(V\d+[A-Z]?)/i);
-    if (m) return m[1].toUpperCase();
+    // Match V followed by digits, optional dot+digits, optional letter
+    m = src.match(/(V\d+(?:\.\d+)?[A-Z]?)/i);
+    if (m) return m[1].toUpperCase().replace(".", "");   // V1.2 → V12
     // Fallback: first 3 chars of display, uppercase
     return (src.slice(0, 3) || ("S" + (idx + 1))).toUpperCase();
+  }
+
+  // INT-020: enforce uniqueness across the universe. If two strategies
+  // derive the same code (e.g. naming both 'V1' is genuinely ambiguous),
+  // suffix later collisions with _2, _3 etc. so chips/filters can
+  // distinguish them. Order is portfolio response order (deterministic).
+  function _ensureUniqueCodes(strategies) {
+    var seen = {};
+    return strategies.map(function (s) {
+      var code = s.code;
+      if (!seen[code]) { seen[code] = 1; return s; }
+      seen[code] += 1;
+      s.code = code + "_" + seen[code];
+      return s;
+    });
   }
 
   // Map backend strategy_id → short code for this session (memoized)
@@ -628,9 +648,16 @@ window.NTStore = {
           var hb = _parseTs(s.last_heartbeat ? s.last_heartbeat * 1000 : null);
           return hb ? Math.max(0, Math.round((Date.now() - hb) / 1000)) : 9999;
         })(),
-        reconcile: { state: "clean", lastRunS: 0, confirmed: 0, pending: 0, conflict: 0, unmanaged: 0 },
+        // INT-022: null defaults so "never reported" is distinguishable from
+        // "ran cleanly". Post-pass (after positions arrive) sets concrete
+        // values; until then the chip renders "—" not "CLEAN · 0s".
+        reconcile: { state: null, lastRunS: null, confirmed: 0, pending: 0, conflict: 0, unmanaged: 0 },
       };
     });
+    // INT-020: post-pass enforces unique codes; rebuild _sidToCode after
+    // any suffix renames so trade/log/position filters track the new code.
+    out = _ensureUniqueCodes(out);
+    out.forEach(function (s) { _sidToCode[s.id] = s.code; });
     return out;
   }
 
@@ -1738,7 +1765,44 @@ window.NTStore = {
             var st = (c.status === "running") ? "healthy"
                    : (c.status === "exited" || c.status === "dead") ? "stopped"
                    : "degraded";
-            return {name: c.name, status: st, cpu: 0, mem: 0, uptime: uptime, img: c.image};
+            return {name: c.name, status: st, cpu: c.cpu_pct || 0, mem: c.ram_mb || 0, uptime: uptime, img: c.image, uptime_s: c.uptime_s || 0};
+          });
+          // INT-027: per-strategy container metrics. The strategy id maps to
+          // a container by sid → "nt-v3-{slug}" where slug is the YAML
+          // service name (ns4dca-ctl, at-v11-ho, s1-vd, s1-vd-v12-bidir).
+          // We try multiple slug derivations because the mapping isn't 1:1
+          // canonical — falls back to a strategy_id-prefix match.
+          var containerByName = {};
+          rows.forEach(function (c) { containerByName[c.name] = c; });
+          (window.NTStore.strategies || []).forEach(function (s) {
+            // Try direct: nt-v3-{sid with _ → -, dropped binance_nt suffix}
+            var slug = String(s.id || "")
+              .replace(/_binance_nt$/, "")
+              .replace(/_ctl_/, "-ctl-")
+              .replace(/_v12_bidir/, "-v12-bidir")
+              .replace(/_/g, "-");
+            var candidates = [
+              "nt-v3-" + slug,
+              "nt-v3-" + slug.replace(/^s1-/, "s1-"),
+              "nt-v3-" + slug.split("-")[0],
+            ];
+            var match = null;
+            for (var i = 0; i < candidates.length && !match; i++) {
+              if (containerByName[candidates[i]]) match = containerByName[candidates[i]];
+            }
+            // Fallback: prefix match — the only container starting with the
+            // strategy's first id-token (e.g. ns4dca → nt-v3-ns4dca-ctl).
+            if (!match) {
+              var prefix = "nt-v3-" + (slug.split("-")[0] || "");
+              for (var k in containerByName) {
+                if (k.indexOf(prefix) === 0) { match = containerByName[k]; break; }
+              }
+            }
+            if (match) {
+              s.uptimeHrs = Math.round((match.uptime_s || 0) / 3600);
+              s.cpuPct    = Math.round((match.cpu_pct || 0));
+              s.memMb     = Math.round((match.ram_mb || 0));
+            }
           });
         })
         .catch(function (e) { console.warn("[NTData] containers:", e.message); }),
@@ -1993,16 +2057,41 @@ window.NTStore = {
         if (st in c) c[st] += 1; else c.confirmed += 1;
         c.total += 1;
       });
+      // INT-026: source of truth for "has open positions" is the SCALAR
+      // s.openPositions from /portfolio.strategies (already populated above
+      // when /portfolio responded). NTStore.positions is the row-level view
+      // and may legitimately be empty when a strategy has positions but the
+      // open_trades joiner returned [] (e.g. PG hiccup). Only OVERWRITE the
+      // scalar when we have positions data to derive from.
+      var hasPositionsData = (window.NTStore.positions || []).length > 0
+                             || Object.keys(countsBySid).length > 0;
+      // INT-022: only assign a non-null reconcile.state when we have actual
+      // recon data (positions joiner ran with results, OR a reconciliation
+      // SSE event already populated NTData._reconStatus). Until then leave
+      // reconcile = {state:null,…} from _transformStrategies so the chip
+      // renders the awaiting-state instead of a misleading CLEAN.
+      var hasReconSse = (NTData._reconStatus && Object.keys(NTData._reconStatus).length > 0);
       (window.NTStore.strategies || []).forEach(function (s) {
         var c = countsBySid[s.id] || {confirmed:0,pending:0,conflict:0,unmanaged:0,total:0};
-        s.openPositions = c.total;
-        // Recon state: conflict > pending > clean
+        if (hasPositionsData) {
+          s.openPositions = c.total;
+        }
+        // INT-022: leave nulls in place when we genuinely don't know.
+        if (!hasPositionsData && !hasReconSse) {
+          // Keep the {state:null, lastRunS:null, ...0} default from transform.
+          return;
+        }
         var state = "clean";
         if (c.conflict > 0) state = "conflict";
         else if (c.pending > 0 || c.unmanaged > 0) state = "pending";
+        // lastRunS: prefer SSE-reported timestamp if we have it; otherwise
+        // null (NOT heartbeatAgoS — recon and heartbeat are independent).
+        var sseStatus = (NTData._reconStatus || {})[s.id];
+        var lastRunS = (sseStatus && Number.isFinite(sseStatus.last_run_age_s))
+          ? sseStatus.last_run_age_s : null;
         s.reconcile = {
           state:      state,
-          lastRunS:   s.heartbeatAgoS || 0,
+          lastRunS:   lastRunS,
           confirmed:  c.confirmed,
           pending:    c.pending,
           conflict:   c.conflict,
@@ -2015,7 +2104,12 @@ window.NTStore = {
       var stale = [];
       (window.NTStore.strategies || []).forEach(function (s) {
         var age = _num(s.heartbeatAgoS);
-        if (age != null && age > 120) {  // same threshold as heartbeat monitor
+        // INT-021: align with the per-row Heartbeat chip thresholds. A row
+        // shown red (>HB_THRESHOLDS.amber) MUST also count as stale at the
+        // header level — previously the header used 120 s while rows used
+        // 60 s, producing the "all green · 1 hb 3m" inconsistency.
+        var amber = (window.HB_THRESHOLDS && window.HB_THRESHOLDS.amber) || 60;
+        if (age != null && age > amber) {
           stale.push({strat: s.code || s.id, ageS: age});
         }
       });

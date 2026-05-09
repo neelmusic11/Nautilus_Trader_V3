@@ -1064,22 +1064,33 @@
         </table>
       </div>
 
+      {/* INT-018: backend does not expose a /reports/transfers endpoint yet,
+          so a.transfers is always empty. Render an honest placeholder
+          instead of a table whose schema implies data is being fetched.
+          Filed as INT-018-FOLLOWUP in NUI_FIX_PLAN.md. */}
       <div className="sect">Transfers · last 30d</div>
-      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
-        <table className="row-tbl">
-          <thead><tr><th>When</th><th>Asset</th><th>Direction</th><th className="r">Amount</th><th>Note</th></tr></thead>
-          <tbody>
-            {a.transfers.map((x,i)=>(
-              <tr key={i}>
-                <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(x.t)}</td>
-                <td className="mono" style={{fontWeight:500}}>{x.asset}</td>
-                <td><span className={"chip "+(x.dir==="in"?"pos":"neg")} style={{fontSize:10}}>{x.dir.toUpperCase()}</span></td>
-                <td className="r mono">{x.amt.toLocaleString()}</td>
-                <td className="dim" style={{fontSize:12}}>{x.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"10px 14px",fontSize:12,color:"var(--text-2)"}}>
+        {a.transfers && a.transfers.length > 0 ? (
+          <table className="row-tbl">
+            <thead><tr><th>When</th><th>Asset</th><th>Direction</th><th className="r">Amount</th><th>Note</th></tr></thead>
+            <tbody>
+              {a.transfers.map((x,i)=>(
+                <tr key={i}>
+                  <td className="mono dim" style={{fontSize:11}}>{$fmt.ago(x.t)}</td>
+                  <td className="mono" style={{fontWeight:500}}>{x.asset}</td>
+                  <td><span className={"chip "+(x.dir==="in"?"pos":"neg")} style={{fontSize:10}}>{x.dir.toUpperCase()}</span></td>
+                  <td className="r mono">{x.amt.toLocaleString()}</td>
+                  <td className="dim" style={{fontSize:12}}>{x.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="dim" style={{fontStyle:"italic"}}>
+            No deposit/withdrawal data wired yet. The /reports/transfers endpoint is on the
+            roadmap (INT-018-FOLLOWUP); until then, check the venue UI for cash-flow history.
+          </div>
+        )}
       </div>
     </>);
   }

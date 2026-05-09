@@ -172,12 +172,15 @@ const statusClass = (s) => ({
 })[s] || "stopped";
 
 // ===== Heartbeat staleness indicator =====
+// INT-021: thresholds shared with Portfolio header chip via helpers.js
 function Heartbeat({ ageS, compact = false }) {
   if (ageS == null) return null;
-  const tone = ageS < 30 ? "pos" : ageS < 60 ? "warn" : "neg";
+  const cls = window.classifyHb ? window.classifyHb(ageS) : ageS < 30 ? "green" : ageS < 60 ? "amber" : "red";
+  const tone = cls === "green" ? "pos" : cls === "amber" ? "warn" : "neg";
   const label = ageS < 60 ? `${ageS}s` : ageS < 3600 ? `${Math.round(ageS / 60)}m` : `${Math.round(ageS / 3600)}h`;
+  const T = window.HB_THRESHOLDS || { green: 30, amber: 60 };
   return (/*#__PURE__*/
-    React.createElement("span", { className: "hb " + tone, title: "Last heartbeat " + ageS + "s ago · green <30s · amber 30-60s · red >60s" }, /*#__PURE__*/
+    React.createElement("span", { className: "hb " + tone, title: "Last heartbeat " + ageS + "s ago · green <" + T.green + "s · amber " + T.green + "-" + T.amber + "s · red >" + T.amber + "s" }, /*#__PURE__*/
     React.createElement("span", { className: "s-dot " + (tone === "pos" ? "running" : tone === "warn" ? "paused" : "error"), style: { width: 6, height: 6 } }),
     !compact && /*#__PURE__*/React.createElement("span", { style: { fontFamily: "var(--font-mono)", fontSize: 11 } }, "hb ", label)
     ));
@@ -191,7 +194,17 @@ const RECON_STATES = {
   drift: { cls: "warn", label: "RECON DRIFT", tip: "Minor size drift detected · within tolerance" },
   conflict: { cls: "neg", label: "RECON CONFLICT", tip: "Exchange state differs from PG · manual review needed" }
 };
+// INT-022: when state is null/undefined we return null → no chip rendered.
+// The OLD default-to-clean produced "CLEAN · 0 ok / 0 pend / last 0s ago"
+// for strategies that had never reconciled, which is misleading.
 function ReconChip({ state, detail, compact = false }) {
+  if (!state) {
+    return (/*#__PURE__*/
+      React.createElement("span", { className: "chip", title: detail || "Reconciliation has not reported yet", style: { fontSize: 10, whiteSpace: "nowrap", opacity: 0.6 } },
+      compact ? "RECON —" : "RECON · awaiting"
+      ));
+
+  }
   const r = RECON_STATES[state] || RECON_STATES.clean;
   return (/*#__PURE__*/
     React.createElement("span", { className: "chip " + r.cls, title: detail || r.tip, style: { fontSize: 10, whiteSpace: "nowrap" } },
@@ -396,7 +409,7 @@ function BtcRegimePanel() {
     React.createElement("div", { className: "mono", style: { fontSize: 14, fontWeight: 500, marginTop: 2 } }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, r.longMult.toFixed(1), "\xD7"), " ", /*#__PURE__*/React.createElement("span", { className: "dim" }, "long"), " \xB7 ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, r.shortMult.toFixed(1), "\xD7"), " ", /*#__PURE__*/React.createElement("span", { className: "dim" }, "short"))
     ), /*#__PURE__*/
     React.createElement("div", { style: { padding: "10px 16px" } }, /*#__PURE__*/
-    React.createElement("div", { className: "uc dim", style: { fontSize: 10 } }, "Recent history \xB7 12 cycles"), /*#__PURE__*/
+    React.createElement("div", { className: "uc dim", style: { fontSize: 10 } }, "Recent history \xB7 ", r.history.length, " cycle", r.history.length === 1 ? "" : "s"), /*#__PURE__*/
     React.createElement("div", { style: { display: "flex", gap: 2, marginTop: 4 } },
     r.history.map((h, i) => {
       const c = h.state === "A" ? "var(--pos)" : h.state === "B" ? "var(--warn)" : h.state === "C" ? "var(--info)" : "var(--neg)";
@@ -478,13 +491,17 @@ function AggKpi({ compact = false }) {
     (() => {
       const overLeveraged = Math.max(0, allocUsed - allocEquity);
       return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
-      React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocEquity, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-      React.createElement("div", { className: "kpi", title: "Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Free equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocFree / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
-      React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions. " + walletTip }, /*#__PURE__*/
+
+
+
+
+      React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. For real venue wallet, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocEquity, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
+      React.createElement("div", { className: "kpi", title: "Allocated slice not currently in positions: sum over strategies of max(0, equity − open notional). For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocFree / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+      React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
       React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "In positions",
 
       overLeveraged > 0 && /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 9, padding: "1px 5px", letterSpacing: "0.04em" },
-        title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Total ≠ Free + In positions until rebalance.` },
+        title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.` },
       "OVER-LEV ", $fmt.usd(overLeveraged, 0))
       ), /*#__PURE__*/
       React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/
@@ -492,7 +509,11 @@ function AggKpi({ compact = false }) {
       )
       );
     })(), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: walletTip }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, mrPct.toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot")), /*#__PURE__*/
+
+
+
+
+    React.createElement("div", { className: "kpi", title: "Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Venue margin"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, walletTotal > 0 ? mrPct.toFixed(1) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL today"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnlToday >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnlToday)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realised ", $fmt.signedUsd(real), " \xB7 unreal ", $fmt.signedUsd(unreal))), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL 7d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "rolling window")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Open positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, openN), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
@@ -527,15 +548,17 @@ function PortfolioPage({ setRoute, onAction }) {
   }, [failedEntries]);
   // INT-008: derive heart-beat / recon chip from live NTStore (was hardcoded
   // "all heart-beats green · last recon 42s ago")
+  // INT-022: distinguish "recon never reported" (lastRunS == null) from
+  // "recon ran 0s ago" (the OLD default-to-zero made the chip a permanent lie).
   const staleN = (NTStore.manager && NTStore.manager.staleHeartbeats || []).length;
   const reconAgoS = NTStore.systemHealth && NTStore.systemHealth.recon && NTStore.systemHealth.recon.lastRunS;
   const hbDot = staleN === 0 ? "pos" : staleN <= 2 ? "warn" : "neg";
   const hbLabel = staleN === 0 ?
   "all heart-beats green" :
   `${staleN} stale heart-beat${staleN > 1 ? "s" : ""}`;
-  const reconLabel = reconAgoS != null && Number.isFinite(reconAgoS) ?
+  const reconLabel = reconAgoS != null && Number.isFinite(reconAgoS) && reconAgoS > 0 ?
   `last recon ${reconAgoS}s ago` :
-  "recon — pending";
+  "recon — awaiting first cycle";
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
@@ -710,7 +733,9 @@ function PortfolioPage({ setRoute, onAction }) {
       React.createElement("div", { style: { display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" } }, /*#__PURE__*/
       React.createElement(Heartbeat, { ageS: s.heartbeatAgoS }),
       s.reconcile && /*#__PURE__*/React.createElement(ReconChip, { state: s.reconcile.state, compact: true,
-        detail: "Recon " + s.reconcile.state + " · " + s.reconcile.confirmed + " ok / " + s.reconcile.pending + " pend / " + s.reconcile.conflict + " conf / " + s.reconcile.unmanaged + " unmg · last " + s.reconcile.lastRunS + "s ago" })
+        detail: s.reconcile.state ?
+        "Recon " + s.reconcile.state + " · " + s.reconcile.confirmed + " ok / " + s.reconcile.pending + " pend / " + s.reconcile.conflict + " conf / " + s.reconcile.unmanaged + " unmg · last " + (s.reconcile.lastRunS != null ? s.reconcile.lastRunS + "s" : "—") + " ago" :
+        "Reconciliation has not reported yet for this strategy" })
       )
       )
       ), /*#__PURE__*/
@@ -722,10 +747,18 @@ function PortfolioPage({ setRoute, onAction }) {
         // ACTUAL long/short count from open_trades — was previously
         // showing s.maxLong/s.maxShort which are config caps
         // (hardcoded to 0 in _transformStrategies, never enriched).
+        // INT-026: source of truth for the leading count is the
+        // SCALAR s.openPositions from /portfolio.strategies. The
+        // L/S split comes from row-level NTStore.positions when
+        // available; if rows are empty but the scalar > 0 (e.g.
+        // /portfolio open_trades had a transient hiccup) we still
+        // show the correct count and "—" for the split.
         const stratPos = (NTStore.positions || []).filter((p) => p.strat === s.code);
         const longN = stratPos.filter((p) => p.dir === "long").length;
         const shortN = stratPos.filter((p) => p.dir === "short").length;
-        return /*#__PURE__*/React.createElement(React.Fragment, null, stratPos.length, /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", longN, "L/", shortN, "S"));
+        const total = Number.isFinite(+s.openPositions) ? s.openPositions : stratPos.length;
+        const haveRows = stratPos.length > 0 || total === 0;
+        return /*#__PURE__*/React.createElement(React.Fragment, null, total, /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", haveRows ? `${longN}L/${shortN}S` : "—"));
       })()), /*#__PURE__*/
       React.createElement("td", { "data-label": "Trend", className: "c" }, /*#__PURE__*/React.createElement("div", { style: { display: "inline-block", color: s.pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/React.createElement(Spark, { values: curve.slice(-30), w: 90, h: 22 }))), /*#__PURE__*/
       React.createElement("td", { "data-label": "Actions", className: "r", onClick: (e) => e.stopPropagation() }, /*#__PURE__*/
@@ -858,8 +891,16 @@ function StrategyPage({ sid, setRoute, onAction }) {
   React.createElement("span", null, /*#__PURE__*/React.createElement("span", { className: "s-dot " + statusClass(s.status) }), statusLabel(s.status)), /*#__PURE__*/
   React.createElement(Heartbeat, { ageS: s.heartbeatAgoS }),
   s.reconcile && /*#__PURE__*/React.createElement(ReconChip, { state: s.reconcile.state,
-    detail: "Recon " + s.reconcile.state + " · " + s.reconcile.confirmed + " confirmed / " + s.reconcile.pending + " pending / " + s.reconcile.conflict + " conflict / " + s.reconcile.unmanaged + " unmanaged · last cycle " + s.reconcile.lastRunS + "s ago" }), /*#__PURE__*/
-  React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, "up ", s.uptimeHrs, "h \xB7 ", s.cpuPct, "% cpu \xB7 ", (s.memMb / 1024).toFixed(1), "G")
+    detail: s.reconcile.state ?
+    "Recon " + s.reconcile.state + " · " + s.reconcile.confirmed + " confirmed / " + s.reconcile.pending + " pending / " + s.reconcile.conflict + " conflict / " + s.reconcile.unmanaged + " unmanaged · last cycle " + (s.reconcile.lastRunS != null ? s.reconcile.lastRunS + "s" : "—") + " ago" :
+    "Reconciliation has not reported yet for this strategy" }), /*#__PURE__*/
+
+
+  React.createElement("span", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)" } }, "up ",
+  s.uptimeHrs > 0 ? s.uptimeHrs + "h" : "—", " \xB7",
+  " ", s.cpuPct >= 0 ? s.cpuPct + "% cpu" : "— cpu", " \xB7",
+  " ", s.memMb > 0 ? (s.memMb / 1024).toFixed(1) + "G" : "—"
+  )
   ), /*#__PURE__*/
   React.createElement("div", { className: "view-seg" }, /*#__PURE__*/
   React.createElement("button", { className: view === "compact" ? "on" : "", onClick: () => setView("compact") }, "Compact"), /*#__PURE__*/
@@ -979,8 +1020,15 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
   React.createElement("div", { className: "uc dim" }, "Net PnL \xB7 equity curve"), /*#__PURE__*/
+
+
+
+
   React.createElement("div", { className: "mono dim", style: { fontSize: 11, marginTop: 3 } },
-  startDate.toISOString().slice(0, 10), " \u2192 ", endDate.toISOString().slice(0, 10), " \xB7 ", sliced.length, " ", cadence === "hourly" ? "hourly" : "daily", " point", sliced.length === 1 ? "" : "s"
+  sliced.length === 0 ?
+  "No equity samples yet — first sample lands when the strategy publishes one" :
+  startDate.toISOString().slice(0, 10) + " → " + endDate.toISOString().slice(0, 10) + " · " + sliced.length + " " + (cadence === "hourly" ? "hourly" : "daily") + " point" + (sliced.length === 1 ? "" : "s")
+
   )
   ), /*#__PURE__*/
   React.createElement("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
@@ -1715,7 +1763,7 @@ function LogsReportsPage() {
   ),
 
   tab === "logs" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
-  React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "Live stream ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, "JSON-structured, tailing five strategies + sys")), /*#__PURE__*/
+  React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "Live stream ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, "JSON-structured, tailing ", (NTStore.strategies || []).length, " strateg", (NTStore.strategies || []).length === 1 ? "y" : "ies", " + sys")), /*#__PURE__*/
   React.createElement(LogsTable, null), /*#__PURE__*/
   React.createElement("div", { className: "sect" }, "Recent reports"), /*#__PURE__*/
   React.createElement(ReportsTable, null)

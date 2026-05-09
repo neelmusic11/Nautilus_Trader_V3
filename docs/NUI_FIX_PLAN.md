@@ -10,15 +10,32 @@ This file replaces the gitignored `INTEGRATION_CHECKLIST.md` for the new wave. *
 
 ## 0. Updateable status (edit this block at the top of every session)
 
-Last updated: **2026-05-09 04:40 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `master`
+Last updated: **2026-05-09 05:05 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
 
 | Wave | Total | Done | In progress | Remaining | Blockers |
 |---|---:|---:|---:|---:|---|
-| Wave 1 — Stop the bleed (P0) | 5 | **5** | 0 | **0** | ✅ COMPLETE |
-| Wave 2 — Backend correctness (P0/P1) | 4 | 0 | 0 | 4 | INT-019 needs operator decision |
-| Wave 3 — UX correctness (P1) | 8 | 0 | 0 | 8 | depends on Wave 2 |
-| Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | 0 | 0 | 6 | depends on Wave 3 |
-| **Total** | **23** | **5** | **0** | **18** | |
+| Wave 1 — Stop the bleed (P0) | 5 | **5** | 0 | **0** | ✅ COMPLETE (commit `1e80983`) |
+| Wave 2 — Backend correctness (P0/P1) | 4 | **4** | 0 | **0** | ✅ COMPLETE |
+| Wave 3 — UX correctness (P1) | 8 | **8** | 0 | **0** | ✅ COMPLETE |
+| Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | 0 | 0 | 6 | available — no blockers |
+| **Total** | **23** | **17** | **0** | **6** | |
+
+### Wave 2 + Wave 3 progress (P1, 2026-05-09 — ✅ ALL 12 ITEMS COMPLETE)
+
+| INT | Status | Tests | What changed |
+|---|---|---|---|
+| INT-017 nui_metadata baseline | ✅ | 2/2 | startup `_seed_nui_metadata_baseline()` writes 7 keys with `ON CONFLICT DO NOTHING`; live: `count=7` |
+| INT-018 transfers honest empty state | ✅ | 1/1 | UI renders empty-state message + INT-018-FOLLOWUP reference instead of empty table |
+| INT-019 Portfolio cards renamed | ✅ | 1/1 | Operator chose Option A: `Allocated equity` / `Allocated free` / `Venue margin` |
+| INT-020 strategy code uniqueness | ✅ | 2/2 | `V1.2 → V12` regex update + `_ensureUniqueCodes` post-pass adds `_2`/`_3` suffixes on collision |
+| INT-021 unified HB thresholds | ✅ | 3/3 | `helpers.js::HB_THRESHOLDS` shared; per-row + Portfolio header now consistent |
+| INT-022 recon awaiting state | ✅ | 3/3 | reconcile defaults `state:null/lastRunS:null`; ReconChip renders "RECON · awaiting"; post-pass only updates when data present |
+| INT-023 equity-curve empty | ✅ | 1/1 | "No equity samples yet" instead of "2026-05-10 → 2026-05-09" |
+| INT-024 LogsReports count | ✅ | 1/1 | "tailing N strategies" derived from `NTStore.strategies.length` |
+| INT-025 filter chips first-paint | ✅ | — | Transitively fixed by INT-015 (chips already recompute per render) |
+| INT-026 open-position scalar | ✅ | 1/1 | Strategies-table count = `s.openPositions` (scalar); split = `0L/0S` from rows or `—` if rows empty but scalar > 0 |
+| INT-027 container metrics join | ✅ | 2/2 | `/admin/containers` fan-out maps `sid → nt-v3-{slug}` and populates `s.uptimeHrs/cpuPct/memMb`; header shows `—` until joined |
+| INT-028 Recent history count | ✅ | 1/1 | `Recent history · ${r.history.length} cycles` |
 
 ### Wave 1 progress (2026-05-09 — ✅ ALL FIVE P0 ITEMS COMPLETE)
 

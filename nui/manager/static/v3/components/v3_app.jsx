@@ -172,12 +172,15 @@ const statusClass = (s) => ({
 }[s] || "stopped");
 
 // ===== Heartbeat staleness indicator =====
+// INT-021: thresholds shared with Portfolio header chip via helpers.js
 function Heartbeat({ ageS, compact=false }){
   if (ageS==null) return null;
-  const tone = ageS < 30 ? "pos" : ageS < 60 ? "warn" : "neg";
+  const cls = window.classifyHb ? window.classifyHb(ageS) : (ageS < 30 ? "green" : ageS < 60 ? "amber" : "red");
+  const tone = cls === "green" ? "pos" : cls === "amber" ? "warn" : "neg";
   const label = ageS < 60 ? `${ageS}s` : ageS < 3600 ? `${Math.round(ageS/60)}m` : `${Math.round(ageS/3600)}h`;
+  const T = window.HB_THRESHOLDS || {green:30, amber:60};
   return (
-    <span className={"hb "+tone} title={"Last heartbeat "+ageS+"s ago · green <30s · amber 30-60s · red >60s"}>
+    <span className={"hb "+tone} title={"Last heartbeat "+ageS+"s ago · green <"+T.green+"s · amber "+T.green+"-"+T.amber+"s · red >"+T.amber+"s"}>
       <span className={"s-dot "+(tone==="pos"?"running":tone==="warn"?"paused":"error")} style={{width:6,height:6}}></span>
       {!compact && <span style={{fontFamily:"var(--font-mono)",fontSize:11}}>hb {label}</span>}
     </span>
@@ -191,7 +194,17 @@ const RECON_STATES = {
   drift:    { cls:"warn", label:"RECON DRIFT",    tip:"Minor size drift detected · within tolerance" },
   conflict: { cls:"neg",  label:"RECON CONFLICT", tip:"Exchange state differs from PG · manual review needed" },
 };
+// INT-022: when state is null/undefined we return null → no chip rendered.
+// The OLD default-to-clean produced "CLEAN · 0 ok / 0 pend / last 0s ago"
+// for strategies that had never reconciled, which is misleading.
 function ReconChip({ state, detail, compact=false }){
+  if (!state) {
+    return (
+      <span className="chip" title={detail || "Reconciliation has not reported yet"} style={{fontSize:10,whiteSpace:"nowrap",opacity:0.6}}>
+        {compact ? "RECON —" : "RECON · awaiting"}
+      </span>
+    );
+  }
   const r = RECON_STATES[state] || RECON_STATES.clean;
   return (
     <span className={"chip "+r.cls} title={detail || r.tip} style={{fontSize:10,whiteSpace:"nowrap"}}>
@@ -396,7 +409,7 @@ function BtcRegimePanel(){
           <div className="mono" style={{fontSize:14,fontWeight:500,marginTop:2}}><span style={{color:"var(--pos)"}}>{r.longMult.toFixed(1)}×</span> <span className="dim">long</span> · <span style={{color:"var(--neg)"}}>{r.shortMult.toFixed(1)}×</span> <span className="dim">short</span></div>
         </div>
         <div style={{padding:"10px 16px"}}>
-          <div className="uc dim" style={{fontSize:10}}>Recent history · 12 cycles</div>
+          <div className="uc dim" style={{fontSize:10}}>Recent history · {r.history.length} cycle{r.history.length===1?"":"s"}</div>
           <div style={{display:"flex",gap:2,marginTop:4}}>
             {r.history.map((h,i)=>{
               const c = h.state==="A"?"var(--pos)":h.state==="B"?"var(--warn)":h.state==="C"?"var(--info)":"var(--neg)";
@@ -478,13 +491,17 @@ function AggKpi({compact=false}){
       {(() => {
         const overLeveraged = Math.max(0, allocUsed - allocEquity);
         return (<>
-          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. " + walletTip}><div className="k-l">Total equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Slice not currently in positions: sum over strategies of max(0, equity − open notional). " + walletTip}><div className="k-l">Free equity</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
-          <div className="kpi" title={"Sum of |qty × LTP| across all open positions. " + walletTip}>
+          {/* INT-019: Portfolio cards show ALLOCATED capital (per-strategy
+              YAML budget); the Account tab shows VENUE balance (real wallet).
+              Renaming the cards prevents the historical confusion where
+              both surfaces displayed the same word with different numbers. */}
+          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. For real venue wallet, see Logs & Reports → Account."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Allocated slice not currently in positions: sum over strategies of max(0, equity − open notional). For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               In positions
               {overLeveraged > 0 && <span className="chip neg" style={{fontSize:9,padding:"1px 5px",letterSpacing:"0.04em"}}
-                title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Total ≠ Free + In positions until rebalance.`}
+                title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.`}
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
             </div>
             <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
@@ -492,7 +509,11 @@ function AggKpi({compact=false}){
           </div>
         </>);
       })()}
-      <div className="kpi" title={walletTip}><div className="k-l">Margin ratio</div><div className="k-v tnum" style={{color:mrTone}}>{mrPct.toFixed(1)}%</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
+      {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
+          when we have venue wallet data; otherwise we'd be showing a metric
+          derived from allocated capital that the operator might confuse
+          with venue exposure. */}
+      <div className="kpi" title={"Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account."}><div className="k-l">Venue margin</div><div className="k-v tnum" style={{color:mrTone}}>{walletTotal>0 ? mrPct.toFixed(1)+"%" : "—"}</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
       <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
@@ -527,15 +548,17 @@ function PortfolioPage({setRoute, onAction}){
   }, [failedEntries]);
   // INT-008: derive heart-beat / recon chip from live NTStore (was hardcoded
   // "all heart-beats green · last recon 42s ago")
+  // INT-022: distinguish "recon never reported" (lastRunS == null) from
+  // "recon ran 0s ago" (the OLD default-to-zero made the chip a permanent lie).
   const staleN     = (NTStore.manager && NTStore.manager.staleHeartbeats || []).length;
   const reconAgoS  = (NTStore.systemHealth && NTStore.systemHealth.recon && NTStore.systemHealth.recon.lastRunS);
   const hbDot      = staleN === 0 ? "pos" : staleN <= 2 ? "warn" : "neg";
   const hbLabel    = staleN === 0
     ? "all heart-beats green"
     : `${staleN} stale heart-beat${staleN > 1 ? "s" : ""}`;
-  const reconLabel = reconAgoS != null && Number.isFinite(reconAgoS)
+  const reconLabel = (reconAgoS != null && Number.isFinite(reconAgoS) && reconAgoS > 0)
     ? `last recon ${reconAgoS}s ago`
-    : "recon — pending";
+    : "recon — awaiting first cycle";
   return (<>
     <div className="page-head">
       <div>
@@ -710,7 +733,9 @@ function PortfolioPage({setRoute, onAction}){
                     <div style={{display:"inline-flex",alignItems:"center",gap:4,flexWrap:"wrap"}}>
                       <Heartbeat ageS={s.heartbeatAgoS}/>
                       {s.reconcile && <ReconChip state={s.reconcile.state} compact
-                        detail={"Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" ok / "+s.reconcile.pending+" pend / "+s.reconcile.conflict+" conf / "+s.reconcile.unmanaged+" unmg · last "+s.reconcile.lastRunS+"s ago"}/>}
+                        detail={s.reconcile.state
+                          ? ("Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" ok / "+s.reconcile.pending+" pend / "+s.reconcile.conflict+" conf / "+s.reconcile.unmanaged+" unmg · last "+(s.reconcile.lastRunS!=null?s.reconcile.lastRunS+"s":"—")+" ago")
+                          : "Reconciliation has not reported yet for this strategy"}/>}
                     </div>
                   </div>
                 </td>
@@ -722,10 +747,18 @@ function PortfolioPage({setRoute, onAction}){
                   // ACTUAL long/short count from open_trades — was previously
                   // showing s.maxLong/s.maxShort which are config caps
                   // (hardcoded to 0 in _transformStrategies, never enriched).
+                  // INT-026: source of truth for the leading count is the
+                  // SCALAR s.openPositions from /portfolio.strategies. The
+                  // L/S split comes from row-level NTStore.positions when
+                  // available; if rows are empty but the scalar > 0 (e.g.
+                  // /portfolio open_trades had a transient hiccup) we still
+                  // show the correct count and "—" for the split.
                   const stratPos = (NTStore.positions || []).filter(p => p.strat === s.code);
                   const longN = stratPos.filter(p => p.dir === "long").length;
                   const shortN = stratPos.filter(p => p.dir === "short").length;
-                  return <>{stratPos.length}<span className="dim"> · {longN}L/{shortN}S</span></>;
+                  const total = Number.isFinite(+s.openPositions) ? s.openPositions : stratPos.length;
+                  const haveRows = stratPos.length > 0 || total === 0;
+                  return <>{total}<span className="dim"> · {haveRows ? `${longN}L/${shortN}S` : "—"}</span></>;
                 })()}</td>
                 <td data-label="Trend" className="c"><div style={{display:"inline-block",color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}><Spark values={curve.slice(-30)} w={90} h={22}/></div></td>
                 <td data-label="Actions" className="r" onClick={e=>e.stopPropagation()}>
@@ -858,8 +891,16 @@ function StrategyPage({sid, setRoute, onAction}){
           <span><span className={"s-dot "+statusClass(s.status)}></span>{statusLabel(s.status)}</span>
           <Heartbeat ageS={s.heartbeatAgoS}/>
           {s.reconcile && <ReconChip state={s.reconcile.state}
-            detail={"Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" confirmed / "+s.reconcile.pending+" pending / "+s.reconcile.conflict+" conflict / "+s.reconcile.unmanaged+" unmanaged · last cycle "+s.reconcile.lastRunS+"s ago"}/>}
-          <span className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>up {s.uptimeHrs}h · {s.cpuPct}% cpu · {(s.memMb/1024).toFixed(1)}G</span>
+            detail={s.reconcile.state
+              ? ("Recon "+s.reconcile.state+" · "+s.reconcile.confirmed+" confirmed / "+s.reconcile.pending+" pending / "+s.reconcile.conflict+" conflict / "+s.reconcile.unmanaged+" unmanaged · last cycle "+(s.reconcile.lastRunS!=null?s.reconcile.lastRunS+"s":"—")+" ago")
+              : "Reconciliation has not reported yet for this strategy"}/>}
+          {/* INT-027: "—" when container metrics not yet joined; once
+              the per-strategy fan-out runs, real values populate. */}
+          <span className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)"}}>
+            up {s.uptimeHrs > 0 ? s.uptimeHrs+"h" : "—"} ·
+            {" "}{s.cpuPct >= 0 ? s.cpuPct+"% cpu" : "— cpu"} ·
+            {" "}{s.memMb > 0 ? (s.memMb/1024).toFixed(1)+"G" : "—"}
+          </span>
         </span>
         <div className="view-seg">
           <button className={view==="compact"?"on":""} onClick={()=>setView("compact")}>Compact</button>
@@ -979,8 +1020,15 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:10,flexWrap:"wrap"}}>
           <div>
             <div className="uc dim">Net PnL · equity curve</div>
+            {/* INT-023: when sliced is empty (no equity samples yet) the
+                old code rendered "2026-05-10 → 2026-05-09 · 0 daily points",
+                an inverted date range that confused operators. Show an
+                honest empty state instead. */}
             <div className="mono dim" style={{fontSize:11,marginTop:3}}>
-              {startDate.toISOString().slice(0,10)} → {endDate.toISOString().slice(0,10)} · {sliced.length} {cadence==="hourly"?"hourly":"daily"} point{sliced.length===1?"":"s"}
+              {sliced.length === 0
+                ? "No equity samples yet — first sample lands when the strategy publishes one"
+                : (startDate.toISOString().slice(0,10) + " → " + endDate.toISOString().slice(0,10) + " · " + sliced.length + " " + (cadence==="hourly"?"hourly":"daily") + " point" + (sliced.length===1?"":"s"))
+              }
             </div>
           </div>
           <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
@@ -1715,7 +1763,7 @@ function LogsReportsPage(){
     </div>
 
     {tab==="logs" && <>
-      <div className="sect" style={{marginTop:0}}>Live stream <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>JSON-structured, tailing five strategies + sys</span></div>
+      <div className="sect" style={{marginTop:0}}>Live stream <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>JSON-structured, tailing {(NTStore.strategies||[]).length} strateg{(NTStore.strategies||[]).length===1?"y":"ies"} + sys</span></div>
       <LogsTable/>
       <div className="sect">Recent reports</div>
       <ReportsTable/>

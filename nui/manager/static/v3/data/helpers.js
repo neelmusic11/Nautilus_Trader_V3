@@ -1,3 +1,19 @@
+// INT-021: single source of truth for heartbeat staleness thresholds.
+// Both per-row Heartbeat chips and the Portfolio header chip read these so
+// the operator never sees "all green" while a row says "hb 3m". Tunable via
+// global override BEFORE this script loads (window.HB_THRESHOLDS pre-set).
+window.HB_THRESHOLDS = window.HB_THRESHOLDS || {
+  green: 30,   // <30 s old → green / running dot
+  amber: 60,   // 30..60 s → amber / paused dot
+  // >60 s → red / error dot. The Portfolio header aggregates by max severity.
+};
+window.classifyHb = function (ageS) {
+  if (ageS == null || !Number.isFinite(ageS)) return "unknown";
+  if (ageS < window.HB_THRESHOLDS.green) return "green";
+  if (ageS < window.HB_THRESHOLDS.amber) return "amber";
+  return "red";
+};
+
 // Shared helpers (pure JS, global) for all themes.
 window.$fmt = {
   usd(n, dp = 2) {

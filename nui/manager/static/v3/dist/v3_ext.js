@@ -1064,8 +1064,13 @@
     )
     ), /*#__PURE__*/
 
+
+
+
+
     React.createElement("div", { className: "sect" }, "Transfers \xB7 last 30d"), /*#__PURE__*/
-    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "10px 14px", fontSize: 12, color: "var(--text-2)" } },
+    a.transfers && a.transfers.length > 0 ? /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
     React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Asset"), /*#__PURE__*/React.createElement("th", null, "Direction"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Amount"), /*#__PURE__*/React.createElement("th", null, "Note"))), /*#__PURE__*/
     React.createElement("tbody", null,
@@ -1079,7 +1084,13 @@
     )
     )
     )
+    ) : /*#__PURE__*/
+
+    React.createElement("div", { className: "dim", style: { fontStyle: "italic" } }, "No deposit/withdrawal data wired yet. The /reports/transfers endpoint is on the roadmap (INT-018-FOLLOWUP); until then, check the venue UI for cash-flow history."
+
+
     )
+
     )
     );
   }
