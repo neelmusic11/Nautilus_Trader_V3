@@ -183,7 +183,10 @@ def test_027_per_strategy_container_join():
     # and fetchAllData fan-out. The join logic lives in fetchAllData; locate
     # it via the .then handler that writes NTStore.containers.
     fan_out_idx = body.index('window.NTStore.containers = rows.map')
-    cont_block = body[fan_out_idx: fan_out_idx + 3000]
+    # 5000 chars covers both the rows.map block and the per-strategy join
+    # block underneath (post-INT-027-FOLLOWUP refactor expanded the comment
+    # block, so the literal "uptimeHrs" sits a bit further down).
+    cont_block = body[fan_out_idx: fan_out_idx + 5000]
     assert "uptimeHrs" in cont_block
     assert "cpuPct" in cont_block
     assert "memMb" in cont_block

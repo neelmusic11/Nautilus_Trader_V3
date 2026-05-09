@@ -621,15 +621,22 @@
     React.createElement("tbody", null,
     perStrat.map((x, i) => {
       if (!x.r) return null;
+      // INT-022 follow-up: state may be null when reconciliation
+      // has not reported yet (post-INT-022, awaiting first cycle).
+      // Render the same "RECON · awaiting" semantics here as
+      // ReconChip; same goes for lastRunS = null.
+      const stateUpper = x.r.state ? String(x.r.state).toUpperCase() : "AWAITING";
+      const lastRunDisplay = x.r.lastRunS != null && Number.isFinite(x.r.lastRunS) ?
+      x.r.lastRunS + "s ago" : "—";
       return (/*#__PURE__*/
         React.createElement("tr", { key: i }, /*#__PURE__*/
         React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code), /*#__PURE__*/
-        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stateTone(x.r.state), style: { fontSize: 10 } }, x.r.state.toUpperCase())), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (x.r.state ? stateTone(x.r.state) : ""), style: { fontSize: 10, opacity: x.r.state ? 1 : 0.6 } }, stateUpper)), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.r.confirmed), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.r.pending > 0 ? /*#__PURE__*/React.createElement("span", { className: "warn" }, x.r.pending) : x.r.pending), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.r.conflict > 0 ? /*#__PURE__*/React.createElement("span", { className: "neg" }, x.r.conflict) : x.r.conflict), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.r.unmanaged > 0 ? /*#__PURE__*/React.createElement("span", { className: "warn" }, x.r.unmanaged) : x.r.unmanaged), /*#__PURE__*/
-        React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, x.r.lastRunS, "s ago")
+        React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, lastRunDisplay)
         ));
 
     })

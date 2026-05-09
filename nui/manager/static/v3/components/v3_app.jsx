@@ -1147,11 +1147,14 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
           })()}
 
           <div className="uc dim mb" style={{marginTop:16}}>Process</div>
+          {/* INT-027/030 follow-up: render "—" when container metrics are
+              null (not joined yet OR Docker stats returned no non-zero
+              deltas) instead of misleading 0h / 0.0 GB / 0%. */}
           <div className="hl-grid" style={{gridTemplateColumns:"1fr 1fr",gap:0}}>
-            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Uptime</div><div className="h-v" style={{fontSize:14}}>{s.uptimeHrs}h</div></div>
-            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Memory</div><div className="h-v" style={{fontSize:14}}>{(s.memMb/1024).toFixed(1)} GB</div></div>
-            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">CPU</div><div className="h-v" style={{fontSize:14}}>{s.cpuPct}%</div></div>
-            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Trades</div><div className="h-v" style={{fontSize:14}}>{s.trades}</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Uptime</div><div className="h-v" style={{fontSize:14}}>{Number.isFinite(s.uptimeHrs) && s.uptimeHrs > 0 ? s.uptimeHrs+"h" : "—"}</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Memory</div><div className="h-v" style={{fontSize:14}}>{Number.isFinite(s.memMb) && s.memMb > 0 ? (s.memMb/1024).toFixed(1)+" GB" : "—"}</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">CPU</div><div className="h-v" style={{fontSize:14}}>{Number.isFinite(s.cpuPct) ? s.cpuPct+"%" : "—"}</div></div>
+            <div className="hl-cell" style={{padding:"8px 10px"}}><div className="h-l">Trades</div><div className="h-v" style={{fontSize:14}}>{Number.isFinite(s.trades) ? s.trades : "—"}</div></div>
           </div>
         </div>
       )}
@@ -1716,7 +1719,12 @@ function StrategyPlan({s}){
 }
 
 function StrategyConfig({s}){
-  const cfg = NTStore.config;
+  // INT-022/Wave-4 follow-up: the OLD code rendered NTStore.config UNFILTERED,
+  // so all 4 strategies' config rows appeared on every Strategy → Config view
+  // (visible: 4 'account' rows for V11/NS4/V12/V1 on NS4's tab). Filter to
+  // this strategy's own scope. 'global' rows stay so cluster-wide settings
+  // still appear if any are published.
+  const cfg = (NTStore.config || []).filter(c => c.scope === s.code || c.scope === "global");
   const adpt = (window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies) || {};
   const a    = adpt[s.id] || adpt[s.code] || null;
   // INT-009: read declared schema for runtime_safe / type / bounds.

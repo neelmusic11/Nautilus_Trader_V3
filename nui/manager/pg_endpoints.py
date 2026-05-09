@@ -142,21 +142,52 @@ class _PGConnManager:
             "last_recreate_ts": self._last_recreate_ts,
         }
 
-    def recreate(self) -> None:
+    def recreate(self, drain_timeout_s: float = 10.0) -> None:
         """Tear down and recreate the pool. Called by the watchdog when
         saturation exceeds the critical threshold for too long, on the
         assumption that an undetected leak is otherwise permanent.
+
+        INT-013-FOLLOWUP-3 (C-5): drain-then-close. Pre-fix this called
+        ``closeall()`` immediately, invalidating in-flight handlers' conns
+        mid-query and causing a thundering herd of HTTP 500s precisely when
+        the system was busiest. Now: re-read env (in case operator bumped
+        NAUTILUS_UI_PG_POOL_MAX), construct a fresh pool, and only then
+        close the old one — giving in-flight handlers up to drain_timeout_s
+        to return their conns naturally.
+
+        Operators tuning the pool: set NAUTILUS_UI_PG_POOL_MAX, then either
+        wait for the next saturation-triggered recreate, or call this method
+        directly via an admin endpoint.
         """
         import time as _t
+        # INT-013-FOLLOWUP-3 + C-6: re-read env so a tunable bump takes
+        # effect on the next recreate without a manager restart.
+        new_max = int(os.environ.get("NAUTILUS_UI_PG_POOL_MAX", str(self._max)))
+        new_min = max(1, min(new_max, int(os.environ.get("NAUTILUS_UI_PG_POOL_MIN", str(self._min)))))
         log.warning(
             "[pool-watchdog] saturation persisted >threshold — recreating pool "
-            f"(min={self._min} max={self._max})"
+            f"(min={new_min} max={new_max}, was min={self._min} max={self._max}); "
+            f"draining up to {drain_timeout_s:.1f}s for in-flight handlers"
         )
+        # Build the replacement BEFORE tearing down the old one, so
+        # incoming handlers can be served by either pool.
+        old_pool = self._pool
+        new_pool = psycopg2.pool.ThreadedConnectionPool(new_min, new_max, self._dsn)
+        self._pool = new_pool
+        self._min = new_min
+        self._max = new_max
+        # Wait for the old pool's checkouts to drain (best-effort). We
+        # don't have a per-pool wait primitive, so poll _used.
+        deadline = _t.time() + drain_timeout_s
+        while _t.time() < deadline:
+            in_use = len(getattr(old_pool, "_used", {}) or {})
+            if in_use == 0:
+                break
+            _t.sleep(0.5)
         try:
-            self._pool.closeall()
+            old_pool.closeall()
         except Exception as exc:
-            log.warning(f"[pool-watchdog] closeall failed (continuing): {exc}")
-        self._pool = psycopg2.pool.ThreadedConnectionPool(self._min, self._max, self._dsn)
+            log.warning(f"[pool-watchdog] old-pool closeall failed (continuing): {exc}")
         self._last_recreate_ts = _t.time()
         self._high_water_streak = 0
         self._critical_streak = 0

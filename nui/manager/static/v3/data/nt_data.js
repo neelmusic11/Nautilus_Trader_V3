@@ -392,7 +392,12 @@ window.NTStore = {
               "Authorization": "Bearer " + _accessToken,
             });
           }
-          return apiFetch(url, retryOpts);
+          // INT-016-FOLLOWUP (I-2): annotate the error so callers can tell
+          // a post-refresh failure from a fresh one in their .catch handlers.
+          return apiFetch(url, retryOpts).catch(function (err) {
+            try { err._wasReplay = true; } catch (_e) {}
+            throw err;
+          });
         });
       }
       if (r.status === 401) {
@@ -424,27 +429,39 @@ window.NTStore = {
   // failure (caller should fall back to the relogin overlay). Concurrent
   // calls share the same in-flight promise so a burst of 401s only fires
   // ONE refresh request.
+  // INT-016-FOLLOWUP (C-2): wrap with AbortController + 10 s timeout so a
+  // hung /api/v1/token/refresh cannot wedge every subsequent 401 forever.
+  // Pre-fix: _refreshInflight = null was only set in the success-path .then,
+  // so an indefinitely-pending refresh kept the singleton lock forever.
   var _refreshInflight = null;
   function _refreshTokenOnce() {
     if (_refreshInflight) return _refreshInflight;
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () {
+      try { ctrl.abort(); } catch (_e) {}
+    }, 10000) : null;
+    var clearTimer = function () { if (timer) { clearTimeout(timer); timer = null; } };
+    var settle = function (ok) {
+      clearTimer();
+      _refreshInflight = null;          // ALWAYS release singleton
+      return ok;
+    };
     _refreshInflight = fetch("/api/v1/token/refresh", {
       method: "POST",
       credentials: "include",       // send the HttpOnly nautilus_refresh cookie
+      signal: ctrl ? ctrl.signal : undefined,
     }).then(function (r) {
-      if (!r.ok) return false;
+      if (!r.ok) return settle(false);
       return r.json().then(function (d) {
         if (d && d.access_token) {
           _accessToken = d.access_token;
-          return true;
+          return settle(true);
         }
-        return false;
-      }).catch(function () { return false; });
-    }, function () {
-      return false;
-    }).then(function (ok) {
-      // Reset singleton so subsequent expiries can refresh again.
-      _refreshInflight = null;
-      return ok;
+        return settle(false);
+      }).catch(function () { return settle(false); });
+    }, function (err) {
+      // AbortError on timeout → false. Fall through to relogin overlay.
+      return settle(false);
     });
     return _refreshInflight;
   }
@@ -1688,6 +1705,33 @@ window.NTStore = {
         .then(function (d) {
           var rows = (d && d.fills) || [];
           var codeMap = (window.NTData && NTData._sidToCode) || {};
+          // Wave-4 follow-up: /reports/fills returns strategy_id as the
+          // NT-core class id (e.g. "Newstrategy4dcaCTL_NTStrategy-000"),
+          // NOT the YAML id ("ns4dca_ctl_binance_nt"). codeMap is keyed by
+          // YAML id, so the lookup fails and the UI shows the raw class
+          // name. Build a heuristic resolver that maps class id → code.
+          var resolveCode = function (sidOrClass) {
+            if (codeMap[sidOrClass]) return codeMap[sidOrClass];
+            // strip "-000" suffix (NT-core component instance counter)
+            var classKey = String(sidOrClass).replace(/-\d+$/, "").toLowerCase();
+            // Known class fragment → strategy id substrings
+            var hints = [
+              {frag: "newstrategy4dca",  contains: "ns4dca"},
+              {frag: "adaptivetrend",    contains: "at_v11"},
+              {frag: "visiondonchianv1bidir", contains: "v12_bidir"},
+              {frag: "visiondonchianv12bidir", contains: "v12_bidir"},
+              {frag: "visiondonchianv1",  contains: "s1_vd"},
+            ];
+            for (var i = 0; i < hints.length; i++) {
+              if (classKey.indexOf(hints[i].frag) !== -1) {
+                var match = (window.NTStore.strategies || []).find(function (s) {
+                  return s.id.indexOf(hints[i].contains) !== -1;
+                });
+                if (match) return match.code;
+              }
+            }
+            return sidOrClass;
+          };
           window.NTStore.fills = rows.map(function (f) {
             var tsMs = _num(f.ts_event);
             if (tsMs && tsMs >= 1e15) tsMs = Math.floor(tsMs / 1e6);
@@ -1778,29 +1822,33 @@ window.NTStore = {
           // canonical — falls back to a strategy_id-prefix match.
           var containerByName = {};
           rows.forEach(function (c) { containerByName[c.name] = c; });
+          // INT-027-FOLLOWUP (C-4): heuristic sid→container slug derivation.
+          // NOTE: this whole pass should move server-side — the manager has
+          // the strategy registry + the docker compose project label, and
+          // can return canonical container_name in /api/v1/portfolio. Until
+          // then, the prefix fallback is restricted to UNAMBIGUOUS matches
+          // (exactly 1 container starts with the prefix) so two strategies
+          // sharing a first id-token (s1_vd_* siblings) cannot silently
+          // mis-attribute metrics.
           (window.NTStore.strategies || []).forEach(function (s) {
-            // Try direct: nt-v3-{sid with _ → -, dropped binance_nt suffix}
             var slug = String(s.id || "")
               .replace(/_binance_nt$/, "")
               .replace(/_ctl_/, "-ctl-")
               .replace(/_v12_bidir/, "-v12-bidir")
               .replace(/_/g, "-");
-            var candidates = [
-              "nt-v3-" + slug,
-              "nt-v3-" + slug.replace(/^s1-/, "s1-"),
-              "nt-v3-" + slug.split("-")[0],
-            ];
-            var match = null;
-            for (var i = 0; i < candidates.length && !match; i++) {
-              if (containerByName[candidates[i]]) match = containerByName[candidates[i]];
-            }
-            // Fallback: prefix match — the only container starting with the
-            // strategy's first id-token (e.g. ns4dca → nt-v3-ns4dca-ctl).
+            var match = containerByName["nt-v3-" + slug] || null;
+            // Fallback: prefix match — only when EXACTLY one container has
+            // a name starting with `nt-v3-{first-token}`. Two-or-more
+            // matches → leave match=null so the UI shows "—" rather than
+            // mis-attributing one strategy's CPU to another's row.
             if (!match) {
               var prefix = "nt-v3-" + (slug.split("-")[0] || "");
+              var prefixMatches = [];
               for (var k in containerByName) {
-                if (k.indexOf(prefix) === 0) { match = containerByName[k]; break; }
+                if (k.indexOf(prefix) === 0) prefixMatches.push(containerByName[k]);
+                if (prefixMatches.length > 1) break;
               }
+              if (prefixMatches.length === 1) match = prefixMatches[0];
             }
             if (match) {
               s.uptimeHrs = Math.round((match.uptime_s || 0) / 3600);

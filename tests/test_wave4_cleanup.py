@@ -58,8 +58,13 @@ def test_030_per_container_stats_concurrent_with_timeout():
     body = MANAGER_PY.read_text()
     block = body[body.index("def _collect_container_stats"):]
     block = block[: 4000]
-    # Must use ThreadPoolExecutor for parallelism
-    assert "ThreadPoolExecutor" in block
+    # INT-030-FOLLOWUP (I-3): module-level singleton _STATS_EXECUTOR replaces
+    # the per-call ThreadPoolExecutor. Either the function uses the singleton
+    # OR builds its own — both forms are acceptable as long as parallelism
+    # is bounded.
+    assert "_STATS_EXECUTOR" in body or "ThreadPoolExecutor" in block, (
+        "stats fan-out must use a thread pool"
+    )
     # Must pass a per-call timeout (4.0 s — measured ~1 s per call against
     # tecnativa proxy under moderate load; bumped from 1.5 s after live
     # verification showed only 1/14 containers populating stats with the
@@ -67,6 +72,11 @@ def test_030_per_container_stats_concurrent_with_timeout():
     assert "timeout=4.0" in block
     # Must hit the stats endpoint
     assert "stream=false" in block
+    # INT-030-FOLLOWUP (I-3): must use as_completed with an outer wallclock
+    # budget so a single hung container can't consume the full window.
+    assert "as_completed" in block, (
+        "stats fan-out must use as_completed for partial-result tolerance"
+    )
 
 
 def test_030_list_containers_includes_cpu_and_ram():

@@ -98,7 +98,7 @@ def test_013b_pool_watchdog_helper_exists():
 
 def test_013b_pool_recreate_path_present():
     body = PG_ENDPOINTS.read_text()
-    assert re.search(r"def\s+recreate\(self\)", body), (
+    assert re.search(r"def\s+recreate\(self", body), (
         "_PGConnManager.recreate() required so watchdog can rebuild a leaked pool"
     )
 

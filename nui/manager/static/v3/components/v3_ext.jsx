@@ -621,15 +621,22 @@
             <tbody>
               {perStrat.map((x,i)=>{
                 if (!x.r) return null;
+                // INT-022 follow-up: state may be null when reconciliation
+                // has not reported yet (post-INT-022, awaiting first cycle).
+                // Render the same "RECON · awaiting" semantics here as
+                // ReconChip; same goes for lastRunS = null.
+                const stateUpper = x.r.state ? String(x.r.state).toUpperCase() : "AWAITING";
+                const lastRunDisplay = (x.r.lastRunS != null && Number.isFinite(x.r.lastRunS))
+                  ? x.r.lastRunS + "s ago" : "—";
                 return (
                   <tr key={i}>
                     <td className="mono" style={{fontWeight:500,fontSize:12}}>{x.code}</td>
-                    <td><span className={"chip "+stateTone(x.r.state)} style={{fontSize:10}}>{x.r.state.toUpperCase()}</span></td>
+                    <td><span className={"chip "+(x.r.state ? stateTone(x.r.state) : "")} style={{fontSize:10, opacity: x.r.state ? 1 : 0.6}}>{stateUpper}</span></td>
                     <td className="r mono">{x.r.confirmed}</td>
                     <td className="r mono">{x.r.pending>0 ? <span className="warn">{x.r.pending}</span> : x.r.pending}</td>
                     <td className="r mono">{x.r.conflict>0 ? <span className="neg">{x.r.conflict}</span> : x.r.conflict}</td>
                     <td className="r mono">{x.r.unmanaged>0 ? <span className="warn">{x.r.unmanaged}</span> : x.r.unmanaged}</td>
-                    <td className="r mono dim" style={{fontSize:11}}>{x.r.lastRunS}s ago</td>
+                    <td className="r mono dim" style={{fontSize:11}}>{lastRunDisplay}</td>
                   </tr>
                 );
               })}

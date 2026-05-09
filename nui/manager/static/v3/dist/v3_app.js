@@ -1147,11 +1147,14 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   })(), /*#__PURE__*/
 
   React.createElement("div", { className: "uc dim mb", style: { marginTop: 16 } }, "Process"), /*#__PURE__*/
+
+
+
   React.createElement("div", { className: "hl-grid", style: { gridTemplateColumns: "1fr 1fr", gap: 0 } }, /*#__PURE__*/
-  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Uptime"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, s.uptimeHrs, "h")), /*#__PURE__*/
-  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Memory"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, (s.memMb / 1024).toFixed(1), " GB")), /*#__PURE__*/
-  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "CPU"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, s.cpuPct, "%")), /*#__PURE__*/
-  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, s.trades))
+  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Uptime"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, Number.isFinite(s.uptimeHrs) && s.uptimeHrs > 0 ? s.uptimeHrs + "h" : "—")), /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Memory"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, Number.isFinite(s.memMb) && s.memMb > 0 ? (s.memMb / 1024).toFixed(1) + " GB" : "—")), /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "CPU"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, Number.isFinite(s.cpuPct) ? s.cpuPct + "%" : "—")), /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell", style: { padding: "8px 10px" } }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, Number.isFinite(s.trades) ? s.trades : "—"))
   )
   )
 
@@ -1716,7 +1719,12 @@ function StrategyPlan({ s }) {
 }
 
 function StrategyConfig({ s }) {
-  const cfg = NTStore.config;
+  // INT-022/Wave-4 follow-up: the OLD code rendered NTStore.config UNFILTERED,
+  // so all 4 strategies' config rows appeared on every Strategy → Config view
+  // (visible: 4 'account' rows for V11/NS4/V12/V1 on NS4's tab). Filter to
+  // this strategy's own scope. 'global' rows stay so cluster-wide settings
+  // still appear if any are published.
+  const cfg = (NTStore.config || []).filter((c) => c.scope === s.code || c.scope === "global");
   const adpt = window.NTData && NTData._adapterConfig && NTData._adapterConfig.strategies || {};
   const a = adpt[s.id] || adpt[s.code] || null;
   // INT-009: read declared schema for runtime_safe / type / bounds.

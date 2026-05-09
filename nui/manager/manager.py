@@ -500,7 +500,19 @@ def _seed_nui_metadata_baseline() -> None:
             db.commit()
         log.info(f"[seed] nui_metadata baseline ensured ({len(baseline)} keys)")
     except Exception as exc:
+        # INT-017-FOLLOWUP (I-12): seed failure must be operator-visible, not
+        # buried in a WARNING log. Write to nui_audit_log so the failure
+        # appears in the Audit tab — the very surface the operator goes to
+        # when something seems off.
         log.warning(f"[seed] nui_metadata seed failed (non-fatal): {exc}")
+        try:
+            _audit_v3(
+                "seed_nui_metadata_failed",
+                target="metadata",
+                detail=f"{type(exc).__name__}: {exc}"[:500],
+            )
+        except Exception:
+            pass   # auditor itself failed — already logged above
 
 
 @asynccontextmanager
@@ -659,11 +671,9 @@ def refresh_token(
     if not token:
         raise HTTPException(401, "Missing refresh token")
     payload = verify_token(token, "refresh")
-    new_access = create_token({"sub": payload["sub"]}, "access")
-    new_csrf   = secrets.token_hex(32)
-    # Re-issue the short-lived cookies. Refresh cookie is intentionally NOT
-    # re-issued here — its TTL is 30 days and rotating it on every refresh
-    # would cause confusion if a subset of tabs used the rotated cookie.
+    new_access  = create_token({"sub": payload["sub"]}, "access")
+    new_refresh = create_token({"sub": payload["sub"]}, "refresh")
+    new_csrf    = secrets.token_hex(32)
     response.set_cookie(
         key      = _SESSION_COOKIE,
         value    = new_access,
@@ -681,6 +691,20 @@ def refresh_token(
         secure   = _HTTPS,
         max_age  = _ACCESS_TOKEN_TTL,
         path     = "/",
+    )
+    # INT-016A-FOLLOWUP (I-9): rotate the refresh cookie on every successful
+    # refresh. Old cookie was valid for the full 30-day TTL even after use —
+    # if a refresh JWT leaked, the attacker had a 30-day window. Cross-tab
+    # consistency is solved by the SPA's _refreshTokenOnce singleton (see
+    # nt_data.js) which serialises concurrent refresh attempts.
+    response.set_cookie(
+        key      = _REFRESH_COOKIE,
+        value    = new_refresh,
+        httponly = True,
+        samesite = "strict",
+        secure   = _HTTPS,
+        max_age  = _REFRESH_TOKEN_TTL,
+        path     = _REFRESH_COOKIE_PATH,
     )
     return {"access_token": new_access}
 
@@ -3884,6 +3908,13 @@ def list_containers(_=Depends(require_auth)):
 # INT-030: container stats cache (30 s TTL) and one-shot stats fetcher.
 _container_stats_cache: dict = {"ts": 0.0, "by_id": {}}
 _CONTAINER_STATS_TTL_S = 30.0
+# INT-030-FOLLOWUP (I-3): singleton ThreadPoolExecutor reused across calls so
+# every UI poll doesn't spin up a fresh pool. Sized for ~8 concurrent
+# strategies + manager + redis + postgres + sockets — header room over the
+# typical 4-strategy install but bounded so we don't hammer the
+# docker-socket-proxy under hot-start surge.
+import concurrent.futures as _cf
+_STATS_EXECUTOR = _cf.ThreadPoolExecutor(max_workers=8, thread_name_prefix="container-stats")
 
 
 def _collect_container_stats(ids: list) -> dict:
@@ -3900,8 +3931,6 @@ def _collect_container_stats(ids: list) -> dict:
     cache = _container_stats_cache
     if (now - cache["ts"]) < _CONTAINER_STATS_TTL_S and cache["by_id"]:
         return {cid: cache["by_id"].get(cid, {}) for cid in ids}
-
-    import concurrent.futures
 
     def _one(cid: str) -> tuple:
         try:
@@ -3932,10 +3961,19 @@ def _collect_container_stats(ids: list) -> dict:
             log.debug(f"[container-stats] {cid[:12]} failed: {exc}")
             return cid, {}
 
-    out = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
-        for cid, stats in ex.map(_one, ids):
+    # INT-030 + INT-030-FOLLOWUP (I-3): use the module-level singleton
+    # executor. as_completed with an outer wallclock budget means a single
+    # hung container can't consume the whole window — partial results land
+    # in the cache and missing entries render as "—" in the UI.
+    out = {cid: {} for cid in ids}
+    futures = {_STATS_EXECUTOR.submit(_one, cid): cid for cid in ids}
+    deadline = now + 5.0   # outer wallclock budget across all containers
+    for fut in _cf.as_completed(list(futures.keys()), timeout=max(0.1, deadline - time.time())):
+        try:
+            cid, stats = fut.result()
             out[cid] = stats
+        except Exception as exc:
+            log.debug(f"[container-stats] future failed: {exc}")
     _container_stats_cache["ts"]    = now
     _container_stats_cache["by_id"] = out
     return out
@@ -4154,44 +4192,75 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     pg_env = {**os.environ}
     if pg_password:
         pg_env["PGPASSWORD"] = pg_password
-    # INT-013C: prevent pg_dump pile-up. If a previous dump is still running
-    # (advisory-lock held), skip this run instead of stacking. Use a fixed
-    # 64-bit advisory key so multiple manager replicas would also coordinate.
+    # INT-013C + INT-013-FOLLOWUP-2 (C-1 from review): hold the advisory lock
+    # on a DEDICATED psycopg2 connection — NOT a pooled checkout. Pre-fix the
+    # 32-slot pool was pinned for up to 30 min during a backup, AND the
+    # per-checkout SET statement_timeout=60s would fire on the eventual
+    # pg_advisory_unlock and leak the lock (rollback does NOT release session
+    # advisory locks). Dedicated conn means the dump cannot starve the pool
+    # nor leak locks back into it.
     BACKUP_ADVISORY_KEY = 8096_8096
+
+    # Resolve DSN — same path the pool uses, but we connect fresh so we can
+    # override session settings without touching pool conns.
     try:
-        with _pg_conn.connection() as _lock_conn:  # type: ignore[union-attr]
-            with _lock_conn.cursor() as _lc:
-                _lc.execute("SELECT pg_try_advisory_lock(%s)", (BACKUP_ADVISORY_KEY,))
-                got_lock = bool(_lc.fetchone()[0])
-            if not got_lock:
-                _audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress")
-                raise HTTPException(409, "another pg_dump is in progress; skipping")
-            # Hold the advisory lock for the duration of the dump by pinning
-            # the connection — release explicitly in finally.
+        from db import get_db_dsn  # type: ignore
+    except ImportError:
+        from .db import get_db_dsn  # type: ignore
+    try:
+        _backup_dsn = get_db_dsn()
+    except Exception as exc:
+        raise HTTPException(500, f"backup DSN resolution failed: {exc}")
+
+    _backup_conn = None
+    try:
+        try:
+            _backup_conn = psycopg2.connect(_backup_dsn, connect_timeout=5)
+            _backup_conn.autocommit = True   # advisory lock held for the session
+        except Exception as exc:
+            raise HTTPException(503, f"backup conn failed: {exc}")
+
+        # Disable the per-role 60 s statement_timeout for THIS session only.
+        # Long lock_timeout is fine; the actual pg_dump runs as a subprocess
+        # over its own DB conn, so the session timeout here would only ever
+        # affect the unlock call.
+        with _backup_conn.cursor() as _lc:
+            _lc.execute("SET statement_timeout = 0; SET lock_timeout = 0")
+            _lc.execute("SELECT pg_try_advisory_lock(%s)", (BACKUP_ADVISORY_KEY,))
+            got_lock = bool(_lc.fetchone()[0])
+        if not got_lock:
+            _audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress")
+            raise HTTPException(409, "another pg_dump is in progress; skipping")
+
+        try:
+            cmd = [
+                "pg_dump",
+                "--host", pg_host,
+                "--port", pg_port,
+                "--username", pg_user,
+                "--dbname", pg_db,
+                "--format=custom",
+                "--compress=6",
+                "--no-password",
+                # INT-013C: fail fast if locks aren't available within 120s
+                # instead of queueing forever behind operator DDL.
+                "--lock-wait-timeout=120000",
+            ]
+            with open(path, "wb") as fh:
+                p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
+                # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
+                # to accommodate larger DBs while still bounded).
+                _, err = p.communicate(timeout=1800)
+                if p.returncode != 0:
+                    raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
+        finally:
+            # Best-effort unlock; even if it fails, closing the connection
+            # below will release the session-scoped advisory lock.
             try:
-                cmd = [
-                    "pg_dump",
-                    "--host", pg_host,
-                    "--port", pg_port,
-                    "--username", pg_user,
-                    "--dbname", pg_db,
-                    "--format=custom",
-                    "--compress=6",
-                    "--no-password",
-                    # INT-013C: fail fast if locks aren't available within 120s
-                    # instead of queueing forever behind operator DDL.
-                    "--lock-wait-timeout=120000",
-                ]
-                with open(path, "wb") as fh:
-                    p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
-                    # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
-                    # to accommodate larger DBs while still bounded).
-                    _, err = p.communicate(timeout=1800)
-                    if p.returncode != 0:
-                        raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
-            finally:
-                with _lock_conn.cursor() as _lc2:
+                with _backup_conn.cursor() as _lc2:
                     _lc2.execute("SELECT pg_advisory_unlock(%s)", (BACKUP_ADVISORY_KEY,))
+            except Exception as exc:
+                log.warning(f"[pg_backup] advisory_unlock failed (closing conn anyway): {exc}")
     except HTTPException:
         raise
     except FileNotFoundError:
@@ -4200,6 +4269,12 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
         try: os.remove(path)
         except OSError: pass
         raise HTTPException(500, f"backup failed: {e}")
+    finally:
+        # INT-013-FOLLOWUP-2 (C-1): always close the dedicated backup conn so
+        # the session-scoped advisory lock is released even on exception.
+        if _backup_conn is not None:
+            try: _backup_conn.close()
+            except Exception: pass
     size = os.path.getsize(path)
     _audit_v3("pg_backup", target=fname, detail=f"{size} bytes")
     return {"filename": fname, "path": path, "size": size}
