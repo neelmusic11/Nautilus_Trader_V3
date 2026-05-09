@@ -1,5 +1,5 @@
 > **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
-> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> Current canonical sources: [`docs/sys_docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
 > [`CHANGELOG.md`](../../CHANGELOG.md). See
 > [`docs/_archive/README.md`](README.md) for the archive index.
 
@@ -882,7 +882,7 @@ The translator targets the 17 NT-core canonical tables already applied to `nt_tr
 - [`nautilus_core/PATCHES.md`](../nautilus_core/PATCHES.md) — patches 01, 03, 04 (active); 05 (OBSOLETE under Option E)
 - [`docs/RECONCILIATION_ARCHITECTURE.md`](RECONCILIATION_ARCHITECTURE.md) — bridge actor design, log-truth (§13), translator role (added)
 - [`docs/STORAGE_TIERING_PLAN.md`](STORAGE_TIERING_PLAN.md) — pgBackRest covers PG; Redis AOF needs separate backup policy (added)
-- [`docs/BUILD_PROCESS.md`](BUILD_PROCESS.md) — WS-3 phase plan rewritten
+- [`docs/sys_docs/BUILD_PROCESS.md`](BUILD_PROCESS.md) — WS-3 phase plan rewritten
 - [`docs/WS3_PHASE1_RUNBOOK.md`](WS3_PHASE1_RUNBOOK.md) — historical record of the Patch 05 attempt; superseded by this document
 
 ---

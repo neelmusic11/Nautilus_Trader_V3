@@ -202,7 +202,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-Or use the fast-install script for end users (`./scripts/install-from-release.sh`) — see [QUICKSTART.md](QUICKSTART.md) §6.
+Or use the fast-install script for end users (`./scripts/install-from-release.sh`) — see [QUICKSTART.md](../QUICKSTART.md) §6.
 
 ### Upgrade
 

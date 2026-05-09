@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cold-restore.sh — WS-1 Stage 4 v3 cold-tier reader (CSV+zstd → PG).
 #
-# Architecture: docs/STORAGE_TIERING.md §Layer 3 + Diagram B
+# Architecture: docs/sys_docs/STORAGE_TIERING.md §Layer 3 + Diagram B
 # Plan:         docs/STORAGE_TIERING_PLAN.md §4e
 #
 # Usage:

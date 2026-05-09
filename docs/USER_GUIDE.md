@@ -199,7 +199,7 @@ docker compose up -d
 ```
 
 Full procedures (including Path C point-in-time recovery) in
-[OPERATIONS.md §4](OPERATIONS.md#4-runbook-postgres-recovery).
+[OPERATIONS.md §4](sys_docs/OPERATIONS.md#4-runbook-postgres-recovery).
 
 ---
 
@@ -386,4 +386,4 @@ are populated, the relay container forwards:
 | `RISK_STATE_CHANGE` | Strategy circuit transitions ACTIVE↔HALTED↔REDUCING |
 | `HEARTBEAT_MISSING` | Strategy stops heartbeating past startup grace |
 
-Relay troubleshooting: see [OPERATIONS.md §11](OPERATIONS.md#11-telegram-relay-alerting).
+Relay troubleshooting: see [OPERATIONS.md §11](sys_docs/OPERATIONS.md#11-telegram-relay-alerting).

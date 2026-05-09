@@ -9,7 +9,7 @@
 #   --force-skip-verify   --real but skip the CTE gate (manual-recovery only;
 #                         logs SECURITY-level event)
 #
-# Architecture: docs/STORAGE_TIERING.md §Layer 1 + Diagram C
+# Architecture: docs/sys_docs/STORAGE_TIERING.md §Layer 1 + Diagram C
 # Plan:         docs/STORAGE_TIERING_PLAN.md §4f verify-before-destroy contract
 # Retention:    postgres/init/32_retention_policy.sql (comments only)
 #

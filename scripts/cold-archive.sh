@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cold-archive.sh — WS-1 Stage 4 v3 cold-tier writer (CSV+zstd via psql COPY).
 #
-# Architecture: docs/STORAGE_TIERING.md §Layer 3 + Diagrams A/B/C
+# Architecture: docs/sys_docs/STORAGE_TIERING.md §Layer 3 + Diagrams A/B/C
 # Plan:         docs/STORAGE_TIERING_PLAN.md §4 (audit-rounds 1-4 hardened)
 # Audit table:  postgres/init/31_cold_archive_log.sql
 #

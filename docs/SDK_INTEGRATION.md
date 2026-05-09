@@ -431,7 +431,7 @@ record a spot SELL reduction as a new cache-side SHORT position.
 > `pos_dir = 1` for long, `pos_dir = -1` for short. Don't *depend* on
 > SDK-side writes ever winning over the bridge — that's the bug class
 > the WS-2 reconciliation refactor (3.1.8) closed. See
-> [BUILD_PROCESS.md](BUILD_PROCESS.md) for full migration sequencing.
+> [BUILD_PROCESS.md](sys_docs/BUILD_PROCESS.md) for full migration sequencing.
 The helper does not require that `nt_position_id` itself start with an
 `InstrumentId` prefix: when strategies use custom ownership keys
 (`ATV11-BNB-1-LONG`, etc.), the SDK resolves the instrument from the row's

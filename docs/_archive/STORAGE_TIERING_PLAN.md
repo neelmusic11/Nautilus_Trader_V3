@@ -1,5 +1,5 @@
 > **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
-> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> Current canonical sources: [`docs/sys_docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
 > [`CHANGELOG.md`](../../CHANGELOG.md). See
 > [`docs/_archive/README.md`](README.md) for the archive index.
 
@@ -670,7 +670,7 @@ Rewrite contract:
 
 ### 5e. Doc updates
 
-- [ ] Update `docs/OPERATIONS.md` recovery section to point at `scripts/restore.sh` (rewritten) and `scripts/cold-restore.sh`
+- [ ] Update `docs/sys_docs/OPERATIONS.md` recovery section to point at `scripts/restore.sh` (rewritten) and `scripts/cold-restore.sh`
 - [ ] Update `docs/QUICKSTART.md` if it mentions `backups/{hourly,daily,weekly}/`
 - [ ] CHANGELOG `[3.1.12]` entry — pg_dump retired; disk reclamation + restore.sh rewrite (audit-1 F-S5-10)
 - [ ] Commit: `chore(storage): decommission pg_dump (replaced by pgBackRest + CSV+zstd cold tier)`

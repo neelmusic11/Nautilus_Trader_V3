@@ -715,7 +715,7 @@ affects unrelated tmpfs-style volumes.
 
 If you're upgrading from 3.0.x and your data is still in the old
 `nt-v3-postgres-data` named volume, see
-[OPERATIONS.md §4 Path B](OPERATIONS.md#path-b--data-dir-lost-or-corrupted)
+[OPERATIONS.md §4 Path B](sys_docs/OPERATIONS.md#path-b--data-dir-lost-or-corrupted)
 for the migration path.
 
 ---
@@ -828,7 +828,7 @@ Recovery: docker compose restart nt-v3-cdc-translator
           # Verify all 4 streams: pending=0 / lag=0
 ```
 
-See [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) for the full
+See [`CDC_TRANSLATOR_RUNBOOK.md`](sys_docs/CDC_TRANSLATOR_RUNBOOK.md) for the full
 operator playbook (translator-lag alert, Redis crash recovery, "I don't
 trust canonical right now" rebuild from `XGROUP DESTROY`).
 
@@ -911,7 +911,7 @@ Recovery: After deploying the fix, restart all 4 strategy containers
 
 ### Bridge marks `live_trades` row closed when canonical still shows open
 
-See [§13 — Translator handler logs `acked` but position table not updated](#13-ws-3-cdc-translator--redis-issues). The bridge↔canonical cross-writer reconciliation (added in `[3.1.15]`, see [`ARCHITECTURE.md`](ARCHITECTURE.md) §4.1.G) handles the inverse case (translator captured a close that the bridge missed during shutdown race). The dust-residual case is intentional behavior, not a bug.
+See [§13 — Translator handler logs `acked` but position table not updated](#13-ws-3-cdc-translator--redis-issues). The bridge↔canonical cross-writer reconciliation (added in `[3.1.15]`, see [`ARCHITECTURE.md`](sys_docs/ARCHITECTURE.md) §4.1.G) handles the inverse case (translator captured a close that the bridge missed during shutdown race). The dust-residual case is intentional behavior, not a bug.
 
 ---
 

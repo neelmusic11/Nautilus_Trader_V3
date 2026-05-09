@@ -26,9 +26,9 @@ Cross-references:
 | Doc | When to read |
 |-----|--------------|
 | [QUICKSTART.md](QUICKSTART.md)           | First time bringing the stack up |
-| `docs/OPERATIONS.md`                     | Day-2 ops: runbook, on-call, failovers |
+| `docs/sys_docs/OPERATIONS.md`                     | Day-2 ops: runbook, on-call, failovers |
 | `docs/TROUBLESHOOTING.md`                | Specific error signatures → fixes |
-| `docs/DOCKER_COMMANDS.md`                | Copy-pasteable debug command reference |
+| `docs/sys_docs/DOCKER_COMMANDS.md`                | Copy-pasteable debug command reference |
 
 ---
 
@@ -369,7 +369,7 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 The script's three-gate idempotency (sentinel completed → empty-tables →
 in_progress) is documented in
-[ARCHITECTURE.md §4.1.D](ARCHITECTURE.md#41d--marketdata-separate-writer).
+[ARCHITECTURE.md §4.1.D](sys_docs/ARCHITECTURE.md#41d--marketdata-separate-writer).
 
 ### 4h. Install Backup Cron (3.1.0+)
 
@@ -387,7 +387,7 @@ Registers three host crontab entries (tagged `# nt-v3-pg-backup`):
 
 Idempotent — re-running replaces tagged lines, never duplicates. Logs at
 `./logs/backups/{pg-backup.log, cron.log}`. Full design in
-[ARCHITECTURE.md §9](ARCHITECTURE.md#9-durability-layer-tier-a).
+[ARCHITECTURE.md §9](sys_docs/ARCHITECTURE.md#9-durability-layer-tier-a).
 
 ### 4i. Post-Start Validation
 
@@ -991,7 +991,7 @@ make test
 #### Path C — point-in-time recovery (≤5 min loss)
 
 Restore an older dump + replay WAL archive up to the target timestamp.
-Full procedure in [OPERATIONS.md §4 Path C](OPERATIONS.md#path-c--point-in-time-recovery).
+Full procedure in [OPERATIONS.md §4 Path C](sys_docs/OPERATIONS.md#path-c--point-in-time-recovery).
 
 ### RPO/RTO assumptions (3.1.0+)
 

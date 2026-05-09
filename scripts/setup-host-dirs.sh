@@ -36,7 +36,7 @@ echo "Creating host bind-mount dirs..."
 _create_owned ./data/postgres            "$PG_UID"  "$PG_GID"  700
 
 # A4 (2026-04-30): the WAL archive dir was retired — see
-# docs/STORAGE_TIERING.md. WAL streaming is owned by pgBackRest on the
+# docs/sys_docs/STORAGE_TIERING.md. WAL streaming is owned by pgBackRest on the
 # host (Stage 3 of the tiering plan), not by an in-container archive_command.
 
 # pgBackRest repo + spool + log dirs (Stage 3 storage tiering). Owned by

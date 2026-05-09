@@ -498,7 +498,7 @@ Public SDK surface (any strategy or operator-callback can invoke):
 | `client.reduce_position(trade_id, fraction)` | Convenience wrapper |
 | `client.close_all_positions(*, order_type, symbol)` | Flatten every open `live_trades` row for the strategy |
 
-See [SDK_INTEGRATION.md §3](SDK_INTEGRATION.md) for the contract and
+See [SDK_INTEGRATION.md §3](../SDK_INTEGRATION.md) for the contract and
 [`examples/minimal_strategy.py`](../examples/minimal_strategy.py) for
 the canonical wiring pattern.
 
@@ -1202,12 +1202,12 @@ asset balance).
 
 | Topic | Document |
 |-------|----------|
-| First-time setup | [QUICKSTART.md](QUICKSTART.md) |
-| Production deploy + TLS | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| First-time setup | [QUICKSTART.md](../QUICKSTART.md) |
+| Production deploy + TLS | [DEPLOYMENT.md](../DEPLOYMENT.md) |
 | Day-2 ops + runbooks | [OPERATIONS.md](OPERATIONS.md) |
-| REST + SSE reference | [API.md](API.md) |
-| Python SDK usage | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
-| Debugging | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
+| REST + SSE reference | [API.md](../API.md) |
+| Python SDK usage | [SDK_INTEGRATION.md](../SDK_INTEGRATION.md) |
+| Debugging | [TROUBLESHOOTING.md](../TROUBLESHOOTING.md) |
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
 | Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
 | Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) |

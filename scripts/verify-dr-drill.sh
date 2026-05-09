@@ -2,7 +2,7 @@
 # verify-dr-drill.sh — automated pass/fail check for the DR drill rehearsal.
 #
 # Run AFTER manually executing Phase 2 (pgBackRest restore to a parallel
-# container) per docs/DR_DRILL_RUNBOOK.md. This script then runs Phases 3-6:
+# container) per docs/sys_docs/DR_DRILL_RUNBOOK.md. This script then runs Phases 3-6:
 #   - row-count parity check (DR vs live)
 #   - translator replay against DR
 #   - cleanup

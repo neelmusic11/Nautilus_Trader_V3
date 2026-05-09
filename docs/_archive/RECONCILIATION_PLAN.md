@@ -1,5 +1,5 @@
 > **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
-> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> Current canonical sources: [`docs/sys_docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
 > [`CHANGELOG.md`](../../CHANGELOG.md). See
 > [`docs/_archive/README.md`](README.md) for the archive index.
 

@@ -1,5 +1,5 @@
 > **⚠️ ARCHIVED — frozen historical record. Do not act on this document.**
-> Current canonical sources: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
+> Current canonical sources: [`docs/sys_docs/ARCHITECTURE.md`](../ARCHITECTURE.md) +
 > [`CHANGELOG.md`](../../CHANGELOG.md). See
 > [`docs/_archive/README.md`](README.md) for the archive index.
 
@@ -551,7 +551,7 @@ The audit-1 F-WS3-C1 finding mandates that ALL of these land in **one atomic com
 4. `scripts/hot-tier-trim.sh` — UNION ALL CTE blocks for order/order_event/position/trade/account_event added with retention=180d-365d
 5. `scripts/validate-storage-predicates.sh` — expected-strings array updated
 6. `docs/STORAGE_TIERING_PLAN.md` §4d — TBD rows replaced with concrete predicates from the table above
-7. `docs/STORAGE_TIERING.md` Layer 1 — table list updated to mention NT-core tables
+7. `docs/sys_docs/STORAGE_TIERING.md` Layer 1 — table list updated to mention NT-core tables
 8. `docs/WS3_PHASE1_RUNBOOK.md` — finalized (this doc)
 9. `Nautilus_Strategies/.../ns4dca_ctl_nt_config.yaml` — `cache.database` block enabled (separate repo; see [feedback_strategies_separate_repo.md])
 10. `docker-compose.yml` — `POSTGRES_*` env vars added to ns4dca-ctl service
@@ -804,5 +804,5 @@ For each of `s1-vd`, `s1-vd-v12-bidir`, `at-v11-ho` (sequential, not parallel; e
 2. `nautilus_core/PATCHES.md` (3 active patches, all compatible with Phase 1)
 3. `docs/STORAGE_TIERING_PLAN.md` §4d (predicate table — must be updated atomically with Phase 1)
 4. `docs/RECONCILIATION_ARCHITECTURE.md` §13 (log-truth principle — preserved through Phase 1)
-5. `docs/BUILD_PROCESS.md` §WS-3 (high-level 6-phase plan)
+5. `docs/sys_docs/BUILD_PROCESS.md` §WS-3 (high-level 6-phase plan)
 6. The cmem (operator's local Claude memory) entry `project_nt_v3_canonical_persistence.md`

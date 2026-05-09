@@ -39,7 +39,7 @@ networks:
   # explicitly compartmentalizes the EXEC=1 trust boundary. Only the two
   # services on this network (nt-v3-backup-socket-proxy, nt-v3-backup-
   # scheduler) can reach each other; nothing else in the stack can reach
-  # the EXEC-allowing proxy. See docs/STORAGE_TIERING.md §Layer 2.
+  # the EXEC-allowing proxy. See docs/sys_docs/STORAGE_TIERING.md §Layer 2.
   backup-net:
     driver: bridge
     name:   nt-v3-backup-net
@@ -149,7 +149,7 @@ services:
     # WS-1 Stage 3 (2026-05-01): derived image adds pgBackRest in-container
     # so PG's archive_command can call it on each WAL switch. Base image
     # is still postgres:16-alpine; only addition is `apk add pgbackrest`.
-    # See postgres/Dockerfile and docs/STORAGE_TIERING.md §Layer 2.
+    # See postgres/Dockerfile and docs/sys_docs/STORAGE_TIERING.md §Layer 2.
     build: ./postgres
     image: nt-v3-postgres:16-pgbr
     container_name: nt-v3-postgres
@@ -178,7 +178,7 @@ services:
       - ./data/pgbackrest-spool:/var/spool/pgbackrest
       - ./logs/pgbackrest:/var/log/pgbackrest
       - ./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
-    # Storage tiering (2026-04-30, see docs/STORAGE_TIERING.md):
+    # Storage tiering (2026-04-30, see docs/sys_docs/STORAGE_TIERING.md):
     #   wal_level=replica is kept (already PG 16 default) so pgBackRest
     #     (Stage 3 of the tiering plan) can stream WAL when installed.
     #   archive_mode is OFF until pgBackRest is configured — the previous
@@ -348,7 +348,7 @@ services:
   # so we provision a SECOND, dedicated proxy with EXEC=1 — but isolate it
   # on a private internal network where ONLY the scheduler can reach it.
   # Nothing else in the stack is on backup-net, so the trust expansion is
-  # compartmentalized. See docs/STORAGE_TIERING.md §Layer 2 for the trust
+  # compartmentalized. See docs/sys_docs/STORAGE_TIERING.md §Layer 2 for the trust
   # boundary diagram.
   backup-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3
@@ -410,7 +410,7 @@ services:
   # crontab entries. busybox crond runs as PID 1 root inside; each cron job
   # invocation is wrapped by /opt/scheduler-run.sh which uses flock + su-exec
   # to drop to UID 1000:1000 before invoking the actual job. Files written
-  # through bind-mounts end up operator-owned. See docs/STORAGE_TIERING.md
+  # through bind-mounts end up operator-owned. See docs/sys_docs/STORAGE_TIERING.md
   # §Layer 2 + docs/WS1_STAGE_2_3_PLAN.md §Stage 3g for full design rationale.
   #
   # Networks: nautilus-net for pg-backup.sh → manager API; backup-net for

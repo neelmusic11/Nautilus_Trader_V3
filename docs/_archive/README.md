@@ -41,7 +41,7 @@ The four documents that the prior session called "living docs" — `INTEGRATION_
 
 1. **Frozen historical records** (this directory) — committed read-only references for completed waves. The old INT-001..011 wave is here as `INTEGRATION_CHECKLIST.md`. Operators may read but never edit these files except to add an "→ superseded by" pointer.
 
-2. **Active checklist** (committed at `docs/NUI_FIX_PLAN.md`) — the canonical, committable, edit-as-you-go plan for in-flight INT items. Replaces the gitignored `INTEGRATION_CHECKLIST.md` pattern. Survives session loss because it is in git.
+2. **Active checklist** (committed at `docs/sys_docs/NUI_FIX_PLAN.md`) — the canonical, committable, edit-as-you-go plan for in-flight INT items. Replaces the gitignored `INTEGRATION_CHECKLIST.md` pattern. Survives session loss because it is in git.
 
 The `.gitignore` rules excluding the four old names remain in place so a stray operator local copy of the historical docs doesn't accidentally get committed and overwrite the archived one.
 

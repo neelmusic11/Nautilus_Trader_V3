@@ -14,9 +14,9 @@ Cross-references:
 
 | Doc | When to read |
 |-----|--------------|
-| [QUICKSTART.md](QUICKSTART.md) | First-time setup |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Initial production deploy |
-| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Specific error signatures |
+| [QUICKSTART.md](../QUICKSTART.md) | First-time setup |
+| [DEPLOYMENT.md](../DEPLOYMENT.md) | Initial production deploy |
+| [TROUBLESHOOTING.md](../TROUBLESHOOTING.md) | Specific error signatures |
 | [DOCKER_COMMANDS.md](DOCKER_COMMANDS.md) | Quick Docker reference |
 
 ---

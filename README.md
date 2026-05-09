@@ -100,7 +100,7 @@ Maintainer  →  git tag v3.x.y && git push --tags
                Use when: cutting a release. CI builds wheels (amd64+arm64),
                pushes 5 images to GHCR with provenance attestation, attaches
                wheels to GitHub Release with SHA256SUMS.txt.
-               Runbook: docs/RELEASE_PROCESS.md.
+               Runbook: docs/sys_docs/RELEASE_PROCESS.md.
 
 Operator    →  export GHCR_OWNER=neelmusic11
 (GHCR)         export NT_V3_VERSION=v3.1.17
@@ -111,7 +111,7 @@ Operator    →  export GHCR_OWNER=neelmusic11
 ```
 
 Full architecture rationale (why GHCR not git-LFS, why custom wheel not vanilla
-PyPI, etc.): [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md).
+PyPI, etc.): [docs/sys_docs/DISTRIBUTION_MODEL.md](docs/sys_docs/DISTRIBUTION_MODEL.md).
 
 > **Important**: NT-V3 vendors NautilusTrader with **5 custom patches**
 > ([nautilus_core/PATCHES.md](nautilus_core/PATCHES.md)). The upstream
@@ -147,32 +147,53 @@ in [strategies.d/README.md](strategies.d/README.md).
 
 ## Documentation
 
+Docs are split into two folders by audience:
+
+- [`docs/`](docs/) — **everything a user needs**: install, day-to-day
+  operation, strategy deployment, API/SDK reference, troubleshooting.
+- [`docs/sys_docs/`](docs/sys_docs/) — **operator / maintainer / internal
+  reference**: architecture deep-dives, on-call runbooks, release process,
+  distribution model, internal review docs. Most users will never need
+  these; they exist for incident response, system maintenance, and
+  contributors working on the platform itself.
+
+### User docs ([`docs/`](docs/))
+
 | Topic | Document |
 |---|---|
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
-| **Binance API key setup** (Demo + Live, HMAC + Ed25519 walkthroughs, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
-| **Distribution model** (why GHCR; why custom-built wheel; deployment paths) | [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md) |
-| **Release process** (maintainer's tag-and-publish runbook + image inventory + rollback) | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
-| **DR drill runbook** (pgBackRest restore + canonical translator replay) | [docs/DR_DRILL_RUNBOOK.md](docs/DR_DRILL_RUNBOOK.md) |
-| **Redis-loss rehearsal runbook** (transient outage + recovery validation) | [docs/REDIS_LOSS_REHEARSAL.md](docs/REDIS_LOSS_REHEARSAL.md) |
-| **Strategy deployment full reference** (BYOS, overlays, demo↔live, troubleshooting) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
+| **Binance API key setup** (Demo + Live, HMAC + Ed25519, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
+| **Strategy deployment full reference** (BYOS, overlays, demo↔live) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
-| Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
-| Architecture, trust zones, reconciliation | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Production deploy (TLS, HA) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
-| Day-2 runbooks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Migrating from V2 (historical data import) | [CHANGELOG.md — Appendix A](CHANGELOG.md#appendix-a--migrating-historical-data-from-a-v2-deployment-to-v3) |
+| Day-to-day operator guide | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
+| Production deploy (TLS, HA, sizing) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | REST + SSE API | [docs/API.md](docs/API.md) |
 | Python SDK | [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) |
+| Auth, sessions, password reset | [docs/SESSION_AND_PASSWORD.md](docs/SESSION_AND_PASSWORD.md) |
 | Symptom → fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
-| Docker / compose ref | [docs/DOCKER_COMMANDS.md](docs/DOCKER_COMMANDS.md) |
-| Vendored NT core | [docs/NAUTILUS_CORE.md](docs/NAUTILUS_CORE.md) |
-| Canonical NT core release checklist | [docs/NT_CORE_RELEASE_CHECKLIST.md](docs/NT_CORE_RELEASE_CHECKLIST.md) |
+| Migrating from V2 (historical data import) | [CHANGELOG.md — Appendix A](CHANGELOG.md#appendix-a--migrating-historical-data-from-a-v2-deployment-to-v3) |
+
+### System / operator / maintainer docs ([`docs/sys_docs/`](docs/sys_docs/))
+
+| Topic | Document |
+|---|---|
+| Architecture, trust zones, reconciliation | [docs/sys_docs/ARCHITECTURE.md](docs/sys_docs/ARCHITECTURE.md) |
+| Day-2 operator runbooks | [docs/sys_docs/OPERATIONS.md](docs/sys_docs/OPERATIONS.md) |
+| Docker / compose command reference | [docs/sys_docs/DOCKER_COMMANDS.md](docs/sys_docs/DOCKER_COMMANDS.md) |
+| **CDC translator on-call runbook** | [docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md](docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md) |
+| **DR drill runbook** (pgBackRest restore + translator replay) | [docs/sys_docs/DR_DRILL_RUNBOOK.md](docs/sys_docs/DR_DRILL_RUNBOOK.md) |
+| **Redis-loss rehearsal** (transient outage + recovery validation) | [docs/sys_docs/REDIS_LOSS_REHEARSAL.md](docs/sys_docs/REDIS_LOSS_REHEARSAL.md) |
+| Storage tiering architecture | [docs/sys_docs/STORAGE_TIERING.md](docs/sys_docs/STORAGE_TIERING.md) |
+| **Distribution model** (why GHCR; why custom wheel; deployment paths) | [docs/sys_docs/DISTRIBUTION_MODEL.md](docs/sys_docs/DISTRIBUTION_MODEL.md) |
+| **Release process** (maintainer's tag-and-publish runbook) | [docs/sys_docs/RELEASE_PROCESS.md](docs/sys_docs/RELEASE_PROCESS.md) |
+| Active workstreams + sync gates | [docs/sys_docs/BUILD_PROCESS.md](docs/sys_docs/BUILD_PROCESS.md) |
+| Vendored NT core overview | [docs/sys_docs/NAUTILUS_CORE.md](docs/sys_docs/NAUTILUS_CORE.md) |
+| Canonical NT core release checklist | [docs/sys_docs/NT_CORE_RELEASE_CHECKLIST.md](docs/sys_docs/NT_CORE_RELEASE_CHECKLIST.md) |
+| Signing-unification plan ([3.1.17] epic) | [docs/sys_docs/SIGNING_UNIFICATION_PLAN.md](docs/sys_docs/SIGNING_UNIFICATION_PLAN.md) |
+| NUI integration map / fix plan / reviews | [docs/sys_docs/NUI_INTEGRATION_MAP.md](docs/sys_docs/NUI_INTEGRATION_MAP.md), [NUI_FIX_PLAN.md](docs/sys_docs/NUI_FIX_PLAN.md), [NUI_REVIEW_2026-05-09.md](docs/sys_docs/NUI_REVIEW_2026-05-09.md), [NUI_CODE_REVIEW_2026-05-09.md](docs/sys_docs/NUI_CODE_REVIEW_2026-05-09.md) |
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
-| Active workstreams + sync gates | [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md) |
-| Storage tiering — architecture | [docs/STORAGE_TIERING.md](docs/STORAGE_TIERING.md) |
-| Binance signing unification — `[3.1.17]` plan | [docs/SIGNING_UNIFICATION_PLAN.md](docs/SIGNING_UNIFICATION_PLAN.md) |
-| CDC translator runbook (WS-3 Option E operations) | [docs/CDC_TRANSLATOR_RUNBOOK.md](docs/CDC_TRANSLATOR_RUNBOOK.md) |
+| Binance signing unification — `[3.1.17]` plan | [docs/sys_docs/SIGNING_UNIFICATION_PLAN.md](docs/sys_docs/SIGNING_UNIFICATION_PLAN.md) |
+| CDC translator runbook (WS-3 Option E operations) | [docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md](docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md) |
 | Release history (full version history) | [CHANGELOG.md](CHANGELOG.md) |
 | Archived plan + handover docs (frozen historical records, includes deep-dive reconciliation architecture) | [docs/_archive/](docs/_archive/) |
 
@@ -195,7 +216,7 @@ or fresh-source builds.
    strategy runner image.
 2. **Pull pre-built — `release-wheel` mode (production)** — once your fork has
    cut a tagged release via GitHub Actions
-   (see [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md)), operators pull the GHCR
+   (see [docs/sys_docs/RELEASE_PROCESS.md](docs/sys_docs/RELEASE_PROCESS.md)), operators pull the GHCR
    images that were built from this repo's canonical NT core wheels:
    ```bash
    GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.17 \

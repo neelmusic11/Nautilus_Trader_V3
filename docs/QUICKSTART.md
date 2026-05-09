@@ -430,8 +430,8 @@ Use this when you're iterating on `nautilus_core/` patches.
 > docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 > docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 > ```
-> See [DISTRIBUTION_MODEL.md](DISTRIBUTION_MODEL.md) for the four deployment paths
-> (end user / developer / maintainer / GHCR operator) and [RELEASE_PROCESS.md](RELEASE_PROCESS.md) for
+> See [DISTRIBUTION_MODEL.md](sys_docs/DISTRIBUTION_MODEL.md) for the four deployment paths
+> (end user / developer / maintainer / GHCR operator) and [RELEASE_PROCESS.md](sys_docs/RELEASE_PROCESS.md) for
 > the maintainer's tag-and-publish flow.
 
 > **Critical checkpoint:** trusted NT core runtimes are the local NT core build
@@ -560,14 +560,14 @@ Browse to **http://localhost:8095** → enter the password → you should see th
 
 | Goal | Read this |
 |------|-----------|
-| Understand the architecture | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Understand the architecture | [ARCHITECTURE.md](sys_docs/ARCHITECTURE.md) |
 | Deploy to production (TLS, reverse proxy, HA) | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| Day-2 operations (backups, upgrades, restarts) | [OPERATIONS.md](OPERATIONS.md) |
+| Day-2 operations (backups, upgrades, restarts) | [OPERATIONS.md](sys_docs/OPERATIONS.md) |
 | Integrate a trading strategy | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
 | Look up a REST endpoint or SSE event | [API.md](API.md) |
 | Debug a problem | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
-| Useful `docker` commands | [DOCKER_COMMANDS.md](DOCKER_COMMANDS.md) |
-| Vendored NautilusTrader engine | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
+| Useful `docker` commands | [DOCKER_COMMANDS.md](sys_docs/DOCKER_COMMANDS.md) |
+| Vendored NautilusTrader engine | [NAUTILUS_CORE.md](sys_docs/NAUTILUS_CORE.md) |
 
 ---
 

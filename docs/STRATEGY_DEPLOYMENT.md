@@ -577,5 +577,5 @@ process listings and `docker inspect` output.
 | Bridge actor (uPnL streaming, risk-state commands) | `strategy_actor/shared/nui_bridge_actor.py` |
 | Platform-wide troubleshooting | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | What credentials a fresh deploy needs | [QUICKSTART.md §4](QUICKSTART.md#step-4--generate-secrets--configure-inputs-510-min-one-time) |
-| Operator day-2 playbook (backups, upgrades, restarts) | [OPERATIONS.md](OPERATIONS.md) |
-| Architecture deep-dive (trust zones, network layout) | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Operator day-2 playbook (backups, upgrades, restarts) | [OPERATIONS.md](sys_docs/OPERATIONS.md) |
+| Architecture deep-dive (trust zones, network layout) | [ARCHITECTURE.md](sys_docs/ARCHITECTURE.md) |

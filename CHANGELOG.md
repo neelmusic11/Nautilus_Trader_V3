@@ -119,7 +119,7 @@ A separate incident during the day required Binance Demo API key rotation:
 - Resolved by uploading the correct **private** key + new API key + container restart (Docker secrets don't hot-reload).
 - All 4 strategies returned to `running/healthy` with `-2015 = 0 / -1022 = 0` after the post-rotation restart at 12:24 UTC.
 - One credential exposure event during diagnostics (the API key was echoed in a `head -1` output); operator rotated the leaked key immediately.
-- Architectural follow-up: parallel Path-1 (NT-core adapter) and Path-2 (`strategies/shared/signing.py`) signing surfaces both broke independently for the same root cause. Unification scoped for `[3.1.17]` (see `docs/SIGNING_UNIFICATION_PLAN.md`).
+- Architectural follow-up: parallel Path-1 (NT-core adapter) and Path-2 (`strategies/shared/signing.py`) signing surfaces both broke independently for the same root cause. Unification scoped for `[3.1.17]` (see `docs/sys_docs/SIGNING_UNIFICATION_PLAN.md`).
 
 ### Known issues carried forward
 
@@ -185,7 +185,7 @@ The 24h soak journey produced 5 production-relevant repairs. None are gating ite
 
 ### Documentation updated
 
-- `docs/ARCHITECTURE.md` §4.1.G new — Bridge↔canonical cross-writer reconciliation (NT-core-aligned recovery model, ASCII flow diagram, freshness guard rationale). Existing §4.1.G "Schema migration scripts" renumbered to §4.1.H.
+- `docs/sys_docs/ARCHITECTURE.md` §4.1.G new — Bridge↔canonical cross-writer reconciliation (NT-core-aligned recovery model, ASCII flow diagram, freshness guard rationale). Existing §4.1.G "Schema migration scripts" renumbered to §4.1.H.
 - `docs/_archive/WS3_OPTION_E_PLAN.md` §0.3.1 new — operational fix log; §0.6 shipping order updated; §9 decision log gains 2026-05-04 row for the universal-scoping design choice.
 - Memory: `project_nt_v3_position_check_scoping.md` (RCA + audit trail).
 
@@ -260,7 +260,7 @@ Phase 2.3 surfaced FK violations on every `Position` event for at-v11-ho's futur
 
 Fix: added `CryptoPerpetual`, `CryptoFuture`, `OptionsContract` to `TYPE_ROUTES`. The existing `instrument_events.handle()` already accepts every `CryptoPerpetual` field via `.get(...)` — only the route was missing.
 
-Recovery: surgical XGROUP DESTROY on the at-v11-ho consumer group + translator restart → 30 perp instruments replayed into canonical. Documented in [`docs/CDC_TRANSLATOR_RUNBOOK.md`](docs/CDC_TRANSLATOR_RUNBOOK.md) §6.
+Recovery: surgical XGROUP DESTROY on the at-v11-ho consumer group + translator restart → 30 perp instruments replayed into canonical. Documented in [`docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md`](docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md) §6.
 
 ### Operational hardening (HANDOVER §13.7 HIGH priority)
 
@@ -275,7 +275,7 @@ Counters initialized to fire both checks on the FIRST iteration (~30 s post-boot
 ### Track C MEDIUM (CI + runbook) (`6a9a105`)
 
 - **`.github/workflows/ci.yml`**: new `cdc-translator-tests` job pinning `redis==5.0.8` / `psycopg2-binary==2.9.12` / `msgspec==0.18.6` (identical to `services/cdc-translator/Dockerfile`). Runs the 15-test pytest suite on every push/PR. Independent from `test` job — translator changes don't wait on the migration suite.
-- **`docs/CDC_TRANSLATOR_RUNBOOK.md`**: on-call playbook covering translator-lag alert, translator unhealthy, Redis crash, stablecoin breach, "I don't trust canonical schema right now" recovery (XGROUP DESTROY + truncate canonical + restart). First-60s triage confirms `live_trades` parity (bridge proof-of-life) before touching CDC state — production trading is safe even when CDC is broken.
+- **`docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md`**: on-call playbook covering translator-lag alert, translator unhealthy, Redis crash, stablecoin breach, "I don't trust canonical schema right now" recovery (XGROUP DESTROY + truncate canonical + restart). First-60s triage confirms `live_trades` parity (bridge proof-of-life) before touching CDC state — production trading is safe even when CDC is broken.
 
 ### Strategy-side fixes shipped during the soak window
 
@@ -313,7 +313,7 @@ NT-V3 repo (4 commits):
 - `ops/health-monitor/Dockerfile` (+1 LOC — redis dep)
 - `ops/health-monitor/health_monitor.py` (+~200 LOC — translator-lag + stablecoin checks)
 - `.github/workflows/ci.yml` (+~25 LOC — cdc-translator-tests job)
-- `docs/CDC_TRANSLATOR_RUNBOOK.md` (+~340 LOC — operator playbook)
+- `docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md` (+~340 LOC — operator playbook)
 - `CHANGELOG.md` (this entry)
 
 Nautilus_Strategies repo (7 commits, branch `feature/week1-audit-fixes`):
@@ -455,7 +455,7 @@ Status as of this commit:
 
 ### WS-1 storage tiering: Layer 1 (hot) + Layer 2 (pgBackRest) live; ALL scheduling moved into Docker
 
-Closes WS-1 Stages 2 + 3. End-state architecture per [`docs/STORAGE_TIERING.md`](docs/STORAGE_TIERING.md) §Layer 2: pgBackRest archive runs in-container against a host-bind-mounted repo; ALL scheduled work (full + diff backups, pg_dump tiers, disk-watch, freshness probe, logrotate) runs from a single dedicated `nt-v3-backup-scheduler` container. Zero host crontab entries, zero host systemd units, zero sudo for backup ops.
+Closes WS-1 Stages 2 + 3. End-state architecture per [`docs/sys_docs/STORAGE_TIERING.md`](docs/sys_docs/STORAGE_TIERING.md) §Layer 2: pgBackRest archive runs in-container against a host-bind-mounted repo; ALL scheduled work (full + diff backups, pg_dump tiers, disk-watch, freshness probe, logrotate) runs from a single dedicated `nt-v3-backup-scheduler` container. Zero host crontab entries, zero host systemd units, zero sudo for backup ops.
 
 **v2.6 design — dual-proxy compartmentalization**: a NEW `nt-v3-backup-socket-proxy` (`EXEC: 1`) lives on a private internal-only `backup-net` network. The scheduler is the only container on `backup-net` besides the proxy. The existing `nt-v3-docker-socket-proxy` keeps its `EXEC: 0` posture for the rest of the stack — the trust expansion needed for `docker exec pgbackrest` is compartmentalized.
 
@@ -750,7 +750,7 @@ Drops are deferred to WS-3 Phase 6 cleanup, where bridge becomes minimal and the
 
 #### WS-3 end-state design (locked in 2026-05-01, implementation gated by WS-2 wrap)
 
-NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` (NT-owned, single writer). Bridge stops writing `live_trades` projection; ~30% bridge code shrinks; manager queries pivot to NT-canonical tables JOINed with new `live_trades_metadata` (NUI-owned business context). 6-phase migration plan in [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md). Zero regressions per the no-regression scorecard.
+NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `nautilus_trades` / `nautilus_positions` / `nautilus_accounts` / `nautilus_instruments` (NT-owned, single writer). Bridge stops writing `live_trades` projection; ~30% bridge code shrinks; manager queries pivot to NT-canonical tables JOINed with new `live_trades_metadata` (NUI-owned business context). 6-phase migration plan in [docs/sys_docs/BUILD_PROCESS.md](docs/sys_docs/BUILD_PROCESS.md). Zero regressions per the no-regression scorecard.
 
 #### Affected commits
 
@@ -934,7 +934,7 @@ NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `
 ### Tests / docs
 
 - Added `Nautilus_Strategies/tests/test_shared_reconciliation_regressions.py` to lock the new failure modes: cache-missing futures positions, NT-only phantom spot shorts, cache healing, and spot-short PG-mutation suppression.
-- `docs/ARCHITECTURE.md` and `docs/SDK_INTEGRATION.md` now document the reconciliation self-healing contract alongside the existing `position_id` / `reduce_only` ownership rules.
+- `docs/sys_docs/ARCHITECTURE.md` and `docs/SDK_INTEGRATION.md` now document the reconciliation self-healing contract alongside the existing `position_id` / `reduce_only` ownership rules.
 - `STRATEGY_CHECKLIST.md` now explicitly requires shared reconciliation healing for live/demo strategies that rely on operator retry/reduce/exit.
 
 ---
@@ -961,9 +961,9 @@ NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `
 
 ### Documentation
 
-- `docs/ARCHITECTURE.md` now documents the full spot ownership contract end-to-end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
+- `docs/sys_docs/ARCHITECTURE.md` now documents the full spot ownership contract end-to-end: operator entries, operator exits, and strategy-native exits all share the same `nt_position_id`, while `reduce_only` remains futures-only.
 - `docs/SDK_INTEGRATION.md` now explicitly states the spot/futures split for `reduce_only` and the requirement that custom strategy exit helpers must not special-case away `position_id` on spot.
-- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` now also document the split between operator command identity (`live_trades.id`) and execution ownership (`live_trades.nt_position_id`).
+- `docs/sys_docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` now also document the split between operator command identity (`live_trades.id`) and execution ownership (`live_trades.nt_position_id`).
 
 ---
 
@@ -981,8 +981,8 @@ NT-core's `CachePostgresDatabase` will be enabled to write `nautilus_orders` / `
 
 ### Documentation
 
-- `docs/ARCHITECTURE.md` documents the operator retry ownership invariant: every operator-injected entry must share the same owner key in NT `position_id` and PG `live_trades.nt_position_id`.
-- `docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` document the matching close/reduce invariant: managed exits and reductions must submit with the PG row's `nt_position_id`.
+- `docs/sys_docs/ARCHITECTURE.md` documents the operator retry ownership invariant: every operator-injected entry must share the same owner key in NT `position_id` and PG `live_trades.nt_position_id`.
+- `docs/sys_docs/ARCHITECTURE.md` / `docs/SDK_INTEGRATION.md` document the matching close/reduce invariant: managed exits and reductions must submit with the PG row's `nt_position_id`.
 - `docs/SDK_INTEGRATION.md` replaces the old resubmit reconciliation caveat with the managed retry contract and custom-callback requirements.
 
 ---

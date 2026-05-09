@@ -163,7 +163,7 @@ TL;DR: tag → push → wait for CI → smoke-test the GHCR pull → declare rel
 The distribution model is independent of:
 - DR drill ([`DR_DRILL_RUNBOOK.md`](DR_DRILL_RUNBOOK.md))
 - Redis-loss rehearsal ([`REDIS_LOSS_REHEARSAL.md`](REDIS_LOSS_REHEARSAL.md))
-- Hot-tier-trim cron observation (passive, see [`USER_GUIDE.md`](USER_GUIDE.md))
+- Hot-tier-trim cron observation (passive, see [`USER_GUIDE.md`](../USER_GUIDE.md))
 
 These are the remaining `[3.1.16]` gate items.
 
