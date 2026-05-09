@@ -325,6 +325,52 @@ returns 200 or 60 s elapses.
 code 1" failures 45 s into boot. Preflight gives named failures you can fix
 in seconds.
 
+### 4g.1. Initial Historical Marketdata Seed (3.1.18+, automatic on fresh deploy)
+
+Brand-new deployments have empty marketdata tables, but every shipped
+strategy needs at least 30 days (5m intraday) and up to 2+ years (BTC
+SMA200 / ATR-rank) of history to make any decision. The data-updater
+container detects this on first boot and runs
+`initial_historical_backfill.py` **before** entering its hourly loop.
+
+**Wall time on a fresh deploy: 30-90 minutes.** Watch:
+
+```bash
+docker logs -f nt-v3-binance-data-updater
+# look for:
+#   --- STARTUP: initial historical backfill check ---
+#   INFO initial_backfill: [1d  futures candles ...] starting (days=730)
+#   INFO initial_backfill: Initial historical backfill completed in NNNNs.
+```
+
+On every subsequent restart this is a sub-second no-op (sentinel row in
+`initial_backfill_log` table → exit 0 immediately). Strategies should
+not be brought online until this step completes.
+
+**Tunable env (set in `.env` BEFORE first start; ignored thereafter):**
+
+```bash
+INITIAL_BACKFILL_DAYS_5M=180        # default 90; ~26M rows at 90d
+INITIAL_BACKFILL_DAYS_1H=1095       # default 730
+INITIAL_BACKFILL_DAYS_6H=730
+INITIAL_BACKFILL_DAYS_1D=730
+INITIAL_BACKFILL_DAYS_FUNDING=730
+INITIAL_BACKFILL_SKIP_5M=1          # skip the largest target (constrained-disk hosts)
+```
+
+**Manual retry after partial failure:**
+
+```bash
+FORCE=1 ./scripts/initial-backfill.sh
+# or to inspect what the worker considered:
+docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c "SELECT * FROM initial_backfill_log;"
+```
+
+The script's three-gate idempotency (sentinel completed → empty-tables →
+in_progress) is documented in
+[ARCHITECTURE.md §4.1.D](ARCHITECTURE.md#41d--marketdata-separate-writer).
+
 ### 4h. Install Backup Cron (3.1.0+)
 
 ```bash

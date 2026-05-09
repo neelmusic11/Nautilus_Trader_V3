@@ -302,6 +302,49 @@ Fix:
 
 ## 5. Data and display issues
 
+### Initial historical backfill failed or stuck (3.1.18+, fresh deploy)
+
+```
+Symptom: Strategies boot against an empty PG; gates fail open / closed;
+         dashboard shows 0 candles; data-updater logs include
+         `INFO initial_backfill: Initial historical backfill finished
+         with errors after NNNs.` or no completion line at all.
+
+Diagnose:
+  # 1. Inspect the sentinel
+  docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+    -c "SELECT * FROM initial_backfill_log;"
+  # status='completed' → done (look elsewhere for the empty-PG cause)
+  # status='in_progress' → still running OR crashed mid-load
+  # status='failed' → notes column lists which target(s) failed
+  # row absent → script never started (PG unreachable at boot?)
+
+  # 2. Read the worker's full log
+  docker logs nt-v3-binance-data-updater 2>&1 | grep -A2 initial_backfill
+
+Fix paths:
+  # A. In_progress that's not actually running anymore (post-crash)
+  FORCE=1 ./scripts/initial-backfill.sh
+
+  # B. Failed — read the notes, then retry the failed targets only by
+  # passing days for everything (existing rows skip via ON CONFLICT)
+  FORCE=1 ./scripts/initial-backfill.sh
+
+  # C. 5m target failed because of disk / API rate-limit pressure
+  FORCE=1 INITIAL_BACKFILL_SKIP_5M=1 ./scripts/initial-backfill.sh
+  # then later, when disk is provisioned:
+  FORCE=1 INITIAL_BACKFILL_SKIP_5M=0 INITIAL_BACKFILL_DAYS_5M=90 \
+      ./scripts/initial-backfill.sh
+
+  # D. Sentinel row missing entirely + marketdata empty + container is up
+  # → the worker should have run at startup; check the data-updater logs
+  # for a PG-connect error (PG_MARKETDATA_DSN_FILE wrong path?)
+```
+
+The worker is gated by both the sentinel state AND the empty-tables check
+(refuses to touch a populated DB unless `FORCE=1`). Full design in
+[USER_GUIDE.md → Initial historical marketdata seed](USER_GUIDE.md#initial-historical-marketdata-seed-3118).
+
 ### Positions table shows no stop price or ATR
 
 ```

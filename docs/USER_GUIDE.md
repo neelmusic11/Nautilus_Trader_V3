@@ -100,6 +100,44 @@ live trades.**
 
 ---
 
+## Initial historical marketdata seed (3.1.18+)
+
+On a brand-new deployment, the data-updater container automatically loads
+~38M rows of historical OHLCV + funding rate data spanning 2 years (90
+days for 5m candles) before entering its hourly refresh loop. This takes
+30-90 minutes on first boot and is a sub-second no-op on every subsequent
+restart. **Strategies should not be brought online until the seed completes.**
+
+Self-gated by a sentinel row in the `initial_backfill_log` table:
+
+| Sentinel state | Behaviour at next data-updater startup |
+|---|---|
+| Row absent (fresh deploy) | Run the full backfill (if marketdata tables are also empty) |
+| Marketdata populated, no sentinel | Refuse — operator must explicitly `FORCE=1` (defends against accidental reseeds against live data) |
+| `status='in_progress'` | Refuse — assumes another process is mid-run; `FORCE=1` to override after a confirmed crash |
+| `status='completed'` | Exit no-op |
+| `status='failed'` | Refuse without `FORCE=1` — operator inspects the `notes` column and re-runs after addressing the failure |
+
+**Manual triggers (rare — automatic path covers fresh deploys):**
+
+```bash
+./scripts/initial-backfill.sh                 # standard
+FORCE=1 ./scripts/initial-backfill.sh         # retry after partial failure
+INITIAL_BACKFILL_DAYS_5M=180 ./scripts/initial-backfill.sh   # tune one target
+INITIAL_BACKFILL_SKIP_5M=1   ./scripts/initial-backfill.sh   # skip 5m on small disks
+```
+
+**Inspect sentinel state:**
+
+```bash
+docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c "SELECT name, status, started_ts, completed_ts, operator FROM initial_backfill_log;"
+```
+
+**Where the script lives:** `ops/binance-data-updater/scripts/initial_historical_backfill.py` — module docstring documents every tunable env var, each target's row count estimate, and the three-gate idempotency design.
+
+After the seed, the daily 04:30 UTC `scan_marketdata_gaps.py` job (also inside the data-updater container) detects any subsequent gaps from missed cron fires and re-runs the targeted fetch. Together the seed + hourly cron + daily safety-net give marketdata a self-healing pipeline with three independent recovery layers.
+
 ## Backups (3.1.0+)
 
 The Tier-A durability layer installs a tiered backup pipeline. PG data and

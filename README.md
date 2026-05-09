@@ -68,6 +68,15 @@ its SHA-256 against the release's `SHA256SUMS.txt`, drops it into
 `runner/wheelhouse/<arch>/`, then runs `start.sh` with `NT_CORE_BUILD_MODE=
 release-wheel` — no Rust toolchain or Cython compile required.
 
+> **First-deploy historical seed (3.1.18+):** the data-updater container
+> automatically loads ~38M rows of 2-year historical OHLCV + funding data
+> on its first boot before entering the hourly refresh loop. Wall time
+> ~30-90 min once; sub-second no-op on every subsequent restart. Strategies
+> should not be brought online until the seed completes — watch
+> `docker logs -f nt-v3-binance-data-updater`. Tunable via
+> `INITIAL_BACKFILL_DAYS_*` env vars in `.env` *before* the first start.
+> Full doc: [docs/QUICKSTART.md → Step 6.5](docs/QUICKSTART.md#step-65--initial-historical-marketdata-seed-automatic-on-fresh-deploy-30-90-min).
+>
 > **Auth note**: this repo is private. The script auto-discovers a token
 > from `gh auth token`, then `$GH_TOKEN`, then `$GITHUB_TOKEN`. On a fresh
 > VPS without `gh`: `export GH_TOKEN=ghp_xxxx` (PAT with `repo:read` scope)

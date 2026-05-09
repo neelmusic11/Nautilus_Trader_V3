@@ -603,6 +603,28 @@ Out-of-process, single instance. Subscribes to per-trader Redis streams (XREADGR
 | Table | Writer |
 |---|---|
 | `candles`, `candles_5m`, `funding_rates`, `market_caps` | `nt-v3-binance-data-updater` container — independent of trading state |
+| `initial_backfill_log` | `initial_historical_backfill.py` (one-shot at first deploy); operational sentinel only |
+
+**Bootstrap on fresh deploy (3.1.18+).** The marketdata tables start empty
+on a brand-new install but every strategy needs lookback windows of 30
+days to 2+ years. Three pieces collaborate to seed and keep them fresh:
+
+1. **`initial_historical_backfill.py`** — runs once at the data-updater
+   container's first startup (gated on `initial_backfill_log` sentinel +
+   empty-table check). Loads ~38M rows / 6-8 GB across 1d/6h/funding/1h/5m
+   targets in cheapest-first order so a partial failure leaves the most
+   important data (1d for BTC regime) in place. Sub-second no-op on every
+   subsequent restart. Fully tunable per-target via `INITIAL_BACKFILL_DAYS_*`
+   env vars; full design in the script's module docstring.
+2. **`binance_data_refresh_loop.sh`** — hourly cron that fires 1h/5m
+   candle fetches at HH:10/HH:15 and the 6h/1d/funding fetches at their
+   respective boundary cadences. Idempotent (`ON CONFLICT DO NOTHING`).
+3. **`scan_marketdata_gaps.py`** — daily 04:30 UTC safety-net job that
+   scans every marketdata table for missed time slots (LAG window-function
+   detection, not the obvious cross-join generate_series, which would
+   balloon to billions of expected slots) then re-runs each `fetch_data.py`
+   call to fill any gap. Active-symbol filter excludes delisted symbols
+   that fetch_data can't reach anyway.
 
 #### 4.1.E — Dormant tables (Phase 7 was cancelled; no DROP planned)
 

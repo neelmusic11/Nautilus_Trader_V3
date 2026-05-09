@@ -473,6 +473,58 @@ anyone but yourself on a private machine.**
 > prompt and prints a one-liner you can run instead:
 > `echo 'NEWPASS' > secrets/nautilus_ui_password.secret && chmod 600 secrets/nautilus_ui_password.secret && docker compose restart manager`
 
+## Step 6.5 — Initial historical marketdata seed (automatic on fresh deploy, 30-90 min)
+
+On a brand-new deployment the marketdata tables are empty, but every strategy in this stack relies on lookback windows ranging from 30 days (5m intraday signals) to 200+ days (BTC SMA200 / ATR rank). The data-updater container detects this on first boot and runs `initial_historical_backfill.py` **before** entering its hourly loop, so the regular cron never sees an empty PG.
+
+**What happens automatically when the stack first comes up:**
+
+| Target | Default window | Rows |
+|---|---|---|
+| 1d futures candles (BTC regime + ATR rank) | 730 days | ~400k |
+| 6h futures candles | 730 days | ~1.6M |
+| 8h funding rates | 730 days | ~1.2M |
+| 1h futures candles | 730 days | ~9M |
+| 5m spot candles | **90 days** (tighter — 730d would be ~210M rows) | ~26M |
+
+Total ~38M rows / ~6-8 GB compressed. Order is cheapest-first so an early failure leaves something useful (1d done means BTC regime works even if 5m never finishes).
+
+**Expected log output during the seed** (visible via `docker logs -f nt-v3-binance-data-updater`):
+
+```
+[dbv3-updater] --- STARTUP: initial historical backfill check ---
+INFO initial_backfill: Starting initial historical backfill (operator=data-updater-startup, …)
+INFO initial_backfill: [1d  futures candles (BTC regime + ATR-rank)] starting (days=730)
+…
+INFO initial_backfill: Initial historical backfill completed in 3247s.
+[dbv3-updater] initial historical backfill check OK
+```
+
+**Idempotency:** the worker writes a sentinel row in `initial_backfill_log` when it finishes. Every subsequent restart of the data-updater is a sub-second no-op (`Sentinel says initial_historical_backfill is already completed — nothing to do.`). Strategies should be deferred until this completes, since their gates and filters need the historical data.
+
+**Tunable env** (set in `.env` *before* first start; ignored thereafter):
+
+```bash
+INITIAL_BACKFILL_DAYS_5M=180        # default 90; raise for 5m-heavy strategies
+INITIAL_BACKFILL_DAYS_1H=1095       # default 730; raise for multi-year regime studies
+INITIAL_BACKFILL_DAYS_6H=730
+INITIAL_BACKFILL_DAYS_1D=730
+INITIAL_BACKFILL_DAYS_FUNDING=730
+INITIAL_BACKFILL_SKIP_5M=1          # skip the largest target on constrained-disk hosts
+```
+
+**Manual trigger / retry** (rarely needed — the automatic path covers fresh deploys):
+
+```bash
+./scripts/initial-backfill.sh                    # standard manual invocation
+FORCE=1 ./scripts/initial-backfill.sh            # retry after partial failure
+INITIAL_BACKFILL_DAYS_5M=180 ./scripts/initial-backfill.sh   # tune individual targets
+```
+
+`FORCE=1` is the only way to re-run on a populated DB — the worker refuses by default to avoid accidentally touching live data. See `docs/USER_GUIDE.md` for the three-gate idempotency model.
+
+After the seed completes, the daily safety-net job (04:30 UTC, `scan_marketdata_gaps.py` + targeted re-fetch) handles any subsequent gaps from missed cron fires.
+
 ## Step 7 — Install the host backup cron (10 s, one-time)
 
 ```bash
