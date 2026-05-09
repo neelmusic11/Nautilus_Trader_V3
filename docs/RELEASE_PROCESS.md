@@ -155,10 +155,112 @@ The DRAFT CHANGELOG entry is your safety net — it stays DRAFT until a successf
 
 ---
 
-## 7. Cross-reference
+## 7. Image inventory
+
+Every release publishes:
+
+1. canonical `nautilus_trader` wheels built from this repo's vendored `nautilus_core/`
+2. `SHA256SUMS.txt` for those wheels
+3. 5 platform images to `ghcr.io/<owner>/`
+
+| Image | Source |
+|---|---|
+| `nt-v3-manager` | `nui/manager/Dockerfile` |
+| `nt-v3-binance-data-updater` | `ops/binance-data-updater/Dockerfile` |
+| `nt-v3-health-monitor` | `ops/health-monitor/Dockerfile` |
+| `nt-v3-postgres` | `postgres/Dockerfile` |
+| `nt-v3-nautilus-runner` | `runner/Dockerfile` (used by every strategy plugin) |
+
+Wheels and images are built for `linux/amd64` and `linux/arm64`.
+
+---
+
+## 8. Tag scheme (semver)
+
+| Channel | Trigger | Tags applied |
+|---|---|---|
+| **stable** | tag matches `vX.Y.Z` (no suffix) | `vX.Y.Z`, `vX.Y`, `vX`, `stable` |
+| **develop** | tag includes a pre-release suffix (`v3.0.0-rc1`, `v3.1.0-beta`) | `vX.Y.Z-rc1`, `develop` |
+
+The "rolling" tags (`stable`, `develop`, `vX`, `vX.Y`) are convenience references; pin to `vX.Y.Z` for reproducible production deploys.
+
+---
+
+## 9. Operator deploy / upgrade / rollback
+
+### Initial deploy from GHCR
+
+Once images are published, operators switch from local-build to pre-built via the prod override:
+
+```bash
+# In .env
+GHCR_OWNER=neelmusic11
+NT_V3_VERSION=v3.1.17
+NT_V3_RUNNER_IMAGE=ghcr.io/neelmusic11/nt-v3-nautilus-runner:v3.1.17
+
+docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+Or use the fast-install script for end users (`./scripts/install-from-release.sh`) — see [QUICKSTART.md](QUICKSTART.md) §6.
+
+### Upgrade
+
+```bash
+git pull
+# Bump NT_V3_VERSION (and the matching runner image tag) in .env.
+# Both env vars must move together — the runner image tag is part of the pin.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+The upgrade is staged: `pull` downloads new images while the old ones keep running; `up -d` then replaces containers one at a time, respecting healthcheck dependencies.
+
+### Rollback
+
+```bash
+# Revert NT_V3_VERSION (and the matching runner image tag) in .env to the
+# previous version. Both env vars must be reverted together.
+NT_V3_VERSION=v3.1.16 \
+NT_V3_RUNNER_IMAGE=ghcr.io/neelmusic11/nt-v3-nautilus-runner:v3.1.16 \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+Image rollback is instant (image SHAs are immutable). Schema rollbacks are separate — see [postgres/rollback/](../postgres/rollback/).
+
+---
+
+## 10. Verifying a published image
+
+```bash
+docker pull ghcr.io/neelmusic11/nt-v3-manager:v3.1.17
+docker image inspect ghcr.io/neelmusic11/nt-v3-manager:v3.1.17
+
+# Verify build provenance (proves it came from this repo's CI)
+gh attestation verify oci://ghcr.io/neelmusic11/nt-v3-manager:v3.1.17 \
+  --owner neelmusic11
+```
+
+---
+
+## 11. Manual re-build
+
+If a CI run fails partway and you've already pushed the tag, use the `workflow_dispatch` trigger:
+
+```bash
+gh workflow run release.yml -f tag=v3.1.17
+```
+
+This re-runs the build pipeline against the existing tag's commit.
+
+---
+
+## 12. Cross-reference
 
 - `.github/workflows/release.yml` — the pipeline this runbook drives
 - `docker-compose.prod.yml` — the operator's deployment compose file (pulls from GHCR)
 - `docs/DISTRIBUTION_MODEL.md` — why this design is the right one for NT-V3
+- `docs/NT_CORE_RELEASE_CHECKLIST.md` — canonical NT-core wheel-publication checklist
 - `nautilus_core/PATCHES.md` — the custom patches that prevent vanilla PyPI install
 - `CHANGELOG.md` — the release log; promote entries DRAFT → SHIPPED here only after §3 passes

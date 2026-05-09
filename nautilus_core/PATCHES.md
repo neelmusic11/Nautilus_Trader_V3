@@ -107,7 +107,7 @@ container B's cache. The 2026-05-01 DOGE-PERP scenario:
 The leak is real, but reverting this patch would also break (1) above. The
 correct architectural response is to filter at the bridge (L3) and at the
 central close API (L4), not to gate the venue-rediscovery path. See
-[`docs/RECONCILIATION_ARCHITECTURE.md §13`](../docs/RECONCILIATION_ARCHITECTURE.md).
+[`docs/RECONCILIATION_ARCHITECTURE.md §13`](../docs/_archive/RECONCILIATION_ARCHITECTURE.md).
 
 ### Forward-port plan
 

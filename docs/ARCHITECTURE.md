@@ -1169,7 +1169,7 @@ asset balance).
 
 | Topic | See |
 | --- | --- |
-| Bridge architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| Bridge architecture | [_archive/RECONCILIATION_ARCHITECTURE.md](_archive/RECONCILIATION_ARCHITECTURE.md) (deep-dive, archived) |
 | CDC translator operator runbook | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
 | Release history + WS-3 design decisions | [../CHANGELOG.md](../CHANGELOG.md) |
 | Archived plan/handover docs | [_archive/](_archive/) (frozen historical records — do not act on) |
@@ -1189,7 +1189,7 @@ asset balance).
 | Nautilus core internals | [NAUTILUS_CORE.md](NAUTILUS_CORE.md) |
 | Active workstreams | [BUILD_PROCESS.md](BUILD_PROCESS.md) |
 | Storage tier (active) | [STORAGE_TIERING.md](STORAGE_TIERING.md) |
-| Reconciliation architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| Reconciliation architecture | [_archive/RECONCILIATION_ARCHITECTURE.md](_archive/RECONCILIATION_ARCHITECTURE.md) (deep-dive, archived) |
 | CDC translator operator runbook | [CDC_TRANSLATOR_RUNBOOK.md](CDC_TRANSLATOR_RUNBOOK.md) |
 | DR drill runbook | [DR_DRILL_RUNBOOK.md](DR_DRILL_RUNBOOK.md) |
 | Redis-loss rehearsal runbook | [REDIS_LOSS_REHEARSAL.md](REDIS_LOSS_REHEARSAL.md) |

@@ -560,7 +560,7 @@ Concretely, four-layer defense:
 - **L3 — Bridge `_project_cache_to_pg` (replaces NETTING-default skip with log-truth filter):** include cache position iff (a) `nt_position_id` carries strategy prefix OR (b) `(sym, dir)` key is in PG-open log for this strategy. Otherwise skip. Orphan cleanup: PG rows whose key isn't in `cache_index` and whose `nt_position_id` is NETTING-default → close as `cross_strategy_orphan`; otherwise → `cache_says_closed`.
 - **L4 — Central SDK `close_position(trade_id)`:** already exists (commit `b80b998`); resolves direction from `live_trades.pos_dir`; rejects close if no PG-open row matches. Strategy migration: 4 bypass sites at `VisionDonchianV1C_NT.py:1639`, `VisionDonchianV1_2_NT.py:1636`, `strategy_league/ElliotV8Ichi_NT.py:439`, `strategy_league/ElliotV5HO_NT.py:370` route through this central API instead of `Strategy.close_position(cache_position)`.
 
-See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md`](docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
+See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/_archive/RECONCILIATION_ARCHITECTURE.md) for the full architecture description with diagrams, scenario walkthroughs, and gap analysis. See [`docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md`](docs/_archive/LOG_TRUTH_MIGRATION_PLAN.md) for the migration checklist.
 
 #### Affected commits in [3.1.10]
 
@@ -592,7 +592,7 @@ Completed in this release:
 - **Stage 5b** (at-v11-ho recreate) — `:patch-02-superseded` rollback tag preserved; `:log-truth` promoted to `:latest`; at-v11-ho recreated (12:23 UTC). Health check pass within 90s. 4-min soak: zero log-truth-skip warnings, zero new phantom rows.
 - **Stage 6** (fleet roll) — s1-vd, s1-vd-v12-bidir, ns4dca-ctl recreated sequentially. All healthy on `:latest`. ns4dca-ctl spot drifts (AAVE 2.95698 → 2.95802) auto-corrected via `cache_qty_synced`. `-EXTERNAL` rows initially churned (rows 485-489 → 490-494) due to the legacy startup pruner — fix landed in second-pass audit (see below).
 - **Stage 7** (post-deploy hardening, completed):
-  - **EXTERNAL row prune removal + cache-empty cold-start guard** (this commit). `_prune_unmanaged_external_pg_rows` removed; bridge orphan-cleanup pass gains `_has_observed_populated_cache` cold-start guard. ns4dca recreate verified zero row-id churn (rows 438, 475, 490-494 preserved across restart). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal + cache-empty cold-start guard" subsection. 7 new regression tests cover the 9 audited failure modes.
+  - **EXTERNAL row prune removal + cache-empty cold-start guard** (this commit). `_prune_unmanaged_external_pg_rows` removed; bridge orphan-cleanup pass gains `_has_observed_populated_cache` cold-start guard. ns4dca recreate verified zero row-id churn (rows 438, 475, 490-494 preserved across restart). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/_archive/RECONCILIATION_ARCHITECTURE.md) "EXTERNAL row prune removal + cache-empty cold-start guard" subsection. 7 new regression tests cover the 9 audited failure modes.
 
 #### Final image inventory
 
@@ -612,7 +612,7 @@ Completed in this release:
 
 #### Known follow-ups (not blocking [3.1.10])
 
-- **marginType signature -1022 in `set_symbol_leverage` paths** — pre-existing infrastructure issue surfaced during Stage 5b soak. Root cause: `strategies/shared/signing.py:sign_query` is HMAC-only; production secret is Ed25519 PEM. NT-core auto-detects via `is_ed25519_private_key()`; the strategy futures_risk helper does not. Currently silent (venue state happens to match desired state). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/RECONCILIATION_ARCHITECTURE.md) follow-up notes. Fix scope: ~10 LOC in `signing.py`. Will ship as a separate commit with its own change scope.
+- **marginType signature -1022 in `set_symbol_leverage` paths** — pre-existing infrastructure issue surfaced during Stage 5b soak. Root cause: `strategies/shared/signing.py:sign_query` is HMAC-only; production secret is Ed25519 PEM. NT-core auto-detects via `is_ed25519_private_key()`; the strategy futures_risk helper does not. Currently silent (venue state happens to match desired state). See [`docs/RECONCILIATION_ARCHITECTURE.md §13`](docs/_archive/RECONCILIATION_ARCHITECTURE.md) follow-up notes. Fix scope: ~10 LOC in `signing.py`. Will ship as a separate commit with its own change scope.
 - **M-tier cosmetic-only cache reads** (V1C/V1.2 `_current_equity`, AT-V11 `_compute_open_upnl`, AT-V11 + ns4dca `_publish_nui_leg_overlays`) — phantoms here can inflate equity/UI display but cannot drive a venue order. Deferred per audit decision; performance-test before adding the per-call PG round-trip.
 
 ---
@@ -694,7 +694,7 @@ Eliminates two production bugs observed 2026-04-30 on the demo deployment of all
 
 Both bugs eliminated by replacing the OR-chain with a write-through projection of NT Cache state into PG `live_trades`. NT Cache becomes the single source of strategy-side truth. PG is a downstream projection only.
 
-This is the **INTERIM** architecture per [docs/RECONCILIATION_ARCHITECTURE.md §12](docs/RECONCILIATION_ARCHITECTURE.md). The end-state (WS-3) replaces the projection layer entirely with NT-core's own `CachePostgresDatabase`.
+This is the **INTERIM** architecture per [docs/RECONCILIATION_ARCHITECTURE.md §12](docs/_archive/RECONCILIATION_ARCHITECTURE.md). The end-state (WS-3) replaces the projection layer entirely with NT-core's own `CachePostgresDatabase`.
 
 #### Bridge changes (Strategies repo `feature/week1-audit-fixes`)
 
@@ -1202,3 +1202,67 @@ Initial production release.
 
 NautilusTrader core upgrades are tracked separately in `nautilus_core/VERSION`
 and `nautilus_core/VENDORED_FROM.md`.
+
+---
+
+## Appendix A — Migrating historical data from a V2 deployment to V3
+
+> Run this **once** if you are migrating an existing V2 deployment to V3 and want V2's historical candles, funding rates, and market caps imported into V3's PostgreSQL. **Skip this entirely if you are a fresh operator** — V3 starts empty and the `binance-data-updater` service backfills from the venues directly.
+
+### What gets migrated
+
+| Table | Migrated | Notes |
+|---|---|---|
+| `candles` (all timeframes) | ✓ | TimescaleDB hypertable in V2, BRIN-indexed plain table in V3. Plain rows; no extension required on V3. |
+| `candles_5m` | ✓ | |
+| `funding_rates` | ✓ | |
+| `market_caps` | ✓ | |
+| `strategies` registry | ✗ | V2 strategy IDs would orphan in V3 — register strategies cleanly via your `strategies.d/` overlays. |
+| `live_trades` / closed trades | ✗ | Belong to V2 strategy lifetimes; migrating them creates phantom trade history under V3 strategy IDs. |
+| ML feature tables | ✗ | Re-derive in V3 from migrated candles. |
+
+### How to run
+
+```bash
+# 1. Inspect what would migrate (zero writes)
+./scripts/migrate-v2-data.sh --dry-run
+
+# 2. Run the real migration (interactive confirmation per table)
+./scripts/migrate-v2-data.sh
+
+# Or non-interactive
+./scripts/migrate-v2-data.sh --yes
+
+# Run only specific tables
+./scripts/migrate-v2-data.sh --table=market_caps --yes
+
+# Override V2 connection (defaults shown)
+V2_PG_CONTAINER=nautilus-postgres \
+V2_PG_USER=nautilus_user \
+V2_PG_DB=nautilus \
+./scripts/migrate-v2-data.sh
+```
+
+### Safety properties
+
+- **Idempotent** — every INSERT is wrapped in `ON CONFLICT DO NOTHING` via a temp staging table. Re-run as many times as you like; existing rows are skipped.
+- **Watermark-based** — by default each table only pulls V2 rows newer than V3's current `MAX(ts)` (or `MAX(date)` for `market_caps`). Override with `--since=ISO_TIMESTAMP` if you need to backfill older history.
+- **No writes during dry-run** — `--dry-run` only reports counts.
+- **Per-table confirmation** — without `--yes`, each table prompts before writing.
+
+### Rollback
+
+`scripts/migrate-v2-data.sh` only inserts rows. To revert a migration:
+
+```sql
+-- inside V3 postgres
+DELETE FROM market_caps WHERE date >= '<your migration cutoff>';
+```
+
+PostgreSQL's MVCC means active queries during migration see consistent snapshots; your strategies are not affected by row inserts in tables they read for reference data only.
+
+### After the migration
+
+V3's `binance-data-updater` continues to keep market data fresh going forward. You should never need to run `migrate-v2-data.sh` more than once unless you want to backfill an older range with `--since=...`.
+
+When you're satisfied that V3 is the source of truth (typically after a 72-hour soak), follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) to decommission the V2 stack.

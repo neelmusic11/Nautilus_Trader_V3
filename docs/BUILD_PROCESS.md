@@ -26,7 +26,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Property | Value |
 | --- | --- |
 | Goal | Replace custom DB-driven reconciler with NT Cache projection; eliminate the re-latch bug; add stablecoin guard |
-| Architecture | [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) |
+| Architecture | [_archive/RECONCILIATION_ARCHITECTURE.md](_archive/RECONCILIATION_ARCHITECTURE.md) (archived) |
 | Plan | [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) |
 | Branch | NT-V3 `Test` (docs); Strategies `feature/week1-audit-fixes` (bridge code) |
 | State (2026-05-01) | **WS-2 COMPLETE.** Stages 0-4 shipped + verified (5h+ production soak: 4/4 strategies healthy, zero MISSED_INSERTED, zero stablecoins). Stage 5 RE-SCOPED (4 "dead" tables dormant-but-live; drops deferred to WS-3 Phase 6). Stage 6 wrap shipped. WS-3 Phase 1 unblocked. |
@@ -39,7 +39,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Property | Value |
 | --- | --- |
 | Goal | Close cross-strategy cache pollution and make the log (`live_trades` + `order_events`) the single source of strategy entry truth. Layered defense: L1 spot-adapter stablecoin filter (already shipped) + L2 NT-core auto-adoption ON + L3 bridge log-truth filter + L4 central SDK API. |
-| Architecture | [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) |
+| Architecture | [_archive/RECONCILIATION_ARCHITECTURE.md §13](_archive/RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) (archived) |
 | Plan | [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md) — 7 stages, 22 audit findings traced |
 | CHANGELOG | [`[3.1.10]`](../CHANGELOG.md) (shipped) |
 | Branch | NT-V3 `Test` (docs + NT-core revert); Strategies `feature/week1-audit-fixes` (bridge + strategy migrations) |
@@ -54,7 +54,7 @@ This document is the **single entry point** for all in-flight NT-V3 development 
 | Property | Value |
 | --- | --- |
 | Goal | Populate NT-core's canonical PG schema (`"order"`, `"order_event"`, `"position"`, `"trade"`, `"account"`, `"account_event"`, …) by consuming events from NT-core's Redis MessageBus stream via a small out-of-process CDC translator service. Provides the same end-state visibility (NT-core canonical schema queryable in PG) without patching NT-core's incomplete `CachePostgresAdapter`. |
-| Architecture | [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) — canonical plan as of 2026-05-02 pivot. [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) — bridge actor + translator role. |
+| Architecture | [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) — canonical plan as of 2026-05-02 pivot. [_archive/RECONCILIATION_ARCHITECTURE.md](_archive/RECONCILIATION_ARCHITECTURE.md) (archived) — bridge actor + translator role. |
 | Branch | `main` (Phase 1 was attempted directly on `main` after PR #2 merge; Patch 05 reverted; pivot lands on `main`). |
 | State | **Phase 5 (fleet-wide rollout) SHIPPED 2026-05-03** in `[3.1.14]`. All 4 strategies on Redis MsgBus. Phase 6 (cache=redis) and Phase 7 (bridge retirement) **formally CANCELLED** as production-readiness work — see [`WS3_OPTION_E_PLAN.md`](WS3_OPTION_E_PLAN.md) §0 final-state decision log. Original pivot context: 2026-05-02 boot smoke uncovered `CachePostgresAdapter` partial (15 of 41 methods); upstream v1.225.0/v1.226.0 byte-identical. |
 | Trigger | NT-core-native mandate + canonical-schema visibility for analytics, while staying on NT-core's officially-maintained code paths (`RedisMessageBusDatabase` is complete and kernel-wired natively). |
@@ -323,7 +323,7 @@ These are known, defensible-to-defer issues uncovered while scoping the active w
 | Field | Value |
 | --- | --- |
 | Identified | 2026-04-30 |
-| Source | Reconciliation refactor scoping; documented in [RECONCILIATION_ARCHITECTURE.md §5.7](RECONCILIATION_ARCHITECTURE.md) |
+| Source | Reconciliation refactor scoping; documented in [_archive/RECONCILIATION_ARCHITECTURE.md §5.7](_archive/RECONCILIATION_ARCHITECTURE.md) (archived) |
 | Symptom | After 2026-04-30 12:00 UTC system reboot, all 4 strategy containers BLOCK_START-looped 10 times each. Root cause: data-updater fixed-slot 1h schedule has 2h40m+ gaps (e.g. `09:10 → 12:10`); DBV3 startup safety check rejects when 1h candles are >4h stale. Reboot at 12:00 hit the gap. |
 | Why deferred | Fix touches the marketdata-ingestion path which is unrelated to either active workstream. Mixing it in would balloon WS-2 scope and risk the cleaner refactor. |
 | Resolution options | (a) Tighten 1h schedule to every hour. (b) Drive 1h aggregation off NT's WS bar stream (continuous). (c) Lower DBV3 freshness tolerance to match schedule. Pick during follow-up triage. |
@@ -388,7 +388,7 @@ Originally a deferred follow-up but folded into WS-2 plan. No separate action ne
 | 6 — Roll s1-vd, s1-vd-v12, ns4dca-ctl | ⏳ pending | Sequential restarts |
 | 7 — Soak (24h or shorter) + finalize | ⏳ pending | Push commits; finalize CHANGELOG `[3.1.10]`; future-strategy onboarding rule |
 
-Plan doc: [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md). Architecture: [RECONCILIATION_ARCHITECTURE.md §13](RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning).
+Plan doc: [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md). Architecture: [_archive/RECONCILIATION_ARCHITECTURE.md §13](_archive/RECONCILIATION_ARCHITECTURE.md#13-log-truth-principle-post-2026-05-01-incident-learning) (archived).
 
 ---
 
@@ -397,7 +397,7 @@ Plan doc: [LOG_TRUTH_MIGRATION_PLAN.md](LOG_TRUTH_MIGRATION_PLAN.md). Architectu
 - [ARCHITECTURE.md](ARCHITECTURE.md) — overall NT-V3 system architecture
 - [STORAGE_TIERING.md](STORAGE_TIERING.md) — WS-1 architecture
 - [STORAGE_TIERING_PLAN.md](STORAGE_TIERING_PLAN.md) — WS-1 staged plan
-- [RECONCILIATION_ARCHITECTURE.md](RECONCILIATION_ARCHITECTURE.md) — WS-2 architecture (§13 also covers WS-3 end-state succession)
+- [_archive/RECONCILIATION_ARCHITECTURE.md](_archive/RECONCILIATION_ARCHITECTURE.md) (archived) — WS-2 architecture (§13 also covers WS-3 end-state succession)
 - [RECONCILIATION_PLAN.md](RECONCILIATION_PLAN.md) — WS-2 staged plan
 - the NT-core-native architecture mandate (V2 dev repo, internal audit doc) — NT-core-native directive that both WS-2 (interim) and WS-3 (end-state) honor
 - NT-core source: `nautilus_trader/cache/database.py` (`CachePostgresDatabase`) — the WS-3 enabler

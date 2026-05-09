@@ -55,8 +55,8 @@ Expected:
 
 The script asks **13 questions** in this exact order. Press Enter to accept the
 default for any prompt. Every value lands either in `./secrets/<name>.secret`
-(mode 0600) or `./.env`. The full reference with what-breaks-if-missing is in
-[FRESH_DEPLOY_INPUTS.md](FRESH_DEPLOY_INPUTS.md).
+(mode 0600) or `./.env`. The table below is the canonical reference for every
+input — what's required, what's optional, and where to get each value.
 
 | # | Prompt | Required? | Default | Where to get it / write file |
 |---|---|---|---|---|

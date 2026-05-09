@@ -112,11 +112,11 @@ def test_decommission_records_audit_log():
 # ─────────── CUTOVER_PLAYBOOK.md ───────────
 
 def test_playbook_exists():
-    assert (DOCS / "CUTOVER_PLAYBOOK.md").exists()
+    assert (DOCS / "_archive" / "CUTOVER_PLAYBOOK.md").exists()
 
 
 def test_playbook_covers_all_required_steps():
-    text = (DOCS / "CUTOVER_PLAYBOOK.md").read_text().lower()
+    text = (DOCS / "_archive" / "CUTOVER_PLAYBOOK.md").read_text().lower()
     for topic in (
         "stand up v3",
         "migrate-v2-data",
@@ -130,17 +130,22 @@ def test_playbook_covers_all_required_steps():
 
 
 def test_playbook_documents_volume_safety():
-    text = (DOCS / "CUTOVER_PLAYBOOK.md").read_text().lower()
+    text = (DOCS / "_archive" / "CUTOVER_PLAYBOOK.md").read_text().lower()
     assert "volume" in text
     assert "untouched" in text or "intentionally" in text
 
 
 def test_playbook_referenced_from_user_guide_or_readme():
     """Operators should be able to find this playbook from somewhere visible.
-    User guide is the natural home; README is acceptable too."""
+    User guide is the natural home; README is acceptable too. Post-3.1.17
+    the V2 migration content moved into CHANGELOG Appendix A — the README
+    link to it counts as discoverable."""
     user_guide = (DOCS / "USER_GUIDE.md").read_text() if (DOCS / "USER_GUIDE.md").exists() else ""
     readme = (REPO_ROOT / "README.md").read_text()
-    assert "CUTOVER" in (user_guide + readme).upper() or \
-           "MIGRATING_FROM_V2" in (user_guide + readme), (
-        "Cutover playbook should be reachable from USER_GUIDE.md or README.md"
-    )
+    haystack_upper = (user_guide + readme).upper()
+    haystack = user_guide + readme
+    assert (
+        "CUTOVER" in haystack_upper
+        or "MIGRATING_FROM_V2" in haystack
+        or "CHANGELOG.md#appendix-a" in haystack
+    ), "Cutover playbook should be reachable from USER_GUIDE.md or README.md"

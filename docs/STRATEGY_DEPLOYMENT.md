@@ -576,6 +576,6 @@ process listings and `docker inspect` output.
 | SDK API surface (every method available to strategies) | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
 | Bridge actor (uPnL streaming, risk-state commands) | `strategy_actor/shared/nui_bridge_actor.py` |
 | Platform-wide troubleshooting | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
-| What credentials a fresh deploy needs | [FRESH_DEPLOY_INPUTS.md](FRESH_DEPLOY_INPUTS.md) |
+| What credentials a fresh deploy needs | [QUICKSTART.md §4](QUICKSTART.md#step-4--generate-secrets--configure-inputs-510-min-one-time) |
 | Operator day-2 playbook (backups, upgrades, restarts) | [OPERATIONS.md](OPERATIONS.md) |
 | Architecture deep-dive (trust zones, network layout) | [ARCHITECTURE.md](ARCHITECTURE.md) |

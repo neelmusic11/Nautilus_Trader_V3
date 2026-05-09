@@ -141,20 +141,18 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Topic | Document |
 |---|---|
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
-| **Fresh-deploy inputs checklist** (every credential + env var an operator supplies) | [docs/FRESH_DEPLOY_INPUTS.md](docs/FRESH_DEPLOY_INPUTS.md) |
 | **Binance API key setup** (Demo + Live, HMAC + Ed25519 walkthroughs, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
-| **Distribution model** (why GHCR; why custom-built wheel; three deployment paths) | [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md) |
-| **Release process** (maintainer's tag-and-publish runbook) | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
+| **Distribution model** (why GHCR; why custom-built wheel; deployment paths) | [docs/DISTRIBUTION_MODEL.md](docs/DISTRIBUTION_MODEL.md) |
+| **Release process** (maintainer's tag-and-publish runbook + image inventory + rollback) | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
 | **DR drill runbook** (pgBackRest restore + canonical translator replay) | [docs/DR_DRILL_RUNBOOK.md](docs/DR_DRILL_RUNBOOK.md) |
 | **Redis-loss rehearsal runbook** (transient outage + recovery validation) | [docs/REDIS_LOSS_REHEARSAL.md](docs/REDIS_LOSS_REHEARSAL.md) |
 | **Strategy deployment full reference** (BYOS, overlays, demo↔live, troubleshooting) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
 | Day-2 operator playbook | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
-| Architecture, trust zones | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Architecture, trust zones, reconciliation | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Production deploy (TLS, HA) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | Day-2 runbooks | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Migrating from V2 | [docs/MIGRATING_FROM_V2.md](docs/MIGRATING_FROM_V2.md) |
-| Cutting a release (GHCR pipeline) | [docs/RELEASING.md](docs/RELEASING.md) |
+| Migrating from V2 (historical data import) | [CHANGELOG.md — Appendix A](CHANGELOG.md#appendix-a--migrating-historical-data-from-a-v2-deployment-to-v3) |
 | REST + SSE API | [docs/API.md](docs/API.md) |
 | Python SDK | [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md) |
 | Symptom → fix | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
@@ -164,10 +162,10 @@ in [strategies.d/README.md](strategies.d/README.md).
 | Schema rollbacks | [postgres/rollback/README.md](postgres/rollback/README.md) |
 | Active workstreams + sync gates | [docs/BUILD_PROCESS.md](docs/BUILD_PROCESS.md) |
 | Storage tiering — architecture | [docs/STORAGE_TIERING.md](docs/STORAGE_TIERING.md) |
-| Reconciliation architecture | [docs/RECONCILIATION_ARCHITECTURE.md](docs/RECONCILIATION_ARCHITECTURE.md) |
+| Binance signing unification — `[3.1.17]` plan | [docs/SIGNING_UNIFICATION_PLAN.md](docs/SIGNING_UNIFICATION_PLAN.md) |
 | CDC translator runbook (WS-3 Option E operations) | [docs/CDC_TRANSLATOR_RUNBOOK.md](docs/CDC_TRANSLATOR_RUNBOOK.md) |
 | Release history (full version history) | [CHANGELOG.md](CHANGELOG.md) |
-| Archived plan + handover docs (frozen historical records) | [docs/_archive/](docs/_archive/) |
+| Archived plan + handover docs (frozen historical records, includes deep-dive reconciliation architecture) | [docs/_archive/](docs/_archive/) |
 
 ## Two install paths
 
@@ -188,11 +186,11 @@ or fresh-source builds.
    strategy runner image.
 2. **Pull pre-built — `release-wheel` mode (production)** — once your fork has
    cut a tagged release via GitHub Actions
-   (see [docs/RELEASING.md](docs/RELEASING.md)), operators pull the GHCR
+   (see [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md)), operators pull the GHCR
    images that were built from this repo's canonical NT core wheels:
    ```bash
-   GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.16 \
-   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.16 \
+   GHCR_OWNER=<your-org> NT_V3_VERSION=v3.1.17 \
+   NT_V3_RUNNER_IMAGE=ghcr.io/<your-org>/nt-v3-nautilus-runner:v3.1.17 \
      docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
    ```

@@ -161,16 +161,16 @@ def test_l2_prod_override_resets_build_blocks():
     assert "build: !reset null" in text
 
 
-# ─────────── L3: RELEASING.md ───────────
+# ─────────── L3: RELEASE_PROCESS.md (post-3.1.17 consolidation of RELEASING.md) ───────────
 
 
-def test_l3_releasing_doc_exists():
-    f = REPO_ROOT / "docs" / "RELEASING.md"
+def test_l3_release_doc_exists():
+    f = REPO_ROOT / "docs" / "RELEASE_PROCESS.md"
     assert f.exists()
 
 
-def test_l3_releasing_doc_covers_required_topics():
-    text = (REPO_ROOT / "docs" / "RELEASING.md").read_text().lower()
+def test_l3_release_doc_covers_required_topics():
+    text = (REPO_ROOT / "docs" / "RELEASE_PROCESS.md").read_text().lower()
     for topic in (
         "tag scheme",  # how tags map to channels
         "rollback",  # how to revert
@@ -180,4 +180,4 @@ def test_l3_releasing_doc_covers_required_topics():
         "ghcr",  # registry name
         "provenance",  # supply-chain verification
     ):
-        assert topic in text, f"RELEASING.md missing coverage of '{topic}'"
+        assert topic in text, f"RELEASE_PROCESS.md missing coverage of '{topic}'"

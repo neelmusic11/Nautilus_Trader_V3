@@ -104,3 +104,9 @@ Thumbs.db
 
 # A1: PG data bind-mount
 data/
+
+# Pre-built nautilus_trader wheels — staged locally by
+# scripts/install-from-release.sh or scripts/build-nautilus-wheel.sh.
+# Per docs/DISTRIBUTION_MODEL.md: wheels are NEVER committed; they are
+# downloaded on demand from GitHub Releases or rebuilt locally.
+runner/wheelhouse/*/*.whl

@@ -37,10 +37,16 @@ def test_readme_links_all_critical_docs():
     text = (REPO_ROOT / "README.md").read_text()
     for doc in (
         "QUICKSTART.md", "ARCHITECTURE.md", "DEPLOYMENT.md",
-        "USER_GUIDE.md", "MIGRATING_FROM_V2.md", "RELEASING.md",
+        "USER_GUIDE.md", "RELEASE_PROCESS.md",
         "TROUBLESHOOTING.md",
     ):
         assert doc in text, f"README.md should link to {doc}"
+    # MIGRATING_FROM_V2.md was consolidated into CHANGELOG Appendix A
+    # (post-3.1.17 cleanup of redundant docs); README links the appendix
+    # rather than the standalone doc.
+    assert "CHANGELOG.md#appendix-a" in text, (
+        "README.md should link to CHANGELOG Appendix A (V2 migration)"
+    )
 
 
 def test_readme_documents_two_install_paths():
@@ -109,9 +115,13 @@ def test_every_committed_doc_referenced_in_readme():
         pytest.skip("git not available — cannot enumerate tracked docs")
 
     EXEMPT = {"OPERATIONS.md"}  # legacy doc, deferred merge into USER_GUIDE
+    # Skip vendored NT-core docs and the docs/_archive/ tree (frozen historical
+    # records — explicitly not in the live README link table).
     tracked_md = {
         Path(line).name for line in out.stdout.splitlines()
-        if line.endswith(".md") and not line.startswith("docs/nautilus_core_docs/")
+        if line.endswith(".md")
+        and not line.startswith("docs/nautilus_core_docs/")
+        and not line.startswith("docs/_archive/")
     }
     readme = (REPO_ROOT / "README.md").read_text()
     unreferenced = [d for d in sorted(tracked_md) if d not in readme and d not in EXEMPT]
