@@ -935,8 +935,15 @@ window.NTStore = {
     });
     var rejRows = (rejectionsResp && rejectionsResp.rejections) || [];
     var rejections = rejRows.map(function (x) {
+      // Audit-FIX: ts_event is BIGINT nanoseconds in PG (NT-core convention),
+      // not seconds. Pre-fix tsMs stayed at ~1.778e18 ns, so Date.now() - t
+      // went massively negative and the UI clamped to "0s ago" for every
+      // rejection. Handle the same way fills/order_events transforms do.
       var tsMs = _num(x.ts_event) || _num(x.created_at);
-      if (tsMs && tsMs < 1e12) tsMs = tsMs * 1000;
+      if (tsMs && tsMs >= 1e15)      tsMs = Math.floor(tsMs / 1e6);   // ns → ms
+      else if (tsMs && tsMs < 1e12)  tsMs = tsMs * 1000;              // s → ms
+      else if (typeof x.ts_event === "string") tsMs = _parseTs(x.ts_event);
+      else if (typeof x.created_at === "string") tsMs = _parseTs(x.created_at);
       return {
         t:      tsMs || Date.now(),
         strat:  _codeForStrategy(x.strategy_id),
@@ -1746,7 +1753,10 @@ window.NTStore = {
               : (sideRaw === "SELL" || sideRaw === "2" || sideRaw === "2.0") ? "sell" : sideRaw.toLowerCase();
             return {
               t:    tsMs || 0,
-              strat: codeMap[f.strategy_id] || f.strategy_id || "—",
+              // Wave-4 follow-up wired in resolveCode but the call site was
+              // never updated; "Newstrategy4dcaCTL_NTStrategy-000" still
+              // leaked through. Fixed here to use the heuristic resolver.
+              strat: resolveCode(f.strategy_id),
               sym:  String(f.instrument_id || "").split(".")[0],
               side: side,
               px:   px,

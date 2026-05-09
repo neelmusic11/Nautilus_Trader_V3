@@ -1272,11 +1272,15 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
       ), /*#__PURE__*/
       React.createElement("td", { className: "r mono" },
       p.notional > 0 ? /*#__PURE__*/React.createElement(React.Fragment, null,
-      $fmt.usd(p.notional, 0), /*#__PURE__*/
+
+
+
+
+      $fmt.usdSmart(p.notional), /*#__PURE__*/
       React.createElement("div", { style: { fontSize: 10, fontFamily: "var(--font-mono)", opacity: .75,
           color: p.slicePct != null && p.slicePct > 50 ? "var(--warn)" : "inherit" },
-        title: p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable" },
-      p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"
+        title: p.slicePct != null ? `${p.slicePct.toFixed(4)}% of strategy slice` : "Slice % unavailable" },
+      p.slicePct != null ? $fmt.pctSmart(p.slicePct) : "—"
       )
       ) : /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")
       ), /*#__PURE__*/
@@ -1997,7 +2001,12 @@ function HealthPage({ onAction }) {
       const p = (cur / max * 100).toFixed(0);
       return /*#__PURE__*/React.createElement("span", { className: "mono dim", style: { fontSize: 11 } }, unit === "$" ? "$" + cur.toLocaleString() : cur, " / ", unit === "$" ? "$" + max.toLocaleString() : max, " \xB7 ", p, "%");
     };
-    const ddPct = row.haltThresh > 0 ? row.drawdownPct / row.haltThresh * 100 : 0;
+    // Audit-FIX: haltThresh is stored as a NEGATIVE fraction (e.g.
+    // -0.25 = halt at -25% drawdown). The previous `> 0` check
+    // collapsed the percent-of-halt sub-line to "—" for every real
+    // strategy. Compare against |haltThresh| instead.
+    const ddPct = Number.isFinite(row.haltThresh) && row.haltThresh !== 0 ?
+    row.drawdownPct / Math.abs(row.haltThresh) * 100 : 0;
     const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
     return (/*#__PURE__*/
       React.createElement("tr", { key: i }, /*#__PURE__*/
@@ -2015,7 +2024,7 @@ function HealthPage({ onAction }) {
       React.createElement("td", null, bar(row.curOrdersMin, row.maxOrdersMin)), /*#__PURE__*/
       React.createElement("td", { className: "r mono", style: { color: `var(--${ddTone === "pos" ? "pos" : ddTone === "warn" ? "warn" : "neg"})` } },
       Number.isFinite(row.drawdownPct) ? (row.drawdownPct * 100).toFixed(2) + "%" : "—", " / ", Number.isFinite(row.haltThresh) ? (row.haltThresh * 100).toFixed(0) + "%" : "—", /*#__PURE__*/
-      React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, Number.isFinite(ddPct) && row.haltThresh > 0 ? ddPct.toFixed(0) + "% of halt" : "—")
+      React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, Number.isFinite(ddPct) && row.haltThresh !== 0 ? ddPct.toFixed(0) + "% of halt" : "—")
       )
       ));
 
@@ -2248,7 +2257,11 @@ function HealthPage({ onAction }) {
       React.createElement("tr", { key: i, style: staleFunding ? { background: "rgba(var(--warn-rgb,200,150,0),0.06)" } : {} }, /*#__PURE__*/
       React.createElement("td", { className: "mono", style: { fontSize: 12 } }, f.feed, staleFunding && /*#__PURE__*/React.createElement("span", { className: "chip warn", style: { fontSize: 9, marginLeft: 6 } }, "MISSED CYCLE")), /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, f.interval), /*#__PURE__*/
-      React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, $fmt.ago(f.lastFetch), f.ageS > 0 && /*#__PURE__*/React.createElement("span", { className: "dim", style: { marginLeft: 4, fontSize: 10 } }, Math.floor(f.ageS / 3600), "h ago")), /*#__PURE__*/
+
+
+
+
+      React.createElement("td", { className: "r mono dim", style: { fontSize: 11 } }, $fmt.ago(f.lastFetch), f.ageS >= 3600 && /*#__PURE__*/React.createElement("span", { className: "dim", style: { marginLeft: 6, fontSize: 10 } }, "\xB7 ", Math.floor(f.ageS / 3600), "h")), /*#__PURE__*/
       React.createElement("td", { className: "r mono" }, (f.rows || 0).toLocaleString()), /*#__PURE__*/
       React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + chipCls, style: { fontSize: 10 } }, f.status.toUpperCase()))
       ));

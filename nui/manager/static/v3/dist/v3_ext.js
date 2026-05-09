@@ -163,6 +163,64 @@
 
   // ===== Performance tab (merges Profit · Stats · PnL periods · Execution quality) =====
   // Combined per the user direction: "combine where necessary".
+  // Audit-FIX: paginated + searchable extended-stats block. The /stats
+  // endpoint returns up to thousands of per-symbol stat names; rendering
+  // them all at once dragged the browser. This block paginates 50 at a
+  // time with a search filter; no behaviour change for strategies with
+  // <50 stats.
+  function ExtendedStatsBlock({ s }) {
+    const [q, setQ] = useState("");
+    const [limit, setLimit] = useState(50);
+    const all = window.NTData && NTData._portfolioStatsAll || {};
+    const bucket = all[s.id] || all[s.code] || null;
+    if (!bucket) return null;
+    const rs = bucket.returns_stats || {};
+    const ps = bucket.pnl_stats || {};
+    const allRows = [...Object.entries(rs), ...Object.entries(ps)].
+    sort((a, b) => a[0].localeCompare(b[0]));
+    if (!allRows.length) return null;
+    const ql = q.trim().toLowerCase();
+    const filtered = ql ?
+    allRows.filter(([name]) => name.toLowerCase().includes(ql)) :
+    allRows;
+    const visible = filtered.slice(0, limit);
+    const hidden = filtered.length - visible.length;
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } }, /*#__PURE__*/
+    React.createElement("span", null, "Statistics \xB7 portfolio_stats table", /*#__PURE__*/
+    React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } },
+    visible.length, " of ", filtered.length, filtered.length !== allRows.length ? ` (filtered from ${allRows.length})` : ""
+    )
+    ), /*#__PURE__*/
+    React.createElement("input", { className: "input search", placeholder: "search statistic\u2026",
+      value: q, onChange: (e) => {setQ(e.target.value);setLimit(50);},
+      style: { maxWidth: 240, fontSize: 11 } })
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", maxHeight: 320 } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Statistic"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Value"), /*#__PURE__*/React.createElement("th", null, "Calculated at"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    visible.map(([name, row]) => /*#__PURE__*/
+    React.createElement("tr", { key: name }, /*#__PURE__*/
+    React.createElement("td", { className: "mono", style: { fontSize: 11 } }, name), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, Number.isFinite(+row.value) ? (+row.value).toFixed(4) : String(row.value)), /*#__PURE__*/
+    React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, row.calculated_at)
+    )
+    )
+    )
+    )
+    ),
+    hidden > 0 && /*#__PURE__*/
+    React.createElement("div", { style: { marginTop: 6, fontSize: 11 } }, /*#__PURE__*/
+    React.createElement("button", { className: "ibtn", onClick: () => setLimit((l) => l + 200), style: { fontSize: 11 } }, "Show ",
+    Math.min(200, hidden), " more"
+    ), /*#__PURE__*/
+    React.createElement("span", { className: "dim", style: { marginLeft: 10 } }, hidden, " more \u2014 type to filter or click to load")
+    )
+
+    );
+  }
+
   function PerformanceTab({ s }) {
     const [period, setPeriod] = useState("daily"); // daily | weekly | monthly
     const daily = NTStore.pnlPeriods[s.id] || [];
@@ -222,36 +280,14 @@
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg fill latency"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _i(eq.fillLatMs), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " ms")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 ", _i(eq.fillLatP95Ms), " ms")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg spread"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _n(eq.avgSpreadBps), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " bps")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "quote-to-quote")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Universe"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _i(eq.symN), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " sym")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, Number.isFinite(+eq.rejections) ? eq.rejections : "—", " rejects / 24h"))
-    ),
+    ), /*#__PURE__*/
 
 
-    (() => {
-      const all = window.NTData && NTData._portfolioStatsAll || {};
-      const bucket = all[s.id] || all[s.code] || null;
-      if (!bucket) return null;
-      const rs = bucket.returns_stats || {};
-      const ps = bucket.pnl_stats || {};
-      const statRows = [...Object.entries(rs), ...Object.entries(ps)].
-      sort((a, b) => a[0].localeCompare(b[0]));
-      if (!statRows.length) return null;
-      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
-      React.createElement("div", { className: "sect" }, "Statistics \xB7 portfolio_stats table"), /*#__PURE__*/
-      React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", maxHeight: 260 } }, /*#__PURE__*/
-      React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
-      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Statistic"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Value"), /*#__PURE__*/React.createElement("th", null, "Calculated at"))), /*#__PURE__*/
-      React.createElement("tbody", null,
-      statRows.map(([name, row]) => /*#__PURE__*/
-      React.createElement("tr", { key: name }, /*#__PURE__*/
-      React.createElement("td", { className: "mono", style: { fontSize: 11 } }, name), /*#__PURE__*/
-      React.createElement("td", { className: "r mono" }, Number.isFinite(+row.value) ? (+row.value).toFixed(4) : row.value), /*#__PURE__*/
-      React.createElement("td", { className: "mono dim", style: { fontSize: 10 } }, row.calculated_at)
-      )
-      )
-      )
-      )
-      )
-      );
-    })(), /*#__PURE__*/
+
+
+
+
+    React.createElement(ExtendedStatsBlock, { s: s }), /*#__PURE__*/
 
 
     React.createElement("div", { className: "sect" }, "Peer comparison \xB7 all strategies"), /*#__PURE__*/
@@ -1022,11 +1058,13 @@
       React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
       React.createElement("td", { "data-label": "Capital \xB7 slice", className: "r mono" },
       p.notional > 0 ? /*#__PURE__*/React.createElement(React.Fragment, null,
-      $fmt.usd(p.notional, 0), /*#__PURE__*/
+
+
+      $fmt.usdSmart(p.notional), /*#__PURE__*/
       React.createElement("div", { style: { fontSize: 10, fontFamily: "var(--font-mono)", opacity: .75,
           color: p.slicePct != null && p.slicePct > 50 ? "var(--warn)" : "inherit" },
-        title: p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable" },
-      p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"
+        title: p.slicePct != null ? `${p.slicePct.toFixed(4)}% of strategy slice` : "Slice % unavailable" },
+      p.slicePct != null ? $fmt.pctSmart(p.slicePct) : "—"
       )
       ) : /*#__PURE__*/React.createElement("span", { className: "dim" }, "\u2014")
       ), /*#__PURE__*/

@@ -3965,15 +3965,31 @@ def _collect_container_stats(ids: list) -> dict:
     # executor. as_completed with an outer wallclock budget means a single
     # hung container can't consume the whole window — partial results land
     # in the cache and missing entries render as "—" in the UI.
+    # INT-030 + INT-030-FOLLOWUP-2 (review found this raised TimeoutError when
+    # any future hadn't completed by the deadline, surfacing as HTTP 500).
+    # Fix: wrap as_completed in a try/except for TimeoutError so partial
+    # results are returned cleanly. Using concurrent.futures.wait with
+    # FIRST_COMPLETED is even safer — it returns done/not-done sets without
+    # raising on incomplete futures.
     out = {cid: {} for cid in ids}
     futures = {_STATS_EXECUTOR.submit(_one, cid): cid for cid in ids}
-    deadline = now + 5.0   # outer wallclock budget across all containers
-    for fut in _cf.as_completed(list(futures.keys()), timeout=max(0.1, deadline - time.time())):
+    budget = 5.0   # outer wallclock budget across all containers
+    try:
+        done, not_done = _cf.wait(list(futures.keys()), timeout=budget,
+                                  return_when=_cf.ALL_COMPLETED)
+    except Exception as exc:
+        log.debug(f"[container-stats] wait error: {exc}")
+        done, not_done = set(), set(futures.keys())
+    for fut in done:
         try:
-            cid, stats = fut.result()
+            cid, stats = fut.result(timeout=0.1)
             out[cid] = stats
         except Exception as exc:
             log.debug(f"[container-stats] future failed: {exc}")
+    # Cancel still-pending futures so they don't pollute the singleton.
+    for fut in not_done:
+        try: fut.cancel()
+        except Exception: pass
     _container_stats_cache["ts"]    = now
     _container_stats_cache["by_id"] = out
     return out

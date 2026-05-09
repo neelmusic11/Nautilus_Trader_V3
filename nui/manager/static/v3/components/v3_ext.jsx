@@ -163,6 +163,64 @@
 
   // ===== Performance tab (merges Profit · Stats · PnL periods · Execution quality) =====
   // Combined per the user direction: "combine where necessary".
+  // Audit-FIX: paginated + searchable extended-stats block. The /stats
+  // endpoint returns up to thousands of per-symbol stat names; rendering
+  // them all at once dragged the browser. This block paginates 50 at a
+  // time with a search filter; no behaviour change for strategies with
+  // <50 stats.
+  function ExtendedStatsBlock({s}){
+    const [q, setQ] = useState("");
+    const [limit, setLimit] = useState(50);
+    const all = (window.NTData && NTData._portfolioStatsAll) || {};
+    const bucket = all[s.id] || all[s.code] || null;
+    if (!bucket) return null;
+    const rs = bucket.returns_stats || {};
+    const ps = bucket.pnl_stats     || {};
+    const allRows = [...Object.entries(rs), ...Object.entries(ps)]
+      .sort((a,b) => a[0].localeCompare(b[0]));
+    if (!allRows.length) return null;
+    const ql = q.trim().toLowerCase();
+    const filtered = ql
+      ? allRows.filter(([name]) => name.toLowerCase().includes(ql))
+      : allRows;
+    const visible = filtered.slice(0, limit);
+    const hidden = filtered.length - visible.length;
+    return (<>
+      <div className="sect" style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+        <span>Statistics · portfolio_stats table
+          <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>
+            {visible.length} of {filtered.length}{filtered.length !== allRows.length ? ` (filtered from ${allRows.length})` : ""}
+          </span>
+        </span>
+        <input className="input search" placeholder="search statistic…"
+          value={q} onChange={e=>{setQ(e.target.value); setLimit(50);}}
+          style={{maxWidth:240,fontSize:11}}/>
+      </div>
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",maxHeight:320}}>
+        <table className="row-tbl">
+          <thead><tr><th>Statistic</th><th className="r">Value</th><th>Calculated at</th></tr></thead>
+          <tbody>
+            {visible.map(([name, row])=>(
+              <tr key={name}>
+                <td className="mono" style={{fontSize:11}}>{name}</td>
+                <td className="r mono">{Number.isFinite(+row.value)?(+row.value).toFixed(4):String(row.value)}</td>
+                <td className="mono dim" style={{fontSize:10}}>{row.calculated_at}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {hidden > 0 && (
+        <div style={{marginTop:6,fontSize:11}}>
+          <button className="ibtn" onClick={()=>setLimit(l => l + 200)} style={{fontSize:11}}>
+            Show {Math.min(200, hidden)} more
+          </button>
+          <span className="dim" style={{marginLeft:10}}>{hidden} more — type to filter or click to load</span>
+        </div>
+      )}
+    </>);
+  }
+
   function PerformanceTab({s}){
     const [period,setPeriod] = useState("daily"); // daily | weekly | monthly
     const daily = NTStore.pnlPeriods[s.id] || [];
@@ -224,34 +282,12 @@
         <div className="hl-cell"><div className="h-l">Universe</div><div className="h-v">{_i(eq.symN)}<span className="dim" style={{fontSize:12}}> sym</span></div><div className="h-s">{Number.isFinite(+eq.rejections)?eq.rejections:"—"} rejects / 24h</div></div>
       </div>
 
-      {/* Extended portfolio_stats — all 19+ stat_names */}
-      {(()=>{
-        const all = (window.NTData && NTData._portfolioStatsAll) || {};
-        const bucket = all[s.id] || all[s.code] || null;
-        if (!bucket) return null;
-        const rs = bucket.returns_stats || {};
-        const ps = bucket.pnl_stats     || {};
-        const statRows = [...Object.entries(rs), ...Object.entries(ps)]
-          .sort((a,b) => a[0].localeCompare(b[0]));
-        if (!statRows.length) return null;
-        return (<>
-          <div className="sect">Statistics · portfolio_stats table</div>
-          <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",maxHeight:260}}>
-            <table className="row-tbl">
-              <thead><tr><th>Statistic</th><th className="r">Value</th><th>Calculated at</th></tr></thead>
-              <tbody>
-                {statRows.map(([name, row])=>(
-                  <tr key={name}>
-                    <td className="mono" style={{fontSize:11}}>{name}</td>
-                    <td className="r mono">{Number.isFinite(+row.value)?(+row.value).toFixed(4):row.value}</td>
-                    <td className="mono dim" style={{fontSize:10}}>{row.calculated_at}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>);
-      })()}
+      {/* Extended portfolio_stats — Audit-FIX: backend can return thousands
+          of per-symbol stat names (NS4 had 7540 pnl_stats with names like
+          "Win Rate_币安人生"). Rendering 7K rows in a non-paginated table
+          dragged the browser. Show 50 by default + a search filter +
+          rendered count, so operators can drill in without freezing. */}
+      <ExtendedStatsBlock s={s}/>
 
       {/* Per-strategy comparison table */}
       <div className="sect">Peer comparison · all strategies</div>
@@ -1022,11 +1058,13 @@
                 <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
                 <td data-label="Capital · slice" className="r mono">
                   {p.notional > 0 ? <>
-                    {$fmt.usd(p.notional, 0)}
+                    {/* Audit-FIX: adaptive-precision so sub-cent notionals
+                        render with meaningful digits, not rounded to "$0". */}
+                    {$fmt.usdSmart(p.notional)}
                     <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,
                                    color: (p.slicePct != null && p.slicePct > 50) ? "var(--warn)" : "inherit"}}
-                         title={p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable"}>
-                      {p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"}
+                         title={p.slicePct != null ? `${p.slicePct.toFixed(4)}% of strategy slice` : "Slice % unavailable"}>
+                      {p.slicePct != null ? $fmt.pctSmart(p.slicePct) : "—"}
                     </div>
                   </> : <span className="dim">—</span>}
                 </td>

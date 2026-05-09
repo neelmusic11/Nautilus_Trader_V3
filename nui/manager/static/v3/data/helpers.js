@@ -33,6 +33,39 @@ window.$fmt = {
     const s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
     return (n >= 0 ? "+$" : "-$") + s;
   },
+  // Adaptive-precision USD: picks dp by magnitude so a $0.00083 notional
+  // doesn't render as "$0". Used in the OPEN POSITIONS Capital·slice
+  // column where strategies can have sub-cent positions on illiquid
+  // markets / spot assets.
+  //   |n| ≥ 1000      → 0dp     ($12,345)
+  //   |n| ≥ 1         → 0dp     ($12)
+  //   |n| ≥ 0.01      → 4dp     ($0.0083)
+  //   |n| > 0         → 6dp     ($0.000826)
+  //   0               → "$0"
+  usdSmart(n) {
+    if (!Number.isFinite(n)) return "—";
+    if (n === 0) return "$0";
+    const a = Math.abs(n);
+    let dp;
+    if (a >= 1)        dp = 0;
+    else if (a >= 0.01) dp = 4;
+    else                dp = 6;
+    const s = a.toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    return (n < 0 ? "-$" : "$") + s;
+  },
+  // Adaptive-precision percent: similar to usdSmart but for percent values.
+  //   |n| ≥ 1   → 1dp   (12.3%)
+  //   |n| ≥ 0.01 → 2dp  (0.05%)
+  //   |n| > 0    → "<0.01%"
+  //   0          → "0.0%"
+  pctSmart(n) {
+    if (!Number.isFinite(n)) return "—";
+    if (n === 0) return "0.0%";
+    const a = Math.abs(n);
+    if (a >= 1)        return n.toFixed(1) + "%";
+    if (a >= 0.01)     return n.toFixed(2) + "%";
+    return (n < 0 ? "-" : "") + "<0.01%";
+  },
   pct(n, dp = 2) {
     if (!Number.isFinite(n)) return "—";
     return (n >= 0 ? "+" : "") + n.toFixed(dp) + "%";

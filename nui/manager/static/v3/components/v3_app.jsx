@@ -1272,11 +1272,15 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
               </td>
               <td className="r mono">
                 {p.notional > 0 ? <>
-                  {$fmt.usd(p.notional, 0)}
+                  {/* Audit-FIX: $fmt.usd(n, 0) rounded $0.00083 to "$0" and
+                      slicePct.toFixed(1) showed 0.0% for sub-1% positions —
+                      operator could not see the actual capital deployed.
+                      Use usdSmart / pctSmart for adaptive precision. */}
+                  {$fmt.usdSmart(p.notional)}
                   <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,
                                  color: (p.slicePct != null && p.slicePct > 50) ? "var(--warn)" : "inherit"}}
-                       title={p.slicePct != null ? `${p.slicePct.toFixed(1)}% of strategy slice` : "Slice % unavailable"}>
-                    {p.slicePct != null ? p.slicePct.toFixed(1) + "%" : "—"}
+                       title={p.slicePct != null ? `${p.slicePct.toFixed(4)}% of strategy slice` : "Slice % unavailable"}>
+                    {p.slicePct != null ? $fmt.pctSmart(p.slicePct) : "—"}
                   </div>
                 </> : <span className="dim">—</span>}
               </td>
@@ -1997,7 +2001,12 @@ function HealthPage({onAction}){
               const p = ((cur/max)*100).toFixed(0);
               return <span className="mono dim" style={{fontSize:11}}>{unit==="$"?"$"+cur.toLocaleString():cur}{" / "}{unit==="$"?"$"+max.toLocaleString():max} · {p}%</span>;
             };
-            const ddPct = (row.haltThresh > 0) ? (row.drawdownPct / row.haltThresh) * 100 : 0;
+            // Audit-FIX: haltThresh is stored as a NEGATIVE fraction (e.g.
+            // -0.25 = halt at -25% drawdown). The previous `> 0` check
+            // collapsed the percent-of-halt sub-line to "—" for every real
+            // strategy. Compare against |haltThresh| instead.
+            const ddPct = (Number.isFinite(row.haltThresh) && row.haltThresh !== 0)
+              ? (row.drawdownPct / Math.abs(row.haltThresh)) * 100 : 0;
             const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
             return (
               <tr key={i}>
@@ -2015,7 +2024,7 @@ function HealthPage({onAction}){
                 <td>{bar(row.curOrdersMin,row.maxOrdersMin)}</td>
                 <td className="r mono" style={{color:`var(--${ddTone==="pos"?"pos":ddTone==="warn"?"warn":"neg"})`}}>
                   {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"—"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}
-                  <div style={{fontSize:10,opacity:.75}}>{Number.isFinite(ddPct)&&row.haltThresh>0?ddPct.toFixed(0)+"% of halt":"—"}</div>
+                  <div style={{fontSize:10,opacity:.75}}>{Number.isFinite(ddPct)&&row.haltThresh!==0?ddPct.toFixed(0)+"% of halt":"—"}</div>
                 </td>
               </tr>
             );
@@ -2248,7 +2257,11 @@ function HealthPage({onAction}){
               <tr key={i} style={staleFunding ? {background:"rgba(var(--warn-rgb,200,150,0),0.06)"} : {}}>
                 <td className="mono" style={{fontSize:12}}>{f.feed}{staleFunding && <span className="chip warn" style={{fontSize:9,marginLeft:6}}>MISSED CYCLE</span>}</td>
                 <td className="mono dim" style={{fontSize:11}}>{f.interval}</td>
-                <td className="r mono dim" style={{fontSize:11}}>{$fmt.ago(f.lastFetch)}{f.ageS>0 && <span className="dim" style={{marginLeft:4,fontSize:10}}>{Math.floor(f.ageS/3600)}h ago</span>}</td>
+                {/* Audit-FIX: was rendering "3m ago0h ago" because ageS was
+                    floored to "0h ago" for any age <1h, with no space and
+                    no useful info. Only show the ageS sub-line when it
+                    adds info (≥1 h, padded with whitespace). */}
+                <td className="r mono dim" style={{fontSize:11}}>{$fmt.ago(f.lastFetch)}{f.ageS>=3600 && <span className="dim" style={{marginLeft:6,fontSize:10}}>· {Math.floor(f.ageS/3600)}h</span>}</td>
                 <td className="r mono">{(f.rows||0).toLocaleString()}</td>
                 <td><span className={"chip "+chipCls} style={{fontSize:10}}>{f.status.toUpperCase()}</span></td>
               </tr>
