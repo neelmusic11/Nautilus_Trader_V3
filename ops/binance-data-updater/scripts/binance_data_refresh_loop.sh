@@ -103,6 +103,25 @@ _run_critical() {
 _log "dbv3-updater started (PG canonical, hourly cycle). scripts_dir=/app/scripts"
 _stamp_health
 
+# ── One-shot initial historical backfill (fresh-deployment seeding) ────────
+# Self-gating: exits immediately as a no-op on every startup AFTER the first
+# successful run (sentinel row in initial_backfill_log says 'completed').
+# Only does real work on a brand-new deployment with empty marketdata tables.
+# See initial_historical_backfill.py header for full design + tunable env vars.
+#
+# Wall time on a fresh deployment: ~30-90 minutes. We block the regular
+# hourly cron on this because strategies that boot before the seed completes
+# would have no historical data for their gates/filters/regime classifiers.
+# On every subsequent restart this is a sub-second no-op.
+_log "--- STARTUP: initial historical backfill check ---"
+if INITIAL_BACKFILL_OPERATOR="data-updater-startup" \
+     python3 scripts/initial_historical_backfill.py; then
+  _log "initial historical backfill check OK"
+else
+  _log "WARN: initial historical backfill exited with errors — see above. Regular cron continues; missing data will accumulate gaps until backfill is re-run."
+fi
+_stamp_health
+
 # ── Main loop — one iteration per hour ──────────────────────────────────────
 #
 # Each iteration starts by waiting for the top of the next hour, then fires
