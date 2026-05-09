@@ -1,0 +1,58 @@
+-- 00_cluster_config.sql — INT-013A: cluster-level self-healing timeouts.
+--
+-- Runs first (lexicographic order) on FRESH installs only. For existing
+-- clusters, operators apply the same settings via:
+--   scripts/apply_pg_cluster_config.sh
+--
+-- These settings together close root causes RC-1 (idle-in-txn pile-up) and
+-- RC-7 (silent slow queries) from docs/NUI_FIX_PLAN.md INT-013.
+--
+-- Self-healing claim: with these in place, a strategy actor that leaves a
+-- transaction idle is auto-killed by PG within 5 minutes — the operator-DDL
+-- pile-up that froze the cluster on 2026-05-09 cannot recur even if every
+-- other layer's safety net fails.
+
+-- ─── Cluster-wide auto-killers ────────────────────────────────────────────
+ALTER SYSTEM SET idle_in_transaction_session_timeout = '5min';
+ALTER SYSTEM SET log_lock_waits = on;
+ALTER SYSTEM SET deadlock_timeout = '1s';
+ALTER SYSTEM SET log_min_duration_statement = '5000';   -- 5 s
+SELECT pg_reload_conf();
+
+-- ─── Per-role policy ──────────────────────────────────────────────────────
+-- Manager API role: short statement_timeout (60s) — interactive queries; if
+-- one is slower than this it is almost certainly stuck on a lock and should
+-- be cancelled to free the pool slot.
+ALTER ROLE nt_trading_ops SET statement_timeout = '60s';
+ALTER ROLE nt_trading_ops SET lock_timeout      = '5s';
+
+-- Strategy role: longer (120s) because some strategy startup queries scan
+-- larger windows; idle-in-txn cap (60s) is the more important one.
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'strategy_user') THEN
+    EXECUTE 'ALTER ROLE strategy_user SET statement_timeout                       = ''120s''';
+    EXECUTE 'ALTER ROLE strategy_user SET idle_in_transaction_session_timeout     = ''60s''';
+    EXECUTE 'ALTER ROLE strategy_user SET lock_timeout                            = ''10s''';
+  END IF;
+END
+$$;
+
+-- Backup role: long statement_timeout (pg_dump can run minutes on big tables)
+-- but short lock_timeout so dumps fail fast under contention instead of
+-- piling up. Created here if missing; password applied separately like
+-- strategy_user (never embedded in SQL file).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'backup_user') THEN
+    CREATE ROLE backup_user LOGIN;
+    GRANT pg_read_all_data TO backup_user;
+  END IF;
+END
+$$;
+ALTER ROLE backup_user SET statement_timeout = '30min';
+ALTER ROLE backup_user SET lock_timeout      = '120s';
+
+-- Verification query (operator can run after deploy):
+-- SELECT rolname, rolconfig FROM pg_roles WHERE rolname IN
+--   ('nt_trading_ops','strategy_user','backup_user');

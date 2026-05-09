@@ -903,15 +903,17 @@ function StrategyPage({sid, setRoute, onAction}){
       <button className={tab==="metadata"?"on":""} onClick={()=>setTab("metadata")}>Metadata</button>
     </div>
 
-    {tab==="overview"    && <StrategyOverview s={s} view={view} positions={positions} onAction={onAction} highlightSym={highlightSym}/>}
-    {tab==="performance" && <V3.PerformanceTab s={s}/>}
-    {tab==="orders"      && <V3.OrdersTab s={s}/>}
-    {tab==="logs"        && <StrategyLogsTab s={s}/>}
-    {tab==="commands"    && <V3.CommandsTab s={s} onAction={onAction}/>}
-    {tab==="risk"        && <StrategyRisk s={s}/>}
-    {tab==="plan"        && <StrategyPlan s={s}/>}
-    {tab==="config"      && <StrategyConfig s={s}/>}
-    {tab==="metadata"    && <V3.MetadataTab s={s}/>}
+    {/* INT-012: each strategy sub-tab in its own ErrorBoundary — a crash in
+        Performance must not blank Overview/Orders/Logs/Commands/Metadata. */}
+    {tab==="overview"    && <ErrorBoundary label="Strategy/Overview"><StrategyOverview s={s} view={view} positions={positions} onAction={onAction} highlightSym={highlightSym}/></ErrorBoundary>}
+    {tab==="performance" && <ErrorBoundary label="Strategy/Performance"><V3.PerformanceTab s={s}/></ErrorBoundary>}
+    {tab==="orders"      && <ErrorBoundary label="Strategy/Orders"><V3.OrdersTab s={s}/></ErrorBoundary>}
+    {tab==="logs"        && <ErrorBoundary label="Strategy/Logs"><StrategyLogsTab s={s}/></ErrorBoundary>}
+    {tab==="commands"    && <ErrorBoundary label="Strategy/Commands"><V3.CommandsTab s={s} onAction={onAction}/></ErrorBoundary>}
+    {tab==="risk"        && <ErrorBoundary label="Strategy/Risk"><StrategyRisk s={s}/></ErrorBoundary>}
+    {tab==="plan"        && <ErrorBoundary label="Strategy/Plan"><StrategyPlan s={s}/></ErrorBoundary>}
+    {tab==="config"      && <ErrorBoundary label="Strategy/Config"><StrategyConfig s={s}/></ErrorBoundary>}
+    {tab==="metadata"    && <ErrorBoundary label="Strategy/Metadata"><V3.MetadataTab s={s}/></ErrorBoundary>}
   </>);
 }
 
@@ -2492,6 +2494,61 @@ function _dispatchAction(action) {
   }
 }
 
+// INT-012: ErrorBoundary — a single failed endpoint must NOT blank the app.
+// Catches render-time exceptions in any subtree, logs to console + NTStore.alerts,
+// and shows a structured fallback that keeps the rest of the page usable.
+class ErrorBoundary extends React.Component {
+  constructor(props){ super(props); this.state = { hasError:false, error:null, info:null, copied:false }; }
+  static getDerivedStateFromError(error){ return { hasError:true, error }; }
+  componentDidCatch(error, info){
+    try {
+      console.error("[ErrorBoundary] "+(this.props.label||"")+" crashed:", error, info);
+      if (window.NTStore && Array.isArray(NTStore.alerts)) {
+        NTStore.alerts.unshift({
+          level:"error",
+          title:"UI crash · "+(this.props.label||"unknown"),
+          body:String((error && error.message) || error),
+          strat:"system",
+          t:Date.now(),
+        });
+      }
+      if (window.NTBus && typeof NTBus.forceUpdate === "function") NTBus.forceUpdate();
+    } catch(_){}
+    this.setState({ info });
+  }
+  _retry(){ this.setState({ hasError:false, error:null, info:null, copied:false }); }
+  _copyDetails(){
+    try {
+      const txt = "["+(this.props.label||"")+"]\n"+
+        ((this.state.error && this.state.error.stack) || String(this.state.error||""))+"\n"+
+        ((this.state.info && this.state.info.componentStack) || "");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt);
+        this.setState({ copied:true });
+      }
+    } catch(_){}
+  }
+  render(){
+    if (!this.state.hasError) return this.props.children;
+    const msg = String((this.state.error && this.state.error.message) || this.state.error || "unknown error");
+    return (
+      <div style={{border:"1px solid var(--neg)",background:"var(--bg-2)",padding:14,margin:"12px 0",fontFamily:"var(--font-mono)",fontSize:12,color:"var(--text-2)"}}>
+        <div style={{color:"var(--neg)",fontWeight:600,fontSize:13,marginBottom:6,letterSpacing:"0.04em"}}>
+          ⚠ COMPONENT CRASHED · {this.props.label || "unknown"}
+        </div>
+        <div style={{marginBottom:8}}>{msg}</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          <button className="ibtn" onClick={()=>this._retry()}>Retry</button>
+          <button className="ibtn" onClick={()=>this._copyDetails()}>{this.state.copied ? "Copied" : "Copy details"}</button>
+        </div>
+        <div className="dim" style={{marginTop:8,fontSize:11}}>
+          The rest of the page is unaffected. Check console for the full stack.
+        </div>
+      </div>
+    );
+  }
+}
+
 function App(){
   const [theme,setTheme] = useState(()=>{
     // Item 49: clamp stale theme ids (sumi/washi/shoji/aizome/kintsugi/etc)
@@ -2563,10 +2620,12 @@ function App(){
       onNotif={()=>setNotif(true)} mobileNav={mobileNav} setMobileNav={setMobileNav}
       unreadCount={unreadCount}/>
     <main className="v2-main">
-      {(root==="portfolio") && <PortfolioPage setRoute={setRoute} onAction={onAction}/>}
-      {root==="strategy" && <StrategyPage sid={sid} setRoute={setRoute} onAction={onAction}/>}
-      {root==="logs" && <LogsReportsPage/>}
-      {root==="health" && <HealthPage onAction={onAction}/>}
+      {/* INT-012: each route is wrapped in its own ErrorBoundary so a crash in
+          one page leaves Topbar + nav + other routes accessible. */}
+      {(root==="portfolio") && <ErrorBoundary label="Portfolio"><PortfolioPage setRoute={setRoute} onAction={onAction}/></ErrorBoundary>}
+      {root==="strategy" && <ErrorBoundary label={"Strategy:"+(sid||"?")}><StrategyPage sid={sid} setRoute={setRoute} onAction={onAction}/></ErrorBoundary>}
+      {root==="logs" && <ErrorBoundary label="Logs & Reports"><LogsReportsPage/></ErrorBoundary>}
+      {root==="health" && <ErrorBoundary label="Health"><HealthPage onAction={onAction}/></ErrorBoundary>}
     </main>
     <MobileBottomNav route={route} setRoute={setRoute} onNotif={()=>setNotif(true)} onKill={handleKill} unreadCount={unreadCount}/>
     <ConfirmDialog action={pending} onConfirm={onConfirmWrapped} onCancel={()=>setPending(null)}/>
@@ -2576,4 +2635,5 @@ function App(){
   </>);
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+// INT-012: outermost boundary catches anything the per-route boundaries miss.
+ReactDOM.createRoot(document.getElementById("root")).render(<ErrorBoundary label="App"><App/></ErrorBoundary>);

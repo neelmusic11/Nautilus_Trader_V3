@@ -98,8 +98,31 @@ def _check_login_rate_limit(ip: str) -> None:
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
-_ACCESS_TOKEN_TTL = 900
-_REFRESH_TOKEN_TTL = 86400 * 30
+# INT-016A: session TTLs are env-overridable so operators can tune without
+# code changes. Defaults: 15 min access, 30 days refresh. Override via .env:
+#   NAUTILUS_UI_ACCESS_TTL_S  = 1800     # 30 min
+#   NAUTILUS_UI_REFRESH_TTL_S = 604800   # 7 days
+# Bounded to sensible ranges so a typo (e.g. "60" meaning 1 minute) cannot
+# silently produce a 1-second session.
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        log.warning(f"[auth] invalid {name}={raw!r} — using default {default}s")
+        return default
+    if v < lo or v > hi:
+        log.warning(
+            f"[auth] {name}={v} outside [{lo}, {hi}] — using default {default}s"
+        )
+        return default
+    return v
+
+
+_ACCESS_TOKEN_TTL  = _env_int("NAUTILUS_UI_ACCESS_TTL_S",  900,         60,  86400)        # 1 min .. 24 h
+_REFRESH_TOKEN_TTL = _env_int("NAUTILUS_UI_REFRESH_TTL_S", 86400 * 30,  3600, 86400 * 365)  # 1 h .. 365 d
 
 def create_token(payload: dict, token_type: str = "access") -> str:
     # Canonical JWT requires the JSON payload to omit whitespace between
@@ -144,6 +167,11 @@ _HTTPS = os.environ.get("NAUTILUS_UI_HTTPS", "false").lower() == "true"
 _SESSION_COOKIE = "nautilus_session"
 _CSRF_COOKIE = "nautilus_csrf"
 _CSRF_HEADER = "X-CSRF-Token"
+# INT-016: HttpOnly refresh cookie. Scoped to the refresh path so it never
+# leaves the browser except when explicitly requesting a new access token.
+# 30-day TTL matches _REFRESH_TOKEN_TTL above.
+_REFRESH_COOKIE = "nautilus_refresh"
+_REFRESH_COOKIE_PATH = "/api/v1/token"
 
 
 def require_csrf_token(request: Request) -> None:

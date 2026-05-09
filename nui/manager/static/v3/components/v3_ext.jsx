@@ -162,17 +162,23 @@
     const winRate = winN / Math.max(1, daily.length);
     const avgWin = daily.filter(d=>d.v>0).reduce((a,x)=>a+x.v,0) / Math.max(1,winN);
     const avgLoss = daily.filter(d=>d.v<=0).reduce((a,x)=>a+x.v,0) / Math.max(1,lossN);
-    const eq = NTStore.execQuality.find(e=>e.strat===s.code) || NTStore.execQuality[0];
+    // INT-012: defensive — execQuality may be empty (endpoint /execution_quality
+    // returns 500 when the PG pool is exhausted). Without this guard the whole
+    // App used to blank because eq.slippageBps threw. Render "—" for missing fields.
+    const eq = NTStore.execQuality.find(e=>e.strat===s.code) || NTStore.execQuality[0] || {};
+    const _n = (v, d=1) => Number.isFinite(+v) ? (+v).toFixed(d) : "—";
+    const _i = (v) => Number.isFinite(+v) ? Math.round(+v) : "—";
+    const slipColor = Number.isFinite(+eq.slippageBps) && +eq.slippageBps > 3 ? "var(--warn)" : "var(--text)";
 
     return (<>
       {/* Summary strip */}
       <div className="kpi-strip" style={{gridTemplateColumns:"repeat(6, 1fr)"}}>
-        <div className="kpi"><div className="k-l">Sharpe · 30d</div><div className="k-v tnum">{s.sharpe.toFixed(2)}</div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>
-        <div className="kpi"><div className="k-l">Max drawdown</div><div className="k-v tnum" style={{color:"var(--neg)"}}>{s.mdd.toFixed(2)}%</div><div className="k-s">from peak {$fmt.usd(s.peakEquity,0)}</div></div>
+        <div className="kpi"><div className="k-l">Sharpe · 30d</div><div className="k-v tnum">{Number.isFinite(+s.sharpe)?(+s.sharpe).toFixed(2):"—"}</div><div className="k-s">calmar {Number.isFinite(+s.calmar)?(+s.calmar).toFixed(2):"—"}</div></div>
+        <div className="kpi"><div className="k-l">Max drawdown</div><div className="k-v tnum" style={{color:"var(--neg)"}}>{Number.isFinite(+s.mdd)?(+s.mdd).toFixed(2)+"%":"—"}</div><div className="k-s">from peak {$fmt.usd(s.peakEquity,0)}</div></div>
         <div className="kpi"><div className="k-l">Win rate · daily</div><div className="k-v tnum">{(winRate*100).toFixed(0)}%</div><div className="k-s">{winN} up · {lossN} down</div></div>
         <div className="kpi"><div className="k-l">Avg win / loss</div><div className="k-v tnum" style={{fontSize:17}}><span style={{color:"var(--pos)"}}>{$fmt.signedUsd(avgWin,0)}</span> / <span style={{color:"var(--neg)"}}>{$fmt.signedUsd(avgLoss,0)}</span></div><div className="k-s">payoff {(Math.abs(avgWin/avgLoss)||0).toFixed(2)}×</div></div>
-        <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{s.trades}</div><div className="k-s">since deploy</div></div>
-        <div className="kpi"><div className="k-l">MTD</div><div className="k-v tnum" style={{color: s.pnlMtd>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlMtd,0)}</div><div className="k-s">pct {((s.pnlMtd/s.initEquity)*100).toFixed(2)}%</div></div>
+        <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{Number.isFinite(+s.trades)?s.trades:"—"}</div><div className="k-s">since deploy</div></div>
+        <div className="kpi"><div className="k-l">MTD</div><div className="k-v tnum" style={{color: (+s.pnlMtd)>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlMtd,0)}</div><div className="k-s">pct {Number.isFinite(+s.pnlMtd/+s.initEquity)?((+s.pnlMtd/+s.initEquity)*100).toFixed(2)+"%":"—"}</div></div>
       </div>
 
       {/* PnL periods chart */}
@@ -186,13 +192,13 @@
       </div>
       <PnlBars rows={aggregated} period={period}/>
 
-      {/* Execution quality */}
+      {/* Execution quality — INT-012: every read defensive against missing fields */}
       <div className="sect">Execution quality · last 24h</div>
       <div className="hl-grid">
-        <div className="hl-cell"><div className="h-l">Avg slippage</div><div className="h-v" style={{color: eq.slippageBps>3?"var(--warn)":"var(--text)"}}>{eq.slippageBps.toFixed(1)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">p95 {eq.slippageP95Bps.toFixed(1)} bps</div></div>
-        <div className="hl-cell"><div className="h-l">Avg fill latency</div><div className="h-v">{eq.fillLatMs}<span className="dim" style={{fontSize:12}}> ms</span></div><div className="h-s">p95 {eq.fillLatP95Ms} ms</div></div>
-        <div className="hl-cell"><div className="h-l">Avg spread</div><div className="h-v">{eq.avgSpreadBps.toFixed(1)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">quote-to-quote</div></div>
-        <div className="hl-cell"><div className="h-l">Universe</div><div className="h-v">{eq.symN}<span className="dim" style={{fontSize:12}}> sym</span></div><div className="h-s">{eq.rejections} rejects / 24h</div></div>
+        <div className="hl-cell"><div className="h-l">Avg slippage</div><div className="h-v" style={{color: slipColor}}>{_n(eq.slippageBps)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">p95 {_n(eq.slippageP95Bps)} bps</div></div>
+        <div className="hl-cell"><div className="h-l">Avg fill latency</div><div className="h-v">{_i(eq.fillLatMs)}<span className="dim" style={{fontSize:12}}> ms</span></div><div className="h-s">p95 {_i(eq.fillLatP95Ms)} ms</div></div>
+        <div className="hl-cell"><div className="h-l">Avg spread</div><div className="h-v">{_n(eq.avgSpreadBps)}<span className="dim" style={{fontSize:12}}> bps</span></div><div className="h-s">quote-to-quote</div></div>
+        <div className="hl-cell"><div className="h-l">Universe</div><div className="h-v">{_i(eq.symN)}<span className="dim" style={{fontSize:12}}> sym</span></div><div className="h-s">{Number.isFinite(+eq.rejections)?eq.rejections:"—"} rejects / 24h</div></div>
       </div>
 
       {/* Extended portfolio_stats — all 19+ stat_names */}

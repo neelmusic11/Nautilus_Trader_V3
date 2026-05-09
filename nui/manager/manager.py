@@ -112,15 +112,17 @@ except ImportError:
 try:
     from .auth import (  # type: ignore
         UI_PASS, _check_login_rate_limit,
-        _ACCESS_TOKEN_TTL, create_token, verify_token,
+        _ACCESS_TOKEN_TTL, _REFRESH_TOKEN_TTL, create_token, verify_token,
         security, _HTTPS, _SESSION_COOKIE, _CSRF_COOKIE, _CSRF_HEADER,
+        _REFRESH_COOKIE, _REFRESH_COOKIE_PATH,
         require_csrf_token, require_auth,
     )
 except ImportError:
     from auth import (  # type: ignore
         UI_PASS, _check_login_rate_limit,
-        _ACCESS_TOKEN_TTL, create_token, verify_token,
+        _ACCESS_TOKEN_TTL, _REFRESH_TOKEN_TTL, create_token, verify_token,
         security, _HTTPS, _SESSION_COOKIE, _CSRF_COOKIE, _CSRF_HEADER,
+        _REFRESH_COOKIE, _REFRESH_COOKIE_PATH,
         require_csrf_token, require_auth,
     )
 
@@ -164,6 +166,7 @@ try:
         _UPNL_STREAM_ENABLED, _UPNL_FLUSH_HZ, _UPNL_PG_CHANNEL,
         _upnl_buffer, _upnl_buffer_lock, _upnl_metrics,
         _upnl_pg_subscriber, _upnl_sse_flusher, _probe_pg_upnl,
+        _upnl_subscriber_watchdog,
         _probe_event_stream,
     )
 except ImportError:
@@ -171,6 +174,7 @@ except ImportError:
         _UPNL_STREAM_ENABLED, _UPNL_FLUSH_HZ, _UPNL_PG_CHANNEL,
         _upnl_buffer, _upnl_buffer_lock, _upnl_metrics,
         _upnl_pg_subscriber, _upnl_sse_flusher, _probe_pg_upnl,
+        _upnl_subscriber_watchdog,
         _probe_event_stream,
     )
 
@@ -179,11 +183,13 @@ try:
     from .pg_endpoints import (  # type: ignore
         _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
+        _start_pool_watchdog,
     )
 except ImportError:
     from pg_endpoints import (  # type: ignore
         _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
+        _start_pool_watchdog,
     )
 
 
@@ -434,6 +440,12 @@ def _start_background_threads():
     if _UPNL_STREAM_ENABLED:
         threading.Thread(target=_upnl_pg_subscriber, args=(_broadcast_sse,), daemon=True, name="upnl-sub").start()
         threading.Thread(target=_upnl_sse_flusher,   args=(_broadcast_sse,), daemon=True, name="upnl-flush").start()
+        # INT-014: detect 'connected but silent' subscriber and force-reconnect
+        threading.Thread(
+            target=_upnl_subscriber_watchdog,
+            args=(_broadcast_sse,),
+            daemon=True, name="upnl-watchdog",
+        ).start()
         log.info(
             f"uPnL stream fan-out enabled (flush_hz={_UPNL_FLUSH_HZ}, "
             f"channel={_UPNL_PG_CHANNEL})"
@@ -465,6 +477,10 @@ async def lifespan(app: FastAPI):
         label="[PG-MD]",
     )
     _start_background_threads()
+    # INT-013B: pool saturation watchdog. Logs WARN at 70%, ERROR + SSE alert
+    # at 90% sustained, recreates the pool at 95% sustained.
+    if _pg_conn is not None:
+        _start_pool_watchdog(_pg_conn, broadcast_sse_fn=_broadcast_sse)
     yield
     if _pg_conn is not None:
         try:
@@ -566,6 +582,19 @@ def login(body: dict, request: Request, response: Response):
         max_age  = _ACCESS_TOKEN_TTL,
         path     = "/",
     )
+    # INT-016: HttpOnly refresh cookie. Path-scoped to /api/v1/token so the
+    # refresh JWT is only ever sent to the refresh endpoint — never leaks to
+    # any other handler. 30-day TTL — outlives the access cookie's 15 min so
+    # the SPA can transparently re-mint access tokens for half a month.
+    response.set_cookie(
+        key      = _REFRESH_COOKIE,
+        value    = refresh_token,
+        httponly = True,
+        samesite = "strict",
+        secure   = _HTTPS,
+        max_age  = _REFRESH_TOKEN_TTL,
+        path     = _REFRESH_COOKIE_PATH,
+    )
     return {
         "access_token":  access_token,
         "refresh_token": refresh_token,
@@ -573,11 +602,45 @@ def login(body: dict, request: Request, response: Response):
 
 
 @app.post("/api/v1/token/refresh")
-def refresh_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    if not credentials:
+def refresh_token(
+    response: Response,
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=_REFRESH_COOKIE),
+):
+    """INT-016: silent refresh path. Accepts either a Bearer header (API
+    clients) OR the HttpOnly nautilus_refresh cookie (browser SPA). On
+    success, mints a new access token AND re-issues the access cookie + CSRF
+    cookie so the SPA's existing fetch wrapper transparently uses the new
+    credentials on the very next call.
+    """
+    token = (credentials.credentials if credentials and credentials.credentials else None) or refresh_cookie
+    if not token:
         raise HTTPException(401, "Missing refresh token")
-    payload = verify_token(credentials.credentials, "refresh")
-    return {"access_token": create_token({"sub": payload["sub"]}, "access")}
+    payload = verify_token(token, "refresh")
+    new_access = create_token({"sub": payload["sub"]}, "access")
+    new_csrf   = secrets.token_hex(32)
+    # Re-issue the short-lived cookies. Refresh cookie is intentionally NOT
+    # re-issued here — its TTL is 30 days and rotating it on every refresh
+    # would cause confusion if a subset of tabs used the rotated cookie.
+    response.set_cookie(
+        key      = _SESSION_COOKIE,
+        value    = new_access,
+        httponly = True,
+        samesite = "strict",
+        secure   = _HTTPS,
+        max_age  = _ACCESS_TOKEN_TTL,
+        path     = "/",
+    )
+    response.set_cookie(
+        key      = _CSRF_COOKIE,
+        value    = new_csrf,
+        httponly = False,
+        samesite = "strict",
+        secure   = _HTTPS,
+        max_age  = _ACCESS_TOKEN_TTL,
+        path     = "/",
+    )
+    return {"access_token": new_access}
 
 
 
@@ -684,6 +747,20 @@ def admin_health(_=Depends(require_auth)):
         "ok": overall_ok,
         "subsystems": subsystems,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# INT-013B — PG pool diagnostics
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.get("/api/v1/admin/pool-stats")
+def admin_pool_stats(_=Depends(require_auth)):
+    """Pool saturation snapshot. Consumed by Health page (INT-013F panel) and
+    integration tests asserting the watchdog behaves under load."""
+    if _pg_conn is None:
+        return {"configured": False, "in_use": 0, "idle": 0, "max": 0, "saturation": 0.0}
+    s = _pg_conn.stats()
+    return {**s, "configured": True}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3951,22 +4028,46 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     pg_env = {**os.environ}
     if pg_password:
         pg_env["PGPASSWORD"] = pg_password
-    cmd = [
-        "pg_dump",
-        "--host", pg_host,
-        "--port", pg_port,
-        "--username", pg_user,
-        "--dbname", pg_db,
-        "--format=custom",
-        "--compress=6",
-        "--no-password",
-    ]
+    # INT-013C: prevent pg_dump pile-up. If a previous dump is still running
+    # (advisory-lock held), skip this run instead of stacking. Use a fixed
+    # 64-bit advisory key so multiple manager replicas would also coordinate.
+    BACKUP_ADVISORY_KEY = 8096_8096
     try:
-        with open(path, "wb") as fh:
-            p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
-            _, err = p.communicate(timeout=600)
-            if p.returncode != 0:
-                raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
+        with _pg_conn.connection() as _lock_conn:  # type: ignore[union-attr]
+            with _lock_conn.cursor() as _lc:
+                _lc.execute("SELECT pg_try_advisory_lock(%s)", (BACKUP_ADVISORY_KEY,))
+                got_lock = bool(_lc.fetchone()[0])
+            if not got_lock:
+                _audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress")
+                raise HTTPException(409, "another pg_dump is in progress; skipping")
+            # Hold the advisory lock for the duration of the dump by pinning
+            # the connection — release explicitly in finally.
+            try:
+                cmd = [
+                    "pg_dump",
+                    "--host", pg_host,
+                    "--port", pg_port,
+                    "--username", pg_user,
+                    "--dbname", pg_db,
+                    "--format=custom",
+                    "--compress=6",
+                    "--no-password",
+                    # INT-013C: fail fast if locks aren't available within 120s
+                    # instead of queueing forever behind operator DDL.
+                    "--lock-wait-timeout=120000",
+                ]
+                with open(path, "wb") as fh:
+                    p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
+                    # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
+                    # to accommodate larger DBs while still bounded).
+                    _, err = p.communicate(timeout=1800)
+                    if p.returncode != 0:
+                        raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
+            finally:
+                with _lock_conn.cursor() as _lc2:
+                    _lc2.execute("SELECT pg_advisory_unlock(%s)", (BACKUP_ADVISORY_KEY,))
+    except HTTPException:
+        raise
     except FileNotFoundError:
         raise HTTPException(500, "pg_dump not found in PATH (install postgresql-client in image)")
     except Exception as e:

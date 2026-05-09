@@ -139,6 +139,72 @@ def _resolve_pg_dsn_for_manager() -> str:
     return ""
 
 
+# INT-014: shared signal between watchdog and subscriber. The subscriber
+# checks this flag in its select() poll loop and force-closes the conn when
+# set, triggering the outer reconnect path. Threading.Event chosen over a
+# plain bool so the subscriber wakeup is deterministic.
+_upnl_force_reconnect = threading.Event()
+
+
+def _upnl_subscriber_watchdog(broadcast_sse_fn, threshold_s: float = 120.0,
+                              check_period_s: float = 30.0):
+    """INT-014: watchdog that detects 'connected but silent' subscriber state
+    and forces a reconnect.
+
+    Symptom from 2026-05-09 incident: _upnl_pg_state.connected=True but
+    last_event_ts hadn't advanced for 11.7 hours. PG side may have silently
+    closed the LISTEN session at the network/proxy layer; our select() poll
+    keeps spinning without seeing any NOTIFY.
+
+    Behavior:
+      * Every check_period_s, examine state.connected and now-last_event_ts.
+      * If connected AND silent for > threshold_s: log WARN, broadcast SSE
+        'subscriber_stale', set _upnl_force_reconnect so the subscriber drops
+        its conn and reconnects.
+      * On the next event after a stale period, broadcast 'subscriber_recovered'.
+    """
+    last_alerted = False
+    while True:
+        try:
+            time.sleep(check_period_s)
+            with _upnl_pg_state_lock:
+                connected = _upnl_pg_state["connected"]
+                last_event = _upnl_pg_state["last_event_ts"]
+            if not connected:
+                last_alerted = False
+                continue
+            now = time.time()
+            age = now - last_event if last_event else None
+            if age is not None and age > threshold_s:
+                if not last_alerted:
+                    log.warning(
+                        f"[upnl-watchdog] silent {int(age)}s > threshold {int(threshold_s)}s "
+                        "— forcing reconnect"
+                    )
+                    try:
+                        broadcast_sse_fn("subscriber_stale", {
+                            "subsystem": "pg_upnl",
+                            "last_event_age_s": age,
+                            "threshold_s": threshold_s,
+                        })
+                    except Exception:
+                        pass
+                    last_alerted = True
+                _upnl_force_reconnect.set()
+            else:
+                if last_alerted and age is not None and age < threshold_s:
+                    try:
+                        broadcast_sse_fn("subscriber_recovered", {
+                            "subsystem": "pg_upnl",
+                            "last_event_age_s": age,
+                        })
+                    except Exception:
+                        pass
+                    last_alerted = False
+        except Exception as exc:
+            log.debug(f"[upnl-watchdog] tick error (continuing): {exc}")
+
+
 def _upnl_pg_subscriber(broadcast_sse_fn):
     """LISTEN on PG nautilus_events for ALL event types.
 
@@ -146,6 +212,9 @@ def _upnl_pg_subscriber(broadcast_sse_fn):
     All other types: broadcast directly to SSE via _broadcast_sse.
 
     Never raises — reconnects indefinitely.
+
+    INT-014: respects _upnl_force_reconnect; when set, drops the current
+    connection on the next select() wake and reconnects with backoff.
 
     Args:
         broadcast_sse_fn: The _broadcast_sse function from manager.py (dependency injection).
@@ -188,6 +257,12 @@ def _upnl_pg_subscriber(broadcast_sse_fn):
                 _upnl_pg_state["connected"] = True
 
             while True:
+                # INT-014: if the watchdog set force-reconnect, exit the inner
+                # loop so the outer `with` finally-closes the conn and the
+                # outer reconnect-with-backoff branch takes over.
+                if _upnl_force_reconnect.is_set():
+                    _upnl_force_reconnect.clear()
+                    raise RuntimeError("watchdog requested reconnect")
                 # select() with 10s timeout for liveness checks
                 ready = select.select([conn], [], [], 10.0)
                 if not ready[0]:

@@ -31,15 +31,34 @@ log = logging.getLogger("nautilus_ui")
 
 
 class _PGConnManager:
-    """Thread-safe PostgreSQL connection manager using a threaded pool."""
+    """Thread-safe PostgreSQL connection manager using a threaded pool.
+
+    INT-013B: pool sized for ~25 concurrent REST handlers + background threads
+    (default 32, was 8). Every checkout sets a per-session statement_timeout
+    and lock_timeout so a stuck query cannot hold a pool slot indefinitely.
+    A watchdog thread monitors usage and emits diagnostics + auto-recreates
+    the pool when saturation persists.
+    """
+
+    # INT-013B per-session safety net — applied on every checkout. Values are
+    # intentionally tighter than the role-level defaults from INT-013A so the
+    # manager enforces its own ceiling even if cluster config drifts.
+    _SESSION_STATEMENT_TIMEOUT_MS = 60_000   # 60 s
+    _SESSION_LOCK_TIMEOUT_MS      = 5_000    # 5 s
 
     def __init__(self, dsn: str, pool=None):
         self._dsn = dsn
+        self._max = int(os.environ.get("NAUTILUS_UI_PG_POOL_MAX", "32"))
+        self._min = max(1, min(self._max, int(os.environ.get("NAUTILUS_UI_PG_POOL_MIN", "2"))))
         self._pool = pool if pool is not None else psycopg2.pool.ThreadedConnectionPool(
-            1,
-            int(os.environ.get("NAUTILUS_UI_PG_POOL_MAX", "8")),
+            self._min,
+            self._max,
             dsn,
         )
+        # Watchdog state (read by /api/v1/admin/pool-stats and the SSE alert)
+        self._high_water_streak = 0     # consecutive WARN-level checks
+        self._critical_streak   = 0     # consecutive CRITICAL-level checks
+        self._last_recreate_ts: float = 0.0
 
     @contextmanager
     def connection(self):
@@ -47,6 +66,19 @@ class _PGConnManager:
         try:
             if hasattr(conn, "autocommit"):
                 conn.autocommit = False
+            # INT-013B: enforce per-session timeouts on every checkout. If the
+            # cluster-level role config (INT-013A) is missing, this still
+            # caps blast radius. Wrapped in try/except so a transient set
+            # failure can't kill the request.
+            try:
+                with conn.cursor() as _cur:
+                    _cur.execute(
+                        f"SET statement_timeout = {self._SESSION_STATEMENT_TIMEOUT_MS}; "
+                        f"SET lock_timeout = {self._SESSION_LOCK_TIMEOUT_MS}"
+                    )
+                conn.rollback()  # close the implicit txn opened by SET
+            except Exception as exc:
+                log.debug(f"[pool] SET timeouts failed (non-fatal): {exc}")
             yield conn
         finally:
             if hasattr(conn, "rollback"):
@@ -88,6 +120,137 @@ class _PGConnManager:
 
     def close(self) -> None:
         self._pool.closeall()
+
+    # ── INT-013B watchdog hooks ────────────────────────────────────────────
+    def stats(self) -> dict:
+        """Return current pool occupancy. Safe to call from any thread.
+        ThreadedConnectionPool exposes _used (dict of in-use conns) and
+        _pool (deque of idle conns); we use len() of each.
+        """
+        try:
+            in_use = len(getattr(self._pool, "_used", {}) or {})
+            idle   = len(getattr(self._pool, "_pool", []) or [])
+        except Exception:
+            in_use, idle = 0, 0
+        return {
+            "in_use":         in_use,
+            "idle":           idle,
+            "total":          in_use + idle,
+            "max":            self._max,
+            "min":            self._min,
+            "saturation":     (in_use / self._max) if self._max else 0.0,
+            "last_recreate_ts": self._last_recreate_ts,
+        }
+
+    def recreate(self) -> None:
+        """Tear down and recreate the pool. Called by the watchdog when
+        saturation exceeds the critical threshold for too long, on the
+        assumption that an undetected leak is otherwise permanent.
+        """
+        import time as _t
+        log.warning(
+            "[pool-watchdog] saturation persisted >threshold — recreating pool "
+            f"(min={self._min} max={self._max})"
+        )
+        try:
+            self._pool.closeall()
+        except Exception as exc:
+            log.warning(f"[pool-watchdog] closeall failed (continuing): {exc}")
+        self._pool = psycopg2.pool.ThreadedConnectionPool(self._min, self._max, self._dsn)
+        self._last_recreate_ts = _t.time()
+        self._high_water_streak = 0
+        self._critical_streak = 0
+
+
+def _start_pool_watchdog(pg_conn, broadcast_sse_fn=None) -> None:
+    """INT-013B: background thread that monitors pool saturation.
+
+    Thresholds:
+      saturation > 0.7 for any tick → log WARN
+      saturation > 0.9 for 3 consecutive ticks (90 s) → log ERROR + SSE pool_alert
+      saturation > 0.95 for 5 consecutive ticks (150 s) → recreate pool
+
+    Args:
+        pg_conn: the _PGConnManager instance to monitor.
+        broadcast_sse_fn: optional callable for SSE broadcast (manager.py
+            wires this to _broadcast_sse). Called as fn(event_type, payload).
+    """
+    import threading
+    import time
+
+    if pg_conn is None:
+        return
+
+    def _loop():
+        period_s = 30.0
+        warn_thresh, crit_thresh, fatal_thresh = 0.7, 0.9, 0.95
+        crit_streak_target  = 3   # 3 × 30 s = 90 s sustained
+        fatal_streak_target = 5   # 5 × 30 s = 150 s sustained
+        was_alerted = False
+        while True:
+            try:
+                time.sleep(period_s)
+                s = pg_conn.stats()
+                sat = s["saturation"]
+                if sat > fatal_thresh:
+                    pg_conn._critical_streak += 1
+                    pg_conn._high_water_streak += 1
+                elif sat > crit_thresh:
+                    pg_conn._high_water_streak += 1
+                    pg_conn._critical_streak = 0
+                else:
+                    if pg_conn._high_water_streak > 0 or pg_conn._critical_streak > 0:
+                        # Recovered — emit a recovery event (only if we'd alerted).
+                        if was_alerted and broadcast_sse_fn:
+                            try:
+                                broadcast_sse_fn("pool_recovered", {
+                                    "in_use": s["in_use"], "max": s["max"],
+                                })
+                            except Exception:
+                                pass
+                        was_alerted = False
+                    pg_conn._high_water_streak = 0
+                    pg_conn._critical_streak = 0
+                    if sat > warn_thresh:
+                        log.warning(f"[pool-watchdog] saturation {sat:.0%} ({s['in_use']}/{s['max']})")
+                    continue
+
+                # Above warn — log every tick at appropriate level
+                if pg_conn._critical_streak >= fatal_streak_target:
+                    pg_conn.recreate()
+                    if broadcast_sse_fn:
+                        try:
+                            broadcast_sse_fn("pool_recreated", {"reason": "saturation > 95% sustained"})
+                        except Exception:
+                            pass
+                    was_alerted = False
+                    continue
+                if pg_conn._high_water_streak >= crit_streak_target and not was_alerted:
+                    log.error(
+                        f"[pool-watchdog] CRITICAL — saturation {sat:.0%} for {pg_conn._high_water_streak} ticks "
+                        f"({s['in_use']}/{s['max']}) — investigate before pool recreate"
+                    )
+                    if broadcast_sse_fn:
+                        try:
+                            broadcast_sse_fn("pool_alert", {
+                                "in_use": s["in_use"], "max": s["max"],
+                                "saturation": sat, "streak_ticks": pg_conn._high_water_streak,
+                                "tick_period_s": int(period_s),
+                            })
+                        except Exception:
+                            pass
+                    was_alerted = True
+                else:
+                    log.warning(
+                        f"[pool-watchdog] saturation {sat:.0%} streak={pg_conn._high_water_streak} "
+                        f"({s['in_use']}/{s['max']})"
+                    )
+            except Exception as exc:
+                log.debug(f"[pool-watchdog] tick error (continuing): {exc}")
+
+    t = threading.Thread(target=_loop, daemon=True, name="pool-watchdog")
+    t.start()
+    log.info(f"[pool-watchdog] started — monitoring {pg_conn._max}-slot pool every 30 s")
 
 
 def _init_pg_conn():

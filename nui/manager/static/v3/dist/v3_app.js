@@ -903,15 +903,17 @@ function StrategyPage({ sid, setRoute, onAction }) {
   React.createElement("button", { className: tab === "metadata" ? "on" : "", onClick: () => setTab("metadata") }, "Metadata")
   ),
 
-  tab === "overview" && /*#__PURE__*/React.createElement(StrategyOverview, { s: s, view: view, positions: positions, onAction: onAction, highlightSym: highlightSym }),
-  tab === "performance" && /*#__PURE__*/React.createElement(V3.PerformanceTab, { s: s }),
-  tab === "orders" && /*#__PURE__*/React.createElement(V3.OrdersTab, { s: s }),
-  tab === "logs" && /*#__PURE__*/React.createElement(StrategyLogsTab, { s: s }),
-  tab === "commands" && /*#__PURE__*/React.createElement(V3.CommandsTab, { s: s, onAction: onAction }),
-  tab === "risk" && /*#__PURE__*/React.createElement(StrategyRisk, { s: s }),
-  tab === "plan" && /*#__PURE__*/React.createElement(StrategyPlan, { s: s }),
-  tab === "config" && /*#__PURE__*/React.createElement(StrategyConfig, { s: s }),
-  tab === "metadata" && /*#__PURE__*/React.createElement(V3.MetadataTab, { s: s })
+
+
+  tab === "overview" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Overview" }, /*#__PURE__*/React.createElement(StrategyOverview, { s: s, view: view, positions: positions, onAction: onAction, highlightSym: highlightSym })),
+  tab === "performance" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Performance" }, /*#__PURE__*/React.createElement(V3.PerformanceTab, { s: s })),
+  tab === "orders" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Orders" }, /*#__PURE__*/React.createElement(V3.OrdersTab, { s: s })),
+  tab === "logs" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Logs" }, /*#__PURE__*/React.createElement(StrategyLogsTab, { s: s })),
+  tab === "commands" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Commands" }, /*#__PURE__*/React.createElement(V3.CommandsTab, { s: s, onAction: onAction })),
+  tab === "risk" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Risk" }, /*#__PURE__*/React.createElement(StrategyRisk, { s: s })),
+  tab === "plan" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Plan" }, /*#__PURE__*/React.createElement(StrategyPlan, { s: s })),
+  tab === "config" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Config" }, /*#__PURE__*/React.createElement(StrategyConfig, { s: s })),
+  tab === "metadata" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy/Metadata" }, /*#__PURE__*/React.createElement(V3.MetadataTab, { s: s }))
   );
 }
 
@@ -1230,7 +1232,14 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
           title: "Reduce size",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
           severity: "med",
-          _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
+          // _tradeId must be a real position/row id — NOT the symbol —
+          // so the `if (!action._tradeId)` guard in _dispatchAction
+          // can fall through to a warning. Symbol travels separately
+          // under _symbol. Backend (manager.reduce_position) also
+          // rejects symbol-string trade_ids: fetch_trade_by_nt_position_id
+          // returns None and the missing-row 409 fires.
+          _tradeId: p.id || p._nt_position_id || p._iid,
+          _symbol: p.sym,
           _strategyId: s.id,
           description: "Reduce this leg with a reduce-only market order. Choose how much of the current position to close — the remainder stays open under the same stop.",
           inputs: [{
@@ -1260,7 +1269,12 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
           title: "Force-exit leg",
           scope: s.code + " · " + p.sym + " · " + p.dir.toUpperCase() + " " + p.qty,
           severity: "high",
-          _tradeId: p.id || p._nt_position_id || p._iid || p.sym,
+          // _tradeId must be a real position/row id — NOT the symbol —
+          // so `if (!action._tradeId)` in _dispatchAction triggers the
+          // "falling back to Emergency close" warning instead of being
+          // silently masked by the symbol. Symbol is carried in _symbol.
+          _tradeId: p.id || p._nt_position_id || p._iid,
+          _symbol: p.sym,
           _strategyId: s.id,
           description: "Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
           inputs: [
@@ -2480,6 +2494,61 @@ function _dispatchAction(action) {
   }
 }
 
+// INT-012: ErrorBoundary — a single failed endpoint must NOT blank the app.
+// Catches render-time exceptions in any subtree, logs to console + NTStore.alerts,
+// and shows a structured fallback that keeps the rest of the page usable.
+class ErrorBoundary extends React.Component {
+  constructor(props) {super(props);this.state = { hasError: false, error: null, info: null, copied: false };}
+  static getDerivedStateFromError(error) {return { hasError: true, error };}
+  componentDidCatch(error, info) {
+    try {
+      console.error("[ErrorBoundary] " + (this.props.label || "") + " crashed:", error, info);
+      if (window.NTStore && Array.isArray(NTStore.alerts)) {
+        NTStore.alerts.unshift({
+          level: "error",
+          title: "UI crash · " + (this.props.label || "unknown"),
+          body: String(error && error.message || error),
+          strat: "system",
+          t: Date.now()
+        });
+      }
+      if (window.NTBus && typeof NTBus.forceUpdate === "function") NTBus.forceUpdate();
+    } catch (_) {}
+    this.setState({ info });
+  }
+  _retry() {this.setState({ hasError: false, error: null, info: null, copied: false });}
+  _copyDetails() {
+    try {
+      const txt = "[" + (this.props.label || "") + "]\n" + (
+      this.state.error && this.state.error.stack || String(this.state.error || "")) + "\n" + (
+      this.state.info && this.state.info.componentStack || "");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt);
+        this.setState({ copied: true });
+      }
+    } catch (_) {}
+  }
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    const msg = String(this.state.error && this.state.error.message || this.state.error || "unknown error");
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--neg)", background: "var(--bg-2)", padding: 14, margin: "12px 0", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--text-2)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { color: "var(--neg)", fontWeight: 600, fontSize: 13, marginBottom: 6, letterSpacing: "0.04em" } }, "\u26A0 COMPONENT CRASHED \xB7 ",
+      this.props.label || "unknown"
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { marginBottom: 8 } }, msg), /*#__PURE__*/
+      React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } }, /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: () => this._retry() }, "Retry"), /*#__PURE__*/
+      React.createElement("button", { className: "ibtn", onClick: () => this._copyDetails() }, this.state.copied ? "Copied" : "Copy details")
+      ), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { marginTop: 8, fontSize: 11 } }, "The rest of the page is unaffected. Check console for the full stack."
+
+      )
+      ));
+
+  }
+}
+
 function App() {
   const [theme, setTheme] = useState(() => {
     // Item 49: clamp stale theme ids (sumi/washi/shoji/aizome/kintsugi/etc)
@@ -2551,10 +2620,12 @@ function App() {
     onNotif: () => setNotif(true), mobileNav: mobileNav, setMobileNav: setMobileNav,
     unreadCount: unreadCount }), /*#__PURE__*/
   React.createElement("main", { className: "v2-main" },
-  root === "portfolio" && /*#__PURE__*/React.createElement(PortfolioPage, { setRoute: setRoute, onAction: onAction }),
-  root === "strategy" && /*#__PURE__*/React.createElement(StrategyPage, { sid: sid, setRoute: setRoute, onAction: onAction }),
-  root === "logs" && /*#__PURE__*/React.createElement(LogsReportsPage, null),
-  root === "health" && /*#__PURE__*/React.createElement(HealthPage, { onAction: onAction })
+
+
+  root === "portfolio" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Portfolio" }, /*#__PURE__*/React.createElement(PortfolioPage, { setRoute: setRoute, onAction: onAction })),
+  root === "strategy" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy:" + (sid || "?") }, /*#__PURE__*/React.createElement(StrategyPage, { sid: sid, setRoute: setRoute, onAction: onAction })),
+  root === "logs" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Logs & Reports" }, /*#__PURE__*/React.createElement(LogsReportsPage, null)),
+  root === "health" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Health" }, /*#__PURE__*/React.createElement(HealthPage, { onAction: onAction }))
   ), /*#__PURE__*/
   React.createElement(MobileBottomNav, { route: route, setRoute: setRoute, onNotif: () => setNotif(true), onKill: handleKill, unreadCount: unreadCount }), /*#__PURE__*/
   React.createElement(ConfirmDialog, { action: pending, onConfirm: onConfirmWrapped, onCancel: () => setPending(null) }), /*#__PURE__*/
@@ -2564,4 +2635,5 @@ function App() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.createElement(App, null));
+// INT-012: outermost boundary catches anything the per-route boundaries miss.
+ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.createElement(ErrorBoundary, { label: "App" }, /*#__PURE__*/React.createElement(App, null)));

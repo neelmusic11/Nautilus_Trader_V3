@@ -351,7 +351,50 @@ window.NTStore = {
       var csrf = (document.cookie.match(/(?:^|;\s*)(?:nautilus_csrf|nt_csrf)=([^;]*)/) || [])[1];
       if (csrf) opts.headers["X-CSRF-Token"] = csrf;
     }
+
+    // INT-015: per-fetch timeout via AbortController. Without this a single
+    // hung backend endpoint (e.g. PG-pool-exhausted, partial-response) blocks
+    // the whole fetchAllData cycle indefinitely, lastFetchTs never advances,
+    // and the React tree never re-renders. Default 25 s; callers can override
+    // with opts.timeout (e.g. NTBus actions that may take longer) or pass
+    // opts.timeout=0 to disable.
+    var timeoutMs = (typeof opts.timeout === "number") ? opts.timeout : 25000;
+    var ctrl = null;
+    var timer = null;
+    if (timeoutMs > 0 && typeof AbortController !== "undefined" && !opts.signal) {
+      ctrl = new AbortController();
+      opts.signal = ctrl.signal;
+      timer = setTimeout(function () {
+        try { ctrl.abort(); } catch (_e) {}
+      }, timeoutMs);
+    }
+    function _clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
+
+    // INT-016: silent refresh on 401. The browser holds an HttpOnly
+    // nautilus_refresh cookie (path=/api/v1/token, 30 d TTL) issued at login.
+    // On 401 we attempt POST /api/v1/token/refresh ONCE, replay the original
+    // request, and only surface the relogin overlay if the replay also 401s.
+    // Concurrent 401s share a single in-flight refresh promise via
+    // _refreshTokenOnce so we never fire 20 parallel refresh requests.
     return fetch(url, opts).then(function (r) {
+      _clearTimer();
+      if (r.status === 401 && !opts._isRefreshAttempt && !opts._isRetry) {
+        return _refreshTokenOnce().then(function (ok) {
+          if (!ok) {
+            showLoginOverlay("Session expired");
+            throw new Error("Session expired");
+          }
+          // Replay original request once. New cookies are already in place.
+          var retryOpts = Object.assign({}, opts, {_isRetry: true});
+          // Re-attach Authorization if access token was bumped by refresh
+          if (_accessToken) {
+            retryOpts.headers = Object.assign({}, opts.headers || {}, {
+              "Authorization": "Bearer " + _accessToken,
+            });
+          }
+          return apiFetch(url, retryOpts);
+        });
+      }
       if (r.status === 401) {
         showLoginOverlay("Session expired");
         throw new Error("Session expired");
@@ -366,7 +409,44 @@ window.NTStore = {
         });
       }
       return r;
+    }, function (err) {
+      // INT-015: AbortError surfaces here as DOMException name="AbortError";
+      // re-throw with a recognizable message so caller .catch handlers log it.
+      _clearTimer();
+      var name = (err && err.name) || "";
+      if (name === "AbortError") throw new Error("timeout " + timeoutMs + "ms: " + url);
+      throw err;
     });
+  }
+
+  // INT-016: silent refresh singleton. Returns a Promise<boolean> — resolves
+  // to true if the refresh succeeded (new cookies are now set), false on
+  // failure (caller should fall back to the relogin overlay). Concurrent
+  // calls share the same in-flight promise so a burst of 401s only fires
+  // ONE refresh request.
+  var _refreshInflight = null;
+  function _refreshTokenOnce() {
+    if (_refreshInflight) return _refreshInflight;
+    _refreshInflight = fetch("/api/v1/token/refresh", {
+      method: "POST",
+      credentials: "include",       // send the HttpOnly nautilus_refresh cookie
+    }).then(function (r) {
+      if (!r.ok) return false;
+      return r.json().then(function (d) {
+        if (d && d.access_token) {
+          _accessToken = d.access_token;
+          return true;
+        }
+        return false;
+      }).catch(function () { return false; });
+    }, function () {
+      return false;
+    }).then(function (ok) {
+      // Reset singleton so subsequent expiries can refresh again.
+      _refreshInflight = null;
+      return ok;
+    });
+    return _refreshInflight;
   }
 
   // ─── Utility helpers (mirror V2) ───────────────────────────────────────────
@@ -1704,7 +1784,9 @@ window.NTStore = {
         .catch(function (e) { console.warn("[NTData] stats:", e.message); }),
     ];
 
-    return Promise.all(jobs).then(function () {
+    // INT-015: Promise.allSettled (not Promise.all) so a single rejected
+    // job — even one whose .catch was bypassed — never aborts the cycle.
+    return Promise.allSettled(jobs).then(function () {
       // Per-strategy fetches (run in parallel, best effort)
       var sids = (window.NTStore.strategies || []).map(function (s) { return s.id; });
       var perStratJobs = [];
@@ -1894,7 +1976,8 @@ window.NTStore = {
             }).catch(function () {})
         );
       });
-      return Promise.all(perStratJobs);
+      // INT-015: allSettled here too — same rationale.
+      return Promise.allSettled(perStratJobs);
     }).then(function () {
       // ── Recompute per-strategy open-position counts + reconcile counts ─────
       // REAL data: derived from NTStore.positions (populated from /portfolio.open_trades).
@@ -1979,7 +2062,17 @@ window.NTStore = {
         });
       });
       NTData._actionQueue = queue;
-
+    }).catch(function (e) {
+      // INT-015: defensive — any throw in the recompute chain must NOT prevent
+      // lastFetchTs from advancing. Log + swallow; the .finally below runs.
+      console.warn("[NTData] fetchAllData finalize:", (e && e.message) || e);
+    }).finally(function () {
+      // INT-015: ALWAYS advance the React render counter, even if every job
+      // failed. The App-level useEffect([_tick]) hook fires on forceUpdate so
+      // the tree re-renders with whatever NTStore has (even if mostly empty
+      // defaults). Pre-INT-015, this block lived inside a .then that never
+      // ran when Promise.all rejected, leaving lastFetchTs at 0 and the UI
+      // stuck on "Loading…" forever.
       NTData.loading = false;
       NTData.lastFetchTs = Date.now();
       NTData._sidToCode = _sidToCode;
@@ -2196,6 +2289,76 @@ window.NTStore = {
     });
     _sseSource.addEventListener("position_check_discrepancy", function (e) {
       try { var d = JSON.parse(e.data); NTData._posCheckDisc.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+    });
+
+    // INT-014: PG subscriber self-watchdog signals
+    _sseSource.addEventListener("subscriber_stale", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
+        alerts.unshift({
+          t: Date.now(),
+          level: "warn",
+          title: "PG subscriber stale",
+          body: (d.subsystem || "pg_upnl") + " silent " + Math.round(d.last_event_age_s || 0) + "s — reconnect requested",
+          strat: "system",
+        });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("subscriber_recovered", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
+        alerts.unshift({
+          t: Date.now(),
+          level: "info",
+          title: "PG subscriber recovered",
+          body: (d.subsystem || "pg_upnl") + " events resumed",
+          strat: "system",
+        });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    // INT-013F: pool watchdog SSE alerts
+    _sseSource.addEventListener("pool_alert", function (e) {
+      try {
+        var d = JSON.parse(e.data);
+        var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
+        alerts.unshift({
+          t: Date.now(),
+          level: "error",
+          title: "PG pool saturated",
+          body: (d.in_use || 0) + "/" + (d.max || 0) + " in use ("
+              + Math.round((d.saturation || 0) * 100) + "%) for "
+              + (d.streak_ticks || 0) + " checks",
+          strat: "system",
+        });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("pool_recovered", function () {
+      try {
+        var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
+        alerts.unshift({
+          t: Date.now(), level: "info",
+          title: "PG pool recovered", body: "saturation back below threshold",
+          strat: "system",
+        });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
+    });
+    _sseSource.addEventListener("pool_recreated", function (e) {
+      try {
+        var d = JSON.parse(e.data || "{}");
+        var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
+        alerts.unshift({
+          t: Date.now(), level: "warn",
+          title: "PG pool recreated", body: d.reason || "watchdog auto-recreate",
+          strat: "system",
+        });
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
     });
 
     // Heartbeat + cache + signals + external

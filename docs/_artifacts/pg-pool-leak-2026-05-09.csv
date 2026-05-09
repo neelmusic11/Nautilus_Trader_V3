@@ -1,0 +1,146 @@
+pid,application_name,state,wait_event_type,wait_event,query_start,state_change,qstart
+31,"",,Activity,AutoVacuumMain,,,""
+33,"",,Activity,LogicalLauncherMain,,,""
+519335,"",active,Lock,relation,2026-05-09 03:03:47.50285+00,2026-05-09 03:03:47.502851+00,"
+                    SELECT id, strategy_id, symbol, side, pos_dir, entry_price,
+                           qty, status, nt_position_id, recon_status
+                    FROM live_trades
+             "
+519322,"",active,Lock,relation,2026-05-09 03:03:38.692267+00,2026-05-09 03:03:38.69227+00,"
+                    SELECT id, strategy_id, symbol, side, pos_dir, entry_price,
+                           qty, status, nt_position_id, recon_status
+                    FROM live_trades
+             "
+160538,"",idle,Client,ClientRead,2026-05-08 01:21:37.497068+00,2026-05-08 01:21:37.497084+00,LISTEN force_exit
+519331,"",active,Lock,relation,2026-05-09 03:03:43.009432+00,2026-05-09 03:03:43.009435+00,"
+                    SELECT id, strategy_id, symbol, side, pos_dir, entry_price,
+                           qty, status, nt_position_id, recon_status
+                    FROM live_trades
+             "
+467397,"",idle in transaction,Client,ClientRead,2026-05-08 15:13:07.371171+00,2026-05-08 15:13:07.371184+00,"NOTIFY nautilus_events, '{""type"": ""TRADE_TICK"", ""instrument_id"": ""DYDXUSDT.BINANCE"", ""price"": ""0.17246"", ""size"": ""29.14"", ""aggressor_side"": ""2"", ""ts_event"": 1778253170544999936}'"
+160644,"",idle,Client,ClientRead,2026-05-08 01:22:33.005412+00,2026-05-08 01:22:33.005418+00,LISTEN force_exit
+160755,"",idle,Client,ClientRead,2026-05-08 01:23:28.687808+00,2026-05-08 01:23:28.687814+00,LISTEN force_exit
+160540,"",idle,Client,ClientRead,2026-05-08 01:21:46.672142+00,2026-05-08 01:21:46.672947+00,COMMIT
+160541,"",idle,Client,ClientRead,,2026-05-08 01:21:38.360497+00,""
+160760,"",idle,Client,ClientRead,2026-05-09 00:00:03.938894+00,2026-05-09 00:00:03.939684+00,COMMIT
+160645,"",idle,Client,ClientRead,2026-05-08 01:22:42.981257+00,2026-05-08 01:22:42.982128+00,COMMIT
+160646,"",idle,Client,ClientRead,,2026-05-08 01:22:33.80768+00,""
+160761,"",idle,Client,ClientRead,,2026-05-08 01:23:31.323035+00,""
+55,"",idle,Client,ClientRead,2026-05-07 10:24:42.960076+00,2026-05-07 10:24:42.960563+00,LISTEN nautilus_events
+160544,"",idle,Client,ClientRead,2026-05-09 03:03:44.204056+00,2026-05-09 03:03:44.20411+00,COMMIT
+460621,psql,active,Lock,relation,2026-05-08 13:49:31.295306+00,2026-05-08 13:49:31.295307+00,ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS pnl_pct       DOUBLE PRECISION;
+509457,pg_dump,active,Lock,relation,2026-05-09 01:00:00.537653+00,2026-05-09 01:00:00.537653+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+160545,"",idle in transaction,Client,ClientRead,2026-05-09 03:03:07.530712+00,2026-05-09 03:03:07.531074+00,"SELECT symbol, pos_dir FROM live_trades WHERE strategy_id = 's1_vd_binance_nt' AND status = 'open'"
+160773,"",idle,Client,ClientRead,2026-05-09 03:03:45.363914+00,2026-05-09 03:03:45.363932+00,COMMIT
+159689,"",idle,Client,ClientRead,2026-05-08 01:15:50.337998+00,2026-05-08 01:15:50.338002+00,LISTEN force_exit
+515457,"",active,Lock,relation,2026-05-09 02:13:59.30592+00,2026-05-09 02:13:59.305921+00,"
+                    SELECT id, strategy_id, nt_position_id, symbol, pos_dir,
+                           status, entry_ts, exit_ts, entry_price, qty
+                    FROM live_trades
+              "
+516607,"",active,Lock,relation,2026-05-09 02:27:28.724959+00,2026-05-09 02:27:28.72496+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+160660,"",idle,Client,ClientRead,2026-05-09 03:03:45.362919+00,2026-05-09 03:03:45.362943+00,COMMIT
+160661,"",idle in transaction,Client,ClientRead,2026-05-09 03:03:03.038836+00,2026-05-09 03:03:03.039101+00,"SELECT symbol, pos_dir FROM live_trades WHERE strategy_id = 's1_vd_v12_bidir_binance_nt' AND status = 'open'"
+555,"",idle,Client,ClientRead,2026-05-09 03:03:12.50987+00,2026-05-09 03:03:22.510342+00,"SELECT strategy_id, entry_price, qty, pnl_usdt FROM live_trades WHERE status='closed' AND exit_ts >= date_trunc('day', now() at time zone 'utc')"
+516608,"",idle,Client,ClientRead,2026-05-09 02:27:51.690156+00,2026-05-09 02:27:51.690162+00,ROLLBACK
+159691,"",idle,Client,ClientRead,2026-05-08 01:15:58.035896+00,2026-05-08 01:15:58.036884+00,COMMIT
+160774,"",idle,Client,ClientRead,2026-05-08 01:23:40.937914+00,2026-05-08 01:23:40.938796+00,COMMIT
+461135,psql,active,Lock,relation,2026-05-08 13:55:27.694091+00,2026-05-08 13:55:27.694092+00,"CREATE INDEX IF NOT EXISTS idx_live_trades_strategy_status
+    ON live_trades (strategy_id, status)
+    WHERE status = 'open';"
+159692,"",idle,Client,ClientRead,,2026-05-08 01:15:51.244787+00,""
+159694,"",idle,Client,ClientRead,2026-05-09 03:03:44.654872+00,2026-05-09 03:03:44.654909+00,COMMIT
+159695,"",idle,Client,ClientRead,2026-05-09 03:01:18.046811+00,2026-05-09 03:01:18.046873+00,ROLLBACK
+462136,nt-v3-cdc-translator,idle,,,2026-05-09 03:03:47.515089+00,2026-05-09 03:03:47.515107+00,COMMIT
+461535,pg_dump,active,Lock,relation,2026-05-08 14:00:00.917156+00,2026-05-08 14:00:00.917156+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+466342,pg_dump,active,Lock,relation,2026-05-08 15:00:00.240177+00,2026-05-08 15:00:00.240179+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+434849,"",active,Lock,relation,2026-05-09 01:14:32.078107+00,2026-05-09 01:14:32.078108+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+510622,"",active,Lock,relation,2026-05-09 01:14:41.197474+00,2026-05-09 01:14:41.197474+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+470744,pg_dump,active,Lock,relation,2026-05-08 16:00:00.252245+00,2026-05-08 16:00:00.252246+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+475056,pg_dump,active,Lock,relation,2026-05-08 17:00:00.279473+00,2026-05-08 17:00:00.279474+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+479360,pg_dump,active,Lock,relation,2026-05-08 18:00:00.310095+00,2026-05-08 18:00:00.310096+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+483645,pg_dump,active,Lock,relation,2026-05-08 19:00:00.340638+00,2026-05-08 19:00:00.340638+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+487960,pg_dump,active,Lock,relation,2026-05-08 20:00:00.365163+00,2026-05-08 20:00:00.365164+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+492267,pg_dump,active,Lock,relation,2026-05-08 21:00:00.394416+00,2026-05-08 21:00:00.394417+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+496542,pg_dump,active,Lock,relation,2026-05-08 22:00:00.428101+00,2026-05-08 22:00:00.428102+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+500858,pg_dump,active,Lock,relation,2026-05-08 23:00:00.462438+00,2026-05-08 23:00:00.462439+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+505172,pg_dump,active,Lock,relation,2026-05-09 00:00:00.493129+00,2026-05-09 00:00:00.493129+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+507317,pg_dump,active,Lock,relation,2026-05-09 00:30:00.528609+00,2026-05-09 00:30:00.52861+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+519377,"",idle,Client,ClientRead,,2026-05-09 03:03:42.492783+00,""
+516622,"",active,Lock,relation,2026-05-09 02:27:28.790246+00,2026-05-09 02:27:28.790246+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+510553,"",active,Lock,relation,2026-05-09 01:14:32.145854+00,2026-05-09 01:14:32.145854+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+510581,"",active,Lock,relation,2026-05-09 01:14:33.845862+00,2026-05-09 01:14:33.845863+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+510566,"",active,Lock,relation,2026-05-09 01:14:32.224903+00,2026-05-09 01:14:32.224904+00,"SELECT   COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count FROM live_trades"
+514390,pg_dump,active,Lock,relation,2026-05-09 02:00:00.601185+00,2026-05-09 02:00:00.601186+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+510605,"",active,Lock,relation,2026-05-09 01:14:41.036105+00,2026-05-09 01:14:41.036107+00,"SELECT   COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count FROM live_trades"
+510595,"",active,Lock,relation,2026-05-09 01:14:41.006269+00,2026-05-09 01:14:41.006269+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+515511,"",active,Lock,relation,2026-05-09 02:13:59.374082+00,2026-05-09 02:13:59.374083+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+515527,"",active,Lock,relation,2026-05-09 02:13:59.684372+00,2026-05-09 02:13:59.684372+00,"SELECT   COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count FROM live_trades"
+516751,"",active,Lock,relation,2026-05-09 02:28:03.021346+00,2026-05-09 02:28:03.021347+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+510621,"",active,Lock,relation,2026-05-09 01:14:41.173928+00,2026-05-09 01:14:41.173929+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+516656,"",active,Lock,relation,2026-05-09 02:27:53.019336+00,2026-05-09 02:27:53.019336+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+518655,"",active,Lock,relation,2026-05-09 02:54:50.647061+00,2026-05-09 02:54:50.647062+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+515564,"",active,Lock,relation,2026-05-09 02:14:14.747869+00,2026-05-09 02:14:14.74787+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+515566,"",active,Lock,relation,2026-05-09 02:14:14.799555+00,2026-05-09 02:14:14.799556+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+516612,"",idle,Client,ClientRead,2026-05-09 02:27:22.952033+00,2026-05-09 02:27:22.952092+00,LISTEN nautilus_events
+515579,"",active,Lock,relation,2026-05-09 02:14:14.870252+00,2026-05-09 02:14:14.870253+00,"SELECT   COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count FROM live_trades"
+515522,"",active,Lock,relation,2026-05-09 02:13:59.439825+00,2026-05-09 02:13:59.439826+00,"SELECT COUNT(*), MAX(updated_at) FROM live_trades WHERE updated_at > NOW() - INTERVAL '60 seconds'"
+516613,"",active,Lock,relation,2026-05-09 03:03:42.493341+00,2026-05-09 03:03:42.493342+00,"SELECT id, strategy_id, symbol, venue, side, pos_dir, entry_price, exit_price, qty, entry_ts, exit_ts, entry_ts_ns, exit_ts_ns, pnl_usdt, fee_usdt, status, entry_carry_mult, regime_state, current_pric"
+515631,"",active,Lock,relation,2026-05-09 02:14:43.488791+00,2026-05-09 02:14:43.488792+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+516635,"",active,Lock,relation,2026-05-09 02:27:28.979814+00,2026-05-09 02:27:28.979814+00,"SELECT   COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count FROM live_trades"
+518861,"",active,Lock,relation,2026-05-09 02:57:37.784899+00,2026-05-09 02:57:37.7849+00,"
+                    SELECT
+                      CASE
+                        WHEN COUNT(*) = 0 THEN NULL
+                        ELSE EXTRACT(EPOCH FROM (
+                          NOW() - GREATEST("
+519041,pg_dump,active,Lock,relation,2026-05-09 03:00:00.657789+00,2026-05-09 03:00:00.65779+00,"LOCK TABLE public.commands, public.order_attempts, public.position_snapshots, public.capital_pool, public.capital_pool_config, public.capital_pool_log, public.fills, public.audit_log, public.calibrati"
+28,"",,Activity,BgWriterHibernate,,,""
+32,"",,Activity,ArchiverMain,,,""
+27,"",,Activity,CheckpointerMain,,,""
+30,"",,Activity,WalWriterMain,,,""
