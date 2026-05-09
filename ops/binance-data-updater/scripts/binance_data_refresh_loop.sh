@@ -172,5 +172,38 @@ while true; do
     _stamp_health
   fi
 
+  # ── H:30 — Daily backfill safety net (only at 04:30) ────────────────────
+  # Once-per-24h gap scan + targeted re-fetch. Runs at 04:30 UTC: after the
+  # morning rush (funding 01:00, 1h 02:10, 5m 02:15, 1d 02:45, 6h fires),
+  # before US trading session warmup. Defends against:
+  #   - container restart inside a critical fire window (e.g. 6h candles
+  #     missing today's 00:30 fire because container restarted at 01:16)
+  #   - transient Binance API blips that returned partial data
+  #   - mid-batch crashes that the next regular fire didn't fully recover
+  #
+  # Strategy: scan + report findings, then re-run every critical fetch as
+  # a no-op-when-clean idempotent safety net. fetch_data.py uses ON
+  # CONFLICT DO NOTHING so cost is just the API round-trips when no real
+  # work needed; ~2-5 minutes total runtime for the full re-fetch.
+  if [ "$H" -eq 4 ]; then
+    sleep "$(_sleep_until_next_minute 30)"
+    _log "--- DAILY BACKFILL: pre-scan + re-fetch all critical marketdata ---"
+    # Pre-scan: log gap summary; --report keeps exit 0 so we always proceed.
+    python3 scripts/scan_marketdata_gaps.py --report || true
+    # Re-fetch all critical sources idempotently. If pre-scan was clean
+    # these are pure no-ops (Binance returns the latest candles, every row
+    # already exists, ON CONFLICT DO NOTHING skips them).
+    _run_critical "Daily backfill: 1h futures candles"  scripts/fetch_data.py candles --venue binance -t 1h --all
+    _run_critical "Daily backfill: 5m spot candles"     scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
+    _run_critical "Daily backfill: 6h futures candles"  scripts/fetch_data.py candles --venue binance -t 6h --all
+    _run_critical "Daily backfill: 1d futures candles"  scripts/fetch_data.py candles --venue binance -t 1d --all --days 365
+    _run_critical "Daily backfill: funding rates"       scripts/fetch_data.py funding --venue binance --all
+    # Post-scan: confirm gaps closed (or document remaining as known
+    # delisted/paused symbols that fetch_data can't fix).
+    _log "--- DAILY BACKFILL: post-scan ---"
+    python3 scripts/scan_marketdata_gaps.py --report || true
+    _stamp_health
+  fi
+
   # Loop iterates: next iteration sleeps to the top of the next hour.
 done
