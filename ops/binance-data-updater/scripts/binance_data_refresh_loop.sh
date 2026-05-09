@@ -61,6 +61,12 @@ _sleep_until_next_minute() {
   # If we're past MM in the current hour, the next occurrence is in the next
   # hour. If we're at exactly MM (within 5s) the sleep returns ~0 — caller
   # may end up running back-to-back, which is fine and idempotent.
+  #
+  # The +1s buffer ensures we wake AFTER the boundary, not 1ms before. Without
+  # it, int() truncation can cause a sub-second early wake-up that lands in
+  # the previous hour — making `date +%H` return the wrong hour and breaking
+  # the per-iteration H gates (e.g. funding gated on H=1 would fire when the
+  # iteration was supposed to start at H=2).
   python3 -c "
 import datetime as dt, sys
 mm = int(sys.argv[1])
@@ -68,7 +74,7 @@ now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 target = now.replace(minute=mm, second=0, microsecond=0)
 if target <= now:
     target += dt.timedelta(hours=1)
-print(int((target - now).total_seconds()))
+print(int((target - now).total_seconds()) + 1)
 " "$1"
 }
 
