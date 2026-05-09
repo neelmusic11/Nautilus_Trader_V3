@@ -54,6 +54,7 @@ cd NT-V3
 ./scripts/bootstrap.sh                 # install Docker (Linux) — skip if already installed
 ./scripts/init-secrets.sh              # interactive: passwords, optional Telegram, optional Binance keys
 ./scripts/preflight.sh                 # verify host ports + secret files
+gh auth login                          # one-time — required to download release assets (private repo)
 ./scripts/install-from-release.sh      # downloads pre-built wheel + brings up the stack (~5-10 min)
 ```
 
@@ -66,6 +67,11 @@ the pre-built `nautilus_trader-*.whl` for your architecture (~115 MB), verifies
 its SHA-256 against the release's `SHA256SUMS.txt`, drops it into
 `runner/wheelhouse/<arch>/`, then runs `start.sh` with `NT_CORE_BUILD_MODE=
 release-wheel` — no Rust toolchain or Cython compile required.
+
+> **Auth note**: this repo is private. The script auto-discovers a token
+> from `gh auth token`, then `$GH_TOKEN`, then `$GITHUB_TOKEN`. On a fresh
+> VPS without `gh`: `export GH_TOKEN=ghp_xxxx` (PAT with `repo:read` scope)
+> before running the script.
 
 Full walkthrough: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 

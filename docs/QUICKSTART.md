@@ -391,15 +391,23 @@ The script is idempotent — safe to re-run if anything's missing or perms drift
 ### Recommended: pre-built wheel (no Rust compile)
 
 ```bash
+gh auth login                          # one-time — release assets are private
 ./scripts/install-from-release.sh
 ```
 This is the fast path for end users on fresh machines. The script:
-1. Resolves the latest release tag from `github.com/neelmusic11/Nautilus_Trader_V3` (or honours `TAG=vX.Y.Z`).
-2. Downloads `nautilus_trader-*-manylinux_2_36_<arch>.whl` (~115 MB) into `runner/wheelhouse/<arch>/`.
-3. Verifies the wheel against the release's `SHA256SUMS.txt`.
-4. Sets `NT_CORE_BUILD_MODE=release-wheel` and runs `./scripts/start.sh`.
+1. Resolves a GitHub auth token (in order: `gh auth token`, `$GH_TOKEN`, `$GITHUB_TOKEN`).
+2. Resolves the latest release tag from `github.com/neelmusic11/Nautilus_Trader_V3` (or honours `TAG=vX.Y.Z`).
+3. Downloads `nautilus_trader-*-manylinux_2_36_<arch>.whl` (~115 MB) into `runner/wheelhouse/<arch>/` via the authenticated GitHub asset endpoint.
+4. Verifies the wheel against the release's `SHA256SUMS.txt`.
+5. Sets `NT_CORE_BUILD_MODE=release-wheel` and runs `./scripts/start.sh`.
 
 Total cost: ~30-60 s wheel download + ~3-5 min image builds (no Rust/Cython compile). Re-running the script no-ops the download if the wheel is already on disk and its SHA still matches.
+
+**On a fresh VPS without `gh` CLI**:
+```bash
+export GH_TOKEN=ghp_xxxx               # GitHub PAT with `repo:read` scope
+./scripts/install-from-release.sh
+```
 
 ### Alternative: build from vendored source (developer path)
 
