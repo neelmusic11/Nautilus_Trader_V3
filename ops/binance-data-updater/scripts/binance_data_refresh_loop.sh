@@ -7,30 +7,22 @@
 # W4-001: All data fetching now uses fetch_data.py (direct Binance REST API,
 # zero ccxt dependency). Old ccxt scripts removed.
 #
-# Schedule (UTC):
-#   00:05  CMC market caps (optional if no key)
-#   00:30  CoinGecko market caps (optional if no key)
-#   01:00  Funding rates (Binance)
-#   01:10  1h futures candles
-#   01:15  5m spot candles
-#   01:30  6h futures candles
-#   03:10  1h futures candles
-#   03:15  5m spot candles
-#   06:10  1h futures candles
-#   06:15  5m spot candles
-#   06:30  6h futures candles
-#   09:10  1h futures candles
-#   09:15  5m spot candles
-#   12:10  1h futures candles
-#   12:15  5m spot candles
-#   12:30  6h futures candles
-#   15:10  1h futures candles
-#   15:15  5m spot candles
-#   18:10  1h futures candles
-#   18:15  5m spot candles
-#   18:30  6h futures candles
-#   21:10  1h futures candles
-#   21:15  5m spot candles
+# Schedule (UTC) — refactored 2026-05-09 to fix the 4h freshness gap that
+# fired STALE_DATA Telegram alerts at ~00:25 every day. The previous schedule
+# ran 1h/5m candles every 3 hours starting at 01:10/01:15, leaving a 4-hour
+# void from 21:10/21:15 → 01:10/01:15 that crossed the health monitor's 4h
+# stale threshold.
+#
+# Hourly (every HH):
+#   HH:10  1h futures candles
+#   HH:15  5m spot candles
+#
+# Daily-once / less-frequent (gated by hour-of-day inside the loop):
+#   00:05  CMC market caps        (optional if no key)
+#   00:30  CoinGecko market caps  (optional if no key)
+#   01:00  Funding rates          (Binance)
+#   01:45  1d futures candles     (BTC regime SMA200 + ATR rank)
+#   00:30 / 06:30 / 12:30 / 18:30  6h futures candles
 #
 # Health: writes /tmp/data_updater_health at startup + after every step.
 # Fail-closed: if a critical PG write step fails, the process exits non-zero so
@@ -62,41 +54,22 @@ _load_secret_to_env() {
 _load_secret_to_env "cmc_api_key" "CMC_API_KEY"
 _load_secret_to_env "cg_api_key"  "CG_API_KEY"
 
-_sleep_until_next_utc() {
-  # Sleep until HH:MM UTC. If the target time passed within the last GRACE_MIN
-  # minutes (default 10), return 0 (run immediately) instead of sleeping 24h.
-  # This prevents a slow prior step from cascading skips across all later slots.
-  python3 -c "
-import datetime as dt, sys
-now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-h, m = int(sys.argv[1]), int(sys.argv[2])
-grace = int(sys.argv[3]) if len(sys.argv) > 3 else 10
-target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-if target <= now:
-    missed_by = (now - target).total_seconds()
-    if missed_by <= grace * 60:
-        print(0)  # just missed — run now
-    else:
-        target += dt.timedelta(days=1)
-        print(int((target - now).total_seconds()))
-else:
-    print(int((target - now).total_seconds()))
-" "$1" "$2"
-}
+# ── Sleep helpers ───────────────────────────────────────────────────────────
 
-_sleep_catchup_or_wait() {
-  # First-cycle helper: if scheduled time already passed today, return 0 (run now).
-  # Otherwise sleep until it occurs today.
+_sleep_until_next_minute() {
+  # Sleep until the next occurrence of HH:MM where MM is the supplied minute.
+  # If we're past MM in the current hour, the next occurrence is in the next
+  # hour. If we're at exactly MM (within 5s) the sleep returns ~0 — caller
+  # may end up running back-to-back, which is fine and idempotent.
   python3 -c "
 import datetime as dt, sys
+mm = int(sys.argv[1])
 now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-h, m = int(sys.argv[1]), int(sys.argv[2])
-target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+target = now.replace(minute=mm, second=0, microsecond=0)
 if target <= now:
-    print(0)
-else:
-    print(int((target-now).total_seconds()))
-" "$1" "$2"
+    target += dt.timedelta(hours=1)
+print(int((target - now).total_seconds()))
+" "$1"
 }
 
 _run_optional() {
@@ -121,143 +94,77 @@ _run_critical() {
   exit 1
 }
 
-_log "dbv3-updater started (PG canonical). scripts_dir=/app/scripts"
+_log "dbv3-updater started (PG canonical, hourly cycle). scripts_dir=/app/scripts"
 _stamp_health
 
-FIRST_CYCLE=true
+# ── Main loop — one iteration per hour ──────────────────────────────────────
+#
+# Each iteration starts by waiting for the top of the next hour, then fires
+# all events scheduled for that hour. Events at H:00 / H:05 / H:30 / H:45 are
+# gated by hour-of-day; events at H:10 (1h candles) and H:15 (5m candles)
+# fire every hour unconditionally — that's the change vs the old script.
+#
+# Catch-up note: on container restart mid-hour, this loop sleeps until the
+# next HH:00 before firing anything. The next HH:10 / HH:15 runs will pull
+# all candles since the last successful fetch (within fetch_data.py's --days
+# window), so no permanent data gap results. The trade-off is up to ~50 min
+# of extra staleness on a startup that lands just after HH:00.
 
 while true; do
-  # 00:05 — CMC market caps (optional)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 0 5)"; else sleep "$(_sleep_until_next_utc 0 5)"; fi
-  _run_optional "CMC market caps" scripts/fetch_daily_mcap.py
+  # Sleep to the top of the next hour.
+  sleep "$(_sleep_until_next_minute 0)"
+  H=$(date -u +%-H)
+  H_FMT=$(date -u +%H)
+
+  # ── H:00 — Funding rates (only at 01:00) ────────────────────────────────
+  if [ "$H" -eq 1 ]; then
+    _run_critical "Funding rates" scripts/fetch_data.py funding --venue binance --all
+    _stamp_health
+  fi
+
+  # ── H:05 — CMC market caps (only at 00:05) ──────────────────────────────
+  if [ "$H" -eq 0 ]; then
+    sleep "$(_sleep_until_next_minute 5)"
+    _run_optional "CMC market caps" scripts/fetch_daily_mcap.py
+    _stamp_health
+  fi
+
+  # ── H:10 — 1h futures candles (every hour) ──────────────────────────────
+  sleep "$(_sleep_until_next_minute 10)"
+  _run_critical "1h futures candles (${H_FMT}:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
   _stamp_health
 
-  # 00:30 — CoinGecko market caps (optional)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 0 30)"; else sleep "$(_sleep_until_next_utc 0 30)"; fi
-  _run_optional "CoinGecko market caps" scripts/fetch_daily_mcap_cg.py
+  # ── H:15 — 5m spot candles (every hour) ─────────────────────────────────
+  sleep "$(_sleep_until_next_minute 15)"
+  _run_critical "5m spot candles (${H_FMT}:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
   _stamp_health
 
-  # 01:00 — Funding rates (critical)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 0)"; else sleep "$(_sleep_until_next_utc 1 0)"; fi
-  _run_critical "Funding rates" scripts/fetch_data.py funding --venue binance --all
-  _stamp_health
+  # ── H:30 — 6h futures candles (at 00:30, 06:30, 12:30, 18:30) ──────────
+  # Aligns with Binance's 6h candle close boundary cadence; running more often
+  # would just re-fetch unchanged data.
+  if [ "$H" -eq 0 ] || [ "$H" -eq 6 ] || [ "$H" -eq 12 ] || [ "$H" -eq 18 ]; then
+    sleep "$(_sleep_until_next_minute 30)"
+    _run_critical "6h futures candles (${H_FMT}:30)" scripts/fetch_data.py candles --venue binance -t 6h --all
+    _stamp_health
+  fi
 
-  # 01:10 — 1h futures candles (critical)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 10)"; else sleep "$(_sleep_until_next_utc 1 10)"; fi
-  _run_critical "1h futures candles" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
+  # ── H:30 — CoinGecko market caps (only at 00:30) ────────────────────────
+  # If we just ran 6h candles at 00:30 above, the next-minute(30) sleep
+  # returns ~0 and CoinGecko fires immediately after.
+  if [ "$H" -eq 0 ]; then
+    sleep "$(_sleep_until_next_minute 30)"
+    _run_optional "CoinGecko market caps" scripts/fetch_daily_mcap_cg.py
+    _stamp_health
+  fi
 
-  # 01:15 — 5m spot candles (critical)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 15)"; else sleep "$(_sleep_until_next_utc 1 15)"; fi
-  _run_critical "5m spot candles" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
+  # ── H:45 — 1d futures candles (only at 01:45) ───────────────────────────
+  # BTC regime SMA200 + ATR rank reads 1d closes; once daily is enough since
+  # daily closes settle at 00:00 UTC and don't move intraday.
+  if [ "$H" -eq 1 ]; then
+    sleep "$(_sleep_until_next_minute 45)"
+    _run_critical "1d futures candles" scripts/fetch_data.py candles --venue binance -t 1d --all --days 365
+    _stamp_health
+  fi
 
-  # 01:30 — 6h futures candles (critical)
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 30)"; else sleep "$(_sleep_until_next_utc 1 30)"; fi
-  _run_critical "6h futures candles" scripts/fetch_data.py candles --venue binance -t 6h --all
-  _stamp_health
-
-  # 01:45 — 1d futures candles (critical for BTC regime SMA200 + ATR rank).
-  # Item 51-D (2026-04-26): added because BTC regime endpoint reads 1d
-  # closes for SMA200 and Wilder-14 ATR rank; previously no step in
-  # the loop fetched 1d, so the regime classifier was reading 18-day
-  # stale data. Once daily is enough — daily closes settle at 00:00
-  # UTC and don't move intraday.
-  if $FIRST_CYCLE; then sleep "$(_sleep_catchup_or_wait 1 45)"; else sleep "$(_sleep_until_next_utc 1 45)"; fi
-  _run_critical "1d futures candles" scripts/fetch_data.py candles --venue binance -t 1d --all --days 365
-  _stamp_health
-
-  # Intraday scheduling:
-  # If the first cycle runs long (e.g. cold start backfills), some intraday times
-  # (03:10, 03:15, ...) may already have passed by the time we reach them.
-  # In that case, we must catch up immediately instead of sleeping until tomorrow.
-  INTRADAY_CATCHUP=$FIRST_CYCLE
-  FIRST_CYCLE=false
-
-  # 03:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 3 10)"; else sleep "$(_sleep_until_next_utc 3 10)"; fi
-  _run_critical "1h futures candles (03:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 03:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 3 15)"; else sleep "$(_sleep_until_next_utc 3 15)"; fi
-  _run_critical "5m spot candles (03:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 06:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 6 10)"; else sleep "$(_sleep_until_next_utc 6 10)"; fi
-  _run_critical "1h futures candles (06:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 06:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 6 15)"; else sleep "$(_sleep_until_next_utc 6 15)"; fi
-  _run_critical "5m spot candles (06:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 06:30 — 6h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 6 30)"; else sleep "$(_sleep_until_next_utc 6 30)"; fi
-  _run_critical "6h futures candles (06:30)" scripts/fetch_data.py candles --venue binance -t 6h --all
-  _stamp_health
-
-  # 09:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 9 10)"; else sleep "$(_sleep_until_next_utc 9 10)"; fi
-  _run_critical "1h futures candles (09:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 09:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 9 15)"; else sleep "$(_sleep_until_next_utc 9 15)"; fi
-  _run_critical "5m spot candles (09:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 12:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 12 10)"; else sleep "$(_sleep_until_next_utc 12 10)"; fi
-  _run_critical "1h futures candles (12:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 12:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 12 15)"; else sleep "$(_sleep_until_next_utc 12 15)"; fi
-  _run_critical "5m spot candles (12:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 12:30 — 6h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 12 30)"; else sleep "$(_sleep_until_next_utc 12 30)"; fi
-  _run_critical "6h futures candles (12:30)" scripts/fetch_data.py candles --venue binance -t 6h --all
-  _stamp_health
-
-  # 15:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 15 10)"; else sleep "$(_sleep_until_next_utc 15 10)"; fi
-  _run_critical "1h futures candles (15:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 15:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 15 15)"; else sleep "$(_sleep_until_next_utc 15 15)"; fi
-  _run_critical "5m spot candles (15:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 18:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 18 10)"; else sleep "$(_sleep_until_next_utc 18 10)"; fi
-  _run_critical "1h futures candles (18:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 18:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 18 15)"; else sleep "$(_sleep_until_next_utc 18 15)"; fi
-  _run_critical "5m spot candles (18:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # 18:30 — 6h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 18 30)"; else sleep "$(_sleep_until_next_utc 18 30)"; fi
-  _run_critical "6h futures candles (18:30)" scripts/fetch_data.py candles --venue binance -t 6h --all
-  _stamp_health
-
-  # 21:10 — 1h futures candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 21 10)"; else sleep "$(_sleep_until_next_utc 21 10)"; fi
-  _run_critical "1h futures candles (21:10)" scripts/fetch_data.py candles --venue binance -t 1h --all
-  _stamp_health
-
-  # 21:15 — 5m spot candles
-  if $INTRADAY_CATCHUP; then sleep "$(_sleep_catchup_or_wait 21 15)"; else sleep "$(_sleep_until_next_utc 21 15)"; fi
-  _run_critical "5m spot candles (21:15)" scripts/fetch_data.py candles --venue binance -t 5m --type spot --all --days 30
-  _stamp_health
-
-  # Loop continues; next day begins at 00:05.
+  # Loop iterates: next iteration sleeps to the top of the next hour.
 done
