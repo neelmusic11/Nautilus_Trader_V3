@@ -252,11 +252,23 @@ def _scan_target(cur, t: Target) -> TargetResult:
 
 
 def _connect():
-    # Same env-var contract as fetch_data.py / pg_sync.py
+    """Same env-var contract as fetch_data.py / pg_sync.py: prefer
+    `PG_MARKETDATA_DSN_FILE` (Docker secret path), then `PG_MARKETDATA_DSN`
+    (literal DSN), then `DATABASE_URL`, then discrete `POSTGRES_*` envs."""
+    # 1. Docker-secret-style file pointer
+    dsn_file = os.environ.get("PG_MARKETDATA_DSN_FILE")
+    if dsn_file and os.path.isfile(dsn_file):
+        with open(dsn_file, "r", encoding="utf-8") as fh:
+            dsn = fh.read().strip()
+        if dsn:
+            return psycopg2.connect(dsn, connect_timeout=10)
+
+    # 2. Literal DSN env var
     dsn = os.environ.get("PG_MARKETDATA_DSN") or os.environ.get("DATABASE_URL")
     if dsn:
         return psycopg2.connect(dsn, connect_timeout=10)
-    # Fallback to discrete env
+
+    # 3. Discrete POSTGRES_* env vars
     return psycopg2.connect(
         host=os.environ["POSTGRES_HOST"],
         port=int(os.environ.get("POSTGRES_PORT", "5432")),
