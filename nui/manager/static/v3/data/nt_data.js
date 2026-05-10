@@ -242,6 +242,10 @@ window.NTStore = {
   // ─── Login state + access token ───────────────────────────────────────────
   var _accessToken = null;
   var _refreshToken = null;
+  // DP-10: monotonic counter; each fetchEquity call increments before fetch,
+  // and only commits if the counter hasn't advanced by the time the response
+  // arrives (drops stale responses from slow range switches).
+  var _equitySeq = 0;
 
   function hideLoginOverlay() {
     var o = document.getElementById("login-overlay");
@@ -699,7 +703,8 @@ window.NTStore = {
         var parsed = Date.parse(t.last_price_ts);
         if (!isNaN(parsed)) lastPriceMs = parsed;
       }
-      var staleSecs = lastPriceMs != null ? Math.max(0, (Date.now() - lastPriceMs) / 1000) : null;
+      var ageSecs   = lastPriceMs != null ? (Date.now() - lastPriceMs) / 1000 : null;
+      var staleSecs = (ageSecs == null || ageSecs < -5) ? null : Math.max(0, ageSecs);
       return {
         sym:   String(t.symbol || t.instrument_id || "—"),
         strat: _codeForStrategy(t.strategy_id),
@@ -1019,6 +1024,13 @@ window.NTStore = {
     return out;
   }
 
+  // DP-33: __NUI namespace — single non-enumerable property; shims for
+  // backwards-compatible access to the old window._ntForceUpdate pattern.
+  Object.defineProperty(window, "__NUI", {
+    value: {},
+    writable: false, configurable: false, enumerable: false,
+  });
+
   // ─── Global store ──────────────────────────────────────────────────────────
   window.NTData = {
     loading:        true,
@@ -1102,17 +1114,24 @@ window.NTStore = {
       }).then(_afterCmd(sid, "force exit"));
     },
 
-    killSwitch: function () {
-      // Use /api/v1/risk/set-state with state="HALTED" across all strategies,
-      // or rely on a dedicated kill switch endpoint if present.
-      var sids = (window.NTStore.strategies || []).map(function (s) { return s.id; });
-      return Promise.all(sids.map(function (sid) {
-        return apiFetch("/api/v1/risk/set-state", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({strategy_id: sid, state: "HALTED"}),
-        }).catch(function (e) { console.warn("[kill] failed for " + sid, e); });
-      })).then(function () { _toast("Kill switch armed", sids.length + " strategies → HALTED", "neg"); fetchAllData(); });
+    // DP-14: atomic kill switch — single POST to /api/v1/kill-switch replaces
+    // per-strategy fan-out. Backend applies halt transactionally and returns
+    // {halted_count}. Optional mode param: "halt" (default) or "halt_flat".
+    killSwitch: function (mode) {
+      return apiFetch("/api/v1/kill-switch", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({mode: mode || "halt"}),
+      }).then(function (r) { return r.json(); })
+        .then(function (d) {
+          var n = (d && d.halted_count) || "?";
+          _toast("Kill switch armed", n + " strategies → HALTED", "neg");
+          fetchAllData();
+        })
+        .catch(function (e) {
+          console.error("[kill] atomic kill-switch failed:", e);
+          _toast("Kill switch FAILED", String(e && e.message || e), "neg", 10000);
+        });
     },
 
     addLock: function (sid, pair, hours, reason) {
@@ -1140,21 +1159,9 @@ window.NTStore = {
       }).then(function () { _toast("Notification · " + key, enabled ? "enabled" : "disabled", "info"); });
     },
 
-    // Kill-switch FLAT — fan-out forceExit across every running strategy,
-    // then arm the kill switch. Used by the "Flat now" button in the kill
-    // banner and by the kill-banner second-confirmation flow.
+    // DP-14: flat+halt in one atomic backend call (mode="halt_flat").
     killSwitchFlat: function () {
-      var strategies = (window.NTStore && NTStore.strategies) || [];
-      var running = strategies.filter(function (s) { return s.status === "running" || s.status === "paused"; });
-      if (running.length === 0) { _toast("Flat now", "No running strategies", "warn"); return Promise.resolve(); }
-      var flats = running.map(function (s) {
-        return NTBus.forceExit(s.id, "all", "market")
-          .catch(function (e) { console.warn("[flat] " + s.id, e); });
-      });
-      return Promise.all(flats).then(function () {
-        _toast("FLAT NOW", running.length + " strategies → market-close · arming kill switch", "neg", 8000);
-        return NTBus.killSwitch();
-      });
+      return NTBus.killSwitch("halt_flat");
     },
 
     // Reset kill switch — move every strategy back to ACTIVE risk state.
@@ -1271,6 +1278,31 @@ window.NTStore = {
     },
 
     refreshData: function () { return fetchAllData(); },
+
+    // DP-10: on-demand equity detail fetch for the drill-down chart.
+    // Returns a promise resolving to {values, timestamps, isHourly} or null.
+    // _equitySeq guards against stale responses from slow range changes.
+    fetchEquity: function (sid, range) {
+      var seq = ++_equitySeq;
+      var limit = range === "1D" ? 96 : range === "1W" ? 168 : 360;
+      var isHourly = (range === "1W" || range === "1M");
+      var url = "/api/v1/strategies/" + encodeURIComponent(sid) +
+                "/equity?limit=" + limit + (isHourly ? "&interval=60" : "");
+      return apiFetch(url)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (seq !== _equitySeq) return null;
+          var arr = (d && Array.isArray(d.snapshots)) ? d.snapshots
+                  : Array.isArray(d) ? d : [];
+          if (!arr.length) return null;
+          var values = arr.map(function (x) { return _num(x.equity) || 0; });
+          var timestamps = arr.map(function (x) { return x.ts || x.timestamp || null; });
+          window.NTStore.equity = window.NTStore.equity || {};
+          window.NTStore.equity[sid] = values;
+          return { values: values, timestamps: timestamps, isHourly: isHourly };
+        })
+        .catch(function () { return null; });
+    },
 
     // Item 46/48: re-seed the live-logs buffer (e.g. on Logs page mount).
     refreshLogs: function () { return _seedLogBuffer(); },
@@ -1526,6 +1558,27 @@ window.NTStore = {
     };
   }
 
+  // DP-32: targeted slice fetches — used by SSE event handlers to refresh only
+  // the data that changed, avoiding a full 30-endpoint fetchAllData on every event.
+  function _fetchPortfolioSlice() {
+    return Promise.all([
+      apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); }).then(_applyPortfolio).catch(function () {}),
+      apiFetch("/api/v1/positions").then(function (r) { return r.json(); })
+        .then(function (d) { if (d && Array.isArray(d.positions)) window.NTStore.positions = d.positions.map(_transformPosition); })
+        .catch(function () {}),
+    ]).then(function () { if (window._ntForceUpdate) window._ntForceUpdate(); });
+  }
+
+  function _fetchRiskSlice() {
+    return Promise.all([
+      apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {}; }),
+      apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {}; }),
+    ]).then(function (arr) {
+      window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
+      if (window._ntForceUpdate) window._ntForceUpdate();
+    }).catch(function () {});
+  }
+
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
     var jobs = [
@@ -1570,7 +1623,7 @@ window.NTStore = {
       // ── Risk limits (maxNotional, maxPosSize, maxOrdersMin per strategy) ─
       apiFetch("/api/v1/risk/max-notionals").then(function (r) { return r.json(); })
         .then(function (d) {
-          var rows = (d && d.limits) || (Array.isArray(d) ? d : []);
+          var rows = (d && (d.limits || d.strategies)) || (Array.isArray(d) ? d : []);
           rows.forEach(function (r) {
             _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
             Object.assign(_riskLimits[r.strategy_id], {
@@ -1583,7 +1636,7 @@ window.NTStore = {
 
       apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); })
         .then(function (d) {
-          var rows = (d && d.utilization) || (Array.isArray(d) ? d : []);
+          var rows = (d && (d.utilization || d.strategies)) || (Array.isArray(d) ? d : []);
           rows.forEach(function (r) {
             _riskRateUtil[r.strategy_id] = {orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || 0};
             _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
@@ -1646,6 +1699,14 @@ window.NTStore = {
           Object.keys(existing).forEach(function (k) { if (!(k in out)) out[k] = existing[k]; });
           window.NTStore.notifSettings = out;
         }).catch(function (e) { console.warn("[NTData] notif/config:", e.message); }),
+
+      // DP-30: command metrics — exposes stuck_commands list to the Admin panel
+      apiFetch("/api/v1/admin/command_metrics").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d) return;
+          window.NTStore.commandMetrics = d;
+          window.NTStore.stuckCommands = (d && d.stuck_commands) || [];
+        }).catch(function () { window.NTStore.stuckCommands = []; }),
 
       // ── nui_metadata (real, not NTStore.nuiMetadata) ───────────────────
       apiFetch("/api/v1/admin/nui_metadata").then(function (r) { return r.json(); })
@@ -1933,21 +1994,15 @@ window.NTStore = {
               s.pnl7dPct       = _num(p.profit_7d_pct) || 0;
               s.pnlMtd         = _num(p.profit_mtd) || _num(p.pnl_mtd) || 0;
               s.trades         = _num(p.trade_count) || _num(p.total_trades) || 0;
+              // DP-08: read sharpe/mdd/calmar from /profit (correct endpoint)
+              s.sharpe         = _num(p.sharpe) || 0;
+              s.mdd            = _num(p.max_drawdown) || 0;
+              s.calmar         = _num(p.calmar) || 0;
             })
             .catch(function () {})
         );
-        perStratJobs.push(
-          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/stats")
-            .then(function (r) { return r.json(); })
-            .then(function (p) {
-              var s = (window.NTStore.strategies || []).find(function (x) { return x.id === sid; });
-              if (!s) return;
-              s.sharpe = _num(p.sharpe) || 0;
-              s.mdd    = _num(p.max_drawdown) || _num(p.mdd) || s.mdd || 0;
-              s.calmar = _num(p.calmar) || 0;
-            })
-            .catch(function () {})
-        );
+        // DP-08: /stats perStratJob removed — /stats returns exit_reasons only,
+        // never contained sharpe/mdd/calmar. Those now come from /profit above.
         perStratJobs.push(
           apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/trades?status=closed&limit=50")
             .then(function (r) { return r.json(); })
@@ -1976,26 +2031,21 @@ window.NTStore = {
             .catch(function () {})
         );
 
-        // ── Equity curve (real data for sparklines + detail chart) ─────
+        // ── Equity sparkline (120-point, 1D range, feeds overview cards) ──
+        // DP-10: backend now returns {"snapshots":[...]} shape. Write to
+        // equityRaw (sparkline) only; detail chart uses fetchEquity() below.
         perStratJobs.push(
           apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/equity?limit=120")
             .then(function (r) { return r.json(); })
-            .then(function (arr) {
-              if (!Array.isArray(arr) || !arr.length) return;
-              // Item 43: backend (manager.py:1479) already returns rows in
-              // ASC time order (queries DESC then reverses server-side).
-              // The previous .reverse() here flipped them back to DESC,
-              // so the chart plotted newest-on-left / oldest-on-right while
-              // the dated x-axis labelled left-edge as oldest. Operator saw
-              // a curve sloping the wrong way and called the chart "blank /
-              // not updating" because the latest equity value sat at the
-              // beginning of the rendered series instead of the right edge.
+            .then(function (d) {
+              var arr = (d && Array.isArray(d.snapshots)) ? d.snapshots
+                      : Array.isArray(d) ? d : [];
+              if (!arr.length) return;
               var values = arr.map(function (x) { return _num(x.equity) || 0; });
-              window.NTStore.equity = window.NTStore.equity || {};
-              window.NTStore.equity[sid] = values;
-              // Also map by code (NTStore.equity access uses s.id in PortfolioPage)
+              window.NTStore.equityRaw = window.NTStore.equityRaw || {};
+              window.NTStore.equityRaw[sid] = values;
               var code = _sidToCode[sid];
-              if (code) window.NTStore.equity[code] = values;
+              if (code) window.NTStore.equityRaw[code] = values;
             }).catch(function () {})
         );
 
@@ -2108,6 +2158,14 @@ window.NTStore = {
       // INT-015: allSettled here too — same rationale.
       return Promise.allSettled(perStratJobs);
     }).then(function () {
+      // DP-07: Recompute summary PnL after per-strategy /profit fetches settle
+      var _sum = window.NTStore.summary || {};
+      _sum.aggPnlToday = (window.NTStore.strategies || [])
+        .reduce(function (a, x) { return a + (x.pnlToday || 0); }, 0);
+      _sum.aggPnl7d = (window.NTStore.strategies || [])
+        .reduce(function (a, x) { return a + (x.pnl7d || 0); }, 0);
+      window.NTStore.summary = _sum;
+
       // ── Recompute per-strategy open-position counts + reconcile counts ─────
       // REAL data: derived from NTStore.positions (populated from /portfolio.open_trades).
       // This removes the hard-coded zero recon counts from the transform.
@@ -2331,14 +2389,15 @@ window.NTStore = {
       } catch (_e) {}
     });
 
-    // Order + position changes — refresh data
-    _sseSource.addEventListener("order_event",        function () { fetchAllData(); });
-    _sseSource.addEventListener("position_changed",   function () { fetchAllData(); });
-    _sseSource.addEventListener("position_adjusted",  function () { fetchAllData(); });
-    _sseSource.addEventListener("trade_update",       function () { fetchAllData(); });
-    _sseSource.addEventListener("trade_entry",        function () { fetchAllData(); });
-    _sseSource.addEventListener("trade_exit",         function () { fetchAllData(); });
-    _sseSource.addEventListener("equity_update",      function () { fetchAllData(); });
+    // DP-32: targeted slice fetches on position/trade events — avoids full
+    // fetchAllData (30+ endpoints) on every SSE tick.
+    _sseSource.addEventListener("order_event",        function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("position_changed",   function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("position_adjusted",  function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("trade_update",       function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("trade_entry",        function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("trade_exit",         function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("equity_update",      function () { _fetchPortfolioSlice(); });
 
     // Component state
     _sseSource.addEventListener("component_state", function (e) {
@@ -2370,8 +2429,8 @@ window.NTStore = {
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
-    _sseSource.addEventListener("kill_switch_ack", function () { fetchAllData(); });
-    _sseSource.addEventListener("force_exit_ack",  function () { fetchAllData(); });
+    _sseSource.addEventListener("kill_switch_ack", function () { _fetchRiskSlice(); });
+    _sseSource.addEventListener("force_exit_ack",  function () { _fetchPortfolioSlice(); });
 
     // Account + funding + index
     _sseSource.addEventListener("account_state", function (e) {
@@ -2396,7 +2455,7 @@ window.NTStore = {
 
     // Component + WS health + instrument alerts
     _sseSource.addEventListener("component_alert", function (e) {
-      try { var d = JSON.parse(e.data); NTData._componentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._componentAlerts.unshift(d); if (NTData._componentAlerts.length > 100) NTData._componentAlerts.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("ws_health", function (e) {
       try {
@@ -2407,10 +2466,10 @@ window.NTStore = {
       } catch (_e) {}
     });
     _sseSource.addEventListener("instrument_status", function (e) {
-      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (NTData._instrumentAlerts.length > 100) NTData._instrumentAlerts.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("instrument_alert", function (e) {
-      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._instrumentAlerts.unshift(d); if (NTData._instrumentAlerts.length > 100) NTData._instrumentAlerts.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
 
     // Reconciliation
@@ -2427,7 +2486,7 @@ window.NTStore = {
       try { var d = JSON.parse(e.data); NTData._reconStatus[d.strategy_id || "default"] = d; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("recon_order_event", function (e) {
-      try { var d = JSON.parse(e.data); (NTData._reconOrderEvents = NTData._reconOrderEvents || []).unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._reconOrderEvents = NTData._reconOrderEvents || []; NTData._reconOrderEvents.unshift(d); if (NTData._reconOrderEvents.length > 100) NTData._reconOrderEvents.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
 
     // Risk + queue + pos check
@@ -2444,10 +2503,10 @@ window.NTStore = {
       } catch (_e) {}
     });
     _sseSource.addEventListener("queue_alert", function (e) {
-      try { var d = JSON.parse(e.data); NTData._queueAlerts.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._queueAlerts.unshift(d); if (NTData._queueAlerts.length > 100) NTData._queueAlerts.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("position_check_discrepancy", function (e) {
-      try { var d = JSON.parse(e.data); NTData._posCheckDisc.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._posCheckDisc.unshift(d); if (NTData._posCheckDisc.length > 20) NTData._posCheckDisc.length = 20; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
 
     // INT-014: PG subscriber self-watchdog signals
@@ -2455,13 +2514,9 @@ window.NTStore = {
       try {
         var d = JSON.parse(e.data);
         var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
-        alerts.unshift({
-          t: Date.now(),
-          level: "warn",
-          title: "PG subscriber stale",
-          body: (d.subsystem || "pg_upnl") + " silent " + Math.round(d.last_event_age_s || 0) + "s — reconnect requested",
-          strat: "system",
-        });
+        alerts.unshift({ t: Date.now(), level: "warn", title: "PG subscriber stale",
+          body: (d.subsystem || "pg_upnl") + " silent " + Math.round(d.last_event_age_s || 0) + "s — reconnect requested", strat: "system" });
+        if (alerts.length > 100) alerts.length = 100;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
@@ -2469,13 +2524,9 @@ window.NTStore = {
       try {
         var d = JSON.parse(e.data);
         var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
-        alerts.unshift({
-          t: Date.now(),
-          level: "info",
-          title: "PG subscriber recovered",
-          body: (d.subsystem || "pg_upnl") + " events resumed",
-          strat: "system",
-        });
+        alerts.unshift({ t: Date.now(), level: "info", title: "PG subscriber recovered",
+          body: (d.subsystem || "pg_upnl") + " events resumed", strat: "system" });
+        if (alerts.length > 100) alerts.length = 100;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
@@ -2484,26 +2535,20 @@ window.NTStore = {
       try {
         var d = JSON.parse(e.data);
         var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
-        alerts.unshift({
-          t: Date.now(),
-          level: "error",
-          title: "PG pool saturated",
+        alerts.unshift({ t: Date.now(), level: "error", title: "PG pool saturated",
           body: (d.in_use || 0) + "/" + (d.max || 0) + " in use ("
-              + Math.round((d.saturation || 0) * 100) + "%) for "
-              + (d.streak_ticks || 0) + " checks",
-          strat: "system",
-        });
+            + Math.round((d.saturation || 0) * 100) + "%) for " + (d.streak_ticks || 0) + " checks",
+          strat: "system" });
+        if (alerts.length > 100) alerts.length = 100;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
     _sseSource.addEventListener("pool_recovered", function () {
       try {
         var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
-        alerts.unshift({
-          t: Date.now(), level: "info",
-          title: "PG pool recovered", body: "saturation back below threshold",
-          strat: "system",
-        });
+        alerts.unshift({ t: Date.now(), level: "info", title: "PG pool recovered",
+          body: "saturation back below threshold", strat: "system" });
+        if (alerts.length > 100) alerts.length = 100;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
@@ -2511,30 +2556,28 @@ window.NTStore = {
       try {
         var d = JSON.parse(e.data || "{}");
         var alerts = window.NTStore.alerts || (window.NTStore.alerts = []);
-        alerts.unshift({
-          t: Date.now(), level: "warn",
-          title: "PG pool recreated", body: d.reason || "watchdog auto-recreate",
-          strat: "system",
-        });
+        alerts.unshift({ t: Date.now(), level: "warn", title: "PG pool recreated",
+          body: d.reason || "watchdog auto-recreate", strat: "system" });
+        if (alerts.length > 100) alerts.length = 100;
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
 
     // Heartbeat + cache + signals + external
     _sseSource.addEventListener("heartbeat_stale", function (e) {
-      try { var d = JSON.parse(e.data); NTData._heartbeatStale.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._heartbeatStale = [d].concat(NTData._heartbeatStale || []); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("heartbeat_recovered", function (e) {
-      try { var d = JSON.parse(e.data); NTData._heartbeatRecovered.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._heartbeatRecovered = [d].concat(NTData._heartbeatRecovered || []); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("cache_integrity_fail", function (e) {
-      try { var d = JSON.parse(e.data); NTData._cacheIntegrityFails.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._cacheIntegrityFails.unshift(d); if (NTData._cacheIntegrityFails.length > 20) NTData._cacheIntegrityFails.length = 20; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("signal_event", function (e) {
-      try { var d = JSON.parse(e.data); NTData._signalEvents.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._signalEvents.unshift(d); if (NTData._signalEvents.length > 20) NTData._signalEvents.length = 20; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
     _sseSource.addEventListener("external_order", function (e) {
-      try { var d = JSON.parse(e.data); NTData._externalOrders.unshift(d); if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try { var d = JSON.parse(e.data); NTData._externalOrders.unshift(d); if (NTData._externalOrders.length > 20) NTData._externalOrders.length = 20; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
     });
 
     // Log events (append to last-200 rolling buffer).
@@ -2588,12 +2631,26 @@ window.NTStore = {
   // (NTBus is fully initialised below; we just stash the helper now and
   //  re-export it properly in the main NTBus block to keep it in sync.)
 
+  // DP-15: store timer handle so callers can clear it (e.g. visibilitychange).
+  NTData._fetchTimer = null;
+
   // ─── Boot ──────────────────────────────────────────────────────────────────
   function bootApp() {
     fetchAllData().then(function () {
       connectSSE();
       _seedLogBuffer();
-      setInterval(fetchAllData, 30000);
+      if (NTData._fetchTimer) clearInterval(NTData._fetchTimer);
+      NTData._fetchTimer = setInterval(fetchAllData, 30000);
+    });
+    // DP-21: pause poll when tab is backgrounded; resume + immediate fetch on focus.
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") {
+        if (NTData._fetchTimer) { clearInterval(NTData._fetchTimer); NTData._fetchTimer = null; }
+      } else {
+        fetchAllData();
+        if (NTData._fetchTimer) clearInterval(NTData._fetchTimer);
+        NTData._fetchTimer = setInterval(fetchAllData, 30000);
+      }
     });
   }
 

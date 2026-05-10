@@ -399,6 +399,9 @@ If disk is > 95%:
 **Trigger:** Monthly rotation schedule, suspected secret compromise, or
 after a team member with dashboard access leaves.
 
+> See also: [`docs/SESSION_AND_PASSWORD.md`](../SESSION_AND_PASSWORD.md) for
+> full session lifecycle, password setup, and cookie/token reference.
+>
 > **Effect:** all existing sessions are immediately invalidated. All logged-in
 > browsers will see "session expired" and must log in again.
 
@@ -406,7 +409,7 @@ after a team member with dashboard access leaves.
 
 ```bash
 # 1. Generate new secret
-openssl rand -base64 48 > secrets/jwt_secret.secret
+openssl rand -base64 48 > secrets/nautilus_ui_secret.secret
 
 # 2. Restart manager only (Postgres keeps running)
 docker compose restart manager

@@ -39,6 +39,11 @@ def compute_pnl_decomposition(
     order).  This is correct for non-pyramiding strategies that hold at most
     one position per symbol at a time.
 
+    IMPORTANT — fills table is dead code in NT-V3 (zero write path confirmed
+    2026-05-10, observation 8331).  This function ALWAYS returns `_empty` with
+    n_trades=0; the UNION ALL SQL is never executed.  Slippage will read 0.0
+    until the ClickHouse fills layer (Phase 9) is wired in.
+
     NOTE: funding_drag is always 0 here — funding payment data is captured at
     the ClickHouse microstructure layer (Phase 9).  The `funding_drag_partial`
     flag must be surfaced in the UI as "N/A — pending Phase 9".
@@ -60,51 +65,75 @@ def compute_pnl_decomposition(
     with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
             """
-            -- FIFO pairing: match entry fill #n with exit fill #n per symbol.
-            -- Correct for non-pyramiding strategies.  Do NOT join on symbol alone
-            -- (cartesian product when a symbol is traded multiple times).
-            WITH ranked_entries AS (
-                SELECT
-                    f.id,
-                    f.symbol,
-                    f.fill_price,
-                    f.fill_qty,
-                    f.exchange_fee,
-                    f.fill_ts,
-                    oa.signal_price,
-                    oa.estimated_fee,
-                    ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
+            -- DP-25: UNION ALL LONG + SHORT pairing.
+            -- LONG : buy entry, sell exit.
+            -- SHORT: sell entry, buy exit.
+            -- FIFO within each direction × symbol bucket (ROW_NUMBER order by fill_ts).
+            -- Slippage sign convention: negative = adverse (we paid more / received less).
+            --   LONG entry slip  = (fill_price - signal_price) * qty  [negative when fill > signal]
+            --   LONG exit  slip  = (signal_price - fill_price) * qty  [negative when fill < signal]
+            --   SHORT entry slip = (signal_price - fill_price) * qty  [negative when fill < signal]
+            --   SHORT exit  slip = (fill_price - signal_price) * qty  [negative when fill > signal]
+            WITH long_entries AS (
+                SELECT f.symbol, f.fill_price, f.fill_qty, f.exchange_fee, f.fill_ts,
+                       oa.signal_price,
+                       ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
                 FROM fills f
                 JOIN order_attempts oa ON oa.id = f.order_attempt_id
-                WHERE f.strategy_id = %(sid)s
-                  AND f.side        = 'buy'
+                WHERE f.strategy_id = %(sid)s AND f.side = 'buy'
                   AND f.fill_ts BETWEEN %(start)s AND %(end)s
             ),
-            ranked_exits AS (
-                SELECT
-                    f.id,
-                    f.symbol,
-                    f.fill_price,
-                    f.fill_qty,
-                    f.exchange_fee,
-                    f.fill_ts,
-                    oa.signal_price,
-                    ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
+            long_exits AS (
+                SELECT f.symbol, f.fill_price, f.fill_qty, f.exchange_fee, f.fill_ts,
+                       oa.signal_price,
+                       ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
                 FROM fills f
                 JOIN order_attempts oa ON oa.id = f.order_attempt_id
-                WHERE f.strategy_id = %(sid)s
-                  AND f.side        = 'sell'
+                WHERE f.strategy_id = %(sid)s AND f.side = 'sell'
                   AND f.fill_ts BETWEEN %(start)s AND %(end)s
+            ),
+            short_entries AS (
+                SELECT f.symbol, f.fill_price, f.fill_qty, f.exchange_fee, f.fill_ts,
+                       oa.signal_price,
+                       ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
+                FROM fills f
+                JOIN order_attempts oa ON oa.id = f.order_attempt_id
+                WHERE f.strategy_id = %(sid)s AND f.side = 'sell'
+                  AND f.fill_ts BETWEEN %(start)s AND %(end)s
+            ),
+            short_exits AS (
+                SELECT f.symbol, f.fill_price, f.fill_qty, f.exchange_fee, f.fill_ts,
+                       oa.signal_price,
+                       ROW_NUMBER() OVER (PARTITION BY f.symbol ORDER BY f.fill_ts) AS rn
+                FROM fills f
+                JOIN order_attempts oa ON oa.id = f.order_attempt_id
+                WHERE f.strategy_id = %(sid)s AND f.side = 'buy'
+                  AND f.fill_ts BETWEEN %(start)s AND %(end)s
+            ),
+            paired AS (
+                SELECT
+                    le.exchange_fee + lx.exchange_fee                       AS total_fee,
+                    (le.fill_price  - le.signal_price) * le.fill_qty        AS entry_slip,
+                    (lx.signal_price - lx.fill_price)  * lx.fill_qty        AS exit_slip,
+                    (lx.fill_price  - le.fill_price)   * le.fill_qty        AS gross_pnl
+                FROM long_entries le
+                JOIN long_exits lx ON lx.symbol = le.symbol AND lx.rn = le.rn
+                UNION ALL
+                SELECT
+                    se.exchange_fee + sx.exchange_fee                       AS total_fee,
+                    (se.signal_price - se.fill_price) * se.fill_qty         AS entry_slip,
+                    (sx.fill_price  - sx.signal_price) * sx.fill_qty        AS exit_slip,
+                    (se.fill_price  - sx.fill_price)   * se.fill_qty        AS gross_pnl
+                FROM short_entries se
+                JOIN short_exits sx ON sx.symbol = se.symbol AND sx.rn = se.rn
             )
             SELECT
-                SUM(e.exchange_fee + ex.exchange_fee)                   AS total_fees,
-                SUM((e.fill_price  - e.signal_price)  * e.fill_qty)    AS entry_slippage,
-                SUM((ex.signal_price - ex.fill_price) * ex.fill_qty)   AS exit_slippage,
-                SUM((ex.fill_price - e.fill_price)    * e.fill_qty)    AS gross_pnl,
-                COUNT(*)                                                AS n_trades
-            FROM ranked_entries e
-            JOIN ranked_exits ex
-              ON ex.symbol = e.symbol AND ex.rn = e.rn
+                SUM(total_fee)   AS total_fees,
+                SUM(entry_slip)  AS entry_slippage,
+                SUM(exit_slip)   AS exit_slippage,
+                SUM(gross_pnl)   AS gross_pnl,
+                COUNT(*)         AS n_trades
+            FROM paired
             """,
             {"sid": strategy_id, "start": start, "end": end},
         )

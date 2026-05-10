@@ -28,7 +28,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, AsyncGenerator, Annotated
-from collections import defaultdict
+from collections import defaultdict, deque
 import re
 import struct
 import urllib.request
@@ -263,6 +263,15 @@ _sse_metrics = {
     "subscribers_dropped_total":   0,  # subscriber queues evicted because full
 }
 
+# DP-36: SSE client registry — populated/cleared by sse_generator, read by admin endpoint
+_sse_registry: dict = {"clients": [], "topics": {}}
+_sse_registry_lock = threading.Lock()
+
+# DP-37: monotonic event counter + bounded replay buffer for reconnect recovery
+_sse_event_counter: int = 0          # incremented once per broadcast (on event loop)
+_sse_replay_buffer: deque = deque(maxlen=200)  # last 200 events for Last-Event-ID replay
+_SSE_RETRY_MS: int = 3000            # browser auto-reconnect delay (ms)
+
 # NT-AUDIT-P2-001 — command reaper counters live in commands.py
 # (imported above: _reaper_metrics_lock, _reaper_metrics)
 
@@ -274,6 +283,12 @@ def _broadcast_sse(event_type: str, payload: dict):
     msg = {"type": event_type, "payload": payload, "ts": time.time()}
 
     def _put():
+        # DP-37: stamp a monotonic event ID and snapshot to replay buffer
+        # before touching queues (single writer on event loop — no mutex needed).
+        global _sse_event_counter
+        _sse_event_counter += 1
+        msg["eid"] = _sse_event_counter
+        _sse_replay_buffer.append(dict(msg))
         with _sse_lock:
             for (crit_q, bulk_q) in list(_sse_queues):
                 if msg.get("type") in CRITICAL_SSE_EVENTS:
@@ -304,13 +319,54 @@ def _broadcast_sse(event_type: str, payload: dict):
 
 async def sse_generator(request: Request, strategy_filter: Optional[str] = None) -> AsyncGenerator[str, None]:
     # Cookie auth is verified in sse_stream before this generator is called.
-    # DP-03: two-queue architecture — critical events (kill_switch_ack, halt_ack, etc.)
-    # use a small priority queue; bulk events use a large drop-oldest queue.
+    # DP-03: two-queue architecture — critical events use a small priority
+    # queue (maxsize=50); bulk events use a large drop-oldest queue (maxsize=500).
+    # DP-36: register each client in _sse_registry for admin monitoring.
+    # DP-37: send retry directive + replay missed events via Last-Event-ID header.
     crit_q: asyncio.Queue = asyncio.Queue(maxsize=50)
     bulk_q: asyncio.Queue = asyncio.Queue(maxsize=500)
+    client_id = f"{int(time.time() * 1000)}-{id(crit_q)}"
+    client_info: dict = {
+        "id":           client_id,
+        "ip":           (request.client.host if request.client else ""),
+        "ua":           request.headers.get("user-agent", "")[:120],
+        "connected_at": time.time(),
+        "sent":         0,
+    }
     with _sse_lock:
         _sse_queues.append((crit_q, bulk_q))
+    with _sse_registry_lock:
+        _sse_registry["clients"].append(client_info)
+    # DP-37: snapshot replay buffer BEFORE the first yield so that events
+    # broadcast while the retry frame is in flight cannot be both replayed
+    # AND delivered via the queue (duplicate-delivery race — audit Q3).
+    # list() here is synchronous and no _put() can fire before the first yield.
+    _replay_snapshot = list(_sse_replay_buffer)
     try:
+        # DP-37: tell browser to wait _SSE_RETRY_MS ms before auto-reconnect
+        yield f"retry: {_SSE_RETRY_MS}\n\n"
+
+        # DP-37: replay events the client missed after a reconnect
+        last_eid_hdr = request.headers.get("last-event-id", "").strip()
+        if last_eid_hdr:
+            try:
+                last_eid = int(last_eid_hdr)
+                for m in _replay_snapshot:
+                    if m.get("eid", 0) <= last_eid:
+                        continue
+                    if strategy_filter:
+                        pl = m.get("payload", {})
+                        msid = pl.get("strategy_id") or pl.get("id")
+                        if msid and msid != strategy_filter:
+                            continue
+                    eid = m.get("eid", 0)
+                    event_type = str(m.get("type") or "message")
+                    data_obj = m.get("payload", m)
+                    client_info["sent"] += 1
+                    yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
+            except (ValueError, TypeError):
+                pass
+
         while True:
             if await request.is_disconnected():
                 break
@@ -341,15 +397,18 @@ async def sse_generator(request: Request, strategy_filter: Optional[str] = None)
                 sid = payload.get("strategy_id") or payload.get("id")
                 if sid and sid != strategy_filter:
                     continue
-            # Emit the SSE event name so `addEventListener('<type>', ...)`
-            # dispatches to the right handler; data payload keeps the full
-            # envelope for backwards compat.
+            eid = msg.get("eid", 0)
             event_type = str(msg.get("type") or "message")
             data_obj = msg.get("payload", msg)
-            yield f"event: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
+            client_info["sent"] += 1
+            yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
     finally:
         with _sse_lock:
             _sse_queues[:] = [(c, b) for (c, b) in _sse_queues if c is not crit_q]
+        with _sse_registry_lock:
+            _sse_registry["clients"][:] = [
+                c for c in _sse_registry["clients"] if c.get("id") != client_id
+            ]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -577,6 +636,7 @@ def _seed_nui_metadata_baseline() -> None:
                 "seed_nui_metadata_failed",
                 target="metadata",
                 detail=f"{type(exc).__name__}: {exc}"[:500],
+                actor="system",
             )
         except Exception:
             pass   # auditor itself failed — already logged above
@@ -618,6 +678,8 @@ async def lifespan(app: FastAPI):
     # UI's MetadataTab is never empty on a fresh deploy. Idempotent — uses
     # ON CONFLICT DO NOTHING so existing values are preserved verbatim.
     _seed_nui_metadata_baseline()
+    # DP-36: expose SSE client registry so admin endpoint can read it
+    app.state._sse_registry = _sse_registry
     yield
     if _pg_conn is not None:
         try:
@@ -2077,7 +2139,8 @@ _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
 
 @app.get("/api/v1/logs")
 def get_logs_combined(
-    limit: int = Query(200, ge=1, le=1000),
+    limit:  int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     level: Optional[str] = Query(None),
     _=Depends(_require_authed),
 ):
@@ -2096,8 +2159,8 @@ def get_logs_combined(
     if level and level.upper() not in ("ALL", ""):
         sql += " WHERE level=?"
         params.append(level.upper())
-    sql += " ORDER BY id DESC LIMIT ?"
-    params.append(limit)
+    sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
     with get_db() as db:
         rows = db.execute(sql, params).fetchall()
     return {"logs": [dict(r) for r in rows], "log_count": len(rows)}
@@ -2106,11 +2169,11 @@ def get_logs_combined(
 @app.get("/api/v1/strategies/{sid}/logs")
 def get_logs(
     sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
-    limit: int = Query(500, ge=1, le=2000),    # FIX-06: cap unbounded limit
-    level: Optional[str] = Query(None),        # FIX-08: validated below
+    limit:  int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    level: Optional[str] = Query(None),
     _=Depends(_check_strategy_exists),
 ):
-    # FIX-08: reject unknown log level values
     if level is not None and level.upper() not in _LOG_LEVELS:
         raise HTTPException(422, f"Invalid level '{level}'. Valid: {sorted(_LOG_LEVELS)}")
     sql    = "SELECT ts, level, message FROM nui_logs WHERE strategy_id=?"
@@ -2118,8 +2181,8 @@ def get_logs(
     if level and level.upper() not in ("ALL", ""):
         sql += " AND level=?"
         params.append(level.upper())
-    sql += " ORDER BY ts DESC LIMIT ?"
-    params.append(limit)
+    sql += " ORDER BY ts DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
     with get_db() as db:
         rows = db.execute(sql, params).fetchall()
     return {"logs": list(reversed([dict(r) for r in rows])), "log_count": len(rows)}
@@ -2215,7 +2278,7 @@ def kill_switch_atomic(_=Depends(_require_authed), _csrf=Depends(require_csrf_to
              for sid in sids],
         )
         _write_audit_log(
-            db, now, "web_ui", "web_ui", None, "kill_switch",
+            db, now, _.get("sub", "web_ui"), "web_ui", None, "kill_switch",
             json.dumps({"strategies": sids, "count": len(sids)}), "success",
         )
     _broadcast_sse("kill_switch_ack", {"halted": sids, "count": len(sids)})
@@ -2254,6 +2317,12 @@ def add_lock(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body:
     if "-" in pair:
         pair = pair.split("-")[0]
     with get_db() as db:
+        # DP-35: deactivate any existing active lock for this strategy+pair before
+        # inserting — gives upsert semantics so re-locking doesn't accumulate rows.
+        db.execute(
+            "UPDATE pair_locks SET is_active=0 WHERE strategy_id=? AND pair=? AND is_active=1",
+            (sid, pair),
+        )
         db.execute(
             "INSERT INTO pair_locks (strategy_id, pair, locked_until, reason, side, created_at) "
             "VALUES (?,?,?,?,?,?)",
@@ -2319,7 +2388,8 @@ def set_notification_config(body: NotificationConfigRequest, _=Depends(_require_
 
 @app.get("/api/v1/notifications/feed")
 def get_notification_feed(
-    limit: int = Query(50, ge=1, le=500),
+    limit:  int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     status_filter: Optional[str] = Query(None, alias="status"),
     _=Depends(_require_authed),
 ):
@@ -2331,14 +2401,14 @@ def get_notification_feed(
         if status_filter:
             rows = db.execute(
                 "SELECT id, strategy_id, event_type, payload, created_at, sent_at, status "
-                "FROM notification_events WHERE status=? ORDER BY created_at DESC LIMIT ?",
-                (status_filter, limit),
+                "FROM notification_events WHERE status=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (status_filter, limit, offset),
             ).fetchall()
         else:
             rows = db.execute(
                 "SELECT id, strategy_id, event_type, payload, created_at, sent_at, status "
-                "FROM notification_events ORDER BY created_at DESC LIMIT ?",
-                (limit,),
+                "FROM notification_events ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (limit, offset),
             ).fetchall()
     result = []
     for r in rows:
@@ -2597,8 +2667,8 @@ def submit_command(
             _write_audit_log(
                 db,
                 issued_at,
+                _.get("sub", "web_ui"),
                 "web_ui",
-                "",
                 strategy_id,
                 action_name,
                 json.dumps(raw_payload),
@@ -2793,7 +2863,8 @@ def dashboard_v2():
 
 @app.get("/api/v1/audit")
 def get_audit_log(
-    limit: int = Query(50, ge=1, le=500),
+    limit:  int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     source: Optional[str] = None,
     strategy_id: Optional[str] = None,
     _=Depends(_require_authed),
@@ -2811,8 +2882,8 @@ def get_audit_log(
         if strategy_id:
             sql += " AND strategy_id = ?"
             params.append(strategy_id)
-        sql += " ORDER BY ts DESC LIMIT ?"
-        params.append(limit)
+        sql += " ORDER BY ts DESC LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
         rows = db.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
@@ -2880,7 +2951,8 @@ def get_risk_status(_=Depends(_require_authed)):
 @app.get("/api/v1/risk/rejections")
 def get_risk_rejections(
     strategy: Optional[str] = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=500),
+    limit:  int = Query(default=50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     _=Depends(_require_authed),
 ):
     """Return recent order denials and rejections from PG order_events.
@@ -2917,8 +2989,8 @@ def get_risk_rejections(
                     pg_value = sid_to_actor.get(strategy, strategy)
                     sql += " AND strategy_id = %s"
                     params.append(pg_value)
-                sql += " ORDER BY ts_event DESC LIMIT %s"
-                params.append(limit)
+                sql += " ORDER BY ts_event DESC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
                 cur.execute(sql, params)
                 rows = cur.fetchall()
         out = []
@@ -3376,8 +3448,9 @@ def get_btc_regime(_=Depends(_require_authed)):
                         (symbol, venue),
                     )
                     closes = [float(r[0]) for r in cur.fetchall() if r and r[0] is not None]
-                    if len(closes) >= 50:
-                        sma200 = sum(closes[:200]) / float(min(len(closes), 200))
+                    # DP-26: require exactly 200 closes so the SMA200 is valid.
+                    if len(closes) >= 200:
+                        sma200 = sum(closes[:200]) / 200.0
                         break
     except Exception as exc:
         log.warning(f"[REGIME] BTC regime query failed (symbols={btc_symbol_candidates}, venue={venue}): {exc}")
@@ -3475,7 +3548,9 @@ def get_btc_regime(_=Depends(_require_authed)):
                     # Rank current ATR within the trailing window (high-to-low order
                     # gives 0..1 percentile).
                     sorted_window = sorted(atr_series)
-                    pos = sum(1 for v in sorted_window if v <= current_atr)
+                    # DP-26: strict-less to avoid inflating rank when current_atr
+                    # equals multiple values (always-1.0 pathology).
+                    pos = sum(1 for v in sorted_window if v < current_atr)
                     atr_rank = pos / float(len(sorted_window))
                     break
     except Exception as exc:
@@ -3772,12 +3847,13 @@ def get_account_report(_=Depends(_require_authed)):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _audit_v3(action: str, target: str = None, result: str = "success",
-              detail: str = "", strategy_id: str = None) -> None:
+              detail: str = "", strategy_id: str = None,
+              actor: str = "web_ui") -> None:
     """Write a system-action audit row from the web UI layer."""
     try:
         with get_db() as db:
             _write_audit_log(
-                db, time.time(), "web_ui", "web_ui",
+                db, time.time(), actor, "web_ui",
                 strategy_id, action, None, result, detail or (target or ""), None,
             )
             db.commit()
@@ -3798,13 +3874,43 @@ def modify_stop(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], tr
                 _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Modify the stop-loss level on an open position.
 
-    Strategy-side SDK must handle ``modify_stop`` command: cancel the current
-    SL order and replace at ``new_sl``. ``trade_id`` is the NT position ID
-    returned in ``live_trades``.
+    DP-28: hardened with cap_modify_stop gate, trade row existence + status +
+    unmanaged-position checks, and a ±30% LTP sanity guard.
+    Strategy-side SDK must handle ``modify_stop``: cancel the current SL order
+    and replace at ``new_sl``. ``trade_id`` is the NT position ID.
     """
     if body.new_sl <= 0:
         raise HTTPException(422, "new_sl must be > 0")
-    return _queue_command(sid, "modify_stop", {"trade_id": trade_id, "new_sl": body.new_sl})
+    # Cap gate: strategy must advertise modify_stop capability
+    if not _strategy_capability_enabled(sid, "cap_modify_stop"):
+        raise HTTPException(409, "Unsupported: cap_modify_stop not enabled for this strategy")
+    # Trade row gate: fetch and validate
+    try:
+        trade_row_id = int(trade_id)
+        trade_row = pg_trades.fetch_trade(sid, trade_row_id)
+    except (TypeError, ValueError):
+        trade_row = pg_trades.fetch_trade_by_nt_position_id(sid, str(trade_id))
+        trade_row_id = int(trade_row["id"]) if trade_row and trade_row.get("id") else None
+    if trade_row is None:
+        raise HTTPException(409, f"modify_stop rejected: trade {trade_id!r} not found for strategy {sid}")
+    status_val = str(trade_row.get("status") or "").strip().lower()
+    if status_val != "open":
+        raise HTTPException(409, f"modify_stop rejected: trade {trade_id!r} is not open (status={status_val})")
+    if not str(trade_row.get("nt_position_id") or "").strip():
+        raise HTTPException(409, "modify_stop rejected: position is unmanaged (nt_position_id missing)")
+    # LTP sanity guard: reject new_sl that is >30% away from last traded price
+    ltp = trade_row.get("last_price") or trade_row.get("ltp") or 0.0
+    try:
+        ltp = float(ltp)
+    except (TypeError, ValueError):
+        ltp = 0.0
+    if ltp > 0 and abs(body.new_sl - ltp) / ltp > 0.30:
+        raise HTTPException(
+            422,
+            f"modify_stop rejected: new_sl={body.new_sl} is more than 30% from LTP={ltp:.6f}; "
+            "check price scale (use USDT price, not % or bps).",
+        )
+    return _queue_command(sid, "modify_stop", {"trade_id": str(trade_id), "new_sl": body.new_sl})
 
 
 @app.post("/api/v1/strategies/{sid}/trades/{trade_id}/reduce")
@@ -3977,6 +4083,7 @@ class ReconAdoptRequest(BaseModel):
     qty: float
     entry_price: float
     position_id: Optional[str] = None
+    confirm_venue_verified: bool = False
 
 
 @app.post("/api/v1/strategies/{sid}/recon/adopt")
@@ -3984,12 +4091,25 @@ def recon_adopt(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], bo
                 _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Adopt an unmanaged exchange position into this strategy.
 
-    Inserts the position into PG ``live_trades`` so the strategy begins
-    managing its exit. Body requires ``symbol``, ``direction``, ``qty``,
-    ``entry_price``.
+    DP-29: requires ``confirm_venue_verified=true`` in body to prevent typo-
+    driven ghost positions. Writes a before-snapshot audit row before queuing.
     """
     if body.direction.lower() not in {"long", "short"}:
         raise HTTPException(422, "direction must be long|short")
+    # DP-29 gate: caller must confirm they verified on the exchange
+    if not getattr(body, "confirm_venue_verified", False):
+        raise HTTPException(
+            422,
+            "confirm_venue_verified must be true — verify position on exchange before adopting",
+        )
+    # Before-snapshot audit
+    _audit_v3(
+        "recon_adopt_before",
+        target=f"{sid}/{body.symbol}/{body.direction}",
+        detail=f"qty={body.qty} entry_price={body.entry_price} position_id={body.position_id}",
+        strategy_id=sid,
+        actor=_.get("sub", "web_ui"),
+    )
     return _queue_command(sid, "recon_adopt", body.model_dump())
 
 
@@ -3998,17 +4118,32 @@ def recon_accept(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], b
                  _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Accept the exchange-reported size for a drift conflict.
 
-    Overwrites PG ``live_trades`` qty with the exchange's value.  Body:
-    ``symbol``, ``direction``, ``qty``.
+    DP-29: requires ``confirm_venue_verified=true`` in body. Writes a
+    before-snapshot audit row before queuing. Body: ``symbol``, ``direction``,
+    ``qty``.
     """
     required = ("symbol", "direction", "qty")
     for k in required:
         if body.get(k) in (None, ""):
             raise HTTPException(400, f"{k} is required")
+    # DP-29 gate
+    if not body.get("confirm_venue_verified"):
+        raise HTTPException(
+            422,
+            "confirm_venue_verified must be true — verify position size on exchange before accepting",
+        )
     try:
         body["qty"] = float(body["qty"])
     except (TypeError, ValueError):
         raise HTTPException(422, "qty must be numeric")
+    # Before-snapshot audit
+    _audit_v3(
+        "recon_accept_before",
+        target=f"{sid}/{body.get('symbol')}/{body.get('direction')}",
+        detail=f"qty={body.get('qty')}",
+        strategy_id=sid,
+        actor=_.get("sub", "web_ui"),
+    )
     return _queue_command(sid, "recon_accept", dict(body))
 
 
@@ -4263,7 +4398,7 @@ def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,1
     code, body = _docker_request("POST", f"/containers/{name}/restart?t=10", timeout=30)
     if code not in (204, 304):
         raise HTTPException(502, f"docker restart failed: {code} {body[:200].decode('utf-8','replace')}")
-    _audit_v3("restart_container", target=name)
+    _audit_v3("restart_container", target=name, actor=_.get("sub", "web_ui"))
     return {"result": "restarted", "container": name}
 
 
@@ -4276,7 +4411,7 @@ def stop_container_by_name(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-
     code, body = _docker_request("POST", f"/containers/{name}/stop?t=10", timeout=30)
     if code not in (204, 304):
         raise HTTPException(502, f"docker stop failed: {code} {body[:200].decode('utf-8','replace')}")
-    _audit_v3("stop_container", target=name)
+    _audit_v3("stop_container", target=name, actor=_.get("sub", "web_ui"))
     return {"result": "stopped", "container": name}
 
 
@@ -4306,7 +4441,7 @@ def clear_stale_heartbeats(_=Depends(_require_authed), _csrf=Depends(require_csr
                 )
                 cleared.append(r["id"])
         db.commit()
-    _audit_v3("clear_stale_heartbeats", target=",".join(cleared) or "none")
+    _audit_v3("clear_stale_heartbeats", target=",".join(cleared) or "none", actor=_.get("sub", "web_ui"))
     return {"cleared": cleared, "count": len(cleared)}
 
 
@@ -4317,7 +4452,7 @@ def restart_manager(_=Depends(_require_authed), _csrf=Depends(require_csrf_token
     Exits with code 0 after a 1s delay. The container's restart policy
     (``unless-stopped``) brings it back up. Caller gets an immediate 202.
     """
-    _audit_v3("restart_manager", result="pending")
+    _audit_v3("restart_manager", result="pending", actor=_.get("sub", "web_ui"))
     def _exit_later():
         time.sleep(1.2)
         log.warning("[admin] manager restart requested — exiting")
@@ -4403,7 +4538,8 @@ def pg_vacuum(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     except Exception as e:
         raise HTTPException(500, f"vacuum failed: {e}")
     _audit_v3("pg_vacuum", target=",".join(ran),
-              result="success" if not errs else "partial")
+              result="success" if not errs else "partial",
+              actor=_.get("sub", "web_ui"))
     return {"vacuumed": ran, "errors": errs}
 
 
@@ -4505,7 +4641,7 @@ def pg_backup(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
             _lc.execute("SELECT pg_try_advisory_lock(%s)", (BACKUP_ADVISORY_KEY,))
             got_lock = bool(_lc.fetchone()[0])
         if not got_lock:
-            _audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress")
+            _audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress", actor=_.get("sub", "web_ui"))
             raise HTTPException(409, "another pg_dump is in progress; skipping")
 
         try:
@@ -4552,7 +4688,7 @@ def pg_backup(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
             try: _backup_conn.close()
             except Exception: pass
     size = os.path.getsize(path)
-    _audit_v3("pg_backup", target=fname, detail=f"{size} bytes")
+    _audit_v3("pg_backup", target=fname, detail=f"{size} bytes", actor=_.get("sub", "web_ui"))
     return {"filename": fname, "path": path, "size": size}
 
 
@@ -4581,7 +4717,8 @@ def pg_migrate(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     else:
         errs.append({"file": "pg_init_dir", "error": f"{pg_init_dir} not found"})
     _audit_v3("pg_migrate", target=",".join(applied),
-              result="success" if not errs else "partial")
+              result="success" if not errs else "partial",
+              actor=_.get("sub", "web_ui"))
     return {"applied": applied, "errors": errs}
 
 
@@ -4598,7 +4735,7 @@ def reset_kill_switch_flag(_=Depends(_require_authed), _csrf=Depends(require_csr
             enqueued.append(sid)
         except Exception as e:
             log.warning(f"[kill-reset] {sid}: {e}")
-    _audit_v3("reset_kill_switch", target=",".join(enqueued))
+    _audit_v3("reset_kill_switch", target=",".join(enqueued), actor=_.get("sub", "web_ui"))
     return {"reset": enqueued, "count": len(enqueued)}
 
 
@@ -4608,7 +4745,8 @@ def reset_kill_switch_flag(_=Depends(_require_authed), _csrf=Depends(require_csr
 
 @app.get("/api/v1/reports/failed-entries")
 def get_failed_entries(
-    limit: int = Query(50, ge=1, le=500),
+    limit:  int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     hours: int = Query(24, ge=1, le=168),
     _=Depends(_require_authed),
 ):
@@ -4631,8 +4769,8 @@ def get_failed_entries(
                   AND ts_event >= ?
                   AND dismissed_at IS NULL
                 ORDER BY ts_event DESC
-                LIMIT ?
-            """, (since_ns, limit)).fetchall()
+                LIMIT ? OFFSET ?
+            """, (since_ns, limit, offset)).fetchall()
             # Item 29: order_events.strategy_id stores the NT actor name
             # (e.g. "Newstrategy4dcaCTL_NTStrategy-000"), but operator action
             # endpoints (RETRY/MODIFY → /orders/resubmit) are keyed by the
@@ -4814,7 +4952,7 @@ def set_nui_metadata(key: str, body: dict,
             (key, value, time.time()),
         )
         db.commit()
-    _audit_v3("set_nui_metadata", target=key, detail=value[:100])
+    _audit_v3("set_nui_metadata", target=key, detail=value[:100], actor=_.get("sub", "web_ui"))
     return {"key": key, "value": value}
 
 
@@ -4903,7 +5041,7 @@ def admin_sse_clients(_=Depends(_require_authed)):
     topics = []
     try:
         # These globals are populated by the broadcaster; fall back to empty
-        reg = getattr(app.state, "_sse_registry", None) or {"clients": [], "topics": []}
+        reg = getattr(app.state, "_sse_registry", None) or {"clients": [], "topics": {}}
         for c in reg.get("clients", []):
             clients.append({
                 "id":            c.get("id") or "unknown",
@@ -4912,7 +5050,9 @@ def admin_sse_clients(_=Depends(_require_authed)):
                 "connected_at":  int((c.get("connected_at") or 0) * 1000),
                 "sent":          int(c.get("sent") or 0),
             })
-        for t in reg.get("topics", []):
+        raw_topics = reg.get("topics", {})
+        topic_iter = raw_topics.values() if isinstance(raw_topics, dict) else raw_topics
+        for t in topic_iter:
             topics.append({
                 "topic":      t.get("topic") or "",
                 "evt_per_s":  float(t.get("evt_per_s") or 0),
@@ -5126,7 +5266,7 @@ def mark_orphans_closed(body: dict,
                     (ids,),
                 )
                 updated = cur.rowcount or 0
-        _audit_v3("orphan_mark_closed", f"ids={ids}", "success", f"updated={updated}")
+        _audit_v3("orphan_mark_closed", f"ids={ids}", "success", f"updated={updated}", actor=_.get("sub", "web_ui"))
         return {"ts": time.time(), "updated": updated}
     except Exception as exc:
         log.error(f"[orphans] mark-closed failed: {exc}")
@@ -5163,7 +5303,7 @@ def purge_orphans(body: dict,
                     (ids,),
                 )
                 deleted = cur.rowcount or 0
-        _audit_v3("orphan_purge", f"ids={ids}", "success", f"deleted={deleted}")
+        _audit_v3("orphan_purge", f"ids={ids}", "success", f"deleted={deleted}", actor=_.get("sub", "web_ui"))
         return {"ts": time.time(), "deleted": deleted}
     except Exception as exc:
         log.error(f"[orphans] purge failed: {exc}")

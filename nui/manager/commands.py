@@ -41,10 +41,12 @@ def _query_command_status_breakdown() -> dict:
     """
     Snapshot of the nui_commands table status distribution + age of the
     oldest still-actionable rows. Read-only, single query batch.
+    DP-30: also returns stuck_commands (processing > 120s with retries remaining).
     """
     counts = {"pending": 0, "processing": 0, "done": 0, "failed": 0}
     oldest_pending_age_s    = None
     oldest_processing_age_s = None
+    stuck_commands: list = []
     try:
         with get_db() as db:
             rows = db.execute(
@@ -63,12 +65,32 @@ def _query_command_status_breakdown() -> dict:
             ).fetchone()
             if row and row[0] is not None:
                 oldest_processing_age_s = max(0.0, now - float(row[0]))
+            # DP-30: commands stuck in PROCESSING > 120s with retries remaining
+            stuck_rows = db.execute(
+                """SELECT id, strategy_id, command, issued_at, retry_count
+                   FROM nui_commands
+                   WHERE status='processing'
+                     AND lease_expires_ts < ?
+                     AND retry_count < 3
+                   ORDER BY issued_at ASC
+                   LIMIT 20""",
+                (now,),
+            ).fetchall()
+            for r in stuck_rows:
+                stuck_commands.append({
+                    "id":          r[0],
+                    "strategy_id": r[1],
+                    "command":     r[2],
+                    "age_s":       round(max(0.0, now - float(r[3] or now)), 1),
+                    "retry_count": r[4],
+                })
     except Exception as e:
         log.warning(f"[METRICS] command breakdown query failed: {e}")
     return {
         "counts": counts,
         "oldest_pending_age_s":    oldest_pending_age_s,
         "oldest_processing_age_s": oldest_processing_age_s,
+        "stuck_commands":          stuck_commands,
     }
 
 
@@ -109,10 +131,10 @@ def _run_command_reaper() -> None:
     Background thread: resets stale PROCESSING commands back to PENDING.
     A command stuck in PROCESSING beyond its lease (120s) indicates the strategy
     crashed mid-execution. The reaper makes it visible and retryable.
-    Runs every 300 seconds. Max 3 retries before marking FAILED.
+    Runs every 120 seconds. Max 3 retries before marking FAILED.
     """
     MAX_RETRIES = 3
-    INTERVAL    = 300
+    INTERVAL    = 120
 
     log.info("[REAPER] Command reaper started")
     while True:

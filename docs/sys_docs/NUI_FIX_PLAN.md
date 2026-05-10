@@ -10,7 +10,7 @@ This file replaces the gitignored `INTEGRATION_CHECKLIST.md` for the new wave. *
 
 ## 0. Updateable status (edit this block at the top of every session)
 
-Last updated: **2026-05-09 05:42 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
+Last updated: **2026-05-09 11:55 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
 
 | Wave | Total | Done | In progress | Remaining | Blockers |
 |---|---:|---:|---:|---:|---|
@@ -18,7 +18,10 @@ Last updated: **2026-05-09 05:42 UTC** · operator: neelesh · agent: claude-opu
 | Wave 2 — Backend correctness (P0/P1) | 4 | **4** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
 | Wave 3 — UX correctness (P1) | 8 | **8** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
 | Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | **6** | 0 | **0** | ✅ COMPLETE (pending commit) |
-| **Total** | **23** | **23** | **0** | **0** | 🎉 **ALL ITEMS DONE** |
+| **Wave 5 — Adversarial audit (operator-driven, pull-as-needed)** | **42** | 0 | 0 | **42** | 🟡 OPEN — see §12 |
+| **Total** | **65** | **23** | **0** | **42** | Wave 5 backlog open |
+
+> **Wave 5 prioritization model (Path C, operator-chosen 2026-05-09):** items in Wave 5 are NOT scheduled as a sprint. Each is auto-converted from a Critical or Important finding in [`NUI_ADVERSARIAL_AUDIT_2026-05-09.md`](NUI_ADVERSARIAL_AUDIT_2026-05-09.md) and lives in §12 below as a pull-when-needed backlog. Operator picks individual INT items by incident, pain-point, or quarterly hardening sprint. No fixed timeline. No batch commits — each fix lands as its own PR with the audit report citation.
 
 ### Wave 4 progress (2026-05-09 — ✅ ALL 6 ITEMS COMPLETE)
 
@@ -983,6 +986,8 @@ No cycles. Every Wave-N item depends only on Waves ≤ N-1 (or has no deps).
 ## 11. References
 
 - Source review with full evidence: [`docs/NUI_REVIEW_2026-05-09.md`](NUI_REVIEW_2026-05-09.md)
+- **Adversarial audit (8-lens + Playwright deep) aggregated report:** [`NUI_ADVERSARIAL_AUDIT_2026-05-09.md`](NUI_ADVERSARIAL_AUDIT_2026-05-09.md)
+- Per-lens raw reports: [`_audit/L-1-security.md`](_audit/L-1-security.md), [`L-2-concurrency.md`](_audit/L-2-concurrency.md), [`L-3-financial.md`](_audit/L-3-financial.md), [`L-4-chaos.md`](_audit/L-4-chaos.md), [`L-5-trading.md`](_audit/L-5-trading.md), [`L-6-frontend.md`](_audit/L-6-frontend.md), [`L-6-frontend-deep.md`](_audit/L-6-frontend-deep.md), [`L-7-api.md`](_audit/L-7-api.md), [`L-8-ops.md`](_audit/L-8-ops.md)
 - Prior wave checklist (CLOSED): [`docs/_archive/INTEGRATION_CHECKLIST.md`](_archive/INTEGRATION_CHECKLIST.md)
 - Prior wave session state (CLOSED): [`docs/_archive/SESSION_STATE.md`](_archive/SESSION_STATE.md)
 - Prior wave open questions (RESOLVED): [`docs/_archive/OPEN_QUESTIONS.md`](_archive/OPEN_QUESTIONS.md)
@@ -992,3 +997,90 @@ No cycles. Every Wave-N item depends only on Waves ≤ N-1 (or has no deps).
 - Multi-round adversarial audits required for write paths: `feedback_multi_round_audits.md`
 - Verify-before-destroy: `feedback_verify_before_destroy.md`
 - Backtest-before-indicator-swap (relevant if any strategy logic shifts): `feedback_backtest_before_indicator_swap.md`
+
+---
+
+## 12. Wave 5 — Adversarial Audit backlog (operator pull-as-needed)
+
+**Source:** all items below auto-converted from Critical/Important findings in [`NUI_ADVERSARIAL_AUDIT_2026-05-09.md`](NUI_ADVERSARIAL_AUDIT_2026-05-09.md). Each row cites the lens (L-N), the cross-lens risk register id (R-NN), and the file:line evidence. Pull individual items by incident, pain-point, or hardening sprint; do not treat as a sprint backlog.
+
+**Pull discipline:**
+
+1. Operator picks an INT-AUDIT-NNN by incident or quarterly priority.
+2. Move row to §8 In-flight tracker.
+3. Land as its own PR; PR description must cite the audit report and the R-NN risk id.
+4. Mark complete in this table (✅) and link the merged commit/PR.
+
+### 12.1 Critical-tier — go-no-go-blocking risks (22 items)
+
+These were Wave 5 P0 in the audit. Pull these first if any of: (a) overnight unattended trading is needed, (b) multi-operator deployment is planned, (c) trade-sizing decisions will reference dashboard headlines.
+
+| INT id | Lens / Risk | Title | File:line | Status |
+|---|---|---|---|---|
+| INT-AUDIT-001 | L-1+L-5 / R-01 | Split DB roles: manager INSERT-only on `nui_audit_log`; reaper UPDATE via stored procedure or amendments table | `27_manager_tables.sql:148`, `commands.py:158-178` | ⬜ pending |
+| INT-AUDIT-002 | L-2+L-5 / R-20+R-21+R-06 | Server-side `POST /api/v1/risk/kill-all-flat` (atomic, bypass `cap_reset_halt` for HALT direction, per-strategy results) | new endpoint; replace `nt_data.js:1105,1146` | ⬜ pending |
+| INT-AUDIT-003 | L-2 / R-06 | Reset `killArmed` to `false` after 30 s success window OR on any failed strategy | `v3_app.jsx:2672-2674` | ⬜ pending |
+| INT-AUDIT-004 | L-2 / R-03 | Capture `pool = self._pool` once in `_PGConnManager.connection()`; survive `recreate()` mid-handler | `pg_endpoints.py:91-119` | ⬜ pending |
+| INT-AUDIT-005 | L-2 / R-04 | SSE: surface QueueFull drop to client (subscriber metrics + close); end the silent-drop pattern | `manager.py:235-288` | ⬜ pending |
+| INT-AUDIT-006 | L-2 / R-05 | Command reaper: add `AND result!='done'` guard to UPDATE | `commands.py:158-163` | ⬜ pending |
+| INT-AUDIT-007 | L-3 / R-09 | `aggPnlToday`/`aggPnl7d` compute from strategies array (currently hardcoded 0) | `nt_data.js:1521-1526` | ⬜ pending |
+| INT-AUDIT-008 | L-3 / R-11 | Wire Sharpe/Calmar/MDD-true from `/profit` endpoint (currently fetched from `/stats` which returns only exit_reasons) | `nt_data.js:1939-1949`, `manager.py:1565-1614` | ⬜ pending |
+| INT-AUDIT-009 | L-3 / R-08 | FIFO realized PnL: subtract `exchange_fee` per fill; align with SQL fallback path | `db.py:399-441` | ⬜ pending |
+| INT-AUDIT-010 | L-3 / R-10 | Equity curve cadence: server-aggregate to daily OR client-bucket from `ts` (currently x-axis off by ~30×) | `manager.py:1662-1670`, `v3_app.jsx:1029-1034` | ⬜ pending |
+| INT-AUDIT-011 | L-3 / R-15 | V1.2 fills resolver: add `visiondonchianv1_2` fragment BEFORE `visiondonchianv1` OR ship YAML strategy id from server | `nt_data.js:1720-1741` | ⬜ pending |
+| INT-AUDIT-012 | L-4 / R-16 | `Math.max(0, ts)` clamp: treat negative age as suspect (large value or null), not "fresh" | `nt_data.js:702` | ⬜ pending |
+| INT-AUDIT-013 | L-4+L-7 / R-17 | Add `/api/v1/healthz` (no-auth, probes PG + subscriber); update Docker HEALTHCHECK | `manager.py:727`, `Dockerfile:72-73` | ⬜ pending |
+| INT-AUDIT-014 | L-5 / R-22 | Force-exit limit→market: implement server-side enforcement OR remove `limit` ordertype from per-leg force-exit dialog | `manager.py:1238-1357`, `v3_app.jsx:1364` | ⬜ pending |
+| INT-AUDIT-015 | L-6+Deep / R-30 | LogsTable `useMemo` dep `liveRows` → `liveRows.length` (panel currently freezes after first SSE log push) | `v3_app.jsx:1830` | ⬜ pending |
+| INT-AUDIT-016 | L-6+Deep / R-31 | Store `setInterval` return value; `clearInterval` before re-spawning in `bootApp` (re-login currently doubles polling) | `nt_data.js:2596` | ⬜ pending |
+| INT-AUDIT-017 | L-6 / R-34 | Cap 10 `NTData._*` arrays (incl. `_queueAlerts`, `_posCheckDisc`); cap `NTStore.alerts` at 50 | `nt_data.js:2399-2538` | ⬜ pending |
+| INT-AUDIT-018 | L-6+Deep / R-33 | Add `visibilitychange` handler — reconnect SSE + `fetchAllData` on tab resume | `nt_data.js:2592` | ⬜ pending |
+| INT-AUDIT-019 | L-7 / R-37 | Fix SPA reader keys for `/risk/max-notionals` and `/risk/rate-utilization` (currently reads `d.limits`/`d.utilization`; backend returns `d.strategies`) | `nt_data.js:1573,1586` | ⬜ pending |
+| INT-AUDIT-020 | L-7 / R-36 | `/admin/pg/migrate`: execute against PG via `_pg_conn.connection()`, NOT SQLite `executescript()` | `manager.py:4308-4322` | ⬜ pending |
+| INT-AUDIT-021 | L-8 / R-44 | Change default port to 8095 in `pg-backup.sh:51` and `rotate_nui_password.sh:30` (currently default 8096) | scripts | ⬜ pending |
+| INT-AUDIT-022 | L-8 / R-51 | OPERATIONS.md §7 JWT rotation: correct file name `secrets/nautilus_ui_secret.secret` + cross-link `SESSION_AND_PASSWORD.md` | `OPERATIONS.md:388-392` | ⬜ pending |
+
+### 12.2 Important-tier — operational hardening (20 items)
+
+Pull these to harden multi-operator readiness, recovery paths, and operational visibility.
+
+| INT id | Lens / Risk | Title | File:line | Status |
+|---|---|---|---|---|
+| INT-AUDIT-023 | L-3 / R-14 | pnl_decomposition: rewrite CTE to pair entries by direction/position_id; flip slippage sign per dataclass contract; cover SHORTS | `pnl_decomposition.py:99-122` | ⬜ pending |
+| INT-AUDIT-024 | L-3 / R-12+R-13 | SMA200 require N≥200 (not min(len,200)); ATR rank strict `<` instead of `<=` | `manager.py:3108-3215` | ⬜ pending |
+| INT-AUDIT-025 | L-5 / R-23 | Propagate JWT `sub` claim into `_write_audit_log`/`_audit_v3` (currently `actor='web_ui'` hardcoded) | `commands.py:91-104`, `manager.py:3510-3521` | ⬜ pending |
+| INT-AUDIT-026 | L-5 / R-24 | `modify_stop`: re-add unmanaged-row, status, LTP-sanity guards mirror `reduce`; gate by `cap_modify_stop` | `manager.py:3528-3546` | ⬜ pending |
+| INT-AUDIT-027 | L-5 / R-26 | `recon_adopt`/`recon_accept`: require `confirm_venue_verified=true`; capture `before` snapshot in audit detail; bump UI severity to high | `manager.py:3713-3752`, `v3_ext.jsx:716-720` | ⬜ pending |
+| INT-AUDIT-028 | L-5 / R-28 | Surface stuck commands widget (PENDING force_exit/set_risk_state/kill >60 s); tighten reaper threshold for trade-affecting actions to 5–15 min | `manager.py:392-424` | ⬜ pending |
+| INT-AUDIT-029 | L-6 Deep / I-5 | `_ntForceUpdate` debounce 50 ms trailing edge | `v3_app.jsx:2666` | ⬜ pending |
+| INT-AUDIT-030 | L-6 Deep / R-32 | Decouple fetchAllData from SSE events: per-event slice refresh only (currently 45 endpoints × 10 SSE event types = 20+ req/s baseline) | `nt_data.js:2335-2374,2562-2569` | ⬜ pending |
+| INT-AUDIT-031 | L-6 Deep / R-35 | Move `NTBus`/`NTStore`/`NTData`/`_ntForceUpdate`/`__nt_doLogin` off `window`; closure-only access | `v3_app.jsx:2666`, `nt_data.js` (multiple) | ⬜ pending |
+| INT-AUDIT-032 | L-7 / R-39 | Add `offset`/keyset cursor to paginated GETs (audit, fills, order-events, equity, logs, etc.) | `manager.py` multiple | ⬜ pending |
+| INT-AUDIT-033 | L-7 / R-40 | `/strategies/{sid}/locks` POST: ON CONFLICT UPSERT on `(strategy_id, pair, side)` | `manager.py:1996-2002` | ⬜ pending |
+| INT-AUDIT-034 | L-7 / R-41 | Populate `app.state._sse_registry` from queue lifecycle so `/admin/sse_clients` returns real data | `manager.py:4633-4662` | ⬜ pending |
+| INT-AUDIT-035 | L-7 / R-43 | SSE: emit `retry:` and `id:` directives; support `last-event-id` replay | `manager.py:258-289` | ⬜ pending |
+| INT-AUDIT-036 | L-8 / R-45 | Reconcile docs vs code: hourly retention `KEEP=24` OR docs say 6 (pick one in 3 sites: OPERATIONS.md §8, QUICKSTART.md §7, QUICKSTART.md disk-filling) | `pg-backup.sh:29` | ⬜ pending |
+| INT-AUDIT-037 | L-8 / R-46 | Rewrite `OPERATIONS.md §4 Path B/C` around `pgbackrest-restore.sh --type=time --target-time=…`; remove retired `data/postgres-wal/` references | `OPERATIONS.md:226-271` | ⬜ pending |
+| INT-AUDIT-038 | L-8 / R-47 | Author `MIGRATING_FROM_V2.md`: cutover, migrate, decommission, ROLLBACK procedure | new doc | ⬜ pending |
+| INT-AUDIT-039 | L-8 / R-48 | Create `postgres/rollback/00_cluster_config.rollback.sql` (the only init script without rollback) | new file | ⬜ pending |
+| INT-AUDIT-040 | L-8 / R-49 | Add `pg_restore --list "$TIER_DIR/$TS_NAME"` smoke test to `pg-backup.sh:106`; gate rotation on success | `pg-backup.sh:79-105` | ⬜ pending |
+| INT-AUDIT-041 | L-8 / R-50 | Wire `backup-freshness-check.sh` Telegram alert (currently a stub: stderr only); interim mail fallback | `backup-freshness-check.sh:90-94` | ⬜ pending |
+| INT-AUDIT-042 | L-1 / R-02 | Add JWT revocation list (Redis-backed) for logout-time invalidation | `auth.py` | ⬜ pending |
+
+### 12.3 Backlog (P2 / minor) — not auto-converted
+
+Per L-1..L-8 reports, additional Important + Minor findings remain (typed Pydantic models, envelope discipline, status-code standardization per RFC 7231, tighten `{name}` regex against `..` traversal, dedupe `_transformAccount` poll branch, `last_price_ts` age in per-leg dialogs, etc.). These are tracked in the per-lens reports' §5/§6 sections; pull individually as needed by quoting the lens report directly. They are intentionally NOT promoted into this checklist to keep §12 focused on cross-lens / risk-register-mapped findings.
+
+### 12.4 Operator-driven prioritization heuristics
+
+Suggested order if no specific incident drives the choice:
+
+| Trigger | Pull these first |
+|---|---|
+| Planning overnight unattended trade | INT-AUDIT-002, -003, -005, -006, -012, -014, -017, -028 |
+| Multi-operator deployment | INT-AUDIT-001, -025, -042 |
+| Operator distrusts dashboard headline numbers | INT-AUDIT-007, -008, -009, -010, -011, -023, -024 |
+| Monitoring/visibility incident | INT-AUDIT-013, -034, -041 |
+| Recovery-path incident (PG/backup) | INT-AUDIT-020, -021, -022, -036, -037, -038, -039, -040 |
+| UX freeze / stale data complaint | INT-AUDIT-015, -016, -017, -018, -029, -030, -033 |
+| API shape / endpoint correctness | INT-AUDIT-019, -020, -032, -033, -035 |
