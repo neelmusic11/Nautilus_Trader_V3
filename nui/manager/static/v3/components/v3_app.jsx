@@ -1011,8 +1011,8 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
   // always re-fetch so stale data from a previous range doesn't linger.
   React.useEffect(()=>{
     let cancelled = false;
-    if (window.NTData && NTData.fetchEquity) {
-      NTData.fetchEquity(s.id, range).then(function(res){
+    if (window.NTBus && NTBus.fetchEquity) {
+      NTBus.fetchEquity(s.id, range).then(function(res){
         if (!cancelled) setEquityDetail(res);
       });
     }
@@ -1075,7 +1075,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
             {range==="1D" && (
               <button className="view-seg" disabled={refreshing} onClick={()=>{
                 setRefreshing(true);
-                NTData.fetchEquity(s.id, "1D").then(function(res){
+                NTBus.fetchEquity(s.id, "1D").then(function(res){
                   setEquityDetail(res); setRefreshing(false);
                 });
               }} style={{opacity:refreshing?0.5:1}}>

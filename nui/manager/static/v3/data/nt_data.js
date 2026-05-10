@@ -1705,7 +1705,7 @@ window.NTStore = {
         .then(function (d) {
           if (!d) return;
           window.NTStore.commandMetrics = d;
-          window.NTStore.stuckCommands = (d && d.stuck_commands) || [];
+          window.NTStore.stuckCommands = (d && d.commands && d.commands.stuck_commands) || [];
         }).catch(function () { window.NTStore.stuckCommands = []; }),
 
       // ── nui_metadata (real, not NTStore.nuiMetadata) ───────────────────
