@@ -10,7 +10,7 @@ This file replaces the gitignored `INTEGRATION_CHECKLIST.md` for the new wave. *
 
 ## 0. Updateable status (edit this block at the top of every session)
 
-Last updated: **2026-05-09 11:55 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
+Last updated: **2026-05-10 09:54 UTC** · operator: neelesh · agent: claude-opus-4-7 · branch: `main`
 
 | Wave | Total | Done | In progress | Remaining | Blockers |
 |---|---:|---:|---:|---:|---|
@@ -18,8 +18,8 @@ Last updated: **2026-05-09 11:55 UTC** · operator: neelesh · agent: claude-opu
 | Wave 2 — Backend correctness (P0/P1) | 4 | **4** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
 | Wave 3 — UX correctness (P1) | 8 | **8** | 0 | **0** | ✅ COMPLETE (commit `93592f7`) |
 | Wave 4 — Cosmetic + cleanup (P2/P3) | 6 | **6** | 0 | **0** | ✅ COMPLETE (pending commit) |
-| **Wave 5 — Adversarial audit (operator-driven, pull-as-needed)** | **42** | 0 | 0 | **42** | 🟡 OPEN — see §12 |
-| **Total** | **65** | **23** | **0** | **42** | Wave 5 backlog open |
+| **Wave 5 — Adversarial audit (operator-driven, pull-as-needed)** | **42** | **42** | 0 | **0** | ✅ COMPLETE — shipped as 44 DPs across `f9f5987` / `290f098` / `694d054` / `549e4bf` / `bda3750`. See [`NUI_WAVE5_IMPL_PLAN.md`](NUI_WAVE5_IMPL_PLAN.md) for the per-DP → INT-AUDIT mapping. |
+| **Total** | **65** | **65** | **0** | **0** | All waves shipped |
 
 > **Wave 5 prioritization model (Path C, operator-chosen 2026-05-09):** items in Wave 5 are NOT scheduled as a sprint. Each is auto-converted from a Critical or Important finding in [`NUI_ADVERSARIAL_AUDIT_2026-05-09.md`](NUI_ADVERSARIAL_AUDIT_2026-05-09.md) and lives in §12 below as a pull-when-needed backlog. Operator picks individual INT items by incident, pain-point, or quarterly hardening sprint. No fixed timeline. No batch commits — each fix lands as its own PR with the audit report citation.
 
@@ -1001,6 +1001,8 @@ No cycles. Every Wave-N item depends only on Waves ≤ N-1 (or has no deps).
 ---
 
 ## 12. Wave 5 — Adversarial Audit backlog (operator pull-as-needed)
+
+> **2026-05-10 update — Wave 5 SHIPPED.** All 42 INT-AUDIT items in this section were addressed via the 44-DP implementation track in [`NUI_WAVE5_IMPL_PLAN.md`](NUI_WAVE5_IMPL_PLAN.md). The per-DP → INT-AUDIT mapping is in each DP section header. Commits: Pass 1 `f9f5987`, Pass 2 `290f098` (+ NameError fix `3986e17`), Pass 3 `694d054` source / `549e4bf` build / `bda3750` Playwright wiring fix. The row-level Status column below was not auto-rewritten — refer to the impl plan for ground truth on each item's resolution. DP-11 deferred (self-heals on V1 decommission).
 
 **Source:** all items below auto-converted from Critical/Important findings in [`NUI_ADVERSARIAL_AUDIT_2026-05-09.md`](NUI_ADVERSARIAL_AUDIT_2026-05-09.md). Each row cites the lens (L-N), the cross-lens risk register id (R-NN), and the file:line evidence. Pull individual items by incident, pain-point, or hardening sprint; do not treat as a sprint backlog.
 

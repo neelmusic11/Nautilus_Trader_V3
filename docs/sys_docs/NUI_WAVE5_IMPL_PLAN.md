@@ -1,6 +1,12 @@
 # NUI Wave 5 — Implementation Plan
 **Date:** 2026-05-09
-**Status:** 44 of 44 active DPs approved (DP-11 deferred — self-heals on V1 decommission). ALL LOCKED — ready for batch build.
+**Status (2026-05-10):** ✅ **ALL 44 DPs SHIPPED** (DP-11 deferred — self-heals on V1 decommission).
+
+- Pass 1 (DP-01/38/39/40/41/42/43): commit `f9f5987`
+- Pass 2 (DP-03/04/06/08/10/13/14/18/22/23/44/45): commit `290f098` (+ NameError fix `3986e17`)
+- Pass 3 (DP-02/05/07/12/15/16/17/19/20/21/24-37): commit `694d054` (source) + `549e4bf` (Babel build) + `bda3750` (Playwright-caught wiring fix for DP-10/DP-30)
+- Adversarial audit found 3 issues (plugged before commit `694d054`); Playwright runtime verification found 2 wiring regressions (fixed in `bda3750`)
+
 **Note:** INT-AUDIT-002 was split into 3 DPs (DP-02 dialog, DP-13 cap_reset_halt, DP-14 atomic endpoint). INT-AUDIT-003/004/006 were missing from initial numbering; inserted as DP-17/18/19.
 **Method:** Path A — lock all 42 designs first, then batch-build in one session.
 **Source audit:** `docs/sys_docs/NUI_ADVERSARIAL_AUDIT_2026-05-09.md`
