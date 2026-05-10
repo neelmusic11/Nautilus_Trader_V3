@@ -723,7 +723,7 @@ function PortfolioPage({ setRoute, onAction }) {
   React.createElement("tbody", null,
   NTStore.strategies.map((s) => {
     const sts = statusClass(s.status);
-    const curve = NTStore.equity[s.id] || [];
+    const curve = (NTStore.equityRaw || {})[s.id] || (NTStore.equity || {})[s.id] || [];
     const stratAlerts = NTStore.alerts.filter((a) => a.strat === s.code);
     const topAlert = stratAlerts[0];
     return (/*#__PURE__*/
@@ -791,19 +791,10 @@ function PortfolioPage({ setRoute, onAction }) {
           title: "Emergency close · " + s.code,
           scope: s.code + " · " + s.name + " · " + s.openPositions + " open",
           severity: "high",
-          description: "Flatten every open leg on this strategy. Choose market for guaranteed close, or limit to post at mark — any leg not filled within the timeout escalates to market automatically. Entries stay paused until you resume.",
-          inputs: [{
-            key: "orderType", kind: "radio", label: "Order type", default: "market",
-            options: [
-            { value: "market", label: "Market · all legs" },
-            { value: "limit", label: "Limit @ mark · 30s timeout" }],
-
-            hint: (v) => v === "limit" ?
-            "Each leg posts at its own LTP. Unfilled legs escalate to market after 30s." :
-            "All " + s.openPositions + " legs hit market simultaneously."
-          }],
-          effects: (vals) => [
-          s.openPositions + " positions → " + (vals.orderType === "limit" ? "post at mark (limit)" : "market-close"),
+          description: "Flatten every open leg on this strategy via MARKET orders. Entries stay paused until you resume.",
+          inputs: [],
+          effects: [
+          s.openPositions + " positions → MARKET-CLOSE",
           "Unrealised " + $fmt.signedUsd(s.pnlUnrealised) + " will be realised",
           "Strategy set to entries-paused",
           "No container restart"],
@@ -1009,23 +1000,45 @@ function StrategyKpi({ s, view }) {
 }
 
 function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
-  const curve = NTStore.equity[s.id] || [];
+  const curve = (NTStore.equityRaw || {})[s.id] || (NTStore.equity || {})[s.id] || [];
   const [range, setRange] = useState("All");
   const [mode, setMode] = useState("line");
   const [showDD, setShowDD] = useState(false);
+  const [equityDetail, setEquityDetail] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // DP-10: fetch detail equity data on range/strategy change — no skip guard,
+  // always re-fetch so stale data from a previous range doesn't linger.
+  React.useEffect(() => {
+    let cancelled = false;
+    if (window.NTData && NTData.fetchEquity) {
+      NTData.fetchEquity(s.id, range).then(function (res) {
+        if (!cancelled) setEquityDetail(res);
+      });
+    }
+    return function () {cancelled = true;};
+  }, [range, s.id]);
+
+  const detailCurve = equityDetail && equityDetail.values || curve;
+  const detailIsHourly = equityDetail ? equityDetail.isHourly : range === "1D";
+
   const sliced = useMemo(() => {
-    const n = curve.length;
-    const map = { "1D": 1, "1W": 7, "1M": 30, "3M": 90, "YTD": Math.min(n, 110), "All": n };
+    // DP-10: use server-fetched detail curve if available; fall back to sparkline.
+    const src = detailCurve;
+    const n = src.length;
+    // For server-fetched ranges (1D/1W/1M) the server already limits the window,
+    // so take all points; for sparkline-only ranges slice locally.
+    const map = { "1D": n, "1W": n, "1M": n, "3M": 90, "YTD": Math.min(n, 110), "All": n };
     const take = map[range] || n;
-    return curve.slice(Math.max(0, n - take));
-  }, [curve, range]);
+    return src.slice(Math.max(0, n - take));
+  }, [detailCurve, range]);
   // Drawdown series
   const ddSeries = useMemo(() => {
     let peak = -Infinity;return sliced.map((v) => {peak = Math.max(peak, v);return (v - peak) / peak;});
   }, [sliced]);
   const color = s.pnl7d >= 0 ? "var(--pos)" : "var(--neg)";
-  // Chart cadence: 1D uses hourly buckets (24 pts); everything else is daily closes
-  const cadence = range === "1D" ? "hourly" : "daily";
+  // DP-10: cadence comes from server detail response; 1D defaults to hourly
+  const cadence = detailIsHourly ? "hourly" : "daily";
   const startDate = useMemo(() => {
     const d = new Date();
     if (cadence === "hourly") d.setHours(d.getHours() - sliced.length + 1);else
@@ -1057,7 +1070,18 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   ["1D", "1W", "1M", "3M", "YTD", "All"].map((r) => /*#__PURE__*/
   React.createElement("button", { key: r, className: range === r ? "on" : "", onClick: () => setRange(r) }, r)
   )
+  ),
+
+  range === "1D" && /*#__PURE__*/
+  React.createElement("button", { className: "view-seg", disabled: refreshing, onClick: () => {
+      setRefreshing(true);
+      NTData.fetchEquity(s.id, "1D").then(function (res) {
+        setEquityDetail(res);setRefreshing(false);
+      });
+    }, style: { opacity: refreshing ? 0.5 : 1 } },
+  refreshing ? "..." : "Refresh"
   ), /*#__PURE__*/
+
   React.createElement("div", { className: "view-seg" }, /*#__PURE__*/
   React.createElement("button", { className: mode === "line" ? "on" : "", onClick: () => setMode("line") }, "Line"), /*#__PURE__*/
   React.createElement("button", { className: mode === "bar" ? "on" : "", onClick: () => setMode("bar") }, "Bar")
@@ -1069,7 +1093,7 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   )
   ), /*#__PURE__*/
   React.createElement("div", { style: { color } }, /*#__PURE__*/
-  React.createElement(EquityChart, { values: sliced, ddValues: showDD ? ddSeries : null, mode: mode, w: 820, h: 240, startDate: startDate, cadence: cadence })
+  React.createElement(EquityChart, { values: sliced, ddValues: showDD ? ddSeries : null, mode: mode, w: 820, h: 240, startDate: startDate, cadence: cadence, timestamps: equityDetail && equityDetail.timestamps, isHourly: detailIsHourly })
   ), /*#__PURE__*/
   React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", display: "flex", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("span", null, "start ", $fmt.usd(sliced[0] || 0, 0)), /*#__PURE__*/
@@ -1352,38 +1376,15 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
           _tradeId: p.id || p._nt_position_id || p._iid,
           _symbol: p.sym,
           _strategyId: s.id,
-          description: "Close this leg via the Actor command bus. Choose market for immediate fill, or limit to place a post-only order at your price — strategy will fall back to market if the limit is not filled within the exit timeout.",
-          inputs: [
-          {
-            key: "orderType", kind: "radio", label: "Order type", default: "market",
-            options: [
-            { value: "market", label: "Market · immediate" },
-            { value: "limit", label: "Limit · post-only" }],
-
-            hint: (v) => v === "limit" ?
-            "Post-only limit. If not filled in 30s, strategy escalates to market." :
-            "Takes liquidity. Fills at best available price — slippage possible on thin books."
-          },
-          {
-            key: "limitPrice", kind: "number", label: "Limit price (USDT)",
-            step: 0.01, default: p.ltp, placeholder: String(p.ltp),
-            showIf: (v) => v.orderType === "limit",
-            hint: (v) => {
-              if (v == null || isNaN(+v)) return "Enter a price";
-              const dist = (v - p.ltp) / p.ltp * 100;
-              return "LTP " + p.ltp + " · " + (dist >= 0 ? "+" : "") + dist.toFixed(2) + "% from mark";
-            }
-          }],
-
-          effects: (vals) => {
+          description: "Close this leg via the Actor command bus (MARKET order). Takes liquidity — slippage possible on thin books.",
+          inputs: [],
+          effects: () => {
             const side = p.dir === "long" ? "SELL" : "BUY";
-            const base = [
-            vals.orderType === "limit" ? "Limit post-only " + side + " " + p.qty + " " + p.sym + " @ " + (vals.limitPrice || p.ltp) : "Market " + side + " " + p.qty + " " + p.sym,
+            return [
+            "Market " + side + " " + p.qty + " " + p.sym,
             "Realised PnL settled (~" + $fmt.signedUsd(p.pnl) + " @ mark)",
             "Stop order cancelled"];
 
-            if (vals.orderType === "limit") base.push("Falls back to market after 30s exit timeout");
-            return base;
           },
           confirmWord: "EXIT",
           confirmLabel: "Send exit"
@@ -1403,7 +1404,7 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
 // ===== Equity chart (line or bar) with dated axes, grid, drawdown overlay =====
 // Accepts `startDate` (Date) + `cadence` ("daily"|"hourly") to label the x-axis with real dates.
 // Y-axis renders with 4 gridlines + $ labels. Drawdown overlay uses right-side % axis.
-function EquityChart({ values, ddValues, mode = "line", w = 820, h = 240, startDate, cadence = "daily" }) {
+function EquityChart({ values, ddValues, mode = "line", w = 820, h = 240, startDate, cadence = "daily", timestamps, isHourly }) {
   if (!values || !values.length) return null;
   const padL = 58,padR = ddValues ? 52 : 14,padT = 12,padB = 28;
   const iw = w - padL - padR,ih = h - padT - padB;
@@ -1425,15 +1426,18 @@ function EquityChart({ values, ddValues, mode = "line", w = 820, h = 240, startD
   };
 
   // X ticks — dated
+  // DP-10: use server-provided timestamps when available; fall back to arithmetic.
+  const hourly = isHourly != null ? isHourly : cadence === "hourly";
   const base = startDate ? new Date(startDate) : new Date(Date.now() - values.length * 86400000);
   const dateAt = (i) => {
+    if (timestamps && timestamps[i] != null) return new Date(timestamps[i] * 1000);
     const d = new Date(base);
-    if (cadence === "hourly") d.setHours(d.getHours() + i);else
+    if (hourly) d.setHours(d.getHours() + i);else
     d.setDate(d.getDate() + i);
     return d;
   };
   const fmtDate = (d) => {
-    if (cadence === "hourly") return (d.getHours() + "").padStart(2, "0") + ":00";
+    if (hourly) return (d.getHours() + "").padStart(2, "0") + ":00";
     const m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
     return m + " " + d.getDate();
   };
@@ -2170,6 +2174,25 @@ function HealthPage({ onAction }) {
       React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Host uptime"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, uptimeH), /*#__PURE__*/React.createElement("div", { className: "h-s" }, sys.cpu_pct != null ? sys.cpu_pct + "% cpu · " + (sys.ram_pct != null ? sys.ram_pct + "% ram" : "") : "—"))
       ));
 
+  })(),
+
+  (() => {
+    const stuck = NTStore.stuckCommands || [];
+    if (!stuck.length) return null;
+    return (/*#__PURE__*/
+      React.createElement("div", { style: { background: "rgba(var(--neg-rgb),0.12)", border: "1px solid var(--neg)", padding: "10px 14px", marginTop: 16, marginBottom: 4 } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 600, fontSize: 13, color: "var(--neg)", marginBottom: 6 } },
+      stuck.length, " stuck command", stuck.length > 1 ? "s" : "", " \u2014 PROCESSING > 120s (reaper will retry)"
+      ),
+      stuck.map(function (c) {
+        return (/*#__PURE__*/
+          React.createElement("div", { key: c.id, className: "mono dim", style: { fontSize: 11, padding: "2px 0" } }, "\xB7 [",
+          c.strategy_id, "] ", c.command, " \u2014 ", c.age_s, "s ago \xB7 retry ", c.retry_count, "/3"
+          ));
+
+      })
+      ));
+
   })(), /*#__PURE__*/
   React.createElement("div", { className: "ctl-grid", style: { marginTop: 16 } }, /*#__PURE__*/
   React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/React.createElement("h4", null, "Database controls"), /*#__PURE__*/
@@ -2381,18 +2404,16 @@ function _dispatchAction(action) {
     // ── Per-leg exit — MUST be before the generic force-exit matcher ─────
     // Closes ONLY the specific position whose _tradeId is threaded in.
     if (title === "force-exit leg" && sid) {
-      const ot = vals.orderType || "market";
       const tradeId = action._tradeId || "all";
       if (!action._tradeId) {
         NTBus.toast("Force-exit leg", "Missing position ID — falling back to Emergency close", "warn");
       }
-      return NTBus.forceExit(sid, tradeId, ot);
+      return NTBus.forceExit(sid, tradeId, "market");
     }
 
-    // ── Force-exit (whole strategy) ──────────────────────────────────────
+    // ── Force-exit (whole strategy) — DP-04: always market ───────────────
     if ((title.startsWith("force-exit") || title === "force exit all" || title.startsWith("emergency close")) && sid) {
-      const ot = vals.orderType || "market";
-      return NTBus.forceExit(sid, "all", ot);
+      return NTBus.forceExit(sid, "all", "market");
     }
 
     // ── Kill-strategy (per-strategy emergency halt) ──────────────────────
@@ -2402,14 +2423,15 @@ function _dispatchAction(action) {
     }
 
     // ── KILL SWITCH FLAT (from kill-banner "Flat now") ───────────────────
-    // Fan-out forceExit across every running strategy, then arm the halt.
     if (title === "kill switch flat") {
       return NTBus.killSwitchFlat();
     }
 
-    // ── Global kill switch (arm: set every strategy to HALTED) ───────────
+    // ── Global kill switch (arm) — DP-02: mode from dialog radio ─────────
+    // action.values.killMode is "halt" or "halt_flat" from the picker dialog.
     if (title.includes("kill switch") && !title.includes("reset")) {
-      return NTBus.killSwitch();
+      const mode = action && action.values && action.values.killMode || "halt";
+      return NTBus.killSwitch(mode);
     }
 
     // ── Reset kill switch (set every strategy back to ACTIVE) ────────────
@@ -2661,16 +2683,31 @@ function App() {
   const markAllRead = () => {const n = new Set((NTStore.notifFeed || []).map((x) => x.id || x.t));setReadIds(n);try {localStorage.setItem("v3.notif.read", JSON.stringify([...n]));} catch (e) {}};
   const unreadCount = (NTStore.notifFeed || []).filter((n) => !readIds.has(n.id || n.t)).length;
 
-  // Register global force-update hook — nt_data.js calls this after fetch + on SSE events
+  // DP-31+DP-33: trailing-edge 50ms debounce; both window._ntForceUpdate (legacy)
+  // and window.__NUI._forceUpdate (DP-33 namespace) point at the same function.
   useEffect(() => {
-    window._ntForceUpdate = () => _setTick((t) => t + 1);
+    let timer = null;
+    const fire = function () {
+      if (timer) return;
+      timer = setTimeout(function () {
+        timer = null;
+        _setTick(function (t) {return t + 1;});
+      }, 50);
+    };
+    window._ntForceUpdate = fire;
+    if (window.__NUI) window.__NUI._forceUpdate = fire;
     window.__nuiReactRendered = true;
-    return () => {if (window._ntForceUpdate) window._ntForceUpdate = null;};
+    return function () {
+      if (window._ntForceUpdate) window._ntForceUpdate = null;
+      if (window.__NUI) window.__NUI._forceUpdate = null;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
-  // Sync kill switch with backend state
+  // DP-17: two-way killArmed sync — arm AND disarm follow backend state on every poll tick.
   useEffect(() => {
-    if (window.NTStore && NTStore.manager && NTStore.manager.killSwitch) setKillArmed(true);
+    const backendArmed = !!(window.NTStore && NTStore.manager && NTStore.manager.killSwitch);
+    setKillArmed(backendArmed);
   }, [_tick]);
 
   useEffect(() => {document.documentElement.setAttribute("data-theme", theme);localStorage.setItem("v3.theme", theme);}, [theme]);
@@ -2681,10 +2718,24 @@ function App() {
 
   const handleKill = () => {
     if (killArmed) {setKillArmed(false);return;}
+    // DP-02: kill-switch picker — operator chooses halt-only or halt+flat before typing KILL.
     setPending({
       title: "Arm kill switch", scope: "All strategies", severity: "high",
-      description: "Publish kill_switch=true via MessageBus. Every strategy pauses entries. Open positions retained. Requires second confirmation to flat.",
-      effects: ["All strategies → ENTRIES PAUSED", "MessageBus kill_switch signal → true", "PG nui_metadata row updated", "Topbar banner shown until disarmed"],
+      description: "Choose action scope then type KILL to execute. Both modes are atomic (single backend call).",
+      inputs: [{
+        key: "killMode", kind: "radio", label: "Action scope",
+        options: [
+        { value: "halt", label: "Halt entries only — positions retained, entries paused" },
+        { value: "halt_flat", label: "Halt + Flat — market-close all positions then halt entries" }],
+
+        default: "halt",
+        hint: (v) => v === "halt_flat" ?
+        "Market orders will fire immediately. Slippage risk on large positions." :
+        "Open positions remain. Use Flat separately if needed."
+      }],
+      effects: (vals) => vals.killMode === "halt_flat" ?
+      ["All positions → MARKET-CLOSE", "All strategies → HALTED", "kill_switch → true in nui_metadata"] :
+      ["All strategies → ENTRIES PAUSED", "Open positions retained", "kill_switch → true in nui_metadata"],
       confirmWord: "KILL", confirmLabel: "Arm kill switch",
       __onConfirm: () => setKillArmed(true)
     });
