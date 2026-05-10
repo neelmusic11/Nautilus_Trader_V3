@@ -213,6 +213,23 @@ except ImportError:
 _redis_revoke: object = None   # redis.Redis, assigned in lifespan; None = fail-open
 _REVOKE_PREFIX = "nui:revoked:"
 
+def _require_authed(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    """require_auth + JTI revocation check. Fail-open if Redis is unavailable."""
+    payload = require_auth(credentials=credentials, session_token=session_token)
+    jti = payload.get("jti")
+    if jti and _redis_revoke is not None:
+        try:
+            if _redis_revoke.exists(f"{_REVOKE_PREFIX}{jti}"):
+                raise HTTPException(status_code=401, detail="Token revoked")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            log.warning(f"[auth] Redis revocation check failed (fail-open): {exc}")
+    return payload
+
 
 def _check_strategy_exists(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _auth=Depends(_require_authed)) -> str:
     """FIX-07: Raise 404 if strategy is not registered. Used as a shared Depends
@@ -657,25 +674,8 @@ app.add_middleware(_SecurityHeadersMiddleware)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Auth helpers — DP-44 revocation wrapper
+# Auth helpers — DP-44 revocation wrapper (defined above, near Redis globals)
 # ─────────────────────────────────────────────────────────────────────────────
-
-def _require_authed(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
-) -> dict:
-    """require_auth + JTI revocation check. Fail-open if Redis is unavailable."""
-    payload = require_auth(credentials=credentials, session_token=session_token)
-    jti = payload.get("jti")
-    if jti and _redis_revoke is not None:
-        try:
-            if _redis_revoke.exists(f"{_REVOKE_PREFIX}{jti}"):
-                raise HTTPException(status_code=401, detail="Token revoked")
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log.warning(f"[auth] Redis revocation check failed (fail-open): {exc}")
-    return payload
 
 
 def _write_audit_log_standalone(action: str, actor: str = "web_ui",
