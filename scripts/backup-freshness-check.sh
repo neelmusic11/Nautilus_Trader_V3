@@ -16,8 +16,19 @@ CONTAINER="${CONTAINER:-nt-v3-postgres}"
 STANZA="${STANZA:-nt-v3}"
 FRESHNESS_FULL_DAYS="${FRESHNESS_FULL_DAYS:-14}"
 FRESHNESS_DIFF_DAYS="${FRESHNESS_DIFF_DAYS:-2}"
+TELEGRAM_RELAY="${TELEGRAM_RELAY:-http://nt-v3-telegram-relay:8101/alert}"
 
 ts() { date -u +'%Y-%m-%dT%H:%M:%SZ'; }
+
+telegram_alert() {
+    local msg="$1"
+    if command -v jq >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 5 -X POST "$TELEGRAM_RELAY" \
+            -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg m "[backup-freshness] $msg" '{message:$m}')" \
+            >/dev/null 2>&1 || echo "$(ts) WARN: Telegram alert failed (relay down?)" >&2
+    fi
+}
 
 # Probe pgbackrest info via the dedicated socket-proxy. Save JSON to a tmpfile
 # so python can read from a path argument (avoids the heredoc-vs-pipe stdin
@@ -86,11 +97,9 @@ if [[ -n "$ALERT" ]]; then
     MSG="$(ts) [backup-freshness] ALERT: ${ALERT}stanza=${STANZA}"
     echo "$MSG" >&2
 
-    # Optional Telegram alert via existing relay
+    # Telegram alert via nt-v3-telegram-relay (opt-in: BACKUP_FRESHNESS_TELEGRAM=1)
     if [[ "${BACKUP_FRESHNESS_TELEGRAM:-0}" == "1" ]]; then
-        # Stub — depends on telegram-relay's exposed alert endpoint contract.
-        # When wired, this should curl-POST the alert message to the relay.
-        echo "$(ts) [backup-freshness] WARN Telegram alert opt-in but relay endpoint stub not implemented" >&2
+        telegram_alert "${ALERT}stanza=${STANZA}"
     fi
 
     exit 1

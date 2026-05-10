@@ -155,10 +155,16 @@ def _run_command_reaper() -> None:
                 reset_n = cur_reset.rowcount or 0
 
                 if reset_ids:
-                    qmarks = ",".join("?" * len(reset_ids))
+                    qmarks_r = ",".join("?" * len(reset_ids))
                     db.execute(
-                        f"UPDATE nui_audit_log SET result='pending', detail='reaper_reset' "
-                        f"WHERE command_id IN ({qmarks}) AND (result IS NULL OR result!='done')",
+                        f"INSERT INTO nui_audit_log"
+                        f" (action, strategy_id, payload, result, actor, source, ts, orig_id, command_id)"
+                        f" SELECT 'audit_amendment', strategy_id,"
+                        f" '{{\"new_result\":\"pending\",\"reason\":\"reaper_reset\"}}',"
+                        f" 'pending', 'system_reaper', 'system', EXTRACT(EPOCH FROM NOW()), id, command_id"
+                        f" FROM nui_audit_log"
+                        f" WHERE command_id IN ({qmarks_r})"
+                        f" AND (result IS NULL OR result != 'done')",
                         reset_ids,
                     )
 
@@ -174,10 +180,16 @@ def _run_command_reaper() -> None:
                 failed_n = cur_failed.rowcount or 0
 
                 if failed_ids:
-                    qmarks = ",".join("?" * len(failed_ids))
+                    qmarks_f = ",".join("?" * len(failed_ids))
                     db.execute(
-                        f"UPDATE nui_audit_log SET result='failed', detail='max_retries_exceeded' "
-                        f"WHERE command_id IN ({qmarks})",
+                        f"INSERT INTO nui_audit_log"
+                        f" (action, strategy_id, payload, result, actor, source, ts, orig_id, command_id)"
+                        f" SELECT 'audit_amendment', strategy_id,"
+                        f" '{{\"new_result\":\"failed\",\"reason\":\"max_retries_exceeded\"}}',"
+                        f" 'failed', 'system_reaper', 'system', EXTRACT(EPOCH FROM NOW()), id, command_id"
+                        f" FROM nui_audit_log"
+                        f" WHERE command_id IN ({qmarks_f})"
+                        f" AND (result IS NULL OR result != 'done')",
                         failed_ids,
                     )
 

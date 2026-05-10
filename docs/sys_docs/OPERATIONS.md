@@ -221,43 +221,62 @@ docker compose restart manager
 
 #### Path B — data dir lost or corrupted
 
+Uses `scripts/pgbackrest-restore.sh` — the hardened pgBackRest wrapper. Requires the
+explicit confirmation phrase `overwrite-live-cluster` when targeting the live data dir.
+
+**Note:** If the pgBackRest repo (`data/pgbackrest-repo/`) is absent (WS-1 Stage 3 not yet
+completed), fall back to: `LATEST=$(ls -1t backups/hourly/*.dump | head -1)` and restore
+with `pg_restore --clean --if-exists` directly into the postgres container.
+
 ```bash
-docker compose down
-sudo rm -rf data/postgres/*           # only if dir is corrupted
-bash scripts/setup-host-dirs.sh       # re-creates with right perms (UID 70)
+# 1. Stop Postgres (script refuses to touch a running cluster)
+docker compose stop postgres
+
+# 2. Restore latest pgBackRest backup onto the live data dir
+#    Script requires explicit confirmation phrase "overwrite-live-cluster"
+bash scripts/pgbackrest-restore.sh \
+    --target data/postgres/pgdata --force
+
+# 3. Start Postgres (pgbackrest writes recovery.signal; PG replays to latest diff)
 docker compose up -d postgres
+sleep 15   # allow PG to finish WAL replay
 
-# Restore newest hourly dump
-LATEST=$(ls -1t backups/hourly/*.dump | head -1)
-docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
-    --clean --if-exists < "$LATEST"
-
-docker compose up -d
-./scripts/smoke-test.sh
+# 4. Smoke test + restart manager
+bash scripts/smoke-test.sh
+docker compose restart manager
 ```
 
-You lose at most 1 hour of data (the gap since the last hourly dump).
+You lose at most 1 hour of data (RPO = latest diff backup age, typically ≤ 1 h).
 
 #### Path C — point-in-time recovery
 
-Restore from a dump older than your target time, then replay WAL up to the
-target timestamp.
+Restore to a specific UTC timestamp using pgBackRest PITR and archived WAL segments.
+RPO = archive_timeout=300 → ≤ 5 min granularity.
 
 ```bash
-# 1. Pick the most-recent backup BEFORE your target moment
-TARGET="2026-04-26 14:00:00 UTC"
-DUMP=$(ls -1 backups/{hourly,daily,weekly}/*.dump | xargs -I{} stat -c '%Y {}' {} \
-       | awk -v t="$(date -u -d "$TARGET" +%s)" '$1<=t' | sort -n | tail -1 \
-       | cut -d' ' -f2-)
-echo "Restoring from: $DUMP"
+# 1. Stop Postgres
+docker compose stop postgres
 
-# 2. Restore the dump
-docker exec -i nt-v3-postgres pg_restore -U nt_trading_ops -d nt_trading \
-    --clean --if-exists < "$DUMP"
+# 2. Set the target timestamp (UTC, ISO-8601 with offset)
+TARGET_TIME="2026-05-01 12:00:00+00"
 
-# 3. Configure recovery_target_time + restart PG (full procedure: see
-#    PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery").
-#    Archived WAL segments live at ./data/postgres-wal/.
+# 3. Restore to that point in time
+bash scripts/pgbackrest-restore.sh \
+    --target data/postgres/pgdata --force \
+    --type=time \
+    "--target-time=$TARGET_TIME"
+
+# 4. Start Postgres — PG replays WAL up to TARGET_TIME, then pauses
+docker compose up -d postgres
+sleep 20
+
+# 5. Promote out of recovery (PG 14+: pg_wal_replay_resume or target_action=promote)
+docker exec -i nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+    -c "SELECT pg_wal_replay_resume();"
+
+# 6. Smoke test + restart manager
+bash scripts/smoke-test.sh
+docker compose restart manager
 ```
 
 ### Prevention

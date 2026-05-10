@@ -26,7 +26,7 @@ cd "$SCRIPT_DIR"
 
 TIER="${1:-}"
 case "$TIER" in
-    hourly)  KEEP=6  ;;
+    hourly)  KEEP=24 ;;
     daily)   KEEP=7  ;;
     weekly)  KEEP=4  ;;
     test)    KEEP=0  ;;
@@ -103,6 +103,20 @@ mkdir -p "$TIER_DIR"
 TS_NAME="${TIER}_$(date -u +'%Y%m%d_%H%M%S').dump"
 mv "$HOST_SRC" "$TIER_DIR/$TS_NAME"
 _log "ok: ${SIZE} bytes → $TIER_DIR/$TS_NAME"
+
+# 3b. Smoke-test dump TOC — catches truncated/corrupt dumps before rotation
+PG_CTR=$(docker ps --filter "name=nt-v3-postgres" --format "{{.Names}}" 2>/dev/null | head -1)
+if [[ -n "$PG_CTR" ]]; then
+    if ! docker exec -i "$PG_CTR" pg_restore --list - \
+            < "$TIER_DIR/$TS_NAME" > /dev/null 2>&1; then
+        _log "ERROR: pg_restore --list failed — dump is corrupt or truncated; aborting rotation"
+        rm -f "$TIER_DIR/$TS_NAME"
+        exit 1
+    fi
+    _log "smoke: dump TOC verified via $PG_CTR"
+else
+    _log "WARN: postgres container not running — dump TOC check skipped"
+fi
 
 # 4. Rotate: keep $KEEP newest, delete the rest
 if (( KEEP > 0 )); then
