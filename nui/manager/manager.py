@@ -27,7 +27,7 @@ import statistics
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Optional, AsyncGenerator
+from typing import Optional, AsyncGenerator, Annotated
 from collections import defaultdict
 import re
 import struct
@@ -42,8 +42,9 @@ try:
 except ImportError:
     _PSYCOPG2_AVAILABLE = False
 
-from fastapi import FastAPI, HTTPException, Depends, Query, Request, Response, Cookie
+from fastapi import FastAPI, HTTPException, Depends, Query, Request, Response, Cookie, Path as FPath
 from fastapi.responses import HTMLResponse, StreamingResponse
+from pydantic import BaseModel, RootModel
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -199,9 +200,21 @@ except ImportError:
 # All Phase 7 PG endpoints return HTTP 503 when pg_conn is None.
 _pg_conn = None   # module-level; assigned once during lifespan
 _pg_marketdata_conn = None  # independent pool for candles/candles_5m (optional)
+_last_pg_poll_ok_ts: float = 0.0  # updated by _db_change_broadcaster on each successful full poll
+
+# DP-44: Redis JTI revocation store (DB 1, isolated from NT-core MsgBus DB 0)
+try:
+    import redis as _redis_lib
+    _REDIS_AVAILABLE = True
+except ImportError:
+    _redis_lib = None
+    _REDIS_AVAILABLE = False
+
+_redis_revoke: object = None   # redis.Redis, assigned in lifespan; None = fail-open
+_REVOKE_PREFIX = "nui:revoked:"
 
 
-def _check_strategy_exists(sid: str, _auth=Depends(require_auth)) -> str:
+def _check_strategy_exists(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _auth=Depends(_require_authed)) -> str:
     """FIX-07: Raise 404 if strategy is not registered. Used as a shared Depends
     on all GET /strategies/{sid}/... sub-endpoints so unknown IDs never silently
     return empty data instead of a proper 404."""
@@ -216,8 +229,13 @@ def _check_strategy_exists(sid: str, _auth=Depends(require_auth)) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 _event_loop: asyncio.AbstractEventLoop | None = None
-_sse_queues: list[asyncio.Queue] = []
+_sse_queues: list[tuple[asyncio.Queue, asyncio.Queue]] = []  # (critical_q, bulk_q) per subscriber
 _sse_lock   = threading.Lock()
+
+CRITICAL_SSE_EVENTS = frozenset({
+    "kill_switch_ack", "force_exit_ack", "halt_ack",
+    "risk_state", "recon_alert",
+})
 
 # NT-AUDIT-P2-001 — SSE counters. All increments happen inside `_put`, which
 # runs on the event loop (single-threaded), so writes are race-free. Readers
@@ -240,52 +258,81 @@ def _broadcast_sse(event_type: str, payload: dict):
 
     def _put():
         with _sse_lock:
-            dead = []
-            for q in _sse_queues:
-                try:
-                    q.put_nowait(msg)
-                except asyncio.QueueFull:
-                    dead.append(q)
-                    _sse_metrics["queue_drops_total"] += 1
-            for q in dead:
-                _sse_queues.remove(q)
-                _sse_metrics["subscribers_dropped_total"] += 1
-            _sse_metrics["broadcasts_total"] += 1
+            for (crit_q, bulk_q) in list(_sse_queues):
+                if msg.get("type") in CRITICAL_SSE_EVENTS:
+                    try:
+                        crit_q.put_nowait(msg)
+                        _sse_metrics["broadcasts_total"] += 1
+                    except asyncio.QueueFull:
+                        log.error(f"[SSE] CRITICAL queue full — event {msg.get('type')} may be lost")
+                        _sse_metrics["queue_drops_total"] += 1
+                else:
+                    try:
+                        bulk_q.put_nowait(msg)
+                        _sse_metrics["broadcasts_total"] += 1
+                    except asyncio.QueueFull:
+                        # Drop-oldest: remove front, append new
+                        try:
+                            bulk_q.get_nowait()
+                            _sse_metrics["queue_drops_total"] += 1
+                        except asyncio.QueueEmpty:
+                            pass
+                        try:
+                            bulk_q.put_nowait(msg)
+                        except asyncio.QueueFull:
+                            pass
 
     _event_loop.call_soon_threadsafe(_put)
 
 
 async def sse_generator(request: Request, strategy_filter: Optional[str] = None) -> AsyncGenerator[str, None]:
     # Cookie auth is verified in sse_stream before this generator is called.
-    queue: asyncio.Queue = asyncio.Queue(maxsize=200)
+    # DP-03: two-queue architecture — critical events (kill_switch_ack, halt_ack, etc.)
+    # use a small priority queue; bulk events use a large drop-oldest queue.
+    crit_q: asyncio.Queue = asyncio.Queue(maxsize=50)
+    bulk_q: asyncio.Queue = asyncio.Queue(maxsize=500)
     with _sse_lock:
-        _sse_queues.append(queue)
+        _sse_queues.append((crit_q, bulk_q))
     try:
         while True:
             if await request.is_disconnected():
                 break
+            msg = None
+            # Drain critical first (non-blocking check)
             try:
-                msg = await asyncio.wait_for(queue.get(), timeout=20.0)
-                # W4-004: Server-side strategy filter — skip events not matching
-                # the requested strategy_id. Events without a strategy_id (e.g.
-                # global broadcasts) always pass through.
-                if strategy_filter:
-                    payload = msg.get("payload", {})
-                    sid = payload.get("strategy_id") or payload.get("id")
-                    if sid and sid != strategy_filter:
+                msg = crit_q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+            if msg is None:
+                try:
+                    msg = await asyncio.wait_for(bulk_q.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    # Try critical once more before emitting keepalive
+                    try:
+                        msg = crit_q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        yield ": keepalive\n\n"
                         continue
-                # Emit the SSE event name so `addEventListener('<type>', ...)`
-                # dispatches to the right handler; data payload keeps the full
-                # envelope for backwards compat.
-                event_type = str(msg.get("type") or "message")
-                data_obj = msg.get("payload", msg)
-                yield f"event: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
-            except asyncio.TimeoutError:
+            if msg is None:
                 yield ": keepalive\n\n"
+                continue
+            # W4-004: Server-side strategy filter — skip events not matching
+            # the requested strategy_id. Events without a strategy_id (e.g.
+            # global broadcasts) always pass through.
+            if strategy_filter:
+                payload = msg.get("payload", {})
+                sid = payload.get("strategy_id") or payload.get("id")
+                if sid and sid != strategy_filter:
+                    continue
+            # Emit the SSE event name so `addEventListener('<type>', ...)`
+            # dispatches to the right handler; data payload keeps the full
+            # envelope for backwards compat.
+            event_type = str(msg.get("type") or "message")
+            data_obj = msg.get("payload", msg)
+            yield f"event: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
     finally:
         with _sse_lock:
-            if queue in _sse_queues:
-                _sse_queues.remove(queue)
+            _sse_queues[:] = [(c, b) for (c, b) in _sse_queues if c is not crit_q]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -344,7 +391,7 @@ _last_equity_id = 0  # Fix 7
 def _db_change_broadcaster():
     # AL-P2-CTRL-001: All polling now via PostgreSQL (nui_logs, equity_snapshots).
     # W2-004: Trade polling from PG via pg_trades.fetch_trades_since().
-    global _last_trade_id, _last_log_id, _last_equity_id
+    global _last_trade_id, _last_log_id, _last_equity_id, _last_pg_poll_ok_ts
     _initialized = False
     while True:
         try:
@@ -382,6 +429,9 @@ def _db_change_broadcaster():
                 for e in new_equity:
                     _broadcast_sse("equity_update", dict(e))
                     _last_equity_id = e["id"]
+
+                # All PG operations in this tick succeeded — advance health timestamp
+                _last_pg_poll_ok_ts = time.time()
 
         except Exception as e:
             log.error(f"DB broadcaster error: {e}")
@@ -517,10 +567,26 @@ def _seed_nui_metadata_baseline() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _event_loop, _pg_conn, _pg_marketdata_conn
+    global _event_loop, _pg_conn, _pg_marketdata_conn, _redis_revoke
     _event_loop = asyncio.get_event_loop()
     init_db()
     _pg_conn = _init_pg_conn()
+    # DP-44: Redis revocation client — DB 1 (DB 0 is NT-core MsgBus)
+    if _REDIS_AVAILABLE:
+        try:
+            _redis_revoke = _redis_lib.Redis(
+                host=os.environ.get("REDIS_HOST", "nt-v3-redis"),
+                port=int(os.environ.get("REDIS_PORT", 6379)),
+                db=int(os.environ.get("REDIS_REVOKE_DB", 1)),
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+            _redis_revoke.ping()
+            log.info("[auth] Redis revocation store connected (DB 1)")
+        except Exception as exc:
+            log.warning(f"[auth] Redis revocation store unavailable — fail-open: {exc}")
+            _redis_revoke = None
     _pg_marketdata_conn = _init_pg_conn_from_env(
         dsn_env="PG_MARKETDATA_DSN",
         dsn_file_env="PG_MARKETDATA_DSN_FILE",
@@ -588,6 +654,39 @@ class _SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(_SecurityHeadersMiddleware)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Auth helpers — DP-44 revocation wrapper
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _require_authed(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    """require_auth + JTI revocation check. Fail-open if Redis is unavailable."""
+    payload = require_auth(credentials=credentials, session_token=session_token)
+    jti = payload.get("jti")
+    if jti and _redis_revoke is not None:
+        try:
+            if _redis_revoke.exists(f"{_REVOKE_PREFIX}{jti}"):
+                raise HTTPException(status_code=401, detail="Token revoked")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            log.warning(f"[auth] Redis revocation check failed (fail-open): {exc}")
+    return payload
+
+
+def _write_audit_log_standalone(action: str, actor: str = "web_ui",
+                                strategy_id: str = None, detail: str = "") -> None:
+    """Fire-and-forget audit write for endpoints that don't hold an open get_db()."""
+    try:
+        with get_db() as db:
+            _write_audit_log(db, time.time(), "web_ui", actor, strategy_id,
+                             action, None, "success", detail)
+    except Exception as exc:
+        log.debug(f"[audit] standalone write failed: {exc}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -709,6 +808,51 @@ def refresh_token(
     return {"access_token": new_access}
 
 
+@app.post("/api/v1/token/logout")
+def logout(
+    request: Request,
+    response: Response,
+    _: dict = Depends(_require_authed),
+    _csrf: None = Depends(require_csrf_token),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=_REFRESH_COOKIE),
+):
+    """Invalidate the current session: revoke both JTIs in Redis, clear all cookies."""
+    tokens_to_revoke: list = []
+
+    # Access token JTI + exp from the already-verified payload
+    access_jti = _.get("jti")
+    access_exp = _.get("exp", 0)
+    if access_jti:
+        tokens_to_revoke.append((access_jti, float(access_exp)))
+
+    # Refresh token JTI — decode without requiring CSRF (path-scoped cookie)
+    if refresh_cookie:
+        try:
+            refresh_payload = verify_token(refresh_cookie, "refresh")
+            refresh_jti = refresh_payload.get("jti")
+            refresh_exp = refresh_payload.get("exp", 0)
+            if refresh_jti:
+                tokens_to_revoke.append((refresh_jti, float(refresh_exp)))
+        except HTTPException:
+            pass   # expired/invalid refresh token — nothing to revoke
+
+    # Write revocation entries (TTL = remaining token lifetime)
+    if _redis_revoke is not None:
+        for jti, exp in tokens_to_revoke:
+            try:
+                ttl = max(1, int(exp - time.time()))
+                _redis_revoke.setex(f"{_REVOKE_PREFIX}{jti}", ttl, "1")
+            except Exception as exc:
+                log.warning(f"[auth] Redis revoke write failed for jti={jti[:8]}…: {exc}")
+
+    # Delete cookies with the exact paths they were set with (must match set paths)
+    response.delete_cookie(_SESSION_COOKIE,  path="/")
+    response.delete_cookie(_CSRF_COOKIE,     path="/")
+    response.delete_cookie(_REFRESH_COOKIE,  path=_REFRESH_COOKIE_PATH)
+
+    _write_audit_log_standalone("logout", actor=_.get("sub", "web_ui"))
+    return {"ok": True}
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Public endpoints
@@ -739,6 +883,22 @@ def health():
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "version": API_VER,
     }
+
+
+@app.get("/api/v1/healthz")
+def healthz():
+    """No-auth liveness + readiness probe. Used by Docker HEALTHCHECK.
+    Returns 200 only when _db_change_broadcaster successfully polled PG
+    within the last 30 seconds. Returns 503 when PG is unreachable or
+    the broadcaster has stalled.
+    """
+    age = time.time() - _last_pg_poll_ok_ts
+    if age >= 30:
+        raise HTTPException(
+            status_code=503,
+            detail={"ok": False, "pg_poll_age_s": round(age, 1)},
+        )
+    return {"ok": True, "pg_poll_age_s": round(age, 1)}
 
 
 @app.get("/api/v1/debug/msgbus")
@@ -790,7 +950,7 @@ def debug_msgbus():
 
 
 @app.get("/api/v1/admin/health")
-def admin_health(_=Depends(require_auth)):
+def admin_health(_=Depends(_require_authed)):
     """
     Aggregate subsystem health snapshot. Consumed by:
       * UI: polls every 10s to render the degraded-mode banner
@@ -820,7 +980,7 @@ def admin_health(_=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/admin/pool-stats")
-def admin_pool_stats(_=Depends(require_auth)):
+def admin_pool_stats(_=Depends(_require_authed)):
     """Pool saturation snapshot. Consumed by Health page (INT-013F panel) and
     integration tests asserting the watchdog behaves under load."""
     if _pg_conn is None:
@@ -845,7 +1005,7 @@ def admin_pool_stats(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/admin/command_metrics")
-def admin_command_metrics(_=Depends(require_auth)):
+def admin_command_metrics(_=Depends(_require_authed)):
     """
     Control-plane health snapshot.
 
@@ -880,7 +1040,7 @@ def admin_command_metrics(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/admin/upnl_stream_metrics")
-def upnl_stream_metrics(_=Depends(require_auth)):
+def upnl_stream_metrics(_=Depends(_require_authed)):
     """Live health of the C9.9 uPnL PG→SSE pipeline."""
     with _upnl_buffer_lock:
         buf_depth = len(_upnl_buffer)
@@ -901,7 +1061,7 @@ def get_container_logs(
     container: str,
     lines: int = 100,
     stderr: bool = True,
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Fetch recent log lines from a container via docker-socket-proxy."""
     if not re.fullmatch(r"[a-zA-Z0-9_.\-]+", container):
@@ -1095,7 +1255,7 @@ def _filter_live_truth_open_trades(open_trades: list[dict]) -> list[dict]:
     return out
 
 @app.get("/api/v1/strategies")
-def list_strategies(_=Depends(require_auth)):
+def list_strategies(_=Depends(_require_authed)):
     with get_db() as db:
         rows = db.execute("SELECT * FROM strategies ORDER BY registered_at").fetchall()
     now = time.time()
@@ -1103,7 +1263,7 @@ def list_strategies(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/strategies/{sid}")
-def get_strategy(sid: str, _=Depends(require_auth)):
+def get_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed)):
     with get_db() as db:
         row = db.execute("SELECT * FROM strategies WHERE id=?", (sid,)).fetchone()
     if not row:
@@ -1116,7 +1276,7 @@ def get_strategy(sid: str, _=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/portfolio")
-def get_portfolio(_=Depends(require_auth)):
+def get_portfolio(_=Depends(_require_authed)):
     with get_db() as db:
         now = time.time()
         strategies  = [_decorate_strategy_row(r, now=now) for r in db.execute("SELECT * FROM strategies").fetchall()]
@@ -1178,7 +1338,7 @@ def get_portfolio(_=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/strategies/{sid}/status")
-def get_open_trades(sid: str, _=Depends(_check_strategy_exists)):
+def get_open_trades(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """All open positions for a strategy. Equivalent to Freqtrade GET /status"""
     # W2-004: All trade reads from PG live_trades.
     rows = pg_trades.fetch_open_trades(sid)
@@ -1188,7 +1348,7 @@ def get_open_trades(sid: str, _=Depends(_check_strategy_exists)):
 
 @app.get("/api/v1/strategies/{sid}/trades")
 def get_trades(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     status: str = Query("closed"),   # open | closed | all
     limit:  int = Query(500, ge=1, le=5000),   # FIX-06: cap unbounded limit
     offset: int = Query(0, ge=0),
@@ -1209,7 +1369,7 @@ def get_trades(
 
 
 @app.get("/api/v1/strategies/{sid}/trades/{trade_id}")
-def get_trade(sid: str, trade_id: int, _=Depends(require_auth)):
+def get_trade(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: int, _=Depends(_require_authed)):
     # W2-004: All trade reads from PG live_trades.
     row = pg_trades.fetch_trade(sid, trade_id)
     if not row:
@@ -1218,7 +1378,7 @@ def get_trade(sid: str, trade_id: int, _=Depends(require_auth)):
 
 
 @app.delete("/api/v1/strategies/{sid}/trades/{trade_id}")
-def delete_trade(sid: str, trade_id: int, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def delete_trade(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: int, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """
     DISABLED — returns HTTP 403.
 
@@ -1236,7 +1396,7 @@ def delete_trade(sid: str, trade_id: int, _=Depends(require_auth), _csrf=Depends
 
 
 @app.post("/api/v1/strategies/{sid}/forceexit")
-def force_exit(sid: str, body: dict, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def force_exit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body: dict, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """
     Equivalent to Freqtrade POST /forceexit
     body: {tradeid: int|"all", ordertype: str|null, amount: float|null, price: float|null}
@@ -1252,6 +1412,9 @@ def force_exit(sid: str, body: dict, _=Depends(require_auth), _csrf=Depends(requ
     price     = body.get("price")
     symbol    = str(body.get("symbol") or "").strip().upper()
     allow_unmanaged = bool(body.get("allow_unmanaged", False))
+
+    if (ordertype or "market").lower() == "limit":
+        raise HTTPException(status_code=422, detail="limit ordertype not supported for force-exit; use market")
 
     def _audit_reject(detail: str) -> None:
         try:
@@ -1359,10 +1522,10 @@ def force_exit(sid: str, body: dict, _=Depends(require_auth), _csrf=Depends(requ
 
 @app.post("/api/v1/strategies/{sid}/trades/{trade_id}/reconcile_closed")
 def reconcile_trade_closed(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     trade_id: int,
     body: dict,
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
     _csrf=Depends(require_csrf_token),
 ):
     """
@@ -1491,7 +1654,7 @@ def reconcile_trade_closed(
 
 
 @app.delete("/api/v1/strategies/{sid}/trades/{trade_id}/open-order")
-def cancel_open_order(sid: str, trade_id: int, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def cancel_open_order(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: int, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Cancel pending entry/exit order without closing the position. W2-004: PG check."""
     row = pg_trades.fetch_trade(sid, trade_id)
     if not row or row.get("status") != "open":
@@ -1501,7 +1664,7 @@ def cancel_open_order(sid: str, trade_id: int, _=Depends(require_auth), _csrf=De
 
 
 @app.post("/api/v1/strategies/{sid}/trades/{trade_id}/reload")
-def reload_trade(sid: str, trade_id: int, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def reload_trade(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: int, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Reload trade state from exchange."""
     _queue_command(sid, "reload_trade", {"trade_id": trade_id})
     return {"result": f"Reload command queued for trade {trade_id}."}
@@ -1512,7 +1675,7 @@ def reload_trade(sid: str, trade_id: int, _=Depends(require_auth), _csrf=Depends
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/strategies/{sid}/profit")
-def get_profit(sid: str, _=Depends(_check_strategy_exists)):
+def get_profit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     # W2-004: All trade reads from PG live_trades.
     closed = pg_trades.fetch_closed_pnl_series(sid)
     open_cnt = pg_trades.open_trade_count(sid)
@@ -1562,6 +1725,10 @@ def get_profit(sid: str, _=Depends(_check_strategy_exists)):
     profit_7d    = sum((r["pnl_abs"] or 0) for r in closed if (r.get("exit_time") or "") >= seven_d_ago)
     profit_mtd   = sum((r["pnl_abs"] or 0) for r in closed if (r.get("exit_time") or "") >= mtd_start_utc)
 
+    # Calmar ratio = annualised return / |max drawdown|
+    _ann_ret = statistics.mean(_monthly_rets) * 12 if _monthly_rets else 0.0
+    calmar   = round(_ann_ret / abs(max_dd), 3) if max_dd < 0 else 0.0
+
     return {
         "trade_count":      len(pnls),
         "closed_count":     len(pnls),
@@ -1574,8 +1741,10 @@ def get_profit(sid: str, _=Depends(_check_strategy_exists)):
         "max_profit_pct":   max(pnls) if pnls else 0,
         "max_loss_pct":     min(pnls) if pnls else 0,
         "max_drawdown_abs": max_dd,
+        "max_drawdown":     round(max_dd, 2),   # alias read by frontend
         "avg_hold_bars":    sum(holds) / len(holds) if holds else 0,
         "sharpe":           round(sharpe, 3),
+        "calmar":           calmar,
         "best_pair":        _best_pair(closed),
         "worst_pair":       _worst_pair(closed),
         # Frontend strategies-table aliases (drive PnL today / 7d / MTD tiles).
@@ -1603,75 +1772,140 @@ def _worst_pair(rows):
 
 
 @app.get("/api/v1/strategies/{sid}/profit_all")
-def get_profit_all(sid: str, _=Depends(_check_strategy_exists)):
+def get_profit_all(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Profit split by direction (long vs short). W2-004: PG-backed."""
     return pg_trades.profit_by_direction(sid)
 
 
 @app.get("/api/v1/strategies/{sid}/stats")
-def get_stats(sid: str, _=Depends(_check_strategy_exists)):
+def get_stats(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Exit reason breakdown. W2-004: PG-backed."""
     return {"exit_reasons": pg_trades.exit_reason_stats(sid)}
 
 
 @app.get("/api/v1/strategies/{sid}/performance")
-def get_performance(sid: str, _=Depends(_check_strategy_exists)):
+def get_performance(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Per-pair performance. W2-004: PG-backed unconditionally."""
     return pg_trades.perf_by_symbol(sid)
 
 
 @app.get("/api/v1/strategies/{sid}/entries")
-def get_entries(sid: str, pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
+def get_entries(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
     """Entry tag performance. W2-004: PG-backed unconditionally."""
     return pg_trades.perf_by_entry_tag(sid, pair)
 
 
 @app.get("/api/v1/strategies/{sid}/exits")
-def get_exits(sid: str, pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
+def get_exits(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
     """Exit reason performance. W2-004: PG-backed unconditionally."""
     return pg_trades.perf_by_exit_reason(sid, pair)
 
 
 @app.get("/api/v1/strategies/{sid}/mix_tags")
-def get_mix_tags(sid: str, pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
+def get_mix_tags(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], pair: Optional[str] = None, _=Depends(_check_strategy_exists)):
     """Entry x exit combo stats. W2-004: PG-backed unconditionally."""
     return pg_trades.perf_by_mix_tags(sid, pair)
 
 
 @app.get("/api/v1/strategies/{sid}/daily")
-def get_daily(sid: str, timescale: int = Query(7, ge=1), _=Depends(_check_strategy_exists)):
+def get_daily(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], timescale: int = Query(7, ge=1), _=Depends(_check_strategy_exists)):
     """W2-004: Daily PnL from PG (replaces SQLite strftime group-by)."""
     cutoff = time.time() - timescale * 86400
     return {"data": pg_trades.daily_pnl(sid, cutoff), "timescale": timescale}
 
 
 @app.get("/api/v1/strategies/{sid}/weekly")
-def get_weekly(sid: str, timescale: int = Query(4, ge=1), _=Depends(_check_strategy_exists)):
+def get_weekly(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], timescale: int = Query(4, ge=1), _=Depends(_check_strategy_exists)):
     """W2-004: Weekly PnL from PG."""
     cutoff = time.time() - timescale * 7 * 86400
     return {"data": pg_trades.weekly_pnl(sid, cutoff), "timescale": timescale}
 
 
 @app.get("/api/v1/strategies/{sid}/monthly")
-def get_monthly(sid: str, timescale: int = Query(3, ge=1), _=Depends(_check_strategy_exists)):
+def get_monthly(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], timescale: int = Query(3, ge=1), _=Depends(_check_strategy_exists)):
     """W2-004: Monthly PnL from PG."""
     cutoff = time.time() - timescale * 30 * 86400
     return {"data": pg_trades.monthly_pnl(sid, cutoff), "timescale": timescale}
 
 
+EQUITY_RANGE_MAP = {
+    "1D": ("hour",  "NOW() - INTERVAL '1 day'"),
+    "1W": ("day",   "NOW() - INTERVAL '7 days'"),
+    "1M": ("day",   "NOW() - INTERVAL '30 days'"),
+    "3M": ("week",  "NOW() - INTERVAL '90 days'"),
+    "1Y": ("month", "NOW() - INTERVAL '365 days'"),
+}
+
+
 @app.get("/api/v1/strategies/{sid}/equity")
-def get_equity(sid: str, limit: int = Query(500, ge=1, le=10000), _=Depends(_check_strategy_exists)):  # FIX-06
-    with get_db() as db:
-        rows = db.execute(
-            "SELECT ts, equity, open_pnl, drawdown_pct, open_positions "
-            "FROM equity_snapshots WHERE strategy_id=? ORDER BY ts DESC LIMIT ?",
-            (sid, limit)
-        ).fetchall()
-    return list(reversed([dict(r) for r in rows]))
+def get_equity(
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    range: Optional[str] = Query(None),
+    limit: int = Query(500, ge=1, le=10000),
+    _=Depends(_check_strategy_exists),
+):
+    if _pg_conn is None:
+        # Fallback to SQLite raw path when PG unavailable
+        with get_db() as db:
+            rows = db.execute(
+                "SELECT ts, equity FROM equity_snapshots WHERE strategy_id=? ORDER BY ts DESC LIMIT ?",
+                (sid, limit)
+            ).fetchall()
+        return {"snapshots": list(reversed([{"ts": r["ts"], "equity": r["equity"]} for r in rows]))}
+
+    if range in EQUITY_RANGE_MAP:
+        trunc, cutoff = EQUITY_RANGE_MAP[range]
+        # Whitelist trunc to prevent SQL injection if EQUITY_RANGE_MAP is ever extended.
+        if trunc not in {"hour", "day", "week", "month"}:
+            raise HTTPException(500, "Invalid trunc value in EQUITY_RANGE_MAP")
+        sql = f"""
+            SELECT
+              EXTRACT(EPOCH FROM
+                DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+              ) AS ts,
+              AVG(equity) AS equity
+            FROM equity_snapshots
+            WHERE strategy_id = %s
+              AND TO_TIMESTAMP(ts) AT TIME ZONE 'UTC' > {cutoff}
+            GROUP BY DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+            ORDER BY 1 ASC
+        """
+        with _pg_conn.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (sid,))
+                rows = cur.fetchall()
+        return {"snapshots": [{"ts": float(r[0]), "equity": float(r[1])} for r in rows if r[0] is not None]}
+    elif range == "All":
+        sql = """
+            SELECT
+              EXTRACT(EPOCH FROM
+                DATE_TRUNC('day', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+              ) AS ts,
+              AVG(equity) AS equity
+            FROM equity_snapshots
+            WHERE strategy_id = %s
+            GROUP BY DATE_TRUNC('day', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+            ORDER BY 1 ASC
+        """
+        with _pg_conn.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (sid,))
+                rows = cur.fetchall()
+        return {"snapshots": [{"ts": float(r[0]), "equity": float(r[1])} for r in rows if r[0] is not None]}
+    else:
+        # Raw path (no range) — used by fetchAllData for sparklines
+        with _pg_conn.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT ts, equity FROM equity_snapshots WHERE strategy_id = %s ORDER BY ts DESC LIMIT %s",
+                    (sid, limit),
+                )
+                rows = cur.fetchall()
+        return {"snapshots": list(reversed([{"ts": float(r[0]), "equity": float(r[1])} for r in rows]))}
 
 
 @app.get("/api/v1/strategies/{sid}/count")
-def get_count(sid: str, _=Depends(_check_strategy_exists)):
+def get_count(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Open trade count vs configured max. W2-004: PG-backed open count."""
     current = pg_trades.open_trade_count(sid)
     with get_db() as db:
@@ -1692,7 +1926,7 @@ def get_count(sid: str, _=Depends(_check_strategy_exists)):
 
 
 @app.get("/api/v1/strategies/{sid}/balance")
-def get_balance(sid: str, _=Depends(_check_strategy_exists)):
+def get_balance(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Strategy equity. Equivalent to Freqtrade GET /balance"""
     with get_db() as db:
         snap = db.execute(
@@ -1715,7 +1949,7 @@ def get_balance(sid: str, _=Depends(_check_strategy_exists)):
 
 
 @app.get("/api/v1/comparison")
-def get_comparison(_=Depends(require_auth)):
+def get_comparison(_=Depends(_require_authed)):
     """Cross-strategy performance comparison. W2-004: PG-backed trade reads."""
     with get_db() as db:
         strategies = [dict(r) for r in db.execute("SELECT * FROM strategies").fetchall()]
@@ -1768,7 +2002,7 @@ def get_comparison(_=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/strategies/{sid}/health")
-def get_health(sid: str, _=Depends(require_auth)):
+def get_health(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed)):
     with get_db() as db:
         row = db.execute(
             "SELECT status, last_heartbeat, poll_interval_s, last_data_ts, data_interval_s, registered_at "
@@ -1782,7 +2016,7 @@ def get_health(sid: str, _=Depends(require_auth)):
 
 @app.get("/api/v1/strategies/{sid}/data_flow_health")
 def get_data_flow_health(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     fresh_window_secs: int = Query(60, ge=5, le=3600),
     _=Depends(_check_strategy_exists),
 ):
@@ -1795,7 +2029,7 @@ def get_data_flow_health(
 
 
 @app.get("/api/v1/strategies/{sid}/metadata")
-def get_metadata(sid: str, _=Depends(_check_strategy_exists)):
+def get_metadata(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     with get_db() as db:
         rows = db.execute(
             "SELECT key, value, updated_at FROM metadata WHERE strategy_id=?", (sid,)
@@ -1804,7 +2038,7 @@ def get_metadata(sid: str, _=Depends(_check_strategy_exists)):
 
 
 @app.get("/api/v1/strategies/{sid}/metadata_schema")
-def get_metadata_schema(sid: str, _=Depends(_check_strategy_exists)):
+def get_metadata_schema(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """
     Return UI rendering hints for this strategy's metadata keys.
     Stored by NautilusUIClient.declare_metadata_schema() at startup.
@@ -1826,7 +2060,7 @@ def get_metadata_schema(sid: str, _=Depends(_check_strategy_exists)):
 
 
 @app.get("/api/v1/strategies/{sid}/show_config")
-def show_config(sid: str, _=Depends(_check_strategy_exists)):
+def show_config(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     """Running config. Equivalent to Freqtrade GET /show_config"""
     with get_db() as db:
         rows = db.execute(
@@ -1845,7 +2079,7 @@ _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
 def get_logs_combined(
     limit: int = Query(200, ge=1, le=1000),
     level: Optional[str] = Query(None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Item 46/48: aggregate log feed for the Live logs panel.
 
@@ -1871,7 +2105,7 @@ def get_logs_combined(
 
 @app.get("/api/v1/strategies/{sid}/logs")
 def get_logs(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     limit: int = Query(500, ge=1, le=2000),    # FIX-06: cap unbounded limit
     level: Optional[str] = Query(None),        # FIX-08: validated below
     _=Depends(_check_strategy_exists),
@@ -1901,12 +2135,12 @@ def get_logs(
 
 
 @app.post("/api/v1/strategies/{sid}/start")
-def start_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def start_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     return _queue_command(sid, "start", {})
 
 
 @app.post("/api/v1/strategies/{sid}/stop")
-def stop_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def stop_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Stop the strategy. Docker restart: unless-stopped will auto-restart the container."""
     if not _strategy_capability_enabled(sid, "cap_cooperative_stop"):
         raise HTTPException(409, "Unsupported: cap_cooperative_stop not enabled for this strategy")
@@ -1914,7 +2148,7 @@ def stop_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_
 
 
 @app.post("/api/v1/strategies/{sid}/pause")
-def pause_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def pause_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Pause new entries; keep managing exits. Equivalent to Freqtrade POST /pause"""
     if not _strategy_capability_enabled(sid, "cap_pause_entries"):
         raise HTTPException(409, "Unsupported: cap_pause_entries not enabled for this strategy")
@@ -1922,19 +2156,19 @@ def pause_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf
 
 
 @app.post("/api/v1/strategies/{sid}/resume")
-def resume_strategy(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def resume_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     if not _strategy_capability_enabled(sid, "cap_pause_entries"):
         raise HTTPException(409, "Unsupported: cap_pause_entries not enabled for this strategy")
     return _queue_command(sid, "resume", {})
 
 
 @app.post("/api/v1/strategies/{sid}/reload_config")
-def reload_config_cmd(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def reload_config_cmd(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     return _queue_command(sid, "reload_config", {})
 
 
 @app.post("/api/v1/strategies/{sid}/reset_halt")
-def reset_halt_cmd(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def reset_halt_cmd(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Reset the circuit-breaker halt flag so the strategy resumes new entries.
 
     The circuit breaker fires automatically when drawdown from peak exceeds
@@ -1949,7 +2183,7 @@ def reset_halt_cmd(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf
 
 
 @app.post("/api/v1/risk/set-state")
-def set_risk_state_cmd(body: dict, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def set_risk_state_cmd(body: dict, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Set strategy RiskEngine state to ACTIVE/REDUCING/HALTED via command bus."""
     sid = str(body.get("strategy_id", "") or "").strip()
     target = str(body.get("state", "") or "").strip().upper()
@@ -1957,9 +2191,35 @@ def set_risk_state_cmd(body: dict, _=Depends(require_auth), _csrf=Depends(requir
         raise HTTPException(400, "strategy_id is required")
     if target not in {"ACTIVE", "REDUCING", "HALTED"}:
         raise HTTPException(422, "state must be one of ACTIVE | REDUCING | HALTED")
-    if not _strategy_capability_enabled(sid, "cap_reset_halt"):
+    if target != "HALTED" and not _strategy_capability_enabled(sid, "cap_reset_halt"):
         raise HTTPException(409, "Unsupported: cap_reset_halt not enabled for this strategy")
     return _queue_command(sid, "set_risk_state", {"state": target})
+
+
+@app.post("/api/v1/kill-switch")
+def kill_switch_atomic(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
+    """Fleet-wide atomic halt — 1 connection, 1 commit, O(1) at any fleet size.
+
+    Reads strategy list from DB (not stale client-side array). All-or-nothing:
+    if PG fails mid-insert, transaction rolls back, HTTP 500 returned.
+    """
+    now = time.time()
+    with get_db() as db:  # auto-commits on clean exit
+        sids = [r["id"] for r in db.execute("SELECT id FROM strategies").fetchall() if r["id"]]
+        if not sids:
+            return {"halted": [], "count": 0, "warning": "no_strategies_registered"}
+        db.executemany(
+            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status) "
+            "VALUES (?,?,?,?,?)",
+            [(sid, "set_risk_state", json.dumps({"state": "HALTED"}), now, "pending")
+             for sid in sids],
+        )
+        _write_audit_log(
+            db, now, "web_ui", "web_ui", None, "kill_switch",
+            json.dumps({"strategies": sids, "count": len(sids)}), "success",
+        )
+    _broadcast_sse("kill_switch_ack", {"halted": sids, "count": len(sids)})
+    return {"halted": sids, "count": len(sids)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1967,7 +2227,7 @@ def set_risk_state_cmd(body: dict, _=Depends(require_auth), _csrf=Depends(requir
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/strategies/{sid}/locks")
-def get_locks(sid: str, _=Depends(_check_strategy_exists)):
+def get_locks(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_check_strategy_exists)):
     with get_db() as db:
         rows = db.execute(
             "SELECT * FROM pair_locks WHERE strategy_id=? AND is_active=1 ORDER BY created_at DESC",
@@ -1976,37 +2236,37 @@ def get_locks(sid: str, _=Depends(_check_strategy_exists)):
     return {"locks": [dict(r) for r in rows], "lock_count": len(rows)}
 
 
-@app.post("/api/v1/strategies/{sid}/locks")
-def add_lock(sid: str, body: dict, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+class AddLockRequest(BaseModel):
+    pair: str
+    until: str
+    reason: str = "manual"
+    side: str = "both"
+
+
+@app.post("/api/v1/strategies/{sid}/locks", status_code=201)
+def add_lock(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body: AddLockRequest, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     if not _strategy_capability_enabled(sid, "cap_pair_locks"):
         raise HTTPException(409, "Unsupported: cap_pair_locks not enabled for this strategy")
-    pair  = body.get("pair")
-    until = body.get("until")
-    if not pair or not until:
-        raise HTTPException(400, "pair and until required")
+    pair = body.pair.strip().upper()
     # Normalize common venue suffixes so locks match strategy logical symbols.
-    try:
-        pair = str(pair).strip().upper()
-        if "USDT" in pair:
-            pair = pair.split("USDT")[0]
-        if "-" in pair:
-            pair = pair.split("-")[0]
-    except Exception:
-        pass
+    if "USDT" in pair:
+        pair = pair.split("USDT")[0]
+    if "-" in pair:
+        pair = pair.split("-")[0]
     with get_db() as db:
         db.execute(
             "INSERT INTO pair_locks (strategy_id, pair, locked_until, reason, side, created_at) "
             "VALUES (?,?,?,?,?,?)",
-            (sid, pair, until, body.get("reason", "manual"), body.get("side", "both"), time.time())
+            (sid, pair, body.until, body.reason, body.side, time.time())
         )
         db.commit()
-    _queue_command(sid, "add_lock", {"pair": pair, "until": until,
-                                      "reason": body.get("reason"), "side": body.get("side", "both")})
-    return {"result": f"Lock added for {pair} until {until}"}
+    _queue_command(sid, "add_lock", {"pair": pair, "until": body.until,
+                                      "reason": body.reason, "side": body.side})
+    return {"result": f"Lock added for {pair} until {body.until}"}
 
 
 @app.delete("/api/v1/strategies/{sid}/locks/{lock_id}")
-def delete_lock(sid: str, lock_id: int, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def delete_lock(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], lock_id: int, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     if not _strategy_capability_enabled(sid, "cap_pair_locks"):
         raise HTTPException(409, "Unsupported: cap_pair_locks not enabled for this strategy")
     with get_db() as db:
@@ -2023,7 +2283,7 @@ def delete_lock(sid: str, lock_id: int, _=Depends(require_auth), _csrf=Depends(r
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/sysinfo")
-def sysinfo(_=Depends(require_auth)):
+def sysinfo(_=Depends(_require_authed)):
     try:
         import psutil
         return {"cpu_pct": psutil.cpu_percent(interval=0.1), "ram_pct": psutil.virtual_memory().percent}
@@ -2032,7 +2292,7 @@ def sysinfo(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/notifications/config")
-def get_notification_config(_=Depends(require_auth)):
+def get_notification_config(_=Depends(_require_authed)):
     with get_db() as db:
         rows = db.execute(
             "SELECT key, value FROM metadata WHERE strategy_id='__system__' AND key LIKE 'notify_%'"
@@ -2040,24 +2300,28 @@ def get_notification_config(_=Depends(require_auth)):
     return {r["key"].replace("notify_", "", 1): r["value"] != "false" for r in rows}
 
 
-@app.post("/api/v1/notifications/config")
-def set_notification_config(body: dict, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+class NotificationConfigRequest(RootModel[dict[str, bool]]):
+    pass
+
+
+@app.post("/api/v1/notifications/config", status_code=201)
+def set_notification_config(body: NotificationConfigRequest, _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     with get_db() as db:
-        for event_type, enabled in body.items():
+        for event_type, enabled in body.root.items():
             db.execute(
                 "INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES ('__system__',?,?,?) "
                 "ON CONFLICT(strategy_id, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
                 (f"notify_{event_type}", str(enabled).lower(), time.time())
             )
         db.commit()
-    return {"status": "updated", "config": body}
+    return {"status": "updated", "config": body.root}
 
 
 @app.get("/api/v1/notifications/feed")
 def get_notification_feed(
     limit: int = Query(50, ge=1, le=500),
     status_filter: Optional[str] = Query(None, alias="status"),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """
     Sprint 6 UI-002: Notification event feed for the Telegram screen.
@@ -2133,9 +2397,9 @@ async def sse_stream(
 
 @app.get("/api/v1/strategies/{sid}/pnl_decomposition")
 def get_pnl_decomposition(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     days: int = Query(30, ge=1, le=365),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """
     PnL attribution for the last `days` days: alpha, fee drag, slippage, funding.
@@ -2163,9 +2427,9 @@ def get_pnl_decomposition(
 
 @app.get("/api/v1/strategies/{sid}/regime_timeline")
 def get_regime_timeline_route(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     days: int = Query(90, ge=1, le=730),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """
     Regime state history for the last `days` days.
@@ -2189,7 +2453,7 @@ def get_regime_timeline_route(
 
 @app.get("/api/v1/strategies/{sid}/execution_quality")
 def get_execution_quality(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     days: int = Query(30, ge=1, le=365),
     _=Depends(_check_strategy_exists),
 ):
@@ -2255,9 +2519,9 @@ def get_execution_quality(
 
 @app.post("/api/v1/strategies/{sid}/commands")
 def submit_command(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     body: dict,
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
     _csrf=Depends(require_csrf_token),
 ):
     """
@@ -2417,9 +2681,9 @@ def submit_command(
 
 @app.get("/api/v1/strategies/{sid}/commands")
 def list_commands(
-    sid: str,
+    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     limit: int = Query(20, ge=1, le=200),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Recent command history with execution state from PostgreSQL."""
     if _pg_conn is None:
@@ -2455,7 +2719,7 @@ def list_commands(
 
 
 @app.get("/api/v1/dashboard/overview")
-def dashboard_overview(_=Depends(require_auth)):
+def dashboard_overview(_=Depends(_require_authed)):
     """
     Summary of all registered strategies: state, open positions, 30-day realized
     P&L, regime state, last heartbeat.
@@ -2532,7 +2796,7 @@ def get_audit_log(
     limit: int = Query(50, ge=1, le=500),
     source: Optional[str] = None,
     strategy_id: Optional[str] = None,
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """
     Query the unified audit log. Filters: source (telegram|web_ui|system|strategy),
@@ -2559,7 +2823,7 @@ def get_audit_log(
 
 
 @app.get("/api/v1/risk-status")
-def get_risk_status(_=Depends(require_auth)):
+def get_risk_status(_=Depends(_require_authed)):
     """Aggregate risk engine state across all strategies.
 
     Reads ``risk_trading_state`` metadata key published by circuit_breaker
@@ -2617,7 +2881,7 @@ def get_risk_status(_=Depends(require_auth)):
 def get_risk_rejections(
     strategy: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return recent order denials and rejections from PG order_events.
 
@@ -2673,7 +2937,7 @@ def get_risk_rejections(
 def get_funding_summary(
     strategy: Optional[str] = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return funding adjustment summary from PG funding_adjustments.
 
@@ -2750,7 +3014,7 @@ def _coerce_rate_field(field: str, value: float):
 @app.get("/api/v1/risk/rate-utilization")
 def get_rate_utilization(
     strategy: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return RiskEngine order-rate throttler utilization per strategy.
 
@@ -2810,7 +3074,7 @@ _ADPT_OMS_CODES:  dict[float, str] = {1.0: "HEDGING", 0.0: "NETTING"}
 @app.get("/api/v1/risk/max-notionals")
 def get_max_notionals(
     strategy: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return per-instrument max_notional_per_order limits from the RiskEngine.
 
@@ -2860,7 +3124,7 @@ def get_max_notionals(
 
 
 @app.get("/api/v1/account-state")
-def get_account_state(_=Depends(require_auth)):
+def get_account_state(_=Depends(_require_authed)):
     """Return latest account state data published by strategies.
 
     Reads ``account_*`` metadata keys written by strategies via
@@ -2888,7 +3152,7 @@ def get_account_state(_=Depends(require_auth)):
 @app.get("/api/v1/adapter-config")
 def get_adapter_config(
     strategy: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return adapter configuration published by strategies (AL-P3-ADPT-001).
 
@@ -2940,7 +3204,7 @@ def get_component_state(
     component_id: Optional[str] = Query(default=None),
     state: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return component state transitions from PG (AL-P2-ARCH-002).
 
@@ -2970,7 +3234,7 @@ def get_component_state(
 
 
 @app.get("/api/v1/component-health")
-def get_component_health(_=Depends(require_auth)):
+def get_component_health(_=Depends(_require_authed)):
     """Return latest state per component (AL-P2-ARCH-002).
 
     Shows the most recent state for each component, with severity color.
@@ -3010,7 +3274,7 @@ def get_component_health(_=Depends(require_auth)):
 @app.get("/api/v1/quotes")
 def get_quotes(
     instrument_id: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return latest quote snapshots (AL-P2-DATA-001/007).
 
@@ -3036,7 +3300,7 @@ def get_quotes(
 
 
 @app.get("/api/v1/regime")
-def get_btc_regime(_=Depends(require_auth)):
+def get_btc_regime(_=Depends(_require_authed)):
     """
     BTC regime snapshot for the Portfolio BTC regime panel (NUI V2).
 
@@ -3245,7 +3509,7 @@ def _iso_string(value) -> Optional[str]:
 def get_instrument_status(
     instrument_id: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return instrument status events (AL-P2-DATA-004).
 
@@ -3274,7 +3538,7 @@ def get_instrument_status(
 @app.get("/api/v1/stats")
 def get_portfolio_stats(
     strategy: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return latest portfolio statistics per strategy (AL-P2-STAT-001/002).
 
@@ -3319,7 +3583,7 @@ def get_portfolio_stats(
 def get_orders_report(
     strategy: Optional[str] = Query(default=None),
     limit: int = Query(default=200, ge=1, le=5000),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Order report from PG order_events (AL-P2-RPT-001).
 
@@ -3365,7 +3629,7 @@ def get_order_events_report(
     strategy: Optional[str] = Query(default=None),
     limit: int = Query(default=200, ge=1, le=2000),
     event_types: Optional[str] = Query(default=None),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Full order event stream from PG order_events (AL-P1-OEVT-001).
 
@@ -3410,7 +3674,7 @@ def get_order_events_report(
 def get_fills_report(
     strategy: Optional[str] = Query(default=None),
     limit: int = Query(default=200, ge=1, le=5000),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Fill report from PG order_events (AL-P2-RPT-001).
 
@@ -3448,7 +3712,7 @@ def get_positions_report(
     strategy: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     limit: int = Query(default=200, ge=1, le=5000),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Position report from PG live_trades (AL-P2-RPT-001).
 
@@ -3478,7 +3742,7 @@ def get_positions_report(
 
 
 @app.get("/api/v1/reports/account")
-def get_account_report(_=Depends(require_auth)):
+def get_account_report(_=Depends(_require_authed)):
     """Account report — latest balances per strategy (AL-P2-RPT-001)."""
     with get_db() as db:
         rows = db.execute(
@@ -3525,30 +3789,27 @@ def _audit_v3(action: str, target: str = None, result: str = "success",
 # Per-position operations (strategy-bound via command bus)
 # ─────────────────────────────────────────────────────────────────────────────
 
+class ModifyStopRequest(BaseModel):
+    new_sl: float
+
+
 @app.post("/api/v1/strategies/{sid}/trades/{trade_id}/modify_stop")
-def modify_stop(sid: str, trade_id: str, body: dict,
-                _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def modify_stop(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: str, body: ModifyStopRequest,
+                _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Modify the stop-loss level on an open position.
 
     Strategy-side SDK must handle ``modify_stop`` command: cancel the current
     SL order and replace at ``new_sl``. ``trade_id`` is the NT position ID
     returned in ``live_trades``.
     """
-    new_sl = body.get("new_sl")
-    if new_sl is None:
-        raise HTTPException(400, "new_sl is required")
-    try:
-        new_sl = float(new_sl)
-    except (TypeError, ValueError):
-        raise HTTPException(422, "new_sl must be numeric")
-    if new_sl <= 0:
+    if body.new_sl <= 0:
         raise HTTPException(422, "new_sl must be > 0")
-    return _queue_command(sid, "modify_stop", {"trade_id": trade_id, "new_sl": new_sl})
+    return _queue_command(sid, "modify_stop", {"trade_id": trade_id, "new_sl": body.new_sl})
 
 
 @app.post("/api/v1/strategies/{sid}/trades/{trade_id}/reduce")
-def reduce_position(sid: str, trade_id: str, body: dict,
-                    _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def reduce_position(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], trade_id: str, body: dict,
+                    _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Partial exit — reduce this position by a percentage or fixed qty.
 
     Body accepts either ``reduce_pct`` (1..100) or ``reduce_qty`` (absolute).
@@ -3649,8 +3910,8 @@ def reduce_position(sid: str, trade_id: str, body: dict,
 
 
 @app.post("/api/v1/strategies/{sid}/orders/resubmit")
-def resubmit_order(sid: str, body: dict,
-                   _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def resubmit_order(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body: dict,
+                   _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Re-submit a previously-rejected order.
 
     Body:
@@ -3684,7 +3945,7 @@ def resubmit_order(sid: str, body: dict,
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/api/v1/admin/reconcile")
-def admin_reconcile(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def admin_reconcile(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Run a reconciliation cycle across every registered strategy.
 
     Enqueues a ``reconcile_now`` command for each strategy. The strategy SDK's
@@ -3705,37 +3966,36 @@ def admin_reconcile(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 
 
 @app.post("/api/v1/strategies/{sid}/reconcile")
-def strategy_reconcile(sid: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def strategy_reconcile(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Run a reconciliation cycle for this strategy only."""
     return _queue_command(sid, "reconcile_now", {})
 
 
+class ReconAdoptRequest(BaseModel):
+    symbol: str
+    direction: str
+    qty: float
+    entry_price: float
+    position_id: Optional[str] = None
+
+
 @app.post("/api/v1/strategies/{sid}/recon/adopt")
-def recon_adopt(sid: str, body: dict,
-                _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def recon_adopt(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body: ReconAdoptRequest,
+                _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Adopt an unmanaged exchange position into this strategy.
 
     Inserts the position into PG ``live_trades`` so the strategy begins
     managing its exit. Body requires ``symbol``, ``direction``, ``qty``,
     ``entry_price``.
     """
-    required = ("symbol", "direction", "qty", "entry_price")
-    for k in required:
-        if body.get(k) in (None, ""):
-            raise HTTPException(400, f"{k} is required")
-    if str(body["direction"]).lower() not in {"long", "short"}:
+    if body.direction.lower() not in {"long", "short"}:
         raise HTTPException(422, "direction must be long|short")
-    try:
-        body["qty"] = float(body["qty"])
-        body["entry_price"] = float(body["entry_price"])
-    except (TypeError, ValueError):
-        raise HTTPException(422, "qty and entry_price must be numeric")
-    return _queue_command(sid, "recon_adopt", dict(body))
+    return _queue_command(sid, "recon_adopt", body.model_dump())
 
 
 @app.post("/api/v1/strategies/{sid}/recon/accept")
-def recon_accept(sid: str, body: dict,
-                 _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def recon_accept(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body: dict,
+                 _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Accept the exchange-reported size for a drift conflict.
 
     Overwrites PG ``live_trades`` qty with the exchange's value.  Body:
@@ -3834,7 +4094,7 @@ def _resolve_compose_project(arr: list) -> str | None:
 
 
 @app.get("/api/v1/admin/containers")
-def list_containers(_=Depends(require_auth)):
+def list_containers(_=Depends(_require_authed)):
     """List docker containers with status, image, uptime, CPU, mem (when available).
 
     Filtered to the manager's own compose project — i.e. this NT-V3
@@ -3996,7 +4256,7 @@ def _collect_container_stats(ids: list) -> dict:
 
 
 @app.post("/api/v1/admin/container/{name}/restart")
-def restart_container(name: str, _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,128}$")], _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Restart a docker container by name."""
     if not re.fullmatch(r"[a-zA-Z0-9_.\-]+", name):
         raise HTTPException(400, "invalid container name")
@@ -4008,8 +4268,8 @@ def restart_container(name: str, _=Depends(require_auth), _csrf=Depends(require_
 
 
 @app.post("/api/v1/admin/container/{name}/stop")
-def stop_container_by_name(name: str,
-                            _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def stop_container_by_name(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,128}$")],
+                            _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Stop a docker container by name."""
     if not re.fullmatch(r"[a-zA-Z0-9_.\-]+", name):
         raise HTTPException(400, "invalid container name")
@@ -4025,7 +4285,7 @@ def stop_container_by_name(name: str,
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/api/v1/admin/heartbeats/clear")
-def clear_stale_heartbeats(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def clear_stale_heartbeats(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Mark strategies with stale heartbeats as offline (sets last_heartbeat=NULL).
 
     A heartbeat is "stale" when older than 2× the strategy's poll_interval_s.
@@ -4051,7 +4311,7 @@ def clear_stale_heartbeats(_=Depends(require_auth), _csrf=Depends(require_csrf_t
 
 
 @app.post("/api/v1/admin/manager/restart")
-def restart_manager(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def restart_manager(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Request a manager process restart.
 
     Exits with code 0 after a 1s delay. The container's restart policy
@@ -4070,7 +4330,7 @@ def restart_manager(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 @app.get("/api/v1/admin/logs/archive")
 def archive_logs(
     hours: int = Query(24, ge=1, le=168),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Stream a tar.gz of recent container logs for every strategy + manager."""
     import io, tarfile
@@ -4119,7 +4379,7 @@ def archive_logs(
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/api/v1/admin/pg/vacuum")
-def pg_vacuum(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def pg_vacuum(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Run VACUUM ANALYZE on hot tables (live_trades, order_events, fills).
 
     Autocommit required for VACUUM. Runs synchronously — typically completes
@@ -4148,7 +4408,7 @@ def pg_vacuum(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 
 
 @app.post("/api/v1/admin/pg/backup")
-def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def pg_backup(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Write a pg_dump snapshot to /backups/.
 
     Item 51-C/c (2026-04-26): manager image now ships pg_dump
@@ -4297,7 +4557,7 @@ def pg_backup(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 
 
 @app.post("/api/v1/admin/pg/migrate")
-def pg_migrate(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def pg_migrate(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Re-apply PG init SQL files idempotently.
 
     Reads the init SQL files from /app/db/pg_init/ and executes them in order.
@@ -4305,13 +4565,16 @@ def pg_migrate(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
     """
     applied = []
     errs = []
+    if _pg_conn is None:
+        return {"applied": [], "errors": [{"file": "pg_conn", "error": "PG pool not initialised"}]}
     pg_init_dir = Path("/app/db/pg_init")
     if pg_init_dir.exists():
         for f in sorted(pg_init_dir.glob("*.sql")):
             try:
-                with get_db() as db:
-                    db.executescript(f.read_text())
-                    db.commit()
+                with _pg_conn.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(f.read_text())  # full file — PG parses dollar-quoting natively
+                    conn.commit()
                 applied.append(f"pg:{f.name}")
             except Exception as e:
                 errs.append({"file": f"pg:{f.name}", "error": str(e)[:200]})
@@ -4323,7 +4586,7 @@ def pg_migrate(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
 
 
 @app.post("/api/v1/admin/kill_switch/reset")
-def reset_kill_switch_flag(_=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+def reset_kill_switch_flag(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Reset every strategy's risk state from HALTED/REDUCING back to ACTIVE."""
     with get_db() as db:
         rows = db.execute("SELECT id FROM strategies").fetchall()
@@ -4347,7 +4610,7 @@ def reset_kill_switch_flag(_=Depends(require_auth), _csrf=Depends(require_csrf_t
 def get_failed_entries(
     limit: int = Query(50, ge=1, le=500),
     hours: int = Query(24, ge=1, le=168),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Recent order rejections/denials for the Portfolio Failed Entries table.
 
@@ -4409,7 +4672,7 @@ def get_failed_entries(
 @app.post("/api/v1/reports/failed-entries/dismiss")
 def dismiss_failed_entries(
     body: dict,
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
     _csrf=Depends(require_csrf_token),
 ):
     """Item 40: dismiss one or more rows from the Failed Entries panel.
@@ -4484,7 +4747,7 @@ def dismiss_failed_entries(
 
 
 @app.get("/api/v1/admin/session")
-def admin_session(_=Depends(require_auth)):
+def admin_session(_=Depends(_require_authed)):
     """Return the current authenticated session info — used by V3 SessionChip.
 
     Role is hardcoded to 'operator' (single-user system). Timeout comes from
@@ -4505,7 +4768,7 @@ def admin_session(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/admin/nui_metadata")
-def admin_nui_metadata(_=Depends(require_auth)):
+def admin_nui_metadata(_=Depends(_require_authed)):
     """System-wide nui_metadata table — merges metadata rows whose strategy_id
     is ``__system__`` (global settings) into one list. Also surfaces high-value
     keys that the V3 MetadataTab displays.
@@ -4536,7 +4799,7 @@ def admin_nui_metadata(_=Depends(require_auth)):
 
 @app.post("/api/v1/admin/nui_metadata/{key}")
 def set_nui_metadata(key: str, body: dict,
-                     _=Depends(require_auth), _csrf=Depends(require_csrf_token)):
+                     _=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """Update or insert a system-wide metadata key."""
     value = body.get("value")
     if value is None:
@@ -4556,7 +4819,7 @@ def set_nui_metadata(key: str, body: dict,
 
 
 @app.get("/api/v1/admin/datafeeds")
-def admin_datafeeds(_=Depends(require_auth)):
+def admin_datafeeds(_=Depends(_require_authed)):
     """Report freshness of core market-data feeds.
 
     Uses the PG market-data pool if configured; otherwise returns best-effort
@@ -4631,7 +4894,7 @@ def admin_datafeeds(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/admin/sse_clients")
-def admin_sse_clients(_=Depends(require_auth)):
+def admin_sse_clients(_=Depends(_require_authed)):
     """Return live SSE subscriber list + per-topic event counters.
 
     Uses the module-level registry we maintain in the SSE broadcaster.
@@ -4663,7 +4926,7 @@ def admin_sse_clients(_=Depends(require_auth)):
 
 
 @app.get("/api/v1/admin/pg_subscribers")
-def admin_pg_subs(_=Depends(require_auth)):
+def admin_pg_subs(_=Depends(_require_authed)):
     """Report PG writer threads + rows/min for the data pipeline panel.
 
     Computes from recent rows in live_trades / order_events / fills over the
@@ -4709,7 +4972,7 @@ def admin_pg_subs(_=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/admin/system-stats")
-def admin_system_stats(_=Depends(require_auth)):
+def admin_system_stats(_=Depends(_require_authed)):
     """Host-level resource snapshot: cpu, ram, disk, load, uptime."""
     try:
         import psutil
@@ -4741,7 +5004,7 @@ def admin_system_stats(_=Depends(require_auth)):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/admin/db-stats")
-def admin_db_stats(_=Depends(require_auth)):
+def admin_db_stats(_=Depends(_require_authed)):
     """PG connection count, live_trades totals, schema version."""
     if _pg_conn is None:
         return {"ts": time.time(), "_reason": "pg_not_configured"}
@@ -4805,7 +5068,7 @@ def admin_db_stats(_=Depends(require_auth)):
 def list_orphans(
     stale_hours: int = Query(default=24, ge=1, le=720),
     limit: int = Query(default=500, ge=1, le=5000),
-    _=Depends(require_auth),
+    _=Depends(_require_authed),
 ):
     """Return orphan candidate rows. See module docstring for classifications."""
     if _pg_conn is None:
@@ -4842,7 +5105,7 @@ def list_orphans(
 
 @app.post("/api/v1/admin/orphans/mark-closed")
 def mark_orphans_closed(body: dict,
-                        _=Depends(require_auth),
+                        _=Depends(_require_authed),
                         _csrf=Depends(require_csrf_token)):
     """Set status='closed_orphan' + exit_ts=now() on the given open rows."""
     ids = body.get("ids") or []
@@ -4872,7 +5135,7 @@ def mark_orphans_closed(body: dict,
 
 @app.post("/api/v1/admin/orphans/purge")
 def purge_orphans(body: dict,
-                  _=Depends(require_auth),
+                  _=Depends(_require_authed),
                   _csrf=Depends(require_csrf_token)):
     """Hard DELETE of closed_orphan rows. Requires {confirm: true} + ids list.
 

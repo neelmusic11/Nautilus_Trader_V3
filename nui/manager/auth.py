@@ -135,7 +135,10 @@ def create_token(payload: dict, token_type: str = "access") -> str:
     else:
         ttl = _REFRESH_TOKEN_TTL
     exp = time.time() + ttl
-    body = _b64url(json.dumps({**payload, "exp": exp, "type": token_type}, separators=(",", ":")).encode())
+    body = _b64url(json.dumps(
+        {**payload, "jti": secrets.token_hex(16), "exp": exp, "type": token_type},
+        separators=(",", ":"),
+    ).encode())
     sig = _b64url(hmac.new(UI_SECRET.encode(), f"{header}.{body}".encode(), "sha256").digest())
     return f"{header}.{body}.{sig}"
 

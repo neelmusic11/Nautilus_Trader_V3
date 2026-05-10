@@ -4,3 +4,4 @@ psutil==5.9.8
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 psycopg2-binary>=2.9.9
+redis>=4.6.0

@@ -27,7 +27,7 @@ cd "$REPO"
 
 SECRET_FILE="$REPO/secrets/nautilus_ui_password.secret"
 CONTAINER="${NT_V3_MANAGER_CONTAINER:-nt-v3-manager}"
-PORT="${NT_V3_MANAGER_PORT:-8096}"
+PORT="${NT_V3_MANAGER_PORT:-8095}"
 HOST="${NT_V3_MANAGER_HOST:-127.0.0.1}"
 
 mode=""

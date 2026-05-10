@@ -48,7 +48,7 @@ _log() { echo "$(date -u +'%Y-%m-%dT%H:%M:%SZ') [$TIER] $*" | tee -a "$LOG"; }
 # in that compose service so the manager API is reachable on the
 # nautilus-net Docker DNS.
 NUI_HOST="${NUI_HOST:-localhost}"
-NUI_PORT="${NUI_PORT:-8096}"
+NUI_PORT="${NUI_PORT:-8095}"
 NUI_PASSWORD_FILE="${NUI_PASSWORD_FILE:-$SCRIPT_DIR/secrets/nautilus_ui_password.secret}"
 COOKIES="$(mktemp)"
 trap 'rm -f "$COOKIES"' EXIT

@@ -238,6 +238,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       # Default 127.0.0.1 — exposing the dashboard on all interfaces is an
       # explicit choice the operator must make in `.env`. Set
@@ -263,11 +265,14 @@ services:
       TRADING_OPS_DSN_FILE:      /run/secrets/trading_ops_dsn
       NAUTILUS_UI_UPNL_STREAM_ENABLED: "true"
       NAUTILUS_UI_UPNL_SSE_HZ:   "1"
+      REDIS_HOST:                nt-v3-redis
+      REDIS_PORT:                "6379"
+      REDIS_REVOKE_DB:           "1"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8095/api/v1/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8095/api/v1/healthz"]
       interval: 30s
       timeout: 5s
-      start_period: 15s
+      start_period: 30s
       retries: 3
     # Item 51-C/c (2026-04-26): writable bind-mount for pg_dump output.
     # Manager FS is read-only; backups need a persistent home so the

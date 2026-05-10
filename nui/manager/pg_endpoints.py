@@ -62,7 +62,8 @@ class _PGConnManager:
 
     @contextmanager
     def connection(self):
-        conn = self._probe_or_reconnect(self._pool.getconn())
+        pool = self._pool          # capture before any recreate() can fire (DP-18)
+        conn = self._probe_or_reconnect(pool.getconn())
         try:
             if hasattr(conn, "autocommit"):
                 conn.autocommit = False
@@ -86,7 +87,7 @@ class _PGConnManager:
                     conn.rollback()
                 except Exception:
                     pass
-            self._pool.putconn(conn)
+            pool.putconn(conn)     # same pool object, guaranteed consistent
 
     def _probe_or_reconnect(self, conn):
         """
