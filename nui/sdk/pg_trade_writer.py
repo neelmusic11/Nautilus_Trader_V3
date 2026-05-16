@@ -224,6 +224,21 @@ class PgTradeWriter:
                         self._conn.commit()
                         return row[0]
 
+                # SLBT §6.1 Phase 2.5: ON CONFLICT DO NOTHING + re-query
+                # gracefully handles the race against NUIBridgeActor.
+                # _project_cache_to_pg (strategy_actor/shared/
+                # nui_bridge_actor.py:3071), which can INSERT a row from
+                # the cache projection BEFORE this advisory-locked
+                # writer fires (the bridge does not take the same
+                # advisory lock). Without ON CONFLICT, the unique partial
+                # index uniq_live_trades_open
+                # (postgres/init/36_live_trades_unique_open.sql) raises
+                # IntegrityError, which the outer except below catches
+                # only as a warning + returns pg_id=None — leaving the
+                # strategy without its trade_row_id. With DO NOTHING the
+                # INSERT is a no-op on conflict; we then re-query the
+                # winning row's id by (strategy_id, symbol, pos_dir,
+                # status='open') so the strategy always gets a usable id.
                 cur.execute(
                     """
                     INSERT INTO live_trades
@@ -234,6 +249,9 @@ class PgTradeWriter:
                          opening_order_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open',
                             %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (strategy_id, symbol, pos_dir)
+                        WHERE status = 'open'
+                    DO NOTHING
                     RETURNING id
                     """,
                     (
@@ -248,6 +266,32 @@ class PgTradeWriter:
                 row = cur.fetchone()
                 if row:
                     pg_id = row[0]
+                else:
+                    # Conflict fired — bridge (or a sibling fill on a
+                    # weird race) inserted first. Re-query for the id
+                    # of the row PG kept, so the strategy still gets a
+                    # usable trade_row_id.
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM live_trades
+                        WHERE strategy_id = %s
+                          AND symbol = %s
+                          AND pos_dir = %s
+                          AND status = 'open'
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (self._strategy_id, symbol, pos_dir),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        pg_id = existing[0]
+                        log.info(
+                            f"[PG] log_trade_open({symbol}): race recovered "
+                            f"via ON CONFLICT — returning existing id={pg_id} "
+                            f"(bridge or sibling fill inserted first)"
+                        )
             self._conn.commit()
         except Exception as exc:
             log.warning(f"[PG] log_trade_open({symbol}): {exc}")
