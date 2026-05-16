@@ -233,6 +233,100 @@ def test_project_cache_to_pg_logs_race_recovered_at_summary_emit():
 # Cross-reference: the ON CONFLICT clause matches the migration's index columns
 # -----------------------------------------------------------------------------
 
+def test_phase_2_5_pg_trade_writer_log_trade_open_uses_on_conflict():
+    """Phase 2.5: pg_trade_writer.log_trade_open INSERT must use
+    ON CONFLICT DO NOTHING + re-query so the strategy always gets a
+    usable pg_id even when the bridge raced ahead and inserted first.
+
+    Without ON CONFLICT, the IntegrityError raised by the new unique
+    partial index (postgres/init/36_live_trades_unique_open.sql) is
+    only caught as a warning at pg_trade_writer.py:243, leaving the
+    strategy without its trade_row_id."""
+    from nui.sdk.pg_trade_writer import PgTradeWriter
+
+    src = inspect.getsource(PgTradeWriter.log_trade_open)
+    assert "ON CONFLICT (strategy_id, symbol, pos_dir)" in src, (
+        "log_trade_open INSERT must use ON CONFLICT keyed on the same "
+        "columns as uniq_live_trades_open"
+    )
+    assert re.search(r"WHERE\s+status\s*=\s*'open'", src, re.IGNORECASE), (
+        "Conflict target must reference the partial-index predicate WHERE status='open'"
+    )
+    assert "DO NOTHING" in src, (
+        "log_trade_open should use DO NOTHING (not DO UPDATE) — the "
+        "existing row's entry-fill data is more authoritative than this "
+        "writer's INSERT values when the bridge raced ahead"
+    )
+    # Must include the re-query fallback so pg_id is never None when
+    # a row exists.
+    assert re.search(
+        r"SELECT\s+id\s+FROM\s+live_trades", src, re.IGNORECASE
+    ), (
+        "Must include a fallback SELECT to recover the existing row's "
+        "id when ON CONFLICT DO NOTHING swallows the INSERT"
+    )
+
+
+def test_phase_2_5_update_live_trade_from_native_row_uses_on_conflict():
+    """Phase 2.5: _update_live_trade_from_native_row's INSERT must use
+    ON CONFLICT DO NOTHING (preserves the prior 'skip if already
+    reclaimed' semantic via cur.rowcount=0 silent skip, eliminates the
+    IntegrityError that the prior WHERE NOT EXISTS pattern would raise
+    under race)."""
+    src = inspect.getsource(NUIBridgeActor._update_live_trade_from_native_row)
+    assert "ON CONFLICT (strategy_id, symbol, pos_dir)" in src, (
+        "Native-row reclaim INSERT must use ON CONFLICT keyed on the "
+        "same columns as uniq_live_trades_open"
+    )
+    assert "DO NOTHING" in src, (
+        "Native-row reclaim should DO NOTHING on conflict (a row already "
+        "exists for this position; reclaim is a no-op)"
+    )
+    # The old SELECT-wrapped INSERT pattern uses a SELECT ... WHERE NOT
+    # EXISTS subquery; the new ON CONFLICT pattern uses VALUES. Check
+    # the INSERT-source-row syntax is VALUES, not SELECT.
+    assert re.search(
+        r"INSERT\s+INTO\s+live_trades.*?VALUES\s*\(",
+        src,
+        re.IGNORECASE | re.DOTALL,
+    ), "Must use VALUES (...) row source — not SELECT ... WHERE NOT EXISTS"
+
+
+def test_phase_2_5_apply_reconciliation_actions_uses_on_conflict_do_update():
+    """Phase 2.5: MISSED_INSERTED branch in _apply_reconciliation_actions
+    must use ON CONFLICT DO UPDATE — preserves the prior fallback's
+    `COALESCE(nt_position_id, %s)` idempotent backfill in one atomic
+    statement (replaces the prior SELECT-WHERE-NOT-EXISTS INSERT +
+    separate UPDATE rowcount=0 fallback at the now-removed lines)."""
+    src = inspect.getsource(NUIBridgeActor._apply_reconciliation_actions)
+    assert "ON CONFLICT (strategy_id, symbol, pos_dir)" in src, (
+        "MISSED_INSERTED INSERT must use ON CONFLICT"
+    )
+    assert "DO UPDATE SET" in src, (
+        "Reconciliation INSERT should DO UPDATE (not DO NOTHING) — "
+        "the prior fallback backfilled nt_position_id; that backfill "
+        "is now consolidated into the DO UPDATE clause"
+    )
+    # Must use VALUES (...) syntax in the row source — the prior pattern
+    # used a SELECT ... WHERE NOT EXISTS subquery which is non-atomic.
+    assert re.search(
+        r"INSERT\s+INTO\s+live_trades.*?VALUES\s*\(",
+        src,
+        re.IGNORECASE | re.DOTALL,
+    ), (
+        "Reconciliation INSERT must use VALUES (...) — not the prior "
+        "SELECT-WHERE-NOT-EXISTS subquery pattern"
+    )
+    # The COALESCE idempotent backfill must survive in the DO UPDATE
+    assert re.search(
+        r"COALESCE\(\s*live_trades\.nt_position_id\s*,\s*EXCLUDED\.nt_position_id\s*\)",
+        src,
+    ), (
+        "DO UPDATE must preserve the COALESCE(existing, new) idempotent "
+        "backfill semantic from the prior fallback UPDATE"
+    )
+
+
 def test_bridge_on_conflict_matches_migration_unique_index():
     """Symmetry: the bridge's ON CONFLICT (strategy_id, symbol, pos_dir)
     WHERE status='open' must match the migration's index columns +

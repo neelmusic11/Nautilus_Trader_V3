@@ -2753,22 +2753,30 @@ class NUIBridgeActor(Actor):
                         entry_price = Decimal("0")
                 reclaimed_nt_position_id = nt_position_id or str(hint_row.get("nt_position_id") or "")
                 recon_status = "reconciliation_inserted" if entry_price > 0 else "incomplete_basis"
+                # SLBT §6.1 Phase 2.5: ON CONFLICT DO NOTHING replaces the
+                # SELECT-wrapped WHERE NOT EXISTS guard. The new unique
+                # partial index uniq_live_trades_open
+                # (postgres/init/36_live_trades_unique_open.sql) makes the
+                # uniqueness check atomic at the SQL level. DO NOTHING
+                # preserves the existing semantic: a non-zero rowcount
+                # signals "newly reclaimed" (log the info line); a zero
+                # rowcount signals "row already exists, no action needed"
+                # (silent skip). Eliminates the IntegrityError that
+                # WHERE NOT EXISTS could raise under race (caught at
+                # outer except below as a warning + reconnect, losing
+                # the operation noisily).
                 cur.execute(
                     """
                     INSERT INTO live_trades
                         (strategy_id, symbol, venue, side, pos_dir,
                          entry_price, entry_price_num, qty, qty_num, status, recon_status, recon_ts,
                          entry_ts, reason, nt_position_id, direction)
-                    SELECT %s, %s, 'BINANCE', %s, %s,
-                           %s, %s, %s, %s, 'open', %s, now(),
-                           now(), 'reconciliation_inserted', %s, %s
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM live_trades
-                        WHERE strategy_id = %s
-                          AND symbol = %s
-                          AND pos_dir = %s
-                          AND status = 'open'
-                    )
+                    VALUES (%s, %s, 'BINANCE', %s, %s,
+                            %s, %s, %s, %s, 'open', %s, now(),
+                            now(), 'reconciliation_inserted', %s, %s)
+                    ON CONFLICT (strategy_id, symbol, pos_dir)
+                        WHERE status = 'open'
+                    DO NOTHING
                     """,
                     (
                         self._strategy_id,
@@ -2782,9 +2790,6 @@ class NUIBridgeActor(Actor):
                         recon_status,
                         reclaimed_nt_position_id,
                         direction,
-                        self._strategy_id,
-                        logical_symbol,
-                        pos_dir,
                     ),
                 )
                 if cur.rowcount:
@@ -3660,51 +3665,52 @@ class NUIBridgeActor(Actor):
                             recon_status = "reconciliation_inserted"
                         pos_dir = 1 if action.direction == "long" else -1
                         side = "buy" if action.direction == "long" else "sell"
+                        # SLBT §6.1 Phase 2.5: ON CONFLICT DO UPDATE
+                        # consolidates the prior SELECT-WHERE-NOT-EXISTS
+                        # INSERT + fallback UPDATE pattern into one
+                        # atomic statement. The new unique partial index
+                        # uniq_live_trades_open
+                        # (postgres/init/36_live_trades_unique_open.sql)
+                        # makes the conflict check race-free.
+                        #
+                        # Semantic preserved:
+                        #   • no existing open row → INSERT new
+                        #     reconciliation row.
+                        #   • existing open row → backfill
+                        #     nt_position_id (only if NULL) and
+                        #     recon_status (only if NULL). Matches the
+                        #     old UPDATE's `COALESCE(nt_position_id, %s)`
+                        #     idempotency. This is the prior fallback
+                        #     at line 3688-3707 inlined.
                         cur.execute(
                             """
                             INSERT INTO live_trades
                                 (strategy_id, symbol, venue, side, pos_dir,
                                  entry_price, entry_price_num, qty, qty_num, status, recon_status, recon_ts,
                                  entry_ts, reason, nt_position_id, direction)
-                            SELECT %s, %s, 'BINANCE', %s, %s,
-                                   %s, %s, %s, %s, 'open', %s, now(),
-                                   now(), 'reconciliation_inserted', %s, %s
-                            WHERE NOT EXISTS (
-                                SELECT 1 FROM live_trades
-                                WHERE strategy_id = %s
-                                  AND symbol = %s
-                                  AND pos_dir = %s
-                                  AND status = 'open'
-                            )
+                            VALUES (%s, %s, 'BINANCE', %s, %s,
+                                    %s, %s, %s, %s, 'open', %s, now(),
+                                    now(), 'reconciliation_inserted', %s, %s)
+                            ON CONFLICT (strategy_id, symbol, pos_dir)
+                                WHERE status = 'open'
+                            DO UPDATE SET
+                                nt_position_id = COALESCE(
+                                    live_trades.nt_position_id,
+                                    EXCLUDED.nt_position_id
+                                ),
+                                recon_status = COALESCE(
+                                    live_trades.recon_status,
+                                    'reconciliation_inserted'
+                                ),
+                                recon_ts = now()
                             """,
                             (
                                 self._strategy_id, action.symbol, side, pos_dir,
                                 entry_price, entry_price, qty, qty,
                                 recon_status,
                                 nt_position_id, action.direction,
-                                self._strategy_id, action.symbol, pos_dir,
                             ),
                         )
-                        if cur.rowcount == 0 and nt_position_id:
-                            cur.execute(
-                                """
-                                UPDATE live_trades
-                                SET nt_position_id = COALESCE(nt_position_id, %s),
-                                    recon_status = COALESCE(recon_status, 'reconciliation_inserted'),
-                                    recon_ts = now()
-                                WHERE id = (
-                                    SELECT id
-                                    FROM live_trades
-                                    WHERE strategy_id = %s
-                                      AND symbol = %s
-                                      AND pos_dir = %s
-                                      AND status = 'open'
-                                    ORDER BY COALESCE(last_price_ts, entry_ts, created_ts) DESC, id DESC
-                                    LIMIT 1
-                                )
-                                """,
-                                (nt_position_id, self._strategy_id, action.symbol, pos_dir),
-                            )
                         state_changes += cur.rowcount
                         alerts.append(action)
                     elif action.severity == "P0":
