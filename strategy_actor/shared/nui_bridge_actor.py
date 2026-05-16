@@ -2827,9 +2827,12 @@ class NUIBridgeActor(Actor):
         is authoritative; PG follows. This is what eliminates the 2026-04-30
         re-latch loop where ZRO cycled adopt → close → re-adopt 7 times.
 
-        Returns: summary dict with counts of `inserted`, `qty_synced`, `closed`.
+        Returns: summary dict with counts of `inserted`, `qty_synced`,
+        `closed`, and `race_recovered` (the count of INSERTs that lost the
+        race to PgTradeWriter — see SLBT_GATE3_REMEDIATION_2026-05-15.md
+        §6.1 NEW-1 and postgres/init/36_live_trades_unique_open.sql).
         """
-        summary = {"inserted": 0, "qty_synced": 0, "closed": 0}
+        summary = {"inserted": 0, "qty_synced": 0, "closed": 0, "race_recovered": 0}
         if not self._pg_available:
             return summary
 
@@ -3068,6 +3071,22 @@ class NUIBridgeActor(Actor):
                         pos_dir = 1 if direction == "long" else -1
                         qty = float(payload["qty"])
                         entry_price = payload["entry_price"]
+                        # SLBT §6.1 NEW-1: ON CONFLICT path closes the
+                        # TOCTOU race between this INSERT (cache snapshot)
+                        # and pg_trade_writer.py:218 (strategy-fill INSERT
+                        # advisory-locked only on nt_position_id). The unique
+                        # partial index uniq_live_trades_open
+                        # (postgres/init/36_live_trades_unique_open.sql)
+                        # makes the second INSERT atomically fall through
+                        # to UPDATE — qty syncs to the cache snapshot
+                        # (truth via NT cache) and recon_status records
+                        # the race-recovery for audit. RETURNING xmax=0
+                        # distinguishes a true INSERT (xmax=0) from a
+                        # conflict-driven UPDATE (xmax!=0) so the summary
+                        # counter is accurate. Don't overwrite entry_price:
+                        # the existing row's entry_price came from the
+                        # actual fill event (PgTradeWriter), which is more
+                        # authoritative than the cache projection.
                         cur.execute(
                             """
                             INSERT INTO live_trades
@@ -3080,6 +3099,18 @@ class NUIBridgeActor(Actor):
                                     'open', 'cache_projected', now(),
                                     now(), 'WS-2 Stage 3b cache projection',
                                     %s, %s)
+                            ON CONFLICT (strategy_id, symbol, pos_dir)
+                                WHERE status = 'open'
+                            DO UPDATE SET
+                                qty          = EXCLUDED.qty,
+                                qty_num      = EXCLUDED.qty_num,
+                                recon_status = 'cache_projected_recovered',
+                                recon_ts     = now(),
+                                nt_position_id = COALESCE(
+                                    NULLIF(live_trades.nt_position_id, ''),
+                                    NULLIF(EXCLUDED.nt_position_id, '')
+                                )
+                            RETURNING (xmax = 0) AS was_insert
                             """,
                             (
                                 self._strategy_id, logical, side, pos_dir,
@@ -3087,8 +3118,19 @@ class NUIBridgeActor(Actor):
                                 payload["nt_position_id"], direction,
                             ),
                         )
-                        if cur.rowcount > 0:
-                            summary["inserted"] += 1
+                        row = cur.fetchone()
+                        if row is not None:
+                            if row[0]:  # xmax=0 → true INSERT
+                                summary["inserted"] += 1
+                            else:       # xmax!=0 → conflict, DO UPDATE ran
+                                summary["race_recovered"] += 1
+                                self.log.warning(
+                                    f"[NUIBridge] race recovered: "
+                                    f"{self._strategy_id} {logical} "
+                                    f"({direction}) cache INSERT conflicted "
+                                    f"with PgTradeWriter — qty synced to "
+                                    f"{qty} via ON CONFLICT DO UPDATE"
+                                )
                     else:
                         # UPDATE qty if drift > tolerance.
                         # pg_index[key] is a list (CodeRabbit fix for duplicate
@@ -3256,11 +3298,17 @@ class NUIBridgeActor(Actor):
                     autocommit_exc,
                 )
 
-        if summary["inserted"] or summary["qty_synced"] or summary["closed"]:
+        if (
+            summary["inserted"]
+            or summary["qty_synced"]
+            or summary["closed"]
+            or summary["race_recovered"]
+        ):
             self.log.info(
                 f"[NUIBridge] cache→PG projection: "
                 f"inserted={summary['inserted']} qty_synced={summary['qty_synced']} "
-                f"closed={summary['closed']}"
+                f"closed={summary['closed']} "
+                f"race_recovered={summary['race_recovered']}"
             )
         return summary
 

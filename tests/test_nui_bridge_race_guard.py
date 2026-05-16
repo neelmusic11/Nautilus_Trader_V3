@@ -1,0 +1,263 @@
+"""SLBT Gate-3 §6.1 NEW-1 regression tests.
+
+Verifies the bridge-side cache-projection INSERT (in
+``strategy_actor/shared/nui_bridge_actor.py:_project_cache_to_pg``) uses
+``ON CONFLICT DO UPDATE`` against the partial unique index
+``uniq_live_trades_open`` defined in
+``postgres/init/36_live_trades_unique_open.sql``.
+
+The pair forms a SQL-level race guard between the two writers:
+  1. ``PgTradeWriter.log_trade_open`` (strategy-side, advisory-locked
+     only on (strategy_id, nt_position_id)).
+  2. ``NUIBridgeActor._project_cache_to_pg`` (bridge-side, in-memory
+     ``key not in pg_index`` guard).
+
+Without ON CONFLICT, the second INSERT raises IntegrityError and the
+bridge would surface a hard error. With ON CONFLICT DO UPDATE, the
+INSERT atomically becomes an UPDATE that syncs the qty + records the
+race-recovery via ``recon_status='cache_projected_recovered'`` plus the
+``summary['race_recovered']`` counter.
+
+These tests guard:
+  (a) the SQL text shape (regression against accidental removal),
+  (b) the migration + rollback files are present and parseable.
+"""
+from __future__ import annotations
+
+import inspect
+import re
+from pathlib import Path
+
+import pytest
+
+from strategy_actor.shared.nui_bridge_actor import NUIBridgeActor
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MIGRATION_INIT = REPO_ROOT / "postgres" / "init" / "36_live_trades_unique_open.sql"
+MIGRATION_ROLLBACK = REPO_ROOT / "postgres" / "rollback" / "36_live_trades_unique_open.rollback.sql"
+
+
+# -----------------------------------------------------------------------------
+# Migration files exist + contain the expected DDL shape
+# -----------------------------------------------------------------------------
+
+def test_migration_init_file_exists():
+    assert MIGRATION_INIT.is_file(), (
+        f"Expected SLBT §6.1 NEW-1 migration at {MIGRATION_INIT}"
+    )
+
+
+def test_migration_rollback_file_exists():
+    assert MIGRATION_ROLLBACK.is_file(), (
+        f"Expected rollback at {MIGRATION_ROLLBACK} "
+        f"(test_h_schema_rollbacks.py enforces this pairing)"
+    )
+
+
+def test_migration_creates_partial_unique_index():
+    sql = MIGRATION_INIT.read_text()
+    # The unique partial index — accept compact or expanded whitespace
+    pattern = re.compile(
+        r"CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+uniq_live_trades_open"
+        r".*?ON\s+live_trades\s*\(\s*strategy_id\s*,\s*symbol\s*,\s*pos_dir\s*\)"
+        r".*?WHERE\s+status\s*=\s*'open'",
+        re.IGNORECASE | re.DOTALL,
+    )
+    assert pattern.search(sql), (
+        "Migration must create unique partial index "
+        "uniq_live_trades_open (strategy_id, symbol, pos_dir) "
+        "WHERE status='open'"
+    )
+
+
+def test_migration_includes_pre_cleanup_step():
+    """Pre-cleanup step closes lingering duplicate open rows BEFORE creating
+    the unique index, otherwise CREATE UNIQUE INDEX would fail on prod DBs
+    with existing duplicates from past races (see sibling 33 for the
+    same pattern)."""
+    sql = MIGRATION_INIT.read_text()
+    assert re.search(
+        r"ROW_NUMBER\(\)\s+OVER\s*\(", sql, re.IGNORECASE
+    ), "Pre-cleanup step must use ROW_NUMBER() to rank duplicates"
+    assert re.search(
+        r"PARTITION\s+BY\s+strategy_id\s*,\s*symbol", sql, re.IGNORECASE
+    ), "Partition key must match the unique index columns"
+    assert "reconciled_duplicate" in sql, (
+        "Closed duplicates must use recon_status='reconciled_duplicate' "
+        "(canonical pattern from nui_bridge_actor.py:2175)"
+    )
+
+
+def test_migration_wrapped_in_to_regclass_guard():
+    """to_regclass guard makes the migration a no-op on fresh DBs where
+    live_trades may not yet exist — matches sibling 33 pattern."""
+    sql = MIGRATION_INIT.read_text()
+    assert "to_regclass('live_trades')" in sql, (
+        "Migration must be guarded by to_regclass('live_trades') for "
+        "fresh-DB safety (matches sibling 33_canonical_trade_idempotency.sql)"
+    )
+
+
+def test_rollback_drops_only_the_index():
+    """Rollback must drop the index but MUST NOT re-open the duplicates
+    that were closed by the forward migration's pre-cleanup step
+    (that would re-create the race condition the index prevents)."""
+    sql = MIGRATION_ROLLBACK.read_text()
+    assert re.search(
+        r"DROP\s+INDEX\s+IF\s+EXISTS\s+uniq_live_trades_open",
+        sql,
+        re.IGNORECASE,
+    ), "Rollback must DROP INDEX IF EXISTS uniq_live_trades_open"
+    # Reversing the duplicate-close would be wrong
+    assert "UPDATE live_trades" not in sql, (
+        "Rollback must NOT reverse the duplicate-close step — those rows "
+        "are correctly terminal as reconciled_duplicate"
+    )
+
+
+# -----------------------------------------------------------------------------
+# Bridge code uses ON CONFLICT DO UPDATE against the unique index
+# -----------------------------------------------------------------------------
+
+def test_project_cache_to_pg_insert_uses_on_conflict_do_update():
+    """Cache-projection INSERT at nui_bridge_actor.py:~3071 must use
+    ON CONFLICT DO UPDATE keyed on (strategy_id, symbol, pos_dir)
+    WHERE status='open' to handle the TOCTOU race with PgTradeWriter."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+
+    # The conflict target must match the partial unique index's columns
+    # AND its predicate.
+    assert re.search(
+        r"ON\s+CONFLICT\s*\(\s*strategy_id\s*,\s*symbol\s*,\s*pos_dir\s*\)",
+        src,
+        re.IGNORECASE,
+    ), "Bridge INSERT must use ON CONFLICT (strategy_id, symbol, pos_dir)"
+
+    assert re.search(
+        r"WHERE\s+status\s*=\s*'open'", src, re.IGNORECASE
+    ), "Conflict target must reference the partial-index predicate WHERE status='open'"
+
+    assert "DO UPDATE SET" in src, "Must use DO UPDATE SET (not DO NOTHING)"
+
+
+def test_project_cache_to_pg_returning_xmax_distinguishes_insert_from_update():
+    """RETURNING (xmax = 0) lets the Python caller distinguish a true
+    INSERT (xmax=0) from a conflict-driven UPDATE (xmax!=0) so the
+    inserted/race_recovered summary counters stay accurate."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    assert re.search(
+        r"RETURNING\s*\(\s*xmax\s*=\s*0\s*\)", src, re.IGNORECASE
+    ), (
+        "INSERT must end with RETURNING (xmax = 0) so the Python caller "
+        "can tell INSERT (xmax=0) apart from UPDATE (xmax!=0)"
+    )
+
+
+def test_project_cache_to_pg_increments_race_recovered_counter():
+    """When the conflict branch fires (xmax!=0), the bridge must
+    increment summary['race_recovered'] — distinct from qty_synced so
+    operators can grep the count and page on anomalies."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    assert "race_recovered" in src, (
+        "summary must include a 'race_recovered' key (canonical anomaly-"
+        "counter pattern; not reused 'qty_synced' which conflates with "
+        "normal drift updates)"
+    )
+    # Both initialization AND incrementing must be present
+    assert re.search(
+        r'"race_recovered"\s*:\s*0', src
+    ), "summary dict must initialise 'race_recovered': 0"
+    assert re.search(
+        r'summary\[\s*"race_recovered"\s*\]\s*\+=\s*1', src
+    ), "Conflict branch must increment summary['race_recovered']"
+
+
+def test_project_cache_to_pg_conflict_branch_uses_exact_recon_status_string():
+    """The hardcoded recon_status value on conflict must be exactly
+    'cache_projected_recovered'. This string is the audit-trail key —
+    a typo (e.g. 'cache_projected_recvered') would silently pass every
+    shape test, never crash, and only manifest later when operators
+    query the audit log and find no matching rows. The bridge's own
+    `_prepare_reconciliation_rows` (nui_bridge_actor.py:2130-2185)
+    doesn't consume this string today, but downstream dashboards and
+    audit queries do."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    # Look for the literal SET assignment in the DO UPDATE clause
+    assert re.search(
+        r"recon_status\s*=\s*'cache_projected_recovered'", src
+    ), (
+        "ON CONFLICT DO UPDATE must set recon_status = "
+        "'cache_projected_recovered' exactly (no typos)"
+    )
+
+
+def test_project_cache_to_pg_conflict_branch_does_not_overwrite_entry_price():
+    """When the conflict branch fires, entry_price MUST NOT be
+    overwritten — the existing row's entry_price came from the actual
+    fill event (PgTradeWriter), which is more authoritative than the
+    cache-snapshot value the bridge holds."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    # Isolate the ON CONFLICT DO UPDATE SET clause (between DO UPDATE SET
+    # and RETURNING). The SET list must not mention entry_price.
+    match = re.search(
+        r"DO\s+UPDATE\s+SET\s+(.*?)\s+RETURNING",
+        src,
+        re.IGNORECASE | re.DOTALL,
+    )
+    assert match, "Couldn't locate the DO UPDATE SET clause"
+    set_clause = match.group(1)
+    assert "entry_price" not in set_clause, (
+        "DO UPDATE SET must NOT reassign entry_price (the existing fill-"
+        "sourced value is more authoritative than the cache projection)"
+    )
+
+
+def test_project_cache_to_pg_logs_race_recovered_at_summary_emit():
+    """The summary log line must include race_recovered alongside the
+    existing counters so operators see the race-event count in normal
+    log review."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    # The log emission gate must check race_recovered too — otherwise a
+    # cycle with only race events would be silently logged
+    assert re.search(
+        r'summary\[\s*"race_recovered"\s*\]', src
+    ), "race_recovered key must be referenced (gate check + log line)"
+    # The structured log message must surface the counter
+    assert "race_recovered=" in src or "race_recovered={" in src, (
+        "Summary log line must include 'race_recovered=' so operators "
+        "can grep + alert on the count"
+    )
+
+
+# -----------------------------------------------------------------------------
+# Cross-reference: the ON CONFLICT clause matches the migration's index columns
+# -----------------------------------------------------------------------------
+
+def test_bridge_on_conflict_matches_migration_unique_index():
+    """Symmetry: the bridge's ON CONFLICT (strategy_id, symbol, pos_dir)
+    WHERE status='open' must match the migration's index columns +
+    predicate exactly. Drift between them would mean PG can't infer the
+    conflict arbiter."""
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    sql = MIGRATION_INIT.read_text()
+
+    # Bridge cols
+    bridge_on_conflict = re.search(
+        r"ON\s+CONFLICT\s*\(\s*([^)]+)\)", src, re.IGNORECASE
+    )
+    assert bridge_on_conflict, "Couldn't extract bridge ON CONFLICT columns"
+    bridge_cols = [c.strip() for c in bridge_on_conflict.group(1).split(",")]
+
+    # Migration cols
+    migration_on_cols = re.search(
+        r"uniq_live_trades_open\s*ON\s+live_trades\s*\(\s*([^)]+)\)",
+        sql,
+        re.IGNORECASE,
+    )
+    assert migration_on_cols, "Couldn't extract migration index columns"
+    migration_cols = [c.strip() for c in migration_on_cols.group(1).split(",")]
+
+    assert bridge_cols == migration_cols, (
+        f"Bridge ON CONFLICT columns {bridge_cols} must match the "
+        f"migration's unique index columns {migration_cols}"
+    )
