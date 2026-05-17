@@ -69,7 +69,7 @@ def fetch_and_persist(
     key = api_key or os.environ.get("CMC_API_KEY")
     if not key:
         log.error("CMC_API_KEY not set. Export it or pass --api-key.")
-        return 0
+        sys.exit(1)
 
     log.info(f"Fetching CMC top-{limit} market cap snapshot...")
     df = fetch_live_mcap_cmc(api_key=key, limit=limit, verbose=True)
