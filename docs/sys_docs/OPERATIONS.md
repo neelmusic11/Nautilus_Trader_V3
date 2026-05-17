@@ -58,6 +58,29 @@ Cross-references:
 | Test restore from backup | Restore to a scratch volume and run `scripts/smoke-test.sh` |
 | Review container resource usage | `docker stats --no-stream` |
 
+### binance-data-updater schedule
+
+The `nt-v3-binance-data-updater` container runs an internal cron loop (no
+host-side cron needed). Reference implementation: `binance_data_refresh_loop.sh`.
+
+| Data type | Cadence | Notes |
+| --- | --- | --- |
+| 5m candles (spot) | Every hour at HH:15 UTC | `fetch_data.py --timeframe 5m` |
+| 1h candles (futures) | Every hour at HH:10 UTC | `fetch_data.py --timeframe 1h` |
+| 6h candles (futures) | 4× per day | `fetch_data.py --timeframe 6h` |
+| Funding rates | Daily 01:00 UTC | `fetch_data.py --type funding` |
+| Market caps (CMC) | Daily (container loop) | `fetch_daily_mcap.py` — requires `CMC_API_KEY` secret |
+| Market caps (CG) | Daily (container loop) | `fetch_daily_mcap_cg.py` — requires `CG_API_KEY` secret |
+
+**Staleness check:** `scan_marketdata_gaps.py --report` logs freshness for all
+candle targets and the `market_caps` table. A warning fires if `market_caps` is
+`> 1d` stale. If CMC/CG keys expire the script exits 1 (as of 2026-05-17 fix).
+
+```bash
+# Run gap scan manually:
+docker exec nt-v3-binance-data-updater python3 /app/scripts/scan_marketdata_gaps.py --report
+```
+
 ---
 
 ## 2. Health Monitoring
