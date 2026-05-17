@@ -45,6 +45,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, asdict
+from datetime import date
 from typing import Optional
 
 import psycopg2
@@ -356,6 +357,30 @@ def main() -> int:
                     worst_tail_gap_seconds=None,
                     sample_offending_symbols=[], healthy=False,
                 ))
+
+        # ── market_caps freshness (daily snapshot, not covered by TARGETS above) ──
+        try:
+            cur.execute("SELECT MAX(date) AS latest FROM market_caps")
+            mc_row = cur.fetchone()
+            mc_latest_raw = mc_row["latest"] if mc_row and mc_row["latest"] is not None else None
+            if mc_latest_raw is None:
+                log.warning("market_caps: table is empty — no CMC/CG data loaded")
+            else:
+                mc_date = (
+                    mc_latest_raw if isinstance(mc_latest_raw, date)
+                    else date.fromisoformat(str(mc_latest_raw)[:10])
+                )
+                staleness_days = (date.today() - mc_date).days
+                if staleness_days > 1:
+                    log.warning(
+                        "market_caps stale: latest=%s (%dd old) — CMC/CG fetch may have failed",
+                        mc_date, staleness_days,
+                    )
+                else:
+                    log.info("market_caps: fresh (latest=%s)", mc_date)
+        except Exception as exc:
+            log.error("market_caps freshness check failed: %s", exc)
+
     conn.close()
 
     if args.report_json:
