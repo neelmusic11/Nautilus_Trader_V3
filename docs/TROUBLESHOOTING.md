@@ -29,6 +29,7 @@
 13. [WS-3 CDC translator + Redis issues](#13-ws-3-cdc-translator--redis-issues)
 14. [Bridge actor reconciliation issues](#14-bridge-actor-reconciliation-issues)
 15. [Strategy boot-time issues (Binance demo API)](#15-strategy-boot-time-issues-binance-demo-api)
+16. [Market-cap data updater issues](#16-market-cap-data-updater-issues)
 
 ---
 
@@ -1034,4 +1035,193 @@ Recovery (if cron stopped firing on an old image):
                /opt/scheduler-run.sh hot-tier-trim \
                /opt/nt-v3/scripts/hot-tier-trim.sh --dry-run'
             # If dry-run looks right, repeat with --real.
+```
+
+---
+
+## 16. Market-cap data updater issues
+
+### `market_caps` table stale — mcap ranks degraded for AT-V11-HO
+
+```
+Symptom:  AT-V11-HO monthly calibration falls back to static CIRCULATING_SUPPLY
+          dict instead of live market-cap ranks. Check:
+
+    docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+      -c "SELECT source, MAX(date) latest, COUNT(DISTINCT symbol) syms \
+          FROM market_caps GROUP BY source ORDER BY latest DESC;"
+
+    If coingecko and cmc_live rows show a date older than 3 days, the
+    daily refresh is broken.
+
+Root cause (2026-05-17 incident):
+    secrets/cg_api_key.secret and secrets/cmc_api_key.secret were
+    0-byte placeholder files. The refresh loop's _load_secret_to_env()
+    checks -s (non-empty) before exporting the env var, so CG_API_KEY
+    and CMC_API_KEY were never set. The CoinGecko script exits 1 on
+    missing key; _run_optional() swallowed the failure with a single
+    WARN log line — no Telegram alert, no health-event escalation.
+    The CMC script returned exit 0 silently, producing no log at all.
+
+Diagnose:
+    # Check whether the secret files are populated:
+    wc -c secrets/cg_api_key.secret secrets/cmc_api_key.secret
+    # Both must show > 0 bytes.
+
+    # Check container logs for the pattern:
+    docker logs nt-v3-binance-data-updater 2>&1 \
+      | grep -E "(CG_API_KEY|CMC_API_KEY|market caps|WARN|ERROR)"
+```
+
+**Fix — step by step:**
+
+```bash
+# 1. Write keys (CoinGecko Demo key: coingecko.com/en/developers/dashboard
+#                CMC Basic key:      coinmarketcap.com/api)
+echo -n "CG-xxxxxxxxxxxxxxxxxxxx" > secrets/cg_api_key.secret
+echo -n "your-cmc-key-here"       > secrets/cmc_api_key.secret
+chmod 600 secrets/cg_api_key.secret secrets/cmc_api_key.secret
+
+# 2. Restart the updater so the loop re-reads the now-populated files.
+#    Note: the Docker *service* name is binance-data-updater (no nt-v3- prefix).
+#    The *container* name is nt-v3-binance-data-updater.
+cd /home/neelesh/NT-V3
+docker compose restart binance-data-updater
+
+# 3. Verify keys are readable inside the container:
+docker exec nt-v3-binance-data-updater \
+  sh -c 'test -s /run/secrets/cg_api_key && echo "CG: OK" || echo "CG: EMPTY"'
+docker exec nt-v3-binance-data-updater \
+  sh -c 'test -s /run/secrets/cmc_api_key && echo "CMC: OK" || echo "CMC: EMPTY"'
+
+# 4. Trigger CoinGecko fetch immediately (don't wait for 01:30 UTC).
+#    docker exec spawns a new process that does NOT inherit the loop's env vars,
+#    so the key must be passed explicitly with -e:
+docker exec \
+  -e CG_API_KEY="$(cat secrets/cg_api_key.secret)" \
+  nt-v3-binance-data-updater \
+  python3 /app/scripts/fetch_daily_mcap_cg.py
+
+# 5. Verify CoinGecko write:
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+  -c "SELECT source, MAX(date) latest, COUNT(DISTINCT symbol) syms \
+      FROM market_caps GROUP BY source ORDER BY latest DESC;"
+# coingecko row should show today's date with ~900 symbols.
+
+# 6. Restart AT-V11-HO to re-calibrate with fresh mcap data:
+docker restart nt-v3-at-v11-ho
+docker logs nt-v3-at-v11-ho -f 2>&1 \
+  | grep -E "(mcap|Mcap|market_cap|calibrat|long_cands|short_cands)"
+```
+
+---
+
+### CMC fetch crashes: `PermissionError: /app/data/marketcap`
+
+```
+Symptom:  fetch_daily_mcap.py traceback ends with:
+          PermissionError: [Errno 13] Permission denied: '/app/data/marketcap'
+
+Cause:    fetch_live_mcap_cmc.py writes an intermediate CSV to
+          /app/data/marketcap/ before returning its DataFrame.
+          The updater container has a read-only root filesystem;
+          /app/data/ does not exist as a writable bind-mount.
+          mkdir /app/data/marketcap inside the container fails.
+
+Permanent fix (next image rebuild):
+    Add to ops/binance-data-updater/Dockerfile:
+        RUN mkdir -p /app/data/marketcap
+
+Immediate workaround — monkey-patch DATA_DIR to /tmp before calling the script:
+```
+
+```bash
+docker exec -i \
+  -e CMC_API_KEY="$(cat secrets/cmc_api_key.secret)" \
+  nt-v3-binance-data-updater \
+  python3 - <<'PYEOF'
+import sys, pathlib
+sys.path.insert(0, '/app/scripts')
+import fetch_live_mcap_cmc as m
+m.DATA_DIR = pathlib.Path('/tmp/marketcap')
+m.LIVE_CSV = m.DATA_DIR / 'live_mcap_cmc.csv'
+m.HIST_CSV = m.DATA_DIR / 'cmc_mcap.csv'
+m.DATA_DIR.mkdir(parents=True, exist_ok=True)
+from fetch_daily_mcap import fetch_and_persist
+fetch_and_persist()
+PYEOF
+```
+
+```
+The CSV is written to the container's ephemeral /tmp (tmpfs, writable).
+The important write — INSERT INTO market_caps — still goes to PostgreSQL.
+```
+
+---
+
+### `docker compose restart nt-v3-binance-data-updater` — "no such service"
+
+```
+Cause:  docker compose service names do not carry the nt-v3- container prefix.
+
+Correct commands:
+    docker compose restart binance-data-updater   # restart via compose
+    docker restart nt-v3-binance-data-updater     # restart by container name
+
+Service name reference (from docker-compose.yml top-level keys):
+    binance-data-updater   → container: nt-v3-binance-data-updater
+    postgres               → container: nt-v3-postgres
+    manager                → container: nt-v3-manager
+    redis                  → container: nt-v3-redis
+    telegram-relay         → container: nt-v3-telegram-relay
+    cdc-translator         → container: nt-v3-cdc-translator
+    backup-scheduler       → container: nt-v3-backup-scheduler
+```
+
+---
+
+### `docker exec ... python3 script.py` — "CG_API_KEY not set" after restart
+
+```
+Symptom:  Container was restarted with correct secrets, but running a script
+          via docker exec still prints "CG_API_KEY not set".
+
+Cause:    The refresh loop (binance_data_refresh_loop.sh) loads secrets into
+          env vars via _load_secret_to_env() at loop startup and exports them
+          into the shell process running as PID 1. docker exec spawns a new
+          process that does NOT inherit those exports.
+
+Fix:      Always pass the key explicitly when using docker exec:
+
+    docker exec \
+      -e CG_API_KEY="$(cat secrets/cg_api_key.secret)" \
+      nt-v3-binance-data-updater \
+      python3 /app/scripts/fetch_daily_mcap_cg.py
+
+    docker exec -i \
+      -e CMC_API_KEY="$(cat secrets/cmc_api_key.secret)" \
+      nt-v3-binance-data-updater \
+      python3 - < my_wrapper.py
+```
+
+---
+
+### Known gaps to fix (tracked)
+
+```text
+1. [FIXED 2026-05-17 commit 9c0b9f9] fetch_daily_mcap.py:71 returned exit 0
+   on missing CMC_API_KEY. Changed `return 0` to `sys.exit(1)`.
+
+2. ops/binance-data-updater/Dockerfile is missing:
+       RUN mkdir -p /app/data/marketcap
+   Without it, the CMC script requires the monkey-patch workaround above
+   on every fresh container. Fix on next image rebuild.
+
+3. [FIXED 2026-05-17 commit 52947d3] scan_marketdata_gaps.py now checks
+   market_caps freshness: warns if MAX(date) < today - 1d.
+
+4. _run_optional() in binance_data_refresh_loop.sh has no escalation
+   for repeated failures. A job can fail for weeks with only a single
+   WARN per day. Fix: count consecutive failures per job tag and emit
+   a health_events INSERT or Telegram alert after N failures.
 ```
