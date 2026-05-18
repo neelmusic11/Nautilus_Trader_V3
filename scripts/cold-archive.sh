@@ -64,8 +64,8 @@ TELEGRAM_RELAY="${TELEGRAM_RELAY:-http://nt-v3-telegram-relay:8101/alert}"
 # retention window grows. Held DRY by being computed once at startup from
 # the ARCHIVE_RETENTION_DAYS array below.
 declare -A ARCHIVE_RETENTION_DAYS=(
-    [candles]=180
-    [candles_5m]=180
+    [candles]=365
+    [candles_5m]=365
     [funding_rates]=180
     [order_events]=180
     [live_trades]=365
@@ -116,8 +116,8 @@ declare -A PARTITION_COLUMNS=(
 # stored audit text, but evaluating the *template* defined here is fine
 # because it's our own controlled source).
 declare -A ARCHIVE_PREDICATES=(
-    [candles]="date_trunc('month', ts)::date = '\$part' AND ts < now() - INTERVAL '180 days'"
-    [candles_5m]="date_trunc('month', ts)::date = '\$part' AND ts < now() - INTERVAL '180 days'"
+    [candles]="date_trunc('month', ts)::date = '\$part' AND ts < now() - INTERVAL '365 days'"
+    [candles_5m]="date_trunc('month', ts)::date = '\$part' AND ts < now() - INTERVAL '365 days'"
     [funding_rates]="date_trunc('month', ts)::date = '\$part' AND ts < now() - INTERVAL '180 days'"
     [order_events]="date_trunc('month', created_at)::date = '\$part' AND created_at < now() - INTERVAL '180 days'"
     [live_trades]="date_trunc('month', exit_ts)::date = '\$part' AND exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')"
