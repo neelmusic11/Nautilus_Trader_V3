@@ -48,7 +48,7 @@ Pre-flight verify-before-destroy (--real):
   trim aborts with rc=10 and Telegram alert. Otherwise DELETE + VACUUM.
 
 Retention summary:
-  candles, candles_5m, funding_rates, order_events: > 180 d
+  candles, candles_5m: > 365 d; funding_rates, order_events: > 180 d
   live_trades terminal-closed: > 365 d AND status IN ('closed', 'reconciled_closed')
   reconciliation_log: > 180 d
   portfolio_stats: NEVER (user override)
@@ -128,8 +128,8 @@ NT_POSITION_PREDICATE="closing_order_id IS NOT NULL AND created_at < now() - INT
 
 if [ "$MODE" = "--dry-run" ]; then
     echo "Time-series tables (180-day retention):"
-    run_query "candles"            "SELECT count(*) FROM candles WHERE ts < now() - INTERVAL '180 days';"
-    run_query "candles_5m"         "SELECT count(*) FROM candles_5m WHERE ts < now() - INTERVAL '180 days';"
+    run_query "candles"            "SELECT count(*) FROM candles WHERE ts < now() - INTERVAL '365 days';"
+    run_query "candles_5m"         "SELECT count(*) FROM candles_5m WHERE ts < now() - INTERVAL '365 days';"
     run_query "funding_rates"      "SELECT count(*) FROM funding_rates WHERE ts < now() - INTERVAL '180 days';"
     run_query "order_events"       "SELECT count(*) FROM order_events WHERE created_at < now() - INTERVAL '180 days';"
     run_query "reconciliation_log" "SELECT count(*) FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
@@ -195,7 +195,7 @@ WITH eligible_months AS (
            date_trunc('month', ts)::date AS m,
            count(*) AS live_count
       FROM candles
-     WHERE ts < now() - INTERVAL '180 days'
+     WHERE ts < now() - INTERVAL '365 days'
      GROUP BY date_trunc('month', ts)
 
     UNION ALL
@@ -203,7 +203,7 @@ WITH eligible_months AS (
            date_trunc('month', ts)::date AS m,
            count(*) AS live_count
       FROM candles_5m
-     WHERE ts < now() - INTERVAL '180 days'
+     WHERE ts < now() - INTERVAL '365 days'
      GROUP BY date_trunc('month', ts)
 
     UNION ALL
@@ -318,8 +318,8 @@ trim_table() {
 }
 
 log "==== hot-tier-trim --real start ===="
-trim_table "candles"            "DELETE FROM candles WHERE ts < now() - INTERVAL '180 days';"
-trim_table "candles_5m"         "DELETE FROM candles_5m WHERE ts < now() - INTERVAL '180 days';"
+trim_table "candles"            "DELETE FROM candles WHERE ts < now() - INTERVAL '365 days';"
+trim_table "candles_5m"         "DELETE FROM candles_5m WHERE ts < now() - INTERVAL '365 days';"
 trim_table "funding_rates"      "DELETE FROM funding_rates WHERE ts < now() - INTERVAL '180 days';"
 trim_table "order_events"       "DELETE FROM order_events WHERE created_at < now() - INTERVAL '180 days';"
 trim_table "live_trades"        "DELETE FROM live_trades WHERE $LIVE_TRADES_PREDICATE;"
