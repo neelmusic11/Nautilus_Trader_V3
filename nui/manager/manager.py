@@ -4662,7 +4662,14 @@ def pg_backup(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
                 p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
                 # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
                 # to accommodate larger DBs while still bounded).
-                _, err = p.communicate(timeout=1800)
+                # NOTE: do NOT name this `_, err` — the function param `_`
+                # (auth payload from Depends(_require_authed)) is in scope
+                # here and a tuple-unpack to `_` shadows it for the rest of
+                # the function. The post-dump audit call at the bottom uses
+                # `_.get("sub", ...)` which then crashes with AttributeError
+                # on NoneType. Caused silent hourly backup failures from
+                # ~2026-05-14 until fixed 2026-05-21.
+                _stdout, err = p.communicate(timeout=1800)
                 if p.returncode != 0:
                     raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
         finally:
