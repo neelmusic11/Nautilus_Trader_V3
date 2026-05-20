@@ -191,6 +191,17 @@ while true; do
     _stamp_health
   fi
 
+  # ── H:50 — instruments.listing_date (N-08 Phase 3, only at 02:50 Mon) ───
+  # Pulls onboardDate from /fapi/v1/exchangeInfo and upserts the universe
+  # registry. Used by shared/universe_discovery.filter_by_rc1 as the
+  # canonical age source for both SPOT and FUTURES strategies. Weekly is
+  # plenty — onboardDate doesn't change once set; the upsert is idempotent.
+  # `date +%u` returns 1..7 (Mon..Sun).
+  if [ "$H" -eq 2 ] && [ "$(date -u +%u)" -eq 1 ]; then
+    sleep "$(_sleep_until_next_minute 50)"
+    _run_optional "instruments.listing_date (Mon 02:50)" scripts/fetch_listing_dates.py
+  fi
+
   # ── H:30 — Daily backfill safety net (only at 04:30) ────────────────────
   # Once-per-24h gap scan + targeted re-fetch. Runs at 04:30 UTC: after the
   # morning rush (funding 01:00, 1h 02:10, 5m 02:15, 1d 02:45, 6h fires),

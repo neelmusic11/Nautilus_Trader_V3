@@ -252,6 +252,33 @@ class PgMarketdataSync:
             self._handle_error("market_caps", e)
             raise
 
+    def upsert_instrument_listing_dates(self, rows: Sequence[tuple]) -> int:
+        """N-08: upsert listing_date for instruments.
+
+        rows: iterable of (symbol, venue, listing_date) tuples. Existing rows
+        get listing_date updated (idempotent — onboardDate doesn't drift
+        post-listing but we keep the upsert so any backfill correction wins).
+        """
+        if not rows:
+            return 0
+        try:
+            with self._conn.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO instruments (symbol, venue, listing_date)
+                       VALUES (%s, %s, %s)
+                       ON CONFLICT (symbol, venue) DO UPDATE
+                         SET listing_date = EXCLUDED.listing_date
+                       """,
+                    list(rows),
+                )
+                inserted = cur.rowcount if cur.rowcount >= 0 else 0
+            self._conn.commit()
+            log.info("[DBV3][PG] instruments.listing_date upserted=%d attempted=%d", inserted, len(rows))
+            return inserted
+        except Exception as e:
+            self._handle_error("instruments.listing_date", e)
+            raise
+
     def _handle_error(self, context: str, exc: Exception) -> None:
         """Rollback and log. Caller decides whether to raise."""
         try:
