@@ -52,11 +52,23 @@ def is_within_single_unit_tolerance(
     value1: Decimal,
     value2: Decimal,
     precision: int,
+    size_increment: Decimal | None = None,
 ) -> bool:
     """
-    Check if two decimal values are within single unit tolerance based on precision.
+    Check if two decimal values are within single unit tolerance.
 
-    Handles rounding discrepancies from venues (e.g., OKX fillSz vs accFillSz).
+    Handles rounding discrepancies from venues (e.g., OKX fillSz vs accFillSz,
+    or Binance SPOT where wallet balance is reported at baseAssetPrecision but
+    only tradable in stepSize units, leaving sub-step commission dust).
+
+    Preferred path: pass ``size_increment`` (the actual smallest tradable unit).
+    Tolerance becomes one size_increment. Integer-step instruments
+    (``size_increment >= 1``) require exact match.
+
+    Legacy path: when ``size_increment`` is None, falls back to ``10**-precision``
+    tolerance. This breaks for Binance SPOT where ``size_precision`` (display
+    decimals, e.g. 8) is larger than the lot-step exponent (e.g. 1 for stepSize
+    0.10000000), producing false discrepancies for any commission-dust residue.
 
     Parameters
     ----------
@@ -65,14 +77,22 @@ def is_within_single_unit_tolerance(
     value2 : Decimal
         The second value to compare.
     precision : int
-        The decimal precision for tolerance calculation.
+        The decimal precision for legacy tolerance calculation (used when
+        ``size_increment`` is None).
+    size_increment : Decimal, optional
+        The smallest tradable unit. When provided, used directly as the tolerance.
 
     Returns
     -------
     bool
 
     """
-    # Only apply tolerance for fractional quantities (precision > 0)
+    if size_increment is not None:
+        if size_increment >= Decimal(1):
+            return value1 == value2  # Integer-step instruments: exact match required
+        return abs(value1 - value2) <= size_increment
+
+    # Legacy path (backwards compatible)
     if precision == 0:
         return value1 == value2  # Integer quantities require exact match
 
