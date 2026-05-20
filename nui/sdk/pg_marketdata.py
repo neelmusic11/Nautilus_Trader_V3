@@ -443,6 +443,42 @@ def load_first_bar_per_symbol_s1_spot(
         conn.close()
 
 
+def load_instrument_listing_dates(
+    dsn: str,
+    venue: str = "BINANCE",
+) -> dict[str, int]:
+    """
+    N-08 Phase 3 — read instruments.listing_date as ts_ns.
+
+    Returns {base_symbol: listing_date_as_ts_ns}. Empty dict if the table
+    is empty or unreadable. Used by filter_by_rc1 as the preferred age
+    source; falls back to candles MIN(ts) for symbols not present here.
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT symbol, listing_date
+                FROM instruments
+                WHERE venue = %s AND listing_date IS NOT NULL
+                """,
+                (venue.upper(),),
+            )
+            rows = cur.fetchall()
+        result: dict[str, int] = {}
+        for sym, ld in rows:
+            if ld is None:
+                continue
+            # listing_date is a DATE; convert to ns at UTC midnight.
+            import datetime as _dt
+            dt = _dt.datetime.combine(ld, _dt.time(0, 0), tzinfo=_dt.timezone.utc)
+            result[sym] = int(dt.timestamp() * 1_000_000_000)
+        return result
+    finally:
+        conn.close()
+
+
 def load_latest_market_caps(
     dsn: str,
     symbols: list[str],
