@@ -104,10 +104,16 @@ TS_NAME="${TIER}_$(date -u +'%Y%m%d_%H%M%S').dump"
 mv "$HOST_SRC" "$TIER_DIR/$TS_NAME"
 _log "ok: ${SIZE} bytes → $TIER_DIR/$TS_NAME"
 
-# 3b. Smoke-test dump TOC — catches truncated/corrupt dumps before rotation
+# 3b. Smoke-test dump TOC — catches truncated/corrupt dumps before rotation.
+# Note: drop the trailing `-` after `--list`. In pg_restore 16.x, passing
+# `-` as a positional arg makes it try to open a file literally named `-`
+# (errors with "could not open input file "-": No such file or directory")
+# instead of reading from stdin. The shell redirect already wires stdin
+# correctly; pg_restore reads from stdin by default when no positional
+# arg is given.
 PG_CTR=$(docker ps --filter "name=nt-v3-postgres" --format "{{.Names}}" 2>/dev/null | head -1)
 if [[ -n "$PG_CTR" ]]; then
-    if ! docker exec -i "$PG_CTR" pg_restore --list - \
+    if ! docker exec -i "$PG_CTR" pg_restore --list \
             < "$TIER_DIR/$TS_NAME" > /dev/null 2>&1; then
         _log "ERROR: pg_restore --list failed — dump is corrupt or truncated; aborting rotation"
         rm -f "$TIER_DIR/$TS_NAME"
