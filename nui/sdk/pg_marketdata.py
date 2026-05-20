@@ -374,6 +374,113 @@ def load_first_bar_per_symbol_s1(
         conn.close()
 
 
+def load_candles_s1_spot(
+    dsn: str,
+    db_path_unused: str,
+    max_bars: int,
+) -> tuple[set, pd.DataFrame]:
+    """
+    N-08 SPOT universe discovery from candles_5m (no timeframe column needed).
+
+    Mirrors load_candles_s1 but queries the SPOT 5m table for spot-account
+    strategies (e.g. S11 ns4dca). Uses the same 60d-rolling-window filter so
+    a recently-delisted SPOT pair is excluded automatically.
+
+    Returns (set_of_symbols, empty_DataFrame) — callers don't need the bars
+    for discovery, just the symbol set.
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '60s'")
+            cur.execute(
+                """
+                SELECT DISTINCT symbol FROM candles_5m
+                WHERE venue = 'BINANCE'
+                  AND ts >= (now() - interval '60 days')
+                ORDER BY symbol
+                """
+            )
+            syms = {row[0] for row in cur.fetchall()}
+        log.info(f"[PG] load_candles_s1_spot: discovered {len(syms)} SPOT symbols")
+        return syms, pd.DataFrame(columns=["symbol", "ts_ns", "open", "high", "low", "close", "volume"])
+    finally:
+        conn.close()
+
+
+def load_first_bar_per_symbol_s1_spot(
+    dsn: str,
+    venue: str = "BINANCE",
+) -> dict[str, int]:
+    """
+    N-08 SPOT age source from candles_5m (binance SPOT exchangeInfo lacks
+    onboardDate, so the earliest 5m bar timestamp is the best proxy for
+    listing date).
+
+    Returns {symbol: first_ts_ns}.
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '60s'")
+            cur.execute(
+                """
+                WITH recent AS (
+                    SELECT DISTINCT symbol
+                    FROM candles_5m
+                    WHERE venue = %s
+                      AND ts >= (now() - interval '60 days')
+                )
+                SELECT symbol, MIN(ts) AS first_ts
+                FROM candles_5m
+                WHERE venue = %s
+                  AND symbol IN (SELECT symbol FROM recent)
+                GROUP BY symbol
+                """,
+                (venue.upper(), venue.upper()),
+            )
+            rows = cur.fetchall()
+        return {sym: _ts_to_ns(first_ts) for sym, first_ts in rows}
+    finally:
+        conn.close()
+
+
+def load_latest_market_caps(
+    dsn: str,
+    symbols: list[str],
+    max_age_days: int = 14,
+) -> dict[str, int]:
+    """
+    N-08 market cap lookup for the universe filter.
+
+    Returns {symbol: market_cap_usd} for symbols with a market_caps row no
+    older than ``max_age_days``. Symbols not present (or stale) are omitted
+    — the caller decides whether missing == drop or missing == keep.
+
+    Uses DISTINCT ON for efficient latest-per-symbol selection.
+    """
+    if not symbols:
+        return {}
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '30s'")
+            cur.execute(
+                """
+                SELECT DISTINCT ON (symbol) symbol, market_cap_usd
+                FROM market_caps
+                WHERE symbol = ANY(%s)
+                  AND date >= (current_date - %s::int)
+                  AND market_cap_usd IS NOT NULL
+                ORDER BY symbol, date DESC
+                """,
+                (list(symbols), max_age_days),
+            )
+            return {row[0]: int(row[1]) for row in cur.fetchall()}
+    finally:
+        conn.close()
+
+
 def load_funding_rates_s1(
     dsn: str,
     lookback_days: int = 720,
