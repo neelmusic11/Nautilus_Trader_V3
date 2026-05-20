@@ -1151,6 +1151,7 @@ class LiveExecutionEngine(ExecutionEngine):
                         cached_qty,
                         Decimal(0),
                         instrument.size_precision,
+                        size_increment=instrument.size_increment.as_decimal(),
                     ):
                         return False
                 else:
@@ -1179,6 +1180,7 @@ class LiveExecutionEngine(ExecutionEngine):
                 cached_qty,
                 venue_qty,
                 instrument.size_precision,
+                size_increment=instrument.size_increment.as_decimal(),
             ):
                 return False
         else:
