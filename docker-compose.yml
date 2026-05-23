@@ -589,6 +589,15 @@ services:
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
       HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-cdc-translator,nt-v3-backup-scheduler"
+      # Redis dataset memory thresholds (bytes). Bumped 2026-05-23 from
+      # 512 MiB → 800 MiB WARN: baseline fleet steady-state is ~510 MiB
+      # even after the S11 autotrim_mins tightening (60→15 in
+      # ns4dca_ctl_nt_config.yaml), so 512 MiB tripped on every
+      # cold-start before autotrim caught up. CRIT stays at 1 GiB —
+      # well below the redis container hard mem_limit (1280 MiB) so
+      # we still alert before OOM-kill. Override via env if needed.
+      REDIS_MEM_WARN_BYTES:  "838860800"   # 800 MiB
+      REDIS_MEM_CRIT_BYTES:  "1073741824"  # 1024 MiB
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import time,pathlib; f=pathlib.Path('/tmp/health_monitor_alive'); assert f.exists() and (time.time()-float(f.read_text().strip()))<90\" || exit 1"]
       interval: 60s
