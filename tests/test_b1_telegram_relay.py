@@ -88,14 +88,26 @@ def test_pg_live_trades_dsn_resolution_handles_v3_env_pattern():
     paths. Regression: /status was reporting 0 positions because the relay
     container has the secret mounted at /run/secrets/pg_dsn and exports
     TRADING_OPS_DSN_FILE=/run/secrets/pg_dsn, but the resolver only knew
-    about the V2-style fixed paths."""
+    about the V2-style fixed paths.
+
+    Post AUD-025 (2026-05-25): _read_dsn now delegates to the canonical
+    resolver in ops/telegram-relay/dsn.py (byte-identical to nui/sdk/dsn.py,
+    enforced by tests/test_dsn_resolver_drift.py). Validation split into
+    two parts: (a) the caller imports the canonical resolver; (b) the
+    canonical resolver's source declares the env vars + secret paths.
+    """
     src = (RELAY_DIR / "pg_live_trades.py").read_text()
-    # Must check all four DSN file env vars
-    for env_var in ("TRADING_OPS_DSN_FILE", "PG_STRATEGY_DSN_FILE",
-                    "POSTGRES_DSN_FILE", "PG_MARKETDATA_DSN_FILE"):
-        assert env_var in src, f"_read_dsn must consult {env_var}"
-    # Must check /run/secrets/pg_dsn — V3's actual mount path
-    assert "/run/secrets/pg_dsn" in src
+    assert "from dsn import resolve_dsn_or_none" in src, \
+        "pg_live_trades._read_dsn must delegate to canonical resolve_dsn_or_none"
+
+    dsn_src = (RELAY_DIR / "dsn.py").read_text()
+    # Canonical resolver must consult the V3-native env vars + the actual
+    # V3 secret mount path for the trading_ops kind.
+    for env_var in ("TRADING_OPS_DSN_FILE", "POSTGRES_DSN_FILE",
+                    "PG_MARKETDATA_DSN_FILE"):
+        assert env_var in dsn_src, f"canonical resolver must consult {env_var}"
+    assert "/run/secrets/pg_dsn" in dsn_src, \
+        "canonical resolver must check /run/secrets/pg_dsn (V3 actual mount)"
 
 
 def test_margin_poller_uses_pg():

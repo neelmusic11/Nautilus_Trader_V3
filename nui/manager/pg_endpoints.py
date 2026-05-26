@@ -290,24 +290,18 @@ def _start_pool_watchdog(pg_conn, broadcast_sse_fn=None) -> None:
 def _init_pg_conn():
     """
     Establish PostgreSQL connection for NautilusUI Phase 7 endpoints.
-    Reads DSN from POSTGRES_DSN env var, or from the file path in POSTGRES_DSN_FILE
-    (Docker secrets pattern). Fails gracefully — returns None on any error.
+    Resolves DSN via canonical resolver (kind=trading_ops). Fails gracefully —
+    returns None on any error so endpoints stay disabled rather than crashing.
     """
     if not _PSYCOPG2_AVAILABLE:
         log.debug("[PG-NUI] psycopg2 not installed — Phase 7 PG endpoints disabled")
         return None
 
-    dsn = os.environ.get("POSTGRES_DSN", "").strip()
-    if not dsn:
-        dsn_file = os.environ.get("POSTGRES_DSN_FILE", "").strip()
-        if dsn_file:
-            try:
-                dsn = Path(dsn_file).read_text().strip()
-            except Exception as exc:
-                log.warning(f"[PG-NUI] Cannot read POSTGRES_DSN_FILE={dsn_file}: {exc}")
+    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    dsn = resolve_dsn_or_none("trading_ops")
 
     if not dsn:
-        log.info("[PG-NUI] No POSTGRES_DSN or POSTGRES_DSN_FILE — Phase 7 PG endpoints disabled")
+        log.info("[PG-NUI] No DSN configured for trading_ops — Phase 7 PG endpoints disabled")
         return None
 
     try:
@@ -319,31 +313,26 @@ def _init_pg_conn():
         return None
 
 
-def _init_pg_conn_from_env(
+def _init_pg_conn_from_kind(
     *,
-    dsn_env: str,
-    dsn_file_env: str,
+    kind: str,
     label: str,
 ):
     """
-    Like _init_pg_conn(), but parameterized env var names so the manager can
-    maintain multiple independent PG pools (e.g. trading DB vs marketdata DB).
+    Like _init_pg_conn(), but parameterized by DSN kind so the manager can
+    maintain multiple independent PG pools (e.g. trading_ops DB vs marketdata
+    DB; under V3 single-DB topology these resolve to the same DSN today, but
+    the interface is forward-compatible for divergence).
     """
     if not _PSYCOPG2_AVAILABLE:
         log.debug(f"{label} psycopg2 not installed — PG endpoints disabled")
         return None
 
-    dsn = os.environ.get(dsn_env, "").strip()
-    if not dsn:
-        dsn_file = os.environ.get(dsn_file_env, "").strip()
-        if dsn_file:
-            try:
-                dsn = Path(dsn_file).read_text().strip()
-            except Exception as exc:
-                log.warning(f"{label} Cannot read {dsn_file_env}={dsn_file}: {exc}")
+    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    dsn = resolve_dsn_or_none(kind)
 
     if not dsn:
-        log.info(f"{label} No {dsn_env} or {dsn_file_env} — pool disabled")
+        log.info(f"{label} No DSN configured for kind={kind} — pool disabled")
         return None
 
     try:

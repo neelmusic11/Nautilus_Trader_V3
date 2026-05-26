@@ -31,25 +31,15 @@ import psycopg2.extras
 
 from fastapi import HTTPException
 
+from dsn import resolve_dsn  # AUD-025 canonical DSN resolver
+
 log = logging.getLogger("nautilus_ui")
 
 # ── DSN resolution ────────────────────────────────────────────────────────────
 
 def get_db_dsn() -> str:
-    """Read PostgreSQL DSN from env or Docker secret file."""
-    dsn = os.environ.get("POSTGRES_DSN", "")
-    if dsn:
-        return dsn.strip()
-    file_path = os.environ.get("POSTGRES_DSN_FILE", "")
-    if file_path:
-        try:
-            return open(file_path).read().strip()
-        except Exception as exc:
-            log.error(f"Cannot read POSTGRES_DSN_FILE {file_path}: {exc}")
-    raise RuntimeError(
-        "PostgreSQL DSN not configured. "
-        "Set POSTGRES_DSN or POSTGRES_DSN_FILE (Docker secret)."
-    )
+    """Read PostgreSQL DSN via canonical resolver. Raises on miss."""
+    return resolve_dsn("trading_ops")
 
 
 # ── SQL translation ────────────────────────────────────────────────────────────

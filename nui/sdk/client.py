@@ -110,24 +110,13 @@ class NautilusUIClient:
         return cls._nt_core_build_mode() in {"local", "release-wheel"}
 
     def _get_dsn(self) -> str:
-        """Resolve PostgreSQL DSN: db_path field → POSTGRES_DSN env → POSTGRES_DSN_FILE secret."""
+        """Resolve PostgreSQL DSN: db_path field → canonical resolver."""
         if self.db_path and (
             self.db_path.startswith("postgresql://") or self.db_path.startswith("postgres://")
         ):
             return self.db_path
-        dsn = os.environ.get("POSTGRES_DSN", "")
-        if dsn:
-            return dsn.strip()
-        file_path = os.environ.get("POSTGRES_DSN_FILE", "")
-        if file_path:
-            try:
-                return open(file_path).read().strip()
-            except Exception as exc:
-                _log.error(f"[SDK] Cannot read POSTGRES_DSN_FILE: {exc}")
-        raise RuntimeError(
-            "NautilusUIClient: no PostgreSQL DSN configured. "
-            "Set POSTGRES_DSN, POSTGRES_DSN_FILE, or pass a postgresql:// DSN as db_path."
-        )
+        from .dsn import resolve_dsn  # AUD-025 canonical resolver
+        return resolve_dsn("trading_ops")
 
     def _conn(self):
         """Return a thread-local PGConnection, opening one on first call per thread.

@@ -599,7 +599,65 @@ process listings and `docker inspect` output.
 
 ---
 
-## 15. Further reading
+## 15. PG DSN access from strategy code (AUD-025 closure, 2026-05-25)
+
+A canonical DSN resolver lives at [nui/sdk/dsn.py](../nui/sdk/dsn.py). NT-V3
+mounts that directory into every strategy container as `/app/sdk:ro` via
+the `volumes:` block in your overlay (see strategies.d/README.md
+template). Inside a strategy you import it as:
+
+```python
+from sdk.dsn import resolve_dsn_or_none
+
+dsn = resolve_dsn_or_none("strategy") or ""
+if dsn:
+    # use dsn with psycopg2.connect(...) etc.
+    ...
+```
+
+The resolver returns the trading-PG DSN by checking, in order:
+
+1. Fixed Docker secrets: `/run/secrets/pg_strategy_dsn`, `/run/secrets/pg_dsn`
+2. Env `*_FILE` pointers: `POSTGRES_DSN_FILE` (set automatically by every
+   strategy overlay)
+3. Direct env values: `POSTGRES_DSN` (dev fallback)
+
+Use `resolve_dsn_or_none(kind)` (returns `None` on miss, graceful-degrade)
+or `resolve_dsn(kind)` (raises `DSNUnresolvedError` on miss, fail-fast).
+The three valid `kind` values are:
+
+| Kind | When to use |
+|---|---|
+| `"strategy"` | Strategy reading its own PG state, gates, regime, live_trades |
+| `"trading_ops"` | Strategy writing operational events (rare from strategy code; usually only the SDK does this via `PgTradeWriter`) |
+| `"marketdata"` | Strategy reading candles, funding, market caps, or other market-data tables |
+
+Under current single-DB V3 topology all three kinds resolve to the same
+`nt_trading` database; the `kind` parameter is forward-compatible for a
+future marketdata split.
+
+### Legacy `read_pg_dsn()` is still supported
+
+Existing strategies use `from strategies.shared.universe_discovery import read_pg_dsn`.
+That function still works — it's a thin wrapper that resolves the same DSN
+chain as `resolve_dsn_or_none("strategy")`. New strategies should prefer
+the canonical resolver because its `kind` parameter makes the intent
+explicit. The legacy wrapper will be removed in a future cleanup PR.
+
+### What a new strategy must do
+
+**Nothing extra.** The overlay's `volumes:` block already mounts
+`./nui/sdk:/app/sdk:ro` (see [strategies.d/README.md](../strategies.d/README.md))
+and the platform's `docker-compose.yml` already mounts the `pg_dsn` secret +
+sets `POSTGRES_DSN_FILE`. As long as your overlay follows the template,
+`from sdk.dsn import resolve_dsn_or_none` works out of the box — no
+Dockerfile edits, no secret-mount edits, no env-var additions.
+
+If your strategy's PG read fails, see [TROUBLESHOOTING.md §17](TROUBLESHOOTING.md#17-dsn-resolution-failures).
+
+---
+
+## 16. Further reading
 
 | For | Read |
 |---|---|

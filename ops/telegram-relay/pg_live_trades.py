@@ -43,55 +43,16 @@ _conn = None
 
 
 def _read_dsn() -> str | None:
-    """Resolve PG DSN. Order:
+    """Resolve PG DSN via canonical resolver (AUD-025). Returns None on miss
+    so the caller can skip the live-trades stream gracefully.
 
-      1. *_DSN_FILE env vars (V3 native pattern — env points at the secret file
-         actually mounted by docker-compose). This is how the V3 relay wires up:
-         compose mounts `pg_dsn` secret at /run/secrets/pg_dsn and exports
-         TRADING_OPS_DSN_FILE=/run/secrets/pg_dsn. We read the file's content,
-         not the path.
-      2. Legacy V2 fixed paths (/run/secrets/trading_ops_dsn etc.) — kept so
-         deployments that mount secrets under those exact names still work.
-      3. *_DSN env vars (direct DSN value, dev/test).
-    """
-    # 1. *_DSN_FILE env → file path → DSN content
-    for env_file_var in (
-        "TRADING_OPS_DSN_FILE",
-        "PG_STRATEGY_DSN_FILE",
-        "POSTGRES_DSN_FILE",
-        "PG_MARKETDATA_DSN_FILE",
-    ):
-        path_str = os.environ.get(env_file_var, "").strip()
-        if not path_str:
-            continue
-        try:
-            text = Path(path_str).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            continue
-
-    # 2. Legacy fixed secret-mount paths
-    for secret_path in (
-        "/run/secrets/trading_ops_dsn",
-        "/run/secrets/pg_strategy_dsn",
-        "/run/secrets/pg_marketdata_dsn",
-        "/run/secrets/pg_dsn",
-    ):
-        try:
-            text = Path(secret_path).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            continue
-
-    # 3. Direct DSN env (dev only)
-    for env_var in ("TRADING_OPS_DSN", "POSTGRES_DSN"):
-        val = os.environ.get(env_var, "").strip()
-        if val:
-            return val
-
-    return None
+    The canonical resolver checks Docker secrets first (V3 pattern), then
+    *_FILE env pointers (V3 native + dev), then direct *_DSN env vars
+    (dev/test). The legacy V2 fixed paths (/run/secrets/trading_ops_dsn,
+    /run/secrets/pg_strategy_dsn) are included in the trading_ops chain
+    for back-compat with operator setups migrated from V2."""
+    from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops")
 
 
 def _get_conn():

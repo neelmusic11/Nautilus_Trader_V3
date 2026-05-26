@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir docker requests psycopg2-binary redis
 
 WORKDIR /app
 COPY health_monitor.py /app/health_monitor.py
+COPY dsn.py            /app/dsn.py
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1

@@ -111,34 +111,10 @@ _upnl_pg_state_lock = threading.Lock()
 
 
 def _resolve_pg_dsn_for_manager() -> str:
-    """Read PG DSN from Docker secret or env var."""
-    for secret_path in (
-        "/run/secrets/trading_ops_dsn",
-        "/run/secrets/pg_strategy_dsn",
-        "/run/secrets/pg_dsn",
-    ):
-        try:
-            text = Path(secret_path).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            pass
-    for env_file_var in ("TRADING_OPS_DSN_FILE", "POSTGRES_DSN_FILE"):
-        fpath = os.environ.get(env_file_var, "").strip()
-        if not fpath:
-            continue
-        p = Path(fpath)
-        if p.exists():
-            text = p.read_text().strip()
-            if text:
-                return text
-    direct = os.environ.get("TRADING_OPS_DSN", "").strip()
-    if direct:
-        return direct
-    direct = os.environ.get("POSTGRES_DSN", "").strip()
-    if direct:
-        return direct
-    return ""
+    """Read PG DSN via canonical resolver. Returns "" on miss (graceful-degrade
+    semantic preserved for the subscriber's disabled-on-empty branch)."""
+    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    return resolve_dsn_or_none("trading_ops") or ""
 
 
 # INT-014: shared signal between watchdog and subscriber. The subscriber

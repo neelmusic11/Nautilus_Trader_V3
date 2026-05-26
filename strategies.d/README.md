@@ -33,7 +33,7 @@ services:
       --config /app/strategies/my_strategies/my_btc_long.yaml
     volumes:
       - ${STRATEGIES_DIR}:/app/strategies:ro    # path to YOUR strategy code
-      - ./nui/sdk:/app/sdk:ro                   # platform SDK (do not change)
+      - ./nui/sdk:/app/sdk:ro                   # platform SDK (do not change) — also brings the canonical PG DSN resolver in scope as `sdk.dsn`
       - ./logs/my_btc_long:/app/logs:rw
     tmpfs:
       - /tmp:size=64m
@@ -63,6 +63,32 @@ services:
     cap_drop: [ALL]
     read_only: true
 ```
+
+### PG access from strategy code
+
+The overlay's `./nui/sdk:/app/sdk:ro` mount + `POSTGRES_DSN_FILE` env var
++ `pg_dsn` secret (all in the template above) are everything you need.
+Inside your strategy:
+
+```python
+from sdk.dsn import resolve_dsn_or_none
+dsn = resolve_dsn_or_none("strategy") or ""
+```
+
+No Dockerfile, no extra secrets, no env vars. See
+[docs/STRATEGY_DEPLOYMENT.md §15](../docs/STRATEGY_DEPLOYMENT.md#15-pg-dsn-access-from-strategy-code-aud-025-closure-2026-05-25)
+for the full pattern (3 kinds, troubleshooting links, legacy `read_pg_dsn()`
+wrapper notes).
+
+### Adding a new ops container (not a strategy)
+
+Strategy overlays only need this README. If you're adding a **new ops
+service** to docker-compose.yml (analytics sidecar, custom poller,
+etc.) that needs PG access, see the 7-step procedure in
+[docs/DEPLOYMENT.md §15](../docs/DEPLOYMENT.md#15-adding-a-new-ops-service-that-needs-pg-access-aud-025-2026-05-25).
+That's a heavier process (Dockerfile COPY + 2 CI gate updates + sync
+script update) because each ops container has its own narrow build
+context — unlike strategy containers which all share the same runner image.
 
 Then start it:
 

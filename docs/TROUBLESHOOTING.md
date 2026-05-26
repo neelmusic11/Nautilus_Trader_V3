@@ -30,6 +30,7 @@
 14. [Bridge actor reconciliation issues](#14-bridge-actor-reconciliation-issues)
 15. [Strategy boot-time issues (Binance demo API)](#15-strategy-boot-time-issues-binance-demo-api)
 16. [Market-cap data updater issues](#16-market-cap-data-updater-issues)
+17. [DSN resolution failures](#17-dsn-resolution-failures)
 
 ---
 
@@ -1224,4 +1225,180 @@ Fix:      Always pass the key explicitly when using docker exec:
    for repeated failures. A job can fail for weeks with only a single
    WARN per day. Fix: count consecutive failures per job tag and emit
    a health_events INSERT or Telegram alert after N failures.
+```
+
+---
+
+## 17. DSN resolution failures
+
+NT-V3 platform code (manager + ops/* containers) and strategies (after
+A2.T2 NS-side migration lands) resolve PostgreSQL DSNs via a canonical
+resolver at [`nui/sdk/dsn.py`](../nui/sdk/dsn.py). When a container can't
+connect to PG, the cause is almost always one of the following.
+
+For background on the resolver design + the ε pattern (canonical source +
+sync + drift gate) see
+[DEPLOYMENT.md §15](DEPLOYMENT.md#15-adding-a-new-ops-service-that-needs-pg-access) and
+[STRATEGY_DEPLOYMENT.md §15](STRATEGY_DEPLOYMENT.md#15-pg-dsn-access-from-strategy-code-aud-025-closure-2026-05-25).
+
+### "DSNUnresolvedError: PostgreSQL DSN not configured for kind='trading_ops'"
+
+The container couldn't find any DSN. The error message lists exactly what
+was tried (env files, secret paths, env vars) — read it.
+
+```
+Cause:   The secret isn't mounted, OR the env var pointing at the secret
+         isn't set, OR the secret file is empty / unreadable.
+Fix:     1. Identify the container from the [hostname] prefix in the error.
+         2. Inspect what's mounted + what's set:
+
+    docker exec <container> ls -la /run/secrets/
+    docker exec <container> env | grep -E "_DSN(_FILE)?="
+
+         3. Verify against docker-compose.yml — the service block must
+            declare both the env var AND the secret mount. The
+            tests/test_dsn_provisioning.py CI gate enforces this for the
+            known 4 ops services; for a 5th service see DEPLOYMENT.md §15.
+
+         4. If everything looks correct, manually read the secret file:
+
+    docker exec <container> sh -c 'cat $POSTGRES_DSN_FILE'
+
+            Empty output → re-generate the secret via
+            ./scripts/init-secrets.sh, then `docker compose up -d` to
+            re-mount.
+```
+
+### Container crash-loops with "ModuleNotFoundError: No module named 'dsn'"
+
+A code-side import of `from dsn import resolve_dsn` is failing because
+`dsn.py` isn't in the container's image FS.
+
+```
+Cause:   You added a new ops service that imports the canonical resolver
+         but skipped Step 2 / Step 3 of DEPLOYMENT.md §15. The build
+         context doesn't include dsn.py.
+Fix:     1. Confirm dsn.py exists in the build context on the host:
+
+    ls ops/my-new-service/dsn.py
+    # If missing:
+    bash scripts/sync_dsn_resolver.sh
+
+         2. Confirm the Dockerfile COPYs it:
+
+    grep "dsn.py" ops/my-new-service/Dockerfile
+
+            If missing, add: `COPY dsn.py /app/dsn.py`
+
+         3. Rebuild + restart:
+
+    docker compose build my-new-service
+    docker compose up -d --no-deps my-new-service
+
+         4. Confirm dsn.py is now in the image:
+
+    docker exec nt-v3-my-new-service ls -la /app/dsn.py
+```
+
+### CI fails: "DSN resolver drift detected: ops/.../dsn.py diverged from canonical"
+
+The drift gate is doing its job — one of the 4 deployment copies of
+`dsn.py` no longer matches `nui/sdk/dsn.py`.
+
+```
+Cause:   Someone edited a deployment copy directly instead of editing
+         the canonical, OR a merge conflict resolved by picking the wrong
+         side, OR a commit landed without running the pre-commit hook
+         (e.g. from a machine without pre-commit installed).
+Fix:     Regenerate all deployment copies from the canonical:
+
+    bash scripts/sync_dsn_resolver.sh
+    git add nui/manager/dsn.py \
+            ops/telegram-relay/dsn.py \
+            ops/health-monitor/dsn.py \
+            ops/binance-data-updater/scripts/dsn.py
+    git commit --amend --no-edit
+    git push --force-with-lease  # only if you own the branch
+
+         Prevent recurrence: install the pre-commit hook locally so the
+         sync runs automatically on every commit touching
+         nui/sdk/dsn.py:
+
+    pip install pre-commit
+    pre-commit install
+```
+
+### Manager logs "PostgreSQL connectivity verified" but a specific endpoint 503s with "no DSN configured"
+
+The `/admin/pg/backup` endpoint uses `resolve_dsn("trading_ops")` which
+raises on miss; an HTTPException 503 means the resolver couldn't find a
+DSN even though the manager itself has one.
+
+```
+Cause:   The resolver runs in the manager's request handler thread, not
+         at startup. If the secret file was deleted or unmounted AFTER
+         manager startup, the runtime read fails.
+Fix:     docker exec nt-v3-manager ls -la /run/secrets/pg_dsn
+
+         If missing, restart manager to re-mount the secret:
+
+    docker compose up -d --no-deps manager
+```
+
+### Health-monitor: "POSTGRES_DSN not configured — skipping freshness check"
+
+Logged at WARNING level — the health-monitor container booted without a
+DSN. PG freshness checks + stablecoin canary monitoring are disabled but
+the container itself runs.
+
+```
+Cause:   Same as the DSNUnresolvedError case above but the health-monitor
+         uses resolve_dsn_or_none (returns None on miss → guarded fallback),
+         so it logs a warning + continues rather than crashing.
+Fix:     1. docker exec nt-v3-health-monitor env | grep POSTGRES_DSN_FILE
+         2. docker exec nt-v3-health-monitor ls -la /run/secrets/pg_dsn
+         3. If either is missing/empty, fix docker-compose.yml (env or
+            secrets: block for the health-monitor service) and restart:
+
+    docker compose up -d --no-deps health-monitor
+```
+
+### Strategy container: "Universe discovery returned 0 symbols"
+
+Pre-existing pattern (long predates A2.T2 closure) — strategy's
+`discover_symbols_from_pg("")` failed because the DSN was empty.
+
+```
+Cause:   Strategy passed an empty DSN to discover_symbols_from_pg() — e.g.
+         using `self.cfg.pg_dsn or ""` instead of letting the function
+         auto-resolve.
+Fix:     Strategy code should call discover_symbols_from_pg() with NO args
+         (or pass the result of read_pg_dsn() / resolve_dsn_or_none("strategy")).
+         See ~/.claude/projects/-home-neelesh/memory/feedback_pg_dsn_resolution.md
+         for the canonical pattern.
+
+         For new strategies, prefer the canonical resolver:
+
+    from sdk.dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("strategy") or ""
+
+         The legacy read_pg_dsn() from strategies.shared.universe_discovery
+         still works — it's a thin wrapper.
+```
+
+### "DSNUnresolvedError" appears in logs of one container but not another
+
+Each container resolves its own DSN — different containers can be in
+different states. The error prefix `[hostname]` identifies the failing
+one.
+
+```
+Cause:   Per-container DSN provisioning is independent (different secrets,
+         different env vars per service in docker-compose.yml). One
+         container's secret can be misconfigured without affecting others.
+Fix:     Use the [hostname] prefix in the error to identify the failing
+         container, then run the docker-compose.yml inspection above just
+         for that service. The tests/test_dsn_provisioning.py CI gate is
+         the canonical reference for which env var + secret each service
+         is supposed to have.
 ```
