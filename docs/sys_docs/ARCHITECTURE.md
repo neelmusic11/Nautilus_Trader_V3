@@ -138,10 +138,12 @@ NT-V3/
 │   └── db/
 │       └── init_db.sql       ← SQLite schema (WAL mode)
 │
-├── strategy_actor/
-│   └── shared/               ← 25 shared Python modules
+├── (Nautilus_Strategies — separate sibling repo)
+│   strategies/shared/        ← Canonical shared Python modules
 │       ├── nui_bridge_actor.py  ← THE integration point
-│       └── …
+│       └── …                 (bind-mounted into runner containers
+│                              at /app/strategies, source of truth
+│                              after 2026-05-24 A2.T1 orphan delete)
 │
 ├── nautilus_core/            ← Vendored NautilusTrader 1.224.0
 │   ├── nautilus_trader/

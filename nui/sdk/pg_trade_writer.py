@@ -217,8 +217,10 @@ class PgTradeWriter:
 
                 # SLBT §6.1 Phase 2.5: ON CONFLICT DO NOTHING + re-query
                 # gracefully handles the race against NUIBridgeActor.
-                # _project_cache_to_pg (strategy_actor/shared/
-                # nui_bridge_actor.py:3071), which can INSERT a row from
+                # _project_cache_to_pg (Nautilus_Strategies/strategies/
+                # shared/nui_bridge_actor.py — the canonical bridge after
+                # the 2026-05-24 A2.T1 orphan-tree deletion), which can
+                # INSERT a row from
                 # the cache projection BEFORE this advisory-locked
                 # writer fires (the bridge does not take the same
                 # advisory lock). Without ON CONFLICT, the unique partial

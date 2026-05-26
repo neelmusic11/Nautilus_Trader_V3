@@ -655,8 +655,9 @@ features will break — re-add the upsert.
 
 ### Shared modules
 
-The `strategy_actor/shared/` directory contains 22 modules used by the bridge
-actor and strategies. Key ones:
+The `Nautilus_Strategies/strategies/shared/` directory (canonical after
+the 2026-05-24 A2.T1 orphan-tree deletion) contains the shared mixins
+and the bridge actor used by every strategy. Key modules:
 
 | Module | Role |
 |--------|------|

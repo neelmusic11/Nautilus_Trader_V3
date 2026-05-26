@@ -1,7 +1,7 @@
 """
 nui/sdk/db.py — PostgreSQL access shim for strategy-side SDK clients.
 
-The SDK runs inside strategy_actor containers (bind-mounted at /app/sdk).
+The SDK runs inside strategy containers (bind-mounted at /app/sdk).
 It needs a sqlite3-compatible psycopg2 wrapper so it can use ``?`` placeholders
 and ``cursor.lastrowid`` semantics — same as the manager-side ``nui/manager/db.py``.
 

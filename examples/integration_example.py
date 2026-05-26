@@ -58,7 +58,10 @@ from nui.sdk.client import NautilusUIClient  # noqa: E402
 # The actor is optional — only needed if your strategy publishes uPnL ticks
 # or needs event-driven ingress from the NT MessageBus.
 try:
-    from strategy_actor.shared.nui_bridge_actor import NUIBridgeActor, NUIBridgeActorConfig
+    # NS canonical bridge — `Nautilus_Strategies` must be on sys.path
+    # (e.g. PYTHONPATH=/home/neelesh/Nautilus_Strategies) for this import
+    # to resolve. Reference: docs/STRATEGY_DEPLOYMENT.md.
+    from strategies.shared.nui_bridge_actor import NUIBridgeActor, NUIBridgeConfig
     _ACTOR_AVAILABLE = True
 except ImportError as _e:
     _ACTOR_AVAILABLE = False
@@ -346,8 +349,8 @@ def build_nautilus_config():
     return {
         "actors": [
             ImportableActorConfig(
-                actor_path  = "strategy_actor.shared.nui_bridge_actor:NUIBridgeActor",
-                config_path = "strategy_actor.shared.nui_bridge_actor:NUIBridgeActorConfig",
+                actor_path  = "strategies.shared.nui_bridge_actor:NUIBridgeActor",
+                config_path = "strategies.shared.nui_bridge_actor:NUIBridgeConfig",
                 config = {
                     "strategy_id":              STRATEGY_ID,
                     "component_id":             "NUI-BRIDGE",
