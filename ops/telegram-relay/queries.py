@@ -43,7 +43,8 @@ log = logging.getLogger(__name__)
 
 DOCKER_SOCK = "/var/run/docker.sock"
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "")  # tcp://docker-socket-proxy:2375
-CONFIG_DIR  = os.environ.get("CONFIG_DIR", "/app/configs")
+# CONFIG_DIR removed 2026-05-22 (AUD-009 / W1.T3) — telegram-relay no longer
+# reparses strategy YAMLs; /strategy_config reads from PG `metadata` only.
 
 # Trade queries delegate to pg_live_trades (V3 native PG implementation).
 try:
@@ -524,67 +525,23 @@ def get_strategy_runtime_config(strategy_id: str, **_legacy) -> dict:
     }
 
 
-def _flatten_strategy_yaml_config(raw: dict) -> dict:
-    if not raw:
-        return {}
-    if "strategy_path" in raw or "nui" in raw:
-        flat = dict(raw.get("strategy", {}) or {})
-        flat["account"]       = raw.get("account", "")
-        flat["strategy_path"] = raw.get("strategy_path", "")
-        flat["config_path"]   = raw.get("config_path", "")
-        nui = raw.get("nui", {}) or {}
-        if nui:
-            flat["nui_strategy_id"]   = nui.get("strategy_id", "")
-            flat["nui_display_name"]  = nui.get("display_name", "")
-            flat["nui_version"]       = nui.get("version", "")
-        return flat
-    flat: dict[str, Any] = {}
-    for section in ("strategy", "trading", "data", "runtime", "ui", "recovery"):
-        sd = raw.get(section, {}) or {}
-        if isinstance(sd, dict):
-            flat.update(sd)
-    return flat
+def get_strategy_config(strategy_id: str, **_legacy) -> dict:
+    """Return the strategy's runtime config from PG `metadata` (keys with the
+    `config_` prefix, stripped). Returns {} if the strategy is unknown or has
+    no `config_*` rows yet.
 
-
-def _load_strategy_yaml(strategy_id: str, config_dir: str = CONFIG_DIR) -> dict:
+    AUD-009 / W1.T3 (2026-05-22): the prior YAML reparse fallback
+    (``_load_strategy_yaml`` + ``_flatten_strategy_yaml_config``) was dropped
+    because the telegram-relay container does NOT bind-mount CONFIG_DIR and
+    the path always returned {}. The runner now seeds the 6 canonical
+    config_* keys via ``strategies.shared.nui_pg_wiring.seed_strategy_config_metadata``
+    at every strategy boot, and a one-shot backfill migration
+    (`postgres/init/37_aud009_*.sql`) populated existing strategies.
+    """
     sid = _normalize_strategy_id(strategy_id)
     if not sid:
         return {}
-    import yaml as _yaml
-    config_root = Path(config_dir)
-    if not config_root.exists():
-        return {}
-    direct = config_root / f"{sid}.yaml"
-    candidates = [direct] if direct.exists() else sorted(config_root.glob("*.yaml"))
-    try:
-        for path in candidates:
-            with path.open() as f:
-                raw = _yaml.safe_load(f) or {}
-            if path == direct:
-                return raw
-            nui = raw.get("nui", {}) or {}
-            strategy = raw.get("strategy", {}) or {}
-            ids = {
-                str(nui.get("strategy_id", "") or "").strip(),
-                str(strategy.get("id", "") or "").strip(),
-                path.stem.strip(),
-            }
-            if sid in ids:
-                return raw
-        return {}
-    except Exception as exc:
-        log.debug(f"[queries] config read error for {sid}: {exc}")
-        return {}
-
-
-def get_strategy_config(strategy_id: str, config_dir: str = CONFIG_DIR, **_legacy) -> dict:
-    sid = _normalize_strategy_id(strategy_id)
-    if not sid:
-        return {}
-    runtime_cfg = get_strategy_runtime_config(sid)
-    if runtime_cfg:
-        return runtime_cfg
-    return _flatten_strategy_yaml_config(_load_strategy_yaml(sid, config_dir=config_dir))
+    return get_strategy_runtime_config(sid)
 
 
 # ── Trade queries (delegate to pg_live_trades) ───────────────────────────────
