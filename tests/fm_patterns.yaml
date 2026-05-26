@@ -1,0 +1,179 @@
+# tests/fm_patterns.yaml
+#
+# Per-FM-family detection patterns used by scripts/kpi/kpi_b_fm_firing.py.
+# Source: docs/lifecycle_complexity_2026_05_20/02_failure_modes_history.md §FM-01..FM-18.
+# Baseline snapshot date: 2026-05-21 (currently_firing = 10 of 17 per Summary Table A line 457).
+#
+# Each entry:
+#   name                  — short label
+#   description           — 1-line summary (cited from 02_failure_modes_history.md)
+#   aud_refs              — verified-audit findings linked to this family
+#   currently_firing      — boolean snapshot at baseline_date (used as fallback when grep evidence absent)
+#   baseline_date         — when currently_firing was last verified
+#   git_log_grep_re       — case-insensitive POSIX regex; matched against `git log --grep` over both repos
+#   log_grep_re           — case-insensitive POSIX regex; matched against last-7d container logs
+#   notes                 — implementation hints
+#
+# Authoring rules (per IMP-3 acceptance):
+#   - Patterns are evidence-based: cited from concrete fix-commits in last 30d + live log snippets.
+#   - Where evidence is purely commit-side (e.g. FM-04 latent), log_grep_re may be empty string.
+#   - FM-14 collapsed into FM-05 per Summary Table A footnote; not a separate entry.
+#   - Total distinct families: 17 (FM-01..FM-13, FM-15..FM-18; no FM-14).
+
+baseline_date: 2026-05-21
+distinct_families: 17
+firing_at_baseline: 10
+
+families:
+  - id: FM-01
+    name: silent_yaml_drift
+    description: "forbid_unknown_fields missing on NautilusConfig; YAML keys silently dropped"
+    aud_refs: [AUD-035, AUD-039]
+    currently_firing: true
+    git_log_grep_re: '(forbid_unknown_fields|cfg\.(dry_run|nui_mode|nui_display_name|upnl_stream_enabled|bnb_burn)|STRATEGY_MODE|msgspec.*dict.*sentinel)'
+    log_grep_re: 'UPL-1 preflight failed.*nui\.upnl_stream_enabled=true.*subscribe_mark_prices'
+    notes: "s4 UPL-1 preflight ~30 firings/24h at baseline"
+
+  - id: FM-02
+    name: pg_dsn_fragmentation
+    description: "≥22 independent PG DSN resolvers; empty-string default → local-socket crash"
+    aud_refs: [AUD-025]
+    currently_firing: false
+    git_log_grep_re: '(POSTGRES_DSN_FILE|TRADING_OPS_DSN_FILE|pg_strategy_dsn|pg_marketdata_dsn|resolve_dsn|_DSN_FILE env|idle-in-tx|release tx on success)'
+    log_grep_re: 'connect.*file or directory not found.*\.s\.PGSQL\.5432'
+    notes: "Post-fix; S3 18h outage 2026-05-18 + 8.5d idle-in-tx leak both resolved"
+
+  - id: FM-03
+    name: strategy_id_5_place
+    description: "strategy_id must agree across 5 sources; zero CI tests; AUD-051 firing now"
+    aud_refs: [AUD-040, AUD-051]
+    currently_firing: true
+    git_log_grep_re: '(strategy_id|NAUTILUS_UI_STRATEGY_ID|nui\.strategy_id|nui_strategy_id|repo-divergence drift|Copy_ prefix)'
+    log_grep_re: 'ns4dca-ctl.*\(unhealthy\)|_derive_strategy_health'
+    notes: "AUD-051 ns4dca-ctl Docker unhealthy + PG offline divergence undetected by dashboard"
+
+  - id: FM-04
+    name: gate_registry_non_uniformity
+    description: "GATE_REGISTRY claims 16 keys; live YAMLs have {12,14,15,16} cardinalities; S4/S5 missing gates"
+    aud_refs: [AUD-036]
+    currently_firing: false
+    git_log_grep_re: '(GATE_REGISTRY|gate.*uniformity|canonical 16-gate|gvwap_macro_enabled|gvwap_dev_enabled|gvwap_width_enabled|g7_volume_sort|D-01|D-02 daily-kill)'
+    log_grep_re: ''
+    notes: "Latent (gates inert when false); SL aggregation bug required 350-run re-sweep"
+
+  - id: FM-05
+    name: setup_host_dirs_hardcoded
+    description: "setup-host-dirs.sh hardcoded 4-tuple; 6/11 log dirs root:root; read_only:true → silent log loss"
+    aud_refs: [AUD-037]
+    currently_firing: true
+    git_log_grep_re: '(setup-host-dirs|overlay-glob autodiscovery|chown.*MGR_UID|read_only.*true.*chown|host-dir setup)'
+    log_grep_re: ''
+    notes: "logs/s2-zvwap-strategy/ empty after 4d at baseline; FM-14 collapsed here"
+
+  - id: FM-06
+    name: cold_start_1003_storm
+    description: "InstrumentProviderConfig(load_all=True) on cold restart of N containers → Binance -1003"
+    aud_refs: [AUD-046, AUD-051]
+    currently_firing: true
+    git_log_grep_re: '(-1003|InstrumentProvider|load_all|load_ids|recon timer 60s.*300s|per-strategy stagger|scope.*instrument loading|timeout_connection.*300s)'
+    log_grep_re: 'code.*-1003.*Too many requests.*current limit of IP.*6000 requests per minute'
+    notes: "s4-ralli-v1 + s1-vd-v12-bidir zombie; 4287 -1003 lines/24h at baseline"
+
+  - id: FM-07
+    name: bridge_sdk_substrate_drift
+    description: "Two nui_bridge_actor.py copies (orphan vs live); md5 differs; V2/V3 cutover regressions"
+    aud_refs: [AUD-001, AUD-004, AUD-NEW-A]
+    currently_firing: false
+    git_log_grep_re: '(restore.*V2 modules|cutover regression|orphan tree|strategy_actor/|md5 differs|reconciliation engine|operator force_exit handlers)'
+    log_grep_re: ''
+    notes: "Post-cutover stabilisation; orphan still on disk pending AUD-001 deletion"
+
+  - id: FM-08
+    name: mixin_mro_drift
+    description: "Canonical 5-mixin chain; S1/S6/S11 ran for months on 2-mixin chain; MIXIN_ORDER.md stale"
+    aud_refs: [AUD-006, AUD-047]
+    currently_firing: false
+    git_log_grep_re: '(MRO|mixin.*chain|OrderLifecycleMixin|PositionMetadataMixin|SLGateMixin|DailyPnLKillMixin|canonical mixin|G7-[12]|RR-W1-001)'
+    log_grep_re: ''
+    notes: "Post-G7 retrofits across S1V1C/S1V12/S6/S11"
+
+  - id: FM-09
+    name: telegram_metadata_gap
+    description: "telegram-relay CONFIG_DIR not bind-mounted; /strategy_config returns 1-key sparse"
+    aud_refs: [AUD-009, AUD-050]
+    currently_firing: true
+    git_log_grep_re: '(CONFIG_DIR|telegram-relay|_load_strategy_yaml|/strategy_config|sparse metadata|/api/v1/strategies/.*/metadata)'
+    log_grep_re: ''
+    notes: "9/10 strategies sparse PG metadata; only AT-V11 has 7 keys"
+
+  - id: FM-10
+    name: nui_command_socket_fragmentation
+    description: "3 would-be command paths; none end-to-end live; pg_notify(manager_command) doesn't exist"
+    aud_refs: [AUD-007, AUD-049]
+    currently_firing: true
+    git_log_grep_re: '(force_exit|LISTEN force_exit|LISTEN manager_command|nui_commands|N-22|NUIBridgeActor PG LISTEN|pg_notify.*manager_command|close_position API)'
+    log_grep_re: ''
+    notes: "LISTEN handler reconnects without producer; AUD-049 double-click dedup gap"
+
+  - id: FM-11
+    name: mixin_signature_breakage
+    description: "_sl_on_btc_bar 2-arg vs 4-arg crash; no signature snapshot test"
+    aud_refs: [AUD-047]
+    currently_firing: false
+    git_log_grep_re: '(_sl_on_btc_bar|inspect\.signature|signature snapshot|strip extra args|TypeError.*positional)'
+    log_grep_re: 'TypeError.*_sl_on_btc_bar.*takes \d+ positional arguments'
+    notes: "S3 18h outage 2026-05-18; single fix commit 3161081 patched 4 strategies"
+
+  - id: FM-12
+    name: migration_drift_ddl_drain
+    description: "No applied-versions ledger; ON_ERROR_STOP=0 swallows failures; DDL stalls behind idle-in-tx"
+    aud_refs: [AUD-021, AUD-023]
+    currently_firing: false
+    git_log_grep_re: '(ON_ERROR_STOP|init-db|schema_migrations|Alembic|ON CONFLICT|idle-in-tx|pg_drain|drain.check|unique partial index|live_trades unique)'
+    log_grep_re: ''
+    notes: "Latent post-fix; 2026-05-16 4h+ DDL stall behind 8.5d idle-in-tx leak"
+
+  - id: FM-13
+    name: manager_monolith_blast_radius
+    description: "manager.py 5,327 LoC / 118 routes / 144 functions; zero APIRouter usage; restart kills all"
+    aud_refs: [AUD-002, AUD-003, AUD-048]
+    currently_firing: true
+    git_log_grep_re: '(manager\.py|APIRouter|monolith|118 routes|wave [1-5]|NUI Wave|Pass [1-5]|DP-\d+|table-by-table audit|7-layer.*self-healing)'
+    log_grep_re: ''
+    notes: "~7 NUI 'wave' fix-commits/30d at baseline"
+
+  - id: FM-15
+    name: live_trades_multi_writer
+    description: "4 OS processes × 57 mutation sites; missing ON CONFLICT on 3 writers"
+    aud_refs: [AUD-019, AUD-022, AUD-024, AUD-026, AUD-027]
+    currently_firing: false
+    git_log_grep_re: '(live_trades|pg_dual_write|PgTradeWriter|pg_healer|multi-writer|single-writer|ON CONFLICT.*live_trades|carry-over.*writers|nui_commands queue)'
+    log_grep_re: ''
+    notes: "Latent post-AUD-020 refutation; partial fix shipped NT-V3 f7d25c2"
+
+  - id: FM-16
+    name: silent_import_error_mask
+    description: "76 sites of bare 'except ImportError: pass'; 17 in manager.py mask drift"
+    aud_refs: [AUD-001, AUD-048]
+    currently_firing: true
+    git_log_grep_re: '(except ImportError|ImportError suppression|silent.*import|bare except|AUD-048)'
+    log_grep_re: ''
+    notes: "Manager 17 sites; orphan-delete (AUD-001) will retire many"
+
+  - id: FM-17
+    name: audit_false_positive_churn
+    description: "Audits cite wrong file/line/contract; Phase-3 verification caught 13 misclaims"
+    aud_refs: []
+    currently_firing: true
+    git_log_grep_re: '(false.?positive|REFUTED|DOWNGRADED|PARTIALLY-VERIFIED|verify.at.source|cite.*nt-core|mixin chain.*audit|Phase 3 verification)'
+    log_grep_re: ''
+    notes: "Meta family; mitigated by feedback_multi_round_audits.md protocol"
+
+  - id: FM-18
+    name: cold_start_block_start_churn
+    description: "DBV3 cold-start BLOCK_START log churn; ~14× per strategy per restart"
+    aud_refs: []
+    currently_firing: true
+    git_log_grep_re: '(BLOCK_START|DBV3 cold start|cold-restart churn)'
+    log_grep_re: 'BLOCK_START'
+    notes: "Operational tuning; DBV3 working as designed"
