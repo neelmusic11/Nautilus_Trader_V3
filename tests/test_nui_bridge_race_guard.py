@@ -371,3 +371,128 @@ def test_bridge_on_conflict_matches_migration_unique_index():
         f"Bridge ON CONFLICT columns {bridge_cols} must match the "
         f"migration's unique index columns {migration_cols}"
     )
+
+
+# -----------------------------------------------------------------------------
+# Cold-start guard relaxation (incident 2026-05-26): time-escape with
+# venue-mass-status precondition.
+# -----------------------------------------------------------------------------
+#
+# Background: before 2026-05-26 the cold-start guard at
+# `_project_cache_to_pg` refused to flip `_has_observed_populated_cache`
+# until `cache_index` (the post-stablecoin-filter admitted set) was
+# non-empty. For ns4dca-ctl on SPOT — where the stablecoin filter rejects
+# every entry AND the demo account may genuinely hold zero positions —
+# the flag never flipped, the orphan-close pass stayed blocked, and 5
+# stale PG `live_trades.status='open'` rows from 2026-05-17/18/20 had to
+# be cleaned manually via the TROUBLESHOOTING §18 runbook.
+#
+# Two earlier patch drafts were rejected in audit:
+#   Path 2: `if cache_index or cache_positions` — unsound because the
+#     raw cache can contain peer-strategy phantoms on a shared NT
+#     runtime (cache_positions has no strategy_id filter early in
+#     lifecycle).
+#   Strategy-observed precondition: `_last_seen_nt_strategy_id is not
+#     None` — accepted any hyphenated peer StrategyId AND failed for
+#     genuinely-flat strategies that never emit OrderEvent/PositionEvent.
+#
+# The shipped v3 patch keeps the original `if cache_index:` flip and
+# adds a time-based escape gated on `_native_mass_status_ts_ns > 0`
+# (NT-core's `ExecutionMassStatus` has fired — strictly stronger than
+# "we saw an event" because it proves NT actually queried the venue and
+# got an authoritative response, including the empty-positions case).
+
+
+def test_cold_start_guard_path1_preserved():
+    """Original WS-2.1 admit-set flag-flip remains the primary signal.
+
+    `if cache_index: self._has_observed_populated_cache = True` is the
+    fast path for any strategy whose filter ever admits at least one
+    cache entry. The time-escape (path 3) is purely a fallback for
+    flat-account SPOT strategies that never reach this branch.
+    """
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    assert re.search(
+        r"if\s+cache_index\s*:\s*\n\s+self\._has_observed_populated_cache\s*=\s*True",
+        src,
+    ), (
+        "Original cold-start guard fast-path (flip on cache_index) must "
+        "remain — it is the primary signal and the time-escape only "
+        "triggers when this fails to flip"
+    )
+
+
+def test_cold_start_guard_rejected_path2_not_reintroduced():
+    """Negative regression: the audit-rejected `cache_index or cache_positions`
+    pattern must NOT be present.
+
+    Raw cache_positions can contain peer-strategy phantoms on the shared
+    NT runtime (cache_positions is built without a strategy_id= filter
+    when _last_seen_nt_strategy_id is None, see line ~2932). Trusting
+    raw-cache as proof of NT-sync would let the downstream orphan-close
+    loop nuke our PG-open rows based on peer presence.
+    """
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    forbidden = re.compile(
+        r"if\s+cache_index\s+or\s+cache_positions\s*:",
+    )
+    assert not forbidden.search(src), (
+        "Rejected Path 2 relaxation has been re-introduced. "
+        "Raw cache_positions on a shared NT runtime can contain "
+        "peer-strategy positions during early lifecycle — flipping "
+        "_has_observed_populated_cache based on that would let the "
+        "orphan-close loop close our PG-open rows based on a peer's "
+        "presence. See audit findings 2/4/6 in commit message for "
+        "the long form."
+    )
+
+
+def test_cold_start_guard_time_escape_uses_mass_status_signal():
+    """The time-escape must gate on `_native_mass_status_ts_ns`, not on
+    `_last_seen_nt_strategy_id`.
+
+    `_native_mass_status_ts_ns` is set by `_capture_native_mass_status`
+    when NT-core delivers an `ExecutionMassStatus` report — strictly
+    stronger than the event-based signal because (a) it fires even when
+    venue is flat (handles ns4dca-flat) and (b) it cannot be triggered
+    by a peer strategy's events (the strategy-observed predicate was
+    rejected for accepting any hyphenated peer StrategyId).
+    """
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    # Look for the assignment that's the precondition: venue_synced
+    # variable derived from _native_mass_status_ts_ns.
+    assert re.search(
+        r"venue_synced\s*=\s*self\._native_mass_status_ts_ns\s*>\s*0",
+        src,
+    ), (
+        "Time-escape precondition must check "
+        "`self._native_mass_status_ts_ns > 0` — that is the venue-truth "
+        "signal from NT-core's ExecutionMassStatus reconciliation. "
+        "Earlier drafts using `_last_seen_nt_strategy_id` were rejected"
+    )
+    # Both preconditions (grace_elapsed AND venue_synced) must gate the flip.
+    assert re.search(
+        r"if\s+grace_elapsed\s+and\s+venue_synced\s*:",
+        src,
+    ), (
+        "Time-escape release must require BOTH `grace_elapsed` AND "
+        "`venue_synced` — neither alone is sufficient."
+    )
+
+
+def test_cold_start_guard_time_escape_uses_heartbeat_startup_grace_secs():
+    """The grace threshold reuses `heartbeat_startup_grace_secs` (default
+    300s) — same semantic of "grace period after actor start before
+    acting on edge cases" already used for heartbeat-stale alert
+    suppression. Reusing the config avoids adding a new field and keeps
+    behaviour aligned across two related guards.
+    """
+    src = inspect.getsource(NUIBridgeActor._project_cache_to_pg)
+    assert re.search(
+        r"since_start_ns\s*>=\s*self\._heartbeat_grace_ns",
+        src,
+    ), (
+        "Time-escape threshold must use `self._heartbeat_grace_ns` "
+        "(plumbed from `heartbeat_startup_grace_secs` config, default "
+        "300s). Hardcoding a different value would introduce config drift."
+    )
