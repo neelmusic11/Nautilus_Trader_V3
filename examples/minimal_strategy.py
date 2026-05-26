@@ -488,8 +488,8 @@ def run_nt_mode():
     try:
         from nautilus_trader.config import ImportableActorConfig
         actors.append(ImportableActorConfig(
-            actor_path  = "strategy_actor.shared.nui_bridge_actor:NUIBridgeActor",
-            config_path = "strategy_actor.shared.nui_bridge_actor:NUIBridgeActorConfig",
+            actor_path  = "strategies.shared.nui_bridge_actor:NUIBridgeActor",
+            config_path = "strategies.shared.nui_bridge_actor:NUIBridgeConfig",
             config = {
                 "strategy_id":            "minimal_sma_v1",
                 "component_id":           "NUI-BRIDGE",

@@ -55,7 +55,7 @@ ${STRATEGIES_DIR}/
 ├── pg_marketdata.py                ← REQUIRED helper — PG candle/funding reader
 ├── shared/                         ← shared mixins; per-strategy code imports from here
 │   ├── __init__.py
-│   ├── nui_bridge_actor.py         ← (or symlink the platform's strategy_actor/shared/)
+│   ├── nui_bridge_actor.py         ← canonical bridge actor (source of truth)
 │   ├── futures_risk.py
 │   ├── gates.py
 │   ├── halt_detection_gate.py
@@ -88,13 +88,15 @@ ${STRATEGIES_DIR}/
 > it's an import-time failure before any health write hits.
 > See §11 for the symptom and the fix.
 
-> **Symlinks vs. copies for `shared/`:** the `shared/` directory in your
-> repo and `strategy_actor/shared/` in NT-V3 must agree. Two patterns work:
-> 1. **Pin a copy** of `strategy_actor/shared/*.py` into your repo and update
->    when NT-V3 releases a new version (review the diff, copy in).
-> 2. **Symlink** `${STRATEGIES_DIR}/shared` →
->    `/path/to/NT-V3/strategy_actor/shared` so they stay in lockstep.
-> Both are fine. Pinning is recommended for production (no implicit upgrades).
+> **Where `shared/` lives:** the canonical source of truth for the bridge
+> actor and shared mixins is `Nautilus_Strategies/strategies/shared/`
+> (the strategies repo, bind-mounted into every runner container at
+> `/app/strategies`). The 2026-05-23 A2.T1 orphan-tree deletion
+> consolidated the prior dual-tree pattern (`NT-V3/strategy_actor/shared/`
+> + `Nautilus_Strategies/strategies/shared/`) into the single NS
+> canonical copy. Strategy code should import via
+> `from strategies.shared.X import Y`; the runner image's PYTHONPATH
+> already includes the NS root.
 
 ---
 
@@ -507,7 +509,7 @@ Before flipping a strategy to `BINANCE_MODE=live`:
 - [ ] Risk-state `set_risk_state` command tested (Telegram → halt → resume
       cycle)
 - [ ] Position-recovery tested — kill the container mid-trade, restart,
-      confirm position is reconciled (the strategy_actor `position_recovery`
+      confirm position is reconciled (the `strategies.shared.position_recovery`
       module handles this if you import it)
 - [ ] Off-host backup of the `${STRATEGIES_DIR}` repo is current (it's
       operator-owned — NT-V3 won't back it up)
@@ -605,7 +607,7 @@ process listings and `docker inspect` output.
 | Minimum viable overlay (copy-paste-able) | [strategies.d/README.md](../strategies.d/README.md) |
 | Working strategy example with full SDK usage | [examples/minimal_strategy.py](../examples/minimal_strategy.py) |
 | SDK API surface (every method available to strategies) | [SDK_INTEGRATION.md](SDK_INTEGRATION.md) |
-| Bridge actor (uPnL streaming, risk-state commands) | `strategy_actor/shared/nui_bridge_actor.py` |
+| Bridge actor (uPnL streaming, risk-state commands) | `Nautilus_Strategies/strategies/shared/nui_bridge_actor.py` |
 | Platform-wide troubleshooting | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | What credentials a fresh deploy needs | [QUICKSTART.md §4](QUICKSTART.md#step-4--generate-secrets--configure-inputs-510-min-one-time) |
 | Operator day-2 playbook (backups, upgrades, restarts) | [OPERATIONS.md](sys_docs/OPERATIONS.md) |
