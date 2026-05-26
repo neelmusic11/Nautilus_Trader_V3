@@ -51,8 +51,22 @@ _conn = None
 
 def _read_dsn() -> str | None:
     """Thin wrapper around the canonical resolver (AUD-025).
-    Returns None on miss to preserve graceful-degrade semantics."""
-    from .dsn import resolve_dsn_or_none
+    Returns None on miss to preserve graceful-degrade semantics.
+
+    Three-form fallback: relative works when loaded as `sdk.pg_healer`
+    or `nui.sdk.pg_healer`; the top-level form `from dsn import ...`
+    is needed when ns4dca-style strategies put `/app/sdk` on sys.path
+    and import this module as `pg_healer` (`__package__=''`, breaks the
+    relative import). Regression introduced 2026-05-25 by A2.T2 commit
+    64566e3.
+    """
+    try:
+        from .dsn import resolve_dsn_or_none
+    except ImportError:
+        try:
+            from nui.sdk.dsn import resolve_dsn_or_none
+        except ImportError:
+            from dsn import resolve_dsn_or_none
     return resolve_dsn_or_none("trading_ops")
 
 

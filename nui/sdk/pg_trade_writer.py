@@ -36,8 +36,22 @@ except ImportError:
 
 def _read_dsn() -> Optional[str]:
     """Thin wrapper around the canonical resolver (AUD-025).
-    Returns None on miss to preserve the fire-and-forget caller pattern."""
-    from .dsn import resolve_dsn_or_none
+    Returns None on miss to preserve the fire-and-forget caller pattern.
+
+    Three-form fallback: relative works when loaded as `sdk.pg_trade_writer`
+    or `nui.sdk.pg_trade_writer`; the top-level form `from dsn import ...`
+    is needed when ns4dca-style strategies do
+    `sys.path.insert(0, "/app/sdk"); from pg_trade_writer import ...`
+    (`__package__=''`, breaks the relative import). Regression introduced
+    2026-05-25 by A2.T2 commit 64566e3.
+    """
+    try:
+        from .dsn import resolve_dsn_or_none
+    except ImportError:
+        try:
+            from nui.sdk.dsn import resolve_dsn_or_none
+        except ImportError:
+            from dsn import resolve_dsn_or_none
     return resolve_dsn_or_none("trading_ops")
 
 
