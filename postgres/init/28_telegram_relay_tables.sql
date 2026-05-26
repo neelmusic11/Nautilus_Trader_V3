@@ -37,3 +37,5 @@ CREATE TABLE IF NOT EXISTS relay_state (
 
 -- Permissions: grants are defined in 23_strategy_events_permissions.sql
 -- (covers ALL TABLES IN SCHEMA public). No grant needed here.
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('28_telegram_relay_tables.sql', 'aa06aa61976dba59aae3a99257699293') ON CONFLICT DO NOTHING;

@@ -66,3 +66,5 @@ GRANT SELECT, INSERT, UPDATE ON quote_snapshots TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON instrument_status_log TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON portfolio_stats TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('20_sprint6_component_state_and_quotes.sql', '57c742078b033bb7d930f77437c74ec2') ON CONFLICT DO NOTHING;

@@ -22,9 +22,12 @@
 -- env override) — operators see what the YAML says, matching the legacy
 -- _load_strategy_yaml semantics that this migration replaces.
 
-\set ON_ERROR_STOP on
-
-BEGIN;
+-- Note: NO explicit BEGIN;/COMMIT; — under `psql -v ON_ERROR_STOP=1` an
+-- explicit transaction would abort the whole INSERT batch on the FIRST
+-- failing row, leaving the metadata table partially backfilled AND the
+-- ledger row (see tail INSERT below) never landing. With autocommit each
+-- INSERT is its own atomic statement; ON CONFLICT (strategy_id, key) DO
+-- NOTHING handles re-applies idempotently. (A2.T3 Commit 0 fix.)
 
 INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES
   -- S1V1C (Vision Donchian V1C, long-only futures, 1h)
@@ -100,4 +103,4 @@ INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES
   ('ns4dca_ctl_binance_nt',        'config_venue',            'BINANCE',EXTRACT(EPOCH FROM NOW()))
 ON CONFLICT (strategy_id, key) DO NOTHING;
 
-COMMIT;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('37_aud009_backfill_strategy_config_metadata.sql', '4bdfa261844928bee7946fe71105ff0a') ON CONFLICT DO NOTHING;

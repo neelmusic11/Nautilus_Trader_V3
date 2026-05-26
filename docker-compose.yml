@@ -227,10 +227,14 @@ services:
   # ── Manager — FastAPI NautilusUI V3 dashboard ─────────────────────────────
   manager:
     build:
-      # A3.T5-β.1 finding #7: build context is project root (not ./nui)
-      # so the image preserves the `nui/manager/…` package hierarchy.
-      # Routers carved by the A3.T1 stack import via
-      # `from nui.manager.X import …`; flat-layout would break those.
+      # Repo-root build context (was ./nui) for two reasons:
+      # 1. A3.T5-β.1 finding #7 — preserves `nui/manager/…` package
+      #    hierarchy so carved routers (A3.T1.*) import via
+      #    `from nui.manager.X import …`.
+      # 2. A2.T3 / AUD-023 — Dockerfile COPYs alembic/ (lives at repo
+      #    root, not under nui/) so boot-time assert_alembic_at_head()
+      #    resolves from the image-baked alembic/versions/ rather than
+      #    a host bind-mount.
       context: .
       dockerfile: nui/manager/Dockerfile
     image: nt-v3-manager:latest

@@ -54,3 +54,5 @@ COMMENT ON COLUMN cold_archive_log.predicate_canonical_v IS
 COMMENT ON COLUMN cold_archive_log.archive_version IS
     'Bumped on row-count drift OR schema mismatch (P-3 partition-specific _schema.json comparison). '
     'archive_version=1 means "first archive of this partition"; never bumped on first emit.';
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('31_cold_archive_log.sql', '5c98b0d4e0f83e72ce9827e13130ac48') ON CONFLICT DO NOTHING;

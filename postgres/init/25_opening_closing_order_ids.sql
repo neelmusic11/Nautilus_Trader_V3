@@ -11,3 +11,5 @@ CREATE INDEX IF NOT EXISTS idx_live_trades_opening_order
     WHERE opening_order_id IS NOT NULL;
 
 GRANT SELECT, INSERT, UPDATE ON live_trades TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('25_opening_closing_order_ids.sql', '6e32f7bfaa699598de002ece5cf3bff7') ON CONFLICT DO NOTHING;

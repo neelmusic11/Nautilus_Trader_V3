@@ -70,9 +70,26 @@ CREATE TABLE IF NOT EXISTS order_attempts (
 CREATE INDEX IF NOT EXISTS idx_oa_strategy_state
     ON order_attempts (strategy_id, state)
     WHERE state IN ('PLACING', 'PLACED');
-CREATE UNIQUE INDEX IF NOT EXISTS uidx_oa_pg_order_id
-    ON order_attempts (pg_order_id)
-    WHERE pg_order_id IS NOT NULL;
+-- Column-existence guard (A2.T3 Commit 5 fix): pg_order_id was dropped
+-- from live prod at some point (drift between init file and live schema).
+-- Fresh-volume bootstraps still get the column from the CREATE TABLE
+-- above + this index; existing-volume re-applies skip the index without
+-- aborting under `psql -v ON_ERROR_STOP=1`.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'order_attempts'
+          AND column_name = 'pg_order_id'
+    ) THEN
+        EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS uidx_oa_pg_order_id '
+             || 'ON order_attempts (pg_order_id) '
+             || 'WHERE pg_order_id IS NOT NULL';
+    ELSE
+        RAISE NOTICE '[11_trading_ops_schema] pg_order_id column missing on order_attempts — skipping uidx_oa_pg_order_id (schema drift, see A2.T3 Commit 5 fix note)';
+    END IF;
+END
+$$;
 
 -- ─── position_snapshots ───────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS position_snapshots (
@@ -205,7 +222,21 @@ BEGIN
         CREATE ROLE strategy_user LOGIN;
     END IF;
 END $$;
-GRANT CONNECT ON DATABASE trading_ops TO strategy_user;
+-- Legacy DB-name drift (A2.T3 Commit 5 fix): the original file targeted a
+-- separate `trading_ops` database that was consolidated into `nt_trading`
+-- at some point. The CURRENT_DATABASE() reference makes the GRANT work
+-- against whichever DB init-db.sh is invoking (nt_trading in prod), and
+-- skips loudly if the legacy database name is genuinely required (rare).
+DO $$
+BEGIN
+    EXECUTE format(
+        'GRANT CONNECT ON DATABASE %I TO strategy_user',
+        current_database()
+    );
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE '[11_trading_ops_schema] GRANT CONNECT ON DATABASE skipped: %', SQLERRM;
+END
+$$;
 GRANT USAGE ON SCHEMA public TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
@@ -214,3 +245,5 @@ REVOKE UPDATE, DELETE ON audit_log FROM strategy_user;
 
 -- audit_log: strategies may only INSERT (never UPDATE or DELETE)
 REVOKE UPDATE ON audit_log FROM trading_ops_writer;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('11_trading_ops_schema.sql', '374e4998fc0170688f93120a548de024') ON CONFLICT DO NOTHING;

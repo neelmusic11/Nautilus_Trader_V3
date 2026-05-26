@@ -44,8 +44,9 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_reconciliation_event ON reconciliation_events;
-CREATE TRIGGER trg_reconciliation_event
+-- PG 14+ CREATE OR REPLACE TRIGGER is idempotent + survives function
+-- return-type changes (A2.T3 Commit 0 fix; mirrors 14_event_system.sql).
+CREATE OR REPLACE TRIGGER trg_reconciliation_event
     AFTER INSERT ON reconciliation_events
     FOR EACH ROW EXECUTE FUNCTION notify_reconciliation_event();
 
@@ -123,8 +124,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_signal_event ON signal_events;
-CREATE TRIGGER trg_signal_event
+-- PG 14+ CREATE OR REPLACE TRIGGER (A2.T3 Commit 0 fix).
+CREATE OR REPLACE TRIGGER trg_signal_event
     AFTER INSERT ON signal_events
     FOR EACH ROW EXECUTE FUNCTION notify_signal_event();
 
@@ -305,3 +306,5 @@ GRANT SELECT, INSERT, UPDATE ON queue_fill_alerts TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON position_adjustments TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON risk_events TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('21_sprint7_schema.sql', '6205797d0528ebdc70ba644f143c2480') ON CONFLICT DO NOTHING;

@@ -66,9 +66,13 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Drop existing trigger if schema changed, then recreate.
-DROP TRIGGER IF EXISTS trg_strategy_event_notify ON strategy_events;
-CREATE TRIGGER trg_strategy_event_notify
+-- PG 14+ CREATE OR REPLACE TRIGGER is idempotent AND survives a function-
+-- signature/return-type change in notify_strategy_event() without the
+-- DROP+CREATE race (the prior DROP TRIGGER IF EXISTS ... CREATE TRIGGER
+-- pattern would fail the CREATE half if the function's return-type
+-- changed between deploys, aborting under ON_ERROR_STOP=1). (A2.T3
+-- Commit 0 fix.)
+CREATE OR REPLACE TRIGGER trg_strategy_event_notify
     AFTER INSERT ON strategy_events
     FOR EACH ROW EXECUTE FUNCTION notify_strategy_event();
 
@@ -102,3 +106,5 @@ BEGIN
     RETURN _deleted;
 END;
 $$ LANGUAGE plpgsql;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('14_event_system.sql', 'd1f79aa2a7ac62a010d033163a172340') ON CONFLICT DO NOTHING;

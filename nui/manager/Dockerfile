@@ -12,6 +12,9 @@
 # files into /app/ break those imports at boot. Package layout is the fix.
 FROM node:20-alpine AS frontend-builder
 WORKDIR /src
+# Build context is repo root (compose: context: .). Paths are relative
+# to the repo root. (Changed from ./nui in A2.T3 / AUD-023 so the
+# Dockerfile can also COPY alembic/ at the repo root.)
 COPY nui/manager/static/v3/package.json         ./
 COPY nui/manager/static/v3/package-lock.json    ./
 COPY nui/manager/static/v3/.babelrc.json        ./
@@ -52,10 +55,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev
 # `from nui.manager.X import …` (used by carved routers + sdk modules)
 # resolve correctly at runtime. PYTHONPATH=/app means `nui` is on the
 # import path. PEP 420 namespace packages mean no `__init__.py` is
-# required for the `nui` or `nui/manager` directories.
+# required for the `nui` or `nui/manager` directories. Supersedes the
+# pre-PR-#22 per-file `COPY nui/manager/X.py .` flat-layout pattern.
 COPY nui /app/nui
 # Overlay freshly-compiled V3 bundles from the builder stage.
 COPY --from=frontend-builder /src/dist      /app/nui/manager/static/v3/dist
+
+# A2.T3 / AUD-023: bundle the Alembic baseline so manager's boot-time
+# assert_alembic_at_head() can resolve script.get_current_head() from
+# the image-baked alembic/versions/ directory (NOT from a host bind-
+# mount, which would couple the manager image to whatever's on the
+# host filesystem). docker-compose.yml does NOT mount alembic/ — every
+# manager image has its own frozen copy.
+COPY alembic/                      /app/alembic/
 
 # ── Runtime environment ────────────────────────────────────────────────────────
 # No credentials baked into the image.
@@ -65,6 +77,7 @@ ENV NAUTILUS_UI_PORT=8095
 ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV ALEMBIC_CONFIG_PATH=/app/alembic/alembic.ini
 
 EXPOSE 8095
 

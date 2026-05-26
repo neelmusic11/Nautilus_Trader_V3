@@ -20,3 +20,5 @@ CREATE INDEX IF NOT EXISTS idx_live_trades_entry_ts_ns
     WHERE entry_ts_ns IS NOT NULL;
 
 GRANT SELECT, INSERT, UPDATE ON live_trades TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('26_entry_exit_ts_ns.sql', '371a18370c7e33dcf3882bdfea8c0db7') ON CONFLICT DO NOTHING;

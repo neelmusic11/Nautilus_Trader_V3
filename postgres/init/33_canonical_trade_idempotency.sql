@@ -53,3 +53,5 @@ BEGIN
             WHERE venue_trade_id IS NOT NULL;
     END IF;
 END $$;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('33_canonical_trade_idempotency.sql', 'dd3cffe4ae1e07cbc52dc66ab6c08cee') ON CONFLICT DO NOTHING;

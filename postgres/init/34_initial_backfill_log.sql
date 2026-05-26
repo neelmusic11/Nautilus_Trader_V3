@@ -29,3 +29,5 @@ CREATE TABLE IF NOT EXISTS initial_backfill_log (
 -- We do NOT pre-seed any rows here. The worker script INSERTs its own
 -- row when it starts, so the absence of a row means "never attempted"
 -- — the cleanest signal for the gate logic to detect a fresh deployment.
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('34_initial_backfill_log.sql', 'ba70983f6301746b9186778d5bd19ac9') ON CONFLICT DO NOTHING;

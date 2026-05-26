@@ -150,3 +150,5 @@ REVOKE UPDATE, DELETE ON nui_audit_log FROM strategy_user;
 REVOKE UPDATE, DELETE ON nui_logs FROM strategy_user;
 -- Strategy events: append-only
 REVOKE UPDATE, DELETE ON nui_strategy_events FROM strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('27_manager_tables.sql', '33659c41de6a549533afd92337458961') ON CONFLICT DO NOTHING;

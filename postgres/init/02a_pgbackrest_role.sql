@@ -55,14 +55,27 @@ GRANT pg_monitor TO postgres;
 -- EXECUTE grants on the backup-control functions. PG 15+ uses the
 -- pg_backup_start/stop spelling; pg 13–14 used pg_start_backup/pg_stop_backup.
 -- pgBackRest 2.50+ supports both. We grant whichever exists.
+-- Nested EXCEPTION block per (proname, nargs) so a PG-version signature
+-- skew (e.g. pg_backup_start gains/loses an arg between minor versions)
+-- doesn't abort the whole init script under `psql -v ON_ERROR_STOP=1`.
+-- pgBackRest is non-critical for fleet boot; we warn but continue.
+-- (A2.T3 Commit 0 fix.)
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pg_backup_start') THEN
-        EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean) TO postgres';
-        EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_stop(boolean) TO postgres';
+        BEGIN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean) TO postgres';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_stop(boolean) TO postgres';
+        EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE '[02a_pgbackrest_role] PG 15+ backup-fn GRANT skipped: %', SQLERRM;
+        END;
     ELSIF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pg_start_backup') THEN
-        EXECUTE 'GRANT EXECUTE ON FUNCTION pg_start_backup(text, boolean, boolean) TO postgres';
-        EXECUTE 'GRANT EXECUTE ON FUNCTION pg_stop_backup(boolean, boolean) TO postgres';
+        BEGIN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_start_backup(text, boolean, boolean) TO postgres';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_stop_backup(boolean, boolean) TO postgres';
+        EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE '[02a_pgbackrest_role] PG 13-14 backup-fn GRANT skipped: %', SQLERRM;
+        END;
     END IF;
 END
 $$;
@@ -73,3 +86,5 @@ GRANT EXECUTE ON FUNCTION pg_ls_dir(text) TO postgres;
 GRANT EXECUTE ON FUNCTION pg_stat_file(text) TO postgres;
 GRANT EXECUTE ON FUNCTION pg_read_file(text, bigint, bigint) TO postgres;
 GRANT EXECUTE ON FUNCTION pg_read_binary_file(text, bigint, bigint) TO postgres;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('02a_pgbackrest_role.sql', 'a5e659b3fc5a32931f498258dcbde298') ON CONFLICT DO NOTHING;

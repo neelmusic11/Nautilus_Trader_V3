@@ -32,3 +32,5 @@ CREATE INDEX IF NOT EXISTS idx_funding_adj_ts
 -- NUIBridgeActor writes PositionAdjusted/FUNDING rows from strategy containers.
 GRANT SELECT, INSERT, UPDATE ON funding_adjustments TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('18_funding_adjustments.sql', 'f0975c9aee3cbaa3bba9b5aece919f86') ON CONFLICT DO NOTHING;

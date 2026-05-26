@@ -212,8 +212,13 @@ def get_db():
 
 def init_db():
     """
-    No-op in PG mode — schema is applied by postgres/init/*.sql on first container start.
-    Performs a connectivity check so startup fails fast if PG is unreachable.
+    Connectivity check + Alembic head assertion (A2.T3 / AUD-023).
+
+    Schema is applied by postgres/init/*.sql on first container start; this
+    function does NOT modify the schema. It (a) verifies PG is reachable
+    and (b) refuses to let the manager serve traffic if the Alembic head
+    embedded in the manager image differs from the head recorded in the
+    DB's alembic_version table.
     """
     try:
         with get_db() as db:
@@ -222,6 +227,109 @@ def init_db():
     except Exception as exc:
         log.error(f"PostgreSQL connectivity check failed: {exc}")
         raise
+
+    assert_alembic_at_head()
+
+
+def assert_alembic_at_head() -> None:
+    """Refuse to serve if Alembic head differs from DB head.
+
+    Three operator-actionable states (Round-2 audit Lens-4 CRITICAL-3 +
+    Lens-5 Scenario D taxonomy):
+
+      - db_head is None
+          alembic_version table missing or empty (first-run after A2.T3
+          deploy without 02c_alembic_baseline_stamp.sql having applied).
+          Tells operator: run `./scripts/init-db.sh` so the stamp lands.
+      - db_head not in script.walk_revisions()
+          Manager image rolled back past a migration the DB already
+          applied. Tells operator: roll image FORWARD or `alembic
+          downgrade <expected_head>` to intentionally regress the DB.
+      - db_head != expected_head (but is a known revision)
+          DB is on a different head than this manager image expects.
+          Tells operator: `alembic upgrade head` before booting manager.
+
+    Skip-cleanly if ALEMBIC_CONFIG_PATH points at a non-existent file —
+    that path is taken during pytest collection / lint contexts where
+    the alembic/ directory may not be mounted into the test venv. The
+    manager Dockerfile sets ALEMBIC_CONFIG_PATH=/app/alembic/alembic.ini
+    so a real manager boot ALWAYS exercises the check.
+    """
+    alembic_ini = os.environ.get(
+        "ALEMBIC_CONFIG_PATH", "/app/alembic/alembic.ini",
+    )
+    if not os.path.exists(alembic_ini):
+        log.warning(
+            "[alembic] config not found at %s — skipping head check "
+            "(this is expected in pytest / lint contexts; manager boot "
+            "ALWAYS finds it at /app/alembic/alembic.ini)",
+            alembic_ini,
+        )
+        return
+
+    # Lazy imports — alembic + sqlalchemy are in requirements.txt but
+    # importing them at module load adds ~80ms to every manager hot path.
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+
+    cfg = Config(alembic_ini)
+    script = ScriptDirectory.from_config(cfg)
+    expected_head = script.get_current_head()
+
+    # Use a short-lived SQLAlchemy engine just for the head probe.
+    # MigrationContext.configure() expects a SQLAlchemy connection (it
+    # accesses .dialect for the alembic_version table introspection),
+    # not a raw psycopg2 cursor.
+    engine = create_engine(
+        get_db_dsn(),
+        connect_args={"connect_timeout": 10},
+        # NullPool so the connection is closed immediately on engine.dispose()
+        # — we only need it for a single SELECT.
+        poolclass=__import__("sqlalchemy.pool", fromlist=["NullPool"]).NullPool,
+    )
+    try:
+        with engine.connect() as connection:
+            ctx = MigrationContext.configure(connection)
+            db_head = ctx.get_current_revision()
+    finally:
+        engine.dispose()
+
+    # Case A: alembic_version empty → run init-db.sh (02c_ stamps).
+    if db_head is None:
+        raise RuntimeError(
+            f"[alembic] alembic_version table empty — first-run state "
+            f"after A2.T3 deploy. Run `./scripts/init-db.sh` from the "
+            f"repo root so postgres/init/02c_alembic_baseline_stamp.sql "
+            f"applies; the 'stamp 001_baseline' row will then exist and "
+            f"the manager will boot. (expected_head={expected_head!r})"
+        )
+
+    # Case B: db_head is a revision unknown to this manager image →
+    # image was rolled back past the DB's current migration.
+    known_revisions = {rev.revision for rev in script.walk_revisions()}
+    if db_head not in known_revisions:
+        raise RuntimeError(
+            f"[alembic] DB head '{db_head}' is unknown to this manager "
+            f"image (expected_head='{expected_head}'). The manager image "
+            f"appears to have rolled back past the DB's current migration. "
+            f"Either roll the image FORWARD again, or run "
+            f"`alembic -c {alembic_ini} downgrade {expected_head}` to "
+            f"intentionally regress the DB. DO NOT downgrade unless you "
+            f"are certain no prod data depends on the newer schema."
+        )
+
+    # Case C: db_head is known but != expected_head → run upgrade.
+    if db_head != expected_head:
+        raise RuntimeError(
+            f"[alembic] DB head '{db_head}' != expected '{expected_head}'. "
+            f"Run `alembic -c {alembic_ini} upgrade head` before starting "
+            f"the manager (or run `./scripts/init-db.sh` if you're on a "
+            f"fresh-volume bootstrap)."
+        )
+
+    log.info("[alembic] DB head matches expected: %s", expected_head)
 
 
 # ── Row helpers ───────────────────────────────────────────────────────────────

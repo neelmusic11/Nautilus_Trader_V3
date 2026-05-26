@@ -27,3 +27,5 @@ INSERT INTO dba_migration_log (checkpoint, status, notes) VALUES
     ('C7', 'pending',      'SQLite retirement'),
     ('C8', 'pending',      'Final validation and close')
 ON CONFLICT (checkpoint) DO NOTHING;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('12_migration_log.sql', 'bcac07f79da3581ac14f61fdb2059ea1') ON CONFLICT DO NOTHING;

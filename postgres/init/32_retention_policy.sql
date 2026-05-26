@@ -38,3 +38,5 @@
 --   These windows MUST be added to scripts/hot-tier-trim.sh in WS-3 Phase 1.
 --
 -- ============================================================================
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('32_retention_policy.sql', '065dd9dca147f0fa9bf61b03510ab872') ON CONFLICT DO NOTHING;
