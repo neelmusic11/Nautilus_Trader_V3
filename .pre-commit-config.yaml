@@ -25,3 +25,17 @@ repos:
         pass_filenames: false
         files: ^(?:.*/)?strategies/shared/[a-z_]+_mixin\.py$|^tests/test_shared_mixin_signatures\.py$|^tests/snapshots/mixin_signatures\.json$
         stages: [pre-commit]
+
+      # A2.T2 / AUD-025: regenerate the 4 deployment copies of nui/sdk/dsn.py
+      # whenever the canonical source changes, then `git add` them so they
+      # land in the same commit. The drift CI gate
+      # (tests/test_dsn_resolver_drift.py) is the backstop failure surface
+      # if for some reason a copy escapes the hook (commit from a machine
+      # without pre-commit installed).
+      - id: sync-dsn-resolver
+        name: Sync DSN resolver deployment copies (AUD-025)
+        entry: bash -c 'bash scripts/sync_dsn_resolver.sh && git add nui/manager/dsn.py ops/telegram-relay/dsn.py ops/health-monitor/dsn.py ops/binance-data-updater/scripts/dsn.py'
+        language: system
+        pass_filenames: false
+        files: ^nui/sdk/dsn\.py$|^scripts/sync_dsn_resolver\.sh$
+        stages: [pre-commit]

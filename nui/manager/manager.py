@@ -183,13 +183,13 @@ except ImportError:
 # NT-AUDIT-P2-002 extraction #6 — PostgreSQL connection manager and probes
 try:
     from .pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
+        _init_pg_conn, _init_pg_conn_from_kind, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
         _start_pool_watchdog,
     )
 except ImportError:
     from pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
+        _init_pg_conn, _init_pg_conn_from_kind, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
         _start_pool_watchdog,
     )
@@ -665,9 +665,8 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             log.warning(f"[auth] Redis revocation store unavailable — fail-open: {exc}")
             _redis_revoke = None
-    _pg_marketdata_conn = _init_pg_conn_from_env(
-        dsn_env="PG_MARKETDATA_DSN",
-        dsn_file_env="PG_MARKETDATA_DSN_FILE",
+    _pg_marketdata_conn = _init_pg_conn_from_kind(
+        kind="marketdata",
         label="[PG-MD]",
     )
     _start_background_threads()
@@ -4557,23 +4556,13 @@ def pg_backup(_=Depends(_require_authed), _csrf=Depends(require_csrf_token)):
     """
     import subprocess
 
-    def _resolve_dsn() -> str:
-        for env_key in ("POSTGRES_DSN", "TRADING_OPS_DSN"):
-            v = (os.environ.get(env_key) or "").strip()
-            if v:
-                return v
-        for env_key in ("POSTGRES_DSN_FILE", "TRADING_OPS_DSN_FILE"):
-            p = (os.environ.get(env_key) or "").strip()
-            if p:
-                try:
-                    return open(p).read().strip()
-                except OSError:
-                    continue
-        return ""
-
-    dsn = _resolve_dsn()
-    if not dsn:
-        raise HTTPException(503, "no POSTGRES_DSN configured")
+    # AUD-025: canonical DSN resolver. Catch the raise + convert to HTTP 503
+    # so the failure mode (graceful UI error) matches the prior behavior.
+    from dsn import resolve_dsn, DSNUnresolvedError
+    try:
+        dsn = resolve_dsn("trading_ops")
+    except DSNUnresolvedError as exc:
+        raise HTTPException(503, f"no DSN configured: {exc}")
     backup_dir = os.environ.get("NAUTILUS_BACKUP_DIR", "/backups")
     try:
         os.makedirs(backup_dir, exist_ok=True)

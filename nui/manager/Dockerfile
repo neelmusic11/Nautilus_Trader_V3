@@ -52,6 +52,7 @@ COPY manager/notifications.py      .
 COPY manager/pg_trades.py          .
 COPY manager/pnl_decomposition.py  .
 COPY manager/regime_timeline.py    .
+COPY manager/dsn.py                .
 COPY manager/static                /app/static
 # Overlay freshly-compiled V3 bundles from the builder stage.
 COPY --from=frontend-builder /src/dist      /app/static/v3/dist

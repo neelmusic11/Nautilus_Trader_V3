@@ -1027,18 +1027,10 @@ class BotHandler:
         try:
             import psycopg2
             import psycopg2.extras
-            import os as _os
-            from pathlib import Path as _Path
-            dsn = _os.environ.get("POSTGRES_DSN", "").strip()
-            if not dsn:
-                for ev in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
-                    pth = _os.environ.get(ev, "").strip()
-                    if pth:
-                        try:
-                            dsn = _Path(pth).read_text().strip()
-                            break
-                        except Exception:
-                            continue
+            # AUD-025 canonical resolver. Returns None on miss → graceful user
+            # error message preserves prior behavior.
+            from dsn import resolve_dsn_or_none
+            dsn = resolve_dsn_or_none("trading_ops")
             if not dsn:
                 self._send(chat_id, "Audit query failed: POSTGRES_DSN not configured")
                 return
@@ -2021,19 +2013,11 @@ def _get_pair_locks_simple():
 
 def _is_paused(strategy_id: str) -> bool:
     """Check if entries are paused for a strategy via V3 PG metadata."""
-    import os as _os
-    from pathlib import Path as _Path
     import psycopg2
-    dsn = _os.environ.get("POSTGRES_DSN", "").strip()
-    if not dsn:
-        for ev in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
-            pth = _os.environ.get(ev, "").strip()
-            if pth:
-                try:
-                    dsn = _Path(pth).read_text().strip()
-                    break
-                except Exception:
-                    continue
+    # AUD-025 canonical resolver. Returns None on miss → returns False
+    # (assume not paused) preserves prior behavior.
+    from dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("trading_ops")
     if not dsn:
         return False
     try:

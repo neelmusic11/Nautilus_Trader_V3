@@ -40,22 +40,10 @@ _conn = None
 
 
 def _read_dsn() -> str | None:
-    for secret_path in (
-        "/run/secrets/trading_ops_dsn",
-        "/run/secrets/pg_strategy_dsn",
-        "/run/secrets/pg_dsn",
-    ):
-        try:
-            text = Path(secret_path).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            pass
-    for env_var in ("TRADING_OPS_DSN", "POSTGRES_DSN"):
-        val = os.environ.get(env_var, "").strip()
-        if val:
-            return val
-    return None
+    """Thin wrapper around the canonical resolver (AUD-025).
+    Returns None on miss to preserve graceful-degrade semantics."""
+    from dsn import resolve_dsn_or_none  # local import keeps module import cheap
+    return resolve_dsn_or_none("trading_ops")
 
 
 def _get_conn():

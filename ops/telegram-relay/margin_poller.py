@@ -100,17 +100,10 @@ async def run_margin_poller(
 
 
 def _resolve_dsn() -> str:
-    dsn = os.environ.get("POSTGRES_DSN", "").strip()
-    if dsn:
-        return dsn
-    for env_var in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
-        path = os.environ.get(env_var, "").strip()
-        if path:
-            try:
-                return Path(path).read_text().strip()
-            except Exception:
-                continue
-    return ""
+    """Resolve PG DSN via canonical resolver (AUD-025). Returns '' on miss;
+    the _pg ctx mgr raises RuntimeError on empty so behavior is preserved."""
+    from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops") or ""
 
 
 @contextmanager

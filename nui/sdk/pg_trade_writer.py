@@ -35,26 +35,10 @@ except ImportError:
 
 
 def _read_dsn() -> Optional[str]:
-    """Return the first DSN found, or None."""
-    # Docker secrets (preferred in container)
-    for secret_path in (
-        "/run/secrets/trading_ops_dsn",
-        "/run/secrets/pg_strategy_dsn",
-    ):
-        try:
-            text = Path(secret_path).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            pass
-
-    # Environment variables (fallback for dev/test)
-    for env_var in ("TRADING_OPS_DSN", "POSTGRES_DSN"):
-        val = os.environ.get(env_var, "").strip()
-        if val:
-            return val
-
-    return None
+    """Thin wrapper around the canonical resolver (AUD-025).
+    Returns None on miss to preserve the fire-and-forget caller pattern."""
+    from .dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops")
 
 
 def _ns_to_timestamptz(ts_ns: int) -> datetime:

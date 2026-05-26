@@ -79,36 +79,18 @@ def _normalize_container_id(cid: str) -> str:
 # ── PG connection helper ─────────────────────────────────────────────────────
 
 def _resolve_pg_dsn() -> str:
-    """Read PG DSN from env or Docker secret. Returns '' if not configured."""
-    dsn = os.environ.get("POSTGRES_DSN", "").strip()
-    if dsn:
-        return dsn
-    for env_var in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
-        path = os.environ.get(env_var, "").strip()
-        if path:
-            try:
-                return Path(path).read_text().strip()
-            except Exception:
-                continue
-    return ""
+    """Read PG DSN via canonical resolver (AUD-025). Returns '' if not configured;
+    the _pg ctx mgr raises RuntimeError on empty so behavior is preserved."""
+    from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops") or ""
 
 
 def _resolve_pg_marketdata_dsn() -> str:
-    """Marketdata DSN — separate in V2 setups, often the same as POSTGRES_DSN
-    in V3 (single nt_trading database). Falls back to POSTGRES_DSN."""
-    for env_var in ("PG_MARKETDATA_DSN_FILE",):
-        path = os.environ.get(env_var, "").strip()
-        if path:
-            try:
-                dsn = Path(path).read_text().strip()
-                if dsn:
-                    return dsn
-            except Exception:
-                continue
-    dsn = os.environ.get("PG_MARKETDATA_DSN", "").strip()
-    if dsn:
-        return dsn
-    return _resolve_pg_dsn()
+    """Marketdata DSN via canonical resolver (AUD-025). Under V3 single-DB
+    topology this resolves to the same DSN as trading_ops; the kind parameter
+    is forward-compatible for a future marketdata-DB split."""
+    from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("marketdata") or _resolve_pg_dsn()
 
 
 @contextmanager

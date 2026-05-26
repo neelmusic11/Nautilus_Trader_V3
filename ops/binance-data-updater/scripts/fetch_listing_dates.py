@@ -107,13 +107,13 @@ def main() -> int:
         log.info(f"[DRY-RUN] would upsert {len(rows)} instruments")
         return 0
 
-    dsn = os.environ.get("POSTGRES_DSN", "")
+    # AUD-025: canonical resolver. fetch_listing_dates writes to the marketdata
+    # PG (instrument_listing_dates table).
+    from dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("marketdata") or ""
     if not dsn:
-        dsn_file = os.environ.get("POSTGRES_DSN_FILE", "")
-        if dsn_file:
-            dsn = Path(dsn_file).read_text().strip()
-    if not dsn:
-        log.error("POSTGRES_DSN unset and POSTGRES_DSN_FILE not provided — abort")
+        log.error("Marketdata DSN not configured — abort. "
+                  "Set PG_MARKETDATA_DSN_FILE (Docker secret) or PG_MARKETDATA_DSN.")
         return 1
 
     pg = PgMarketdataSync(dsn)

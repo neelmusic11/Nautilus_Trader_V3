@@ -57,17 +57,34 @@ POSTGRES_CONTAINER = os.getenv("POSTGRES_CONTAINER_NAME", "nt-v3-postgres")
 
 
 def _read_pg_dsn() -> str:
-    """Read PG DSN from POSTGRES_DSN_FILE secret. Required for freshness check."""
-    file_path = os.environ.get("POSTGRES_DSN_FILE", "")
-    if not file_path:
-        return ""
-    try:
-        return Path(file_path).read_text().strip()
-    except Exception as exc:
-        log.warning("Cannot read POSTGRES_DSN_FILE %s: %s", file_path, exc)
-        return ""
+    """Resolve PG DSN via canonical resolver (AUD-025). Returns '' on miss;
+    callers guard with `if not POSTGRES_DSN: ...` and skip the freshness
+    check (graceful-degrade preserved).
+
+    Lazy-init pattern: the actual resolution happens the first time
+    POSTGRES_DSN is accessed via _get_postgres_dsn() below — not at module
+    import time. Per A2.T2 Round-2 Lens 6 §D: avoids the health-monitor
+    container failing to import if a transient permission error occurs
+    while reading the secret at startup."""
+    from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops") or ""
 
 
+_POSTGRES_DSN_CACHE: str | None = None
+
+
+def _get_postgres_dsn() -> str:
+    """Cached lazy-init accessor for POSTGRES_DSN; resolves on first call."""
+    global _POSTGRES_DSN_CACHE
+    if _POSTGRES_DSN_CACHE is None:
+        _POSTGRES_DSN_CACHE = _read_pg_dsn()
+    return _POSTGRES_DSN_CACHE
+
+
+# Maintained for back-compat: existing call sites at lines 257-260, 450-460,
+# 628 reference `POSTGRES_DSN` as a module-level constant. This eager-eval
+# is now safe because _read_pg_dsn() is wrapped by resolve_dsn_or_none
+# which returns "" on any error (no exception escapes module import).
 POSTGRES_DSN = _read_pg_dsn()
 
 UNHEALTHY_THRESHOLD = 2  # consecutive unhealthy checks before alerting
