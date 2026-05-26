@@ -1577,3 +1577,155 @@ Fix:      1. Verify postgres container is up + healthy.
           3. docker compose restart manager.
 ```
 
+
+### Stale orphan-open rows in `live_trades` (NUIBridge cold-start-guard blocked)
+
+**Symptom**: dashboard shows positions marked "unmanaged" (or similar
+not-attributable label) for a strategy whose Binance account actually
+has zero open positions. The strategy's `[HEARTBEAT]` log line shows
+`open=0/N` but `SELECT count(*) FROM live_trades WHERE strategy_id=...
+AND status='open'` returns > 0.
+
+The NUIBridge actor's reconciliation log gives the explicit reason:
+
+```
+[NUIBridge] orphan-close skipped (cold-start guard): no admitted cache
+rows but N PG rows open for <strategy_id> (raw cache had 0 entries,
+all filtered out by stablecoin/log-truth gates) -- no admitted-cache
+observation yet; will retry next cycle
+```
+
+This means PG has stale "open" rows from a prior crash-loop cycle, the
+strategy's NT cache has zero entries the bridge considers admitted (e.g.
+all entries were stablecoin pairs filtered by the bridge's safety
+gates), and the bridge's cold-start guard correctly refuses to mass-
+close PG rows without an admitted-cache observation to corroborate.
+The guard exists to prevent closing real live positions during a
+partial cache rehydration; with a chronic empty admitted cache (S11
+SPOT stablecoin-heavy universe is the canonical hit), the guard
+self-blocks indefinitely.
+
+#### Recovery (requires human verification of Binance state)
+
+The fix is to manually mark the PG rows `closed_orphan` AFTER the
+operator verifies the venue is truly empty. Do NOT skip the verification
+step — if Binance actually has open positions and we mark them
+`closed_orphan`, the strategy will re-enter them on its next signal
+and the PnL accounting drifts.
+
+```bash
+# Step 1: enumerate the stale rows.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT id, symbol, entry_ts, entry_price, qty, recon_status
+   FROM live_trades
+   WHERE strategy_id='ns4dca_ctl_binance_nt' AND status='open'
+   ORDER BY entry_ts"
+```
+Expected output: rows like
+```
+ id | symbol |           entry_ts            | entry_price |   qty    |   recon_status   
+----+--------+-------------------------------+-------------+----------+------------------
+  9 | SPK    | 2026-05-17 07:05:46.307546+00 |    0.033286 |    0.004 | cache_projected
+  8 | SAHARA | 2026-05-17 07:05:46.307546+00 |     0.04194 |    0.616 | confirmed
+  7 | RIF    | 2026-05-17 07:05:46.307546+00 |      0.0741 |    0.653 | confirmed
+ 10 | BABY   | 2026-05-18 01:15:11.155+00    |   0.0197590 |     0.09 | confirmed
+ 11 | STG    | 2026-05-20 02:18:08.646628+00 |   0.1666017 | 602.0973 | cache_qty_synced
+(5 rows)
+```
+
+```bash
+# Step 2: cross-check strategy heartbeat — it should report `open=0/N`,
+# meaning the strategy itself sees zero open positions in its own cache.
+docker logs nt-v3-ns4dca-ctl --tail 5 2>&1 | grep HEARTBEAT | tail -2
+```
+Expected output: every HEARTBEAT line ends with `open=0/15` (the second
+number = max_open_trades from the strategy's YAML).
+```
+2026-05-26T17:42:55  INFO  [HEARTBEAT] equity=$400.00 open=0/15 bars=12045 btc_bull=False
+```
+
+```bash
+# Step 3 (MANDATORY): verify Binance venue is genuinely empty.
+# For SPOT strategies (e.g. ns4dca-ctl):
+docker exec nt-v3-ns4dca-ctl python3 -c "
+import os, json, urllib.request, urllib.parse, hmac, hashlib, time
+ts = int(time.time() * 1000)
+qs = urllib.parse.urlencode({'timestamp': ts, 'recvWindow': 5000})
+secret = open('/run/secrets/binance_api_secret').read().strip().encode()
+sig = hmac.new(secret, qs.encode(), hashlib.sha256).hexdigest()
+url = 'https://demo-api.binance.com/api/v3/account?' + qs + '&signature=' + sig
+req = urllib.request.Request(url, headers={
+    'X-MBX-APIKEY': open('/run/secrets/binance_api_key').read().strip(),
+})
+acct = json.loads(urllib.request.urlopen(req, timeout=10).read())
+nonzero = [b for b in acct['balances'] if float(b['free']) > 0 or float(b['locked']) > 0]
+print(json.dumps(nonzero, indent=2))
+"
+```
+Expected output: only `USDT` (and possibly `BNB` for fees) with non-
+zero balances. If any of the symbols from Step 1 (`SPK`, `SAHARA`,
+`RIF`, `BABY`, `STG` in this example) appear with non-zero quantity,
+the venue still has those positions — DO NOT proceed with Step 4.
+Instead, root-cause why the cache isn't reflecting them.
+
+For futures strategies, swap `/api/v3/account` for
+`/fapi/v2/positionRisk` against `https://demo-fapi.binance.com`.
+
+```bash
+# Step 4: ONLY AFTER Step 3 confirms venue is empty — flip the rows to
+# closed_orphan with an explicit recon_status that names the cleanup
+# event date so future audits can trace why.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "UPDATE live_trades
+   SET status='closed_orphan',
+       exit_ts=NOW(),
+       exit_ts_ns=(EXTRACT(EPOCH FROM NOW())*1e9)::BIGINT,
+       recon_status='cold_start_drained_YYYY_MM_DD',
+       recon_ts=NOW(),
+       reason='manual cleanup: NUIBridge cold-start guard blocked auto-close; operator verified Binance has 0 open positions'
+   WHERE strategy_id='<strategy_id>' AND status='open'
+   RETURNING id, symbol, status, recon_status"
+```
+Expected output: one `RETURNING` row per orphan, ending with
+`UPDATE <count>`. Substitute `YYYY_MM_DD` with the cleanup date (this
+becomes the audit-trail tag operators search on later).
+
+```bash
+# Step 5: verify zero `open` rows remain.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT status, recon_status, count(*)
+   FROM live_trades
+   WHERE strategy_id='<strategy_id>'
+   GROUP BY status, recon_status
+   ORDER BY status"
+```
+Expected output: no rows with `status='open'`. The 5 newly-closed rows
+should show as `status='closed_orphan'` with the cleanup
+`recon_status` tag.
+
+#### Why this happens (and the long-term fix)
+
+The NUIBridge cold-start guard is correct — it refuses to risk closing
+live positions on partial cache state. The guard self-blocks for
+stablecoin-heavy SPOT strategies because the bridge's stablecoin
+filter strips every cache entry, leaving zero admitted observations.
+
+The long-term fix (per `feedback_long_term_fixes.md`) is to relax the
+guard so it admits at least one cache observation per heartbeat cycle
+even when all entries are stablecoins (just enough signal to permit
+orphan-close; not enough to permit trading). Track in
+`strategies/shared/nui_bridge_actor.py` orphan-close logic. Until that
+ships, this Step 1–5 manual cleanup is the recovery.
+
+#### Audit trail
+
+The `recon_status='cold_start_drained_YYYY_MM_DD'` tag makes these
+manual cleanups greppable later. Operators investigating
+"what happened to position X" can run:
+```bash
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT * FROM live_trades WHERE recon_status LIKE 'cold_start_drained%' ORDER BY exit_ts DESC LIMIT 20"
+```
+and see every orphan ever drained by hand, with the timestamp band of
+when each cleanup happened.
+

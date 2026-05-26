@@ -115,7 +115,21 @@ class NautilusUIClient:
             self.db_path.startswith("postgresql://") or self.db_path.startswith("postgres://")
         ):
             return self.db_path
-        from .dsn import resolve_dsn  # AUD-025 canonical resolver
+        # AUD-025 canonical resolver. Three-form fallback mirrors the
+        # order_sizing import at top of file: relative works when client.py
+        # is loaded as `sdk.client` (manager: `nui.sdk.client`); the
+        # top-level form `from dsn import resolve_dsn` works when a strategy
+        # does `sys.path.insert(0, "/app/sdk"); from client import ...`
+        # which makes `__package__=''` and breaks the relative import.
+        # Regression introduced 2026-05-25 by A2.T2 commit 64566e3 silently
+        # disabled ns4dca-ctl's NUI logging and PG trade writes.
+        try:
+            from .dsn import resolve_dsn
+        except ImportError:
+            try:
+                from nui.sdk.dsn import resolve_dsn
+            except ImportError:
+                from dsn import resolve_dsn
         return resolve_dsn("trading_ops")
 
     def _conn(self):
