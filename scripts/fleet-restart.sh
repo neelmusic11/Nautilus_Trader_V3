@@ -17,11 +17,50 @@
 #   ./scripts/fleet-restart.sh                          # restart everything
 #   ./scripts/fleet-restart.sh nt-v3-s2-zvwap-strategy  # restart one
 #   ./scripts/fleet-restart.sh --gap 90 --first-settle 30
+#   ./scripts/fleet-restart.sh --recreate               # recreate containers
+#                                                       # to pick up new image
+#   ./scripts/fleet-restart.sh --rate-aware             # wait for Binance IP
+#                                                       # weight to clear before
+#                                                       # each restart (avoids
+#                                                       # -1003 cascade)
+#
+# MODES:
+#   default   — `docker restart` (stops + starts same container; keeps
+#               existing image. Use after live bind-mount code changes
+#               that the running process needs to re-import.)
+#   --recreate — `docker compose up -d --force-recreate --no-deps <service>`
+#               (removes + recreates the container; pulls latest image
+#               tag. Use after a runner image rebuild — e.g. when
+#               activating the wait-fleet-slot ENTRYPOINT, or after
+#               nautilus_core wheel upgrades.)
 #
 # ENV:
 #   FLEET_RESTART_GAP_SECS         default 150  (gap between containers)
 #   FLEET_RESTART_FIRST_SETTLE     default 60   (first wait before health poll)
 #   FLEET_RESTART_HEALTH_TIMEOUT   default 300  (per-container health-poll cap)
+#   FLEET_RESTART_RATE_THRESHOLD   default 1000 (max Binance X-MBX-USED-WEIGHT-1M
+#                                                allowed before proceeding with
+#                                                next container — only when
+#                                                --rate-aware is set)
+#   FLEET_RESTART_RATE_MAX_WAIT    default 600  (max seconds to wait for
+#                                                Binance weight to drop below
+#                                                threshold before giving up
+#                                                and proceeding anyway)
+#   FLEET_RESTART_RATE_POLL_EVERY  default 15   (poll cadence for Binance probe)
+#
+# RATE-AWARE MODE (--rate-aware):
+#   Before each container restart, polls https://fapi.binance.com/fapi/v1/time
+#   and reads the `x-mbx-used-weight-1m` header. Waits (up to RATE_MAX_WAIT
+#   seconds) until that value is below RATE_THRESHOLD before issuing the
+#   restart. Solves the chronic boot-storm pattern where one container's
+#   NT-core retry loop after a -1003 error consumes IP quota that the next
+#   container needs for its own first connect. Recommended for any
+#   multi-container restart after a recent Binance rate-limit incident.
+#
+#   The Binance IP rate limit is shared fleet-wide (all containers + host),
+#   so a low reading correlates strongly with "next container's boot will
+#   not get -1003". If RATE_MAX_WAIT elapses, the script logs a warning
+#   and proceeds anyway rather than blocking indefinitely.
 #
 # Exit codes:
 #   0 — every requested container reached healthy
@@ -35,6 +74,11 @@ RED='\033[0;31m'; GRN='\033[0;32m'; YEL='\033[0;33m'; BLU='\033[0;34m'; RST='\03
 GAP="${FLEET_RESTART_GAP_SECS:-150}"
 FIRST_SETTLE="${FLEET_RESTART_FIRST_SETTLE:-60}"
 HEALTH_TIMEOUT="${FLEET_RESTART_HEALTH_TIMEOUT:-300}"
+RATE_THRESHOLD="${FLEET_RESTART_RATE_THRESHOLD:-1000}"
+RATE_MAX_WAIT="${FLEET_RESTART_RATE_MAX_WAIT:-600}"
+RATE_POLL_EVERY="${FLEET_RESTART_RATE_POLL_EVERY:-15}"
+RECREATE=0
+RATE_AWARE=0
 
 # ── Parse flags ─────────────────────────────────────────────────────────────
 TARGETS=()
@@ -43,8 +87,13 @@ while [[ $# -gt 0 ]]; do
     --gap)             GAP="$2"; shift 2 ;;
     --first-settle)    FIRST_SETTLE="$2"; shift 2 ;;
     --health-timeout)  HEALTH_TIMEOUT="$2"; shift 2 ;;
+    --rate-threshold)  RATE_THRESHOLD="$2"; shift 2 ;;
+    --rate-max-wait)   RATE_MAX_WAIT="$2"; shift 2 ;;
+    --rate-poll-every) RATE_POLL_EVERY="$2"; shift 2 ;;
+    --rate-aware)      RATE_AWARE=1; shift ;;
+    --recreate)        RECREATE=1; shift ;;
     -h|--help)
-      sed -n '2,30p' "$0"
+      sed -n '2,62p' "$0"
       exit 0
       ;;
     -*)
@@ -57,6 +106,107 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# ── Binance rate-limit pre-check (--rate-aware only) ────────────────────────
+#
+# Probes BOTH demo endpoints that strategy containers connect to:
+#   - https://demo-fapi.binance.com/fapi/v1/time  (Binance futures DEMO)
+#   - https://demo-api.binance.com/api/v3/time    (Binance spot DEMO)
+# Production endpoints (fapi.binance.com, api.binance.com) maintain SEPARATE
+# rate-limit counters per-IP, so probing them is misleading — every NS
+# strategy currently runs against the demo cluster (see
+# Nautilus_Strategies/strategies/shared/environment_loader.py).
+#
+# Two signals are checked:
+#   1. HTTP status — if EITHER probe returns non-200, the IP is currently
+#      rate-limited (Binance returns 429 / 418 in that case). Wait + retry.
+#   2. Weight headers — futures uses `x-mbx-used-weight-1m`, spot uses
+#      `x-mbx-used-weight`. We take the MAX of the two values and require it
+#      to be below RATE_THRESHOLD before proceeding (soft trend signal — a
+#      rising count means the next container's first-connect may be at risk
+#      even though we'd technically still be under the 6000/min hard limit).
+#
+# Behaviour:
+# - Polls every RATE_POLL_EVERY seconds (default 15).
+# - Proceeds as soon as BOTH endpoints return 200 AND max-weight < RATE_THRESHOLD.
+# - If RATE_MAX_WAIT (default 600) elapses, logs WARN and proceeds anyway
+#   (never blocks indefinitely — fail-open).
+# - On curl failure (network blip, DNS hiccup) treats that endpoint as
+#   "unknown" for one tick and continues polling.
+#
+# Important caveat: a clear weight reading does NOT guarantee the next
+# container's heavy boot (e.g. instrument-load) will succeed. Binance also
+# enforces a raw request-count limit (~6000/min/IP) AND extended IP bans
+# (5-60 min) after repeated -1003 violations — neither is exposed in any
+# header. This pre-check minimises the probability of a cascade but cannot
+# eliminate it. The first signal of an extended IP ban is that ALL probes
+# start returning non-200 simultaneously.
+wait_for_binance_rate_clear() {
+  local container="$1"
+  local deadline=$((SECONDS + RATE_MAX_WAIT))
+  local fut_w spot_w max_w fut_status spot_status last_summary=""
+
+  echo -n -e "  ${BLU}[rate-aware]${RST} probing demo-fapi + demo-api"
+
+  while [[ "$SECONDS" -lt "$deadline" ]]; do
+    # -s silent, -X GET (Binance returns 404 on HEAD), --max-time 8s,
+    # -D - dumps headers to stdout, -o /dev/null discards body,
+    # -w "STATUS=%{http_code}" appends a trailing line we can grep for.
+    local fut_resp spot_resp
+    fut_resp="$(curl -s -X GET --max-time 8 -D - -o /dev/null \
+      -w 'STATUS=%{http_code}\n' \
+      'https://demo-fapi.binance.com/fapi/v1/time' 2>/dev/null)"
+    spot_resp="$(curl -s -X GET --max-time 8 -D - -o /dev/null \
+      -w 'STATUS=%{http_code}\n' \
+      'https://demo-api.binance.com/api/v3/time' 2>/dev/null)"
+
+    fut_status="$(echo "$fut_resp" | grep -E '^STATUS=' | awk -F= '{print $2}' | tr -d '[:space:]')"
+    spot_status="$(echo "$spot_resp" | grep -E '^STATUS=' | awk -F= '{print $2}' | tr -d '[:space:]')"
+    fut_w="$(echo "$fut_resp" | grep -i '^x-mbx-used-weight-1m:' | tr -d '\r' | awk -F': *' '{print $2}' | tr -d '[:space:]')"
+    spot_w="$(echo "$spot_resp" | grep -i '^x-mbx-used-weight:' | tr -d '\r' | awk -F': *' '{print $2}' | tr -d '[:space:]')"
+
+    # Treat curl failures / empty status as "unknown" and continue.
+    [[ -z "$fut_status" ]] && fut_status="??"
+    [[ -z "$spot_status" ]] && spot_status="??"
+    [[ -z "$fut_w" ]] && fut_w=0
+    [[ -z "$spot_w" ]] && spot_w=0
+    max_w=$fut_w; (( spot_w > max_w )) && max_w=$spot_w
+
+    local both_ok=0
+    if [[ "$fut_status" == "200" && "$spot_status" == "200" ]]; then
+      both_ok=1
+    fi
+
+    if [[ "$both_ok" -eq 1 ]] && (( max_w < RATE_THRESHOLD )); then
+      echo -e "\n  ${GRN}[rate-aware]${RST} fut=${fut_status}/w=${fut_w} spot=${spot_status}/w=${spot_w} (max=${max_w}<${RATE_THRESHOLD}) → proceeding with ${container}"
+      return 0
+    fi
+
+    local summary="fut=${fut_status}/w=${fut_w} spot=${spot_status}/w=${spot_w}"
+    if [[ "$summary" != "$last_summary" ]]; then
+      echo -n -e "\n   ${summary}"
+      last_summary="$summary"
+    else
+      echo -n "."
+    fi
+    sleep "$RATE_POLL_EVERY"
+  done
+
+  echo -e "\n  ${YEL}[rate-aware]${RST} max-wait ${RATE_MAX_WAIT}s elapsed (last: fut=${fut_status:-?}/w=${fut_w:-?} spot=${spot_status:-?}/w=${spot_w:-?}); proceeding anyway"
+  return 0
+}
+
+# ── If --recreate, pre-build the compose-args array (all overlays) ──────────
+COMPOSE_ARGS=()
+if [[ "$RECREATE" -eq 1 ]]; then
+  REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  COMPOSE_ARGS=(-f "${REPO_ROOT}/docker-compose.yml")
+  shopt -s nullglob
+  for f in "${REPO_ROOT}"/strategies.d/*.yml; do
+    COMPOSE_ARGS+=(-f "$f")
+  done
+  shopt -u nullglob
+fi
 
 # ── Discover containers if none specified ───────────────────────────────────
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
@@ -71,7 +221,11 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   exit 0
 fi
 
-echo -e "${BLU}fleet-restart:${RST} ${#TARGETS[@]} container(s), gap=${GAP}s, first-settle=${FIRST_SETTLE}s"
+RATE_DESC=""
+if [[ "$RATE_AWARE" -eq 1 ]]; then
+  RATE_DESC=", rate-aware (threshold=${RATE_THRESHOLD}, max-wait=${RATE_MAX_WAIT}s)"
+fi
+echo -e "${BLU}fleet-restart:${RST} ${#TARGETS[@]} container(s), gap=${GAP}s, first-settle=${FIRST_SETTLE}s${RATE_DESC}"
 echo "  targets:"
 for t in "${TARGETS[@]}"; do echo "    - $t"; done
 echo ""
@@ -86,9 +240,24 @@ for i in "${!TARGETS[@]}"; do
     sleep "$GAP"
   fi
 
+  if [[ "$RATE_AWARE" -eq 1 ]]; then
+    wait_for_binance_rate_clear "$c"
+  fi
+
   echo ""
-  echo -e "${BLU}[$((i+1))/${#TARGETS[@]}]${RST} restart $c ..."
-  docker restart "$c" > /dev/null
+  if [[ "$RECREATE" -eq 1 ]]; then
+    svc=$(docker inspect "$c" --format '{{ index .Config.Labels "com.docker.compose.service" }}' 2>/dev/null || true)
+    if [[ -z "$svc" ]]; then
+      echo -e "${RED}[$((i+1))/${#TARGETS[@]}] cannot resolve compose service for $c — skipping${RST}"
+      FAILED+=("$c")
+      continue
+    fi
+    echo -e "${BLU}[$((i+1))/${#TARGETS[@]}]${RST} recreate $c (service=$svc) — picks up new image ..."
+    docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate --no-deps "$svc" > /dev/null
+  else
+    echo -e "${BLU}[$((i+1))/${#TARGETS[@]}]${RST} restart $c ..."
+    docker restart "$c" > /dev/null
+  fi
 
   echo "  first-settle: ${FIRST_SETTLE}s"
   sleep "$FIRST_SETTLE"
