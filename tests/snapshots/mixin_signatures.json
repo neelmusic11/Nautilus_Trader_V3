@@ -1,0 +1,62 @@
+{
+  "strategies.shared.daily_pnl_kill_mixin:DailyPnLKillMixin": {
+    "_daily_pnl_kill_blocks_entry": "(self, current_equity: float) -> bool",
+    "_daily_pnl_kill_check_reset": "(self, now_utc: Optional[datetime.datetime] = None, current_equity: Optional[float] = None) -> bool",
+    "_daily_pnl_kill_reset_baseline": "(self, starting_equity: float, now_utc: Optional[datetime.datetime] = None) -> None"
+  },
+  "strategies.shared.order_lifecycle_mixin:OrderLifecycleMixin": {
+    "_olm_log": "(self, event: 'object', event_type: 'str') -> 'None'",
+    "_olm_log_denial": "(self, event: 'object', event_type: 'str', reason: 'str') -> 'None'",
+    "on_order_accepted": "(self, event: \"'OrderAccepted'\") -> 'None'",
+    "on_order_cancel_rejected": "(self, event: \"'OrderCancelRejected'\") -> 'None'",
+    "on_order_canceled": "(self, event: \"'OrderCanceled'\") -> 'None'",
+    "on_order_denied": "(self, event: \"'OrderDenied'\") -> 'None'",
+    "on_order_emulated": "(self, event: \"'OrderEmulated'\") -> 'None'",
+    "on_order_expired": "(self, event: \"'OrderExpired'\") -> 'None'",
+    "on_order_filled": "(self, event: \"'OrderFilled'\") -> 'None'",
+    "on_order_initialized": "(self, event: \"'OrderInitialized'\") -> 'None'",
+    "on_order_modify_rejected": "(self, event: \"'OrderModifyRejected'\") -> 'None'",
+    "on_order_pending_cancel": "(self, event: \"'OrderPendingCancel'\") -> 'None'",
+    "on_order_pending_update": "(self, event: \"'OrderPendingUpdate'\") -> 'None'",
+    "on_order_rejected": "(self, event: \"'OrderRejected'\") -> 'None'",
+    "on_order_released": "(self, event: \"'OrderReleased'\") -> 'None'",
+    "on_order_submitted": "(self, event: \"'OrderSubmitted'\") -> 'None'",
+    "on_order_triggered": "(self, event: \"'OrderTriggered'\") -> 'None'",
+    "on_order_updated": "(self, event: \"'OrderUpdated'\") -> 'None'"
+  },
+  "strategies.shared.position_metadata_mixin:PositionMetadataMixin": {
+    "all_metadata": "(self) -> 'dict[str, Any]'",
+    "attach_metadata": "(self, position_id_value: 'str', metadata) -> 'None'",
+    "clear_pending_order": "(self, client_order_id_value: 'str') -> 'None'",
+    "detach_metadata": "(self, position_id_value: 'str')",
+    "get_metadata": "(self, position_id_value: 'str')",
+    "get_open_position_for": "(self, instrument_id)",
+    "has_metadata": "(self, position_id_value: 'str') -> 'bool'",
+    "is_flat_for": "(self, instrument_id) -> 'bool'",
+    "iter_open_positions": "(self)",
+    "open_position_count": "(self) -> 'int'",
+    "pop_pending_entry_context": "(self, client_order_id_value: 'str')",
+    "pop_pending_exit_context": "(self, client_order_id_value: 'str') -> 'str | None'",
+    "reconcile_metadata_with_cache": "(self) -> 'tuple[int, int]'",
+    "register_pending_entry": "(self, client_order_id_value: 'str', metadata) -> 'None'",
+    "register_pending_exit": "(self, client_order_id_value: 'str', symbol: 'str') -> 'None'"
+  },
+  "strategies.shared.sl_gate_mixin:SLGateMixin": {
+    "_sl_entry_blocked": "(self, canon: 'str') -> 'tuple[bool, str]'",
+    "_sl_funding_stale": "(self) -> 'bool'",
+    "_sl_g2_ho_mult": "(self, canon: 'str') -> 'float'",
+    "_sl_g2_ok": "(self, canon: 'str') -> 'bool'",
+    "_sl_g9_liq_ok": "(self, canon: 'str') -> 'bool'",
+    "_sl_gates_init": "(self) -> 'None'",
+    "_sl_load_funding": "(self) -> 'None'",
+    "_sl_observe_close": "(self, canon: 'str', close: 'float') -> 'None'",
+    "_sl_on_btc_bar": "(self, high: 'float', low: 'float') -> 'None'",
+    "_sl_regime_state": "(self) -> 'tuple[str, float, float]'",
+    "_sl_reload_funding": "(self) -> 'bool'",
+    "_sl_s13_ok": "(self) -> 'bool'",
+    "_sl_s14_ok": "(self) -> 'bool'",
+    "_sl_size_mult": "(self, canon: 'str') -> 'float'",
+    "_sl_vscore": "(self, canon: 'str') -> 'float'",
+    "_sl_wilder_atr": "(highs: 'list', lows: 'list', closes: 'list', period: 'int') -> 'float'"
+  }
+}

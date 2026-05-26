@@ -161,6 +161,37 @@ resolves to
 `${STRATEGIES_DIR}/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py` →
 `Newstrategy4dcaCTLStrategy` class.
 
+### 4.1 Strategy ID propagation (CI-gated)
+
+A strategy's identifier is referenced from **five** sources. All four
+**in-tree** sources MUST agree; the fifth (PG) is a runtime derivative
+populated by the SDK's UPSERT at boot.
+
+| # | Source | Where | Owner |
+|---|---|---|---|
+| 1 | Overlay env `NAUTILUS_UI_STRATEGY_ID` | `strategies.d/<alias>.yml` `services.<svc>.environment` | Ops |
+| 2 | Overlay label `nautilus.strategy_id` | `strategies.d/<alias>.yml` `services.<svc>.labels` | Ops |
+| 3 | Strategy YAML `nui.strategy_id` | `<strategy>/strategy_config.yaml` `nui:` block | Strategy author |
+| 4 | Dataclass default `nui_strategy_id` | `<Strategy>_NT.py` `class <Config>(StrategyConfig)` | Strategy author |
+| 5 | PG `strategies.id` row | populated by SDK UPSERT at boot from sources 1+3 | Runtime |
+
+Sources 1+2 ship together in the overlay; sources 3+4 ship together in the
+strategy repo. The runner overlays source 3 onto source 4 at boot
+(`run.py:660-672`), so a drift in source 4 is silent in production but is
+exactly the latent default the audit (AUD-040) warned about — any future
+code path that reads `cfg.nui_strategy_id` before the overlay applies, or
+a test fixture that loads the Config directly, will see the wrong value.
+
+**CI gate:** `tests/test_w_strategy_id_agreement.py` (per plan §4.2.1 /
+LD-18 (b)) parametrizes over `strategies.d/*.yml` and asserts sources
+1-4 are identical for every overlay. First run was green for all 10
+production overlays after the 2026-05-22 S1V12 default fix
+(`s1_vd_v12_binance_nt` → `s1_vd_v12_bidir_binance_nt`).
+
+The fifth source (PG row) is verified out-of-band by the audit
+(`AUDIT_NT-V3_2026_05_20_VERIFIED.md:362-370`) and will move into a
+testcontainers-based gate when LD-33 lands in Phase A.1.
+
 ---
 
 ## 5. Wiring the strategy as an overlay
