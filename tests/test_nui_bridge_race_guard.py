@@ -1,7 +1,7 @@
 """SLBT Gate-3 §6.1 NEW-1 regression tests.
 
 Verifies the bridge-side cache-projection INSERT (in
-``strategy_actor/shared/nui_bridge_actor.py:_project_cache_to_pg``) uses
+``strategies/shared/nui_bridge_actor.py:_project_cache_to_pg``) uses
 ``ON CONFLICT DO UPDATE`` against the partial unique index
 ``uniq_live_trades_open`` defined in
 ``postgres/init/36_live_trades_unique_open.sql``.
@@ -18,6 +18,12 @@ INSERT atomically becomes an UPDATE that syncs the qty + records the
 race-recovery via ``recon_status='cache_projected_recovered'`` plus the
 ``summary['race_recovered']`` counter.
 
+Phase 2.5 propagation (2026-05-23): the canonical bridge is in the
+Nautilus_Strategies (NS) repo. This test imports from the NS package
+by adding NS to ``sys.path`` per-file (NOT in conftest, to avoid
+shadowing other NT-V3 tests that import the orphan
+``strategy_actor.shared.*`` modules).
+
 These tests guard:
   (a) the SQL text shape (regression against accidental removal),
   (b) the migration + rollback files are present and parseable.
@@ -26,11 +32,21 @@ from __future__ import annotations
 
 import inspect
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
-from strategy_actor.shared.nui_bridge_actor import NUIBridgeActor
+# Per-file sys.path insertion so this test imports the NS canonical
+# bridge (`strategies.shared.nui_bridge_actor`) rather than the NT-V3
+# orphan (`strategy_actor.shared.nui_bridge_actor`). Scoped to this
+# file to avoid shadowing other NT-V3 tests. Matches the pattern in
+# `test_w_strategy_id_agreement.py:42`.
+_NS_REPO = "/home/neelesh/Nautilus_Strategies"
+if _NS_REPO not in sys.path:
+    sys.path.insert(0, _NS_REPO)
+
+from strategies.shared.nui_bridge_actor import NUIBridgeActor
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MIGRATION_INIT = REPO_ROOT / "postgres" / "init" / "36_live_trades_unique_open.sql"

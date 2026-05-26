@@ -3369,7 +3369,8 @@ function ReconciliationBadge({status}) {
     price_corrected: ["", "PX"],
     external_position: ["", "EXT"],
     unmanaged: ["neg pulse", "UNMGD"],
-    pending: ["dim", "PEND"]
+    pending: ["dim", "PEND"],
+    cache_projected_recovered: ["", "RECOV"]
   };
   const cfg = map[s] || ["dim", s.slice(0, 8).toUpperCase()];
   return <span className={"chip " + cfg[0]} title={"Reconciliation: " + s}>{cfg[1]}</span>;
