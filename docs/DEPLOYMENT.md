@@ -295,12 +295,25 @@ Docker container so no host root needed), `./data/postgres-wal/` (UID 70),
 `./backups/{hourly,daily,weekly}/` (UID 1000), `./relay_state/` (UID 1000),
 `./logs/` (UID 1000). Re-run safely if perms drifted.
 
+**Strategy log dirs are autodiscovered from `strategies.d/*.yml`** (since
+W1.T2 / AUD-037, 2026-05-22). Adding a new strategy overlay → re-running
+`setup-host-dirs.sh` creates `./logs/<alias>/` owned by `MGR_UID:MGR_GID`.
+This replaces the previous hardcoded 4-tuple that silently left every
+new strategy beyond the original 4 with a `root:root` log dir → container
+log writes failed silently under `read_only: true`. The CI gate
+`tests/test_log_dirs_match_strategies.py` fails if the overlay set and
+on-disk `logs/` set diverge.
+
 All paths are RELATIVE to the compose project root → identical layout on
 any deployment host. No host-specific paths in `docker-compose.yml`.
 
 **If this step is skipped**, `docker compose up -d` will still create the
 directories, but Postgres will fail with "permission denied on data
 directory" because the container's UID 70 won't match the host owner.
+Strategy containers running with `read_only: true` will instead start
+cleanly but **silently lose every log line** until ownership is repaired
+(this was the AUD-037 incident class). Always re-run after adding a
+strategy overlay.
 
 ### 4g. Preflight + Start
 

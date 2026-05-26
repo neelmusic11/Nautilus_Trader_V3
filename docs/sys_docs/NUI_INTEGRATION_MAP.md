@@ -192,6 +192,38 @@ Backend emits via `_broadcast_sse(event_type, payload)` ([manager.py:186](nui/ma
 
 ## Telegram Relay Surface (B1 — added to scope 2026-04-25)
 
+### Strategy metadata read path (W1.T3 / AUD-009 — 2026-05-22)
+
+`/strategy_config <sid>` in the Telegram bot resolves via
+[`ops/telegram-relay/queries.py::get_strategy_config`](ops/telegram-relay/queries.py).
+**The implementation is PG-only**: `SELECT key,value FROM metadata WHERE strategy_id=%s AND key LIKE 'config_%%'`,
+prefix-stripped, returned as a flat dict.
+
+The legacy YAML reparse path (`_load_strategy_yaml` + `_flatten_strategy_yaml_config`)
+was **dropped in commit TBD** (W1.T3). Telegram-relay's container does NOT
+bind-mount `CONFIG_DIR`, so the legacy path returned `{}` for every strategy
+(AUD-009 PARTIALLY-VERIFIED HIGH; manifested as a sparse `/strategy_config` reply
+for 9 of 10 strategies). The metadata table is the canonical source.
+
+The 6 canonical `config_*` keys per strategy:
+`config_initial_equity`, `config_venue`, `config_timeframe`, `config_dry_run`,
+`config_max_long_trades`, `config_max_short_trades` (plus `config_account`
+written separately by [`nui_bridge_actor.py:587`](strategies/shared/nui_bridge_actor.py#L587)).
+
+How they get into PG:
+1. **Runner seed at strategy boot** (forward-looking, every restart):
+   `strategies.shared.nui_pg_wiring.seed_strategy_config_metadata(client, cfg)` —
+   called automatically by `init_nui_and_pg` (covers S2/S3/S4/S5/S8/demo)
+   and called inline in custom-init strategies (S1V1C/S1V12/S6/S7/S11).
+2. **One-shot backfill of existing strategy_ids** (historical state repair):
+   [`postgres/init/37_aud009_backfill_strategy_config_metadata.sql`](postgres/init/37_aud009_backfill_strategy_config_metadata.sql)
+   UPSERTs 54 rows with `ON CONFLICT DO NOTHING` so runner-seeded values are preserved.
+
+CI gate: [`tests/test_telegram_strategy_config_nonsparse.py`](tests/test_telegram_strategy_config_nonsparse.py)
+asserts `len(get_strategy_config(sid)) >= 6` for every live strategy.
+
+### Other relay surfaces
+
 | Surface | Backend source | UI presence today | Suggested integration |
 |---|---|---|---|
 | Notification feed | `notification_events` table; populated by relay [relay.py:243-253](ops/telegram-relay/relay.py#L243-L253); already exposed via `GET /api/v1/notifications/feed` | **CONNECTED** via nt_data.js:1324 → `NTStore.notifFeed` | Already plumbed; verify rendering during JSX read |
