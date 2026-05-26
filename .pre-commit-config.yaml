@@ -1,0 +1,27 @@
+# Pre-commit hooks for NT-V3.
+#
+# Bootstrapped 2026-05-22 as part of A1.T6 / AUD-047 (shared-mixin
+# signature snapshot). Future hooks land here incrementally.
+#
+# Install once:
+#   pip install pre-commit
+#   pre-commit install
+#
+# Per LD-37 (same-PR doc updates), when a hook is added it must include
+# a one-line rationale in the comment block above the entry.
+repos:
+  - repo: local
+    hooks:
+      # A1.T6 / AUD-047: assert no shared-mixin signature drift on every
+      # commit that touches strategies/shared/*_mixin.py. If a signature
+      # changed, the developer must regenerate the snapshot in the same
+      # commit:
+      #   UPDATE_MIXIN_SIGNATURE_SNAPSHOT=1 python3 -m pytest \
+      #     tests/test_shared_mixin_signatures.py
+      - id: shared-mixin-signatures
+        name: Shared-mixin signature snapshot (AUD-047)
+        entry: python3 -m pytest tests/test_shared_mixin_signatures.py -q
+        language: system
+        pass_filenames: false
+        files: ^(?:.*/)?strategies/shared/[a-z_]+_mixin\.py$|^tests/test_shared_mixin_signatures\.py$|^tests/snapshots/mixin_signatures\.json$
+        stages: [pre-commit]
