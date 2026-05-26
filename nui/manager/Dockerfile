@@ -5,11 +5,14 @@
 # from source during every image build so the image is always current.
 FROM node:20-alpine AS frontend-builder
 WORKDIR /src
-COPY manager/static/v3/package.json         ./
-COPY manager/static/v3/package-lock.json    ./
-COPY manager/static/v3/.babelrc.json        ./
+# Build context is repo root (compose: context: .). Paths are relative
+# to /home/neelesh/NT-V3/. (Changed from ./nui in A2.T3 / AUD-023 so the
+# Dockerfile can also COPY alembic/ at the repo root.)
+COPY nui/manager/static/v3/package.json         ./
+COPY nui/manager/static/v3/package-lock.json    ./
+COPY nui/manager/static/v3/.babelrc.json        ./
 RUN npm ci --no-audit --no-fund --omit=optional
-COPY manager/static/v3/components           ./components
+COPY nui/manager/static/v3/components           ./components
 RUN npm run build
 
 
@@ -31,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 nautilusui
 
-COPY manager/requirements.txt .
+COPY nui/manager/requirements.txt .
 # psutil==5.9.8 ships no manylinux_aarch64 wheel for cp312, so pip falls back
 # to a from-source build. Install gcc transiently for the pip step, then purge
 # to keep the image lean. Image grows ~5MB after purge vs ~150MB if we kept gcc.
@@ -41,21 +44,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-COPY manager/manager.py            .
-COPY manager/auth.py               .
-COPY manager/ui_assets.py          .
-COPY manager/db.py                 .
-COPY manager/commands.py           .
-COPY manager/upnl_stream.py        .
-COPY manager/pg_endpoints.py       .
-COPY manager/notifications.py      .
-COPY manager/pg_trades.py          .
-COPY manager/pnl_decomposition.py  .
-COPY manager/regime_timeline.py    .
-COPY manager/dsn.py                .
-COPY manager/static                /app/static
+COPY nui/manager/manager.py            .
+COPY nui/manager/auth.py               .
+COPY nui/manager/ui_assets.py          .
+COPY nui/manager/db.py                 .
+COPY nui/manager/commands.py           .
+COPY nui/manager/upnl_stream.py        .
+COPY nui/manager/pg_endpoints.py       .
+COPY nui/manager/notifications.py      .
+COPY nui/manager/pg_trades.py          .
+COPY nui/manager/pnl_decomposition.py  .
+COPY nui/manager/regime_timeline.py    .
+COPY nui/manager/dsn.py                .
+COPY nui/manager/static                /app/static
 # Overlay freshly-compiled V3 bundles from the builder stage.
 COPY --from=frontend-builder /src/dist      /app/static/v3/dist
+
+# A2.T3 / AUD-023: bundle the Alembic baseline so manager's boot-time
+# assert_alembic_at_head() can resolve script.get_current_head() from
+# the image-baked alembic/versions/ directory (NOT from a host bind-
+# mount, which would couple the manager image to whatever's on the
+# host filesystem). docker-compose.yml does NOT mount alembic/ — every
+# manager image has its own frozen copy.
+COPY alembic/                      /app/alembic/
 
 # ── Runtime environment ────────────────────────────────────────────────────────
 # No credentials baked into the image.
@@ -65,6 +76,7 @@ ENV NAUTILUS_UI_PORT=8095
 ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV ALEMBIC_CONFIG_PATH=/app/alembic/alembic.ini
 
 EXPOSE 8095
 

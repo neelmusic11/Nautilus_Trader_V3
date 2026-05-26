@@ -14,3 +14,5 @@ ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS trade_id_close       VARCHAR(64
 CREATE INDEX IF NOT EXISTS idx_lt_venue_order_id
     ON live_trades (venue_order_id)
     WHERE venue_order_id IS NOT NULL;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('16_venue_order_ids.sql', '7dfaeedfa61ce46c67a271b17f25a9af') ON CONFLICT DO NOTHING;

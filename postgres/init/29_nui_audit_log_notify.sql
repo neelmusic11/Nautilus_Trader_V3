@@ -48,3 +48,5 @@ DROP TRIGGER IF EXISTS trg_nui_audit_log_notify ON nui_audit_log;
 CREATE TRIGGER trg_nui_audit_log_notify
     AFTER INSERT ON nui_audit_log
     FOR EACH ROW EXECUTE FUNCTION notify_nui_audit_log();
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('29_nui_audit_log_notify.sql', 'cd62cc2d978d4af75bf2dcf93a307555') ON CONFLICT DO NOTHING;

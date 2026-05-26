@@ -39,3 +39,17 @@ repos:
         pass_filenames: false
         files: ^nui/sdk/dsn\.py$|^scripts/sync_dsn_resolver\.sh$
         stages: [pre-commit]
+
+      # A2.T3 / AUD-021 + AUD-023: regenerate the tail INSERT INTO
+      # schema_migrations(...) line in every postgres/init/*.sql whenever
+      # any init file is edited, then `git add` the modified files so
+      # the new checksum lands in the same commit. The drift CI gate
+      # (tests/test_schema_migrations_drift.py) is the backstop in case
+      # a commit lands from a machine without pre-commit installed.
+      - id: sync-schema-migrations-checksums
+        name: Sync schema_migrations ledger checksums (AUD-021/AUD-023)
+        entry: bash -c 'bash scripts/sync_schema_migrations_checksums.sh && git add postgres/init/*.sql'
+        language: system
+        pass_filenames: false
+        files: ^postgres/init/.*\.sql$|^scripts/sync_schema_migrations_checksums\.sh$
+        stages: [pre-commit]

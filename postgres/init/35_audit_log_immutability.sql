@@ -18,7 +18,13 @@
 --   SELECT rolname FROM pg_roles WHERE rolname = 'backup_user';
 --   SELECT tgname FROM pg_trigger WHERE tgrelid = 'nui_audit_log'::regclass;
 
-BEGIN;
+-- Note: NO explicit BEGIN;/COMMIT; — under `psql -v ON_ERROR_STOP=1` an
+-- explicit transaction would abort the whole permissions sequence on the
+-- first hiccup, leaving REVOKEs/GRANTs partially applied in an inconsistent
+-- state. Every individual REVOKE/GRANT/ALTER/CREATE below is idempotent
+-- (REVOKE-then-REVOKE is a no-op; CREATE EXTENSION IF NOT EXISTS handles
+-- re-runs; ALTER TABLE OWNER TO is idempotent at the privilege layer).
+-- (A2.T3 Commit 0 fix.)
 
 -- Step 1: pgcrypto (idempotent)
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -41,10 +47,22 @@ ALTER TABLE nui_audit_log
   ADD COLUMN IF NOT EXISTS row_hash  TEXT,
   ADD COLUMN IF NOT EXISTS prev_hash TEXT;
 
--- Step 7: Amendment integrity constraint
-ALTER TABLE nui_audit_log
-  ADD CONSTRAINT chk_amendment_has_orig
-  CHECK (action != 'audit_amendment' OR orig_id IS NOT NULL);
+-- Step 7: Amendment integrity constraint (A2.T3 Commit 5 fix: wrapped in
+-- existence guard because ALTER TABLE ADD CONSTRAINT lacks IF NOT EXISTS
+-- syntax in PG < 16, and ON_ERROR_STOP=1 surfaces the re-apply error).
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_amendment_has_orig'
+          AND conrelid = 'nui_audit_log'::regclass
+    ) THEN
+        ALTER TABLE nui_audit_log
+          ADD CONSTRAINT chk_amendment_has_orig
+          CHECK (action != 'audit_amendment' OR orig_id IS NOT NULL);
+    END IF;
+END
+$$;
 
 -- Step 8: Index for amendment lookups
 CREATE INDEX IF NOT EXISTS idx_audit_amendments
@@ -86,7 +104,10 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER aaa_compute_audit_hash
+-- A2.T3 Commit 5 fix: CREATE OR REPLACE TRIGGER (PG 14+) for idempotency
+-- under ON_ERROR_STOP=1 re-apply. The original CREATE TRIGGER errors when
+-- the trigger already exists.
+CREATE OR REPLACE TRIGGER aaa_compute_audit_hash
   BEFORE INSERT ON nui_audit_log
   FOR EACH ROW EXECUTE FUNCTION compute_audit_hash();
 
@@ -117,4 +138,4 @@ LEFT JOIN LATERAL (
 ) amend ON true
 WHERE a.action != 'audit_amendment';
 
-COMMIT;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('35_audit_log_immutability.sql', 'a9e6a76fdc1c2eaeeeeacc9d13c20659') ON CONFLICT DO NOTHING;

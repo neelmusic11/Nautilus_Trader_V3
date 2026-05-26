@@ -227,8 +227,12 @@ services:
   # ── Manager — FastAPI NautilusUI V3 dashboard ─────────────────────────────
   manager:
     build:
-      context: ./nui
-      dockerfile: manager/Dockerfile
+      # Repo-root build context so the Dockerfile can COPY alembic/ (which
+      # lives at the repo root, not under nui/) for A2.T3 / AUD-023's
+      # boot-time assert_alembic_at_head() (needs alembic.ini +
+      # versions/*.py baked into the image, not bind-mounted from host).
+      context: .
+      dockerfile: nui/manager/Dockerfile
     image: nt-v3-manager:latest
     container_name: nt-v3-manager
     restart: unless-stopped

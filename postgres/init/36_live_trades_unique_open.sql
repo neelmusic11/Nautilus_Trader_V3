@@ -89,3 +89,5 @@ BEGIN
             WHERE status = 'open';
     END IF;
 END $$;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('36_live_trades_unique_open.sql', 'ef67737cf5054c8b36fd656b1bd5dce4') ON CONFLICT DO NOTHING;

@@ -76,3 +76,5 @@ CREATE INDEX IF NOT EXISTS idx_lt_direction
 
 GRANT SELECT, INSERT, UPDATE ON live_trades TO trading_ops_writer;
 GRANT SELECT, INSERT, UPDATE ON live_trades TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('13_nui_consolidation.sql', '9436aa2354ccfcc0bdc0392fcf866599') ON CONFLICT DO NOTHING;

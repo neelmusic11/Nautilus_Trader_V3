@@ -46,3 +46,5 @@ CREATE TABLE IF NOT EXISTS ab_test_results (
 
 CREATE INDEX IF NOT EXISTS idx_ab_test_test_arm
     ON ab_test_results (test_id, arm, strategy_id);
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('06_ml_tables.sql', '13377040906b3f998ad47b3bcde006cd') ON CONFLICT DO NOTHING;

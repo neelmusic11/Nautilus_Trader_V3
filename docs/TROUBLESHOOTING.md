@@ -31,6 +31,7 @@
 15. [Strategy boot-time issues (Binance demo API)](#15-strategy-boot-time-issues-binance-demo-api)
 16. [Market-cap data updater issues](#16-market-cap-data-updater-issues)
 17. [DSN resolution failures](#17-dsn-resolution-failures)
+18. [Alembic / schema_migrations ledger (A2.T3)](#18-alembic--schema_migrations-ledger-a2t3)
 
 ---
 
@@ -1402,3 +1403,177 @@ Fix:     Use the [hostname] prefix in the error to identify the failing
          the canonical reference for which env var + secret each service
          is supposed to have.
 ```
+
+## 18. Alembic / schema_migrations ledger (A2.T3)
+
+Failures introduced by AUD-021 + AUD-023 closure (commits c350344, 227ef26,
+fb5694a, a8a67b7). The manager refuses to serve traffic if the DB's
+`alembic_version.version_num` differs from the head bundled in the manager
+image; this section covers the three operator-facing states and their
+recovery commands.
+
+### Manager exits with `[alembic] alembic_version table empty`
+
+```
+RuntimeError: [alembic] alembic_version table empty — first-run state
+after A2.T3 deploy. Run `./scripts/init-db.sh` from the repo root so
+postgres/init/02c_alembic_baseline_stamp.sql applies; the 'stamp
+001_baseline' row will then exist and the manager will boot.
+(expected_head='001_baseline')
+```
+
+Case A of `assert_alembic_at_head()`. The DB pre-dates A2.T3 — the
+`alembic_version` table is either missing entirely or empty. Happens
+exactly once per cluster, the first time a manager image with
+A2.T3 boots against a previously-bootstrapped PG volume.
+
+```
+Cause:   postgres/init/02c_alembic_baseline_stamp.sql wasn't applied yet.
+         The postgres docker entrypoint only runs init/*.sql on FIRST
+         volume boot; existing clusters keep the old init state until
+         init-db.sh re-applies the new files.
+Fix:     1. cd <repo-root>
+         2. ./scripts/init-db.sh
+            (re-applies all 37 init files; only 00a_/02b_/02c_ have any
+            real effect against an existing-schema cluster — the rest
+            are idempotent no-ops under their IF NOT EXISTS guards.)
+         3. docker compose up -d --force-recreate manager
+            Boot now finds alembic_version='001_baseline' and proceeds.
+```
+
+### Manager exits with `[alembic] DB head '<X>' is unknown to this manager image`
+
+```
+RuntimeError: [alembic] DB head '002_foo' is unknown to this manager
+image (expected_head='001_baseline'). The manager image appears to have
+rolled back past the DB's current migration. Either roll the image
+FORWARD again, or run `alembic -c /app/alembic/alembic.ini downgrade
+001_baseline` to intentionally regress the DB.
+```
+
+Case B. The manager image was rolled back to a version that doesn't
+include the migration the DB has already applied. Common causes: pinned
+manager tag rolled back without an `alembic downgrade`; deploy of an
+older image during incident response.
+
+```
+Cause:   Manager image is behind DB's current alembic_version. Image
+         knows revisions {001_baseline}; DB head is e.g. 002_foo.
+         The manager refuses to serve because schema may have a NOT
+         NULL column / new index / new constraint that the older code
+         doesn't understand.
+Fix:     Two paths — DO NOT mix them:
+
+         A) Roll the image forward (preferred — preserves DB state):
+            docker compose pull manager     # or rebuild from newer source
+            docker compose up -d --force-recreate manager
+
+         B) Intentionally regress the DB (rare — destroys schema work):
+            docker compose exec manager alembic \
+              -c /app/alembic/alembic.ini downgrade 001_baseline
+            # then restart manager.
+            WARNING: B drops any data added BY the rolled-back schema
+            (e.g. a new NOT NULL column gets dropped, taking its values).
+            Use only if you're SURE no prod data depends on the new schema.
+```
+
+### Manager exits with `[alembic] DB head '001_baseline' != expected '002_foo'`
+
+```
+RuntimeError: [alembic] DB head '001_baseline' != expected '002_foo'.
+Run `alembic -c /app/alembic/alembic.ini upgrade head` before starting
+the manager (or run `./scripts/init-db.sh` if you're on a fresh-volume
+bootstrap).
+```
+
+Case C. Manager image is AHEAD of the DB — typical of a deploy where the
+operator pushed a new manager image with a `002_*.py` migration but forgot
+to apply the migration to prod.
+
+```
+Cause:   Manager image bundles a newer Alembic head than the DB has.
+         Deploy ordering inverted (image first, migration second).
+Fix:     1. docker compose exec manager alembic \
+              -c /app/alembic/alembic.ini upgrade head
+         2. docker compose restart manager
+            (Or, on a fresh-volume bootstrap: ./scripts/init-db.sh.)
+         3. Update the deploy runbook so future PRs apply migrations
+            BEFORE rolling the manager image.
+```
+
+### `./scripts/init-db.sh` exits non-zero with a psql error
+
+The `ON_ERROR_STOP=1` hardening (AUD-021 closure) means any failing
+init file now halts the script loudly. The pre-A2.T3 behaviour was to
+swallow these errors silently.
+
+```
+Symptom:   ERROR:  syntax error at or near "TABL"
+           FAILED: 38_my_new_feature.sql (exit non-zero — see psql output above)
+           Fix the file and re-run init-db.sh, OR pass
+           --skip-file 38_my_new_feature.sql to bypass.
+
+Cause:    A new init file has a syntax error, or an old init file has
+          a non-idempotent statement that re-fires under ON_ERROR_STOP=1
+          (Commit 0 of A2.T3 fixed 6 of these — if you see a new one,
+          report it).
+Fix:      Option A (preferred — fix the file):
+          1. Read the psql error and fix postgres/init/<NN_name.sql>
+          2. ./scripts/init-db.sh
+
+          Option B (emergency — skip the broken file):
+          1. ./scripts/init-db.sh --skip-file <NN_name.sql>
+             (Use only if the file is non-critical for service boot;
+             schema_migrations will be missing that file's row.)
+          2. File a follow-up ticket to fix the underlying bug.
+```
+
+### `pytest tests/test_schema_migrations_drift.py` fails locally
+
+```
+Symptom:  tail INSERT's checksum is 'abc123', but md5(body) is 'def456'.
+          Run scripts/sync_schema_migrations_checksums.sh to refresh.
+
+Cause:    Someone edited an init file without running the sync script
+          (the pre-commit hook should auto-run; missing hook means
+          either pre-commit isn't installed or the operator bypassed
+          --no-verify).
+Fix:      bash scripts/sync_schema_migrations_checksums.sh
+          git add postgres/init/*.sql
+          # commit; CI will pass.
+```
+
+### `alembic` cmd: `ModuleNotFoundError: No module named 'sdk'`
+
+The bundled `alembic/env.py` imports `sdk.dsn.resolve_dsn` to set the
+sqlalchemy.url. If you run `alembic` from outside the manager container
+or repo root, the path bootstrap can't find `sdk/`.
+
+```
+Cause:    sys.path doesn't include /app/sdk (inside container) or
+          <repo>/nui/sdk (host).
+Fix:      Run from one of the two known-good contexts:
+          A) Inside the manager container:
+             docker compose exec manager alembic -c /app/alembic/alembic.ini current
+          B) From the repo root on host (less common):
+             cd <repo-root>
+             alembic -c alembic/alembic.ini current
+             (Requires alembic + sqlalchemy + canonical sdk.dsn deps
+             installed in your host venv.)
+```
+
+### PG volume restored from pre-A2.T3 pgBackRest backup
+
+The restored cluster has neither `alembic_version` nor `schema_migrations`.
+Manager boot fails with Case A.
+
+```
+Cause:    Backup pre-dates A2.T3.
+Fix:      1. Verify postgres container is up + healthy.
+          2. ./scripts/init-db.sh
+             (re-applies all 37 init files; the IF NOT EXISTS guards
+             across 32/37 idempotent files no-op against existing data,
+             the new ledger files populate fresh.)
+          3. docker compose restart manager.
+```
+

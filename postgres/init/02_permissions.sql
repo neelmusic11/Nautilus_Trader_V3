@@ -37,3 +37,5 @@ REVOKE UPDATE, DELETE ON capital_pool_log FROM strategy_user;
 -- A/B test results: append-only — outcomes must not be edited after logging.
 -- EKF states: UPDATE is permitted (checkpoint overwrites on each fill).
 REVOKE DELETE ON ab_test_results FROM strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('02_permissions.sql', '7def3ea92a577e2b469fb4efe41a1fd7') ON CONFLICT DO NOTHING;

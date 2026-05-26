@@ -95,3 +95,5 @@ BEGIN
 END $$;
 GRANT SELECT, INSERT ON candles, candles_5m, funding_rates, market_caps, instruments TO marketdata_writer;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO marketdata_writer;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('10_marketdata_schema.sql', '57442fc09339732e49df3356fa207bfa') ON CONFLICT DO NOTHING;

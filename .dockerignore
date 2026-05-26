@@ -3,3 +3,12 @@
 !runner/**
 !nautilus_core/
 !nautilus_core/**
+# A2.T3 / AUD-023 (2026-05-26): manager image's build context was widened
+# from ./nui to . (repo root) so the Dockerfile can COPY alembic/
+# alongside nui/manager/. Add both to the allowlist. Other Dockerfiles
+# (runner, ops/*) keep their narrow per-service contexts; this allowlist
+# only matters when an image uses context: . at the repo root.
+!nui/
+!nui/**
+!alembic/
+!alembic/**

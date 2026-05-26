@@ -28,3 +28,5 @@ INSERT INTO capital_pool (pool_id, strategy_id, allocated_usdt, max_usdt, priori
 VALUES
     ('main', 'fra_cnc_p1', 0, 4800.0, 2)
 ON CONFLICT (pool_id, strategy_id) DO NOTHING;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('03_capital_pool_seed.sql', 'dc9ff0a355bd080a3bc7c044d09c14ca') ON CONFLICT DO NOTHING;
