@@ -25,6 +25,7 @@ INIT_SQL    = REPO / "postgres" / "init" / "00_cluster_config.sql"
 APPLY_SH    = REPO / "scripts" / "apply_pg_cluster_config.sh"
 PG_ENDPOINTS = REPO / "nui" / "manager" / "pg_endpoints.py"
 MANAGER_PY   = REPO / "nui" / "manager" / "manager.py"
+ADMIN_PY     = REPO / "nui" / "manager" / "routers" / "admin.py"
 
 
 # ── INT-013A ────────────────────────────────────────────────────────────── #
@@ -113,28 +114,31 @@ def test_013b_manager_starts_watchdog():
 
 
 def test_013b_pool_stats_endpoint_present():
-    body = MANAGER_PY.read_text()
-    assert '/api/v1/admin/pool-stats' in body, "operator-facing pool stats endpoint required"
+    # /api/v1/admin/pool-stats moved to routers/admin.py in A3.T1.2a.
+    body = ADMIN_PY.read_text()
+    assert '/pool-stats' in body, "operator-facing pool stats endpoint required"
     assert "admin_pool_stats" in body or "pool_stats" in body
 
 
 # ── INT-013C ────────────────────────────────────────────────────────────── #
+# pg_backup handler moved to nui/manager/routers/admin.py in A3.T1.2b.  All
+# INT-013C source-greps now target ADMIN_PY rather than MANAGER_PY.
 
 def test_013c_pg_dump_advisory_lock():
-    body = MANAGER_PY.read_text()
+    body = ADMIN_PY.read_text()
     assert "pg_try_advisory_lock" in body, "INT-013C requires advisory-lock skip-if-running"
     assert "pg_advisory_unlock" in body, "advisory lock must be released in finally"
 
 
 def test_013c_pg_dump_lock_wait_timeout():
-    body = MANAGER_PY.read_text()
+    body = ADMIN_PY.read_text()
     assert "--lock-wait-timeout=120000" in body, (
         "INT-013C: pg_dump must use --lock-wait-timeout=120000 to fail fast under contention"
     )
 
 
 def test_013c_pg_dump_wall_clock_30min():
-    body = MANAGER_PY.read_text()
+    body = ADMIN_PY.read_text()
     # The new timeout is 1800 (30 min), up from 600 (10 min).
     # Match the specific call: communicate(timeout=1800)
     assert re.search(r"communicate\s*\(\s*timeout\s*=\s*1800\s*\)", body), (
@@ -143,7 +147,7 @@ def test_013c_pg_dump_wall_clock_30min():
 
 
 def test_013c_pg_dump_skip_returns_409():
-    body = MANAGER_PY.read_text()
+    body = ADMIN_PY.read_text()
     # The skip-if-running path must return 409 Conflict so callers can treat
     # it as "another backup is already running" rather than a real failure.
     assert re.search(r"HTTPException\s*\(\s*409", body), (

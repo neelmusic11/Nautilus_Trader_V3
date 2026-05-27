@@ -54,11 +54,13 @@ this module loads.
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import json
 import time
 import struct
+import tarfile
 import subprocess
 import shutil
 import tempfile
@@ -66,6 +68,10 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 from typing import Optional, Annotated
+from urllib.parse import urlparse, unquote
+
+import psycopg2
+import psycopg2.extras
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, Path as FPath
 from fastapi.responses import StreamingResponse
@@ -74,6 +80,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 from nui.manager.auth import (
     security,
     _SESSION_COOKIE,
+    _ACCESS_TOKEN_TTL,
+    _REFRESH_TOKEN_TTL,
     require_csrf_token,
 )
 
@@ -444,3 +452,713 @@ def restart_manager(_=Depends(_require_authed_local), _csrf=Depends(require_csrf
     threading.Thread(target=_exit_later, daemon=True).start()
     return Response(status_code=202, content='{"status":"restart_queued"}',
                     media_type="application/json")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Batch 3 — Logs archive + PG admin (vacuum/backup/migrate) + kill_switch reset
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/logs/archive")
+def archive_logs(
+    hours: int = Query(24, ge=1, le=168),
+    _=Depends(_require_authed_local),
+):
+    """Stream a tar.gz of recent container logs for every strategy + manager."""
+    from nui.manager import manager as _mgr
+    # since-window is intentionally not passed to docker because the tail-based
+    # endpoint already bounds output (matches pre-carve behaviour: ``hours`` is
+    # the API contract, output is bounded to tail=5000 per container).
+    code, raw = _mgr._docker_request("GET", "/containers/json?all=0")
+    if code != 200:
+        raise HTTPException(502, f"docker proxy returned {code}")
+    containers = json.loads(raw or "[]")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for c in containers:
+            name = (c.get("Names") or [""])[0].lstrip("/")
+            if not name:
+                continue
+            try:
+                url = f"/containers/{name}/logs?stdout=1&stderr=1&timestamps=1&tail=5000"
+                _, logs = _mgr._docker_request("GET", url, timeout=30)
+                # Strip multiplex framing
+                decoded = []
+                off = 0
+                while off + 8 <= len(logs):
+                    sz = struct.unpack_from(">I", logs, off + 4)[0]
+                    off += 8
+                    if off + sz > len(logs):
+                        break
+                    decoded.append(logs[off:off+sz].decode("utf-8", errors="replace"))
+                    off += sz
+                data = ("".join(decoded)).encode("utf-8")
+                info = tarfile.TarInfo(name=f"{name}.log")
+                info.size = len(data)
+                info.mtime = int(time.time())
+                tar.addfile(info, io.BytesIO(data))
+            except Exception as e:
+                _mgr.log.warning(f"[logs-archive] {name}: {e}")
+                continue
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="nautilus_logs_{int(time.time())}.tar.gz"'}
+    )
+
+
+@router.post("/pg/vacuum")
+def pg_vacuum(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    """Run VACUUM ANALYZE on hot tables (live_trades, order_events, fills).
+
+    Autocommit required for VACUUM. Runs synchronously — typically completes
+    in a few seconds for normal-sized tables.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(503, "PostgreSQL not configured")
+    tables = ["live_trades", "order_events", "fills"]
+    ran = []
+    errs = []
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            pg_conn.set_isolation_level(0)  # AUTOCOMMIT
+            with pg_conn.cursor() as cur:
+                for t in tables:
+                    try:
+                        cur.execute(f"VACUUM ANALYZE {t}")
+                        ran.append(t)
+                    except Exception as e:
+                        errs.append({"table": t, "error": str(e)})
+    except Exception as e:
+        raise HTTPException(500, f"vacuum failed: {e}")
+    _mgr._audit_v3("pg_vacuum", target=",".join(ran),
+                   result="success" if not errs else "partial",
+                   actor=_.get("sub", "web_ui"))
+    return {"vacuumed": ran, "errors": errs}
+
+
+@router.post("/pg/backup")
+def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    """Write a pg_dump snapshot to /backups/.
+
+    Item 51-C/c (2026-04-26): manager image now ships pg_dump
+    (postgresql-client added to Dockerfile). /backups is a host bind-
+    mount so the dump persists across manager restarts and can be
+    fetched off-host. Resolves DSN from secret file when env override
+    is absent — the Docker secrets layout was the reason the original
+    endpoint always 503'd.
+    """
+    from nui.manager import manager as _mgr
+
+    def _resolve_dsn() -> str:
+        for env_key in ("POSTGRES_DSN", "TRADING_OPS_DSN"):
+            v = (os.environ.get(env_key) or "").strip()
+            if v:
+                return v
+        for env_key in ("POSTGRES_DSN_FILE", "TRADING_OPS_DSN_FILE"):
+            p = (os.environ.get(env_key) or "").strip()
+            if p:
+                try:
+                    return open(p).read().strip()
+                except OSError:
+                    continue
+        return ""
+
+    dsn = _resolve_dsn()
+    if not dsn:
+        raise HTTPException(503, "no POSTGRES_DSN configured")
+    backup_dir = os.environ.get("NAUTILUS_BACKUP_DIR", "/backups")
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(500, f"cannot create backup dir: {e}")
+    ts = int(time.time())
+    fname = f"nautilus_pg_{ts}.dump"
+    path = os.path.join(backup_dir, fname)
+    # Parse DSN so we can pass the password via the subprocess env (PGPASSWORD)
+    # instead of as an argv element. argv is visible to anyone with read access
+    # to /proc/<pid>/cmdline; env of a child is only readable by root/owner —
+    # tighter blast radius.
+    try:
+        u = urlparse(dsn)
+    except ValueError as e:
+        raise HTTPException(500, f"invalid DSN: {e}")
+    if u.scheme not in ("postgres", "postgresql"):
+        raise HTTPException(500, f"unsupported DSN scheme: {u.scheme!r}")
+    pg_host = u.hostname or ""
+    pg_port = str(u.port or 5432)
+    pg_user = unquote(u.username or "")
+    pg_password = unquote(u.password or "")
+    pg_db = (u.path or "/").lstrip("/")
+    if not (pg_host and pg_user and pg_db):
+        raise HTTPException(500, "DSN missing host/user/database")
+    pg_env = {**os.environ}
+    if pg_password:
+        pg_env["PGPASSWORD"] = pg_password
+    # INT-013C + INT-013-FOLLOWUP-2 (C-1 from review): hold the advisory lock
+    # on a DEDICATED psycopg2 connection — NOT a pooled checkout. Pre-fix the
+    # 32-slot pool was pinned for up to 30 min during a backup, AND the
+    # per-checkout SET statement_timeout=60s would fire on the eventual
+    # pg_advisory_unlock and leak the lock (rollback does NOT release session
+    # advisory locks). Dedicated conn means the dump cannot starve the pool
+    # nor leak locks back into it.
+    BACKUP_ADVISORY_KEY = 8096_8096
+
+    # Resolve DSN — same path the pool uses, but we connect fresh so we can
+    # override session settings without touching pool conns.
+    from nui.manager.db import get_db_dsn
+    try:
+        _backup_dsn = get_db_dsn()
+    except Exception as exc:
+        raise HTTPException(500, f"backup DSN resolution failed: {exc}")
+
+    _backup_conn = None
+    try:
+        try:
+            _backup_conn = psycopg2.connect(_backup_dsn, connect_timeout=5)
+            _backup_conn.autocommit = True   # advisory lock held for the session
+        except Exception as exc:
+            raise HTTPException(503, f"backup conn failed: {exc}")
+
+        # Disable the per-role 60 s statement_timeout for THIS session only.
+        # Long lock_timeout is fine; the actual pg_dump runs as a subprocess
+        # over its own DB conn, so the session timeout here would only ever
+        # affect the unlock call.
+        with _backup_conn.cursor() as _lc:
+            _lc.execute("SET statement_timeout = 0; SET lock_timeout = 0")
+            _lc.execute("SELECT pg_try_advisory_lock(%s)", (BACKUP_ADVISORY_KEY,))
+            got_lock = bool(_lc.fetchone()[0])
+        if not got_lock:
+            _mgr._audit_v3("pg_backup_skipped", target=fname, detail="another backup in progress", actor=_.get("sub", "web_ui"))
+            raise HTTPException(409, "another pg_dump is in progress; skipping")
+
+        try:
+            cmd = [
+                "pg_dump",
+                "--host", pg_host,
+                "--port", pg_port,
+                "--username", pg_user,
+                "--dbname", pg_db,
+                "--format=custom",
+                "--compress=6",
+                "--no-password",
+                # INT-013C: fail fast if locks aren't available within 120s
+                # instead of queueing forever behind operator DDL.
+                "--lock-wait-timeout=120000",
+            ]
+            with open(path, "wb") as fh:
+                p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
+                # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
+                # to accommodate larger DBs while still bounded).
+                _, err = p.communicate(timeout=1800)
+                if p.returncode != 0:
+                    raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
+        finally:
+            # Best-effort unlock; even if it fails, closing the connection
+            # below will release the session-scoped advisory lock.
+            try:
+                with _backup_conn.cursor() as _lc2:
+                    _lc2.execute("SELECT pg_advisory_unlock(%s)", (BACKUP_ADVISORY_KEY,))
+            except Exception as exc:
+                _mgr.log.warning(f"[pg_backup] advisory_unlock failed (closing conn anyway): {exc}")
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(500, "pg_dump not found in PATH (install postgresql-client in image)")
+    except Exception as e:
+        try: os.remove(path)
+        except OSError: pass
+        raise HTTPException(500, f"backup failed: {e}")
+    finally:
+        # INT-013-FOLLOWUP-2 (C-1): always close the dedicated backup conn so
+        # the session-scoped advisory lock is released even on exception.
+        if _backup_conn is not None:
+            try: _backup_conn.close()
+            except Exception: pass
+    size = os.path.getsize(path)
+    _mgr._audit_v3("pg_backup", target=fname, detail=f"{size} bytes", actor=_.get("sub", "web_ui"))
+    return {"filename": fname, "path": path, "size": size}
+
+
+@router.post("/pg/migrate")
+def pg_migrate(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    """Re-apply PG init SQL files idempotently.
+
+    Reads the init SQL files from /app/db/pg_init/ and executes them in order.
+    All SQL uses ``CREATE ... IF NOT EXISTS`` so it is safe to re-run.
+    """
+    from nui.manager import manager as _mgr
+    applied = []
+    errs = []
+    if _mgr._pg_conn is None:
+        return {"applied": [], "errors": [{"file": "pg_conn", "error": "PG pool not initialised"}]}
+    pg_init_dir = Path("/app/db/pg_init")
+    if pg_init_dir.exists():
+        for f in sorted(pg_init_dir.glob("*.sql")):
+            try:
+                with _mgr._pg_conn.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(f.read_text())  # full file — PG parses dollar-quoting natively
+                    conn.commit()
+                applied.append(f"pg:{f.name}")
+            except Exception as e:
+                errs.append({"file": f"pg:{f.name}", "error": str(e)[:200]})
+    else:
+        errs.append({"file": "pg_init_dir", "error": f"{pg_init_dir} not found"})
+    _mgr._audit_v3("pg_migrate", target=",".join(applied),
+                   result="success" if not errs else "partial",
+                   actor=_.get("sub", "web_ui"))
+    return {"applied": applied, "errors": errs}
+
+
+@router.post("/kill_switch/reset")
+def reset_kill_switch_flag(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    """Reset every strategy's risk state from HALTED/REDUCING back to ACTIVE."""
+    from nui.manager import manager as _mgr
+    with _mgr.get_db() as db:
+        rows = db.execute("SELECT id FROM strategies").fetchall()
+    enqueued = []
+    for r in rows:
+        sid = r["id"]
+        try:
+            _mgr._queue_command(sid, "set_risk_state", {"state": "ACTIVE"})
+            enqueued.append(sid)
+        except Exception as e:
+            _mgr.log.warning(f"[kill-reset] {sid}: {e}")
+    _mgr._audit_v3("reset_kill_switch", target=",".join(enqueued), actor=_.get("sub", "web_ui"))
+    return {"reset": enqueued, "count": len(enqueued)}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Batch 4 — Dashboard-backing endpoints:
+# session, nui_metadata (GET/POST), datafeeds, sse_clients, pg_subscribers
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/session")
+def admin_session(_=Depends(_require_authed_local)):
+    """Return the current authenticated session info — used by V3 SessionChip.
+
+    Role is hardcoded to 'operator' (single-user system). Timeout comes from
+    JWT TTL constants. Because we authenticate via an HttpOnly cookie, the UI
+    calls this instead of trying to parse the JWT client-side.
+    """
+    return {
+        "user":              "operator",
+        "role":              "operator",
+        "login_at_ms":       int(time.time() * 1000),   # session re-verified now
+        "last_activity_ms":  int(time.time() * 1000),
+        "access_ttl_s":      _ACCESS_TOKEN_TTL,
+        "refresh_ttl_s":     _REFRESH_TOKEN_TTL,
+        "csrf_ok":           True,
+        "mfa_ok":            False,
+    }
+
+
+@router.get("/nui_metadata")
+def admin_nui_metadata(_=Depends(_require_authed_local)):
+    """System-wide nui_metadata table — merges metadata rows whose strategy_id
+    is ``__system__`` (global settings) into one list. Also surfaces high-value
+    keys that the V3 MetadataTab displays.
+    """
+    from nui.manager import manager as _mgr
+    with _mgr.get_db() as db:
+        rows = db.execute(
+            "SELECT strategy_id, key, value, updated_at FROM metadata "
+            "WHERE strategy_id='__system__' "
+            "OR key IN ('schema_version','kill_switch','market_direction','maintenance_mode',"
+            "          'telegram_enabled','last_manual_recon','portfolio_stats_interval_s',"
+            "          'regime_classify_interval_h') "
+            "ORDER BY updated_at DESC"
+        ).fetchall()
+    editable_keys = {"kill_switch", "market_direction", "maintenance_mode",
+                     "telegram_enabled", "portfolio_stats_interval_s",
+                     "regime_classify_interval_h"}
+    out = []
+    for r in rows:
+        out.append({
+            "k":        r["key"],
+            "v":        r["value"],
+            "scope":    "system" if r["strategy_id"] == "__system__" else r["strategy_id"],
+            "updated":  int((r["updated_at"] or 0) * 1000),
+            "editable": r["key"] in editable_keys,
+        })
+    return {"metadata": out, "count": len(out)}
+
+
+@router.post("/nui_metadata/{key}")
+def set_nui_metadata(key: str, body: dict,
+                     _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    """Update or insert a system-wide metadata key."""
+    from nui.manager import manager as _mgr
+    value = body.get("value")
+    if value is None:
+        raise HTTPException(400, "value is required")
+    value = str(value)
+    with _mgr.get_db() as db:
+        db.execute(
+            "INSERT INTO metadata (strategy_id, key, value, updated_at) "
+            "VALUES ('__system__', ?, ?, ?) "
+            "ON CONFLICT(strategy_id, key) DO UPDATE "
+            "SET value=excluded.value, updated_at=excluded.updated_at",
+            (key, value, time.time()),
+        )
+        db.commit()
+    _mgr._audit_v3("set_nui_metadata", target=key, detail=value[:100], actor=_.get("sub", "web_ui"))
+    return {"key": key, "value": value}
+
+
+@router.get("/datafeeds")
+def admin_datafeeds(_=Depends(_require_authed_local)):
+    """Report freshness of core market-data feeds.
+
+    Uses the PG market-data pool if configured; otherwise returns best-effort
+    metadata from strategy ``last_data_ts`` fields.
+    """
+    from nui.manager import manager as _mgr
+    feeds: list[dict] = []
+    now = time.time()
+
+    # Per-strategy data freshness from last_data_ts on the strategies table.
+    with _mgr.get_db() as db:
+        rows = db.execute(
+            "SELECT id, last_data_ts, data_interval_s FROM strategies"
+        ).fetchall()
+    for r in rows:
+        last = r["last_data_ts"]
+        if last:
+            age_s = max(0, now - float(last))
+            expected = r["data_interval_s"] or 1800
+            status = "fresh" if age_s < expected * 2 else "stale"
+            feeds.append({
+                "feed":      f"{r['id']} · market data",
+                "lastFetchMs": int(float(last) * 1000),
+                "interval":  f"{expected}s",
+                "rows":      0,
+                "status":    status,
+                "ageS":      int(age_s),
+            })
+
+    # PG market-data candle counts (if pool available)
+    if _mgr._pg_marketdata_conn is not None:
+        try:
+            with _mgr._pg_marketdata_conn.connection() as pg_conn:
+                with pg_conn.cursor() as cur:
+                    try:
+                        cur.execute("SELECT COUNT(*), MAX(ts) FROM candles")
+                        count, latest = cur.fetchone()
+                        age_s = (now - latest.timestamp()) if latest else None
+                        feeds.append({
+                            "feed":        "PG candles (OHLCV)",
+                            "lastFetchMs": int(latest.timestamp() * 1000) if latest else 0,
+                            "interval":    "varies",
+                            "rows":        int(count or 0),
+                            "status":      "fresh" if (age_s is not None and age_s < 21600) else "stale",
+                            "ageS":        int(age_s or 0),
+                        })
+                    except Exception:
+                        pass
+                    try:
+                        cur.execute("SELECT COUNT(*), MAX(timestamp) FROM funding_rates")
+                        count, latest = cur.fetchone()
+                        if latest:
+                            if hasattr(latest, "timestamp"):
+                                latest_ts = latest.timestamp()
+                            else:
+                                latest_ts = float(latest)
+                            age_s = now - latest_ts
+                            # 8h cadence — alert if older than 10h (one missed cycle)
+                            feeds.append({
+                                "feed":        "PG funding_rates",
+                                "lastFetchMs": int(latest_ts * 1000),
+                                "interval":    "8h",
+                                "rows":        int(count or 0),
+                                "status":      "fresh" if age_s < 36000 else "stale",
+                                "ageS":        int(age_s),
+                            })
+                    except Exception:
+                        pass
+        except Exception as exc:
+            _mgr.log.debug(f"[datafeeds] PG error: {exc}")
+
+    return {"feeds": feeds, "count": len(feeds), "checked_at_ms": int(now * 1000)}
+
+
+@router.get("/sse_clients")
+def admin_sse_clients(_=Depends(_require_authed_local)):
+    """Return live SSE subscriber list + per-topic event counters.
+
+    Uses the module-level registry we maintain in the SSE broadcaster.
+    """
+    from nui.manager import manager as _mgr
+    clients = []
+    topics = []
+    try:
+        # These globals are populated by the broadcaster; fall back to empty
+        reg = getattr(_mgr.app.state, "_sse_registry", None) or {"clients": [], "topics": {}}
+        for c in reg.get("clients", []):
+            clients.append({
+                "id":            c.get("id") or "unknown",
+                "ip":            c.get("ip") or "",
+                "ua":            c.get("ua") or "",
+                "connected_at":  int((c.get("connected_at") or 0) * 1000),
+                "sent":          int(c.get("sent") or 0),
+            })
+        raw_topics = reg.get("topics", {})
+        topic_iter = raw_topics.values() if isinstance(raw_topics, dict) else raw_topics
+        for t in topic_iter:
+            topics.append({
+                "topic":      t.get("topic") or "",
+                "evt_per_s":  float(t.get("evt_per_s") or 0),
+                "last_evt":   int((t.get("last_evt") or 0) * 1000),
+                "clients":    int(t.get("clients") or 0),
+            })
+    except Exception as exc:
+        _mgr.log.debug(f"[sse_clients] registry unavailable: {exc}")
+    return {"clients": clients, "topics": topics,
+            "count": len(clients), "topic_count": len(topics)}
+
+
+@router.get("/pg_subscribers")
+def admin_pg_subs(_=Depends(_require_authed_local)):
+    """Report PG writer threads + rows/min for the data pipeline panel.
+
+    Computes from recent rows in live_trades / order_events / fills over the
+    last 60 seconds. Cheap aggregate — acceptable for a 10s-poll dashboard.
+    """
+    from nui.manager import manager as _mgr
+    out = []
+    now = time.time()
+    if _mgr._pg_conn is None:
+        return {"subscribers": out, "count": 0, "_reason": "pg_not_configured"}
+    tables = [
+        ("live_trades_writer",  "live_trades",  "updated_at"),
+        ("order_events_writer", "order_events", "created_at"),
+        ("fills_writer",        "fills",        "created_at"),
+    ]
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                for name, tbl, ts_col in tables:
+                    try:
+                        cur.execute(
+                            f"SELECT COUNT(*), MAX({ts_col}) "
+                            f"FROM {tbl} WHERE {ts_col} > NOW() - INTERVAL '60 seconds'"
+                        )
+                        count, latest = cur.fetchone()
+                        last_write_s = int(now - latest.timestamp()) if latest else 9999
+                        out.append({
+                            "name":         name,
+                            "state":        "running" if count and count > 0 else "idle",
+                            "last_write_s": last_write_s,
+                            "rows_per_min": int(count or 0),
+                        })
+                    except Exception as e:
+                        _mgr.log.debug(f"[pg_subs] {tbl}: {e}")
+                        out.append({"name": name, "state": "error",
+                                    "last_write_s": 9999, "rows_per_min": 0})
+    except Exception as exc:
+        _mgr.log.debug(f"[pg_subs] connection error: {exc}")
+    return {"subscribers": out, "count": len(out)}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Batch 5 — System + DB stats + OrphanPanel
+# (system-stats, db-stats, orphans GET/mark-closed/purge)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/system-stats")
+def admin_system_stats(_=Depends(_require_authed_local)):
+    """Host-level resource snapshot: cpu, ram, disk, load, uptime."""
+    try:
+        import psutil
+        vm   = psutil.virtual_memory()
+        disk = psutil.disk_usage("/")
+        load = psutil.getloadavg()
+        boot = psutil.boot_time()
+        return {
+            "ts":          time.time(),
+            "cpu_pct":     psutil.cpu_percent(interval=0.1),
+            "ram_pct":     vm.percent,
+            "ram_used_mb": round(vm.used / 1e6),
+            "ram_total_mb":round(vm.total / 1e6),
+            "disk_pct":    disk.percent,
+            "disk_used_gb":round(disk.used / 1e9, 1),
+            "disk_total_gb":round(disk.total / 1e9, 1),
+            "load_1m":     round(load[0], 2),
+            "load_5m":     round(load[1], 2),
+            "uptime_s":    int(time.time() - boot),
+        }
+    except ImportError:
+        return {"ts": time.time(), "_note": "psutil not installed"}
+    except Exception as exc:
+        return {"ts": time.time(), "_error": str(exc)}
+
+
+@router.get("/db-stats")
+def admin_db_stats(_=Depends(_require_authed_local)):
+    """PG connection count, live_trades totals, schema version."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        return {"ts": time.time(), "_reason": "pg_not_configured"}
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                # Connection count from pg_stat_activity
+                cur.execute(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                )
+                conn_count = cur.fetchone()[0] or 0
+
+                # Max connections from pg_settings
+                cur.execute("SELECT setting::int FROM pg_settings WHERE name='max_connections'")
+                max_conn = cur.fetchone()[0] or 100
+
+                # live_trades open/closed
+                cur.execute(
+                    "SELECT "
+                    "  COUNT(*) FILTER (WHERE status IN ('open','active')) AS open_count,"
+                    "  COUNT(*) FILTER (WHERE status NOT IN ('open','active') AND status IS NOT NULL) AS closed_count"
+                    " FROM live_trades"
+                )
+                row = cur.fetchone()
+                open_count   = row[0] or 0
+                closed_count = row[1] or 0
+
+        # Schema version from SQLite nui_metadata (faster than PG for this)
+        schema_ver = "—"
+        with _mgr.get_db() as db:
+            r = db.execute(
+                "SELECT value FROM metadata WHERE strategy_id='__system__' AND key='schema_version'"
+            ).fetchone()
+            if r:
+                schema_ver = r["value"]
+
+        return {
+            "ts":           time.time(),
+            "conn_count":   conn_count,
+            "max_conn":     max_conn,
+            "open_trades":  open_count,
+            "closed_trades":closed_count,
+            "schema_version": schema_ver,
+        }
+    except Exception as exc:
+        _mgr.log.debug(f"[db-stats] {exc}")
+        return {"ts": time.time(), "_error": str(exc)}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# P3-4: OrphanPanel — list / mark-closed / purge orphan live_trades rows
+# ─────────────────────────────────────────────────────────────────────────────
+# Three classes of orphan surfaced to operators:
+#   1. status='closed_orphan'         — already auto-closed by pg_healer
+#   2. status='open' AND nt_position_id IS NULL — legacy pre-migration rows
+#   3. status='open' older than stale_hours with no recent activity — suspects
+# Operators can mark-closed (soft, reversible via DB) or purge (DELETE; guarded).
+
+@router.get("/orphans")
+def list_orphans(
+    stale_hours: int = Query(default=24, ge=1, le=720),
+    limit: int = Query(default=500, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Return orphan candidate rows. See module docstring for classifications."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT id, strategy_id, nt_position_id, symbol, pos_dir,
+                           status, entry_ts, exit_ts, entry_price, qty
+                    FROM live_trades
+                    WHERE status = 'closed_orphan'
+                       OR (status = 'open' AND nt_position_id IS NULL)
+                       OR (status = 'open' AND entry_ts IS NOT NULL
+                           AND entry_ts < now() - (%s || ' hours')::interval)
+                    ORDER BY COALESCE(exit_ts, entry_ts) DESC NULLS LAST
+                    LIMIT %s
+                    """,
+                    (str(stale_hours), limit),
+                )
+                rows = cur.fetchall()
+        out = []
+        for r in rows:
+            kind = ("closed_orphan"  if r["status"] == "closed_orphan"
+                    else "legacy_null" if r["nt_position_id"] is None
+                    else "stale_open")
+            out.append({**dict(r), "orphan_kind": kind})
+        return {"ts": time.time(), "orphans": out, "count": len(out)}
+    except Exception as exc:
+        _mgr.log.error(f"[orphans] list failed: {exc}")
+        raise HTTPException(status_code=500, detail="Orphan list query failed")
+
+
+@router.post("/orphans/mark-closed")
+def mark_orphans_closed(body: dict,
+                        _=Depends(_require_authed_local),
+                        _csrf=Depends(require_csrf_token)):
+    """Set status='closed_orphan' + exit_ts=now() on the given open rows."""
+    from nui.manager import manager as _mgr
+    ids = body.get("ids") or []
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "ids (non-empty list) required")
+    try:
+        ids = [int(i) for i in ids]
+    except (TypeError, ValueError):
+        raise HTTPException(422, "ids must all be integers")
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE live_trades SET status='closed_orphan', exit_ts=now() "
+                    "WHERE id = ANY(%s) AND status='open'",
+                    (ids,),
+                )
+                updated = cur.rowcount or 0
+        _mgr._audit_v3("orphan_mark_closed", f"ids={ids}", "success", f"updated={updated}", actor=_.get("sub", "web_ui"))
+        return {"ts": time.time(), "updated": updated}
+    except Exception as exc:
+        _mgr.log.error(f"[orphans] mark-closed failed: {exc}")
+        raise HTTPException(status_code=500, detail="Mark-closed failed")
+
+
+@router.post("/orphans/purge")
+def purge_orphans(body: dict,
+                  _=Depends(_require_authed_local),
+                  _csrf=Depends(require_csrf_token)):
+    """Hard DELETE of closed_orphan rows. Requires {confirm: true} + ids list.
+
+    Safety: refuses to delete rows still in status='open'. Operators must
+    mark-closed first (two-step workflow prevents accidental data loss).
+    """
+    from nui.manager import manager as _mgr
+    ids     = body.get("ids") or []
+    confirm = bool(body.get("confirm"))
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "ids (non-empty list) required")
+    if not confirm:
+        raise HTTPException(400, "confirm: true required to purge")
+    try:
+        ids = [int(i) for i in ids]
+    except (TypeError, ValueError):
+        raise HTTPException(422, "ids must all be integers")
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM live_trades "
+                    "WHERE id = ANY(%s) AND status = 'closed_orphan'",
+                    (ids,),
+                )
+                deleted = cur.rowcount or 0
+        _mgr._audit_v3("orphan_purge", f"ids={ids}", "success", f"deleted={deleted}", actor=_.get("sub", "web_ui"))
+        return {"ts": time.time(), "deleted": deleted}
+    except Exception as exc:
+        _mgr.log.error(f"[orphans] purge failed: {exc}")
+        raise HTTPException(status_code=500, detail="Purge failed")
