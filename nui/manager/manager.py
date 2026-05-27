@@ -762,95 +762,10 @@ def _write_audit_log_standalone(action: str, actor: str = "web_ui",
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Public endpoints
-# ─────────────────────────────────────────────────────────────────────────────
-
-@app.get("/api/v1/ping")
-def ping():
-    return {"status": "pong"}
-
-
-@app.get("/api/v1/version")
-def version():
-    return {"version": API_VER}
-
-
-@app.get("/api/v1/health")
-def health():
-    """Public liveness probe (no auth). Used by:
-      * Docker HEALTHCHECK
-      * External monitors / load balancers
-      * Smoke tests
-
-    Authoritative subsystem health snapshot is at /api/v1/admin/health
-    (auth-gated, returns per-subsystem detail).
-    """
-    return {
-        "status": "ok",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "version": API_VER,
-    }
-
-
-@app.get("/api/v1/healthz")
-def healthz():
-    """No-auth liveness + readiness probe. Used by Docker HEALTHCHECK.
-    Returns 200 only when _db_change_broadcaster successfully polled PG
-    within the last 30 seconds. Returns 503 when PG is unreachable or
-    the broadcaster has stalled.
-    """
-    age = time.time() - _last_pg_poll_ok_ts
-    if age >= 30:
-        raise HTTPException(
-            status_code=503,
-            detail={"ok": False, "pg_poll_age_s": round(age, 1)},
-        )
-    return {"ok": True, "pg_poll_age_s": round(age, 1)}
-
-
-@app.get("/api/v1/debug/msgbus")
-def debug_msgbus():
-    """AL-P3-MSGBUS-001: MessageBus subscription diagnostic.
-
-    Returns the latest MSGBUS_DIAGNOSTIC payload published by each strategy's
-    NUIBridgeActor (via pg_notify → PG events table). Gated on NAUTILUS_DEBUG=1.
-    Strategies publish a snapshot on demand by calling get_msgbus_snapshot().
-    """
-    if not os.environ.get("NAUTILUS_DEBUG"):
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Not found")
-    if _pg_conn is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=503, detail="PG unavailable")
-    try:
-        import json
-        with _pg_conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT DISTINCT ON (payload->>'strategy_id')
-                    payload->>'strategy_id' AS strategy_id,
-                    payload,
-                    created_at
-                FROM events
-                WHERE event_type = 'MSGBUS_DIAGNOSTIC'
-                ORDER BY payload->>'strategy_id', created_at DESC
-                """,
-            )
-            rows = cur.fetchall()
-        return {
-            "strategies": [
-                {
-                    "strategy_id": r[0],
-                    "snapshot": r[1] if isinstance(r[1], dict) else json.loads(r[1] or "{}"),
-                    "as_of": str(r[2]),
-                }
-                for r in rows
-            ]
-        }
-    except Exception as exc:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=500, detail=str(exc))
+# Public endpoints (ping / version / health / healthz / debug/msgbus) carved
+# into routers/system.py (A3.T1.4).  All five are small public utility
+# handlers; the authoritative auth-gated subsystem health is at
+# /api/v1/admin/health (routers/admin.py).
 
 
 # NT-AUDIT-P1-002 — subsystem probes extracted to pg_endpoints.py and upnl_stream.py
@@ -4181,6 +4096,16 @@ try:
 except ImportError:
     from routers.sse import router as _sse_router  # type: ignore
 app.include_router(_sse_router)
+
+# A3.T1.4 — system router owns 5 public utility endpoints:
+# /ping, /version, /health, /healthz, /debug/msgbus.  All read
+# manager-side state via _mgr.X late lookup (_pg_conn,
+# _last_pg_poll_ok_ts, API_VER).
+try:
+    from .routers.system import router as _system_router  # type: ignore
+except ImportError:
+    from routers.system import router as _system_router  # type: ignore
+app.include_router(_system_router)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

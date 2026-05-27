@@ -8,22 +8,26 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 MANAGER_PY = REPO_ROOT / "nui" / "manager" / "manager.py"
+# /api/v1/health moved to routers/system.py in A3.T1.4.  Source-grep tests
+# now read the carved module so A6 still validates the auth-less + payload
+# contract at the source of truth.
+SYSTEM_PY = REPO_ROOT / "nui" / "manager" / "routers" / "system.py"
 
 
 # ─────────── A6 ───────────
 
 def test_a6_health_endpoint_defined():
-    src = MANAGER_PY.read_text()
-    assert '@app.get("/api/v1/health")' in src
+    src = SYSTEM_PY.read_text()
+    assert '@router.get("/health")' in src
     # Must NOT require auth (no Depends(require_auth))
-    health_block = src.split('@app.get("/api/v1/health")', 1)[1].split("\n@app", 1)[0]
+    health_block = src.split('@router.get("/health")', 1)[1].split("\n@router", 1)[0]
     assert "Depends(require_auth)" not in health_block
     assert "Depends(" not in health_block, "/api/v1/health must be public — no Depends() at all"
 
 
 def test_a6_health_returns_status_timestamp_version():
-    src = MANAGER_PY.read_text()
-    health_block = src.split('@app.get("/api/v1/health")', 1)[1].split("\n@app", 1)[0]
+    src = SYSTEM_PY.read_text()
+    health_block = src.split('@router.get("/health")', 1)[1].split("\n@router", 1)[0]
     assert '"status"' in health_block
     assert '"timestamp"' in health_block
     assert '"version"' in health_block
