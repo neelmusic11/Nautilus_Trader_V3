@@ -752,168 +752,14 @@ def _write_audit_log_standalone(action: str, actor: str = "web_ui",
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Auth endpoints
+# Auth endpoints — carved out to nui/manager/routers/auth.py (A3.T1.1,
+# AUD-002, LD-5). Router is registered via app.include_router() at the
+# bottom of this file, after all module-level symbols (the router
+# imports _require_authed / _write_audit_log_standalone / log /
+# _REVOKE_PREFIX from this module by direct import, and accesses
+# _redis_revoke via late module-attribute lookup so it picks up the
+# lifespan-assigned Redis client).
 # ─────────────────────────────────────────────────────────────────────────────
-
-@app.post("/api/v1/token/login")
-def login(body: dict, request: Request, response: Response):
-    # Rate limit: max 5 attempts per IP per 5 minutes
-    client_ip = request.client.host if request.client else "unknown"
-    _check_login_rate_limit(client_ip)
-
-    # SEC-02b: use hmac.compare_digest to prevent timing attacks
-    provided = body.get("password", "")
-    if not hmac.compare_digest(provided.encode(), UI_PASS.encode()):
-        log.warning(f"[SEC] Failed login attempt from {client_ip}")
-        raise HTTPException(401, "Wrong password")
-
-    log.info(f"[SEC] Successful login from {client_ip}")
-    access_token  = create_token({"sub": "admin"}, "access")
-    refresh_token = create_token({"sub": "admin"}, "refresh")
-    csrf_token    = secrets.token_hex(32)
-
-    # Set an HttpOnly session cookie so browser clients don't need to store
-    # the token in script-accessible storage (sessionStorage/localStorage).
-    # The cookie is sent automatically by the browser on every same-origin
-    # request, including SSE connections — no query-param token needed for SSE.
-    response.set_cookie(
-        key      = _SESSION_COOKIE,
-        value    = access_token,
-        httponly = True,                     # not accessible to JavaScript
-        samesite = "strict",                 # no cross-site sending
-        secure   = _HTTPS,                   # HTTPS only in prod; HTTP OK in dev
-        max_age  = _ACCESS_TOKEN_TTL,        # keep cookie lifetime aligned with access token TTL
-        path     = "/",
-    )
-    # Set a non-HttpOnly CSRF cookie so JavaScript can read and echo it back as
-    # X-CSRF-Token header. A cross-site attacker cannot read this cookie due to
-    # SameSite=strict + browser same-origin cookie policy.
-    response.set_cookie(
-        key      = _CSRF_COOKIE,
-        value    = csrf_token,
-        httponly = False,                    # JS must be able to read it to echo it
-        samesite = "strict",
-        secure   = _HTTPS,
-        max_age  = _ACCESS_TOKEN_TTL,
-        path     = "/",
-    )
-    # INT-016: HttpOnly refresh cookie. Path-scoped to /api/v1/token so the
-    # refresh JWT is only ever sent to the refresh endpoint — never leaks to
-    # any other handler. 30-day TTL — outlives the access cookie's 15 min so
-    # the SPA can transparently re-mint access tokens for half a month.
-    response.set_cookie(
-        key      = _REFRESH_COOKIE,
-        value    = refresh_token,
-        httponly = True,
-        samesite = "strict",
-        secure   = _HTTPS,
-        max_age  = _REFRESH_TOKEN_TTL,
-        path     = _REFRESH_COOKIE_PATH,
-    )
-    return {
-        "access_token":  access_token,
-        "refresh_token": refresh_token,
-    }
-
-
-@app.post("/api/v1/token/refresh")
-def refresh_token(
-    response: Response,
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    refresh_cookie: Optional[str] = Cookie(default=None, alias=_REFRESH_COOKIE),
-):
-    """INT-016: silent refresh path. Accepts either a Bearer header (API
-    clients) OR the HttpOnly nautilus_refresh cookie (browser SPA). On
-    success, mints a new access token AND re-issues the access cookie + CSRF
-    cookie so the SPA's existing fetch wrapper transparently uses the new
-    credentials on the very next call.
-    """
-    token = (credentials.credentials if credentials and credentials.credentials else None) or refresh_cookie
-    if not token:
-        raise HTTPException(401, "Missing refresh token")
-    payload = verify_token(token, "refresh")
-    new_access  = create_token({"sub": payload["sub"]}, "access")
-    new_refresh = create_token({"sub": payload["sub"]}, "refresh")
-    new_csrf    = secrets.token_hex(32)
-    response.set_cookie(
-        key      = _SESSION_COOKIE,
-        value    = new_access,
-        httponly = True,
-        samesite = "strict",
-        secure   = _HTTPS,
-        max_age  = _ACCESS_TOKEN_TTL,
-        path     = "/",
-    )
-    response.set_cookie(
-        key      = _CSRF_COOKIE,
-        value    = new_csrf,
-        httponly = False,
-        samesite = "strict",
-        secure   = _HTTPS,
-        max_age  = _ACCESS_TOKEN_TTL,
-        path     = "/",
-    )
-    # INT-016A-FOLLOWUP (I-9): rotate the refresh cookie on every successful
-    # refresh. Old cookie was valid for the full 30-day TTL even after use —
-    # if a refresh JWT leaked, the attacker had a 30-day window. Cross-tab
-    # consistency is solved by the SPA's _refreshTokenOnce singleton (see
-    # nt_data.js) which serialises concurrent refresh attempts.
-    response.set_cookie(
-        key      = _REFRESH_COOKIE,
-        value    = new_refresh,
-        httponly = True,
-        samesite = "strict",
-        secure   = _HTTPS,
-        max_age  = _REFRESH_TOKEN_TTL,
-        path     = _REFRESH_COOKIE_PATH,
-    )
-    return {"access_token": new_access}
-
-
-@app.post("/api/v1/token/logout")
-def logout(
-    request: Request,
-    response: Response,
-    _: dict = Depends(_require_authed),
-    _csrf: None = Depends(require_csrf_token),
-    refresh_cookie: Optional[str] = Cookie(default=None, alias=_REFRESH_COOKIE),
-):
-    """Invalidate the current session: revoke both JTIs in Redis, clear all cookies."""
-    tokens_to_revoke: list = []
-
-    # Access token JTI + exp from the already-verified payload
-    access_jti = _.get("jti")
-    access_exp = _.get("exp", 0)
-    if access_jti:
-        tokens_to_revoke.append((access_jti, float(access_exp)))
-
-    # Refresh token JTI — decode without requiring CSRF (path-scoped cookie)
-    if refresh_cookie:
-        try:
-            refresh_payload = verify_token(refresh_cookie, "refresh")
-            refresh_jti = refresh_payload.get("jti")
-            refresh_exp = refresh_payload.get("exp", 0)
-            if refresh_jti:
-                tokens_to_revoke.append((refresh_jti, float(refresh_exp)))
-        except HTTPException:
-            pass   # expired/invalid refresh token — nothing to revoke
-
-    # Write revocation entries (TTL = remaining token lifetime)
-    if _redis_revoke is not None:
-        for jti, exp in tokens_to_revoke:
-            try:
-                ttl = max(1, int(exp - time.time()))
-                _redis_revoke.setex(f"{_REVOKE_PREFIX}{jti}", ttl, "1")
-            except Exception as exc:
-                log.warning(f"[auth] Redis revoke write failed for jti={jti[:8]}…: {exc}")
-
-    # Delete cookies with the exact paths they were set with (must match set paths)
-    response.delete_cookie(_SESSION_COOKIE,  path="/")
-    response.delete_cookie(_CSRF_COOKIE,     path="/")
-    response.delete_cookie(_REFRESH_COOKIE,  path=_REFRESH_COOKIE_PATH)
-
-    _write_audit_log_standalone("logout", actor=_.get("sub", "web_ui"))
-    return {"ok": True}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -5308,6 +5154,28 @@ def purge_orphans(body: dict,
     except Exception as exc:
         log.error(f"[orphans] purge failed: {exc}")
         raise HTTPException(status_code=500, detail="Purge failed")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Carved-out router registration (A3.T1, AUD-002, LD-5)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Routers are imported and registered AT THE BOTTOM of this file so they can
+# safely import symbols from this module via `from nui.manager.manager import
+# X` without circular-import issues — by the time these import statements
+# execute, every symbol defined above has been assigned. The routers'
+# handlers then run at request time, by which point both modules are fully
+# loaded and `_redis_revoke` / other lifespan-managed globals are set.
+#
+# Sequence per plan §4.4.1: auth → admin → sse → system → strategies → trades.
+# Trades is LAST because it touches the bridge contract that A3.T2 also
+# refactors.
+
+try:
+    from .routers.auth import router as _auth_router  # type: ignore
+except ImportError:
+    from routers.auth import router as _auth_router  # type: ignore
+app.include_router(_auth_router)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
