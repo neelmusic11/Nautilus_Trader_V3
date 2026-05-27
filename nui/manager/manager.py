@@ -2127,36 +2127,15 @@ def get_notification_feed(
     return result
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# SSE endpoint
-# ─────────────────────────────────────────────────────────────────────────────
-
-@app.get("/api/v1/events")
-async def sse_stream(
-    request: Request,
-    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
-    strategy: Optional[str] = Query(default=None, description="Filter events to a single strategy_id"),
-):
-    """
-    Server-Sent Events. Authenticated via HttpOnly session cookie only.
-
-    The browser sends the cookie set at /api/v1/token/login automatically on
-    same-origin EventSource connections — the token never appears in the URL,
-    server logs, or JavaScript.
-
-    W4-004: Optional ``?strategy=<sid>`` query parameter filters events
-    server-side so the client only receives events for the given strategy.
-    Omit the parameter to receive all events (backward compatible).
-    """
-    if not session_token:
-        raise HTTPException(401, "No authentication — session cookie required")
-    verify_token(session_token, "access")
-
-    return StreamingResponse(
-        sse_generator(request, strategy_filter=strategy),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+# SSE endpoint /api/v1/events carved into routers/sse.py (A3.T1.3).
+# The handler is one of the smallest routes in this module, but the carve
+# is intentional: it isolates the only place the cookie-only auth path is
+# applied to a non-/api/v1/token endpoint, and keeps the public-API
+# decomposition lock-step with plan §4.4.1 (auth → admin → sse → ...).
+# Note: sse_generator + _broadcast_sse + all SSE state remain in this
+# module — they are read/written from background threads + external
+# helpers (upnl_stream workers, pool watchdog) too numerous to migrate
+# in this PR.
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -4192,6 +4171,16 @@ try:
 except ImportError:
     from routers.admin import router as _admin_router  # type: ignore
 app.include_router(_admin_router)
+
+# A3.T1.3 — SSE router owns GET /api/v1/events.  The endpoint reads
+# sse_generator from this module via late-binding (_mgr.sse_generator)
+# because the generator + _broadcast_sse + all SSE state are still
+# colocated here for use by background threads + upnl workers.
+try:
+    from .routers.sse import router as _sse_router  # type: ignore
+except ImportError:
+    from routers.sse import router as _sse_router  # type: ignore
+app.include_router(_sse_router)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
