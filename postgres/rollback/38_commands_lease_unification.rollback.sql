@@ -20,13 +20,17 @@
 
 BEGIN;
 
--- Step 1: Drop trigger
+-- Step 1: Drop CHECK constraints (added in audit-fix commit on PR α)
+ALTER TABLE commands DROP CONSTRAINT IF EXISTS chk_commands_status_valid;
+ALTER TABLE commands DROP CONSTRAINT IF EXISTS chk_commands_state_valid;
+
+-- Step 2: Drop trigger
 DROP TRIGGER IF EXISTS commands_shape_sync ON commands;
 
--- Step 2: Drop trigger function
+-- Step 3: Drop trigger function
 DROP FUNCTION IF EXISTS commands_shape_sync_trigger();
 
--- Step 3: Drop new-shape index
+-- Step 4: Drop new-shape index
 DROP INDEX IF EXISTS idx_commands_strategy_status;
 
 -- Step 4: Drop new-shape columns (in reverse-add order for symmetry)

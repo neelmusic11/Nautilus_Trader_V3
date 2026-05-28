@@ -67,95 +67,204 @@ CREATE INDEX IF NOT EXISTS idx_commands_strategy_status
   WHERE status = 'pending';
 
 -- Step 4: Bidirectional sync trigger function.
--- Fires BEFORE INSERT/UPDATE.  Idempotent — if both shapes are already filled,
--- it leaves them alone.  If one is filled, fills the other.
+-- Fires BEFORE INSERT/UPDATE.  Two modes:
+--   - INSERT: fill the missing side from whichever side was supplied.
+--   - UPDATE: propagate changes — if the caller updated one side, mirror to
+--     the other.  Uses IS DISTINCT FROM OLD to detect which side was modified.
+--     This is critical for PR-β consumers that update only `state` (claim →
+--     PROCESSING; complete → DONE/FAILED) — the trigger must propagate to
+--     `status` so the queue-poller stays in sync.
+-- payload.tradeid disambiguation uses the JSONB extractor `->>'tradeid'` (not
+-- a substring LIKE on the text representation) so nested keys don't false-match.
 CREATE OR REPLACE FUNCTION commands_shape_sync_trigger() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    -- ─── action ↔ command ───
-    IF NEW.action IS NOT NULL AND NEW.command IS NULL THEN
-        -- Forward: existing producers write UPPERCASE action enum.
-        NEW.command := CASE NEW.action
-            WHEN 'PAUSE_ENTRIES'         THEN 'pause'
-            WHEN 'RESUME_ENTRIES'        THEN 'resume'
-            WHEN 'CLOSE_ALL'             THEN 'force_exit'
-            WHEN 'CLOSE_POSITION'        THEN 'force_exit'
-            WHEN 'TRIGGER_CALIBRATION'   THEN 'trigger_calibration'
-            WHEN 'RESET_CIRCUIT_BREAKER' THEN 'reset_halt'
-            ELSE lower(NEW.action)
-        END;
-    END IF;
+    IF TG_OP = 'INSERT' THEN
+        -- ─── INSERT: fill missing side ───
 
-    IF NEW.command IS NOT NULL AND NEW.action IS NULL THEN
-        -- Reverse: PR-β producers write lowercase command; reconstruct UPPERCASE
-        -- action via the inverse mapping. CLOSE_ALL vs CLOSE_POSITION is
-        -- disambiguated by payload.tradeid (matches the _runtime_command_from_action
-        -- logic in nui/manager/commands.py).
-        NEW.action := CASE NEW.command
-            WHEN 'pause'               THEN 'PAUSE_ENTRIES'
-            WHEN 'resume'              THEN 'RESUME_ENTRIES'
-            WHEN 'force_exit' THEN
-                CASE
-                    WHEN NEW.payload IS NOT NULL
-                     AND (NEW.payload::text LIKE '%"tradeid":"all"%'
-                          OR NEW.payload::text LIKE '%"tradeid": "all"%')
-                    THEN 'CLOSE_ALL'
-                    ELSE 'CLOSE_POSITION'
-                END
-            WHEN 'trigger_calibration' THEN 'TRIGGER_CALIBRATION'
-            WHEN 'reset_halt'          THEN 'RESET_CIRCUIT_BREAKER'
-            ELSE upper(NEW.command)
-        END;
-    END IF;
+        -- action ↔ command
+        IF NEW.action IS NOT NULL AND NEW.command IS NULL THEN
+            NEW.command := CASE NEW.action
+                WHEN 'PAUSE_ENTRIES'         THEN 'pause'
+                WHEN 'RESUME_ENTRIES'        THEN 'resume'
+                WHEN 'CLOSE_ALL'             THEN 'force_exit'
+                WHEN 'CLOSE_POSITION'        THEN 'force_exit'
+                WHEN 'TRIGGER_CALIBRATION'   THEN 'trigger_calibration'
+                WHEN 'RESET_CIRCUIT_BREAKER' THEN 'reset_halt'
+                ELSE lower(NEW.action)
+            END;
+        END IF;
+        IF NEW.command IS NOT NULL AND NEW.action IS NULL THEN
+            NEW.action := CASE NEW.command
+                WHEN 'pause'               THEN 'PAUSE_ENTRIES'
+                WHEN 'resume'              THEN 'RESUME_ENTRIES'
+                WHEN 'force_exit' THEN
+                    CASE WHEN (NEW.payload->>'tradeid') = 'all'
+                         THEN 'CLOSE_ALL'
+                         ELSE 'CLOSE_POSITION'
+                    END
+                WHEN 'trigger_calibration' THEN 'TRIGGER_CALIBRATION'
+                WHEN 'reset_halt'          THEN 'RESET_CIRCUIT_BREAKER'
+                ELSE upper(NEW.command)
+            END;
+        END IF;
 
-    -- ─── state ↔ status ───
-    -- state values: PENDING/PROCESSING/DONE/FAILED.  status values: lowercase.
-    IF NEW.state IS NOT NULL AND NEW.status IS NULL THEN
-        NEW.status := lower(NEW.state);
-    END IF;
-    IF NEW.status IS NOT NULL AND NEW.state IS NULL THEN
-        NEW.state := upper(NEW.status);
-    END IF;
+        -- state ↔ status
+        IF NEW.state IS NOT NULL AND NEW.status IS NULL THEN
+            NEW.status := lower(NEW.state);
+        END IF;
+        IF NEW.status IS NOT NULL AND NEW.state IS NULL THEN
+            NEW.state := upper(NEW.status);
+        END IF;
 
-    -- ─── created_ts ↔ issued_at ───
-    IF NEW.created_ts IS NOT NULL AND NEW.issued_at IS NULL THEN
-        NEW.issued_at := EXTRACT(EPOCH FROM NEW.created_ts);
-    END IF;
-    IF NEW.issued_at IS NOT NULL AND NEW.created_ts IS NULL THEN
-        NEW.created_ts := to_timestamp(NEW.issued_at);
-    END IF;
+        -- created_ts ↔ issued_at
+        IF NEW.created_ts IS NOT NULL AND NEW.issued_at IS NULL THEN
+            NEW.issued_at := EXTRACT(EPOCH FROM NEW.created_ts);
+        END IF;
+        IF NEW.issued_at IS NOT NULL AND NEW.created_ts IS NULL THEN
+            NEW.created_ts := to_timestamp(NEW.issued_at);
+        END IF;
 
-    -- ─── processed_ts ↔ completed_at ───
-    IF NEW.processed_ts IS NOT NULL AND NEW.completed_at IS NULL THEN
-        NEW.completed_at := EXTRACT(EPOCH FROM NEW.processed_ts);
-    END IF;
-    IF NEW.completed_at IS NOT NULL AND NEW.processed_ts IS NULL THEN
-        NEW.processed_ts := to_timestamp(NEW.completed_at);
-    END IF;
+        -- processed_ts ↔ completed_at
+        IF NEW.processed_ts IS NOT NULL AND NEW.completed_at IS NULL THEN
+            NEW.completed_at := EXTRACT(EPOCH FROM NEW.processed_ts);
+        END IF;
+        IF NEW.completed_at IS NOT NULL AND NEW.processed_ts IS NULL THEN
+            NEW.processed_ts := to_timestamp(NEW.completed_at);
+        END IF;
 
-    -- ─── lease_expires_ts ↔ lease_expires_ts_unix ───
-    IF NEW.lease_expires_ts IS NOT NULL AND NEW.lease_expires_ts_unix IS NULL THEN
-        NEW.lease_expires_ts_unix := EXTRACT(EPOCH FROM NEW.lease_expires_ts);
-    END IF;
-    IF NEW.lease_expires_ts_unix IS NOT NULL AND NEW.lease_expires_ts IS NULL THEN
-        NEW.lease_expires_ts := to_timestamp(NEW.lease_expires_ts_unix);
-    END IF;
+        -- lease_expires_ts ↔ lease_expires_ts_unix
+        IF NEW.lease_expires_ts IS NOT NULL AND NEW.lease_expires_ts_unix IS NULL THEN
+            NEW.lease_expires_ts_unix := EXTRACT(EPOCH FROM NEW.lease_expires_ts);
+        END IF;
+        IF NEW.lease_expires_ts_unix IS NOT NULL AND NEW.lease_expires_ts IS NULL THEN
+            NEW.lease_expires_ts := to_timestamp(NEW.lease_expires_ts_unix);
+        END IF;
 
-    -- ─── result_msg ↔ error_detail ───
-    -- Conceptually different (result_msg = success-or-failure message;
-    -- error_detail = failure-only).  During transition we mirror them so the
-    -- list_commands UI view keeps showing whichever the writer set.  PR δ
-    -- retires result_msg.
-    IF NEW.result_msg IS NOT NULL AND NEW.error_detail IS NULL THEN
-        NEW.error_detail := NEW.result_msg;
-    END IF;
-    IF NEW.error_detail IS NOT NULL AND NEW.result_msg IS NULL THEN
-        NEW.result_msg := NEW.error_detail;
+        -- result_msg ↔ error_detail
+        IF NEW.result_msg IS NOT NULL AND NEW.error_detail IS NULL THEN
+            NEW.error_detail := NEW.result_msg;
+        END IF;
+        IF NEW.error_detail IS NOT NULL AND NEW.result_msg IS NULL THEN
+            NEW.result_msg := NEW.error_detail;
+        END IF;
+
+    ELSIF TG_OP = 'UPDATE' THEN
+        -- ─── UPDATE: propagate changed side to the other ───
+        -- IS DISTINCT FROM treats NULL symmetrically.  If the caller explicitly
+        -- SET a column to NULL, we preserve the OTHER side (don't cascade NULL).
+
+        -- action ↔ command
+        IF NEW.action IS DISTINCT FROM OLD.action THEN
+            IF NEW.action IS NOT NULL THEN
+                NEW.command := CASE NEW.action
+                    WHEN 'PAUSE_ENTRIES'         THEN 'pause'
+                    WHEN 'RESUME_ENTRIES'        THEN 'resume'
+                    WHEN 'CLOSE_ALL'             THEN 'force_exit'
+                    WHEN 'CLOSE_POSITION'        THEN 'force_exit'
+                    WHEN 'TRIGGER_CALIBRATION'   THEN 'trigger_calibration'
+                    WHEN 'RESET_CIRCUIT_BREAKER' THEN 'reset_halt'
+                    ELSE lower(NEW.action)
+                END;
+            END IF;
+        ELSIF NEW.command IS DISTINCT FROM OLD.command THEN
+            IF NEW.command IS NOT NULL THEN
+                NEW.action := CASE NEW.command
+                    WHEN 'pause'               THEN 'PAUSE_ENTRIES'
+                    WHEN 'resume'              THEN 'RESUME_ENTRIES'
+                    WHEN 'force_exit' THEN
+                        CASE WHEN (NEW.payload->>'tradeid') = 'all'
+                             THEN 'CLOSE_ALL'
+                             ELSE 'CLOSE_POSITION'
+                        END
+                    WHEN 'trigger_calibration' THEN 'TRIGGER_CALIBRATION'
+                    WHEN 'reset_halt'          THEN 'RESET_CIRCUIT_BREAKER'
+                    ELSE upper(NEW.command)
+                END;
+            END IF;
+        END IF;
+
+        -- state ↔ status
+        IF NEW.state IS DISTINCT FROM OLD.state THEN
+            IF NEW.state IS NOT NULL THEN
+                NEW.status := lower(NEW.state);
+            END IF;
+        ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
+            IF NEW.status IS NOT NULL THEN
+                NEW.state := upper(NEW.status);
+            END IF;
+        END IF;
+
+        -- created_ts ↔ issued_at
+        IF NEW.created_ts IS DISTINCT FROM OLD.created_ts THEN
+            IF NEW.created_ts IS NOT NULL THEN
+                NEW.issued_at := EXTRACT(EPOCH FROM NEW.created_ts);
+            END IF;
+        ELSIF NEW.issued_at IS DISTINCT FROM OLD.issued_at THEN
+            IF NEW.issued_at IS NOT NULL THEN
+                NEW.created_ts := to_timestamp(NEW.issued_at);
+            END IF;
+        END IF;
+
+        -- processed_ts ↔ completed_at
+        IF NEW.processed_ts IS DISTINCT FROM OLD.processed_ts THEN
+            IF NEW.processed_ts IS NOT NULL THEN
+                NEW.completed_at := EXTRACT(EPOCH FROM NEW.processed_ts);
+            END IF;
+        ELSIF NEW.completed_at IS DISTINCT FROM OLD.completed_at THEN
+            IF NEW.completed_at IS NOT NULL THEN
+                NEW.processed_ts := to_timestamp(NEW.completed_at);
+            END IF;
+        END IF;
+
+        -- lease_expires_ts ↔ lease_expires_ts_unix
+        IF NEW.lease_expires_ts IS DISTINCT FROM OLD.lease_expires_ts THEN
+            IF NEW.lease_expires_ts IS NOT NULL THEN
+                NEW.lease_expires_ts_unix := EXTRACT(EPOCH FROM NEW.lease_expires_ts);
+            END IF;
+        ELSIF NEW.lease_expires_ts_unix IS DISTINCT FROM OLD.lease_expires_ts_unix THEN
+            IF NEW.lease_expires_ts_unix IS NOT NULL THEN
+                NEW.lease_expires_ts := to_timestamp(NEW.lease_expires_ts_unix);
+            END IF;
+        END IF;
+
+        -- result_msg ↔ error_detail
+        IF NEW.result_msg IS DISTINCT FROM OLD.result_msg THEN
+            IF NEW.result_msg IS NOT NULL THEN
+                NEW.error_detail := NEW.result_msg;
+            END IF;
+        ELSIF NEW.error_detail IS DISTINCT FROM OLD.error_detail THEN
+            IF NEW.error_detail IS NOT NULL THEN
+                NEW.result_msg := NEW.error_detail;
+            END IF;
+        END IF;
     END IF;
 
     RETURN NEW;
 END;
 $$;
+
+-- Step 4.5: CHECK constraints on the canonical state-machine enum values.
+-- Idempotent via NOT EXISTS pre-check (ADD CONSTRAINT doesn't support IF NOT EXISTS).
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_commands_state_valid' AND conrelid = 'commands'::regclass
+    ) THEN
+        ALTER TABLE commands ADD CONSTRAINT chk_commands_state_valid
+            CHECK (state IN ('PENDING','PROCESSING','DONE','FAILED'));
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_commands_status_valid' AND conrelid = 'commands'::regclass
+    ) THEN
+        ALTER TABLE commands ADD CONSTRAINT chk_commands_status_valid
+            CHECK (status IS NULL OR status IN ('pending','processing','done','failed'));
+    END IF;
+END $$;
 
 -- Step 5: Apply sync trigger
 DROP TRIGGER IF EXISTS commands_shape_sync ON commands;
