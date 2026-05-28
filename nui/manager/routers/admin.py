@@ -1113,6 +1113,11 @@ def mark_orphans_closed(body: dict,
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor() as cur:
+                # OK: writer:operator-orphan-cleanup — operator-driven repair
+                # of rows the bridge cannot resolve via its normal cache→PG
+                # projection cycle.  Two-step workflow (mark-closed then purge)
+                # provides reversibility before A3.T2.3 migrates this to a
+                # nui_commands producer that the bridge consumes.
                 cur.execute(
                     "UPDATE live_trades SET status='closed_orphan', exit_ts=now() "
                     "WHERE id = ANY(%s) AND status='open'",
@@ -1151,6 +1156,10 @@ def purge_orphans(body: dict,
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor() as cur:
+                # OK: writer:operator-orphan-cleanup — hard-delete after the
+                # two-step mark-closed gate.  Guarded by status='closed_orphan'
+                # (refuses open rows) + confirm: true body flag.  A3.T2.3
+                # migrates this to a nui_commands producer.
                 cur.execute(
                     "DELETE FROM live_trades "
                     "WHERE id = ANY(%s) AND status = 'closed_orphan'",

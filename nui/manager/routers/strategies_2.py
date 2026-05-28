@@ -87,6 +87,7 @@ from nui.manager.commands import (
     _queue_command,
     _strategy_capability_enabled,
     _write_audit_log,
+    enqueue_durable_command,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["strategies-mutating"])
@@ -380,156 +381,19 @@ def submit_command(
     Fallback: NautilusUI SQLite command channel when PG is unavailable.
     Valid actions: PAUSE_ENTRIES, RESUME_ENTRIES, CLOSE_ALL, CLOSE_POSITION,
                    TRIGGER_CALIBRATION, RESET_CIRCUIT_BREAKER
+
+    A3.T2.0b: enqueue logic lives in nui/manager/commands.py
+    (``enqueue_durable_command``) so routers/trades.py::force_exit can call
+    it without the prior inter-router import.
     """
     from nui.manager import manager as _mgr
-
-    _VALID_ACTIONS = {
-        "PAUSE_ENTRIES", "RESUME_ENTRIES", "CLOSE_ALL",
-        "CLOSE_POSITION", "TRIGGER_CALIBRATION", "RESET_CIRCUIT_BREAKER",
-    }
-    action  = body.get("action")
-    payload = body.get("payload", {})
-
-    if action not in _VALID_ACTIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid action '{action}'. Valid: {sorted(_VALID_ACTIONS)}",
-        )
-
-    def _runtime_command_from_action(action_name: str, raw_payload: dict) -> tuple[str, dict]:
-        payload_copy = dict(raw_payload or {})
-        mapping = {
-            "PAUSE_ENTRIES": "pause",
-            "RESUME_ENTRIES": "resume",
-            "CLOSE_ALL": "force_exit",
-            "CLOSE_POSITION": "force_exit",
-            "TRIGGER_CALIBRATION": "trigger_calibration",
-            "RESET_CIRCUIT_BREAKER": "reset_halt",
-        }
-        cmd = mapping.get(action_name, str(action_name or "").lower())
-        if action_name == "CLOSE_ALL":
-            payload_copy.setdefault("tradeid", "all")
-        elif action_name == "CLOSE_POSITION":
-            payload_copy.setdefault(
-                "tradeid",
-                payload_copy.get("trade_row_id")
-                or payload_copy.get("tradeid")
-                or "all",
-            )
-        return cmd, payload_copy
-
-    def _mirror_to_runtime_bus(
-        strategy_id: str,
-        action_name: str,
-        raw_payload: dict,
-        *,
-        issued_at: float,
-        durable_command_id: int | None = None,
-    ) -> dict:
-        runtime_command, runtime_payload = _runtime_command_from_action(action_name, raw_payload)
-        with _mgr.get_db() as db:
-            exists = db.execute(
-                "SELECT 1 FROM strategies WHERE id=?",
-                (strategy_id,),
-            ).fetchone()
-            if not exists:
-                raise HTTPException(status_code=404, detail=f"Strategy '{strategy_id}' not found")
-            cursor = db.execute(
-                """
-                INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status)
-                VALUES (?, ?, ?, ?, 'pending')
-                """,
-                (strategy_id, runtime_command, json.dumps(runtime_payload), issued_at),
-            )
-            local_cmd_id = int(cursor.lastrowid)
-            detail = (
-                f"runtime_mirror local_id={local_cmd_id}"
-                if durable_command_id is None
-                else f"runtime_mirror local_id={local_cmd_id} durable_id={durable_command_id}"
-            )
-            _write_audit_log(
-                db,
-                issued_at,
-                _.get("sub", "web_ui"),
-                "web_ui",
-                strategy_id,
-                action_name,
-                json.dumps(raw_payload),
-                "pending",
-                detail=detail,
-                command_id=durable_command_id or local_cmd_id,
-            )
-            db.commit()
-        return {"local_command_id": local_cmd_id, "command": runtime_command}
-
-    now = time.time()
-
-    if _mgr._pg_conn is not None:
-        try:
-            with _mgr._pg_conn.connection() as pg_conn:
-                with pg_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO commands (strategy_id, action, payload, state)
-                        VALUES (%s, %s, %s, 'PENDING')
-                        RETURNING id
-                        """,
-                        (sid, action, psycopg2.extras.Json(payload)),
-                    )
-                    cmd_id = cur.fetchone()[0]
-                pg_conn.commit()
-            try:
-                mirror = _mirror_to_runtime_bus(
-                    sid,
-                    action,
-                    payload,
-                    issued_at=now,
-                    durable_command_id=cmd_id,
-                )
-            except Exception as mirror_exc:
-                _mgr.log.error(
-                    f"[CMD] Runtime mirror failed for durable command {cmd_id} "
-                    f"({sid}/{action}): {mirror_exc}",
-                )
-                try:
-                    with _mgr._pg_conn.connection() as pg_conn:
-                        with pg_conn.cursor() as cur:
-                            cur.execute(
-                                """
-                                UPDATE commands
-                                   SET state='FAILED',
-                                       processed_ts=now(),
-                                       result_msg=%s
-                                 WHERE id=%s
-                                """,
-                                (f"runtime_mirror_failed: {mirror_exc}", cmd_id),
-                            )
-                        pg_conn.commit()
-                except Exception as update_exc:
-                    _mgr.log.error(
-                        f"[CMD] Failed to mark durable command {cmd_id} failed "
-                        f"after runtime mirror error: {update_exc}",
-                    )
-                raise HTTPException(status_code=500, detail="Command mirror failed")
-            return {
-                "command_id": cmd_id,
-                "state": "PENDING",
-                "durable": True,
-                "runtime_mirror": mirror,
-            }
-        except Exception as exc:
-            _mgr.log.error(f"[CMD] PG command insert failed for {sid}/{action}: {exc}")
-            # Fall through to SQLite fallback
-
-    # SQLite fallback — not durable across PG failures
-    mirror = _mirror_to_runtime_bus(
-        sid,
-        action,
-        payload,
-        issued_at=now,
-        durable_command_id=None,
+    return enqueue_durable_command(
+        sid=sid,
+        action=body.get("action"),
+        payload=body.get("payload", {}),
+        actor_sub=_.get("sub", "web_ui"),
+        pg_conn=_mgr._pg_conn,
     )
-    return {"state": "PENDING", "durable": False, "runtime_mirror": mirror}
 
 
 @router.get("/strategies/{sid}/commands")
