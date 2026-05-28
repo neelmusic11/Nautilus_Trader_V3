@@ -30,21 +30,19 @@ Resubmit + reconcile + adopt:
   POST   /api/v1/strategies/{sid}/recon/adopt                — adopt unmanaged (DP-29)
   POST   /api/v1/strategies/{sid}/recon/accept               — accept drift (DP-29)
 
-Notable inter-module call: forceexit → submit_command
-------------------------------------------------------
+Notable inter-module call: forceexit → enqueue_durable_command
+---------------------------------------------------------------
 
 ``forceexit`` for ``tradeid='all'`` and per-position close both delegate
-to the durable-command-bus ``submit_command`` (mapped to ``CLOSE_ALL`` /
-``CLOSE_POSITION`` actions).  ``submit_command`` was carved into
-``routers/strategies_2.py`` in A3.T1.5b (PR #12).  This module imports
-it directly — calling a Depends()-decorated handler from another handler
-works because Python's call mechanics ignore Depends() metadata; the
-caller passes already-resolved ``_`` (authed payload) and ``_csrf``
-explicitly so FastAPI's Depends resolution is bypassed.
+to the durable-command-bus enqueue helper (mapped to ``CLOSE_ALL`` /
+``CLOSE_POSITION`` actions).  As of A3.T2.0b the helper lives in
+``nui/manager/commands.py::enqueue_durable_command`` and is shared with
+``routers/strategies_2.py::submit_command``.  No inter-router import.
 
-This is a transient inter-router coupling; A3.T2's single-writer refactor
-will extract the command-bus enqueue into a shared helper in
-nui/manager/commands.py and both routers will call it.
+Pre-A3.T2.0b history: PR #13 originally imported ``submit_command``
+directly from ``routers/strategies_2.py`` as a transient fix for the
+latent NameError PR #12 left behind.  A3.T2.0b removed that coupling by
+extracting the enqueue logic into the shared helper.
 
 Import topology (same pattern as routers/auth.py + admin.py + sse.py + system.py + strategies.py + strategies_2.py)
 ------------------------------------------------------------------------------------------------------------------
@@ -77,11 +75,14 @@ from nui.manager.commands import (
     _queue_command,
     _strategy_capability_enabled,
     _write_audit_log,
+    enqueue_durable_command,
 )
 
-# Inter-router import: forceexit (this module) calls submit_command (PR #12).
-# See module docstring for the rationale + A3.T2 cleanup plan.
-from nui.manager.routers.strategies_2 import submit_command
+# A3.T2.0b cleanup: the prior inter-router import of submit_command from
+# routers/strategies_2.py was the transient coupling PR #13 introduced.
+# It is now replaced by the shared ``enqueue_durable_command`` helper in
+# nui/manager/commands.py — both routers call it without depending on
+# each other.
 
 router = APIRouter(prefix="/api/v1", tags=["trades"])
 
@@ -163,7 +164,7 @@ def delete_trade(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], t
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Forced exits (delegates to submit_command durable bus)
+# Forced exits (delegates to enqueue_durable_command via commands.py)
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.post("/strategies/{sid}/forceexit")
@@ -222,11 +223,12 @@ def force_exit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], bod
             cmd_payload["price"] = price
         if amount is not None:
             cmd_payload["amount"] = amount
-        command_result = submit_command(
-            sid,
-            {"action": "CLOSE_ALL", "payload": cmd_payload},
-            _=_,
-            _csrf=_csrf,
+        command_result = enqueue_durable_command(
+            sid=sid,
+            action="CLOSE_ALL",
+            payload=cmd_payload,
+            actor_sub=_.get("sub", "web_ui"),
+            pg_conn=_mgr._pg_conn,
         )
         return {
             "result": "Exit command queued for all open trades.",
@@ -280,11 +282,12 @@ def force_exit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], bod
     if allow_unmanaged:
         cmd_payload["allow_unmanaged"] = True
 
-    command_result = submit_command(
-        sid,
-        {"action": "CLOSE_POSITION", "payload": cmd_payload},
-        _=_,
-        _csrf=_csrf,
+    command_result = enqueue_durable_command(
+        sid=sid,
+        action="CLOSE_POSITION",
+        payload=cmd_payload,
+        actor_sub=_.get("sub", "web_ui"),
+        pg_conn=_mgr._pg_conn,
     )
     return {
         "result": f"Exit command queued for {symbol}.",
@@ -361,6 +364,10 @@ def reconcile_trade_closed(
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # OK: writer:operator-venue-verified-close — operator confirms
+                # via DP-29 confirm_venue_verified flag that the venue holds no
+                # position; this UPDATE marks the row closed.  A3.T2.3 migrates
+                # to a nui_commands producer.
                 cur.execute(
                     """
                     UPDATE live_trades

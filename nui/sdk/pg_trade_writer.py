@@ -15,6 +15,13 @@ DSN resolution order:
 Tables written:
   live_trades   — one row per open position; updated on close.
   regime_log    — one row per regime transition (S6 only).
+
+A3.T2.0a: writer-allowlist:sdk-strategy-bridge — every live_trades write
+in this module is the SDK-side writer that strategies invoke via the
+PgTradeWriter helper.  Pending migration to a nui_commands producer in
+A3.T2.1 (gated by 24h soak + LD-29 fill-latency p95 ±1σ).  Until then,
+this module is the legitimate non-bridge writer for the strategy-side
+trade lifecycle.  See tests/test_single_writer_live_trades.py.
 """
 
 from __future__ import annotations

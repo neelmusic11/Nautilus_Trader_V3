@@ -110,6 +110,227 @@ def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui"
     return {"status": "pending", "command": command, "strategy": sid, "command_id": cmd_id}
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# A3.T2.0b — Shared durable command-bus helper (extracted from
+# routers/strategies_2.py::submit_command so both routers/strategies_2.py
+# and routers/trades.py can call it without an inter-router import).
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Background: PR #12 (A3.T1.5b) carved submit_command from manager.py into
+# routers/strategies_2.py.  PR #13 (A3.T1.6) then needed it for
+# force_exit's CLOSE_ALL/CLOSE_POSITION dispatch and used an inter-router
+# import as a transient fix.  This extraction removes that coupling:
+# both routers now import enqueue_durable_command from commands.py and
+# the routers themselves stop depending on each other.
+#
+# Sprint-6 durable bus: writes go to PostgreSQL `commands` table (state
+# PENDING) and are mirrored to the SQLite `nui_commands` table for the
+# legacy runtime poller to pick up.  On PG failure the SQLite mirror
+# alone is used (non-durable across PG outages, but the strategy still
+# sees the command).  On mirror failure, the PG row is marked FAILED
+# (best-effort) and HTTPException 500 is raised so the caller knows.
+
+_VALID_DURABLE_ACTIONS = frozenset({
+    "PAUSE_ENTRIES",
+    "RESUME_ENTRIES",
+    "CLOSE_ALL",
+    "CLOSE_POSITION",
+    "TRIGGER_CALIBRATION",
+    "RESET_CIRCUIT_BREAKER",
+})
+
+
+def _runtime_command_from_action(action_name: str, raw_payload: dict) -> tuple[str, dict]:
+    """Map durable-bus action → runtime command + payload (legacy SQLite
+    poller still uses the lowercase runtime command names)."""
+    payload_copy = dict(raw_payload or {})
+    mapping = {
+        "PAUSE_ENTRIES":         "pause",
+        "RESUME_ENTRIES":        "resume",
+        "CLOSE_ALL":             "force_exit",
+        "CLOSE_POSITION":        "force_exit",
+        "TRIGGER_CALIBRATION":   "trigger_calibration",
+        "RESET_CIRCUIT_BREAKER": "reset_halt",
+    }
+    cmd = mapping.get(action_name, str(action_name or "").lower())
+    if action_name == "CLOSE_ALL":
+        payload_copy.setdefault("tradeid", "all")
+    elif action_name == "CLOSE_POSITION":
+        payload_copy.setdefault(
+            "tradeid",
+            payload_copy.get("trade_row_id")
+            or payload_copy.get("tradeid")
+            or "all",
+        )
+    return cmd, payload_copy
+
+
+def _mirror_command_to_sqlite(
+    sid: str,
+    action_name: str,
+    raw_payload: dict,
+    *,
+    actor_sub: str,
+    issued_at: float,
+    durable_command_id: int | None,
+) -> dict:
+    """Mirror a durable PG command to the legacy SQLite nui_commands bus
+    so the existing runtime poller picks it up.  Returns
+    {local_command_id, command}.  Raises HTTPException 404 if the
+    strategy id isn't registered."""
+    runtime_command, runtime_payload = _runtime_command_from_action(action_name, raw_payload)
+    with get_db() as db:
+        exists = db.execute(
+            "SELECT 1 FROM strategies WHERE id=?",
+            (sid,),
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail=f"Strategy {sid} not found")
+        cursor = db.execute(
+            """
+            INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status)
+            VALUES (?, ?, ?, ?, 'pending')
+            """,
+            (sid, runtime_command, json.dumps(runtime_payload), issued_at),
+        )
+        local_cmd_id = int(cursor.lastrowid)
+        detail = (
+            f"runtime_mirror local_id={local_cmd_id}"
+            if durable_command_id is None
+            else f"runtime_mirror local_id={local_cmd_id} durable_id={durable_command_id}"
+        )
+        _write_audit_log(
+            db,
+            issued_at,
+            actor_sub,
+            "web_ui",
+            sid,
+            action_name,
+            json.dumps(raw_payload),
+            "pending",
+            detail=detail,
+            command_id=durable_command_id or local_cmd_id,
+        )
+        db.commit()
+    return {"local_command_id": local_cmd_id, "command": runtime_command}
+
+
+def enqueue_durable_command(
+    sid: str,
+    action: str,
+    payload: dict,
+    actor_sub: str = "web_ui",
+    *,
+    pg_conn=None,
+) -> dict:
+    """Sprint-6 durable command bus + SQLite runtime mirror.
+
+    Validates ``action`` is in _VALID_DURABLE_ACTIONS, inserts a PENDING
+    row into the PostgreSQL ``commands`` table (when ``pg_conn`` is
+    available), mirrors the command into SQLite ``nui_commands`` for
+    the legacy poller, and returns the standardised response shape.
+
+    Args:
+        sid: strategy id (validated against the SQLite ``strategies``
+            table by the mirror step; PG insert is unconditional).
+        action: one of _VALID_DURABLE_ACTIONS — raises 400 otherwise.
+        payload: free-form dict associated with the action.
+        actor_sub: actor identifier for the audit log (typically
+            ``request_auth_payload.get("sub", "web_ui")``).
+        pg_conn: lifespan-managed PG pool manager (caller passes
+            ``_mgr._pg_conn`` so this helper stays free of late-binding
+            on the manager module).  When ``None``, falls back to the
+            SQLite-only path (non-durable; legacy bus).
+
+    Returns:
+        Same shape as routers/strategies_2.py::submit_command used to
+        return: ``{command_id, state, durable, runtime_mirror}`` on
+        durable path or ``{state, durable, runtime_mirror}`` on
+        fallback.  Raises HTTPException on validation / mirror failure.
+    """
+    if action not in _VALID_DURABLE_ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid action '{action}'. Valid: {sorted(_VALID_DURABLE_ACTIONS)}",
+        )
+
+    now = time.time()
+
+    if pg_conn is not None:
+        # Lazy import — psycopg2.extras is only needed when PG is available
+        # and we don't want to pay the import cost in pure-SQLite tests.
+        import psycopg2.extras
+        try:
+            with pg_conn.connection() as _pg:
+                with _pg.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO commands (strategy_id, action, payload, state)
+                        VALUES (%s, %s, %s, 'PENDING')
+                        RETURNING id
+                        """,
+                        (sid, action, psycopg2.extras.Json(payload)),
+                    )
+                    cmd_id = cur.fetchone()[0]
+                _pg.commit()
+            try:
+                mirror = _mirror_command_to_sqlite(
+                    sid,
+                    action,
+                    payload,
+                    actor_sub=actor_sub,
+                    issued_at=now,
+                    durable_command_id=cmd_id,
+                )
+            except Exception as mirror_exc:
+                log.error(
+                    f"[CMD] Runtime mirror failed for durable command {cmd_id} "
+                    f"({sid}/{action}): {mirror_exc}",
+                )
+                try:
+                    with pg_conn.connection() as _pg:
+                        with _pg.cursor() as cur:
+                            cur.execute(
+                                """
+                                UPDATE commands
+                                   SET state='FAILED',
+                                       processed_ts=now(),
+                                       result_msg=%s
+                                 WHERE id=%s
+                                """,
+                                (f"runtime_mirror_failed: {mirror_exc}", cmd_id),
+                            )
+                        _pg.commit()
+                except Exception as update_exc:
+                    log.error(
+                        f"[CMD] Failed to mark durable command {cmd_id} failed "
+                        f"after runtime mirror error: {update_exc}",
+                    )
+                raise HTTPException(status_code=500, detail="Command mirror failed")
+            return {
+                "command_id": cmd_id,
+                "state": "PENDING",
+                "durable": True,
+                "runtime_mirror": mirror,
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            log.error(f"[CMD] PG command insert failed for {sid}/{action}: {exc}")
+            # Fall through to SQLite-only fallback
+
+    # SQLite fallback — not durable across PG failures
+    mirror = _mirror_command_to_sqlite(
+        sid,
+        action,
+        payload,
+        actor_sub=actor_sub,
+        issued_at=now,
+        durable_command_id=None,
+    )
+    return {"state": "PENDING", "durable": False, "runtime_mirror": mirror}
+
+
 def _write_audit_log(
     db, ts: float, source: str, actor: str, strategy_id: str,
     action: str, payload_json: str = None, result: str = "success",
