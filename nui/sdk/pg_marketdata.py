@@ -14,6 +14,8 @@ PG schema notes:
 ts_ns convention: PG stores ts as timestamptz; strategies expect int nanoseconds.
 Conversion: int(ts.timestamp() * 1e9)  (aware datetime → unix ns)
 """
+# A3.T3: import-tolerance-allowlist:multi-topology-sdk — `.dsn` three-form fallback
+
 from __future__ import annotations
 
 import logging

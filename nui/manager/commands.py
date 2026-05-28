@@ -9,6 +9,8 @@ Extracted from manager.py to reduce monolith size. Contains:
   - Command status breakdown query (_query_command_status_breakdown)
   - Reaper metrics dict and lock
 """
+# A3.T3: import-tolerance-allowlist:manager-sibling-fallbacks — db sibling import
+
 
 import time
 import json

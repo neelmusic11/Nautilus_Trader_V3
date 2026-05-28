@@ -22,6 +22,8 @@ Usage:
     # Inside the binance-data-updater container, the refresh loop calls this on schedule.
     # No host-side cron is needed — the container handles its own UTC scheduling.
 """
+# A3.T3: import-tolerance-allowlist:ops-script-fallback
+
 
 from __future__ import annotations
 

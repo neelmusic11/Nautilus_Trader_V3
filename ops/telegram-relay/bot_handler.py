@@ -30,6 +30,8 @@ Commands:
 
 All action commands use inline button confirmation (60s expiry).
 """
+# A3.T3: import-tolerance-allowlist:ops-container-fallback — local-import shim for ops-container vs dev-shell
+
 from __future__ import annotations
 
 import asyncio

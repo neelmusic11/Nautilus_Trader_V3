@@ -8,6 +8,8 @@ Extracted from manager.py to reduce monolith size. Contains:
   - _probe_sqlite() health probe
   - _fetch_realized_pnl_30d() PG query helper
 """
+# A3.T3: import-tolerance-allowlist:manager-sibling-fallbacks — db + pool-watchdog sibling imports
+
 
 import os
 import logging

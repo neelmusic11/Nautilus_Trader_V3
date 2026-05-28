@@ -14,6 +14,8 @@ Production deployment:
   Use NAUTILUS_UI_SECRET_FILE and NAUTILUS_UI_PASSWORD_FILE pointing to Docker secrets.
   Neither env var fallback should carry credentials in production.
 """
+# A3.T3: import-tolerance-allowlist:manager-bootstrap-fallbacks — multi-topology imports for router + SDK paths (15+ `.X` vs `X` vs `nui.X.X` fallbacks for uvicorn vs package vs ops-container layouts)
+
 
 import os
 import time

@@ -722,7 +722,7 @@ def get_pnl_decomposition(
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
         from pnl_decomposition import compute_pnl_decomposition, pnl_components_to_dict
-    except ImportError:
+    except ImportError:  # OK: import-tolerance:optional-analytics-module — pnl_decomposition is a Phase-7 add-on; absent in older deployments
         raise HTTPException(status_code=503, detail="pnl_decomposition module not available")
 
     now  = datetime.now(timezone.utc)
@@ -751,7 +751,7 @@ def get_regime_timeline_route(
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
         from regime_timeline import get_regime_timeline
-    except ImportError:
+    except ImportError:  # OK: import-tolerance:optional-analytics-module — regime_timeline is a Phase-7 add-on; absent in older deployments
         raise HTTPException(status_code=503, detail="regime_timeline module not available")
 
     try:

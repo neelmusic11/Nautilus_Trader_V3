@@ -49,6 +49,8 @@ File structure
   § 5  Dashboard event publishing
   § 6  Engine wiring + entry point
 """
+# A3.T3: import-tolerance-allowlist:example-graceful-degrade — NT-core dep optional in standalone-doc context
+
 from __future__ import annotations
 
 # ── § 1. IMPORTS ────────────────────────────────────────────────────────────
