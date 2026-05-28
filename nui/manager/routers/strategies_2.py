@@ -289,7 +289,7 @@ def sysinfo(_=Depends(_require_authed_local)):
     try:
         import psutil
         return {"cpu_pct": psutil.cpu_percent(interval=0.1), "ram_pct": psutil.virtual_memory().percent}
-    except ImportError:
+    except ImportError:  # OK: import-tolerance:optional-dep — psutil is optional in stripped-down container builds
         return {"cpu_pct": None, "ram_pct": None, "note": "install psutil"}
 
 

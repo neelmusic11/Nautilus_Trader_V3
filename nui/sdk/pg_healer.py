@@ -35,6 +35,8 @@ Return shape:
     {"checked": N, "candidates": M, "closed": K,
      "legacy_null_skipped": L, "kept": P, "divergent": [{...}, ...]}
 """
+# A3.T3: import-tolerance-allowlist:multi-topology-sdk — `.dsn`/`nui.sdk.dsn`/`dsn` three-form fallback
+
 from __future__ import annotations
 
 import logging

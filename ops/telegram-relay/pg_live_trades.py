@@ -19,6 +19,8 @@ DSN resolution (first match wins):
   3. /run/secrets/pg_marketdata_dsn   (telegram-relay's canonical mount)
   4. env TRADING_OPS_DSN / POSTGRES_DSN
 """
+# A3.T3: import-tolerance-allowlist:ops-container-fallback — local-import shim
+
 from __future__ import annotations
 
 import logging

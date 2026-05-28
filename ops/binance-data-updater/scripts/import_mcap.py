@@ -21,6 +21,8 @@ Usage:
     # Dry run
     python scripts/import_mcap.py --dry-run
 """
+# A3.T3: import-tolerance-allowlist:ops-script-fallback
+
 
 from __future__ import annotations
 

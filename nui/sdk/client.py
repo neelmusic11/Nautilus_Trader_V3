@@ -20,6 +20,8 @@ Minimal usage:
     # Optional: register strategy-specific command handlers
     client.set_command_callback("force_exit", my_force_exit_handler)
 """
+# A3.T3: import-tolerance-allowlist:multi-topology-sdk — `.dsn`/`.order_sizing`/`.liveness` three-form fallbacks (13+ sites) per feedback_sdk_relative_import_topology.md
+
 import os
 import time
 import json

@@ -9,6 +9,8 @@ Extracted from manager.py to reduce monolith size. Contains:
   - PG DSN resolution
   - Metrics for all event types
 """
+# A3.T3: import-tolerance-allowlist:manager-sibling-fallbacks — pg_endpoints + db sibling imports
+
 
 import os
 import select

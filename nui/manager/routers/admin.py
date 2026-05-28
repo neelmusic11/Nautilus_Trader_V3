@@ -988,7 +988,7 @@ def admin_system_stats(_=Depends(_require_authed_local)):
             "load_5m":     round(load[1], 2),
             "uptime_s":    int(time.time() - boot),
         }
-    except ImportError:
+    except ImportError:  # OK: import-tolerance:optional-dep — psutil is optional in stripped-down container builds
         return {"ts": time.time(), "_note": "psutil not installed"}
     except Exception as exc:
         return {"ts": time.time(), "_error": str(exc)}

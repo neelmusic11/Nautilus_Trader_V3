@@ -17,6 +17,8 @@ Data sources:
                  or POSTGRES_DSN env, with PG_NUI_DSN_FILE / PG_MARKETDATA_DSN_FILE
                  honored for backwards compatibility with operator configs.
 """
+# A3.T3: import-tolerance-allowlist:ops-container-fallback — local-import shim
+
 from __future__ import annotations
 
 import ast
