@@ -515,41 +515,6 @@ def _db_change_broadcaster():
         time.sleep(2)
 
 
-def _reap_stale_pg_commands() -> None:
-    """Expire PG commands stuck in PENDING state for >24h every hour.
-
-    Uses the module-level `_pg_conn` pool (initialised once during lifespan
-    startup). Previously this loop called `_init_pg_conn()` on every tick,
-    which built a fresh `ThreadedConnectionPool` per hour, AND then called
-    `conn.cursor()` on the `_PGConnManager` wrapper — which has no such
-    method, so the loop never actually expired anything (the AttributeError
-    was caught by the broad except below and silently logged).
-    """
-    while True:
-        time.sleep(3600)
-        try:
-            if _pg_conn is None:
-                continue
-            with _pg_conn.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE commands
-                        SET state = 'EXPIRED',
-                            processed_ts = NOW(),
-                            result_msg = 'auto-expired: PENDING > 24h'
-                        WHERE state = 'PENDING'
-                          AND created_ts < NOW() - INTERVAL '24 hours'
-                        """,
-                    )
-                    expired = cur.rowcount
-                conn.commit()
-            if expired:
-                log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
-        except Exception as exc:
-            log.warning(f"[cmd-reaper-pg] error: {exc}")
-
-
 def _start_background_threads():
     try:
         from notifications import start_notification_dispatcher
@@ -558,8 +523,10 @@ def _start_background_threads():
         log.warning("notifications.py not found — Telegram/Discord alerts disabled")
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
     threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
+    # A3.T5-β: only the lease-based `_run_command_reaper` runs against the
+    # canonical `nui_commands` bus. The legacy 24h-expiry reaper for the
+    # retired `commands` table was removed.
     threading.Thread(target=_run_command_reaper,       daemon=True, name="cmd-reaper").start()
-    threading.Thread(target=_reap_stale_pg_commands,   daemon=True, name="pg-cmd-reaper").start()
 
     # C9.9 uPnL stream — PG LISTEN subscriber + SSE fan-out (optional).
     # Pass _broadcast_sse as dependency injection — upnl_stream.py doesn't import manager.
@@ -2681,64 +2648,8 @@ def submit_command(
 
     now = time.time()
 
-    if _pg_conn is not None:
-        try:
-            with _pg_conn.connection() as pg_conn:
-                with pg_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO commands (strategy_id, action, payload, state)
-                        VALUES (%s, %s, %s, 'PENDING')
-                        RETURNING id
-                        """,
-                        (sid, action, psycopg2.extras.Json(payload)),
-                    )
-                    cmd_id = cur.fetchone()[0]
-                pg_conn.commit()
-            try:
-                mirror = _mirror_to_runtime_bus(
-                    sid,
-                    action,
-                    payload,
-                    issued_at=now,
-                    durable_command_id=cmd_id,
-                )
-            except Exception as mirror_exc:
-                log.error(
-                    f"[CMD] Runtime mirror failed for durable command {cmd_id} "
-                    f"({sid}/{action}): {mirror_exc}",
-                )
-                try:
-                    with _pg_conn.connection() as pg_conn:
-                        with pg_conn.cursor() as cur:
-                            cur.execute(
-                                """
-                                UPDATE commands
-                                   SET state='FAILED',
-                                       processed_ts=now(),
-                                       result_msg=%s
-                                 WHERE id=%s
-                                """,
-                                (f"runtime_mirror_failed: {mirror_exc}", cmd_id),
-                            )
-                        pg_conn.commit()
-                except Exception as update_exc:
-                    log.error(
-                        f"[CMD] Failed to mark durable command {cmd_id} failed "
-                        f"after runtime mirror error: {update_exc}",
-                    )
-                raise HTTPException(status_code=500, detail="Command mirror failed")
-            return {
-                "command_id": cmd_id,
-                "state": "PENDING",
-                "durable": True,
-                "runtime_mirror": mirror,
-            }
-        except Exception as exc:
-            log.error(f"[CMD] PG command insert failed for {sid}/{action}: {exc}")
-            # Fall through to SQLite fallback
-
-    # SQLite fallback — not durable across PG failures
+    # A3.T5-β: nui_commands is the single canonical durable command bus.
+    # The legacy `commands` table is no longer written; it is retired in A3.T5-δ.
     mirror = _mirror_to_runtime_bus(
         sid,
         action,
@@ -2746,7 +2657,12 @@ def submit_command(
         issued_at=now,
         durable_command_id=None,
     )
-    return {"state": "PENDING", "durable": False, "runtime_mirror": mirror}
+    return {
+        "command_id": mirror["local_command_id"],
+        "state": "PENDING",
+        "durable": True,
+        "runtime_mirror": mirror,
+    }
 
 
 @app.get("/api/v1/strategies/{sid}/commands")
@@ -2755,7 +2671,12 @@ def list_commands(
     limit: int = Query(20, ge=1, le=200),
     _=Depends(_require_authed),
 ):
-    """Recent command history with execution state from PostgreSQL."""
+    """Recent command history with execution state from PostgreSQL.
+
+    A3.T5-β: reads from nui_commands (the canonical bus) and translates the row
+    shape back to the legacy commands-table response so existing UI consumers
+    keep working without change.
+    """
     if _pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
 
@@ -2764,10 +2685,10 @@ def list_commands(
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute(
                     """
-                    SELECT id, action, payload, state, created_ts, processed_ts, result_msg
-                    FROM commands
+                    SELECT id, command, payload, status, issued_at, completed_at, error_detail
+                    FROM nui_commands
                     WHERE strategy_id = %s
-                    ORDER BY created_ts DESC
+                    ORDER BY issued_at DESC
                     LIMIT %s
                     """,
                     (sid, limit),
@@ -2777,13 +2698,37 @@ def list_commands(
         log.error(f"[CMD] list_commands query failed for {sid}: {exc}")
         raise HTTPException(status_code=500, detail="Commands query failed")
 
+    def _epoch_to_iso(epoch: float | None) -> str | None:
+        if epoch is None:
+            return None
+        try:
+            return datetime.fromtimestamp(float(epoch), tz=timezone.utc).isoformat()
+        except (TypeError, ValueError):
+            return None
+
+    def _payload_to_json(raw):
+        if raw is None or isinstance(raw, (dict, list)):
+            return raw
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode("utf-8", errors="replace")
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except (json.JSONDecodeError, ValueError):
+                return raw
+        return raw
+
     result = []
     for r in rows:
-        d = dict(r)
-        for ts_key in ("created_ts", "processed_ts"):
-            if d.get(ts_key) and hasattr(d[ts_key], "isoformat"):
-                d[ts_key] = d[ts_key].isoformat()
-        result.append(d)
+        result.append({
+            "id":            r["id"],
+            "action":        r["command"],
+            "payload":       _payload_to_json(r["payload"]),
+            "state":         (r["status"] or "").upper() or None,
+            "created_ts":    _epoch_to_iso(r["issued_at"]),
+            "processed_ts":  _epoch_to_iso(r["completed_at"]),
+            "result_msg":    r["error_detail"],
+        })
 
     return {"strategy_id": sid, "commands": result}
 
