@@ -128,6 +128,13 @@ def write_command(
                     state="sent", created_ts=now, sent_ts=now,
                     commands_row_id=row_id, error_msg=None,
                 )
+                # A3.T5-γ: push delivery — wake the strategy bridge/SDK
+                # immediately. NOTIFY rides on the same connection's
+                # transaction so it is discarded on rollback.
+                cur.execute(
+                    "SELECT pg_notify('nui_cmd_pending', %s)",
+                    (strategy_id,),
+                )
         log.info(f"[cmd_writer] Issued {command!r} → {strategy_id!r} (id={row_id})")
         return row_id
     except Exception as exc:

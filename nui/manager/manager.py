@@ -2244,6 +2244,13 @@ def kill_switch_atomic(_=Depends(_require_authed), _csrf=Depends(require_csrf_to
             [(sid, "set_risk_state", json.dumps({"state": "HALTED"}), now, "pending")
              for sid in sids],
         )
+        # A3.T5-γ: one NOTIFY per strategy so each bridge wakes immediately;
+        # NOTIFY is part of the same get_db() transaction — if the bulk INSERT
+        # rolls back, no spurious wakes are emitted.
+        db.executemany(
+            "SELECT pg_notify('nui_cmd_pending', ?)",
+            [(sid,) for sid in sids],
+        )
         _write_audit_log(
             db, now, _.get("sub", "web_ui"), "web_ui", None, "kill_switch",
             json.dumps({"strategies": sids, "count": len(sids)}), "success",
@@ -2643,6 +2650,10 @@ def submit_command(
                 detail=detail,
                 command_id=durable_command_id or local_cmd_id,
             )
+            # A3.T5-γ: push delivery — consumers wake on 'nui_cmd_pending' and
+            # drain immediately. The NOTIFY rides in the same transaction so a
+            # rollback also discards the wake (no spurious polls on failure).
+            db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (strategy_id,))
             db.commit()
         return {"local_command_id": local_cmd_id, "command": runtime_command}
 
