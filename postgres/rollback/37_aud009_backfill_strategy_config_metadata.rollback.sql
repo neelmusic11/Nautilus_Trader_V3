@@ -1,11 +1,17 @@
 -- 37_aud009_backfill_strategy_config_metadata.rollback.sql — undoes the
 -- W1.T3 / AUD-009 metadata backfill seeded by 37_aud009_backfill_strategy_config_metadata.sql.
--- (Rollback added 2026-05-26.)
+-- (Rollback added 2026-05-26; corrected 2026-05-28 — table name was
+-- nui_metadata in the original draft, which is not a real table; key list
+-- also diverged from the forward INSERT.  Both fixed below.)
 --
--- Deletes the 6 canonical config_* metadata keys for the 9 strategies the
--- forward migration repaired.  config_account is NOT deleted — it is owned
--- by nui_bridge_actor.py:587 at every restart and was not seeded by this
--- migration.
+-- Deletes the 6 canonical config_* metadata keys the forward migration
+-- seeded for the 9 repaired strategies.  Keys + scope match the forward
+-- INSERT exactly:
+--   config_dry_run, config_initial_equity, config_max_long_trades,
+--   config_max_short_trades, config_timeframe, config_venue.
+--
+-- config_account is NOT touched — it is owned by nui_bridge_actor.py:587
+-- at every restart and was not seeded by this migration.
 --
 -- WARNING: after this rollback, the telegram-relay /strategies endpoint
 -- will return rows with the 6 config_* keys missing for the 9 strategies
@@ -15,20 +21,19 @@
 -- strategies).  Useful only if testing the legacy-vs-new read path before
 -- the runner-side seed lands.
 --
--- Run as nt_trading_ops (it has DELETE on nui_metadata):
+-- Run as nt_trading_ops (it has DELETE on metadata):
 --   docker exec -i nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
 --       --no-psqlrc -v ON_ERROR_STOP=1 \
 --       < postgres/rollback/37_aud009_backfill_strategy_config_metadata.rollback.sql
 
-DELETE FROM nui_metadata
+DELETE FROM metadata
 WHERE key IN (
-    'config_strategy_class',
-    'config_timeframe',
-    'config_initial_equity',
-    'config_max_open_positions',
-    'config_account',  -- safe even though we didn't seed it; this rollback is a "fresh start" tool
     'config_dry_run',
-    'config_universe'
+    'config_initial_equity',
+    'config_max_long_trades',
+    'config_max_short_trades',
+    'config_timeframe',
+    'config_venue'
 )
 AND strategy_id IN (
     -- The 9 strategies repaired by the forward migration (AT-V11 excluded —
