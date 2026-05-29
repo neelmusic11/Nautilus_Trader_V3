@@ -7,10 +7,16 @@
 -- in AdaptiveTrendV11_NT.py:4009). config_account is already present for
 -- everyone, written by nui_bridge_actor.py:587 — not re-seeded here.
 --
--- Forward-looking: the runner-side seed in
--- strategies/shared/nui_pg_wiring.py::seed_strategy_config_metadata is now
--- called from init_nui_and_pg AND from the 4 custom-init strategies
--- (S1V1C / S1V12 / S7 / S11) so every restart re-populates these keys.
+-- Forward-looking: the runner-side seed
+-- `strategies/shared/nui_pg_wiring.py::seed_strategy_config_metadata`
+-- will re-populate these keys on every strategy restart — once the NS
+-- branch that introduces it (currently `feature/slbt-port`, as of
+-- 2026-05-28) lands on NS `main`. Until that merge, this init file is
+-- the ONLY source that populates the 6 config_* keys for the 9 live
+-- strategies; any 10th strategy added in the interim must carry its
+-- own seed code or get a follow-up Alembic migration. See finding #14
+-- in NT-V3 docs/PR_STACK_REVIEW_2026_05_28.md for the audit trail
+-- (A3.T5-β.1).
 -- This migration only repairs the historical state on the existing 9
 -- strategy_ids.
 --
@@ -22,12 +28,19 @@
 -- env override) — operators see what the YAML says, matching the legacy
 -- _load_strategy_yaml semantics that this migration replaces.
 
--- Note: NO explicit BEGIN;/COMMIT; — under `psql -v ON_ERROR_STOP=1` an
--- explicit transaction would abort the whole INSERT batch on the FIRST
--- failing row, leaving the metadata table partially backfilled AND the
--- ledger row (see tail INSERT below) never landing. With autocommit each
--- INSERT is its own atomic statement; ON CONFLICT (strategy_id, key) DO
--- NOTHING handles re-applies idempotently. (A2.T3 Commit 0 fix.)
+-- A3.T5-β.1 finding (PR_STACK_REVIEW_2026_05_28.md P2 #27): this file is
+-- one multi-VALUES INSERT … ON CONFLICT DO NOTHING — not multiple INSERTs.
+-- Per-row ON CONFLICT handling works correctly on the multi-VALUES form
+-- (PG processes each row's conflict independently). The "autocommit"
+-- framing in the historical note below referred to inter-statement
+-- semantics; for a single multi-VALUES INSERT it's a single atomic
+-- statement regardless of BEGIN/COMMIT framing.
+--
+-- Historical note (A2.T3 Commit 0 framing): NO explicit BEGIN;/COMMIT;
+-- — under `psql -v ON_ERROR_STOP=1` an explicit transaction would abort
+-- on the FIRST failing row, leaving the ledger row (see tail INSERT
+-- below) never landing. The autocommit framing covers that, even
+-- though the actual INSERT statement here is a single batched form.
 
 INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES
   -- S1V1C (Vision Donchian V1C, long-only futures, 1h)
