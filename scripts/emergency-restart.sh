@@ -34,10 +34,10 @@ fi
 
 # 2. Stop the platform stack
 echo -e "${BLU}[2/3]${RST} bringing platform down..."
+# A4.T4 (AUD-038): overlay glob lives in scripts/lib/_overlay_args.sh.
+source "$REPO_ROOT/scripts/lib/_overlay_args.sh"
 COMPOSE_ARGS=(-f docker-compose.yml)
-shopt -s nullglob
-for f in strategies.d/*.yml; do COMPOSE_ARGS+=(-f "$f"); done
-shopt -u nullglob
+collect_overlay_args COMPOSE_ARGS
 docker compose "${COMPOSE_ARGS[@]}" down 2>&1 | tail -10
 
 # 3. Bring it back up
