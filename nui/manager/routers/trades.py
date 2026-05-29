@@ -104,7 +104,7 @@ def _check_strategy_exists_local(
     with _mgr.get_db() as db:
         row = db.execute("SELECT 1 FROM strategies WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, f"Strategy '{sid}' not found")
     return sid
 
 

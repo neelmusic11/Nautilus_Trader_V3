@@ -137,7 +137,7 @@ def _check_strategy_exists_local(
     with _mgr.get_db() as db:
         row = db.execute("SELECT 1 FROM strategies WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, f"Strategy '{sid}' not found")
     return sid
 
 
@@ -160,7 +160,7 @@ def get_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _
     with _mgr.get_db() as db:
         row = db.execute("SELECT * FROM strategies WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, f"Strategy '{sid}' not found")
     return _mgr._decorate_strategy_row(row)
 
 
@@ -584,7 +584,7 @@ def get_health(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=D
             (sid,),
         ).fetchone()
     if not row:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, f"Strategy '{sid}' not found")
     return _mgr._derive_strategy_health(row)
 
 

@@ -113,7 +113,7 @@ def _check_strategy_exists_local(
     with _mgr.get_db() as db:
         row = db.execute("SELECT 1 FROM strategies WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, f"Strategy '{sid}' not found")
     return sid
 
 
@@ -433,7 +433,7 @@ def submit_command(
                 (strategy_id,),
             ).fetchone()
             if not exists:
-                raise HTTPException(status_code=404, detail=f"Strategy {strategy_id} not found")
+                raise HTTPException(status_code=404, detail=f"Strategy '{strategy_id}' not found")
             cursor = db.execute(
                 """
                 INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status)
