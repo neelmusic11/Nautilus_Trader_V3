@@ -2729,13 +2729,28 @@ def list_commands(
                 return raw
         return raw
 
+    # A3.T5-β.1 (PR_STACK_REVIEW_2026_05_28.md finding #11): map the
+    # nui_commands status vocabulary to the UI's expected `state` values.
+    # The UI consumer at ui_assets.py:3863 checks `c.state === "COMPLETED"`
+    # for the green chip; raw `status.upper()` produces 'DONE' which never
+    # matches and leaves the chip empty for every successful command.
+    # Explicit dict keeps the mapping reviewable + adds a fallthrough for
+    # any future status value the UI hasn't been taught about yet.
+    _STATUS_TO_UI_STATE = {
+        "pending":    "PENDING",
+        "processing": "PROCESSING",
+        "done":       "COMPLETED",
+        "failed":     "FAILED",
+    }
+
     result = []
     for r in rows:
+        raw_status = (r["status"] or "").lower()
         result.append({
             "id":            r["id"],
             "action":        r["command"],
             "payload":       _payload_to_json(r["payload"]),
-            "state":         (r["status"] or "").upper() or None,
+            "state":         _STATUS_TO_UI_STATE.get(raw_status, raw_status.upper() or None),
             "created_ts":    _epoch_to_iso(r["issued_at"]),
             "processed_ts":  _epoch_to_iso(r["completed_at"]),
             "result_msg":    r["error_detail"],

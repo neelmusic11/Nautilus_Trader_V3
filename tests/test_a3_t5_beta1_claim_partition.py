@@ -217,6 +217,63 @@ def test_reaper_reset_uses_update_returning():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Finding #11 — list_commands state→UI vocabulary mapping
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_list_commands_state_mapping_uses_explicit_dict():
+    """β.1 finding #11: list_commands must map nui_commands status to the
+    UI's expected ``state`` value via an explicit dict, not raw
+    ``status.upper()``. The UI consumer (ui_assets.py) checks
+    ``c.state === 'COMPLETED'`` for the green chip; raw upper produces
+    'DONE' which never matches.
+    """
+    manager_text = MANAGER_COMMANDS.parent.parent.joinpath(
+        "manager", "manager.py"
+    ).read_text()
+    # Anchor on the list_commands result-builder block.
+    lc_idx = manager_text.find("def list_commands")
+    assert lc_idx >= 0, "list_commands function not found"
+    next_def = manager_text.find("\n@app.", lc_idx + 1)
+    block = manager_text[lc_idx : next_def if next_def > 0 else lc_idx + 4000]
+
+    # The explicit translation dict must exist.
+    assert "_STATUS_TO_UI_STATE" in block, (
+        "β.1 finding #11 broken — list_commands must use an explicit "
+        "_STATUS_TO_UI_STATE dict rather than `status.upper()`"
+    )
+    # Specifically: 'done' → 'COMPLETED' (the canary for the UI fix).
+    assert re.search(r'"done"\s*:\s*"COMPLETED"', block), (
+        "β.1 finding #11 broken — _STATUS_TO_UI_STATE must map "
+        "'done' -> 'COMPLETED' so the UI green chip renders"
+    )
+    # And the raw .upper() pattern (the pre-β.1 form) must NOT coexist
+    # in the per-row result assembly.
+    assert not re.search(
+        r'"state"\s*:\s*\(r\["status"\]\s*or\s*""\)\.upper\(\)', block
+    ), (
+        "β.1 finding #11 regressed — pre-fix `(r['status'] or '').upper()` "
+        "pattern is back; switch to the _STATUS_TO_UI_STATE dict lookup"
+    )
+
+
+def test_ui_consumer_checks_completed():
+    """β.1 finding #11 (positive UI side): the UI consumer at
+    ui_assets.py:3863 still checks `c.state === 'COMPLETED'`. If the UI
+    ever stops checking this, the translator's special mapping is dead
+    code and should be revisited."""
+    ui_text = (REPO_ROOT / "nui" / "manager" / "ui_assets.py").read_text()
+    assert (
+        'c.state==="COMPLETED"' in ui_text
+        or 'c.state === "COMPLETED"' in ui_text
+    ), (
+        "UI no longer checks `c.state === 'COMPLETED'` — either the UI was "
+        "updated to read raw vocabulary (in which case revert finding #11) "
+        "or the consumer site moved (update this test to match)"
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Cross-cutting — partition completeness
 # ─────────────────────────────────────────────────────────────────────────────
 
