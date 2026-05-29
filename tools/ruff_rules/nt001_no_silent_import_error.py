@@ -19,8 +19,9 @@ It is also wired into the CI grep gate at
 Rule
 ----
 
-Every ``except ImportError`` (or ``except (ImportError, …)`` tuple)
-must either:
+Every ``except ImportError`` (or ``except (ImportError, …)`` tuple,
+or ``except ModuleNotFoundError`` — the ImportError subclass that has
+the same swallow surface) must either:
 
   1. Have a per-site marker ``# OK: import-tolerance:<reason>`` on the
      except line itself OR within 8 lines above OR on the body line
@@ -29,6 +30,26 @@ must either:
      ``A3.T3: import-tolerance-allowlist:<reason>`` (allowlists every
      site in the module under one shared reason — for files like
      ``manager.py`` that have ~15 multi-topology fallbacks).
+
+Detection (A3.T5-β.1 finding #18: AST-based)
+--------------------------------------------
+
+Pre-β.1 the rule used a single-line regex
+(``^\\s*except\\s*\\(?[^)]*\\bImportError\\b[^)]*\\)?\\s*[:,]``). Three
+holes:
+
+  * Multi-line tuple clauses like ``except (\\n  ImportError,\\n)
+    as e:`` never matched (regex's ``[^)]*`` doesn't span newlines).
+  * Bare ``except ModuleNotFoundError:`` (an ImportError subclass)
+    was not caught even though it has the same incident-masking
+    behavior.
+  * Tuples whose first element is one of the catches but with extra
+    whitespace fell through edge cases.
+
+β.1 switched to ``ast.parse`` + a NodeVisitor that walks every
+``Try.handlers`` element. The handler's ``type`` (``ast.Name``,
+``ast.Tuple``, or ``None`` for bare ``except:``) is inspected
+directly, so all three holes close.
 
 Suggested reason vocabulary
 ---------------------------
@@ -63,16 +84,11 @@ follow + code reviewers can spot a newly-added untagged silence.
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
 
-
-# Pattern: the except line itself.
-_EXCEPT_PATTERN = re.compile(
-    r"^\s*except\s*\(?[^)]*\bImportError\b[^)]*\)?\s*[:,]",
-    re.MULTILINE,
-)
 
 # Per-site marker (Python comment).
 _ALLOW_MARKER = re.compile(
@@ -90,6 +106,11 @@ _MODULE_MARKER_LOOKAHEAD = 60
 _LOOKBACK_LINES = 8
 _LOOKAHEAD_LINES = 1  # tag may appear on the body line right under the except
 
+# Exception names this rule cares about. ImportError + its subclass
+# ModuleNotFoundError; a tuple that includes either, mixed with anything
+# else (e.g. ``except (ImportError, KeyError):``), still counts.
+_TARGET_EXCEPTIONS = frozenset({"ImportError", "ModuleNotFoundError"})
+
 
 def _module_allowlisted(lines: list[str]) -> bool:
     for line in lines[:_MODULE_MARKER_LOOKAHEAD]:
@@ -99,6 +120,7 @@ def _module_allowlisted(lines: list[str]) -> bool:
 
 
 def _site_allowlisted(lines: list[str], idx: int) -> bool:
+    """idx is 0-based line index of the except clause's header line."""
     # Check inline tag on the except line.
     if _ALLOW_MARKER.search(lines[idx]):
         return True
@@ -115,9 +137,44 @@ def _site_allowlisted(lines: list[str], idx: int) -> bool:
     return False
 
 
+def _handler_matches_target(handler: ast.ExceptHandler) -> bool:
+    """True if this handler catches ImportError, ModuleNotFoundError, or
+    a tuple containing either."""
+    if handler.type is None:
+        # Bare ``except:`` — broadest possible swallow; out of scope for
+        # this rule (it has its own bare-except linter elsewhere).
+        return False
+    return _expr_mentions_target(handler.type)
+
+
+def _expr_mentions_target(node: ast.expr) -> bool:
+    """Walk the exception-type expression; return True if any leaf
+    ``ast.Name`` matches one of the target exception names. Handles
+    bare names, tuples (``except (A, B):``), and unlikely-but-legal
+    forms like ``Foo.ImportError`` (treated as not-a-target — only
+    bare-name matches the canonical use)."""
+    if isinstance(node, ast.Name):
+        return node.id in _TARGET_EXCEPTIONS
+    if isinstance(node, ast.Tuple):
+        return any(_expr_mentions_target(elt) for elt in node.elts)
+    return False
+
+
+def _find_handlers_for_target(tree: ast.AST) -> list[ast.ExceptHandler]:
+    """Walk the AST and return every except-handler that catches at
+    least one target exception."""
+    matched: list[ast.ExceptHandler] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try):
+            for handler in node.handlers:
+                if _handler_matches_target(handler):
+                    matched.append(handler)
+    return matched
+
+
 def find_offenders(repo_root: Path, exclude_dirs: tuple[str, ...]) -> list[str]:
-    """Walk *.py files under repo_root; return untagged except-ImportError
-    sites as ``path:line: snippet`` strings."""
+    """Walk *.py files under repo_root; return untagged except-ImportError /
+    except-ModuleNotFoundError sites as ``path:line: snippet`` strings."""
     offenders: list[str] = []
     for path in repo_root.rglob("*.py"):
         rel = path.relative_to(repo_root)
@@ -128,17 +185,29 @@ def find_offenders(repo_root: Path, exclude_dirs: tuple[str, ...]) -> list[str]:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if "ImportError" not in text:
+        # Cheap pre-filter: if neither exception name appears, no need
+        # to parse the whole file.
+        if not any(exc in text for exc in _TARGET_EXCEPTIONS):
+            continue
+        try:
+            tree = ast.parse(text, filename=str(rel))
+        except SyntaxError:
+            # If the file doesn't parse, it can't run — leave it for
+            # the syntax-checker to surface. Skip here.
             continue
         lines = text.splitlines()
         if _module_allowlisted(lines):
             continue
-        for idx, line in enumerate(lines):
-            if _EXCEPT_PATTERN.search(line):
-                if not _site_allowlisted(lines, idx):
-                    offenders.append(
-                        f"{rel}:{idx + 1}: {line.strip()}"
-                    )
+        for handler in _find_handlers_for_target(tree):
+            # handler.lineno is 1-based; convert to 0-based index for
+            # the lookback / lookahead window.
+            idx = handler.lineno - 1
+            if _site_allowlisted(lines, idx):
+                continue
+            snippet = (
+                lines[idx].strip() if 0 <= idx < len(lines) else "<unavailable>"
+            )
+            offenders.append(f"{rel}:{handler.lineno}: {snippet}")
     return offenders
 
 
@@ -170,7 +239,8 @@ if __name__ == "__main__":
             for o in offs:
                 print(f"  {o}", file=sys.stderr)
             print(
-                f"\n  Total: {len(offs)} untagged `except ImportError` site(s).\n"
+                f"\n  Total: {len(offs)} untagged "
+                f"`except ImportError` / `except ModuleNotFoundError` site(s).\n"
                 f"  Tag each with `# OK: import-tolerance:<reason>` on the\n"
                 f"  except line, the body line under it, OR within "
                 f"{_LOOKBACK_LINES} lines above.\n"
