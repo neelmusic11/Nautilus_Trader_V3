@@ -217,6 +217,75 @@ receives ≤10 SSE messages per second instead of 10+.
 
 ### 3.2 Command round-trip
 
+> **As of A3.T5 (β + γ + β.1, 2026-05-28..29)**: the command transport
+> below is the AUTHORITATIVE post-A3.T5 description. The historical
+> diagram further down is preserved for context, but the
+> `pg_notify("manager_command", ...)` channel + `_on_manager_command`
+> handler it describes no longer exist on this branch line.
+> PR_STACK_REVIEW_2026_05_28.md finding #12 is the audit trail.
+
+#### 3.2.0 Authoritative command transport (post-A3.T5)
+
+```
+Operator clicks "Force Exit" / "Kill Switch" in browser
+  │
+POST /api/v1/strategies/{sid}/forceexit  (or /kill)
+  ▼
+manager.py routes/strategies_2.py
+  │  auth check (JWT Bearer)
+  │  validate body
+  │  INSERT INTO nui_commands (strategy_id, command, payload,
+  │                            issued_at, status='pending')      ── β
+  │  SELECT pg_notify('nui_cmd_pending', strategy_id)            ── γ
+  │  (both in one transaction; ROLLBACK discards both)
+  ▼
+PostgreSQL NOTIFY
+  │
+  ├── NS bridge actor (kill_switch only — owns self.cache):
+  │     LISTEN nui_cmd_pending  + 30s safety poll
+  │     payload filter (== strategy_id) → drain claim path
+  │     UPDATE nui_commands SET status='processing', lease_id=?,
+  │                            lease_expires_ts=?, acked_at=?
+  │       WHERE strategy_id=? AND command='kill_switch'           ── β.1
+  │         AND status='pending'                                  ── β
+  │     RETURNING id, command, payload, lease_id                  ── atomic
+  │     → run _handle_pg_command('kill_switch')
+  │       (cancel open orders via msgbus)
+  │     → UPDATE nui_commands SET status='done', completed_at=NOW
+  │         WHERE id=? AND lease_id=?                             ── β
+  │
+  └── SDK client (force_exit + everything-else):
+        LISTEN nui_cmd_pending  + 5s safety poll                  ── γ
+        SELECT id, command, payload FROM nui_commands
+          WHERE strategy_id=? AND status='pending'
+            AND command NOT IN ('recon_adopt', 'kill_switch')     ── β.1
+        ORDER BY issued_at
+        per row: UPDATE ... SET status='processing', lease_id=?
+                   WHERE id=? AND status='pending'                ── β.1
+                   (rowcount==1 → claimed; else skip silently)
+        → dispatch (e.g. _default_force_exit closes the position)
+        → complete_command(success=True, lease_id=?)              ── β
+```
+
+**Verb partition** (β.1 finding #2): `kill_switch` and `recon_adopt`
+are bridge-only (need `self.cache`). Everything else — including
+`force_exit` — is SDK-only. The matching SQL filters on both
+producers prevent cross-claim races. γ NOTIFY makes the dispatch
+typical-latency **< 100 ms**; β lease semantics + per-row
+`status='pending'` guards make the claim atomic against the reaper
+and against any concurrent producer.
+
+Result delivery is unchanged: the dispatcher's completion UPDATE +
+SSE `command_result` event still feed the browser toast.
+
+#### 3.2 (historical) — pre-A3.T4 diagram
+
+The block below describes the topology that shipped before A3.T4
+(2026-05-28) removed dead `pg_notify('kill_switch'/'force_exit')`
+channels + A3.T5 unified the bus on `nui_commands`. It is preserved
+only as a context anchor for incident archeology; the channels +
+handlers it names no longer exist.
+
 ```
 Operator clicks "Force Exit" in browser
   │
