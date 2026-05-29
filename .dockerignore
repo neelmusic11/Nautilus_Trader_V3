@@ -3,3 +3,9 @@
 !runner/**
 !nautilus_core/
 !nautilus_core/**
+# A3.T5-β.1 finding #7: manager image build context is now project root
+# (was ./nui). Allow the nui/ tree through .dockerignore so the COPY can
+# preserve the package hierarchy that carved routers (A3.T1.*) depend on.
+# Safe for the runner image (its Dockerfile only COPYs what it needs).
+!nui/
+!nui/**

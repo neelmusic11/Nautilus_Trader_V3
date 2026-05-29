@@ -227,8 +227,12 @@ services:
   # ── Manager — FastAPI NautilusUI V3 dashboard ─────────────────────────────
   manager:
     build:
-      context: ./nui
-      dockerfile: manager/Dockerfile
+      # A3.T5-β.1 finding #7: build context is project root (not ./nui)
+      # so the image preserves the `nui/manager/…` package hierarchy.
+      # Routers carved by the A3.T1 stack import via
+      # `from nui.manager.X import …`; flat-layout would break those.
+      context: .
+      dockerfile: nui/manager/Dockerfile
     image: nt-v3-manager:latest
     container_name: nt-v3-manager
     restart: unless-stopped
