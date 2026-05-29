@@ -63,5 +63,3 @@ ALTER ROLE backup_user SET lock_timeout      = '120s';
 -- Verification query (operator can run after deploy):
 -- SELECT rolname, rolconfig FROM pg_roles WHERE rolname IN
 --   ('nt_trading_ops','strategy_user','backup_user');
-
-INSERT INTO schema_migrations(filename, checksum) VALUES ('00_cluster_config.sql', '48e33814124acdec31648d5599e6c1be') ON CONFLICT DO NOTHING;

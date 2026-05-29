@@ -48,9 +48,72 @@ if [[ ! -d "$INIT_DIR" ]]; then
   exit 2
 fi
 
+# A3.T5-β.1 (PR_STACK_REVIEW_2026_05_28.md finding #6): files that run
+# BEFORE 00a_schema_migrations.sql creates the ledger table must NOT
+# carry a tail INSERT. Under LC_ALL=C lexicographic sort (the order the
+# postgres docker entrypoint applies init files via `*` glob), any file
+# whose basename comes before "00a_" is in this pre-ledger bucket.
+#
+# Currently only one such file exists; new pre-ledger init files must
+# be added to this list AND have any tail INSERT manually stripped.
+# Without this guard, a fresh-volume deploy aborts the entrypoint on
+# the first file with `ERROR: 42P01 relation "schema_migrations" does
+# not exist` under ON_ERROR_STOP=1.
+#
+# Companion test: tests/test_pre_ledger_init_no_tail_insert.py asserts
+# that the listed files have no tail INSERT in the committed tree.
+PRE_LEDGER_FILES=(
+  "00_cluster_config.sql"
+)
+
+# Helper: strip any existing tail INSERT from $1 (defensive cleanup for
+# files migrated into the pre-ledger bucket).
+_strip_tail_insert() {
+  local f="$1"
+  local basename="$2"
+  if ! grep -qF "INSERT INTO schema_migrations(filename, checksum) VALUES ('${basename}'" "$f"; then
+    return 0
+  fi
+  local tmp
+  tmp="$(mktemp)"
+  awk -v fname="$basename" '
+    BEGIN { tail_re = "^INSERT INTO schema_migrations\\(filename, checksum\\) VALUES \\('\''" fname "'\'', '\''[^'\'']*'\''\\) ON CONFLICT DO NOTHING;[[:space:]]*$" }
+    { lines[NR] = $0 }
+    END {
+      end = NR
+      while (end > 0 && lines[end] ~ /^[[:space:]]*$/) end--
+      if (end > 0 && lines[end] ~ tail_re) end--
+      while (end > 0 && lines[end] ~ /^[[:space:]]*$/) end--
+      for (i = 1; i <= end; i++) print lines[i]
+    }
+  ' "$f" > "$tmp"
+  mv "$tmp" "$f"
+  echo "stripped tail INSERT (pre-ledger): $basename"
+}
+
 drift_count=0
 for f in "$INIT_DIR"/*.sql; do
   basename="$(basename "$f")"
+
+  # A3.T5-β.1 finding #6: skip pre-ledger files entirely. The script
+  # neither computes nor writes a tail INSERT for them — but does
+  # defensively strip an existing tail INSERT (no-op if absent).
+  skip=0
+  for pre in "${PRE_LEDGER_FILES[@]}"; do
+    if [[ "$basename" == "$pre" ]]; then skip=1; break; fi
+  done
+  if [[ "$skip" -eq 1 ]]; then
+    if [[ "$CHECK_ONLY" -eq 1 ]]; then
+      if grep -qF "INSERT INTO schema_migrations(filename, checksum) VALUES ('${basename}'" "$f"; then
+        echo "drift: $basename has tail INSERT but is in PRE_LEDGER_FILES" >&2
+        drift_count=$((drift_count + 1))
+      fi
+    else
+      _strip_tail_insert "$f" "$basename"
+    fi
+    continue
+  fi
+
   # Strip the trailing tail INSERT (and any blank lines after it) for md5.
   # The tail line pattern: INSERT INTO schema_migrations(filename, checksum) VALUES ('<basename>', '<hex>') ON CONFLICT DO NOTHING;
   body="$(awk -v fname="$basename" '
