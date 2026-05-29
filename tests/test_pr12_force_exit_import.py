@@ -105,18 +105,13 @@ def test_import_uses_three_form_fallback():
     )
 
 
-def test_known_call_sites_present_on_pr12():
-    """Defensive: documents the call sites this gate is protecting. If
-    someone moves them or refactors force_exit, update this test
-    alongside the import."""
-    text = _manager_text()
-    # Two bare-name call sites in the force_exit handler.
-    bare_calls = re.findall(r"^\s*command_result\s*=\s*submit_command\(", text, re.MULTILINE)
-    assert len(bare_calls) >= 1, (
-        "expected at least 1 bare submit_command() call in manager.py — "
-        "if force_exit was refactored, either remove the transient "
-        "import (β.1 finding #8) or update this test's expected shape"
-    )
+# test_known_call_sites_present_on_pr12 deleted as part of PR #13 rebase
+# (A3.T1.6 carved force_exit into routers/trades.py, removing the bare
+# submit_command() calls from manager.py). Tests 1 + 2 above still hold:
+# (1) becomes vacuously true (no bare calls → no import requirement),
+# (2) skips if the import is absent. The submit_command import in
+# manager.py is retained as defensive belt-and-braces until A3.T2's
+# enqueue_durable_command helper lands.
 
 
 if __name__ == "__main__":
