@@ -1126,31 +1126,45 @@ class NautilusUIClient:
         with self._lock:
             conn = self._conn()
             try:
-                # RECON-ADOPT (2026-04-25): commands that mutate NT cache must
-                # be handled by NUIBridgeActor (which has self.cache access),
-                # NOT by the SDK (which runs in a separate context). Skip them
-                # at the SQL level so the SDK never claims the lease — the
-                # bridge actor's poller will pick them up.
+                # A3.T5-β.1 (PR_STACK_REVIEW_2026_05_28.md findings #1+#2):
+                # Verb ownership partition is mutually exclusive:
+                #   - bridge OWNS: kill_switch (in NUIBridgeActor —
+                #     needs self.cache to cancel open orders), recon_adopt
+                #     (needs self.cache to adopt unmanaged positions).
+                #   - SDK OWNS: everything else, INCLUDING force_exit (the
+                #     strategy-registered callback _default_force_exit is
+                #     the real implementation; bridge's handler only ACKed).
+                # The matching NS β.1 fix removes 'force_exit' from the
+                # bridge claim filter; this SDK exclude list pairs with it.
+                #
+                # Belt-and-braces: every per-row UPDATE is guarded on
+                # status='pending', so any concurrent claim (reaper
+                # recovery or, in flight, the reaper) returns rowcount=0
+                # and the SDK skips that row silently.
                 rows = conn.execute("""
                     SELECT id, command, payload FROM nui_commands
                     WHERE strategy_id = ? AND status = 'pending'
-                      AND command NOT IN ('recon_adopt')
+                      AND command NOT IN ('recon_adopt', 'kill_switch')
                     ORDER BY issued_at
                 """, (self.strategy_id,)).fetchall()
 
                 if rows:
                     now = time.time()
                     lease_expires = now + 120
+                    claimed_rows = []
                     for r in rows:
                         lease_id = uuid.uuid4().hex[:16]
-                        leases[r["id"]] = lease_id
-                        conn.execute(
+                        cur = conn.execute(
                             "UPDATE nui_commands "
                             "SET status='processing', acked_at=?, "
                             "    lease_expires_ts=?, lease_id=? "
-                            "WHERE id=?",
+                            "WHERE id=? AND status='pending'",
                             (now, lease_expires, lease_id, r["id"]),
                         )
+                        if (cur.rowcount or 0) == 1:
+                            leases[r["id"]] = lease_id
+                            claimed_rows.append(r)
+                    rows = claimed_rows
                 conn.commit()
             except Exception:
                 try:

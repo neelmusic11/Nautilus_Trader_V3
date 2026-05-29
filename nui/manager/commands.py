@@ -147,20 +147,38 @@ def _run_command_reaper() -> None:
             _reaper_metrics["last_run_ts"] = now
         try:
             with get_db() as db:
-                # Capture IDs + strategy_ids first so we can also update
-                # nui_audit_log rows AND, after the reset, NOTIFY each
-                # strategy that re-queued rows are now claimable (A3.T5-γ).
-                reset_rows = [
-                    (int(r[0]), str(r[1])) for r in db.execute(
-                        """SELECT id, strategy_id FROM nui_commands
-                           WHERE status='processing'
-                             AND lease_expires_ts < ?
-                             AND retry_count < ?""",
-                        (now, MAX_RETRIES),
-                    ).fetchall()
-                ]
-                reset_ids = [rid for rid, _sid in reset_rows]
-                reset_strategy_ids = sorted({sid for _rid, sid in reset_rows})
+                # A3.T5-β.1 (PR_STACK_REVIEW_2026_05_28.md finding #10):
+                # Drive the audit-log + NOTIFY from the UPDATE…RETURNING set
+                # so we operate on rows that ACTUALLY flipped, not a
+                # pre-SELECT snapshot. The prior pattern captured ids via
+                # SELECT and then UPDATE'd separately — if a row's status
+                # changed between the two statements (e.g. a delayed
+                # strategy completion arrived), the strategy_id was still
+                # in the NOTIFY list and the audit-log INSERT used a
+                # potentially stale id set. Single source of truth here.
+                reset_rows = list(db.execute(
+                    """UPDATE nui_commands
+                       SET status='pending', retry_count=retry_count+1, acked_at=NULL,
+                           lease_expires_ts=NULL, lease_id=NULL
+                       WHERE status='processing'
+                         AND lease_expires_ts < ?
+                         AND retry_count < ?
+                       RETURNING id, strategy_id""",
+                    (now, MAX_RETRIES)
+                ).fetchall())
+                reset_ids = [int(r[0]) for r in reset_rows]
+                reset_strategy_ids = sorted({str(r[1]) for r in reset_rows})
+                reset_n = len(reset_rows)
+
+                # A3.T5-γ: tell each affected strategy to re-poll now that
+                # its re-queued row is claimable again. NOTIFY rides in the
+                # same transaction, so a rollback discards the wake too.
+                # Only strategies whose rows ACTUALLY flipped are notified
+                # (β.1 finding #10 fix — was previously notifying every
+                # strategy in the pre-SELECT snapshot).
+                for sid in reset_strategy_ids:
+                    db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (sid,))
+
                 failed_ids = [
                     int(r[0]) for r in db.execute(
                         """SELECT id FROM nui_commands
@@ -170,24 +188,6 @@ def _run_command_reaper() -> None:
                         (now, MAX_RETRIES),
                     ).fetchall()
                 ]
-
-                # Reset expired PROCESSING → PENDING (up to max retries).
-                cur_reset = db.execute(
-                    """UPDATE nui_commands
-                       SET status='pending', retry_count=retry_count+1, acked_at=NULL,
-                           lease_expires_ts=NULL, lease_id=NULL
-                       WHERE status='processing'
-                         AND lease_expires_ts < ?
-                         AND retry_count < ?""",
-                    (now, MAX_RETRIES)
-                )
-                reset_n = cur_reset.rowcount or 0
-
-                # A3.T5-γ: tell each affected strategy to re-poll now that
-                # its re-queued row is claimable again. NOTIFY rides in the
-                # same transaction, so a rollback discards the wake too.
-                for sid in reset_strategy_ids:
-                    db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (sid,))
 
                 if reset_ids:
                     qmarks_r = ",".join("?" * len(reset_ids))
