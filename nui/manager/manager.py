@@ -3065,6 +3065,20 @@ except ImportError:
     from routers.strategies_2 import router as _strategies_2_router  # type: ignore
 app.include_router(_strategies_2_router)
 
+# A3.T5-β.1 finding #8 (PR_STACK_REVIEW_2026_05_28.md): submit_command
+# was carved into routers/strategies_2.py in this PR, but force_exit
+# at L1045 + L1103 still calls it by bare name. Without this transient
+# import, /forceexit raises NameError the moment this PR merges and
+# before PR #13 (which migrates the call sites to use the shared
+# enqueue_durable_command helper) lands. Atomic merge of #12 + #13
+# would also work; this import is the belt-and-braces alternative.
+# Will be removed in a follow-up once PR #13 lands and force_exit no
+# longer calls submit_command directly.
+try:
+    from .routers.strategies_2 import submit_command  # type: ignore
+except ImportError:
+    from routers.strategies_2 import submit_command  # type: ignore
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Entry point
