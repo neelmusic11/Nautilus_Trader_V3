@@ -1,0 +1,392 @@
+"""Reports router — A3.T1.7+ carve (AUD-002, LD-5 follow-up).
+
+Owns the 7 ``/api/v1/reports/*`` endpoints previously colocated in
+``manager.py`` lines 1845-2415:
+
+  GET  /api/v1/reports/orders
+  GET  /api/v1/reports/order-events
+  GET  /api/v1/reports/fills
+  GET  /api/v1/reports/positions
+  GET  /api/v1/reports/account
+  GET  /api/v1/reports/failed-entries
+  POST /api/v1/reports/failed-entries/dismiss
+
+Per canonical plan §4.4.1 (manager.py ≤ 800 LoC target).
+
+Import topology (same pattern as routers/auth.py + admin.py + sse.py +
+system.py + strategies.py + strategies_2.py + trades.py):
+
+Module load only imports stdlib + fastapi + ``nui.manager.auth`` +
+``psycopg2.extras``. All manager-side helpers (`_pg_conn`, `log`,
+`get_db`, `_normalize_operator_retry_symbol`, `_write_audit_log`,
+`require_csrf_token`) accessed via inline ``from nui.manager import
+manager as _mgr`` inside handler bodies for live attribute lookup.
+
+``_require_authed`` for the ``Depends`` chain uses
+``_require_authed_local`` wrapper (same as auth.py + admin.py) with the
+proper ``Depends(security)`` + ``Cookie`` signature for FastAPI
+introspection.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import psycopg2.extras
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
+
+from nui.manager.auth import security, _SESSION_COOKIE
+
+router = APIRouter(prefix="/api/v1", tags=["reports"])
+
+
+def _require_authed_local(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    """Late-bound wrapper around ``nui.manager.manager._require_authed``.
+
+    Identical pattern to routers/auth.py + admin.py.  FastAPI gets the
+    introspectable ``Depends(security) + Cookie`` signature at handler-
+    definition time; the real impl (with Redis JTI revocation check that
+    needs lifespan-assigned ``_redis_revoke``) is resolved at request
+    time via lazy import.
+    """
+    from nui.manager.manager import _require_authed as _impl
+    return _impl(credentials=credentials, session_token=session_token)
+
+
+def _require_csrf_token_local() -> None:
+    """Late-bound CSRF Depends wrapper — same pattern as _require_authed_local."""
+    from nui.manager.manager import require_csrf_token
+    return require_csrf_token()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Reports — Orders / Order-events / Fills / Positions / Account
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/reports/orders")
+def get_orders_report(
+    strategy: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Order report from PG order_events (AL-P2-RPT-001).
+
+    Equivalent to ReportProvider.generate_orders_report() but from PG.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # DISTINCT ON (client_order_id) requires ORDER BY client_order_id
+                # first, which makes a naive LIMIT N return the alphabetically-
+                # first N orders rather than the most-recent ones. Wrap in an
+                # outer ORDER BY ts_event DESC so the LIMIT clips to recency.
+                inner_sql = """
+                    SELECT DISTINCT ON (client_order_id)
+                        client_order_id, venue_order_id, strategy_id,
+                        instrument_id, side, order_type, quantity, price,
+                        trigger_price, event_type AS last_event,
+                        ts_event, created_at
+                    FROM order_events
+                """
+                params: list = []
+                if strategy:
+                    inner_sql += " WHERE strategy_id = %s"
+                    params.append(strategy)
+                inner_sql += " ORDER BY client_order_id, ts_event DESC"
+                sql = (
+                    f"SELECT * FROM ({inner_sql}) latest "
+                    f"ORDER BY ts_event DESC LIMIT %s"
+                )
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"orders": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] orders query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Orders report failed")
+
+
+@router.get("/reports/order-events")
+def get_order_events_report(
+    strategy: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=2000),
+    event_types: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Full order event stream from PG order_events (AL-P1-OEVT-001).
+
+    Unlike /reports/orders (DISTINCT ON client_order_id), this returns every
+    event row for full lifecycle visibility: INITIALIZED → SUBMITTED → ACCEPTED
+    → FILLED (or REJECTED/DENIED). Used by the dashboard Order Events tab.
+    ``event_types`` is an optional comma-separated filter, e.g. ``REJECTED,DENIED``.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = """
+                    SELECT event_type, strategy_id, instrument_id,
+                           client_order_id, venue_order_id, side, order_type,
+                           quantity, last_qty, cum_qty, avg_px, reason,
+                           ts_event, created_at
+                    FROM order_events
+                    WHERE 1=1
+                """
+                params: list = []
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                if event_types:
+                    types_list = [t.strip().upper() for t in event_types.split(",") if t.strip()]
+                    if types_list:
+                        sql += " AND event_type = ANY(%s)"
+                        params.append(types_list)
+                sql += " ORDER BY ts_event DESC LIMIT %s"
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"events": [dict(r) for r in rows], "count": len(rows)}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] order-events query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Order events query failed")
+
+
+@router.get("/reports/fills")
+def get_fills_report(
+    strategy: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Fill report from PG order_events (AL-P2-RPT-001).
+
+    Equivalent to ReportProvider.generate_fills_report() from PG data.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = """
+                    SELECT client_order_id, venue_order_id, strategy_id,
+                           instrument_id, side, last_qty, last_px,
+                           cum_qty, avg_px, commission, liquidity_side,
+                           reconciliation, ts_event, created_at
+                    FROM order_events
+                    WHERE event_type = 'FILLED'
+                """
+                params: list = []
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                sql += " ORDER BY ts_event DESC LIMIT %s"
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"fills": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] fills query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Fills report failed")
+
+
+@router.get("/reports/positions")
+def get_positions_report(
+    strategy: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Position report from PG live_trades (AL-P2-RPT-001).
+
+    Equivalent to ReportProvider.generate_positions_report() from PG data.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = "SELECT * FROM live_trades WHERE 1=1"
+                params: list = []
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                if status:
+                    sql += " AND status = %s"
+                    params.append(status.lower())
+                sql += " ORDER BY opened_at DESC LIMIT %s"
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"positions": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] positions query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Positions report failed")
+
+
+@router.get("/reports/account")
+def get_account_report(_=Depends(_require_authed_local)):
+    """Account report — latest balances per strategy (AL-P2-RPT-001)."""
+    from nui.manager import manager as _mgr
+    with _mgr.get_db() as db:
+        rows = db.execute(
+            "SELECT strategy_id, key, value, updated_at FROM metadata "
+            "WHERE key LIKE 'account_%' ORDER BY updated_at DESC"
+        ).fetchall()
+    result: dict = {}
+    for r in rows:
+        sid = r["strategy_id"]
+        if sid not in result:
+            result[sid] = {}
+        result[sid][r["key"]] = r["value"]
+    return {"accounts": result}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Reports — Failed entries (REJECTED/DENIED order events for the UI table)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/reports/failed-entries")
+def get_failed_entries(
+    limit:  int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    hours: int = Query(24, ge=1, le=168),
+    _=Depends(_require_authed_local),
+):
+    """Recent order rejections/denials for the Portfolio Failed Entries table.
+
+    Sourced from PG ``order_events`` where event_type IN (REJECTED, DENIED).
+    Shape aligns with the MOCK.failedEntries format the V3 UI expects.
+    """
+    from nui.manager import manager as _mgr
+    since_ns = int((datetime.now(timezone.utc) - timedelta(hours=hours)).timestamp() * 1e9)
+    try:
+        with _mgr.get_db() as db:
+            # Item 40: dismissed_at column added by 30_order_events_dismissal.sql.
+            # Operator-cleared rows drop out of the panel here, server-side, so
+            # the queue stays clean across browser reloads + multiple operators.
+            rows = db.execute("""
+                SELECT id, event_type, strategy_id, instrument_id, client_order_id,
+                       side, order_type, quantity, avg_px, reason, ts_event
+                FROM order_events
+                WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
+                  AND ts_event >= ?
+                  AND dismissed_at IS NULL
+                ORDER BY ts_event DESC
+                LIMIT ? OFFSET ?
+            """, (since_ns, limit, offset)).fetchall()
+            # Item 29: order_events.strategy_id stores the NT actor name
+            # (e.g. "Newstrategy4dcaCTL_NTStrategy-000"), but operator action
+            # endpoints (RETRY/MODIFY → /orders/resubmit) are keyed by the
+            # manager sid (e.g. "ns4dca_ctl_binance_nt"). The bridge actor
+            # writes the mapping to metadata.nt_strategy_id on first capture.
+            map_rows = db.execute(
+                "SELECT strategy_id, value FROM metadata WHERE key=?",
+                ("nt_strategy_id",),
+            ).fetchall()
+            actor_to_sid = {str(r.get("value")): str(r.get("strategy_id")) for r in map_rows}
+    except Exception as e:
+        raise HTTPException(500, f"failed-entries query failed: {e}")
+    entries = []
+    for r in rows:
+        nt_actor = r.get("strategy_id")
+        manager_sid = actor_to_sid.get(str(nt_actor), nt_actor)
+        entries.append({
+            "id":         r.get("client_order_id") or f"evt-{int(time.time()*1e6)}",
+            # Item 40: row id needed by the dismiss endpoint so the
+            # operator can clear individual rows or the whole panel.
+            "row_id":     r.get("id"),
+            "strat":      manager_sid,
+            "sym":        _mgr._normalize_operator_retry_symbol(r.get("instrument_id")),
+            "side":   str(r.get("side") or "").lower(),
+            "qty":    float(r.get("quantity") or 0),
+            "px":     float(r.get("avg_px") or 0),
+            "t":      int(r.get("ts_event") or 0) // 1_000_000,
+            "err":    r.get("reason") or r.get("event_type") or "REJECTED",
+            "hint":   "",
+            "leg":    1,
+            "event_type": r.get("event_type"),
+            "order_type": r.get("order_type"),
+        })
+    return {"entries": entries, "count": len(entries)}
+
+
+@router.post("/reports/failed-entries/dismiss")
+def dismiss_failed_entries(
+    body: dict,
+    _=Depends(_require_authed_local),
+    _csrf=Depends(_require_csrf_token_local),
+):
+    """Item 40: dismiss one or more rows from the Failed Entries panel.
+
+    Operator-clearable, server-side, durable across browser reloads and
+    visible to every operator (not localStorage-private). Two payload
+    shapes accepted:
+
+      {"row_ids": [123, 456, ...]}        # exact rows
+      {"strategy": "ns4...", "symbol": "AXSUSDT.BINANCE"}   # whole group
+      {"all": true}                       # bulk-clear every visible
+                                          # rejection in the last 24h
+
+    "Dismissal" sets order_events.dismissed_at = now(); the row stays in
+    the audit log forever, just stops appearing in the panel. There is
+    no undo from the UI; an operator who wants to resurface a row can
+    UPDATE order_events SET dismissed_at = NULL directly.
+    """
+    from nui.manager import manager as _mgr
+    row_ids = body.get("row_ids") or []
+    strategy = (body.get("strategy") or body.get("strategy_id") or "").strip()
+    symbol   = (body.get("symbol") or "").strip()
+    clear_all = bool(body.get("all"))
+
+    if not (row_ids or (strategy and symbol) or clear_all):
+        raise HTTPException(400, "Provide row_ids, (strategy, symbol), or all=true")
+
+    # Translate manager sid → NT actor name for the WHERE clause (order_events
+    # stores the NT runtime StrategyId — same direction as item 51-B).
+    sid_to_actor: dict = {}
+    with _mgr.get_db() as db:
+        if strategy:
+            map_rows = db.execute(
+                "SELECT strategy_id, value FROM metadata WHERE key=?",
+                ("nt_strategy_id",),
+            ).fetchall()
+            sid_to_actor = {str(r["strategy_id"]): str(r["value"]) for r in map_rows}
+            actor = sid_to_actor.get(strategy, strategy)
+
+        if row_ids:
+            placeholders = ",".join(["?"] * len(row_ids))
+            db.execute(
+                f"UPDATE order_events SET dismissed_at = now() "
+                f"WHERE id IN ({placeholders}) AND dismissed_at IS NULL",
+                list(row_ids),
+            )
+        elif strategy and symbol:
+            db.execute(
+                "UPDATE order_events SET dismissed_at = now() "
+                "WHERE strategy_id = ? AND instrument_id = ? AND dismissed_at IS NULL "
+                "AND event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')",
+                (actor, symbol),
+            )
+        elif clear_all:
+            since_ns = int((datetime.now(timezone.utc) - timedelta(hours=24)).timestamp() * 1e9)
+            db.execute(
+                "UPDATE order_events SET dismissed_at = now() "
+                "WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED') "
+                "AND ts_event >= ? AND dismissed_at IS NULL",
+                (since_ns,),
+            )
+        db.commit()
+    return {"status": "ok"}
