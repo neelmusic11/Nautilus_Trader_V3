@@ -186,13 +186,13 @@ except ImportError:
 # NT-AUDIT-P2-002 extraction #6 — PostgreSQL connection manager and probes
 try:
     from .pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
+        _init_pg_conn, _init_pg_conn_from_kind, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
         _start_pool_watchdog,
     )
 except ImportError:
     from pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
+        _init_pg_conn, _init_pg_conn_from_kind, _probe_sqlite, _probe_pg,
         _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
         _start_pool_watchdog,
     )
@@ -681,9 +681,13 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             log.warning(f"[auth] Redis revocation store unavailable — fail-open: {exc}")
             _redis_revoke = None
-    _pg_marketdata_conn = _init_pg_conn_from_env(
-        dsn_env="PG_MARKETDATA_DSN",
-        dsn_file_env="PG_MARKETDATA_DSN_FILE",
+    # A2.T2 canonical DSN resolver: pg_marketdata_conn uses the "marketdata"
+    # kind (resolves via /run/secrets/pg_marketdata_dsn or PG_MARKETDATA_DSN_FILE
+    # env, per nui/manager/dsn.py _KIND_SECRETS + _KIND_ENV_FILES). The legacy
+    # dsn_env/dsn_file_env kwargs were retired by the resolver canonicalisation;
+    # the function in pg_endpoints.py is now _init_pg_conn_from_kind.
+    _pg_marketdata_conn = _init_pg_conn_from_kind(
+        kind="marketdata",
         label="[PG-MD]",
     )
     _start_background_threads()

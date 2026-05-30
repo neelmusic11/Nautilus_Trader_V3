@@ -31,7 +31,10 @@ import psycopg2.extras
 
 from fastapi import HTTPException
 
-from dsn import resolve_dsn  # AUD-025 canonical DSN resolver
+try:
+    from .dsn import resolve_dsn  # AUD-025 canonical DSN resolver (package topology)
+except ImportError:
+    from dsn import resolve_dsn  # OK: import-tolerance:multi-topology-dsn-fallback — bare-script topology (legacy ops containers)
 
 log = logging.getLogger("nautilus_ui")
 
