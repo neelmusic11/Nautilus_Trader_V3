@@ -561,6 +561,55 @@ services:
 
   # ── Health Monitor — watches platform + auto-discovered strategies ─────────
   # Reaches Docker via the Strict-mode docker-socket-proxy (no privileged mount
+  # ---------------------------------------------------------------------------
+  # A4.T2 — instrument-provider sidecar (SCAFFOLD; not yet enabled)
+  # ---------------------------------------------------------------------------
+  # Per canonical §4.5.2 (AUD-046): replaces N×/exchangeInfo cold-start calls
+  # (one per strategy container) with 1×shared /exchangeInfo per refresh
+  # window. Eliminates the -1003 cold-start storm that puts s4-ralli-v1 into
+  # a zombie state.
+  #
+  # SCAFFOLD STATUS: this service definition is intentionally commented out
+  # until (a) TLS + mutual cert auth lands per §9.6.2 and (b) NS integration
+  # in strategies/run.py ships. See ops/instrument-provider/README.md for the
+  # rollout sequence. Until enabled, strategies keep using
+  # InstrumentProviderConfig(load_all=True) per their pre-A4.T2 behavior.
+  #
+  # To enable post-rollout: uncomment the block, rebuild the image with
+  # `docker compose build instrument-provider`, then sequential fleet recreate.
+  #
+  # instrument-provider:
+  #   build:
+  #     context: ./ops/instrument-provider
+  #     dockerfile: Dockerfile
+  #   image: nt-v3-instrument-provider:latest
+  #   container_name: nt-v3-instrument-provider
+  #   restart: unless-stopped
+  #   networks:
+  #     - nautilus-net
+  #   environment:
+  #     REFRESH_INTERVAL_S: "3600"           # 1h cache refresh
+  #     BINANCE_API_BASE:      "https://fapi.binance.com"
+  #     BINANCE_SPOT_API_BASE: "https://api.binance.com"
+  #     HTTP_TIMEOUT_S:        "10"
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8765/health', timeout=3)\" || exit 1"]
+  #     interval: 30s
+  #     timeout: 5s
+  #     start_period: 10s
+  #     retries: 3
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   read_only: true
+  #   tmpfs:
+  #     - /tmp
+  #   labels:
+  #     nautilus.role: sidecar
+  #     nautilus.component: instrument-provider
+
+  # ---------------------------------------------------------------------------
+  # Health monitor — reports container failures + PG data staleness.
+  # ---------------------------------------------------------------------------
   # in this container). Reads PG via psycopg2 over the network — no `docker exec`.
   health-monitor:
     build:
