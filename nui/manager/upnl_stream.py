@@ -231,7 +231,7 @@ def _upnl_pg_subscriber(broadcast_sse_fn):
     try:
         import psycopg2
         import psycopg2.extensions
-    except ImportError:
+    except ImportError:  # OK: import-tolerance:optional-postgres-driver
         log.warning("[event-sub] psycopg2 package not installed — event stream subscriber idle")
         with _upnl_pg_state_lock:
             _upnl_pg_state["configured"] = False

@@ -21,13 +21,11 @@ try:
     import psycopg2.extras
     import psycopg2.pool
     _PSYCOPG2_AVAILABLE = True
-except ImportError:
+except ImportError:  # OK: import-tolerance:optional-postgres-driver
     _PSYCOPG2_AVAILABLE = False
 
-try:
-    from .db import get_db, _compute_realized_pnl_from_fills  # type: ignore
-except ImportError:
-    from db import get_db, _compute_realized_pnl_from_fills  # type: ignore
+# A3.T3: post-PR-#22 package topology is canonical; bare fallback removed.
+from .db import get_db, _compute_realized_pnl_from_fills  # type: ignore
 
 log = logging.getLogger("nautilus_ui")
 

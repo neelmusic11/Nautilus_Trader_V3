@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 try:
     import psycopg2
     _PSYCOPG2_AVAILABLE = True
-except ImportError:
+except ImportError:  # OK: import-tolerance:optional-postgres-driver
     _PSYCOPG2_AVAILABLE = False
 
 

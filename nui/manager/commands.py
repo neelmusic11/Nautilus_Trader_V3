@@ -19,10 +19,8 @@ import logging
 
 from fastapi import HTTPException
 
-try:
-    from .db import get_db  # type: ignore
-except ImportError:
-    from db import get_db  # type: ignore
+# A3.T3: post-PR-#22 package topology is canonical; bare fallback removed.
+from .db import get_db  # type: ignore
 
 log = logging.getLogger("nautilus_ui")
 

@@ -41,7 +41,7 @@ try:
     import psycopg2.extras
     import psycopg2.pool
     _PSYCOPG2_AVAILABLE = True
-except ImportError:
+except ImportError:  # OK: import-tolerance:optional-postgres-driver
     _PSYCOPG2_AVAILABLE = False
 
 from fastapi import FastAPI, HTTPException, Depends, Query, Request, Response, Cookie, Path as FPath
@@ -90,15 +90,23 @@ def _fallback_normalize_logical_symbol(value: str) -> str:
     return raw
 
 
+# A3.T3 (AUD-048): post-PR-#22 image layout is `python -m nui.manager.manager`,
+# so relative imports are the only canonical topology. Multi-topology
+# bare-import fallbacks removed — see nui/sdk/safe_import.py for the SDK
+# helper that retains genuine multi-topology support for bind-mount
+# strategy containers.
+from nui.sdk.safe_import import safe_import_from
+
+# NS-side symbol_normalization is loaded at strategy runtime; absent
+# in pure-manager boot contexts. safe_import_from with default keeps
+# the failure path explicit (not silent) without raising.
 def _normalize_operator_retry_symbol(value: str) -> str:
     """Normalize failed-entry instrument IDs to strategy logical symbols."""
-    try:
-        from strategies.shared.symbol_normalization import normalize_logical_symbol
-    except ImportError:
-        try:
-            from strategy_actor.shared.symbol_normalization import normalize_logical_symbol
-        except ImportError:
-            normalize_logical_symbol = _fallback_normalize_logical_symbol
+    normalize_logical_symbol = safe_import_from(
+        "strategies.shared.symbol_normalization",
+        "normalize_logical_symbol",
+        default=_fallback_normalize_logical_symbol,
+    )
     return normalize_logical_symbol(value)
 
 # ── C9: trades projection source ─────────────────────────────────────────────
@@ -106,94 +114,49 @@ def _normalize_operator_retry_symbol(value: str) -> str:
 # All trade reads go through pg_trades unconditionally.
 # The legacy _NUI_TRADES_SOURCE env var is no longer used.
 
-try:
-    from . import pg_trades  # type: ignore
-except ImportError:
-    import pg_trades  # type: ignore
+from . import pg_trades  # type: ignore
 
 # NT-AUDIT-P2-002 extraction #1 — auth primitives live in auth.py
-try:
-    from .auth import (  # type: ignore
-        UI_PASS, _check_login_rate_limit,
-        _ACCESS_TOKEN_TTL, _REFRESH_TOKEN_TTL, create_token, verify_token,
-        security, _HTTPS, _SESSION_COOKIE, _CSRF_COOKIE, _CSRF_HEADER,
-        _REFRESH_COOKIE, _REFRESH_COOKIE_PATH,
-        require_csrf_token, require_auth,
-    )
-except ImportError:
-    from auth import (  # type: ignore
-        UI_PASS, _check_login_rate_limit,
-        _ACCESS_TOKEN_TTL, _REFRESH_TOKEN_TTL, create_token, verify_token,
-        security, _HTTPS, _SESSION_COOKIE, _CSRF_COOKIE, _CSRF_HEADER,
-        _REFRESH_COOKIE, _REFRESH_COOKIE_PATH,
-        require_csrf_token, require_auth,
-    )
+from .auth import (  # type: ignore
+    UI_PASS, _check_login_rate_limit,
+    _ACCESS_TOKEN_TTL, _REFRESH_TOKEN_TTL, create_token, verify_token,
+    security, _HTTPS, _SESSION_COOKIE, _CSRF_COOKIE, _CSRF_HEADER,
+    _REFRESH_COOKIE, _REFRESH_COOKIE_PATH,
+    require_csrf_token, require_auth,
+)
 
 # NT-AUDIT-P2-002 extraction #2 — dashboard HTML template lives in ui_assets.py
-try:
-    from .ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
-except ImportError:
-    from ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
+from .ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
 
 # NT-AUDIT-P2-002 extraction #3 — PostgreSQL database access layer
-try:
-    from .db import (  # type: ignore
-        get_db, init_db,
-        _derive_strategy_health, _decorate_strategy_row,
-    )
-except ImportError:
-    from db import (  # type: ignore
-        get_db, init_db,
-        _derive_strategy_health, _decorate_strategy_row,
-    )
+from .db import (  # type: ignore
+    get_db, init_db,
+    _derive_strategy_health, _decorate_strategy_row,
+)
 
 # NT-AUDIT-P2-002 extraction #4 — command bus and reaper
-try:
-    from .commands import (  # type: ignore
-        _reaper_metrics_lock, _reaper_metrics,
-        _query_command_status_breakdown, _queue_command,
-        _write_audit_log,
-        _run_command_reaper, _strategy_capability_enabled,
-    )
-except ImportError:
-    from commands import (  # type: ignore
-        _reaper_metrics_lock, _reaper_metrics,
-        _query_command_status_breakdown, _queue_command,
-        _write_audit_log,
-        _run_command_reaper, _strategy_capability_enabled,
-    )
+from .commands import (  # type: ignore
+    _reaper_metrics_lock, _reaper_metrics,
+    _query_command_status_breakdown, _queue_command,
+    _write_audit_log,
+    _run_command_reaper, _strategy_capability_enabled,
+)
 
 # NT-AUDIT-P2-002 extraction #5 — PG uPnL stream
-try:
-    from .upnl_stream import (  # type: ignore
-        _UPNL_STREAM_ENABLED, _UPNL_FLUSH_HZ, _UPNL_PG_CHANNEL,
-        _upnl_buffer, _upnl_buffer_lock, _upnl_metrics,
-        _upnl_pg_subscriber, _upnl_sse_flusher, _probe_pg_upnl,
-        _upnl_subscriber_watchdog,
-        _probe_event_stream,
-    )
-except ImportError:
-    from upnl_stream import (  # type: ignore
-        _UPNL_STREAM_ENABLED, _UPNL_FLUSH_HZ, _UPNL_PG_CHANNEL,
-        _upnl_buffer, _upnl_buffer_lock, _upnl_metrics,
-        _upnl_pg_subscriber, _upnl_sse_flusher, _probe_pg_upnl,
-        _upnl_subscriber_watchdog,
-        _probe_event_stream,
-    )
+from .upnl_stream import (  # type: ignore
+    _UPNL_STREAM_ENABLED, _UPNL_FLUSH_HZ, _UPNL_PG_CHANNEL,
+    _upnl_buffer, _upnl_buffer_lock, _upnl_metrics,
+    _upnl_pg_subscriber, _upnl_sse_flusher, _probe_pg_upnl,
+    _upnl_subscriber_watchdog,
+    _probe_event_stream,
+)
 
 # NT-AUDIT-P2-002 extraction #6 — PostgreSQL connection manager and probes
-try:
-    from .pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
-        _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
-        _start_pool_watchdog,
-    )
-except ImportError:
-    from pg_endpoints import (  # type: ignore
-        _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
-        _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
-        _start_pool_watchdog,
-    )
+from .pg_endpoints import (  # type: ignore
+    _init_pg_conn, _init_pg_conn_from_env, _probe_sqlite, _probe_pg,
+    _fetch_realized_pnl_30d, _fetch_realized_pnl_today,
+    _start_pool_watchdog,
+)
 
 
 # ── PostgreSQL connection (Phase 7 — optional) ────────────────────────────────
@@ -208,7 +171,7 @@ _last_pg_poll_ok_ts: float = 0.0  # updated by _db_change_broadcaster on each su
 try:
     import redis as _redis_lib
     _REDIS_AVAILABLE = True
-except ImportError:
+except ImportError:  # OK: import-tolerance:optional-redis-driver
     _redis_lib = None
     _REDIS_AVAILABLE = False
 
@@ -553,11 +516,15 @@ def _reap_stale_pg_commands() -> None:
 
 
 def _start_background_threads():
-    try:
-        from notifications import start_notification_dispatcher
+    start_notification_dispatcher = safe_import_from(
+        "nui.manager.notifications",
+        "start_notification_dispatcher",
+        default=None,
+    )
+    if start_notification_dispatcher is not None:
         start_notification_dispatcher()
-    except ImportError:
-        log.warning("notifications.py not found — Telegram/Discord alerts disabled")
+    else:
+        log.warning("nui.manager.notifications not importable — Telegram/Discord alerts disabled")
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
     threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
     threading.Thread(target=_run_command_reaper,       daemon=True, name="cmd-reaper").start()
@@ -2464,40 +2431,31 @@ def dismiss_failed_entries(
 # Trades is LAST because it touches the bridge contract that A3.T2 also
 # refactors.
 
-try:
-    from .routers.auth import router as _auth_router  # type: ignore
-except ImportError:
-    from routers.auth import router as _auth_router  # type: ignore
+# A3.T3 (AUD-048): post-PR-#22 image layout removes the bare-script
+# topology; multi-topology fallbacks here are dead code. Use direct
+# relative imports.
+from .routers.auth import router as _auth_router  # type: ignore
 app.include_router(_auth_router)
 
 # A3.T1.2 (a + b) — admin router now owns ALL 27 endpoints under
 # /api/v1/admin/*.  Diagnostics + container mgmt (batches 1-2) shipped
 # in A3.T1.2a; logs/archive + PG admin + kill-switch + dashboard backings
 # + orphans (batches 3-5) shipped in A3.T1.2b.
-try:
-    from .routers.admin import router as _admin_router  # type: ignore
-except ImportError:
-    from routers.admin import router as _admin_router  # type: ignore
+from .routers.admin import router as _admin_router  # type: ignore
 app.include_router(_admin_router)
 
 # A3.T1.3 — SSE router owns GET /api/v1/events.  The endpoint reads
 # sse_generator from this module via late-binding (_mgr.sse_generator)
 # because the generator + _broadcast_sse + all SSE state are still
 # colocated here for use by background threads + upnl workers.
-try:
-    from .routers.sse import router as _sse_router  # type: ignore
-except ImportError:
-    from routers.sse import router as _sse_router  # type: ignore
+from .routers.sse import router as _sse_router  # type: ignore
 app.include_router(_sse_router)
 
 # A3.T1.4 — system router owns 5 public utility endpoints:
 # /ping, /version, /health, /healthz, /debug/msgbus.  All read
 # manager-side state via _mgr.X late lookup (_pg_conn,
 # _last_pg_poll_ok_ts, API_VER).
-try:
-    from .routers.system import router as _system_router  # type: ignore
-except ImportError:
-    from routers.system import router as _system_router  # type: ignore
+from .routers.system import router as _system_router  # type: ignore
 app.include_router(_system_router)
 
 # A3.T1.5a — strategies router owns 28 read-only / analytics endpoints:
@@ -2509,10 +2467,7 @@ app.include_router(_system_router)
 # resume/reload_config/reset_halt/risk/locks/commands/notifications/
 # sysinfo) stay here for A3.T1.5b; trade-mutating endpoints stay for
 # A3.T1.6 (LAST — A3.T2 single-writer enforcement also touches them).
-try:
-    from .routers.strategies import router as _strategies_router  # type: ignore
-except ImportError:
-    from routers.strategies import router as _strategies_router  # type: ignore
+from .routers.strategies import router as _strategies_router  # type: ignore
 app.include_router(_strategies_router)
 
 # A3.T1.5b — strategies mutating router owns 17 endpoints: lifecycle
@@ -2520,10 +2475,7 @@ app.include_router(_strategies_router)
 # kill-switch atomic, pair locks (GET/POST/DELETE), sysinfo,
 # notifications/{config GET/POST, feed}, durable command bus (POST/GET
 # /strategies/{sid}/commands).
-try:
-    from .routers.strategies_2 import router as _strategies_2_router  # type: ignore
-except ImportError:
-    from routers.strategies_2 import router as _strategies_2_router  # type: ignore
+from .routers.strategies_2 import router as _strategies_2_router  # type: ignore
 app.include_router(_strategies_2_router)
 
 # A3.T5-β.1 finding #8 (PR_STACK_REVIEW_2026_05_28.md): submit_command
@@ -2534,10 +2486,7 @@ app.include_router(_strategies_2_router)
 # defensive (belt-and-braces) until A3.T2's enqueue_durable_command
 # helper replaces the inter-router coupling entirely. Dead in manager.py
 # post-#13 but harmless; do not delete in isolation.
-try:
-    from .routers.strategies_2 import submit_command  # type: ignore
-except ImportError:
-    from routers.strategies_2 import submit_command  # type: ignore
+from .routers.strategies_2 import submit_command  # type: ignore  # noqa: F401
 
 # A3.T1.6 — trades router owns the 13 trade-mutating endpoints (LAST in
 # the carve sequence per plan §4.4.1 because A3.T2 single-writer
@@ -2545,10 +2494,7 @@ except ImportError:
 # import of submit_command from routers/strategies_2.py for forceexit's
 # CLOSE_ALL / CLOSE_POSITION dispatch — this transient coupling will be
 # replaced by a shared helper in nui/manager/commands.py during A3.T2.
-try:
-    from .routers.trades import router as _trades_router  # type: ignore
-except ImportError:
-    from routers.trades import router as _trades_router  # type: ignore
+from .routers.trades import router as _trades_router  # type: ignore
 app.include_router(_trades_router)
 
 

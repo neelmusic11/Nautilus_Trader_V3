@@ -35,17 +35,20 @@ from typing import Optional, Any, Callable
 import psycopg2
 import psycopg2.extras
 
+# A3.T3: central safe_import helper — same package, so relative import is
+# safe in every topology (manager package, bind-mount strategy container).
+from .safe_import import safe_import_from, safe_import_module
+
 # Step-aware quantizer — see nui/sdk/order_sizing.py header for context.
-# Multiple import paths needed because the SDK ships into both the
-# manager container (`nui.sdk.*`) and the strategy container
-# (`sdk.*` — bind-mounted at /app/sdk). Try every form.
-try:
-    from .order_sizing import quantize_qty_to_step  # relative; works in both contexts
-except ImportError:
-    try:
-        from nui.sdk.order_sizing import quantize_qty_to_step
-    except ImportError:
-        from sdk.order_sizing import quantize_qty_to_step
+# Multi-topology fallbacks: SDK ships into both the manager container
+# (`nui.sdk.*`) and the strategy container (`sdk.*` — bind-mounted at
+# /app/sdk). safe_import_from logs INFO when the fallback path resolves
+# so an operator can grep for legacy-topology containers.
+quantize_qty_to_step = safe_import_from(
+    "nui.sdk.order_sizing",
+    "quantize_qty_to_step",
+    fallbacks=("sdk.order_sizing",),
+)
 
 _log = logging.getLogger("nautilus_ui.sdk")
 
@@ -148,11 +151,11 @@ class NautilusUIClient:
             raw = psycopg2.connect(self._get_dsn(), connect_timeout=10)
             # Use DictCursor as default so row['key'] access works
             raw.cursor_factory = psycopg2.extras.DictCursor
-            # Import PGConnection from db module
-            try:
-                from .db import PGConnection  # type: ignore
-            except ImportError:
-                from db import PGConnection  # type: ignore
+            # Import PGConnection from db module (multi-topology)
+            PGConnection = safe_import_from(
+                "nui.sdk.db", "PGConnection",
+                fallbacks=("sdk.db",),
+            )
             pg_conn = PGConnection(raw)
             self._thread_local.nui_conn = pg_conn
             _log.info("[SDK] Opened PG connection (thread=%s)", threading.current_thread().name)
@@ -238,14 +241,14 @@ class NautilusUIClient:
         stays None and report_open_trade / report_closed_trade fall back
         to SQLite (legacy path).
         """
-        try:
-            from .pg_trade_writer import PgTradeWriter
-        except ImportError:
-            try:
-                from pg_trade_writer import PgTradeWriter
-            except ImportError:
-                _log.info("[SDK] PgTradeWriter not importable — trade writes stay on SQLite")
-                return
+        PgTradeWriter = safe_import_from(
+            "nui.sdk.pg_trade_writer", "PgTradeWriter",
+            fallbacks=("sdk.pg_trade_writer", "pg_trade_writer"),
+            default=None,
+        )
+        if PgTradeWriter is None:
+            _log.info("[SDK] PgTradeWriter not importable — trade writes stay on SQLite")
+            return
         try:
             writer = PgTradeWriter(
                 strategy_id=self.strategy_id,
@@ -305,11 +308,12 @@ class NautilusUIClient:
 
         venue = str(self.venue or "").strip().upper()
         if venue == "BINANCE":
-            try:
-                try:
-                    from .venue_binance import fetch_account_summary
-                except ImportError:
-                    from venue_binance import fetch_account_summary
+            fetch_account_summary = safe_import_from(
+                "nui.sdk.venue_binance", "fetch_account_summary",
+                fallbacks=("sdk.venue_binance", "venue_binance"),
+                default=None,
+            )
+            if fetch_account_summary is not None:
                 for candidate in ("futures", "spot"):
                     try:
                         summary = fetch_account_summary(account_type=candidate)
@@ -322,8 +326,6 @@ class NautilusUIClient:
                             return candidate
                     except Exception:  # noqa: BLE001 — this account_type probably not enabled on this key
                         continue
-            except Exception:  # noqa: BLE001 — venue_binance unavailable; fall through
-                pass
 
         return ""
 
@@ -344,10 +346,10 @@ class NautilusUIClient:
             return
 
         try:
-            try:
-                from .venue_binance import fetch_account_summary
-            except ImportError:
-                from venue_binance import fetch_account_summary
+            fetch_account_summary = safe_import_from(
+                "nui.sdk.venue_binance", "fetch_account_summary",
+                fallbacks=("sdk.venue_binance", "venue_binance"),
+            )
 
             summary = fetch_account_summary(account_type=account_type)
             if not isinstance(summary, dict):
@@ -870,14 +872,14 @@ class NautilusUIClient:
 
         Returns summary dict (or empty dict on any failure — never raises).
         """
-        try:
-            from . import pg_healer  # type: ignore
-        except ImportError:
-            try:
-                import pg_healer  # type: ignore
-            except ImportError:
-                _log.info("[HEAL] pg_healer module not importable — skip")
-                return {}
+        pg_healer = safe_import_module(
+            "nui.sdk.pg_healer",
+            fallbacks=("sdk.pg_healer", "pg_healer"),
+            default=None,
+        )
+        if pg_healer is None:
+            _log.info("[HEAL] pg_healer module not importable — skip")
+            return {}
         if not pg_healer.available():
             _log.info("[HEAL] PG not reachable — skip")
             return {}
@@ -1828,7 +1830,7 @@ class NautilusUIClient:
         try:
             from nautilus_trader.model.enums import OrderSide
             from nautilus_trader.model.identifiers import InstrumentId, PositionId
-        except ImportError as exc:
+        except ImportError as exc:  # OK: import-tolerance:nautilus-trader-3rd-party
             raise RuntimeError(f"NT model imports failed: {exc}")
 
         if not pg_row.get("instrument_id"):
@@ -1967,7 +1969,7 @@ class NautilusUIClient:
         # has no record at all.
         try:
             from nautilus_trader.model.enums import OrderSide, PositionSide
-        except ImportError as exc:
+        except ImportError as exc:  # OK: import-tolerance:nautilus-trader-3rd-party
             raise RuntimeError(f"NT enums not importable: {exc}")
 
         target = None
@@ -2060,7 +2062,7 @@ class NautilusUIClient:
         try:
             from nautilus_trader.model.enums import OrderSide
             from nautilus_trader.model.identifiers import PositionId
-        except ImportError as exc:
+        except ImportError as exc:  # OK: import-tolerance:nautilus-trader-3rd-party
             raise RuntimeError(f"NT model imports failed: {exc}")
 
         symbol = self._normalize_symbol(payload.get("symbol", ""))
@@ -2439,28 +2441,34 @@ class NautilusUIClient:
 
     @staticmethod
     def _import_circuit_breaker():
-        """Import circuit-breaker helpers across package layouts."""
+        """Import circuit-breaker helpers across package layouts (NS-side).
+
+        Circuit-breaker lives in the NS repo (strategies.shared.circuit_breaker).
+        In manager-only deploys NS is not on PYTHONPATH and the import returns
+        None. safe_import_names raises if every path fails — wrap to convert
+        to None.
+        """
         try:
-            from strategies.shared.circuit_breaker import (
-                get_trading_state_str,
-                halt_trading,
-                reduce_trading,
-                resume_trading,
+            bundle = safe_import_from(
+                "strategies.shared.circuit_breaker", "get_trading_state_str",
+                fallbacks=("shared.circuit_breaker",),
+                default=None,
             )
-            return get_trading_state_str, halt_trading, reduce_trading, resume_trading
-        except ImportError:
-            pass
-        try:
-            from shared.circuit_breaker import (
-                get_trading_state_str,
-                halt_trading,
-                reduce_trading,
-                resume_trading,
+            if bundle is None:
+                return None
+            # Module reachable — extract all 4 names from the resolved module.
+            cb = safe_import_module(
+                "strategies.shared.circuit_breaker",
+                fallbacks=("shared.circuit_breaker",),
             )
-            return get_trading_state_str, halt_trading, reduce_trading, resume_trading
-        except ImportError:
-            pass
-        return None
+            return (
+                cb.get_trading_state_str,
+                cb.halt_trading,
+                cb.reduce_trading,
+                cb.resume_trading,
+            )
+        except ImportError:  # OK: import-tolerance:ns-circuit-breaker-optional-on-manager-deploys
+            return None
 
     def _set_risk_state(self, state: str, reason: str) -> tuple[bool, str]:
         imported = self._import_circuit_breaker()
