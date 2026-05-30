@@ -100,19 +100,27 @@ def debug_msgbus():
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PG unavailable")
     try:
-        with _mgr._pg_conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT DISTINCT ON (payload->>'strategy_id')
-                    payload->>'strategy_id' AS strategy_id,
-                    payload,
-                    created_at
-                FROM events
-                WHERE event_type = 'MSGBUS_DIAGNOSTIC'
-                ORDER BY payload->>'strategy_id', created_at DESC
-                """,
-            )
-            rows = cur.fetchall()
+        # PR_STACK_REVIEW_2026_05_28 finding #23 (P2): _pg_conn is a
+        # ConnectionPool manager — `.cursor()` only exists on a real
+        # psycopg2 connection. Acquire via `.connection()` first (the
+        # context-manager API returns the connection from the pool +
+        # auto-releases on exit), then open a cursor on it. Without
+        # this fix the endpoint raises AttributeError under
+        # NAUTILUS_DEBUG=1 (the only path that ever calls it).
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT ON (payload->>'strategy_id')
+                        payload->>'strategy_id' AS strategy_id,
+                        payload,
+                        created_at
+                    FROM events
+                    WHERE event_type = 'MSGBUS_DIAGNOSTIC'
+                    ORDER BY payload->>'strategy_id', created_at DESC
+                    """,
+                )
+                rows = cur.fetchall()
         return {
             "strategies": [
                 {
