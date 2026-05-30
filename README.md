@@ -207,6 +207,7 @@ These docs underpin the A→B→B+ redesign program. They are frozen forensic re
 | Plan audit (verified findings) | [docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md) |
 | Original redesign plan (superseded by A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md) |
 | Phase A done milestone runbook | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
+| A3.T2.3 operator endpoints — LD-6 tag-and-allowlist closure memo | [docs/A3_T2_3_OPERATOR_ENDPOINTS_CLOSURE_2026_05_30.md](docs/A3_T2_3_OPERATOR_ENDPOINTS_CLOSURE_2026_05_30.md) |
 | On-call runbook v2 (post-A.4 alerts) | [docs/OPS_RUNBOOK_v2.md](docs/OPS_RUNBOOK_v2.md) |
 | First weekly digest (Phase A baseline) | [docs/digest_2026_05_22.md](docs/digest_2026_05_22.md) |
 | 2026-05-23 fleet handover | [docs/HANDOVER_2026_05_23.md](docs/HANDOVER_2026_05_23.md) |
