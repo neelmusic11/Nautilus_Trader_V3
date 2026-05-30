@@ -129,11 +129,12 @@ except ImportError:
         require_csrf_token, require_auth,
     )
 
-# NT-AUDIT-P2-002 extraction #2 — dashboard HTML template lives in ui_assets.py
+# NT-AUDIT-P2-002 extraction #2 — dashboard HTML template lives in ui_assets.py.
+# A4.T1 (AUD-003) dropped the V2 rollback dashboard; only V3 is live.
 try:
-    from .ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
+    from .ui_assets import _get_dashboard_html  # type: ignore
 except ImportError:
-    from ui_assets import _get_dashboard_html, _get_dashboard_html_v2  # type: ignore
+    from ui_assets import _get_dashboard_html  # type: ignore
 
 # NT-AUDIT-P2-002 extraction #3 — PostgreSQL database access layer
 try:
@@ -1070,12 +1071,10 @@ def dashboard():
     )
 
 
-@app.get("/v2", response_class=HTMLResponse)
-def dashboard_v2():
-    return HTMLResponse(
-        _get_dashboard_html_v2(),
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-    )
+# A4.T1 (AUD-003): /v2 rollback dashboard and _get_dashboard_html_v2()
+# inline shell were retired. V3 is the only dashboard surface; /v2 now
+# 404s by absence (no endpoint registration), which is the intended
+# end-state per the audit.
 
 
 # ─────────────────────────────────────────────────────────────────────────────
