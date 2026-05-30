@@ -377,8 +377,15 @@ def submit_command(
     _csrf=Depends(require_csrf_token),
 ):
     """
-    Submit a durable command to a strategy via PostgreSQL.
-    Fallback: NautilusUI SQLite command channel when PG is unavailable.
+    Submit a durable command to a strategy via PostgreSQL `nui_commands`.
+
+    Post-A3.T5-β (PR_STACK_REVIEW_2026_05_28 finding #29 closure):
+    `nui_commands` is the canonical durable bus. If PG is unavailable
+    the endpoint fails loudly with 503 — there's no longer a silent
+    SQLite-fallback path. The stale "Fallback: NautilusUI SQLite
+    command channel when PG is unavailable" line was removed because
+    it advertised behavior that the β migration retired.
+
     Valid actions: PAUSE_ENTRIES, RESUME_ENTRIES, CLOSE_ALL, CLOSE_POSITION,
                    TRIGGER_CALIBRATION, RESET_CIRCUIT_BREAKER
 
