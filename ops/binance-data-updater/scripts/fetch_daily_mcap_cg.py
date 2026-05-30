@@ -27,6 +27,8 @@ DB schema required (S6 market_caps schema):
   date TEXT, symbol TEXT, market_cap_usd REAL, cmc_rank INT, source TEXT, ...
   UNIQUE(date, symbol, source)
 """
+# A3.T3: import-tolerance-allowlist:ops-script-fallback
+
 from __future__ import annotations
 
 import argparse

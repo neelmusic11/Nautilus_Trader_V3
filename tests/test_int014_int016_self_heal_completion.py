@@ -99,12 +99,21 @@ def test_016_refresh_cookie_constants_defined():
 
 
 def test_016_login_sets_refresh_cookie():
-    body = MANAGER_PY.read_text()
+    # Login handler was carved into nui/manager/routers/auth.py per A3.T1.1
+    # (AUD-002, LD-5).  Source-grep updated to look in the new location.
+    auth_router = REPO / "nui" / "manager" / "routers" / "auth.py"
+    body = auth_router.read_text()
     # The login handler must set a cookie keyed _REFRESH_COOKIE with
     # httponly=True, samesite=strict, max_age=_REFRESH_TOKEN_TTL.
     # Find the login handler block and check inside.
-    m = re.search(r'@app\.post\("/api/v1/token/login"\)(.+?)@app\.', body, re.S)
-    assert m, "login handler not found"
+    # Match the handler block from the @router.post line through to the next
+    # @router. decorator (or end of file).  Body content lives between them.
+    m = re.search(
+        r'@router\.post\("/login"\)\s*\ndef login\b(.+?)(?=@router\.|\Z)',
+        body,
+        re.S,
+    )
+    assert m, "login handler not found in routers/auth.py"
     block = m.group(1)
     assert "_REFRESH_COOKIE" in block
     assert "_REFRESH_TOKEN_TTL" in block
@@ -113,11 +122,17 @@ def test_016_login_sets_refresh_cookie():
 
 
 def test_016_refresh_endpoint_accepts_cookie():
-    body = MANAGER_PY.read_text()
+    # Refresh handler was carved into nui/manager/routers/auth.py per A3.T1.1.
+    auth_router = REPO / "nui" / "manager" / "routers" / "auth.py"
+    body = auth_router.read_text()
     # The refresh handler must read the cookie via Cookie(default=None,
     # alias=_REFRESH_COOKIE), and accept it OR a Bearer header.
-    m = re.search(r'@app\.post\("/api/v1/token/refresh"\)(.+?)(?:@app\.|# ─)', body, re.S)
-    assert m, "refresh handler not found"
+    m = re.search(
+        r'@router\.post\("/refresh"\)\s*\ndef refresh_token\b(.+?)(?=@router\.|\Z)',
+        body,
+        re.S,
+    )
+    assert m, "refresh handler not found in routers/auth.py"
     block = m.group(1)
     assert "Cookie" in block
     assert "_REFRESH_COOKIE" in block

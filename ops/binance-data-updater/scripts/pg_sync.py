@@ -13,6 +13,8 @@ Usage:
     pg.insert_market_caps(rows)   # rows = [(date, symbol, mcap, source), ...]
     pg.close()
 """
+# A3.T3: import-tolerance-allowlist:ops-script-fallback
+
 from __future__ import annotations
 
 import logging

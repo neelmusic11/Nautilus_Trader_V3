@@ -1,5 +1,12 @@
 """PG orphan-healer for live_trades (C9.7).
 
+A3.T2.0a: writer-allowlist:sdk-healer — the orphan-close UPDATE in this
+module is the SDK-side healer that strategies invoke periodically to mark
+stale-open rows closed_orphan when their NT PositionId is no longer in the
+NT cache.  Pending consolidation into the bridge cycle in A3.T2.2 (LD-11);
+until then, this is a legitimate non-bridge writer.  See
+tests/test_single_writer_live_trades.py.
+
 Design (post-root-cause; see CLAUDE.md rule #2)
 ------------------------------------------------
 Orphan-matching is done by strategy-minted NT PositionId, not by the
@@ -28,6 +35,8 @@ Return shape:
     {"checked": N, "candidates": M, "closed": K,
      "legacy_null_skipped": L, "kept": P, "divergent": [{...}, ...]}
 """
+# A3.T3: import-tolerance-allowlist:multi-topology-sdk — `.dsn`/`nui.sdk.dsn`/`dsn` three-form fallback
+
 from __future__ import annotations
 
 import logging

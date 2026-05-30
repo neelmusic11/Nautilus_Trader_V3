@@ -17,6 +17,8 @@ DSN resolution (first match wins):
   3. /run/secrets/pg_dsn            (manager container)
   4. env TRADING_OPS_DSN / POSTGRES_DSN
 """
+# A3.T3: import-tolerance-allowlist:manager-sibling-fallbacks — db sibling import
+
 from __future__ import annotations
 
 import logging

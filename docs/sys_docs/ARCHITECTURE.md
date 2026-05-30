@@ -217,36 +217,57 @@ receives ≤10 SSE messages per second instead of 10+.
 
 ### 3.2 Command round-trip
 
+Operator commands take one of two routes depending on the command type. Both
+return `{"status":"queued"}` immediately; results arrive asynchronously via
+SSE so the dashboard never blocks on a round-trip.
+
+**Route A — durable queue** (`force_exit`, `kill_switch`, `recon_adopt`,
+`modify_stop`, etc.). Persisted in the `nui_commands` table so commands
+survive bridge / strategy / manager restarts.
+
 ```
 Operator clicks "Force Exit" in browser
   │
 NTBus.forceExit(sid, tradeId)
   │  POST /api/v1/strategies/{sid}/forceexit
   ▼
-manager.py  route handler
-  │  auth check (JWT Bearer)
-  │  validate body
+routers/trades.py  → enqueue_durable_command(...)
+  │  auth check (JWT Bearer) + validation
+  │  INSERT INTO nui_commands (PG durable) + SQLite mirror (manager-local)
+  │  rollback on mirror failure (single-writer invariant)
   ▼
-commands.dispatch("force_exit", sid, payload)
-  │  pg_notify("manager_command", {action:"force_exit", …})
-  ▼
-PostgreSQL NOTIFY
+PostgreSQL `nui_commands` table  (status='pending')
   │
-nui_bridge_actor._on_manager_command()
-  │  routes by action → actor.submit_order_list() / cancel_order()
-  ▼
-NautilusTrader OMS
+  ├─► bridge `_poll_pending_nui_commands` (30 s timer)
+  │     atomically claims row via UPDATE...RETURNING
+  │     dispatches via `_handle_pg_command` → cancels orders / emits ACK
   │
-command_result NOTIFY  (success | reject | error)
+  └─► SDK `NautilusUIClient` poller in strategy process
+        invokes the strategy's `_handle_force_exit_command` callback
+        which calls `client.close_position(...)` (central PG-routed close;
+        see §3.2.1)
+  │
   ▼
+`_pg_notify("FORCE_EXIT_ACK" / "KILL_SWITCH_ACK", …)`
+  │
 upnl_stream → SSE "command_result" event
   ▼
 Browser toast notification
 ```
 
-Round-trip latency on localhost: typically **< 50 ms**. The manager does
-**not** block on the command result — it returns `{"status":"queued"}` and the
-result arrives asynchronously via SSE.
+The bridge and the SDK callback poll the same table independently —
+`UPDATE...RETURNING` ensures at-most-once dispatch even with both pollers
+active.
+
+**Route B — in-process MessageBus** (`set_risk_state`, `modify_param`, and
+other low-stakes commands that do not need durability). Routed via NT
+MessageBus to `nui_bridge_actor._on_nui_command(msg)`, which dispatches
+in-process and publishes the response on
+`responses.nui_bridge.{strategy_id}`.
+
+Round-trip latency on localhost: typically **< 50 ms** for Route B; up to
+30 s for Route A (bounded by the bridge poll cadence; the SDK callback
+typically picks the row up sooner).
 
 ### 3.2.1 Position close / reduce flow (3.1.x SDK central API)
 
@@ -976,7 +997,8 @@ deploy.
 |-----------|----------|
 | Manager REST endpoints | 503 with `{"error":"db_unavailable"}` |
 | SSE stream | keeps open; no new events until PG recovers |
-| PG LISTEN thread | reconnects with exponential backoff (max 30 s) |
+| `upnl_stream.py` PG LISTEN thread | reconnects with exponential backoff (max 30 s) |
+| Strategy bridge `_poll_pending_nui_commands` | skips the tick when `_pg_available=False`; resumes draining `nui_commands` on next 30 s tick after `_reconnect_pg()` succeeds |
 | Strategy container | NautilusTrader has its own reconnect logic |
 
 ### 8.2 Manager restarts

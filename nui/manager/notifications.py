@@ -12,6 +12,8 @@ Per-event silencing:
   Set metadata key `notify_{event_type}` = "false" for strategy_id='__system__'
   via POST /api/v1/notifications/config to silence any event type.
 """
+# A3.T3: import-tolerance-allowlist:manager-sibling-fallbacks — telegram dispatcher optional
+
 import html
 import os
 import time

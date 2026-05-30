@@ -37,6 +37,8 @@ Integration checklist
        - Dashboard "Pause" button actually pauses entries
 ------------------------------------------------------------------------------
 """
+# A3.T3: import-tolerance-allowlist:example-graceful-degrade
+
 from __future__ import annotations
 
 # ── Standard imports ─────────────────────────────────────────────────────────
