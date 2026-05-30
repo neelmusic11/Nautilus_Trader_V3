@@ -650,7 +650,14 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
                 p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, env=pg_env)
                 # INT-013C: 30 min hard wall-clock kill (was 600 s; raised
                 # to accommodate larger DBs while still bounded).
-                _, err = p.communicate(timeout=1800)
+                # ROOT-CAUSE FIX (port of commit a77f9d8 from PR #5 manager.py):
+                # do NOT use `_` for the tuple unpack — that shadows the `_`
+                # function-level auth Depends payload. After this line the
+                # later `_audit_v3(..., actor=_.get("sub", "web_ui"))` would
+                # crash with AttributeError: 'NoneType' has no attribute 'get'
+                # (stdout was redirected to a file, so the unpack-`_` was None).
+                # Use `_stdout` instead.
+                _stdout, err = p.communicate(timeout=1800)
                 if p.returncode != 0:
                     raise RuntimeError(err.decode("utf-8", errors="replace")[:500])
         finally:
