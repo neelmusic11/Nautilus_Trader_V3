@@ -54,14 +54,12 @@ docker build \
   -f runner/Dockerfile .
 
 # ── Compose -f arguments: platform + every strategy overlay ─────────────────
+# A4.T4 (AUD-038): overlay glob lives in scripts/lib/_overlay_args.sh.
+source "$REPO_ROOT/scripts/lib/_overlay_args.sh"
 COMPOSE_ARGS=(-f docker-compose.yml)
-shopt -s nullglob
+collect_overlay_args COMPOSE_ARGS
 OVERLAYS=()
-for f in strategies.d/*.yml; do
-  COMPOSE_ARGS+=(-f "$f")
-  OVERLAYS+=("$(basename "$f")")
-done
-shopt -u nullglob
+collect_overlay_names OVERLAYS
 
 if [[ ${#OVERLAYS[@]} -gt 0 ]]; then
   log "Strategy overlays: ${OVERLAYS[*]}"
