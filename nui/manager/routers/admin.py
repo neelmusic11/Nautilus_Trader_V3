@@ -77,11 +77,16 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 
+# P2 finding #21 (PR_STACK_REVIEW_2026_05_28.md): import the auth
+# module itself so the /admin/session handler can use `getattr(...)` to
+# fall back gracefully if the TTL constants are ever renamed or moved.
+# The original manager.py used `getattr(auth, "_ACCESS_TOKEN_TTL", 900)`;
+# direct-name imports would NameError at module load if the constants
+# disappeared, breaking ALL endpoints in this router, not just /session.
+from nui.manager import auth as _auth_mod
 from nui.manager.auth import (
     security,
     _SESSION_COOKIE,
-    _ACCESS_TOKEN_TTL,
-    _REFRESH_TOKEN_TTL,
     require_csrf_token,
 )
 
@@ -742,13 +747,18 @@ def admin_session(_=Depends(_require_authed_local)):
     JWT TTL constants. Because we authenticate via an HttpOnly cookie, the UI
     calls this instead of trying to parse the JWT client-side.
     """
+    # P2 finding #21: graceful getattr fallback matches the original
+    # manager.py behaviour. If `_ACCESS_TOKEN_TTL`/`_REFRESH_TOKEN_TTL`
+    # are ever renamed or moved out of nui.manager.auth, the endpoint
+    # returns sensible defaults (15-min access, 30-day refresh) instead
+    # of 500-ing the dashboard's session-chip render.
     return {
         "user":              "operator",
         "role":              "operator",
         "login_at_ms":       int(time.time() * 1000),   # session re-verified now
         "last_activity_ms":  int(time.time() * 1000),
-        "access_ttl_s":      _ACCESS_TOKEN_TTL,
-        "refresh_ttl_s":     _REFRESH_TOKEN_TTL,
+        "access_ttl_s":      getattr(_auth_mod, "_ACCESS_TOKEN_TTL", 900),
+        "refresh_ttl_s":     getattr(_auth_mod, "_REFRESH_TOKEN_TTL", 2592000),
         "csrf_ok":           True,
         "mfa_ok":            False,
     }
