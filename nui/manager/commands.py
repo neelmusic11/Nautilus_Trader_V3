@@ -225,12 +225,37 @@ def enqueue_durable_command(
     *,
     pg_conn=None,
 ) -> dict:
-    """Sprint-6 durable command bus + SQLite runtime mirror.
+    """Durable command bus producer → `nui_commands` (post-A3.T5).
 
-    Validates ``action`` is in _VALID_DURABLE_ACTIONS, inserts a PENDING
-    row into the PostgreSQL ``commands`` table (when ``pg_conn`` is
-    available), mirrors the command into SQLite ``nui_commands`` for
-    the legacy poller, and returns the standardised response shape.
+    Validates ``action`` is in _VALID_DURABLE_ACTIONS, inserts a row with
+    status='pending' into PostgreSQL ``nui_commands`` (when ``pg_conn`` is
+    available — required for durability), mirrors the command into the
+    SQLite ``nui_commands`` legacy table for any non-bridge consumer
+    still polling it, and returns the standardised response shape.
+
+    Post-A3.T5 schema (per `postgres/init/27_manager_tables.sql` +
+    `postgres/init/36_nui_commands_status_check.sql`):
+
+        nui_commands(id BIGSERIAL, strategy_id TEXT NOT NULL,
+                     command TEXT NOT NULL, payload TEXT,
+                     issued_at DOUBLE PRECISION NOT NULL,
+                     acked_at DOUBLE PRECISION,
+                     completed_at DOUBLE PRECISION,
+                     status TEXT NOT NULL DEFAULT 'pending',
+                     lease_expires_ts DOUBLE PRECISION,
+                     lease_id TEXT,
+                     retry_count INTEGER NOT NULL DEFAULT 0,
+                     error_detail TEXT)
+
+    CHECK constraint (init 36) enforces status IN ('pending','processing',
+    'done','failed'). Field-name translation from the legacy `commands`
+    table this helper used to write:
+
+        action  → command
+        state   → status      (PENDING uppercase → pending lowercase)
+        payload(JSONB) → payload(TEXT — json.dumps required)
+        processed_ts → completed_at
+        result_msg   → error_detail
 
     Args:
         sid: strategy id (validated against the SQLite ``strategies``
@@ -245,10 +270,18 @@ def enqueue_durable_command(
             SQLite-only path (non-durable; legacy bus).
 
     Returns:
-        Same shape as routers/strategies_2.py::submit_command used to
-        return: ``{command_id, state, durable, runtime_mirror}`` on
-        durable path or ``{state, durable, runtime_mirror}`` on
-        fallback.  Raises HTTPException on validation / mirror failure.
+        ``{command_id, state, durable, runtime_mirror}`` on durable path
+        or ``{state, durable, runtime_mirror}`` on fallback.  ``state``
+        is always the upper-case external API vocabulary ('PENDING' etc)
+        independent of the PG-canonical lowercase storage vocabulary.
+        Raises HTTPException on validation / mirror failure.
+
+    Migration history:
+        2026-05-30 — retargeted from legacy `commands` table to
+        `nui_commands` (PR_STACK_REVIEW_2026_05_28 finding #17 closure;
+        prereq for A3.T2.3). The `commands` table is DROPped by
+        A3.T5-δ (PR #23); this helper would have crashed post-merge
+        without the migration.
     """
     if action not in _VALID_DURABLE_ACTIONS:
         raise HTTPException(
@@ -257,21 +290,20 @@ def enqueue_durable_command(
         )
 
     now = time.time()
+    payload_json = json.dumps(payload)
 
     if pg_conn is not None:
-        # Lazy import — psycopg2.extras is only needed when PG is available
-        # and we don't want to pay the import cost in pure-SQLite tests.
-        import psycopg2.extras
         try:
             with pg_conn.connection() as _pg:
                 with _pg.cursor() as cur:
                     cur.execute(
                         """
-                        INSERT INTO commands (strategy_id, action, payload, state)
-                        VALUES (%s, %s, %s, 'PENDING')
+                        INSERT INTO nui_commands
+                            (strategy_id, command, payload, issued_at, status)
+                        VALUES (%s, %s, %s, %s, 'pending')
                         RETURNING id
                         """,
-                        (sid, action, psycopg2.extras.Json(payload)),
+                        (sid, action, payload_json, now),
                     )
                     cmd_id = cur.fetchone()[0]
                 _pg.commit()
@@ -294,13 +326,13 @@ def enqueue_durable_command(
                         with _pg.cursor() as cur:
                             cur.execute(
                                 """
-                                UPDATE commands
-                                   SET state='FAILED',
-                                       processed_ts=now(),
-                                       result_msg=%s
+                                UPDATE nui_commands
+                                   SET status='failed',
+                                       completed_at=%s,
+                                       error_detail=%s
                                  WHERE id=%s
                                 """,
-                                (f"runtime_mirror_failed: {mirror_exc}", cmd_id),
+                                (time.time(), f"runtime_mirror_failed: {mirror_exc}", cmd_id),
                             )
                         _pg.commit()
                 except Exception as update_exc:
