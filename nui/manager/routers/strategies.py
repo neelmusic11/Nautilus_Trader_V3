@@ -98,6 +98,15 @@ router = APIRouter(prefix="/api/v1", tags=["strategies"])
 
 _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
 
+# P3 finding #32 (PR_STACK_REVIEW_2026_05_28.md): this dict is duplicated
+# from manager.py (where it lives next to the legacy `get_equity`
+# implementation that hasn't been carved yet). The clean fix is a shared
+# `nui/manager/_constants.py` module that both manager.py and this
+# router import. That landed in scope of A4.T1.7+ (remaining manager
+# carve work — not yet started). Until then, treat the manager-side
+# definition as authoritative; any change to the time-bucket semantics
+# must update BOTH places or the carved analytics endpoints will
+# silently disagree with the legacy ones.
 EQUITY_RANGE_MAP = {
     "1D": ("hour",  "NOW() - INTERVAL '1 day'"),
     "1W": ("day",   "NOW() - INTERVAL '7 days'"),
@@ -127,11 +136,28 @@ def _check_strategy_exists_local(
     sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     _auth: dict = Depends(_require_authed_local),
 ) -> str:
-    """Late-bound wrapper around ``manager._check_strategy_exists``.
+    """Inlined existence check — NOT a delegation to manager._check_strategy_exists.
 
-    Same rationale as ``_require_authed_local``: keep the Depends
-    signature introspectable at definition time, defer impl to request
-    time.  Returns the validated ``sid`` so handlers can use it.
+    P3 finding #31 (PR_STACK_REVIEW_2026_05_28.md): an earlier version
+    of this docstring claimed "Late-bound wrapper around
+    `manager._check_strategy_exists`" by analogy with
+    `_require_authed_local`. That was misleading: the implementation
+    here is a literal duplicate of the manager-side body, not a thin
+    delegating call. The SQL, the parameter binding, the 404 message —
+    all are copied. If the manager-side check ever changes (e.g. case-
+    folding lookup, soft-deleted strategies, multi-tenant scoping),
+    this carved copy will silently disagree.
+
+    The reason for the duplication is the same circular-import concern
+    that drives the late `from nui.manager import manager as _mgr`
+    pattern everywhere else in this module — but unlike the other
+    handlers, this gate runs as a `Depends` so a late-bound delegation
+    helper would add a per-request overhead. Inlined SQL keeps the gate
+    fast. When the manager monolith finishes carving (A4.T1.7+), this
+    block should be replaced with `from nui.manager._gates import
+    check_strategy_exists` to reunify behaviour.
+
+    Returns the validated ``sid`` so handlers can use it.
     """
     from nui.manager import manager as _mgr
     with _mgr.get_db() as db:
