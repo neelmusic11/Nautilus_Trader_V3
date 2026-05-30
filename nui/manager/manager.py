@@ -237,7 +237,20 @@ def _require_authed(
 def _check_strategy_exists(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _auth=Depends(_require_authed)) -> str:
     """FIX-07: Raise 404 if strategy is not registered. Used as a shared Depends
     on all GET /strategies/{sid}/... sub-endpoints so unknown IDs never silently
-    return empty data instead of a proper 404."""
+    return empty data instead of a proper 404.
+
+    P3 finding #30 (PR_STACK_REVIEW_2026_05_28.md): no whitespace/case
+    normalisation is performed here by design. The FPath regex
+    ``^[A-Za-z0-9_-]{1,64}$`` already blocks whitespace at request
+    validation. Case is intentionally significant — strategies register
+    under canonical sids (e.g. ``S6_AdaptiveTrend_V11_HO_Binance``);
+    case-folding the lookup would let an operator query ``s6_…`` and
+    silently hit the same row, which can mask typos in dashboards,
+    Telegram alert routing, and Prometheus label cardinality. If a
+    case-insensitive lookup is ever required, do it at the routing
+    layer (e.g. a redirect from ``/strategies/s6_…`` to the canonical
+    form), not by relaxing this gate.
+    """
     with get_db() as db:
         if not db.execute("SELECT 1 FROM strategies WHERE id=?", (sid,)).fetchone():
             raise HTTPException(404, f"Strategy '{sid}' not found")

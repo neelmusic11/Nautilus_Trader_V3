@@ -21,8 +21,10 @@ https://binance-docs.github.io/apidocs/futures/en/#signed-trade-and-user_data-en
   secret as key, hexdigest appended as ``&signature=<hex>``.
 - ``timestamp`` and ``recvWindow`` are auto-populated if not already
   provided. Caller may override either by passing them explicitly.
-- Recv window default is 5000 ms (Binance's recommended value; the
-  maximum accepted is 60000 ms).
+- Recv window default is ``_DEFAULT_RECV_WINDOW_MS`` (10000 ms as of
+  2026-05-04; doubled from the historical Binance default of 5000ms
+  after a production -1021 incident — see the constant's comment
+  below). The maximum accepted by Binance is 60000 ms.
 """
 from __future__ import annotations
 
@@ -88,7 +90,8 @@ def sign_query(params: dict, api_secret: str) -> str:
 
     1. Copies ``params`` (never mutates the caller's dict).
     2. Populates ``timestamp`` with current ms if absent.
-    3. Populates ``recvWindow`` with 5000 ms if absent.
+    3. Populates ``recvWindow`` with ``_DEFAULT_RECV_WINDOW_MS`` (10000 ms;
+       see module docstring) if absent.
     4. URL-encodes the dict via ``urllib.parse.urlencode`` (insertion
        order preserved on Python 3.7+; Binance does not require
        alphabetical ordering, only that the signature is computed over
