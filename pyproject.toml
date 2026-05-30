@@ -1,0 +1,35 @@
+# NT-V3 root pyproject — minimal, intentionally narrow.
+#
+# We do NOT package the platform as a distributable Python project; this
+# file exists only to host the pytest test-discovery configuration that
+# the codebase needs to keep its pytest baseline clean.
+#
+# Without `testpaths = ["tests"]`, pytest sweeps the entire repository
+# from the rootdir (data/, logs/, nautilus_core/, etc.) producing 10+
+# collection-time PermissionError / ImportPathMismatchError before any
+# of the actual test modules under `tests/` even load. With it, pytest
+# only walks `tests/`, matching the unit-test surface the codebase is
+# actually designed around.
+
+[tool.pytest.ini_options]
+# Limit test discovery to the curated tests/ directory. nautilus_core/
+# carries its own vendor test suite that runs out of its own subtree;
+# data/ and logs/ are runtime state dirs with no Python source.
+testpaths = ["tests"]
+
+# Standard pytest discovery patterns. Pinned explicitly so a future
+# pyproject.toml addition (e.g. a stray [tool.pytest.X] block from a
+# linter) does not silently widen the search.
+python_files    = ["test_*.py"]
+python_classes  = ["Test*"]
+python_functions = ["test_*"]
+
+# Treat marker typos as errors so a `@pytest.mark.live` typo'd as
+# `live_servr` doesn't silently skip the gate it was supposed to apply.
+addopts = "--strict-markers"
+
+# Named markers used by the suite. Add any new marker here before
+# applying it to a test.
+markers = [
+    "live_server: test needs the manager stack running at NT_V3_URL (default http://localhost:8095). Skipped automatically by the module-level live-server reachability check when the URL is unreachable.",
+]

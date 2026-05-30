@@ -29,6 +29,28 @@ if not PASSWORD:
             PASSWORD = f.read().strip()
 
 
+# ── Live-server reachability gate ────────────────────────────────────────────
+# These smoke tests hit a real running manager over HTTP. When the stack
+# isn't up they previously left 8 failures + 11 errors in the pytest
+# baseline (requests.ConnectionError on every endpoint). Skip the whole
+# module at import time when the manager isn't reachable so the baseline
+# stays clean. When the manager IS up, every test still runs.
+def _manager_reachable() -> bool:
+    try:
+        r = requests.get(f"{BASE_URL}/api/v1/ping", timeout=1.0)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+if not _manager_reachable():
+    pytest.skip(
+        f"NT-V3 manager at {BASE_URL} not reachable — skipping live smoke "
+        "tests. Bring the stack up with ./scripts/start.sh to run them.",
+        allow_module_level=True,
+    )
+
+
 @pytest.fixture(scope="module")
 def token():
     """Obtain a valid JWT access token."""
