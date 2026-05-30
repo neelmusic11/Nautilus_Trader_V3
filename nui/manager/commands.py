@@ -108,6 +108,9 @@ def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui"
         )
         cmd_id = cursor.lastrowid
         _write_audit_log(db, now, source, actor, sid, command, json.dumps(payload), "pending", command_id=cmd_id)
+        # A3.T5-γ: push delivery — consumers LISTEN on 'nui_cmd_pending' and
+        # drain matching rows on receipt; safety polls remain as backup.
+        db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (sid,))
         db.commit()
     return {"status": "pending", "command": command, "strategy": sid, "command_id": cmd_id}
 
@@ -367,16 +370,20 @@ def _run_command_reaper() -> None:
             _reaper_metrics["last_run_ts"] = now
         try:
             with get_db() as db:
-                # Capture IDs first so we can also update nui_audit_log rows.
-                reset_ids = [
-                    int(r[0]) for r in db.execute(
-                        """SELECT id FROM nui_commands
+                # Capture IDs + strategy_ids first so we can also update
+                # nui_audit_log rows AND, after the reset, NOTIFY each
+                # strategy that re-queued rows are now claimable (A3.T5-γ).
+                reset_rows = [
+                    (int(r[0]), str(r[1])) for r in db.execute(
+                        """SELECT id, strategy_id FROM nui_commands
                            WHERE status='processing'
                              AND lease_expires_ts < ?
                              AND retry_count < ?""",
                         (now, MAX_RETRIES),
                     ).fetchall()
                 ]
+                reset_ids = [rid for rid, _sid in reset_rows]
+                reset_strategy_ids = sorted({sid for _rid, sid in reset_rows})
                 failed_ids = [
                     int(r[0]) for r in db.execute(
                         """SELECT id FROM nui_commands
@@ -398,6 +405,12 @@ def _run_command_reaper() -> None:
                     (now, MAX_RETRIES)
                 )
                 reset_n = cur_reset.rowcount or 0
+
+                # A3.T5-γ: tell each affected strategy to re-poll now that
+                # its re-queued row is claimable again. NOTIFY rides in the
+                # same transaction, so a rollback discards the wake too.
+                for sid in reset_strategy_ids:
+                    db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (sid,))
 
                 if reset_ids:
                     qmarks_r = ",".join("?" * len(reset_ids))

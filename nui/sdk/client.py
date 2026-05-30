@@ -78,6 +78,10 @@ class NautilusUIClient:
     _cmd_thread:      "Any"          = field(default=None,                   init=False, repr=False)
     _cmd_stop:        "Any"          = field(default=None,                   init=False, repr=False)
     _cmd_callbacks:   dict           = field(default_factory=dict,           init=False, repr=False)
+    # A3.T5-γ: LISTEN-driven wake-up so push delivery <100ms typical.
+    _cmd_wakeup:      "Any"          = field(default=None,                   init=False, repr=False)
+    _listen_thread:   "Any"          = field(default=None,                   init=False, repr=False)
+    _listen_conn:     "Any"          = field(default=None,                   init=False, repr=False)
     _shutdown_requested: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
     _thread_local:    threading.local = field(default_factory=threading.local, init=False, repr=False)
     _last_account_summary_ts: float = field(default=0.0, init=False, repr=False)
@@ -2167,10 +2171,16 @@ class NautilusUIClient:
         """
         Start a background daemon thread that polls for commands every interval_s seconds.
         Called automatically by register() — usually no need to call directly.
+
+        A3.T5-γ: also starts a sibling LISTEN thread that subscribes to the
+        ``nui_cmd_pending`` channel and wakes the poll loop on receipt so
+        typical command delivery is <100ms. The interval poll remains as a
+        safety backstop.
         """
         if self._cmd_thread is not None:
             return  # already running
         self._cmd_stop = threading.Event()
+        self._cmd_wakeup = threading.Event()
         interval = interval_s or self.cmd_poll_interval_s
         self._cmd_thread = threading.Thread(
             target=self._command_poll_loop,
@@ -2179,15 +2189,19 @@ class NautilusUIClient:
             name=f"cmd-poll-{self.strategy_id}",
         )
         self._cmd_thread.start()
-        _log.info(f"[SDK] Command poller started ({interval}s interval)")
+        self._start_listen_thread()
+        _log.info(f"[SDK] Command poller started ({interval}s interval, LISTEN push enabled)")
 
     def stop_command_poller(self) -> None:
         """Stop the background command polling thread."""
         if self._cmd_stop:
             self._cmd_stop.set()
+        if self._cmd_wakeup:
+            self._cmd_wakeup.set()
         if self._cmd_thread is not None:
             self._cmd_thread.join(timeout=5)
         self._cmd_thread = None
+        self._stop_listen_thread()
 
     def _command_poll_loop(self, interval_s: int) -> None:
         """Background thread: poll commands and dispatch.
@@ -2196,6 +2210,10 @@ class NautilusUIClient:
         next iteration's `_conn()` opens a fresh one. Without this, a single
         PG idle-timeout or container recreate would wedge the strategy into
         an indefinite warning storm (one error every interval_s seconds).
+
+        A3.T5-γ: the wait now wakes either when the safety interval elapses
+        OR when the LISTEN thread sets ``_cmd_wakeup`` in response to a
+        ``nui_cmd_pending`` notify whose payload matches our strategy_id.
         """
         try:
             while not self._cmd_stop.is_set():
@@ -2206,9 +2224,110 @@ class NautilusUIClient:
                     if self._is_connection_error(exc):
                         self._close_thread_connections()
                         _log.info("[SDK] Dropped stale PG connection — will reopen next cycle")
-                self._cmd_stop.wait(interval_s)
+                # Clear the wakeup BEFORE waiting so a notify that arrives
+                # while _poll_and_dispatch is running still wakes the next
+                # iteration. (set() while clear() races resolve to set.)
+                self._cmd_wakeup.clear()
+                # Wait either for the safety interval OR a LISTEN wake-up.
+                # The wait returns True if woken via wakeup, False on timeout.
+                self._cmd_wakeup.wait(interval_s)
         finally:
             self._close_thread_connections()
+
+    def _start_listen_thread(self) -> None:
+        """A3.T5-γ: spawn the LISTEN sibling of the command poller."""
+        if self._listen_thread is not None:
+            return
+        self._listen_thread = threading.Thread(
+            target=self._listen_loop,
+            daemon=True,
+            name=f"cmd-listen-{self.strategy_id}",
+        )
+        self._listen_thread.start()
+
+    def _stop_listen_thread(self) -> None:
+        """Signal the LISTEN thread to exit and close its dedicated connection.
+
+        ``_cmd_stop`` is shared with the poll loop; setting it from
+        ``stop_command_poller`` is enough to terminate this thread too.
+        """
+        if self._listen_conn is not None:
+            try:
+                self._listen_conn.close()
+            except Exception:
+                pass
+            self._listen_conn = None
+        if self._listen_thread is not None:
+            self._listen_thread.join(timeout=5)
+            self._listen_thread = None
+
+    def _listen_loop(self) -> None:
+        """Background thread: hold a LISTEN connection and wake the poll loop.
+
+        Owns a dedicated psycopg2 connection in autocommit mode subscribed to
+        ``nui_cmd_pending``. On a notify whose payload matches this client's
+        strategy_id, sets ``_cmd_wakeup`` so the poll loop drains within ~ms
+        instead of waiting up to ``cmd_poll_interval_s``.
+
+        Reconnects after a 30s cooldown on any connection-shaped error so
+        the strategy still gets push delivery after a PG container recreate.
+        Polling interval inside the loop is 500ms via ``select.select`` —
+        this is purely the LISTEN-socket wait, not a command-table poll.
+        """
+        import select as _select
+        try:
+            import psycopg2  # noqa: F401 — checked at import time so we fail fast
+        except ImportError:
+            _log.warning("[SDK] psycopg2 missing — LISTEN push disabled, polling only")
+            return
+
+        reconnect_at = 0.0
+        while not self._cmd_stop.is_set():
+            if self._listen_conn is None:
+                now = time.monotonic()
+                if now < reconnect_at:
+                    self._cmd_stop.wait(min(reconnect_at - now, 2.0))
+                    continue
+                try:
+                    import psycopg2 as _psycopg2
+                    self._listen_conn = _psycopg2.connect(self._get_dsn(), connect_timeout=10)
+                    self._listen_conn.autocommit = True
+                    with self._listen_conn.cursor() as cur:
+                        cur.execute("LISTEN nui_cmd_pending")
+                    _log.info("[SDK] LISTEN nui_cmd_pending connected")
+                    # On (re)connect drain immediately so a notify that
+                    # arrived during the outage isn't lost.
+                    self._cmd_wakeup.set()
+                except Exception as exc:
+                    _log.warning(f"[SDK] LISTEN setup failed: {exc} — retry in 30s")
+                    self._listen_conn = None
+                    reconnect_at = time.monotonic() + 30.0
+                    continue
+            try:
+                ready, _w, _x = _select.select([self._listen_conn], [], [], 0.5)
+                if self._cmd_stop.is_set():
+                    break
+                if not ready:
+                    continue
+                self._listen_conn.poll()
+                wake = False
+                while self._listen_conn.notifies:
+                    notify = self._listen_conn.notifies.pop(0)
+                    if notify.channel != "nui_cmd_pending":
+                        continue
+                    if (notify.payload or "") == self.strategy_id:
+                        wake = True
+                if wake:
+                    self._cmd_wakeup.set()
+            except Exception as exc:
+                _log.warning(f"[SDK] LISTEN poll error: {exc} — reconnect in 30s")
+                try:
+                    if self._listen_conn is not None:
+                        self._listen_conn.close()
+                except Exception:
+                    pass
+                self._listen_conn = None
+                reconnect_at = time.monotonic() + 30.0
 
     @staticmethod
     def _is_connection_error(exc: Exception) -> bool:
