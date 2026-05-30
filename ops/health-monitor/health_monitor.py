@@ -18,6 +18,7 @@ Freshness check runs every 10 minutes (20 × 30s loops).
 """
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -121,6 +122,21 @@ _last_restart_count: dict[str, int] = {}
 _last_stale_alert_ts: float = 0.0
 _HEARTBEAT_FILE = Path("/tmp/health_monitor_alive")
 _redis_client: redis.Redis | None = None
+
+# A4.T6 (RX-6): supervisor wrapper in strategies/run.py emits structured
+# log line `[supervisor] strategy=<alias> on_start_attempt=<n> within_60s=<m>`
+# every time Strategy.on_start is invoked. m>=1 means the strategy is
+# re-entering on_start inside a single container life — RX-6's hidden
+# retry storm. Container also self-exits after m>=3 in the same window,
+# but the log-line alert gets the operator pages BEFORE the exit so they
+# can investigate the strategy code rather than the container state.
+_SUPERVISOR_LINE_RE = re.compile(
+    r"\[supervisor\] strategy=(?P<alias>\S+) on_start_attempt=(?P<n>\d+) within_60s=(?P<m>\d+)"
+)
+_INTERNAL_RESTART_COOLDOWN_SECS = int(
+    os.environ.get("INTERNAL_RESTART_COOLDOWN_SECS", "3600")
+)
+_internal_restart_last_alert: dict[str, float] = {}
 
 
 def _get_redis() -> redis.Redis:
@@ -558,6 +574,99 @@ def check_translator_handler_failures(client: docker.DockerClient) -> None:
         log.info("[cdc.fail] healthy: acked=%d failed=0 over 5m", delta_acked)
 
 
+def _scan_supervisor_lines_for_max_within_60s(
+    log_text: str,
+) -> dict[str, int]:
+    """Parse strategy container stdout for A4.T6 supervisor log lines and
+    return a mapping `alias -> max within_60s seen`.
+
+    Only lines emitted by the supervisor wrapper match — see
+    Nautilus_Strategies/strategies/run.py::wrap_strategy_on_start_with_supervisor.
+    Returns an empty dict if no matches found.
+    """
+    max_by_alias: dict[str, int] = {}
+    for line in log_text.splitlines():
+        match = _SUPERVISOR_LINE_RE.search(line)
+        if match is None:
+            continue
+        alias = match.group("alias")
+        try:
+            m = int(match.group("m"))
+        except ValueError:
+            continue
+        prev = max_by_alias.get(alias, 0)
+        if m > prev:
+            max_by_alias[alias] = m
+    return max_by_alias
+
+
+def check_strategy_internal_restarts(client: docker.DockerClient) -> None:
+    """A4.T6 (RX-6): scan each strategy container's recent stdout for the
+    supervisor wrapper's structured log line and alert when any non-zero
+    within_60s counter is seen.
+
+    NautilusTrader's TradingNode can re-invoke ``Strategy.on_start`` inside
+    a single container life on recoverable framework errors. The supervisor
+    wrapper in ``strategies/run.py`` makes those re-entries visible: each
+    call emits ``[supervisor] strategy=<alias> on_start_attempt=<n>
+    within_60s=<m>`` to stdout, and the wrapper itself ``os._exit(2)``s
+    after the 3rd attempt in a 60s window. This check runs BEFORE the
+    self-exit so an operator can investigate the strategy code while the
+    container is still alive at attempt #1 or #2.
+
+    Cadence: every ~5 min via main loop counter. Per-strategy cooldown
+    suppresses repeats inside the same window.
+    """
+    now_s = time.time()
+    try:
+        containers = client.containers.list(
+            all=False, filters={"label": STRATEGY_LABEL}
+        )
+    except Exception as exc:
+        log.warning("[supervisor.scan] label discovery failed: %s", exc)
+        return
+
+    for container in containers:
+        name = container.name
+        try:
+            logs = container.logs(
+                since=int(now_s - 300), tail=2000
+            ).decode("utf-8", errors="replace")
+        except Exception as exc:
+            log.warning(
+                "[supervisor.scan] log read failed for %s: %s", name, exc
+            )
+            continue
+
+        max_by_alias = _scan_supervisor_lines_for_max_within_60s(logs)
+        for alias, max_m in max_by_alias.items():
+            if max_m < 1:
+                continue
+            last_alert = _internal_restart_last_alert.get(alias, 0.0)
+            if now_s - last_alert < _INTERNAL_RESTART_COOLDOWN_SECS:
+                continue
+            severity = "CRITICAL" if max_m >= 3 else "HIGH"
+            send_telegram(
+                f"<b>RX-6 internal restart storm — strategy={alias}</b>\n"
+                f"container: <b>{name}</b>\n"
+                f"on_start re-entries in 60s window: <b>{max_m}</b> "
+                f"(threshold: 1 alert, 3 self-exit)\n"
+                f"This is a hidden retry storm inside NautilusTrader's "
+                f"TradingNode — docker RestartCount stays at 0 while the "
+                f"strategy code repeatedly fails its boot path.\n"
+                f"Investigate now: <code>docker logs --since 5m {name} | "
+                f"grep '\\[supervisor\\]'</code>",
+                severity=severity,
+            )
+            _internal_restart_last_alert[alias] = now_s
+            log.info(
+                "[supervisor.scan] alerted: alias=%s container=%s within_60s=%d",
+                alias,
+                name,
+                max_m,
+            )
+
+
 def check_redis_disk_growth() -> None:
     """Alert when Redis dataset memory crosses warn/crit thresholds.
 
@@ -641,6 +750,7 @@ def main() -> None:
     CDC_LAG_EVERY = 10      # 5 min
     CDC_FAIL_EVERY = 10     # 5 min
     REDIS_MEM_EVERY = 10    # 5 min
+    INTERNAL_RESTART_EVERY = 10  # 5 min (A4.T6 RX-6 supervisor scan)
     STABLECOIN_EVERY = 2880  # 24h (function has its own cooldown)
 
     freshness_counter = 0
@@ -653,6 +763,7 @@ def main() -> None:
     stablecoin_counter = 0
     cdc_fail_counter = 0
     redis_mem_counter = 0
+    internal_restart_counter = 0
 
     while True:
         check_containers(client)
@@ -677,6 +788,14 @@ def main() -> None:
         if boot_immediate or redis_mem_counter >= REDIS_MEM_EVERY:
             check_redis_disk_growth()
             redis_mem_counter = 0
+
+        # A4.T6 (RX-6): scan strategy stdout for supervisor-wrapper lines
+        # signalling hidden on_start re-entries inside a single container
+        # life. Pairs with strategies/run.py supervisor wrapper.
+        internal_restart_counter += 1
+        if boot_immediate or internal_restart_counter >= INTERNAL_RESTART_EVERY:
+            check_strategy_internal_restarts(client)
+            internal_restart_counter = 0
 
         # Stablecoin canary — daily. The function's internal cooldown handles
         # the actual day-cadence; this counter avoids re-running the PG query
