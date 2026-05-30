@@ -197,6 +197,35 @@ Docs are split into two folders by audience:
 | Release history (full version history) | [CHANGELOG.md](CHANGELOG.md) |
 | Archived plan + handover docs (frozen historical records, includes deep-dive reconciliation architecture) | [docs/_archive/](docs/_archive/) |
 
+### Redesign + audit corpus (forensic records — committed for traceability)
+
+These docs underpin the A→B→B+ redesign program. They are frozen forensic records, not user-facing surfaces. Listed here so they are linked from the canonical README (per the cross-reference CI gate). Most operators will not need them; they're for engineers tracing why a particular decision was made.
+
+| Topic | Document |
+|---|---|
+| Canonical redesign plan (A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) |
+| Plan audit (verified findings) | [docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md) |
+| Original redesign plan (superseded by A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md) |
+| Phase A done milestone runbook | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
+| On-call runbook v2 (post-A.4 alerts) | [docs/OPS_RUNBOOK_v2.md](docs/OPS_RUNBOOK_v2.md) |
+| First weekly digest (Phase A baseline) | [docs/digest_2026_05_22.md](docs/digest_2026_05_22.md) |
+| 2026-05-23 fleet handover | [docs/HANDOVER_2026_05_23.md](docs/HANDOVER_2026_05_23.md) |
+| 2026-05-20 dev kickoff handover | [docs/HANDOVER_DEV_KICKOFF_2026_05_20.md](docs/HANDOVER_DEV_KICKOFF_2026_05_20.md) |
+| Gate 1 (NT core) review report | [docs/GATE1_REPORT.md](docs/GATE1_REPORT.md) |
+| V2 → V3 historical data import | [docs/MIGRATING_FROM_V2.md](docs/MIGRATING_FROM_V2.md) |
+| NUI dashboard table audit | [docs/NUI_TABLE_AUDIT_2026-05-09.md](docs/NUI_TABLE_AUDIT_2026-05-09.md) |
+| NUI Wave-5 implementation plan | [docs/NUI_WAVE5_IMPL_PLAN.md](docs/NUI_WAVE5_IMPL_PLAN.md) |
+| 2026-05-20 platform audit (verified) | [docs/AUDIT_NT-V3_2026_05_20_VERIFIED.md](docs/AUDIT_NT-V3_2026_05_20_VERIFIED.md) |
+| 2026-05-20 platform audit (raw) | [docs/AUDIT_NT-V3_2026_05_20.md](docs/AUDIT_NT-V3_2026_05_20.md) |
+| 2026-05-20 platform audit TODO list (verified) | [docs/AUDIT_NT-V3_2026_05_20_TODO_VERIFIED.md](docs/AUDIT_NT-V3_2026_05_20_TODO_VERIFIED.md) |
+| 2026-05-20 platform audit TODO list (raw) | [docs/AUDIT_NT-V3_2026_05_20_TODO.md](docs/AUDIT_NT-V3_2026_05_20_TODO.md) |
+| 2026-05-20 platform audit TODO list (A→B→B+ scope) | [docs/AUDIT_NT-V3_2026_05_20_TODO_A_B_BPLUS.md](docs/AUDIT_NT-V3_2026_05_20_TODO_A_B_BPLUS.md) |
+| Redesign findings (DB, NUI, wiring, complexity, adversarial) | [10_db_findings.md](docs/10_db_findings.md), [11_nui_findings.md](docs/11_nui_findings.md), [12_wiring_findings.md](docs/12_wiring_findings.md), [13_complexity_findings.md](docs/13_complexity_findings.md), [14_adversarial_findings.md](docs/14_adversarial_findings.md) |
+| Findings verification (DB, NUI, wiring, complexity, adversarial) | [20_db_verification.md](docs/20_db_verification.md), [21_nui_verification.md](docs/21_nui_verification.md), [22_wiring_verification.md](docs/22_wiring_verification.md), [23_complexity_verification.md](docs/23_complexity_verification.md), [24_adversarial_verification.md](docs/24_adversarial_verification.md) |
+| Pre-execution inventory snapshots | [00_docs_inventory.md](docs/00_docs_inventory.md), [00_journey_today.md](docs/00_journey_today.md), [01_complexity_inventory.md](docs/01_complexity_inventory.md), [01_component_inventory.md](docs/01_component_inventory.md), [02_config_source_map.md](docs/02_config_source_map.md), [02_failure_modes_history.md](docs/02_failure_modes_history.md), [03_change_amplification_trace.md](docs/03_change_amplification_trace.md) |
+| Redesign options (A/B/C analyses, before A→B→B+ was chosen) | [03_redesign_option_A_incremental.md](docs/03_redesign_option_A_incremental.md), [04_redesign_option_B_aggressive.md](docs/04_redesign_option_B_aggressive.md), [05_redesign_option_C_greenfield.md](docs/05_redesign_option_C_greenfield.md) |
+| Cost / roadmap matrices | [06_comparison_matrix.md](docs/06_comparison_matrix.md), [07_roadmap_per_option.md](docs/07_roadmap_per_option.md), [08_phase_b_endpoint_analysis.md](docs/08_phase_b_endpoint_analysis.md) |
+
 ## Two install paths
 
 **Trusted runtime modes** (managed `reduce_position` + native execution reconciliation enabled):
