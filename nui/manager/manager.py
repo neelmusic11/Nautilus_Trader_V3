@@ -5317,4 +5317,11 @@ def purge_orphans(body: dict,
 if __name__ == "__main__":
     port = int(os.environ.get("NAUTILUS_UI_PORT", "8095"))
     host = os.environ.get("NAUTILUS_UI_HOST", "127.0.0.1")
-    uvicorn.run("manager:app", host=host, port=port, reload=False, workers=1, server_header=False)  # FIX-09
+    # A3.T5-β.1 finding #7: image runs as `python -m nui.manager.manager`,
+    # so the app target is the full package path. uvicorn re-imports the
+    # app from the module spec for reload/worker semantics; using the
+    # top-level "manager:app" would create a SECOND module instance with
+    # its own copies of lifespan-assigned state (Redis client, PG pool,
+    # SSE queues), silently breaking auth-revocation and connection
+    # accounting. Always use the package path.
+    uvicorn.run("nui.manager.manager:app", host=host, port=port, reload=False, workers=1, server_header=False)  # FIX-09

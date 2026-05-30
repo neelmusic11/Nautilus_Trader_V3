@@ -1,15 +1,22 @@
 # ── Stage 1: V3 frontend builder ─────────────────────────────────────────────
-# Pre-compiles v3_app.jsx + v3_ext.jsx into /app/static/v3/dist/*.js so the
-# browser doesn't need @babel/standalone. The committed dist/ under
+# Pre-compiles v3_app.jsx + v3_ext.jsx into /app/nui/manager/static/v3/dist/*.js
+# so the browser doesn't need @babel/standalone. The committed dist/ under
 # static/v3/dist/ is a fallback for no-Docker deploys; this stage re-builds
 # from source during every image build so the image is always current.
+#
+# A3.T5-β.1 finding #7: build context changed from `./nui` to `.` (project
+# root) so the image can preserve the `nui/manager/...` package hierarchy.
+# Future router carve-out PRs (A3.T1.*) introduce sibling modules at
+# `nui/manager/routers/X.py` that import via `from nui.manager.X import …`
+# (the canonical full-package form). Flat-layout images that COPY individual
+# files into /app/ break those imports at boot. Package layout is the fix.
 FROM node:20-alpine AS frontend-builder
 WORKDIR /src
-COPY manager/static/v3/package.json         ./
-COPY manager/static/v3/package-lock.json    ./
-COPY manager/static/v3/.babelrc.json        ./
+COPY nui/manager/static/v3/package.json         ./
+COPY nui/manager/static/v3/package-lock.json    ./
+COPY nui/manager/static/v3/.babelrc.json        ./
 RUN npm ci --no-audit --no-fund --omit=optional
-COPY manager/static/v3/components           ./components
+COPY nui/manager/static/v3/components           ./components
 RUN npm run build
 
 
@@ -31,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 nautilusui
 
-COPY manager/requirements.txt .
+COPY nui/manager/requirements.txt .
 # psutil==5.9.8 ships no manylinux_aarch64 wheel for cp312, so pip falls back
 # to a from-source build. Install gcc transiently for the pip step, then purge
 # to keep the image lean. Image grows ~5MB after purge vs ~150MB if we kept gcc.
@@ -41,20 +48,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-COPY manager/manager.py            .
-COPY manager/auth.py               .
-COPY manager/ui_assets.py          .
-COPY manager/db.py                 .
-COPY manager/commands.py           .
-COPY manager/upnl_stream.py        .
-COPY manager/pg_endpoints.py       .
-COPY manager/notifications.py      .
-COPY manager/pg_trades.py          .
-COPY manager/pnl_decomposition.py  .
-COPY manager/regime_timeline.py    .
-COPY manager/static                /app/static
+# A3.T5-β.1 finding #7: COPY the full `nui` package so import paths like
+# `from nui.manager.X import …` (used by carved routers + sdk modules)
+# resolve correctly at runtime. PYTHONPATH=/app means `nui` is on the
+# import path. PEP 420 namespace packages mean no `__init__.py` is
+# required for the `nui` or `nui/manager` directories.
+COPY nui /app/nui
 # Overlay freshly-compiled V3 bundles from the builder stage.
-COPY --from=frontend-builder /src/dist      /app/static/v3/dist
+COPY --from=frontend-builder /src/dist      /app/nui/manager/static/v3/dist
 
 # ── Runtime environment ────────────────────────────────────────────────────────
 # No credentials baked into the image.
@@ -72,4 +73,10 @@ USER nautilusui
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -sf http://localhost:8095/api/v1/healthz || exit 1
 
-CMD ["python", "manager.py"]
+# A3.T5-β.1 finding #7: run as module under the package path so
+# `from .routers.X import …` (relative) resolves correctly. Running as
+# `python manager.py` would re-load it as the top-level module `manager`
+# (no parent package) — relative-import fallbacks would still work via
+# the except-flat clause, but `from nui.manager.X` paths used by routers
+# would not.
+CMD ["python", "-m", "nui.manager.manager"]
