@@ -1,4 +1,4 @@
--- 36_live_trades_unique_open.sql
+-- 38_live_trades_unique_open.sql
 -- SLBT Gate-3 Remediation §6.1 NEW-1: SQL-level race guard on live_trades.
 --
 -- Belt-and-braces against a TOCTOU race between the two writers:
@@ -90,4 +90,4 @@ BEGIN
     END IF;
 END $$;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('36_live_trades_unique_open.sql', 'ef67737cf5054c8b36fd656b1bd5dce4') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('38_live_trades_unique_open.sql', 'b930f8504b5e65a2c53219b98c10f358') ON CONFLICT DO NOTHING;

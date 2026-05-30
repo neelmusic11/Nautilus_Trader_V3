@@ -1,4 +1,4 @@
--- 37_aud009_backfill_strategy_config_metadata.sql
+-- 39_aud009_backfill_strategy_config_metadata.sql
 --
 -- W1.T3 / AUD-009 backfill (2026-05-22).
 --
@@ -103,4 +103,4 @@ INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES
   ('ns4dca_ctl_binance_nt',        'config_venue',            'BINANCE',EXTRACT(EPOCH FROM NOW()))
 ON CONFLICT (strategy_id, key) DO NOTHING;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('37_aud009_backfill_strategy_config_metadata.sql', '4bdfa261844928bee7946fe71105ff0a') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('39_aud009_backfill_strategy_config_metadata.sql', 'fe0a644f5907aa69826ca299355f26e2') ON CONFLICT DO NOTHING;

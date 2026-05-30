@@ -18,7 +18,7 @@ Citation:
 - AUD-009 PARTIALLY-VERIFIED HIGH MANIFESTS NOW
   (`AUDIT_NT-V3_2026_05_20_VERIFIED.md:223-227`)
 - Canonical plan §4.1.3 W1.T3 acceptance
-- Backfill: `postgres/init/37_aud009_backfill_strategy_config_metadata.sql`
+- Backfill: `postgres/init/39_aud009_backfill_strategy_config_metadata.sql`
 - Runner-side seed: `strategies/shared/nui_pg_wiring.py::seed_strategy_config_metadata`
 """
 from __future__ import annotations

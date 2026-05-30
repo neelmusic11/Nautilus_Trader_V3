@@ -34,7 +34,7 @@ import pytest
 # ones whose absence would be a P0 incident.
 EXPECTED_INDEXES = {
     "live_trades_pkey",
-    "uniq_live_trades_open",                  # 36_live_trades_unique_open.sql
+    "uniq_live_trades_open",                  # 38_live_trades_unique_open.sql
     "idx_live_trades_strategy_status",        # 11_trading_ops_schema.sql
     "idx_live_trades_symbol",                 # 11_trading_ops_schema.sql
     "idx_live_trades_nt_position_id",         # 11_trading_ops_schema.sql

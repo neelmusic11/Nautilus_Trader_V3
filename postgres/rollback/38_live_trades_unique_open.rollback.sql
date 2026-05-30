@@ -1,4 +1,4 @@
--- Rollback for 36_live_trades_unique_open.sql.
+-- Rollback for 38_live_trades_unique_open.sql.
 --
 -- Drops the SLBT §6.1 NEW-1 unique partial index that closes the
 -- TOCTOU race between PgTradeWriter.log_trade_open (pg_trade_writer.py

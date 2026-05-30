@@ -4,7 +4,7 @@ Verifies the bridge-side cache-projection INSERT (in
 ``strategies/shared/nui_bridge_actor.py:_project_cache_to_pg``) uses
 ``ON CONFLICT DO UPDATE`` against the partial unique index
 ``uniq_live_trades_open`` defined in
-``postgres/init/36_live_trades_unique_open.sql``.
+``postgres/init/38_live_trades_unique_open.sql``.
 
 The pair forms a SQL-level race guard between the two writers:
   1. ``PgTradeWriter.log_trade_open`` (strategy-side, advisory-locked
@@ -49,8 +49,8 @@ if _NS_REPO not in sys.path:
 from strategies.shared.nui_bridge_actor import NUIBridgeActor
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MIGRATION_INIT = REPO_ROOT / "postgres" / "init" / "36_live_trades_unique_open.sql"
-MIGRATION_ROLLBACK = REPO_ROOT / "postgres" / "rollback" / "36_live_trades_unique_open.rollback.sql"
+MIGRATION_INIT = REPO_ROOT / "postgres" / "init" / "38_live_trades_unique_open.sql"
+MIGRATION_ROLLBACK = REPO_ROOT / "postgres" / "rollback" / "38_live_trades_unique_open.rollback.sql"
 
 
 # -----------------------------------------------------------------------------
@@ -255,7 +255,7 @@ def test_phase_2_5_pg_trade_writer_log_trade_open_uses_on_conflict():
     usable pg_id even when the bridge raced ahead and inserted first.
 
     Without ON CONFLICT, the IntegrityError raised by the new unique
-    partial index (postgres/init/36_live_trades_unique_open.sql) is
+    partial index (postgres/init/38_live_trades_unique_open.sql) is
     only caught as a warning at pg_trade_writer.py:243, leaving the
     strategy without its trade_row_id."""
     from nui.sdk.pg_trade_writer import PgTradeWriter

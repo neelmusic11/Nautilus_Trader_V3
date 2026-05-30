@@ -1,5 +1,5 @@
--- 37_aud009_backfill_strategy_config_metadata.rollback.sql — undoes the
--- W1.T3 / AUD-009 metadata backfill seeded by 37_aud009_backfill_strategy_config_metadata.sql.
+-- 39_aud009_backfill_strategy_config_metadata.rollback.sql — undoes the
+-- W1.T3 / AUD-009 metadata backfill seeded by 39_aud009_backfill_strategy_config_metadata.sql.
 -- (Rollback added 2026-05-26; corrected 2026-05-28 — table name was
 -- nui_metadata in the original draft, which is not a real table; key list
 -- also diverged from the forward INSERT.  Both fixed below.)
@@ -24,7 +24,7 @@
 -- Run as nt_trading_ops (it has DELETE on metadata):
 --   docker exec -i nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
 --       --no-psqlrc -v ON_ERROR_STOP=1 \
---       < postgres/rollback/37_aud009_backfill_strategy_config_metadata.rollback.sql
+--       < postgres/rollback/39_aud009_backfill_strategy_config_metadata.rollback.sql
 
 DELETE FROM metadata
 WHERE key IN (
