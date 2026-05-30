@@ -139,9 +139,15 @@ def test_main_loop_invokes_supervisor_scan():
     # Cadence counter introduced
     assert "internal_restart_counter" in src, "main loop must increment a counter"
     assert "INTERNAL_RESTART_EVERY" in src, "main loop must define a cadence"
-    # Function call wired
-    assert "check_strategy_internal_restarts(client)" in src, (
-        "main loop must invoke check_strategy_internal_restarts"
+    # Function call wired -- enforce an uncommented call site (catches
+    # accidental comment-out via search-replace; bare-string assert would
+    # match a commented-out form).
+    call_re = re.compile(
+        r"^(?!\s*#).*check_strategy_internal_restarts\(client\)", re.MULTILINE
+    )
+    assert call_re.search(src), (
+        "main loop must invoke check_strategy_internal_restarts(client) "
+        "in a non-commented line"
     )
     # Boot-immediate wiring
     assert "boot_immediate or internal_restart_counter" in src, (
