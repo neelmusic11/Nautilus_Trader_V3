@@ -114,4 +114,21 @@ HEALTHCHECK --interval=15m --start-period=15m --timeout=10s \
   ages = [time.time() - float(f.read_text().strip()) for f in files]; \
   sys.exit(0 if min(ages) < 32400 else 1)" || exit 1
 
+# Fleet startup throttle — wraps every strategy CMD with a Redis SETNX
+# lock acquire so simultaneous restarts (fleet cold start, operator-
+# initiated `make restart-fleet`, crash-loop recovery after multiple
+# strategies fail at once) cannot hammer the Binance REST API IP rate-
+# limit (6000 req/min, fleet-shared) during NT-core's startup mass-
+# position-status reconciliation. See runner/wait_fleet_slot.py for the
+# full design + env knobs (FLEET_STARTUP_THROTTLE_SECONDS, …,
+# FLEET_STARTUP_DISABLE=1 for the escape hatch). Fail-open: Redis
+# unreachable / exception / max-wait-exceeded → proceed without throttle
+# so the script can never permanently block a strategy boot.
+USER root
+COPY runner/wait_fleet_slot.py /usr/local/bin/wait-fleet-slot
+RUN chmod +x /usr/local/bin/wait-fleet-slot
+USER strategy
+
+ENTRYPOINT ["/usr/local/bin/wait-fleet-slot"]
+
 CMD ["sh", "-c", "echo 'ERROR: No CMD provided. Override in your strategies.d/<name>.yml.' && exit 1"]

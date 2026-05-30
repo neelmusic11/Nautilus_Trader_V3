@@ -150,16 +150,13 @@ TARGETS: list[FetchTarget] = [
 # ─── PG plumbing ─────────────────────────────────────────────────────────
 
 def _connect():
-    """Same env-var contract as fetch_data.py / pg_sync.py / scan_marketdata_gaps.py."""
-    dsn_file = os.environ.get("PG_MARKETDATA_DSN_FILE")
-    if dsn_file and os.path.isfile(dsn_file):
-        with open(dsn_file, "r", encoding="utf-8") as fh:
-            dsn = fh.read().strip()
-        if dsn:
-            return psycopg2.connect(dsn, connect_timeout=10)
-    dsn = os.environ.get("PG_MARKETDATA_DSN") or os.environ.get("DATABASE_URL")
+    """Resolve marketdata DSN via canonical resolver (AUD-025); fall back to
+    discrete POSTGRES_HOST/USER/PASSWORD env vars for legacy dev environments."""
+    from dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("marketdata")
     if dsn:
         return psycopg2.connect(dsn, connect_timeout=10)
+    # Legacy dev fallback: discrete POSTGRES_* env vars.
     return psycopg2.connect(
         host=os.environ["POSTGRES_HOST"],
         port=int(os.environ.get("POSTGRES_PORT", "5432")),

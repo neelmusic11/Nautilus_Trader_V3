@@ -110,24 +110,27 @@ class NautilusUIClient:
         return cls._nt_core_build_mode() in {"local", "release-wheel"}
 
     def _get_dsn(self) -> str:
-        """Resolve PostgreSQL DSN: db_path field → POSTGRES_DSN env → POSTGRES_DSN_FILE secret."""
+        """Resolve PostgreSQL DSN: db_path field → canonical resolver."""
         if self.db_path and (
             self.db_path.startswith("postgresql://") or self.db_path.startswith("postgres://")
         ):
             return self.db_path
-        dsn = os.environ.get("POSTGRES_DSN", "")
-        if dsn:
-            return dsn.strip()
-        file_path = os.environ.get("POSTGRES_DSN_FILE", "")
-        if file_path:
+        # AUD-025 canonical resolver. Three-form fallback mirrors the
+        # order_sizing import at top of file: relative works when client.py
+        # is loaded as `sdk.client` (manager: `nui.sdk.client`); the
+        # top-level form `from dsn import resolve_dsn` works when a strategy
+        # does `sys.path.insert(0, "/app/sdk"); from client import ...`
+        # which makes `__package__=''` and breaks the relative import.
+        # Regression introduced 2026-05-25 by A2.T2 commit 64566e3 silently
+        # disabled ns4dca-ctl's NUI logging and PG trade writes.
+        try:
+            from .dsn import resolve_dsn
+        except ImportError:
             try:
-                return open(file_path).read().strip()
-            except Exception as exc:
-                _log.error(f"[SDK] Cannot read POSTGRES_DSN_FILE: {exc}")
-        raise RuntimeError(
-            "NautilusUIClient: no PostgreSQL DSN configured. "
-            "Set POSTGRES_DSN, POSTGRES_DSN_FILE, or pass a postgresql:// DSN as db_path."
-        )
+                from nui.sdk.dsn import resolve_dsn
+            except ImportError:
+                from dsn import resolve_dsn
+        return resolve_dsn("trading_ops")
 
     def _conn(self):
         """Return a thread-local PGConnection, opening one on first call per thread.

@@ -51,31 +51,40 @@ def _dsn_from_file_env(env_var: str) -> tuple[str, str] | None:
 
 
 def _read_dsn() -> tuple[str, str]:
+    """Resolve PG DSN via canonical resolver (AUD-025) for the marketdata kind.
+
+    Security policy preserved: dev-stack default requires Docker secrets (or
+    *_DSN_FILE env pointing at a file) — direct *_DSN env vars are gated by
+    ALLOW_PG_DSN_ENV=1. In production, secrets are always mounted so the
+    gate never trips.
+
+    Returns (dsn, source_label). The source label is "canonical:marketdata"
+    when the resolver succeeds; structured per-tier attribution is not
+    exposed by the resolver but is available in its error message on miss.
     """
-    Read PG DSN from Docker secrets (preferred) or *_DSN_FILE env vars.
+    from dsn import resolve_dsn_or_none, DSNUnresolvedError, resolve_dsn
 
-    Security policy (dev stack):
-      - No inline DSNs in env vars by default.
-      - DSNs must come from secret files.
-    """
-    for env_var in ("PG_MARKETDATA_DSN_FILE", "PG_STRATEGY_DSN_FILE", "POSTGRES_DSN_FILE"):
-        hit = _dsn_from_file_env(env_var)
-        if hit:
-            return hit
+    # Security gate: strip direct env-DSN unless explicitly allowed (dev only).
+    allow_env = os.environ.get("ALLOW_PG_DSN_ENV", "").strip() == "1"
+    if not allow_env:
+        _backup = {k: os.environ.pop(k, None) for k in
+                   ("PG_MARKETDATA_DSN", "POSTGRES_DSN")}
+        try:
+            dsn = resolve_dsn_or_none("marketdata")
+        finally:
+            for k, v in _backup.items():
+                if v is not None:
+                    os.environ[k] = v
+    else:
+        dsn = resolve_dsn_or_none("marketdata")
 
-    for secret_name in ("pg_marketdata_dsn", "pg_strategy_dsn"):
-        secret_path = Path(f"/run/secrets/{secret_name}")
-        if secret_path.exists():
-            dsn = _read_text_file(secret_path)
-            if dsn:
-                return dsn, f"secret:{secret_name}"
-
-    if os.environ.get("ALLOW_PG_DSN_ENV", "").strip() == "1":
-        for env_var in ("PG_MARKETDATA_DSN", "POSTGRES_DSN"):
-            dsn = os.environ.get(env_var, "").strip()
-            if dsn:
-                return dsn, f"env:{env_var}"
-
+    if dsn:
+        return dsn, "canonical:marketdata"
+    # Surface a useful error including what the resolver tried.
+    try:
+        resolve_dsn("marketdata")  # will raise with the tried-list message
+    except DSNUnresolvedError as exc:
+        raise RuntimeError(f"PG DSN not configured: {exc}") from exc
     raise RuntimeError("PG DSN not configured (expected /run/secrets/pg_marketdata_dsn)")
 
 
@@ -250,6 +259,33 @@ class PgMarketdataSync:
             return inserted
         except Exception as e:
             self._handle_error("market_caps", e)
+            raise
+
+    def upsert_instrument_listing_dates(self, rows: Sequence[tuple]) -> int:
+        """N-08: upsert listing_date for instruments.
+
+        rows: iterable of (symbol, venue, listing_date) tuples. Existing rows
+        get listing_date updated (idempotent — onboardDate doesn't drift
+        post-listing but we keep the upsert so any backfill correction wins).
+        """
+        if not rows:
+            return 0
+        try:
+            with self._conn.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO instruments (symbol, venue, listing_date)
+                       VALUES (%s, %s, %s)
+                       ON CONFLICT (symbol, venue) DO UPDATE
+                         SET listing_date = EXCLUDED.listing_date
+                       """,
+                    list(rows),
+                )
+                inserted = cur.rowcount if cur.rowcount >= 0 else 0
+            self._conn.commit()
+            log.info("[DBV3][PG] instruments.listing_date upserted=%d attempted=%d", inserted, len(rows))
+            return inserted
+        except Exception as e:
+            self._handle_error("instruments.listing_date", e)
             raise
 
     def _handle_error(self, context: str, exc: Exception) -> None:

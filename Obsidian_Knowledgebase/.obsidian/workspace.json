@@ -1,0 +1,289 @@
+{
+  "main": {
+    "id": "6e2ae061bfac01fe",
+    "type": "split",
+    "children": [
+      {
+        "id": "c493f03dc5972f9e",
+        "type": "split",
+        "children": [
+          {
+            "id": "6678d3f85fd2c2b6",
+            "type": "tabs",
+            "children": [
+              {
+                "id": "fa4b38c3f314f196",
+                "type": "leaf",
+                "state": {
+                  "type": "empty",
+                  "state": {},
+                  "icon": "lucide-file",
+                  "title": "New tab"
+                }
+              }
+            ]
+          },
+          {
+            "id": "aeeae93064a62376",
+            "type": "tabs",
+            "children": [
+              {
+                "id": "ef91f649d62fe569",
+                "type": "leaf",
+                "pinned": true,
+                "state": {
+                  "type": "terminal:terminal",
+                  "state": {
+                    "terminal:terminal": {
+                      "cwd": "/home/neelesh/NT-V3/Obsidian_Knowledgebase",
+                      "focus": false,
+                      "profile": {
+                        "args": [],
+                        "executable": "/bin/sh",
+                        "followTheme": true,
+                        "name": "",
+                        "platforms": {
+                          "linux": true
+                        },
+                        "pythonExecutable": "python3",
+                        "restoreHistory": false,
+                        "rightClickAction": "copyPaste",
+                        "successExitCodes": [
+                          "0",
+                          "SIGINT",
+                          "SIGTERM"
+                        ],
+                        "terminalOptions": {
+                          "documentOverride": null
+                        },
+                        "type": "integrated",
+                        "useWin32Conhost": true
+                      },
+                      "profileSourceId": "linuxIntegratedDefault",
+                      "serial": null
+                    }
+                  },
+                  "pinned": true,
+                  "icon": "terminal",
+                  "title": "Terminal: ✳ Bulk ingest trading system vault into wiki"
+                }
+              }
+            ]
+          }
+        ],
+        "direction": "horizontal"
+      },
+      {
+        "id": "8287c0d5581f48a1",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "b84524dc113e7c1c",
+            "type": "leaf",
+            "state": {
+              "type": "graph",
+              "state": {},
+              "icon": "lucide-git-fork",
+              "title": "Graph view"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "139b4ea244298940",
+    "type": "split",
+    "children": [
+      {
+        "id": "304831b8857f4d07",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "ea60019f81472b78",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "f38d77a80009de23",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "366e86250aab1b2b",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "2b76654dd2587e28",
+    "type": "split",
+    "children": [
+      {
+        "id": "33d5c3eab09a31e7",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "dfa74f1af27d67d6",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "5c64bbf2a7d30eb1",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "9073a72aec436b55",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "a1bfbb0fdb237f7a",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "1321a997d9ebb3e1",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false,
+      "terminal:Open terminal": false
+    }
+  },
+  "active": "ef91f649d62fe569",
+  "lastOpenFiles": [
+    "wiki/code/modules/strategy_actor_shared_init.md",
+    "wiki/code/modules/strategy_actor_shared_init.md.tmp.3019671.b1c702411cf2",
+    "wiki/code/modules/nui_bridge_actor.md",
+    "wiki/code/modules/nui_bridge_actor.md.tmp.3019671.501d831d0034",
+    "wiki/code/modules/position_reconciler.md",
+    "wiki/code/modules/position_reconciler.md.tmp.3019671.4433e01d9685",
+    "wiki/code/modules/seq_recovery.md",
+    "wiki/code/modules/seq_recovery.md.tmp.3019671.a8ce174ca60b",
+    "wiki/code/modules/position_recovery.md",
+    "wiki/code/modules/position_recovery.md.tmp.3019671.f3c6f5a5aa24",
+    "wiki/code/modules/hard_floor_stop.md",
+    "wiki/code/modules/hard_floor_stop.md.tmp.3019671.b70f40a14891",
+    "wiki/code/modules/catalog_utils.md",
+    "wiki/code/modules/catalog_utils.md.tmp.3019671.f8c0149eded7",
+    "wiki/code/modules/futures_risk.md",
+    "wiki/code/modules/futures_risk.md.tmp.3019671.d57836bc1a0d",
+    "wiki/code/modules/circuit_breaker.md",
+    "wiki/code/modules/circuit_breaker.md.tmp.3019671.df0f2cea82cc",
+    "wiki/code/modules/custom_statistics.md",
+    "wiki/code/modules/custom_statistics.md.tmp.3019671.7f9a321d261d",
+    "wiki/code/modules/upnl_preflight.md",
+    "wiki/code/modules/trade_logging.md",
+    "wiki/code/modules/position_id.md",
+    "wiki/code/modules/order_lifecycle_mixin.md",
+    "wiki/code/modules/position_metadata_mixin.md",
+    "wiki/code/modules/state_persistence_mixin.md",
+    "wiki/code/modules/sl_gate_mixin.md",
+    "wiki/code/modules/log_truth.md",
+    "wiki/code/modules/lifecycle_preflight.md",
+    "wiki/code/modules/halt_detection_gate.md",
+    "wiki/code/modules/gates.md",
+    "wiki/code/modules/risk_state.md",
+    "wiki/code/modules/signing.md",
+    "wiki/code/modules/symbol_normalization.md",
+    "wiki/code/modules/environment_loader.md",
+    "processes/vault-lint.md"
+  ]
+}

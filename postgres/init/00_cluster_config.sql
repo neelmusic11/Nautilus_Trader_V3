@@ -28,12 +28,19 @@ ALTER ROLE nt_trading_ops SET lock_timeout      = '5s';
 
 -- Strategy role: longer (120s) because some strategy startup queries scan
 -- larger windows; idle-in-txn cap (60s) is the more important one.
+-- Nested EXCEPTION blocks per ALTER ROLE so a single non-critical failure
+-- (e.g. privilege gap on a managed PG) doesn't abort the whole init script
+-- under `psql -v ON_ERROR_STOP=1`. (A2.T3 Commit 0 fix.)
 DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'strategy_user') THEN
-    EXECUTE 'ALTER ROLE strategy_user SET statement_timeout                       = ''120s''';
-    EXECUTE 'ALTER ROLE strategy_user SET idle_in_transaction_session_timeout     = ''60s''';
-    EXECUTE 'ALTER ROLE strategy_user SET lock_timeout                            = ''10s''';
+    BEGIN
+      EXECUTE 'ALTER ROLE strategy_user SET statement_timeout                       = ''120s''';
+      EXECUTE 'ALTER ROLE strategy_user SET idle_in_transaction_session_timeout     = ''60s''';
+      EXECUTE 'ALTER ROLE strategy_user SET lock_timeout                            = ''10s''';
+    EXCEPTION WHEN OTHERS THEN
+      RAISE NOTICE '[00_cluster_config] ALTER ROLE strategy_user skipped: %', SQLERRM;
+    END;
   END IF;
 END
 $$;
@@ -56,3 +63,5 @@ ALTER ROLE backup_user SET lock_timeout      = '120s';
 -- Verification query (operator can run after deploy):
 -- SELECT rolname, rolconfig FROM pg_roles WHERE rolname IN
 --   ('nt_trading_ops','strategy_user','backup_user');
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('00_cluster_config.sql', '48e33814124acdec31648d5599e6c1be') ON CONFLICT DO NOTHING;

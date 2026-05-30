@@ -1,0 +1,55 @@
+# Pre-commit hooks for NT-V3.
+#
+# Bootstrapped 2026-05-22 as part of A1.T6 / AUD-047 (shared-mixin
+# signature snapshot). Future hooks land here incrementally.
+#
+# Install once:
+#   pip install pre-commit
+#   pre-commit install
+#
+# Per LD-37 (same-PR doc updates), when a hook is added it must include
+# a one-line rationale in the comment block above the entry.
+repos:
+  - repo: local
+    hooks:
+      # A1.T6 / AUD-047: assert no shared-mixin signature drift on every
+      # commit that touches strategies/shared/*_mixin.py. If a signature
+      # changed, the developer must regenerate the snapshot in the same
+      # commit:
+      #   UPDATE_MIXIN_SIGNATURE_SNAPSHOT=1 python3 -m pytest \
+      #     tests/test_shared_mixin_signatures.py
+      - id: shared-mixin-signatures
+        name: Shared-mixin signature snapshot (AUD-047)
+        entry: python3 -m pytest tests/test_shared_mixin_signatures.py -q
+        language: system
+        pass_filenames: false
+        files: ^(?:.*/)?strategies/shared/[a-z_]+_mixin\.py$|^tests/test_shared_mixin_signatures\.py$|^tests/snapshots/mixin_signatures\.json$
+        stages: [pre-commit]
+
+      # A2.T2 / AUD-025: regenerate the 4 deployment copies of nui/sdk/dsn.py
+      # whenever the canonical source changes, then `git add` them so they
+      # land in the same commit. The drift CI gate
+      # (tests/test_dsn_resolver_drift.py) is the backstop failure surface
+      # if for some reason a copy escapes the hook (commit from a machine
+      # without pre-commit installed).
+      - id: sync-dsn-resolver
+        name: Sync DSN resolver deployment copies (AUD-025)
+        entry: bash -c 'bash scripts/sync_dsn_resolver.sh && git add nui/manager/dsn.py ops/telegram-relay/dsn.py ops/health-monitor/dsn.py ops/binance-data-updater/scripts/dsn.py'
+        language: system
+        pass_filenames: false
+        files: ^nui/sdk/dsn\.py$|^scripts/sync_dsn_resolver\.sh$
+        stages: [pre-commit]
+
+      # A2.T3 / AUD-021 + AUD-023: regenerate the tail INSERT INTO
+      # schema_migrations(...) line in every postgres/init/*.sql whenever
+      # any init file is edited, then `git add` the modified files so
+      # the new checksum lands in the same commit. The drift CI gate
+      # (tests/test_schema_migrations_drift.py) is the backstop in case
+      # a commit lands from a machine without pre-commit installed.
+      - id: sync-schema-migrations-checksums
+        name: Sync schema_migrations ledger checksums (AUD-021/AUD-023)
+        entry: bash -c 'bash scripts/sync_schema_migrations_checksums.sh && git add postgres/init/*.sql'
+        language: system
+        pass_filenames: false
+        files: ^postgres/init/.*\.sql$|^scripts/sync_schema_migrations_checksums\.sh$
+        stages: [pre-commit]

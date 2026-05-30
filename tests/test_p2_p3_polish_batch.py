@@ -24,9 +24,24 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANAGER_PY = REPO_ROOT / "nui" / "manager" / "manager.py"
 SIGNING_PY = REPO_ROOT / "strategy_actor" / "shared" / "signing.py"
+
+# P3 #33 gates target strategy_actor/shared/signing.py — a file deleted by
+# A2.T1 orphan-tree deletion (commit 022a98a, lands via PR #5). Skip the
+# signing.py-specific gates when the file is absent so this test stays
+# green on post-A2.T1 main. The P3 #30 gate (manager.py docstring) is
+# unaffected and always runs.
+_SIGNING_PRESENT = SIGNING_PY.is_file()
+_skip_if_no_signing = pytest.mark.skipif(
+    not _SIGNING_PRESENT,
+    reason="strategy_actor/shared/signing.py was deleted by A2.T1 orphan-tree cleanup "
+           "(PR #5 commit 022a98a). P3 #33's docstring rationale was relevant only "
+           "while signing.py existed; the deletion supersedes the fix.",
+)
 
 
 def _read(p: Path) -> str:
@@ -68,6 +83,7 @@ def test_p30_check_strategy_exists_documents_case_sensitivity():
 # P3 #33 — signing.py docstring matches the actual default
 # ─────────────────────────────────────────────────────────────────────────────
 
+@_skip_if_no_signing
 def test_p33_module_docstring_references_actual_default():
     """The module docstring previously said `Recv window default is
     5000 ms`. Post-2026-05-04 the actual default is 10000 ms (see the
@@ -85,6 +101,7 @@ def test_p33_module_docstring_references_actual_default():
     )
 
 
+@_skip_if_no_signing
 def test_p33_sign_query_docstring_references_actual_default():
     """The `sign_query` step-3 line previously said `Populates recvWindow
     with 5000 ms if absent`. Must now name `_DEFAULT_RECV_WINDOW_MS` or
@@ -106,6 +123,7 @@ def test_p33_sign_query_docstring_references_actual_default():
     )
 
 
+@_skip_if_no_signing
 def test_p33_no_stale_5000ms_recvwindow_claims():
     """Negative gate: zero occurrences of the literal phrase '5000 ms'
     in `signing.py` outside the historical-note context.

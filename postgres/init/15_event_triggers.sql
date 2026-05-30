@@ -220,3 +220,5 @@ DROP TRIGGER IF EXISTS trg_risk_state_cb_recovered ON risk_state;
 CREATE TRIGGER trg_risk_state_cb_recovered
     AFTER UPDATE ON risk_state
     FOR EACH ROW EXECUTE FUNCTION notify_circuit_breaker_recovered();
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('15_event_triggers.sql', '2c630754f473d4656eb85caa67acd451') ON CONFLICT DO NOTHING;

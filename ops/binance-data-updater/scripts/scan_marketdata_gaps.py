@@ -45,6 +45,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, asdict
+from datetime import date
 from typing import Optional
 
 import psycopg2
@@ -252,23 +253,14 @@ def _scan_target(cur, t: Target) -> TargetResult:
 
 
 def _connect():
-    """Same env-var contract as fetch_data.py / pg_sync.py: prefer
-    `PG_MARKETDATA_DSN_FILE` (Docker secret path), then `PG_MARKETDATA_DSN`
-    (literal DSN), then `DATABASE_URL`, then discrete `POSTGRES_*` envs."""
-    # 1. Docker-secret-style file pointer
-    dsn_file = os.environ.get("PG_MARKETDATA_DSN_FILE")
-    if dsn_file and os.path.isfile(dsn_file):
-        with open(dsn_file, "r", encoding="utf-8") as fh:
-            dsn = fh.read().strip()
-        if dsn:
-            return psycopg2.connect(dsn, connect_timeout=10)
-
-    # 2. Literal DSN env var
-    dsn = os.environ.get("PG_MARKETDATA_DSN") or os.environ.get("DATABASE_URL")
+    """Resolve marketdata DSN via canonical resolver (AUD-025); fall back to
+    discrete POSTGRES_HOST/USER/PASSWORD env vars for legacy dev environments."""
+    from dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("marketdata")
     if dsn:
         return psycopg2.connect(dsn, connect_timeout=10)
 
-    # 3. Discrete POSTGRES_* env vars
+    # Legacy dev fallback: discrete POSTGRES_* env vars (not in production).
     return psycopg2.connect(
         host=os.environ["POSTGRES_HOST"],
         port=int(os.environ.get("POSTGRES_PORT", "5432")),
@@ -356,6 +348,30 @@ def main() -> int:
                     worst_tail_gap_seconds=None,
                     sample_offending_symbols=[], healthy=False,
                 ))
+
+        # ── market_caps freshness (daily snapshot, not covered by TARGETS above) ──
+        try:
+            cur.execute("SELECT MAX(date) AS latest FROM market_caps")
+            mc_row = cur.fetchone()
+            mc_latest_raw = mc_row["latest"] if mc_row and mc_row["latest"] is not None else None
+            if mc_latest_raw is None:
+                log.warning("market_caps: table is empty — no CMC/CG data loaded")
+            else:
+                mc_date = (
+                    mc_latest_raw if isinstance(mc_latest_raw, date)
+                    else date.fromisoformat(str(mc_latest_raw)[:10])
+                )
+                staleness_days = (date.today() - mc_date).days
+                if staleness_days > 1:
+                    log.warning(
+                        "market_caps stale: latest=%s (%dd old) — CMC/CG fetch may have failed",
+                        mc_date, staleness_days,
+                    )
+                else:
+                    log.info("market_caps: fresh (latest=%s)", mc_date)
+        except Exception as exc:
+            log.error("market_caps freshness check failed: %s", exc)
+
     conn.close()
 
     if args.report_json:

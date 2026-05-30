@@ -52,6 +52,14 @@ down: ## Stop the production stack (keeps volumes / data)
 restart: ## Rolling restart of the manager only
 	@docker compose -f $(COMPOSE_PROD) restart manager
 
+.PHONY: restart-fleet
+restart-fleet: ## Sequential rolling restart of every strategy (150s gaps, Binance-safe)
+	@./scripts/fleet-restart.sh
+
+.PHONY: restart-fleet-fast
+restart-fleet-fast: ## restart-fleet with shorter 60s gaps (use only if rate-limit window is known clear)
+	@./scripts/fleet-restart.sh --gap 60 --first-settle 30
+
 .PHONY: dev
 dev: ## Start the dev stack (manager only, SQLite, debug logs)
 	@docker compose -f $(COMPOSE_DEV) up --build

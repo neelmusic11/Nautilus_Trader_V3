@@ -1,0 +1,21 @@
+-- 00a_schema_migrations.rollback.sql — undoes 00a_schema_migrations.sql.
+-- (AUD-021 + AUD-023 closure, A2.T3 Commit 1/5; rollback added 2026-05-26.)
+--
+-- Drops the schema_migrations ledger table.  Together with rolling back
+-- 02b_schema_migrations_grants.sql (which targets this table) and
+-- 02c_alembic_baseline_stamp.sql (which drops alembic_version), this removes
+-- the full A2.T3 ledger surface.
+--
+-- WARNING: pairs with the inverse of EVERY init/*.sql tail INSERT.  After
+-- this rollback runs, no further init file may re-attempt its tail INSERT —
+-- the table no longer exists.  In practice this rollback is only meaningful
+-- as the last step of a full A2.T3 reversal; the operator should also
+-- decline to re-run init-db.sh until the ledger is restored, OR run this
+-- only on a non-live cluster being decommissioned.
+--
+-- Run as postgres superuser AFTER 02b rollback (grants depend on the table):
+--   docker exec -i nt-v3-postgres psql -U postgres -d nt_trading \
+--       --no-psqlrc -v ON_ERROR_STOP=1 \
+--       < postgres/rollback/00a_schema_migrations.rollback.sql
+
+DROP TABLE IF EXISTS schema_migrations;

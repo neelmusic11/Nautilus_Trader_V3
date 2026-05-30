@@ -59,24 +59,21 @@ def _read_text_file(path: Path) -> str:
 
 
 def _read_marketdata_dsn(dsn_file: str | None) -> tuple[str, str]:
-    """Return (dsn, source_label)."""
+    """Return (dsn, source_label). Delegates DSN lookup to the canonical
+    resolver (AUD-025); the source_label is best-effort (we don't get
+    structured source info from the resolver, so use a generic label)."""
+    # Honor explicit dsn_file argument first if caller passed one.
     if dsn_file:
         p = Path(dsn_file)
         if p.exists():
             dsn = _read_text_file(p)
             if dsn:
                 return dsn, f"file:{dsn_file}"
-
-    default_secret = Path("/run/secrets/pg_marketdata_dsn")
-    if default_secret.exists():
-        dsn = _read_text_file(default_secret)
-        if dsn:
-            return dsn, "secret:pg_marketdata_dsn"
-
-    dsn = os.environ.get("PG_MARKETDATA_DSN", "").strip()
+    # Fall back to canonical resolver for the marketdata kind.
+    from dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("marketdata")
     if dsn:
-        return dsn, "env:PG_MARKETDATA_DSN"
-
+        return dsn, "canonical:marketdata"
     return "", "missing"
 
 

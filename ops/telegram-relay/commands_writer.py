@@ -45,19 +45,10 @@ log = logging.getLogger(__name__)
 # configs migrated from V2's telegram-relay).
 
 def _resolve_dsn() -> str:
-    dsn = os.environ.get("POSTGRES_DSN", "").strip()
-    if dsn:
-        return dsn
-    for env_var in ("POSTGRES_DSN_FILE", "PG_NUI_DSN_FILE"):
-        path = os.environ.get(env_var, "").strip()
-        if path:
-            try:
-                return Path(path).read_text().strip()
-            except Exception as exc:
-                log.warning(f"[cmd_writer] Cannot read {env_var}={path}: {exc}")
-    raise RuntimeError(
-        "PostgreSQL DSN not configured. Set POSTGRES_DSN or POSTGRES_DSN_FILE."
-    )
+    """Resolve PG DSN via canonical resolver (AUD-025). Raises DSNUnresolvedError
+    on miss (which is a RuntimeError subclass — preserves caller back-compat)."""
+    from dsn import resolve_dsn
+    return resolve_dsn("trading_ops")
 
 
 @contextmanager

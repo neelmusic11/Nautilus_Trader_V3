@@ -18,9 +18,21 @@ def test_health_monitor_dir_self_contained():
 def test_health_monitor_uses_v3_pg_via_dsn_file():
     """V3 reads a full DSN from POSTGRES_DSN_FILE — no separate db/user/container
     fallbacks (which would leak V2 defaults). Refactored under B4 to use
-    psycopg2 directly instead of `docker exec` into postgres."""
+    psycopg2 directly instead of `docker exec` into postgres.
+
+    Post AUD-025 (2026-05-25): the DSN read delegates to the canonical
+    resolver in ops/health-monitor/dsn.py (byte-identical to nui/sdk/dsn.py,
+    enforced by tests/test_dsn_resolver_drift.py). Validation split:
+      (a) health_monitor.py imports the canonical resolver
+      (b) ops/health-monitor/dsn.py declares POSTGRES_DSN_FILE in the
+          trading_ops chain.
+    """
     src = (HM_DIR / "health_monitor.py").read_text()
-    assert "POSTGRES_DSN_FILE" in src
+    assert "from dsn import resolve_dsn_or_none" in src, \
+        "health_monitor must use canonical resolver"
+    dsn_src = (HM_DIR / "dsn.py").read_text()
+    assert "POSTGRES_DSN_FILE" in dsn_src, \
+        "canonical resolver must declare POSTGRES_DSN_FILE"
     assert "psycopg2.connect" in src
     # V2 defaults must be gone — no per-component PG env vars (db/user separated)
     assert 'POSTGRES_USER_NAME' not in src

@@ -95,10 +95,11 @@ def _normalize_operator_retry_symbol(value: str) -> str:
     try:
         from strategies.shared.symbol_normalization import normalize_logical_symbol
     except ImportError:
-        try:
-            from strategy_actor.shared.symbol_normalization import normalize_logical_symbol
-        except ImportError:
-            normalize_logical_symbol = _fallback_normalize_logical_symbol
+        # A2.T1.2 (2026-05-24): the second-tier `strategy_actor.shared`
+        # fallback was removed when the orphan tree was deleted. NS is
+        # the only source; if its sys.path is not wired into the
+        # manager container the manager local fallback handles it.
+        normalize_logical_symbol = _fallback_normalize_logical_symbol
     return normalize_logical_symbol(value)
 
 # ── C9: trades projection source ─────────────────────────────────────────────

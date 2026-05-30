@@ -21,6 +21,11 @@ def _require_secrets_dir() -> None:
     operator hasn't run init-secrets.sh yet."""
     if not SECRETS_DIR.is_dir():
         pytest.skip("secrets/ not yet generated — run ./scripts/init-secrets.sh first")
+    # CI runners may have an empty secrets/ dir (e.g. created by a workflow
+    # step) without any actual secret files. Skip in that case — the tests
+    # are designed for operator setup, not unattended CI.
+    if not any(SECRETS_DIR.glob("*.secret")):
+        pytest.skip("secrets/ exists but is empty — operator hasn't populated yet")
 
 
 def _read_compose() -> str:

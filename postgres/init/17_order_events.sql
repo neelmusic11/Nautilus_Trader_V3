@@ -52,3 +52,5 @@ CREATE INDEX IF NOT EXISTS idx_order_events_rejections
 -- NUIBridgeActor writes order lifecycle rows from strategy containers.
 GRANT SELECT, INSERT, UPDATE ON order_events TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('17_order_events.sql', 'c9d9f0d6d8df0d625efb3787498437d6') ON CONFLICT DO NOTHING;

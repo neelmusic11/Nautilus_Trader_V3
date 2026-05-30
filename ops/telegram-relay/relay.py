@@ -89,7 +89,10 @@ class Relay:
 
     def __init__(self) -> None:
         self._token    = _read_secret("TELEGRAM_BOT_TOKEN",  "TELEGRAM_BOT_TOKEN_FILE")
-        self._trading_ops_dsn = _read_secret("TRADING_OPS_DSN",  "TRADING_OPS_DSN_FILE")
+        # AUD-025: canonical DSN resolver. Returns "" on miss (graceful-degrade
+        # preserved — relay run() at :379-385 skips pg_subscriber on empty DSN).
+        from dsn import resolve_dsn_or_none
+        self._trading_ops_dsn = resolve_dsn_or_none("trading_ops") or ""
         self._sock     = os.environ.get("DOCKER_SOCK", "/var/run/docker.sock")
         self._pg_marketdata_dsn_file = os.environ.get(
             "PG_MARKETDATA_DSN_FILE", "/run/secrets/pg_marketdata_dsn"

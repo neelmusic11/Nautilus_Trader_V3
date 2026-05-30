@@ -36,3 +36,5 @@ ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS duration_ns      BIGINT;       
 ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS avg_px_close     NUMERIC(20,8);   -- VWAP close price (not last fill)
 ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS realized_return  NUMERIC(12,8);   -- fractional return (NT authoritative)
 ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS commissions      JSONB;           -- per-currency: {"USDT": 1.23, "BNB": 0.001}
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('19_precision_and_position_fields.sql', 'cce74bf0ba49cd727c2eabf423df7527') ON CONFLICT DO NOTHING;

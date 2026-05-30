@@ -67,3 +67,5 @@ BEGIN
     END IF;
 END;
 $$;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('22_reconciliation_log.sql', 'df2000d0e363a0a5735cc96ca25a9642') ON CONFLICT DO NOTHING;

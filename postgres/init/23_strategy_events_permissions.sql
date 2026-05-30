@@ -14,3 +14,4 @@ GRANT SELECT, INSERT, UPDATE ON TABLES TO strategy_user;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
 GRANT USAGE, SELECT ON SEQUENCES TO strategy_user;
 
+INSERT INTO schema_migrations(filename, checksum) VALUES ('23_strategy_events_permissions.sql', '36ded8f02ff88cf13600b78536841acd') ON CONFLICT DO NOTHING;

@@ -29,6 +29,9 @@
 13. [WS-3 CDC translator + Redis issues](#13-ws-3-cdc-translator--redis-issues)
 14. [Bridge actor reconciliation issues](#14-bridge-actor-reconciliation-issues)
 15. [Strategy boot-time issues (Binance demo API)](#15-strategy-boot-time-issues-binance-demo-api)
+16. [Market-cap data updater issues](#16-market-cap-data-updater-issues)
+17. [DSN resolution failures](#17-dsn-resolution-failures)
+18. [Alembic / schema_migrations ledger (A2.T3)](#18-alembic--schema_migrations-ledger-a2t3)
 
 ---
 
@@ -1035,3 +1038,694 @@ Recovery (if cron stopped firing on an old image):
                /opt/nt-v3/scripts/hot-tier-trim.sh --dry-run'
             # If dry-run looks right, repeat with --real.
 ```
+
+---
+
+## 16. Market-cap data updater issues
+
+### `market_caps` table stale — mcap ranks degraded for AT-V11-HO
+
+```
+Symptom:  AT-V11-HO monthly calibration falls back to static CIRCULATING_SUPPLY
+          dict instead of live market-cap ranks. Check:
+
+    docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+      -c "SELECT source, MAX(date) latest, COUNT(DISTINCT symbol) syms \
+          FROM market_caps GROUP BY source ORDER BY latest DESC;"
+
+    If coingecko and cmc_live rows show a date older than 3 days, the
+    daily refresh is broken.
+
+Root cause (2026-05-17 incident):
+    secrets/cg_api_key.secret and secrets/cmc_api_key.secret were
+    0-byte placeholder files. The refresh loop's _load_secret_to_env()
+    checks -s (non-empty) before exporting the env var, so CG_API_KEY
+    and CMC_API_KEY were never set. The CoinGecko script exits 1 on
+    missing key; _run_optional() swallowed the failure with a single
+    WARN log line — no Telegram alert, no health-event escalation.
+    The CMC script returned exit 0 silently, producing no log at all.
+
+Diagnose:
+    # Check whether the secret files are populated:
+    wc -c secrets/cg_api_key.secret secrets/cmc_api_key.secret
+    # Both must show > 0 bytes.
+
+    # Check container logs for the pattern:
+    docker logs nt-v3-binance-data-updater 2>&1 \
+      | grep -E "(CG_API_KEY|CMC_API_KEY|market caps|WARN|ERROR)"
+```
+
+**Fix — step by step:**
+
+```bash
+# 1. Write keys (CoinGecko Demo key: coingecko.com/en/developers/dashboard
+#                CMC Basic key:      coinmarketcap.com/api)
+echo -n "CG-xxxxxxxxxxxxxxxxxxxx" > secrets/cg_api_key.secret
+echo -n "your-cmc-key-here"       > secrets/cmc_api_key.secret
+chmod 600 secrets/cg_api_key.secret secrets/cmc_api_key.secret
+
+# 2. Restart the updater so the loop re-reads the now-populated files.
+#    Note: the Docker *service* name is binance-data-updater (no nt-v3- prefix).
+#    The *container* name is nt-v3-binance-data-updater.
+cd /home/neelesh/NT-V3
+docker compose restart binance-data-updater
+
+# 3. Verify keys are readable inside the container:
+docker exec nt-v3-binance-data-updater \
+  sh -c 'test -s /run/secrets/cg_api_key && echo "CG: OK" || echo "CG: EMPTY"'
+docker exec nt-v3-binance-data-updater \
+  sh -c 'test -s /run/secrets/cmc_api_key && echo "CMC: OK" || echo "CMC: EMPTY"'
+
+# 4. Trigger CoinGecko fetch immediately (don't wait for 01:30 UTC).
+#    docker exec spawns a new process that does NOT inherit the loop's env vars,
+#    so the key must be passed explicitly with -e:
+docker exec \
+  -e CG_API_KEY="$(cat secrets/cg_api_key.secret)" \
+  nt-v3-binance-data-updater \
+  python3 /app/scripts/fetch_daily_mcap_cg.py
+
+# 5. Verify CoinGecko write:
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+  -c "SELECT source, MAX(date) latest, COUNT(DISTINCT symbol) syms \
+      FROM market_caps GROUP BY source ORDER BY latest DESC;"
+# coingecko row should show today's date with ~900 symbols.
+
+# 6. Restart AT-V11-HO to re-calibrate with fresh mcap data:
+docker restart nt-v3-at-v11-ho
+docker logs nt-v3-at-v11-ho -f 2>&1 \
+  | grep -E "(mcap|Mcap|market_cap|calibrat|long_cands|short_cands)"
+```
+
+---
+
+### CMC fetch crashes: `PermissionError: /app/data/marketcap`
+
+```
+Symptom:  fetch_daily_mcap.py traceback ends with:
+          PermissionError: [Errno 13] Permission denied: '/app/data/marketcap'
+
+Cause:    fetch_live_mcap_cmc.py writes an intermediate CSV to
+          /app/data/marketcap/ before returning its DataFrame.
+          The updater container has a read-only root filesystem;
+          /app/data/ does not exist as a writable bind-mount.
+          mkdir /app/data/marketcap inside the container fails.
+
+Permanent fix (next image rebuild):
+    Add to ops/binance-data-updater/Dockerfile:
+        RUN mkdir -p /app/data/marketcap
+
+Immediate workaround — monkey-patch DATA_DIR to /tmp before calling the script:
+```
+
+```bash
+docker exec -i \
+  -e CMC_API_KEY="$(cat secrets/cmc_api_key.secret)" \
+  nt-v3-binance-data-updater \
+  python3 - <<'PYEOF'
+import sys, pathlib
+sys.path.insert(0, '/app/scripts')
+import fetch_live_mcap_cmc as m
+m.DATA_DIR = pathlib.Path('/tmp/marketcap')
+m.LIVE_CSV = m.DATA_DIR / 'live_mcap_cmc.csv'
+m.HIST_CSV = m.DATA_DIR / 'cmc_mcap.csv'
+m.DATA_DIR.mkdir(parents=True, exist_ok=True)
+from fetch_daily_mcap import fetch_and_persist
+fetch_and_persist()
+PYEOF
+```
+
+```
+The CSV is written to the container's ephemeral /tmp (tmpfs, writable).
+The important write — INSERT INTO market_caps — still goes to PostgreSQL.
+```
+
+---
+
+### `docker compose restart nt-v3-binance-data-updater` — "no such service"
+
+```
+Cause:  docker compose service names do not carry the nt-v3- container prefix.
+
+Correct commands:
+    docker compose restart binance-data-updater   # restart via compose
+    docker restart nt-v3-binance-data-updater     # restart by container name
+
+Service name reference (from docker-compose.yml top-level keys):
+    binance-data-updater   → container: nt-v3-binance-data-updater
+    postgres               → container: nt-v3-postgres
+    manager                → container: nt-v3-manager
+    redis                  → container: nt-v3-redis
+    telegram-relay         → container: nt-v3-telegram-relay
+    cdc-translator         → container: nt-v3-cdc-translator
+    backup-scheduler       → container: nt-v3-backup-scheduler
+```
+
+---
+
+### `docker exec ... python3 script.py` — "CG_API_KEY not set" after restart
+
+```
+Symptom:  Container was restarted with correct secrets, but running a script
+          via docker exec still prints "CG_API_KEY not set".
+
+Cause:    The refresh loop (binance_data_refresh_loop.sh) loads secrets into
+          env vars via _load_secret_to_env() at loop startup and exports them
+          into the shell process running as PID 1. docker exec spawns a new
+          process that does NOT inherit those exports.
+
+Fix:      Always pass the key explicitly when using docker exec:
+
+    docker exec \
+      -e CG_API_KEY="$(cat secrets/cg_api_key.secret)" \
+      nt-v3-binance-data-updater \
+      python3 /app/scripts/fetch_daily_mcap_cg.py
+
+    docker exec -i \
+      -e CMC_API_KEY="$(cat secrets/cmc_api_key.secret)" \
+      nt-v3-binance-data-updater \
+      python3 - < my_wrapper.py
+```
+
+---
+
+### Known gaps to fix (tracked)
+
+```text
+1. [FIXED 2026-05-17 commit 9c0b9f9] fetch_daily_mcap.py:71 returned exit 0
+   on missing CMC_API_KEY. Changed `return 0` to `sys.exit(1)`.
+
+2. ops/binance-data-updater/Dockerfile is missing:
+       RUN mkdir -p /app/data/marketcap
+   Without it, the CMC script requires the monkey-patch workaround above
+   on every fresh container. Fix on next image rebuild.
+
+3. [FIXED 2026-05-17 commit 52947d3] scan_marketdata_gaps.py now checks
+   market_caps freshness: warns if MAX(date) < today - 1d.
+
+4. _run_optional() in binance_data_refresh_loop.sh has no escalation
+   for repeated failures. A job can fail for weeks with only a single
+   WARN per day. Fix: count consecutive failures per job tag and emit
+   a health_events INSERT or Telegram alert after N failures.
+```
+
+---
+
+## 17. DSN resolution failures
+
+NT-V3 platform code (manager + ops/* containers) and strategies (after
+A2.T2 NS-side migration lands) resolve PostgreSQL DSNs via a canonical
+resolver at [`nui/sdk/dsn.py`](../nui/sdk/dsn.py). When a container can't
+connect to PG, the cause is almost always one of the following.
+
+For background on the resolver design + the ε pattern (canonical source +
+sync + drift gate) see
+[DEPLOYMENT.md §15](DEPLOYMENT.md#15-adding-a-new-ops-service-that-needs-pg-access) and
+[STRATEGY_DEPLOYMENT.md §15](STRATEGY_DEPLOYMENT.md#15-pg-dsn-access-from-strategy-code-aud-025-closure-2026-05-25).
+
+### "DSNUnresolvedError: PostgreSQL DSN not configured for kind='trading_ops'"
+
+The container couldn't find any DSN. The error message lists exactly what
+was tried (env files, secret paths, env vars) — read it.
+
+```
+Cause:   The secret isn't mounted, OR the env var pointing at the secret
+         isn't set, OR the secret file is empty / unreadable.
+Fix:     1. Identify the container from the [hostname] prefix in the error.
+         2. Inspect what's mounted + what's set:
+
+    docker exec <container> ls -la /run/secrets/
+    docker exec <container> env | grep -E "_DSN(_FILE)?="
+
+         3. Verify against docker-compose.yml — the service block must
+            declare both the env var AND the secret mount. The
+            tests/test_dsn_provisioning.py CI gate enforces this for the
+            known 4 ops services; for a 5th service see DEPLOYMENT.md §15.
+
+         4. If everything looks correct, manually read the secret file:
+
+    docker exec <container> sh -c 'cat $POSTGRES_DSN_FILE'
+
+            Empty output → re-generate the secret via
+            ./scripts/init-secrets.sh, then `docker compose up -d` to
+            re-mount.
+```
+
+### Container crash-loops with "ModuleNotFoundError: No module named 'dsn'"
+
+A code-side import of `from dsn import resolve_dsn` is failing because
+`dsn.py` isn't in the container's image FS.
+
+```
+Cause:   You added a new ops service that imports the canonical resolver
+         but skipped Step 2 / Step 3 of DEPLOYMENT.md §15. The build
+         context doesn't include dsn.py.
+Fix:     1. Confirm dsn.py exists in the build context on the host:
+
+    ls ops/my-new-service/dsn.py
+    # If missing:
+    bash scripts/sync_dsn_resolver.sh
+
+         2. Confirm the Dockerfile COPYs it:
+
+    grep "dsn.py" ops/my-new-service/Dockerfile
+
+            If missing, add: `COPY dsn.py /app/dsn.py`
+
+         3. Rebuild + restart:
+
+    docker compose build my-new-service
+    docker compose up -d --no-deps my-new-service
+
+         4. Confirm dsn.py is now in the image:
+
+    docker exec nt-v3-my-new-service ls -la /app/dsn.py
+```
+
+### CI fails: "DSN resolver drift detected: ops/.../dsn.py diverged from canonical"
+
+The drift gate is doing its job — one of the 4 deployment copies of
+`dsn.py` no longer matches `nui/sdk/dsn.py`.
+
+```
+Cause:   Someone edited a deployment copy directly instead of editing
+         the canonical, OR a merge conflict resolved by picking the wrong
+         side, OR a commit landed without running the pre-commit hook
+         (e.g. from a machine without pre-commit installed).
+Fix:     Regenerate all deployment copies from the canonical:
+
+    bash scripts/sync_dsn_resolver.sh
+    git add nui/manager/dsn.py \
+            ops/telegram-relay/dsn.py \
+            ops/health-monitor/dsn.py \
+            ops/binance-data-updater/scripts/dsn.py
+    git commit --amend --no-edit
+    git push --force-with-lease  # only if you own the branch
+
+         Prevent recurrence: install the pre-commit hook locally so the
+         sync runs automatically on every commit touching
+         nui/sdk/dsn.py:
+
+    pip install pre-commit
+    pre-commit install
+```
+
+### Manager logs "PostgreSQL connectivity verified" but a specific endpoint 503s with "no DSN configured"
+
+The `/admin/pg/backup` endpoint uses `resolve_dsn("trading_ops")` which
+raises on miss; an HTTPException 503 means the resolver couldn't find a
+DSN even though the manager itself has one.
+
+```
+Cause:   The resolver runs in the manager's request handler thread, not
+         at startup. If the secret file was deleted or unmounted AFTER
+         manager startup, the runtime read fails.
+Fix:     docker exec nt-v3-manager ls -la /run/secrets/pg_dsn
+
+         If missing, restart manager to re-mount the secret:
+
+    docker compose up -d --no-deps manager
+```
+
+### Health-monitor: "POSTGRES_DSN not configured — skipping freshness check"
+
+Logged at WARNING level — the health-monitor container booted without a
+DSN. PG freshness checks + stablecoin canary monitoring are disabled but
+the container itself runs.
+
+```
+Cause:   Same as the DSNUnresolvedError case above but the health-monitor
+         uses resolve_dsn_or_none (returns None on miss → guarded fallback),
+         so it logs a warning + continues rather than crashing.
+Fix:     1. docker exec nt-v3-health-monitor env | grep POSTGRES_DSN_FILE
+         2. docker exec nt-v3-health-monitor ls -la /run/secrets/pg_dsn
+         3. If either is missing/empty, fix docker-compose.yml (env or
+            secrets: block for the health-monitor service) and restart:
+
+    docker compose up -d --no-deps health-monitor
+```
+
+### Strategy container: "Universe discovery returned 0 symbols"
+
+Pre-existing pattern (long predates A2.T2 closure) — strategy's
+`discover_symbols_from_pg("")` failed because the DSN was empty.
+
+```
+Cause:   Strategy passed an empty DSN to discover_symbols_from_pg() — e.g.
+         using `self.cfg.pg_dsn or ""` instead of letting the function
+         auto-resolve.
+Fix:     Strategy code should call discover_symbols_from_pg() with NO args
+         (or pass the result of read_pg_dsn() / resolve_dsn_or_none("strategy")).
+         See ~/.claude/projects/-home-neelesh/memory/feedback_pg_dsn_resolution.md
+         for the canonical pattern.
+
+         For new strategies, prefer the canonical resolver:
+
+    from sdk.dsn import resolve_dsn_or_none
+    dsn = resolve_dsn_or_none("strategy") or ""
+
+         The legacy read_pg_dsn() from strategies.shared.universe_discovery
+         still works — it's a thin wrapper.
+```
+
+### "DSNUnresolvedError" appears in logs of one container but not another
+
+Each container resolves its own DSN — different containers can be in
+different states. The error prefix `[hostname]` identifies the failing
+one.
+
+```
+Cause:   Per-container DSN provisioning is independent (different secrets,
+         different env vars per service in docker-compose.yml). One
+         container's secret can be misconfigured without affecting others.
+Fix:     Use the [hostname] prefix in the error to identify the failing
+         container, then run the docker-compose.yml inspection above just
+         for that service. The tests/test_dsn_provisioning.py CI gate is
+         the canonical reference for which env var + secret each service
+         is supposed to have.
+```
+
+## 18. Alembic / schema_migrations ledger (A2.T3)
+
+Failures introduced by AUD-021 + AUD-023 closure (commits c350344, 227ef26,
+fb5694a, a8a67b7). The manager refuses to serve traffic if the DB's
+`alembic_version.version_num` differs from the head bundled in the manager
+image; this section covers the three operator-facing states and their
+recovery commands.
+
+### Manager exits with `[alembic] alembic_version table empty`
+
+```
+RuntimeError: [alembic] alembic_version table empty — first-run state
+after A2.T3 deploy. Run `./scripts/init-db.sh` from the repo root so
+postgres/init/02c_alembic_baseline_stamp.sql applies; the 'stamp
+001_baseline' row will then exist and the manager will boot.
+(expected_head='001_baseline')
+```
+
+Case A of `assert_alembic_at_head()`. The DB pre-dates A2.T3 — the
+`alembic_version` table is either missing entirely or empty. Happens
+exactly once per cluster, the first time a manager image with
+A2.T3 boots against a previously-bootstrapped PG volume.
+
+```
+Cause:   postgres/init/02c_alembic_baseline_stamp.sql wasn't applied yet.
+         The postgres docker entrypoint only runs init/*.sql on FIRST
+         volume boot; existing clusters keep the old init state until
+         init-db.sh re-applies the new files.
+Fix:     1. cd <repo-root>
+         2. ./scripts/init-db.sh
+            (re-applies all 37 init files; only 00a_/02b_/02c_ have any
+            real effect against an existing-schema cluster — the rest
+            are idempotent no-ops under their IF NOT EXISTS guards.)
+         3. docker compose up -d --force-recreate manager
+            Boot now finds alembic_version='001_baseline' and proceeds.
+```
+
+### Manager exits with `[alembic] DB head '<X>' is unknown to this manager image`
+
+```
+RuntimeError: [alembic] DB head '002_foo' is unknown to this manager
+image (expected_head='001_baseline'). The manager image appears to have
+rolled back past the DB's current migration. Either roll the image
+FORWARD again, or run `alembic -c /app/alembic/alembic.ini downgrade
+001_baseline` to intentionally regress the DB.
+```
+
+Case B. The manager image was rolled back to a version that doesn't
+include the migration the DB has already applied. Common causes: pinned
+manager tag rolled back without an `alembic downgrade`; deploy of an
+older image during incident response.
+
+```
+Cause:   Manager image is behind DB's current alembic_version. Image
+         knows revisions {001_baseline}; DB head is e.g. 002_foo.
+         The manager refuses to serve because schema may have a NOT
+         NULL column / new index / new constraint that the older code
+         doesn't understand.
+Fix:     Two paths — DO NOT mix them:
+
+         A) Roll the image forward (preferred — preserves DB state):
+            docker compose pull manager     # or rebuild from newer source
+            docker compose up -d --force-recreate manager
+
+         B) Intentionally regress the DB (rare — destroys schema work):
+            docker compose exec manager alembic \
+              -c /app/alembic/alembic.ini downgrade 001_baseline
+            # then restart manager.
+            WARNING: B drops any data added BY the rolled-back schema
+            (e.g. a new NOT NULL column gets dropped, taking its values).
+            Use only if you're SURE no prod data depends on the new schema.
+```
+
+### Manager exits with `[alembic] DB head '001_baseline' != expected '002_foo'`
+
+```
+RuntimeError: [alembic] DB head '001_baseline' != expected '002_foo'.
+Run `alembic -c /app/alembic/alembic.ini upgrade head` before starting
+the manager (or run `./scripts/init-db.sh` if you're on a fresh-volume
+bootstrap).
+```
+
+Case C. Manager image is AHEAD of the DB — typical of a deploy where the
+operator pushed a new manager image with a `002_*.py` migration but forgot
+to apply the migration to prod.
+
+```
+Cause:   Manager image bundles a newer Alembic head than the DB has.
+         Deploy ordering inverted (image first, migration second).
+Fix:     1. docker compose exec manager alembic \
+              -c /app/alembic/alembic.ini upgrade head
+         2. docker compose restart manager
+            (Or, on a fresh-volume bootstrap: ./scripts/init-db.sh.)
+         3. Update the deploy runbook so future PRs apply migrations
+            BEFORE rolling the manager image.
+```
+
+### `./scripts/init-db.sh` exits non-zero with a psql error
+
+The `ON_ERROR_STOP=1` hardening (AUD-021 closure) means any failing
+init file now halts the script loudly. The pre-A2.T3 behaviour was to
+swallow these errors silently.
+
+```
+Symptom:   ERROR:  syntax error at or near "TABL"
+           FAILED: 38_my_new_feature.sql (exit non-zero — see psql output above)
+           Fix the file and re-run init-db.sh, OR pass
+           --skip-file 38_my_new_feature.sql to bypass.
+
+Cause:    A new init file has a syntax error, or an old init file has
+          a non-idempotent statement that re-fires under ON_ERROR_STOP=1
+          (Commit 0 of A2.T3 fixed 6 of these — if you see a new one,
+          report it).
+Fix:      Option A (preferred — fix the file):
+          1. Read the psql error and fix postgres/init/<NN_name.sql>
+          2. ./scripts/init-db.sh
+
+          Option B (emergency — skip the broken file):
+          1. ./scripts/init-db.sh --skip-file <NN_name.sql>
+             (Use only if the file is non-critical for service boot;
+             schema_migrations will be missing that file's row.)
+          2. File a follow-up ticket to fix the underlying bug.
+```
+
+### `pytest tests/test_schema_migrations_drift.py` fails locally
+
+```
+Symptom:  tail INSERT's checksum is 'abc123', but md5(body) is 'def456'.
+          Run scripts/sync_schema_migrations_checksums.sh to refresh.
+
+Cause:    Someone edited an init file without running the sync script
+          (the pre-commit hook should auto-run; missing hook means
+          either pre-commit isn't installed or the operator bypassed
+          --no-verify).
+Fix:      bash scripts/sync_schema_migrations_checksums.sh
+          git add postgres/init/*.sql
+          # commit; CI will pass.
+```
+
+### `alembic` cmd: `ModuleNotFoundError: No module named 'sdk'`
+
+The bundled `alembic/env.py` imports `sdk.dsn.resolve_dsn` to set the
+sqlalchemy.url. If you run `alembic` from outside the manager container
+or repo root, the path bootstrap can't find `sdk/`.
+
+```
+Cause:    sys.path doesn't include /app/sdk (inside container) or
+          <repo>/nui/sdk (host).
+Fix:      Run from one of the two known-good contexts:
+          A) Inside the manager container:
+             docker compose exec manager alembic -c /app/alembic/alembic.ini current
+          B) From the repo root on host (less common):
+             cd <repo-root>
+             alembic -c alembic/alembic.ini current
+             (Requires alembic + sqlalchemy + canonical sdk.dsn deps
+             installed in your host venv.)
+```
+
+### PG volume restored from pre-A2.T3 pgBackRest backup
+
+The restored cluster has neither `alembic_version` nor `schema_migrations`.
+Manager boot fails with Case A.
+
+```
+Cause:    Backup pre-dates A2.T3.
+Fix:      1. Verify postgres container is up + healthy.
+          2. ./scripts/init-db.sh
+             (re-applies all 37 init files; the IF NOT EXISTS guards
+             across 32/37 idempotent files no-op against existing data,
+             the new ledger files populate fresh.)
+          3. docker compose restart manager.
+```
+
+
+### Stale orphan-open rows in `live_trades` (NUIBridge cold-start-guard blocked)
+
+**Symptom**: dashboard shows positions marked "unmanaged" (or similar
+not-attributable label) for a strategy whose Binance account actually
+has zero open positions. The strategy's `[HEARTBEAT]` log line shows
+`open=0/N` but `SELECT count(*) FROM live_trades WHERE strategy_id=...
+AND status='open'` returns > 0.
+
+The NUIBridge actor's reconciliation log gives the explicit reason:
+
+```
+[NUIBridge] orphan-close skipped (cold-start guard): no admitted cache
+rows but N PG rows open for <strategy_id> (raw cache had 0 entries,
+all filtered out by stablecoin/log-truth gates) -- no admitted-cache
+observation yet; will retry next cycle
+```
+
+This means PG has stale "open" rows from a prior crash-loop cycle, the
+strategy's NT cache has zero entries the bridge considers admitted (e.g.
+all entries were stablecoin pairs filtered by the bridge's safety
+gates), and the bridge's cold-start guard correctly refuses to mass-
+close PG rows without an admitted-cache observation to corroborate.
+The guard exists to prevent closing real live positions during a
+partial cache rehydration; with a chronic empty admitted cache (S11
+SPOT stablecoin-heavy universe is the canonical hit), the guard
+self-blocks indefinitely.
+
+#### Recovery (requires human verification of Binance state)
+
+The fix is to manually mark the PG rows `closed_orphan` AFTER the
+operator verifies the venue is truly empty. Do NOT skip the verification
+step — if Binance actually has open positions and we mark them
+`closed_orphan`, the strategy will re-enter them on its next signal
+and the PnL accounting drifts.
+
+```bash
+# Step 1: enumerate the stale rows.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT id, symbol, entry_ts, entry_price, qty, recon_status
+   FROM live_trades
+   WHERE strategy_id='ns4dca_ctl_binance_nt' AND status='open'
+   ORDER BY entry_ts"
+```
+Expected output: rows like
+```
+ id | symbol |           entry_ts            | entry_price |   qty    |   recon_status   
+----+--------+-------------------------------+-------------+----------+------------------
+  9 | SPK    | 2026-05-17 07:05:46.307546+00 |    0.033286 |    0.004 | cache_projected
+  8 | SAHARA | 2026-05-17 07:05:46.307546+00 |     0.04194 |    0.616 | confirmed
+  7 | RIF    | 2026-05-17 07:05:46.307546+00 |      0.0741 |    0.653 | confirmed
+ 10 | BABY   | 2026-05-18 01:15:11.155+00    |   0.0197590 |     0.09 | confirmed
+ 11 | STG    | 2026-05-20 02:18:08.646628+00 |   0.1666017 | 602.0973 | cache_qty_synced
+(5 rows)
+```
+
+```bash
+# Step 2: cross-check strategy heartbeat — it should report `open=0/N`,
+# meaning the strategy itself sees zero open positions in its own cache.
+docker logs nt-v3-ns4dca-ctl --tail 5 2>&1 | grep HEARTBEAT | tail -2
+```
+Expected output: every HEARTBEAT line ends with `open=0/15` (the second
+number = max_open_trades from the strategy's YAML).
+```
+2026-05-26T17:42:55  INFO  [HEARTBEAT] equity=$400.00 open=0/15 bars=12045 btc_bull=False
+```
+
+```bash
+# Step 3 (MANDATORY): verify Binance venue is genuinely empty.
+# For SPOT strategies (e.g. ns4dca-ctl):
+docker exec nt-v3-ns4dca-ctl python3 -c "
+import os, json, urllib.request, urllib.parse, hmac, hashlib, time
+ts = int(time.time() * 1000)
+qs = urllib.parse.urlencode({'timestamp': ts, 'recvWindow': 5000})
+secret = open('/run/secrets/binance_api_secret').read().strip().encode()
+sig = hmac.new(secret, qs.encode(), hashlib.sha256).hexdigest()
+url = 'https://demo-api.binance.com/api/v3/account?' + qs + '&signature=' + sig
+req = urllib.request.Request(url, headers={
+    'X-MBX-APIKEY': open('/run/secrets/binance_api_key').read().strip(),
+})
+acct = json.loads(urllib.request.urlopen(req, timeout=10).read())
+nonzero = [b for b in acct['balances'] if float(b['free']) > 0 or float(b['locked']) > 0]
+print(json.dumps(nonzero, indent=2))
+"
+```
+Expected output: only `USDT` (and possibly `BNB` for fees) with non-
+zero balances. If any of the symbols from Step 1 (`SPK`, `SAHARA`,
+`RIF`, `BABY`, `STG` in this example) appear with non-zero quantity,
+the venue still has those positions — DO NOT proceed with Step 4.
+Instead, root-cause why the cache isn't reflecting them.
+
+For futures strategies, swap `/api/v3/account` for
+`/fapi/v2/positionRisk` against `https://demo-fapi.binance.com`.
+
+```bash
+# Step 4: ONLY AFTER Step 3 confirms venue is empty — flip the rows to
+# closed_orphan with an explicit recon_status that names the cleanup
+# event date so future audits can trace why.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "UPDATE live_trades
+   SET status='closed_orphan',
+       exit_ts=NOW(),
+       exit_ts_ns=(EXTRACT(EPOCH FROM NOW())*1e9)::BIGINT,
+       recon_status='cold_start_drained_YYYY_MM_DD',
+       recon_ts=NOW(),
+       reason='manual cleanup: NUIBridge cold-start guard blocked auto-close; operator verified Binance has 0 open positions'
+   WHERE strategy_id='<strategy_id>' AND status='open'
+   RETURNING id, symbol, status, recon_status"
+```
+Expected output: one `RETURNING` row per orphan, ending with
+`UPDATE <count>`. Substitute `YYYY_MM_DD` with the cleanup date (this
+becomes the audit-trail tag operators search on later).
+
+```bash
+# Step 5: verify zero `open` rows remain.
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT status, recon_status, count(*)
+   FROM live_trades
+   WHERE strategy_id='<strategy_id>'
+   GROUP BY status, recon_status
+   ORDER BY status"
+```
+Expected output: no rows with `status='open'`. The 5 newly-closed rows
+should show as `status='closed_orphan'` with the cleanup
+`recon_status` tag.
+
+#### Why this happens (and the long-term fix)
+
+The NUIBridge cold-start guard is correct — it refuses to risk closing
+live positions on partial cache state. The guard self-blocks for
+stablecoin-heavy SPOT strategies because the bridge's stablecoin
+filter strips every cache entry, leaving zero admitted observations.
+
+The long-term fix (per `feedback_long_term_fixes.md`) is to relax the
+guard so it admits at least one cache observation per heartbeat cycle
+even when all entries are stablecoins (just enough signal to permit
+orphan-close; not enough to permit trading). Track in
+`strategies/shared/nui_bridge_actor.py` orphan-close logic. Until that
+ships, this Step 1–5 manual cleanup is the recovery.
+
+#### Audit trail
+
+The `recon_status='cold_start_drained_YYYY_MM_DD'` tag makes these
+manual cleanups greppable later. Operators investigating
+"what happened to position X" can run:
+```bash
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c \
+  "SELECT * FROM live_trades WHERE recon_status LIKE 'cold_start_drained%' ORDER BY exit_ts DESC LIMIT 20"
+```
+and see every orphan ever drained by hand, with the timestamp band of
+when each cleanup happened.
+

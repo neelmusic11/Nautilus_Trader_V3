@@ -5,3 +5,7 @@ python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 psycopg2-binary>=2.9.9
 redis>=4.6.0
+# Alembic for the schema_migrations ledger + boot-time
+# assert_alembic_at_head() check (A2.T3 / AUD-023).
+alembic>=1.13.0
+sqlalchemy>=2.0.0

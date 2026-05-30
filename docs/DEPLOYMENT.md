@@ -295,12 +295,25 @@ Docker container so no host root needed), `./data/postgres-wal/` (UID 70),
 `./backups/{hourly,daily,weekly}/` (UID 1000), `./relay_state/` (UID 1000),
 `./logs/` (UID 1000). Re-run safely if perms drifted.
 
+**Strategy log dirs are autodiscovered from `strategies.d/*.yml`** (since
+W1.T2 / AUD-037, 2026-05-22). Adding a new strategy overlay → re-running
+`setup-host-dirs.sh` creates `./logs/<alias>/` owned by `MGR_UID:MGR_GID`.
+This replaces the previous hardcoded 4-tuple that silently left every
+new strategy beyond the original 4 with a `root:root` log dir → container
+log writes failed silently under `read_only: true`. The CI gate
+`tests/test_log_dirs_match_strategies.py` fails if the overlay set and
+on-disk `logs/` set diverge.
+
 All paths are RELATIVE to the compose project root → identical layout on
 any deployment host. No host-specific paths in `docker-compose.yml`.
 
 **If this step is skipped**, `docker compose up -d` will still create the
 directories, but Postgres will fail with "permission denied on data
 directory" because the container's UID 70 won't match the host owner.
+Strategy containers running with `read_only: true` will instead start
+cleanly but **silently lose every log line** until ownership is repaired
+(this was the AUD-037 incident class). Always re-run after adding a
+strategy overlay.
 
 ### 4g. Preflight + Start
 
@@ -1085,6 +1098,157 @@ Pages the on-call engineer validates after the first production deploy.
 **Cost of skipping the 24-hour checklist:** You find out that the SSE stream
 is buffered on day 3 when a trader complains their P&L stalls. By then the
 first week of trade data is collected. Run every check on day 0.
+
+---
+
+## 15. Adding a new ops service that needs PG access (AUD-025, 2026-05-25)
+
+NT-V3's 4 ops containers (manager, telegram-relay, health-monitor,
+binance-data-updater) each have a narrow Docker build context. The
+canonical PG DSN resolver at [nui/sdk/dsn.py](../nui/sdk/dsn.py) is
+unreachable from those build contexts via `COPY`, so we maintain
+byte-identical deployment copies — one per ops container — sync'd from
+the canonical via [scripts/sync_dsn_resolver.sh](../scripts/sync_dsn_resolver.sh)
+and enforced by [tests/test_dsn_resolver_drift.py](../tests/test_dsn_resolver_drift.py).
+A pre-commit hook auto-regenerates the copies on every commit touching
+the canonical.
+
+If you add a 5th ops service that needs PG access (e.g. a custom analytics
+sidecar, a new poller), follow these **6 steps** in one PR:
+
+### Step 1 — declare the secret + env var in `docker-compose.yml`
+
+```yaml
+services:
+  my-new-service:
+    # ... existing build/image/etc ...
+    environment:
+      POSTGRES_DSN_FILE: /run/secrets/pg_dsn    # canonical pattern
+    secrets:
+      - pg_dsn                                  # must already be in top-level secrets:
+```
+
+### Step 2 — update the Dockerfile to COPY the resolver
+
+If your service's Dockerfile uses **wildcard COPY** (e.g. `COPY *.py /app/`):
+nothing to do — the sync step below will create the file in the build
+context and the wildcard picks it up.
+
+If your service's Dockerfile uses **per-file COPY** (e.g. `COPY my_service.py /app/`):
+add an explicit line:
+
+```dockerfile
+COPY my_service.py /app/
+COPY dsn.py        /app/         # ← add this
+```
+
+### Step 3 — add your service to `scripts/sync_dsn_resolver.sh`
+
+Edit the `DEPLOY_PATHS=(...)` array:
+
+```bash
+DEPLOY_PATHS=(
+  "${REPO_ROOT}/nui/manager/dsn.py"
+  "${REPO_ROOT}/ops/telegram-relay/dsn.py"
+  "${REPO_ROOT}/ops/health-monitor/dsn.py"
+  "${REPO_ROOT}/ops/binance-data-updater/scripts/dsn.py"
+  "${REPO_ROOT}/ops/my-new-service/dsn.py"      # ← add this
+)
+```
+
+### Step 4 — run the sync script
+
+```bash
+bash scripts/sync_dsn_resolver.sh
+# expected output: synced: ops/my-new-service/dsn.py
+git add ops/my-new-service/dsn.py
+```
+
+### Step 5 — register the service in the 2 CI gates
+
+Edit [tests/test_dsn_resolver_drift.py](../tests/test_dsn_resolver_drift.py):
+
+```python
+DEPLOYMENT_COPIES = [
+    REPO_ROOT / "nui" / "manager" / "dsn.py",
+    REPO_ROOT / "ops" / "telegram-relay" / "dsn.py",
+    REPO_ROOT / "ops" / "health-monitor" / "dsn.py",
+    REPO_ROOT / "ops" / "binance-data-updater" / "scripts" / "dsn.py",
+    REPO_ROOT / "ops" / "my-new-service" / "dsn.py",        # ← add
+]
+# ... and update the assertion:
+def test_deployment_copy_count_is_4():    # rename → test_deployment_copy_count_is_5
+    assert len(DEPLOYMENT_COPIES) == 5    # ← update count
+```
+
+Edit [tests/test_dsn_provisioning.py](../tests/test_dsn_provisioning.py):
+
+```python
+EXPECTED: list[tuple[str, str, str]] = [
+    ("manager",              "POSTGRES_DSN_FILE",      "pg_dsn"),
+    ("telegram-relay",       "TRADING_OPS_DSN_FILE",   "pg_dsn"),
+    ("health-monitor",       "POSTGRES_DSN_FILE",      "pg_dsn"),
+    ("binance-data-updater", "PG_MARKETDATA_DSN_FILE", "pg_dsn"),
+    ("my-new-service",       "POSTGRES_DSN_FILE",      "pg_dsn"),  # ← add
+]
+```
+
+### Step 6 — use the resolver in your service code
+
+```python
+from dsn import resolve_dsn         # raises DSNUnresolvedError on miss
+from dsn import resolve_dsn_or_none  # returns None on miss (graceful-degrade)
+
+# Pick one based on whether your service should hard-fail on no DSN
+# or skip the PG path:
+dsn = resolve_dsn("trading_ops")
+# OR
+dsn = resolve_dsn_or_none("trading_ops") or ""
+```
+
+### Step 7 — verify before push
+
+```bash
+# All 3 DSN-related CI gates must pass
+python3 -m pytest tests/test_dsn_resolver.py \
+                  tests/test_dsn_resolver_drift.py \
+                  tests/test_dsn_provisioning.py -q
+
+# Build + restart your new container
+docker compose build my-new-service
+docker compose up -d --no-deps my-new-service
+
+# Confirm DSN resolution works inside the container
+docker exec nt-v3-my-new-service python3 -c \
+    "from dsn import resolve_dsn; print(resolve_dsn('trading_ops')[:30])"
+# Expected: postgresql://nt_trading_ops:...
+```
+
+### Common mistakes
+
+- **Forgot Step 5** (CI gate registration) → drift test passes locally because
+  the new file matches canonical, but provisioning test fails because the
+  new service isn't in EXPECTED. CI catches it.
+- **Forgot Step 2** (Dockerfile COPY) → dsn.py exists in build context but
+  doesn't make it into the image. Container crashes on first `from dsn import`.
+  Fix: add the explicit COPY line.
+- **Used `from nui.sdk.dsn import resolve_dsn` instead of `from dsn import resolve_dsn`** →
+  fails at runtime because `nui/sdk/` is not in the ops container's
+  PYTHONPATH. The flat `from dsn import` works because Step 2 puts dsn.py
+  at `/app/dsn.py` (or `/app/scripts/dsn.py` for the binance-updater style).
+- **Edited the deployment copy directly** (e.g. `ops/my-new-service/dsn.py`)
+  → next pre-commit run will overwrite it from the canonical. Always edit
+  [nui/sdk/dsn.py](../nui/sdk/dsn.py).
+
+### Adding a 6th DSN kind (future)
+
+If a future PG split requires a new logical kind (e.g. `"reporting"`):
+edit only [nui/sdk/dsn.py](../nui/sdk/dsn.py) — add entries to
+`_KIND_SECRETS`, `_KIND_ENV_FILES`, `_KIND_ENVS`, and the `Kind` Literal
+type. The pre-commit hook regenerates the 4 (or 5) deployment copies.
+Add parametrized cases to [tests/test_dsn_resolver.py](../tests/test_dsn_resolver.py).
+
+For troubleshooting DSN failures see [TROUBLESHOOTING.md §17](TROUBLESHOOTING.md#17-dsn-resolution-failures).
 
 ---
 

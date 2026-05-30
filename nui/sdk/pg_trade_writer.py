@@ -44,26 +44,24 @@ except ImportError:
 
 
 def _read_dsn() -> Optional[str]:
-    """Return the first DSN found, or None."""
-    # Docker secrets (preferred in container)
-    for secret_path in (
-        "/run/secrets/trading_ops_dsn",
-        "/run/secrets/pg_strategy_dsn",
-    ):
+    """Thin wrapper around the canonical resolver (AUD-025).
+    Returns None on miss to preserve the fire-and-forget caller pattern.
+
+    Three-form fallback: relative works when loaded as `sdk.pg_trade_writer`
+    or `nui.sdk.pg_trade_writer`; the top-level form `from dsn import ...`
+    is needed when ns4dca-style strategies do
+    `sys.path.insert(0, "/app/sdk"); from pg_trade_writer import ...`
+    (`__package__=''`, breaks the relative import). Regression introduced
+    2026-05-25 by A2.T2 commit 64566e3.
+    """
+    try:
+        from .dsn import resolve_dsn_or_none
+    except ImportError:
         try:
-            text = Path(secret_path).read_text().strip()
-            if text:
-                return text
-        except (OSError, PermissionError):
-            pass
-
-    # Environment variables (fallback for dev/test)
-    for env_var in ("TRADING_OPS_DSN", "POSTGRES_DSN"):
-        val = os.environ.get(env_var, "").strip()
-        if val:
-            return val
-
-    return None
+            from nui.sdk.dsn import resolve_dsn_or_none
+        except ImportError:
+            from dsn import resolve_dsn_or_none
+    return resolve_dsn_or_none("trading_ops")
 
 
 def _ns_to_timestamptz(ts_ns: int) -> datetime:
@@ -224,6 +222,23 @@ class PgTradeWriter:
                         self._conn.commit()
                         return row[0]
 
+                # SLBT §6.1 Phase 2.5: ON CONFLICT DO NOTHING + re-query
+                # gracefully handles the race against NUIBridgeActor.
+                # _project_cache_to_pg (Nautilus_Strategies/strategies/
+                # shared/nui_bridge_actor.py — the canonical bridge after
+                # the 2026-05-24 A2.T1 orphan-tree deletion), which can
+                # INSERT a row from
+                # the cache projection BEFORE this advisory-locked
+                # writer fires (the bridge does not take the same
+                # advisory lock). Without ON CONFLICT, the unique partial
+                # index uniq_live_trades_open
+                # (postgres/init/36_live_trades_unique_open.sql) raises
+                # IntegrityError, which the outer except below catches
+                # only as a warning + returns pg_id=None — leaving the
+                # strategy without its trade_row_id. With DO NOTHING the
+                # INSERT is a no-op on conflict; we then re-query the
+                # winning row's id by (strategy_id, symbol, pos_dir,
+                # status='open') so the strategy always gets a usable id.
                 cur.execute(
                     """
                     INSERT INTO live_trades
@@ -234,6 +249,9 @@ class PgTradeWriter:
                          opening_order_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open',
                             %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (strategy_id, symbol, pos_dir)
+                        WHERE status = 'open'
+                    DO NOTHING
                     RETURNING id
                     """,
                     (
@@ -248,6 +266,32 @@ class PgTradeWriter:
                 row = cur.fetchone()
                 if row:
                     pg_id = row[0]
+                else:
+                    # Conflict fired — bridge (or a sibling fill on a
+                    # weird race) inserted first. Re-query for the id
+                    # of the row PG kept, so the strategy still gets a
+                    # usable trade_row_id.
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM live_trades
+                        WHERE strategy_id = %s
+                          AND symbol = %s
+                          AND pos_dir = %s
+                          AND status = 'open'
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (self._strategy_id, symbol, pos_dir),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        pg_id = existing[0]
+                        log.info(
+                            f"[PG] log_trade_open({symbol}): race recovered "
+                            f"via ON CONFLICT — returning existing id={pg_id} "
+                            f"(bridge or sibling fill inserted first)"
+                        )
             self._conn.commit()
         except Exception as exc:
             log.warning(f"[PG] log_trade_open({symbol}): {exc}")

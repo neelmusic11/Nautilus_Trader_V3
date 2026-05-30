@@ -65,10 +65,29 @@ _create_owned ./relay_state              "$MGR_UID" "$MGR_GID" 750
 COLD_ARCHIVE_PATH="${NT_V3_COLD_ARCHIVE_PATH:-./data/cold-archive}"
 _create_owned "$COLD_ARCHIVE_PATH"       "$MGR_UID" "$MGR_GID" 750
 
-# Strategy log dirs
-for s in s1-vd s1-vd-v12-bidir at-v11-ho ns4dca; do
-    _create_owned "./logs/$s"            "$MGR_UID" "$MGR_GID" 755
+# Strategy log dirs — autodiscovered from strategies.d/*.yml overlays.
+# Mirrors start.sh:60-66's discovery pattern. Replaces the previous hardcoded
+# 4-tuple (s1-vd / s1-vd-v12-bidir / at-v11-ho / ns4dca) that left 6 of 10
+# live strategy log dirs as root:root after the 2026-05-17 fleet expansion
+# (s2-zvwap-strategy, s3-machete-v8b, s4-ralli-v1, s5-elliot-v5ho-30m,
+# s7-visiondonchand, s8-elliotv5ho-5m).
+# Reference: AUD-037 CRITICAL VERIFIED · MANIFESTS NOW —
+# AUDIT_NT-V3_2026_05_20_VERIFIED.md:377-381;
+# fleet-side regression net at tests/test_log_dirs_match_strategies.py.
+shopt -s nullglob
+overlay_aliases=()
+for f in strategies.d/*.yml; do
+    overlay_aliases+=("$(basename "$f" .yml)")
 done
+shopt -u nullglob
+
+if [[ ${#overlay_aliases[@]} -eq 0 ]]; then
+    echo "  (no strategy overlays in strategies.d/ — skipping strategy log dirs)"
+else
+    for alias in "${overlay_aliases[@]}"; do
+        _create_owned "./logs/$alias"        "$MGR_UID" "$MGR_GID" 755
+    done
+fi
 
 echo ""
 echo "✓ Host dirs ready. Next:"
