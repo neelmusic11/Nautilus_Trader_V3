@@ -163,16 +163,22 @@ def test_no_app_endpoints_remain_in_manager():
 # manager.py LoC progress gate (informational; NOT the strict ≤800 target)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_manager_loc_below_pre_carve_baseline():
-    """manager.py was 2276 LoC before A3.T1.7+ chunks 2-5. After this
-    PR it must be substantially smaller. We assert ≤1600 here as the
-    intermediate milestone; the canonical ≤800 target requires the
-    follow-up helper extraction pass (background threads, SSE
-    generator, docker helpers) which lands in a separate change."""
+def test_manager_loc_below_canonical_target():
+    """A-7 acceptance gate: ``nui/manager/manager.py`` ≤ 800 LoC per
+    canonical plan §4.4.1.
+
+    Achieved 2026-05-31 via chunks 2-5 router carve + helper-extraction
+    pass (docker_helpers / audit_log / trade_utils / symbol_utils /
+    background / helpers / sse_state).
+
+    A small headroom is allowed for incidental edits (imports, comments)
+    but not enough to reintroduce a non-trivial helper.
+    """
     text = _manager()
     loc = sum(1 for _ in text.splitlines())
-    assert loc <= 1600, (
-        f"manager.py is {loc} LoC; expected ≤1600 after chunks 2-5 carve. "
-        f"If this is a regression, the helper-extraction follow-up may "
-        f"have been reverted."
+    assert loc <= 800, (
+        f"manager.py is {loc} LoC; canonical A-7 target is ≤800. "
+        f"Re-introducing a helper into manager.py should land in a "
+        f"sibling module instead (docker_helpers / audit_log / "
+        f"trade_utils / symbol_utils / background / helpers / sse_state)."
     )

@@ -222,173 +222,23 @@ def _check_strategy_exists(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SSE  — thread-safe broadcast using call_soon_threadsafe (Fix 1)
+# SSE infrastructure extracted to nui/manager/sse_state.py (post chunks-2-5).
+# Re-exported here so routers and background threads using _mgr.X late
+# binding keep working. lifespan() initialises the event loop on sse_state.
 # ─────────────────────────────────────────────────────────────────────────────
-
-_event_loop: asyncio.AbstractEventLoop | None = None
-_sse_queues: list[tuple[asyncio.Queue, asyncio.Queue]] = []  # (critical_q, bulk_q) per subscriber
-_sse_lock   = threading.Lock()
-
-CRITICAL_SSE_EVENTS = frozenset({
-    "kill_switch_ack", "force_exit_ack", "halt_ack",
-    "risk_state", "recon_alert",
-})
-
-# NT-AUDIT-P2-001 — SSE counters. All increments happen inside `_put`, which
-# runs on the event loop (single-threaded), so writes are race-free. Readers
-# (the metrics endpoint) take `_sse_lock` for an atomic snapshot.
-_sse_metrics = {
-    "broadcasts_total":            0,  # _broadcast_sse calls accepted by the loop
-    "queue_drops_total":           0,  # individual put_nowait failures
-    "subscribers_dropped_total":   0,  # subscriber queues evicted because full
-}
-
-# DP-36: SSE client registry — populated/cleared by sse_generator, read by admin endpoint
-_sse_registry: dict = {"clients": [], "topics": {}}
-_sse_registry_lock = threading.Lock()
-
-# DP-37: monotonic event counter + bounded replay buffer for reconnect recovery
-_sse_event_counter: int = 0          # incremented once per broadcast (on event loop)
-_sse_replay_buffer: deque = deque(maxlen=200)  # last 200 events for Last-Event-ID replay
-_SSE_RETRY_MS: int = 3000            # browser auto-reconnect delay (ms)
-
-# NT-AUDIT-P2-001 — command reaper counters live in commands.py
-# (imported above: _reaper_metrics_lock, _reaper_metrics)
-
-
-def _broadcast_sse(event_type: str, payload: dict):
-    """Thread-safe. Called from sync background threads."""
-    if _event_loop is None:
-        return
-    msg = {"type": event_type, "payload": payload, "ts": time.time()}
-
-    def _put():
-        # DP-37: stamp a monotonic event ID and snapshot to replay buffer
-        # before touching queues (single writer on event loop — no mutex needed).
-        global _sse_event_counter
-        _sse_event_counter += 1
-        msg["eid"] = _sse_event_counter
-        _sse_replay_buffer.append(dict(msg))
-        with _sse_lock:
-            for (crit_q, bulk_q) in list(_sse_queues):
-                if msg.get("type") in CRITICAL_SSE_EVENTS:
-                    try:
-                        crit_q.put_nowait(msg)
-                        _sse_metrics["broadcasts_total"] += 1
-                    except asyncio.QueueFull:
-                        log.error(f"[SSE] CRITICAL queue full — event {msg.get('type')} may be lost")
-                        _sse_metrics["queue_drops_total"] += 1
-                else:
-                    try:
-                        bulk_q.put_nowait(msg)
-                        _sse_metrics["broadcasts_total"] += 1
-                    except asyncio.QueueFull:
-                        # Drop-oldest: remove front, append new
-                        try:
-                            bulk_q.get_nowait()
-                            _sse_metrics["queue_drops_total"] += 1
-                        except asyncio.QueueEmpty:
-                            pass
-                        try:
-                            bulk_q.put_nowait(msg)
-                        except asyncio.QueueFull:
-                            pass
-
-    _event_loop.call_soon_threadsafe(_put)
-
-
-async def sse_generator(request: Request, strategy_filter: Optional[str] = None) -> AsyncGenerator[str, None]:
-    # Cookie auth is verified in sse_stream before this generator is called.
-    # DP-03: two-queue architecture — critical events use a small priority
-    # queue (maxsize=50); bulk events use a large drop-oldest queue (maxsize=500).
-    # DP-36: register each client in _sse_registry for admin monitoring.
-    # DP-37: send retry directive + replay missed events via Last-Event-ID header.
-    crit_q: asyncio.Queue = asyncio.Queue(maxsize=50)
-    bulk_q: asyncio.Queue = asyncio.Queue(maxsize=500)
-    client_id = f"{int(time.time() * 1000)}-{id(crit_q)}"
-    client_info: dict = {
-        "id":           client_id,
-        "ip":           (request.client.host if request.client else ""),
-        "ua":           request.headers.get("user-agent", "")[:120],
-        "connected_at": time.time(),
-        "sent":         0,
-    }
-    with _sse_lock:
-        _sse_queues.append((crit_q, bulk_q))
-    with _sse_registry_lock:
-        _sse_registry["clients"].append(client_info)
-    # DP-37: snapshot replay buffer BEFORE the first yield so that events
-    # broadcast while the retry frame is in flight cannot be both replayed
-    # AND delivered via the queue (duplicate-delivery race — audit Q3).
-    # list() here is synchronous and no _put() can fire before the first yield.
-    _replay_snapshot = list(_sse_replay_buffer)
-    try:
-        # DP-37: tell browser to wait _SSE_RETRY_MS ms before auto-reconnect
-        yield f"retry: {_SSE_RETRY_MS}\n\n"
-
-        # DP-37: replay events the client missed after a reconnect
-        last_eid_hdr = request.headers.get("last-event-id", "").strip()
-        if last_eid_hdr:
-            try:
-                last_eid = int(last_eid_hdr)
-                for m in _replay_snapshot:
-                    if m.get("eid", 0) <= last_eid:
-                        continue
-                    if strategy_filter:
-                        pl = m.get("payload", {})
-                        msid = pl.get("strategy_id") or pl.get("id")
-                        if msid and msid != strategy_filter:
-                            continue
-                    eid = m.get("eid", 0)
-                    event_type = str(m.get("type") or "message")
-                    data_obj = m.get("payload", m)
-                    client_info["sent"] += 1
-                    yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
-            except (ValueError, TypeError):
-                pass
-
-        while True:
-            if await request.is_disconnected():
-                break
-            msg = None
-            # Drain critical first (non-blocking check)
-            try:
-                msg = crit_q.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-            if msg is None:
-                try:
-                    msg = await asyncio.wait_for(bulk_q.get(), timeout=0.5)
-                except asyncio.TimeoutError:
-                    # Try critical once more before emitting keepalive
-                    try:
-                        msg = crit_q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        yield ": keepalive\n\n"
-                        continue
-            if msg is None:
-                yield ": keepalive\n\n"
-                continue
-            # W4-004: Server-side strategy filter — skip events not matching
-            # the requested strategy_id. Events without a strategy_id (e.g.
-            # global broadcasts) always pass through.
-            if strategy_filter:
-                payload = msg.get("payload", {})
-                sid = payload.get("strategy_id") or payload.get("id")
-                if sid and sid != strategy_filter:
-                    continue
-            eid = msg.get("eid", 0)
-            event_type = str(msg.get("type") or "message")
-            data_obj = msg.get("payload", msg)
-            client_info["sent"] += 1
-            yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
-    finally:
-        with _sse_lock:
-            _sse_queues[:] = [(c, b) for (c, b) in _sse_queues if c is not crit_q]
-        with _sse_registry_lock:
-            _sse_registry["clients"][:] = [
-                c for c in _sse_registry["clients"] if c.get("id") != client_id
-            ]
+from . import sse_state  # noqa: E402
+from .sse_state import (  # noqa: E402
+    _broadcast_sse,
+    sse_generator,
+    _sse_queues,
+    _sse_lock,
+    _sse_metrics,
+    _sse_registry,
+    _sse_registry_lock,
+    _sse_replay_buffer,
+    _SSE_RETRY_MS,
+    CRITICAL_SSE_EVENTS,
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -413,8 +263,8 @@ async def sse_generator(request: Request, strategy_filter: Optional[str] = None)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _event_loop, _pg_conn, _pg_marketdata_conn, _redis_revoke
-    _event_loop = asyncio.get_event_loop()
+    global _pg_conn, _pg_marketdata_conn, _redis_revoke
+    sse_state.set_event_loop(asyncio.get_event_loop())
     init_db()
     _pg_conn = _init_pg_conn()
     # DP-44: Redis revocation client — DB 1 (DB 0 is NT-core MsgBus)
