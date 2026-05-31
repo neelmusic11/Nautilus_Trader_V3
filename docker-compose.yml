@@ -566,50 +566,59 @@ services:
   # ── Health Monitor — watches platform + auto-discovered strategies ─────────
   # Reaches Docker via the Strict-mode docker-socket-proxy (no privileged mount
   # ---------------------------------------------------------------------------
-  # A4.T2 — instrument-provider sidecar (SCAFFOLD; not yet enabled)
+  # A4.T2 — instrument-provider sidecar (live; mTLS per §9.6.2)
   # ---------------------------------------------------------------------------
   # Per canonical §4.5.2 (AUD-046): replaces N×/exchangeInfo cold-start calls
   # (one per strategy container) with 1×shared /exchangeInfo per refresh
   # window. Eliminates the -1003 cold-start storm that puts s4-ralli-v1 into
   # a zombie state.
   #
-  # SCAFFOLD STATUS: this service definition is intentionally commented out
-  # until (a) TLS + mutual cert auth lands per §9.6.2 and (b) NS integration
-  # in strategies/run.py ships. See ops/instrument-provider/README.md for the
-  # rollout sequence. Until enabled, strategies keep using
-  # InstrumentProviderConfig(load_all=True) per their pre-A4.T2 behavior.
+  # mTLS cert chain (per §9.6.2): scripts/init-sidecar-certs.sh generates the
+  # CA + server + shared client cert under ./secrets/sidecar/. Mount the
+  # server pair + CA into this container; strategy containers mount the
+  # client pair + CA. Both pinned to the same self-signed CA so the sidecar
+  # verifies client identity and the client verifies server identity. No
+  # plaintext path admissible.
   #
-  # To enable post-rollout: uncomment the block, rebuild the image with
-  # `docker compose build instrument-provider`, then sequential fleet recreate.
-  #
-  # instrument-provider:
-  #   build:
-  #     context: ./ops/instrument-provider
-  #     dockerfile: Dockerfile
-  #   image: nt-v3-instrument-provider:latest
-  #   container_name: nt-v3-instrument-provider
-  #   restart: unless-stopped
-  #   networks:
-  #     - nautilus-net
-  #   environment:
-  #     REFRESH_INTERVAL_S: "3600"           # 1h cache refresh
-  #     BINANCE_API_BASE:      "https://fapi.binance.com"
-  #     BINANCE_SPOT_API_BASE: "https://api.binance.com"
-  #     HTTP_TIMEOUT_S:        "10"
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8765/health', timeout=3)\" || exit 1"]
-  #     interval: 30s
-  #     timeout: 5s
-  #     start_period: 10s
-  #     retries: 3
-  #   security_opt:
-  #     - no-new-privileges:true
-  #   read_only: true
-  #   tmpfs:
-  #     - /tmp
-  #   labels:
-  #     nautilus.role: sidecar
-  #     nautilus.component: instrument-provider
+  # First-deploy bootstrap:
+  #   bash scripts/init-sidecar-certs.sh   # generates ./secrets/sidecar/*
+  #   docker compose build instrument-provider
+  #   docker compose up -d instrument-provider
+  instrument-provider:
+    build:
+      context: ./ops/instrument-provider
+      dockerfile: Dockerfile
+    image: nt-v3-instrument-provider:latest
+    container_name: nt-v3-instrument-provider
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    environment:
+      REFRESH_INTERVAL_S:     "3600"           # 1h cache refresh
+      BINANCE_API_BASE:       "https://fapi.binance.com"
+      BINANCE_SPOT_API_BASE:  "https://api.binance.com"
+      HTTP_TIMEOUT_S:         "10"
+      SIDECAR_SSL_CERTFILE:   "/secrets/sidecar/sidecar_server.crt"
+      SIDECAR_SSL_KEYFILE:    "/secrets/sidecar/sidecar_server.key"
+      SIDECAR_SSL_CA_CERTS:   "/secrets/sidecar/sidecar_ca.crt"
+    volumes:
+      - ./secrets/sidecar:/secrets/sidecar:ro
+    healthcheck:
+      # Use the locally-pinned CA + client cert to verify the sidecar's
+      # mTLS handshake. Plaintext probes are rejected post-9.6.2.
+      test: ["CMD-SHELL", "curl --silent --fail --cacert /secrets/sidecar/sidecar_ca.crt --cert /secrets/sidecar/sidecar_client.crt --key /secrets/sidecar/sidecar_client.key https://localhost:8765/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    labels:
+      nautilus.role: sidecar
+      nautilus.component: instrument-provider
 
   # ---------------------------------------------------------------------------
   # Health monitor — reports container failures + PG data staleness.

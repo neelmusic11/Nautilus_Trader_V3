@@ -11,24 +11,23 @@ Acceptance per canonical §4.5.2:
 > Across all 10 strategies in any 24h window, total Binance
 > /exchangeInfo requests ≤ 24 (was 10+ per restart).
 
-Scaffold scope (this PR)
-========================
+§9.6.2 mTLS
+===========
 
-Server, client, Dockerfile, tests — wired into docker-compose.yml as
-a commented-out service so the live fleet is unaffected.
+Per the canonical security control: ``Strategy↔sidecar transport uses
+TLS with mutual cert auth. Manager issues per-container certs at
+container start; sidecar verifies caller identity against a pinned CA
+bundle. No plaintext path admissible.``
 
-Deferred to follow-up PRs:
-- TLS + mutual cert auth per §9.6.2 (per-container cert provisioning by
-  manager; sidecar verifies caller identity against pinned CA bundle).
-  Until TLS lands, plaintext is admissible only on the docker bridge
-  network (no host-port exposure).
-- NS `strategies/run.py` integration (swap `InstrumentProviderConfig(
-  load_all=True)` for `load_ids=[<universe>]` against the sidecar
-  client). Atomic NT-V3 + NS PR pair.
-- Prometheus exposition per §9.6.3 metrics (sidecar_instrument_requests_total,
-  sidecar_load_latency_seconds, sidecar_active_clients). Currently
-  exposed as structured log lines that health-monitor scans (same
-  substrate as A4.T6 — per A8 spec re-interpretation memo).
+mTLS is configured via env vars:
+  * ``SIDECAR_SSL_CERTFILE`` — server cert path
+  * ``SIDECAR_SSL_KEYFILE``  — server key path
+  * ``SIDECAR_SSL_CA_CERTS`` — pinned CA bundle (verifies client cert)
+
+When all three are set, uvicorn boots with ``ssl_cert_reqs=ssl.CERT_REQUIRED``
+which rejects any TLS handshake that doesn't present a cert signed by
+the pinned CA. When any is unset, the server boots **plaintext** —
+intended only for local unit tests, never production.
 
 Endpoints
 =========
@@ -243,13 +242,42 @@ def get_metrics() -> str:
 
 
 def main() -> None:
-    """Entry point — start refresh thread + uvicorn."""
+    """Entry point — start refresh thread + uvicorn (TLS-aware)."""
+    import ssl
     import uvicorn
 
     refresh_thread = threading.Thread(target=_refresh_cache, daemon=True, name="instr-refresh")
     refresh_thread.start()
-    log.info(f"[startup] sidecar starting on :8765 (refresh interval {REFRESH_INTERVAL_S}s)")
-    uvicorn.run(app, host="0.0.0.0", port=8765, log_level="info")
+
+    # §9.6.2 — mTLS via env vars. All three must be set for TLS to engage;
+    # otherwise we boot plaintext (test/dev only — never production).
+    ssl_certfile = os.environ.get("SIDECAR_SSL_CERTFILE", "").strip()
+    ssl_keyfile = os.environ.get("SIDECAR_SSL_KEYFILE", "").strip()
+    ssl_ca_certs = os.environ.get("SIDECAR_SSL_CA_CERTS", "").strip()
+    tls_enabled = bool(ssl_certfile and ssl_keyfile and ssl_ca_certs)
+
+    if tls_enabled:
+        log.info(
+            f"[startup] sidecar starting on :8765 (mTLS ON, "
+            f"cert={ssl_certfile}, ca={ssl_ca_certs}, refresh={REFRESH_INTERVAL_S}s)"
+        )
+        uvicorn.run(
+            app,
+            host="0.0.0.0",
+            port=8765,
+            log_level="info",
+            ssl_certfile=ssl_certfile,
+            ssl_keyfile=ssl_keyfile,
+            ssl_ca_certs=ssl_ca_certs,
+            ssl_cert_reqs=ssl.CERT_REQUIRED,
+        )
+    else:
+        log.warning(
+            "[startup] sidecar starting on :8765 in PLAINTEXT mode — "
+            "SIDECAR_SSL_CERTFILE/KEYFILE/CA_CERTS not all set. Acceptable "
+            "only for local unit tests; production must use mTLS per §9.6.2."
+        )
+        uvicorn.run(app, host="0.0.0.0", port=8765, log_level="info")
 
 
 if __name__ == "__main__":

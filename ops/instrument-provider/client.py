@@ -9,17 +9,28 @@ fall back to direct Binance + emit a log warning. The strategy keeps
 running; only the cold-start API budget gets hit instead of the shared
 cache.
 
+§9.6.2 mTLS
+===========
+
+When the env var ``SIDECAR_CLIENT_CERT`` is set, the client uses mTLS
+against the sidecar. Three env vars control the transport:
+
+  * ``INSTRUMENT_PROVIDER_URL`` — sidecar base URL (https:// for mTLS,
+    http:// for plaintext test mode).
+  * ``SIDECAR_CLIENT_CERT`` + ``SIDECAR_CLIENT_KEY`` — client cert + key
+    presented to the sidecar.
+  * ``SIDECAR_CA_BUNDLE`` — pinned CA bundle used to verify the sidecar
+    server cert.
+
+When ``SIDECAR_CLIENT_CERT`` is empty, the client uses plaintext HTTP
+(unit tests / local dev).
+
 Usage in strategies/run.py
 ==========================
 
-    from ops.instrument_provider.client import InstrumentProviderClient
+    from ops.instrument_provider.client import get_default_client
 
-    sidecar = InstrumentProviderClient(
-        base_url=os.environ.get("INSTRUMENT_PROVIDER_URL", "http://nt-v3-instrument-provider:8765"),
-        timeout_s=5.0,
-        fallback_on_error=True,  # log + return None, let NT-core fall back to load_all=True
-    )
-
+    sidecar = get_default_client()
     instruments = sidecar.get_instruments(
         ids=["BTCUSDT.BINANCE", "ETHUSDT.BINANCE"],
         venue="futures",
@@ -28,16 +39,6 @@ Usage in strategies/run.py
         # sidecar unreachable; let NT-core's InstrumentProviderConfig
         # fall back to load_all=True (one-time -1003 risk, logged)
         log.warning("instrument-provider sidecar unreachable; using direct Binance")
-    else:
-        # build NT-core instruments from the cached metadata
-        ...
-
-Scaffold note (this PR)
-=======================
-
-Plaintext HTTP only. TLS + mutual cert auth per §9.6.2 is a follow-up
-PR (manager issues per-container cert; sidecar verifies caller identity).
-Until then this client should only be used on the docker bridge network.
 """
 
 from __future__ import annotations
@@ -52,11 +53,14 @@ log = logging.getLogger("instrument_provider.client")
 
 
 class InstrumentProviderClient:
-    """HTTP client for the instrument-provider sidecar.
+    """HTTP(S) client for the instrument-provider sidecar.
 
-    Loose-coupled: when sidecar is unreachable, `get_instruments` returns
-    None (or raises depending on `fallback_on_error`). Callers decide
-    whether to fall back to direct Binance.
+    mTLS-capable when ``client_cert`` + ``client_key`` + ``ca_bundle``
+    are supplied; otherwise plaintext (test mode).
+
+    Loose-coupled: when sidecar is unreachable, ``get_instruments``
+    returns None and logs WARNING. Callers can fall back to direct
+    Binance ``/exchangeInfo`` (NT-core ``InstrumentProviderConfig(load_all=True)``).
     """
 
     def __init__(
@@ -64,17 +68,37 @@ class InstrumentProviderClient:
         base_url: str = "http://nt-v3-instrument-provider:8765",
         timeout_s: float = 5.0,
         fallback_on_error: bool = True,
+        client_cert: Optional[str] = None,
+        client_key: Optional[str] = None,
+        ca_bundle: Optional[str] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
         self.fallback_on_error = fallback_on_error
-        # Tracks consecutive failures so a flapping sidecar is loud
+        self.client_cert = client_cert
+        self.client_key = client_key
+        self.ca_bundle = ca_bundle
         self._consecutive_failures = 0
+        if self._tls_enabled() and not self.base_url.startswith("https://"):
+            log.warning(
+                f"[instr-client] mTLS configured but base_url is {self.base_url} "
+                "(expected https://) — TLS verify will fail."
+            )
+
+    def _tls_enabled(self) -> bool:
+        return bool(self.client_cert and self.client_key and self.ca_bundle)
+
+    def _request_kwargs(self) -> dict:
+        kwargs: dict = {"timeout": self.timeout_s}
+        if self._tls_enabled():
+            kwargs["cert"] = (self.client_cert, self.client_key)
+            kwargs["verify"] = self.ca_bundle
+        return kwargs
 
     def health(self) -> Optional[dict]:
         """Return sidecar `/health` response or None on error."""
         try:
-            resp = requests.get(f"{self.base_url}/health", timeout=self.timeout_s)
+            resp = requests.get(f"{self.base_url}/health", **self._request_kwargs())
             resp.raise_for_status()
             return resp.json()
         except Exception as exc:
@@ -86,30 +110,13 @@ class InstrumentProviderClient:
         ids: Iterable[str],
         venue: str = "futures",
     ) -> Optional[list[dict]]:
-        """Fetch instrument metadata for the given IDs.
-
-        Parameters
-        ----------
-        ids : Iterable[str]
-            Instrument IDs in NT canonical form (`<SYMBOL>.<VENUE>` or
-            bare `<SYMBOL>`).
-        venue : str
-            `futures` or `spot`. Default futures.
-
-        Returns
-        -------
-        list of instrument dicts on success.
-
-        On error: if `fallback_on_error=True`, returns None and logs at
-        WARNING (caller falls back to direct Binance). If False, raises
-        the underlying requests exception.
-        """
+        """Fetch instrument metadata for the given IDs."""
         ids_csv = ",".join(ids)
         url = f"{self.base_url}/instruments"
         params = {"ids": ids_csv, "venue": venue}
         t0 = time.time()
         try:
-            resp = requests.get(url, params=params, timeout=self.timeout_s)
+            resp = requests.get(url, params=params, **self._request_kwargs())
             resp.raise_for_status()
             body = resp.json()
             self._consecutive_failures = 0
@@ -138,12 +145,32 @@ _default_client: Optional[InstrumentProviderClient] = None
 
 
 def get_default_client() -> InstrumentProviderClient:
-    """Return a singleton client using INSTRUMENT_PROVIDER_URL env var."""
+    """Return a singleton client using env-var-driven config.
+
+    Reads:
+      * ``INSTRUMENT_PROVIDER_URL``      — sidecar base URL
+        (default ``https://nt-v3-instrument-provider:8765`` when
+        ``SIDECAR_CLIENT_CERT`` is set, else ``http://...``).
+      * ``SIDECAR_CLIENT_CERT`` + ``SIDECAR_CLIENT_KEY`` — client cert paths
+      * ``SIDECAR_CA_BUNDLE``            — pinned CA bundle to verify server
+    """
     global _default_client
     if _default_client is None:
         import os
+        client_cert = os.environ.get("SIDECAR_CLIENT_CERT", "").strip() or None
+        client_key = os.environ.get("SIDECAR_CLIENT_KEY", "").strip() or None
+        ca_bundle = os.environ.get("SIDECAR_CA_BUNDLE", "").strip() or None
+        tls_on = bool(client_cert and client_key and ca_bundle)
+        default_url = (
+            "https://nt-v3-instrument-provider:8765"
+            if tls_on else
+            "http://nt-v3-instrument-provider:8765"
+        )
         _default_client = InstrumentProviderClient(
-            base_url=os.environ.get("INSTRUMENT_PROVIDER_URL", "http://nt-v3-instrument-provider:8765"),
+            base_url=os.environ.get("INSTRUMENT_PROVIDER_URL", default_url),
+            client_cert=client_cert,
+            client_key=client_key,
+            ca_bundle=ca_bundle,
         )
     return _default_client
 
