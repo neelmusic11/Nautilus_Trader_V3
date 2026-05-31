@@ -1,0 +1,183 @@
+"""Background threads — A3.T1.7+ helper extraction (post-chunk-5).
+
+Spawned once from manager.lifespan() at boot. Each loop is a daemon
+thread that polls PG/SQLite state and fans out SSE notifications via
+the live ``_mgr._broadcast_sse`` callable.
+
+Why late binding (``from nui.manager import manager as _mgr``) ::
+
+  ``_broadcast_sse`` mutates the SSE queue+lock+replay state that lives
+  in manager.py. The lifespan assigns ``_pg_conn`` AFTER import time, so
+  these threads must dereference globals at run time, not import time.
+
+Re-exported from manager.py for back-compat with anything that
+imported the symbols directly.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+
+log = logging.getLogger("nautilus_ui")
+
+# Trade-poll cursors — module-level so they survive between ticks. They
+# are also exposed via manager.X late-binding for /healthz cursors view.
+_last_trade_id = 0
+_last_log_id = 0
+_last_equity_id = 0
+
+
+def _heartbeat_monitor() -> None:
+    """Mark strategies offline if heartbeat stales. Auto-expire pair locks."""
+    from nui.manager import manager as _mgr
+    while True:
+        try:
+            with _mgr.get_db() as db:
+                strategies = db.execute(
+                    "SELECT id, display_name, last_heartbeat, status, poll_interval_s "
+                    "FROM strategies WHERE status != 'offline'"
+                ).fetchall()
+                now = time.time()
+                for s in strategies:
+                    if not s["last_heartbeat"]:
+                        continue
+                    threshold = (s["poll_interval_s"] or 1800) * 2.5
+                    elapsed   = now - s["last_heartbeat"]
+                    if elapsed > threshold:
+                        db.execute("UPDATE strategies SET status='offline' WHERE id=?", (s["id"],))
+                        db.execute(
+                            "INSERT INTO notification_events (strategy_id, event_type, payload, created_at) "
+                            "VALUES (?,?,?,?)",
+                            (s["id"], "strategy_down",
+                             json.dumps({"strategy": s["display_name"], "minutes": int(elapsed / 60)}),
+                             time.time())
+                        )
+                        db.execute(
+                            "INSERT INTO nui_strategy_events (strategy_id, event, detail, ts) VALUES (?,?,?,?)",
+                            (s["id"], "crashed",
+                             f"No heartbeat for {int(elapsed/60)} min (threshold {int(threshold/60)} min)",
+                             time.time())
+                        )
+                        _mgr._broadcast_sse("strategy_update", {"id": s["id"], "status": "offline"})
+
+                # Fix 8: Auto-expire pair locks past locked_until
+                db.execute(
+                    "UPDATE pair_locks SET is_active=0 "
+                    "WHERE is_active=1 AND locked_until < ?",
+                    (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),),
+                )
+                db.commit()
+        except Exception as e:
+            log.error(f"Heartbeat monitor error: {e}")
+        time.sleep(30)
+
+
+def _db_change_broadcaster() -> None:
+    """Poll PG (trades) + SQLite (logs, equity) and fan out SSE updates.
+
+    AL-P2-CTRL-001: All polling now via PostgreSQL (nui_logs, equity_snapshots).
+    W2-004: Trade polling from PG via pg_trades.fetch_trades_since().
+    """
+    from nui.manager import manager as _mgr
+    global _last_trade_id, _last_log_id, _last_equity_id
+    _initialized = False
+    while True:
+        try:
+            with _mgr.get_db() as conn:
+                if not _initialized:
+                    _last_trade_id = _mgr.pg_trades.max_trade_id()
+                    row = conn.execute("SELECT MAX(id) FROM nui_logs").fetchone()
+                    _last_log_id = int(row[0] or 0) if row else 0
+                    row = conn.execute("SELECT MAX(id) FROM equity_snapshots").fetchone()
+                    _last_equity_id = int(row[0] or 0) if row else 0
+                    _initialized = True
+
+                new_trades = _mgr.pg_trades.fetch_trades_since(_last_trade_id)
+                for t in new_trades:
+                    _mgr._broadcast_sse("trade_update", t)
+                    tid = t.get("id")
+                    if tid is not None and tid > _last_trade_id:
+                        _last_trade_id = tid
+
+                new_logs = conn.execute(
+                    "SELECT * FROM nui_logs WHERE id > ? ORDER BY id LIMIT 50",
+                    (_last_log_id,),
+                ).fetchall()
+                for log_row in new_logs:
+                    _mgr._broadcast_sse("log", dict(log_row))
+                    _last_log_id = log_row["id"]
+
+                new_equity = conn.execute(
+                    "SELECT * FROM equity_snapshots WHERE id > ? ORDER BY id LIMIT 20",
+                    (_last_equity_id,),
+                ).fetchall()
+                for e in new_equity:
+                    _mgr._broadcast_sse("equity_update", dict(e))
+                    _last_equity_id = e["id"]
+
+                _mgr._last_pg_poll_ok_ts = time.time()
+
+        except Exception as e:
+            log.error(f"DB broadcaster error: {e}")
+            _initialized = False
+        time.sleep(2)
+
+
+def _reap_stale_pg_commands() -> None:
+    """Expire PG commands stuck in PENDING state for >24h every hour."""
+    from nui.manager import manager as _mgr
+    while True:
+        time.sleep(3600)
+        try:
+            if _mgr._pg_conn is None:
+                continue
+            with _mgr._pg_conn.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE commands
+                        SET state = 'EXPIRED',
+                            processed_ts = NOW(),
+                            result_msg = 'auto-expired: PENDING > 24h'
+                        WHERE state = 'PENDING'
+                          AND created_ts < NOW() - INTERVAL '24 hours'
+                        """,
+                    )
+                    expired = cur.rowcount
+                conn.commit()
+            if expired:
+                log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
+        except Exception as exc:
+            log.warning(f"[cmd-reaper-pg] error: {exc}")
+
+
+def _start_background_threads() -> None:
+    from nui.manager import manager as _mgr
+    try:
+        from notifications import start_notification_dispatcher
+        start_notification_dispatcher()
+    except ImportError:
+        log.warning("notifications.py not found — Telegram/Discord alerts disabled")
+    threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
+    threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
+    threading.Thread(target=_mgr._run_command_reaper,  daemon=True, name="cmd-reaper").start()
+    threading.Thread(target=_reap_stale_pg_commands,   daemon=True, name="pg-cmd-reaper").start()
+
+    if _mgr._UPNL_STREAM_ENABLED:
+        threading.Thread(target=_mgr._upnl_pg_subscriber, args=(_mgr._broadcast_sse,), daemon=True, name="upnl-sub").start()
+        threading.Thread(target=_mgr._upnl_sse_flusher,   args=(_mgr._broadcast_sse,), daemon=True, name="upnl-flush").start()
+        threading.Thread(
+            target=_mgr._upnl_subscriber_watchdog,
+            args=(_mgr._broadcast_sse,),
+            daemon=True, name="upnl-watchdog",
+        ).start()
+        log.info(
+            f"uPnL stream fan-out enabled (flush_hz={_mgr._UPNL_FLUSH_HZ}, "
+            f"channel={_mgr._UPNL_PG_CHANNEL})"
+        )
+    else:
+        log.info("uPnL stream fan-out disabled via NAUTILUS_UI_UPNL_STREAM_ENABLED=false")
+    log.info("Background threads started")

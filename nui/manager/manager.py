@@ -59,48 +59,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelna
 API_VER = "1.0"
 
 
-def _fallback_normalize_logical_symbol(value: str) -> str:
-    raw = str(value or "").upper().strip()
-    if "." in raw:
-        raw = raw.split(".", 1)[0]
-    if "-" in raw:
-        raw = raw.split("-", 1)[0]
-    if raw.endswith("USDT"):
-        raw = raw[:-4]
-    futures_map = {
-        "1000PEPE": "PEPE",
-        "1000SHIB": "SHIB",
-        "1000BONK": "BONK",
-        "1000FLOKI": "FLOKI",
-        "1000XEC": "XEC",
-        "1000LUNC": "LUNC",
-        "1000SATS": "SATS",
-        "1000RATS": "RATS",
-        "1000CAT": "CAT",
-        "1000CHEEMS": "CHEEMS",
-        "1000000MOG": "MOG",
-    }
-    raw = futures_map.get(raw, raw)
-    if raw.startswith("1000000"):
-        return raw[7:]
-    if raw.startswith("1000"):
-        return raw[4:]
-    if raw.startswith("1M"):
-        return raw[2:]
-    return raw
-
-
-def _normalize_operator_retry_symbol(value: str) -> str:
-    """Normalize failed-entry instrument IDs to strategy logical symbols."""
-    try:
-        from strategies.shared.symbol_normalization import normalize_logical_symbol
-    except ImportError:
-        # A2.T1.2 (2026-05-24): the second-tier `strategy_actor.shared`
-        # fallback was removed when the orphan tree was deleted. NS is
-        # the only source; if its sys.path is not wired into the
-        # manager container the manager local fallback handles it.
-        normalize_logical_symbol = _fallback_normalize_logical_symbol
-    return normalize_logical_symbol(value)
+# Symbol normalization extracted to nui/manager/symbol_utils.py.
+try:
+    from .symbol_utils import _fallback_normalize_logical_symbol, _normalize_operator_retry_symbol  # type: ignore
+except ImportError:
+    from symbol_utils import _fallback_normalize_logical_symbol, _normalize_operator_retry_symbol  # type: ignore
 
 # ── C9: trades projection source ─────────────────────────────────────────────
 # W2-004: PostgreSQL `live_trades` is the single canonical trade store.
@@ -432,170 +395,7 @@ async def sse_generator(request: Request, strategy_filter: Optional[str] = None)
 # Background threads
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _heartbeat_monitor():
-    """Mark strategies offline if heartbeat stales. Auto-expire pair locks."""
-    while True:
-        try:
-            with get_db() as db:
-                strategies = db.execute(
-                    "SELECT id, display_name, last_heartbeat, status, poll_interval_s "
-                    "FROM strategies WHERE status != 'offline'"
-                ).fetchall()
-                now = time.time()
-                for s in strategies:
-                    if not s["last_heartbeat"]:
-                        continue
-                    threshold = (s["poll_interval_s"] or 1800) * 2.5
-                    elapsed   = now - s["last_heartbeat"]
-                    if elapsed > threshold:
-                        db.execute("UPDATE strategies SET status='offline' WHERE id=?", (s["id"],))
-                        db.execute(
-                            "INSERT INTO notification_events (strategy_id, event_type, payload, created_at) "
-                            "VALUES (?,?,?,?)",
-                            (s["id"], "strategy_down",
-                             json.dumps({"strategy": s["display_name"], "minutes": int(elapsed / 60)}),
-                             time.time())
-                        )
-                        db.execute(
-                            "INSERT INTO nui_strategy_events (strategy_id, event, detail, ts) VALUES (?,?,?,?)",
-                            (s["id"], "crashed",
-                             f"No heartbeat for {int(elapsed/60)} min (threshold {int(threshold/60)} min)",
-                             time.time())
-                        )
-                        _broadcast_sse("strategy_update", {"id": s["id"], "status": "offline"})
-
-                # Fix 8: Auto-expire pair locks past locked_until
-                db.execute(
-                    "UPDATE pair_locks SET is_active=0 "
-                    "WHERE is_active=1 AND locked_until < ?",
-                    (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),),
-                )
-                db.commit()
-        except Exception as e:
-            log.error(f"Heartbeat monitor error: {e}")
-        time.sleep(30)
-
-
-_last_trade_id  = 0
-_last_log_id    = 0
-_last_equity_id = 0  # Fix 7
-
-
-def _db_change_broadcaster():
-    # AL-P2-CTRL-001: All polling now via PostgreSQL (nui_logs, equity_snapshots).
-    # W2-004: Trade polling from PG via pg_trades.fetch_trades_since().
-    global _last_trade_id, _last_log_id, _last_equity_id, _last_pg_poll_ok_ts
-    _initialized = False
-    while True:
-        try:
-            with get_db() as conn:
-                if not _initialized:
-                    _last_trade_id  = pg_trades.max_trade_id()
-                    row = conn.execute("SELECT MAX(id) FROM nui_logs").fetchone()
-                    _last_log_id    = int(row[0] or 0) if row else 0
-                    row = conn.execute("SELECT MAX(id) FROM equity_snapshots").fetchone()
-                    _last_equity_id = int(row[0] or 0) if row else 0
-                    _initialized = True
-
-                # New trades from PG live_trades
-                new_trades = pg_trades.fetch_trades_since(_last_trade_id)
-                for t in new_trades:
-                    _broadcast_sse("trade_update", t)
-                    tid = t.get("id")
-                    if tid is not None and tid > _last_trade_id:
-                        _last_trade_id = tid
-
-                # New logs from nui_logs
-                new_logs = conn.execute(
-                    "SELECT * FROM nui_logs WHERE id > ? ORDER BY id LIMIT 50",
-                    (_last_log_id,),
-                ).fetchall()
-                for log_row in new_logs:
-                    _broadcast_sse("log", dict(log_row))
-                    _last_log_id = log_row["id"]
-
-                # New equity snapshots
-                new_equity = conn.execute(
-                    "SELECT * FROM equity_snapshots WHERE id > ? ORDER BY id LIMIT 20",
-                    (_last_equity_id,),
-                ).fetchall()
-                for e in new_equity:
-                    _broadcast_sse("equity_update", dict(e))
-                    _last_equity_id = e["id"]
-
-                # All PG operations in this tick succeeded — advance health timestamp
-                _last_pg_poll_ok_ts = time.time()
-
-        except Exception as e:
-            log.error(f"DB broadcaster error: {e}")
-            _initialized = False
-        time.sleep(2)
-
-
-def _reap_stale_pg_commands() -> None:
-    """Expire PG commands stuck in PENDING state for >24h every hour.
-
-    Uses the module-level `_pg_conn` pool (initialised once during lifespan
-    startup). Previously this loop called `_init_pg_conn()` on every tick,
-    which built a fresh `ThreadedConnectionPool` per hour, AND then called
-    `conn.cursor()` on the `_PGConnManager` wrapper — which has no such
-    method, so the loop never actually expired anything (the AttributeError
-    was caught by the broad except below and silently logged).
-    """
-    while True:
-        time.sleep(3600)
-        try:
-            if _pg_conn is None:
-                continue
-            with _pg_conn.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE commands
-                        SET state = 'EXPIRED',
-                            processed_ts = NOW(),
-                            result_msg = 'auto-expired: PENDING > 24h'
-                        WHERE state = 'PENDING'
-                          AND created_ts < NOW() - INTERVAL '24 hours'
-                        """,
-                    )
-                    expired = cur.rowcount
-                conn.commit()
-            if expired:
-                log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
-        except Exception as exc:
-            log.warning(f"[cmd-reaper-pg] error: {exc}")
-
-
-def _start_background_threads():
-    try:
-        from notifications import start_notification_dispatcher
-        start_notification_dispatcher()
-    except ImportError:
-        log.warning("notifications.py not found — Telegram/Discord alerts disabled")
-    threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
-    threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
-    threading.Thread(target=_run_command_reaper,       daemon=True, name="cmd-reaper").start()
-    threading.Thread(target=_reap_stale_pg_commands,   daemon=True, name="pg-cmd-reaper").start()
-
-    # C9.9 uPnL stream — PG LISTEN subscriber + SSE fan-out (optional).
-    # Pass _broadcast_sse as dependency injection — upnl_stream.py doesn't import manager.
-    if _UPNL_STREAM_ENABLED:
-        threading.Thread(target=_upnl_pg_subscriber, args=(_broadcast_sse,), daemon=True, name="upnl-sub").start()
-        threading.Thread(target=_upnl_sse_flusher,   args=(_broadcast_sse,), daemon=True, name="upnl-flush").start()
-        # INT-014: detect 'connected but silent' subscriber and force-reconnect
-        threading.Thread(
-            target=_upnl_subscriber_watchdog,
-            args=(_broadcast_sse,),
-            daemon=True, name="upnl-watchdog",
-        ).start()
-        log.info(
-            f"uPnL stream fan-out enabled (flush_hz={_UPNL_FLUSH_HZ}, "
-            f"channel={_UPNL_PG_CHANNEL})"
-        )
-    else:
-        log.info("uPnL stream fan-out disabled via NAUTILUS_UI_UPNL_STREAM_ENABLED=false")
-    log.info("Background threads started")
+# Background threads extracted to nui/manager/background.py (re-exported below).
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -608,55 +408,7 @@ def _start_background_threads():
 # App
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _seed_nui_metadata_baseline() -> None:
-    """INT-017: ensure key system metadata rows exist on a fresh deploy.
-
-    The MetadataTab in the UI lists rows from `metadata WHERE strategy_id =
-    '__system__'` plus a fixed allow-list of high-value keys. On a fresh
-    install this query returns 0 rows because nothing has written them yet,
-    leading to an empty tab and a broken UX hint that the manager isn't
-    populating its state.
-
-    This function inserts the baseline keys with safe defaults using
-    `ON CONFLICT (strategy_id, key) DO NOTHING`, so re-runs preserve any
-    operator-set values verbatim. Runtime transitions (kill_switch arm/disarm,
-    schema upgrade, etc.) update these via existing write paths.
-    """
-    baseline = [
-        ("schema_version",                "1.0"),
-        ("kill_switch",                   "false"),
-        ("maintenance_mode",              "false"),
-        ("telegram_enabled",              "true"),
-        ("market_direction",              "neutral"),
-        ("portfolio_stats_interval_s",    "300"),
-        ("regime_classify_interval_h",    "4"),
-    ]
-    try:
-        with get_db() as db:
-            for key, default in baseline:
-                db.execute(
-                    "INSERT INTO metadata (strategy_id, key, value, updated_at) "
-                    "VALUES ('__system__', ?, ?, ?) "
-                    "ON CONFLICT(strategy_id, key) DO NOTHING",
-                    (key, default, time.time()),
-                )
-            db.commit()
-        log.info(f"[seed] nui_metadata baseline ensured ({len(baseline)} keys)")
-    except Exception as exc:
-        # INT-017-FOLLOWUP (I-12): seed failure must be operator-visible, not
-        # buried in a WARNING log. Write to nui_audit_log so the failure
-        # appears in the Audit tab — the very surface the operator goes to
-        # when something seems off.
-        log.warning(f"[seed] nui_metadata seed failed (non-fatal): {exc}")
-        try:
-            _audit_v3(
-                "seed_nui_metadata_failed",
-                target="metadata",
-                detail=f"{type(exc).__name__}: {exc}"[:500],
-                actor="system",
-            )
-        except Exception:
-            pass   # auditor itself failed — already logged above
+# _seed_nui_metadata_baseline extracted to nui/manager/helpers.py (re-exported below).
 
 
 @asynccontextmanager
@@ -761,15 +513,8 @@ app.add_middleware(_SecurityHeadersMiddleware)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _write_audit_log_standalone(action: str, actor: str = "web_ui",
-                                strategy_id: str = None, detail: str = "") -> None:
-    """Fire-and-forget audit write for endpoints that don't hold an open get_db()."""
-    try:
-        with get_db() as db:
-            _write_audit_log(db, time.time(), "web_ui", actor, strategy_id,
-                             action, None, "success", detail)
-    except Exception as exc:
-        log.debug(f"[audit] standalone write failed: {exc}")
+# _write_audit_log_standalone + _audit_v3 extracted to nui/manager/audit_log.py.
+# Re-exported below the module-level imports for routers' _mgr.X late binding.
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -810,145 +555,10 @@ _NON_RUNNING_STRATEGY_STATES = {"offline", "stopped", "error", "halted", "paused
 _LIVE_TRADE_STALE_S = int(os.environ.get("NAUTILUS_UI_LIVE_TRADE_STALE_S", "21600") or "21600")
 
 
-def _apply_unmanaged_status_for_stopped_strategies(
-    open_trades: list[dict],
-    strategy_rows: list[dict] | None = None,
-) -> list[dict]:
-    """Mark open positions as unmanaged when the owning strategy is not running."""
-    if not open_trades:
-        return open_trades
-
-    if strategy_rows is not None:
-        statuses = {
-            str(row.get("id") or ""): str(row.get("status") or "").strip().lower()
-            for row in strategy_rows
-        }
-    else:
-        with get_db() as db:
-            rows = db.execute("SELECT id, status FROM strategies").fetchall()
-        statuses = {str(r["id"]): str(r["status"] or "").strip().lower() for r in rows}
-
-    for trade in open_trades:
-        sid = str(trade.get("strategy_id") or "")
-        if not sid:
-            continue
-        state = statuses.get(sid, "")
-        if state in _NON_RUNNING_STRATEGY_STATES and str(trade.get("status") or "").lower() == "open":
-            trade["recon_status"] = "unmanaged"
-            trade["recon_reason"] = f"strategy_{state}"
-    return open_trades
+# _apply_unmanaged_status_for_stopped_strategies extracted to helpers.py (re-exported below).
 
 
-def _parse_trade_ts(ts: str | None) -> datetime | None:
-    if not ts:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except Exception:
-        return None
-
-
-def _normalize_trade_direction(value: str | None) -> str:
-    raw = str(value or "").strip().lower()
-    if raw in ("buy", "long"):
-        return "long"
-    if raw in ("sell", "short"):
-        return "short"
-    return raw
-
-
-def _trade_qty(trade: dict) -> float:
-    try:
-        return abs(float(trade.get("amount") or 0.0))
-    except Exception:
-        return 0.0
-
-
-def _filter_live_truth_open_trades(open_trades: list[dict]) -> list[dict]:
-    """Reduce stale/duplicate open rows for dashboard live-truth rendering.
-
-    - Drops rows stale beyond ``_LIVE_TRADE_STALE_S`` only when live price telemetry exists.
-      (Spot/cash external holdings may have no per-position mark stream; keep those rows.)
-    - Deduplicates to a single freshest row per (strategy_id, symbol, direction).
-    """
-    if not open_trades:
-        return open_trades
-
-    now_dt = datetime.now(timezone.utc)
-    filtered: list[dict] = []
-
-    for trade in open_trades:
-        qty = _trade_qty(trade)
-        # Drop ghost/tombstone rows that can linger after reconciliation close.
-        # These pollute portfolio totals and duplicate strategy-owned positions.
-        if qty <= 1e-9:
-            continue
-
-        last_px_dt = _parse_trade_ts(trade.get("last_price_ts"))
-        entry_dt = _parse_trade_ts(trade.get("entry_time"))
-        recon_dt = _parse_trade_ts(trade.get("recon_ts"))
-        ref_dt = last_px_dt or entry_dt
-        if ref_dt is None:
-            continue
-        has_live_price = (
-            last_px_dt is not None
-            or trade.get("last_price") is not None
-            or trade.get("current_price") is not None
-            or trade.get("unrealized_pnl") is not None
-        )
-        age_s = (now_dt - ref_dt).total_seconds()
-        has_nt_position = bool(str(trade.get("nt_position_id") or "").strip())
-        # Drop stale rows that have price telemetry, or that have neither live
-        # price nor an NT position ID (orphan rows with no anchor to keep alive).
-        if age_s > _LIVE_TRADE_STALE_S and (has_live_price or not has_nt_position):
-            continue
-        trade["_live_age_s"] = max(0.0, age_s)
-        trade["_recon_ts"] = recon_dt.timestamp() if recon_dt is not None else -1.0
-        trade["_has_nt_position_id"] = 1 if has_nt_position else 0
-        trade["_has_live_price"] = 1 if has_live_price else 0
-        trade["_qty"] = qty
-        try:
-            trade["_has_entry_price"] = 1 if float(trade.get("entry_price") or 0.0) > 0.0 else 0
-        except Exception:
-            trade["_has_entry_price"] = 0
-        trade["_has_upnl"] = 1 if trade.get("unrealized_pnl") is not None else 0
-        filtered.append(trade)
-
-    def _rank(t: dict) -> tuple:
-        return (
-            t.get("_has_entry_price", 0),
-            t.get("_has_upnl", 0),
-            t.get("_recon_ts", -1.0),
-            t.get("_has_nt_position_id", 0),
-            t.get("_has_live_price", 0),
-            t.get("_qty", 0.0),
-            -t.get("_live_age_s", 1e18),
-        )
-
-    best: dict[tuple[str, str, str], tuple[dict, tuple]] = {}
-    for trade in filtered:
-        key = (
-            str(trade.get("strategy_id") or ""),
-            str(trade.get("symbol") or ""),
-            _normalize_trade_direction(trade.get("direction")),
-        )
-        rank = _rank(trade)
-        prev = best.get(key)
-        if prev is None or rank > prev[1]:
-            best[key] = (trade, rank)
-
-    _scratch = ("_live_age_s", "_recon_ts", "_has_nt_position_id", "_has_live_price",
-                 "_qty", "_has_entry_price", "_has_upnl")
-    out = []
-    for trade, _ in best.values():
-        trade["direction"] = _normalize_trade_direction(trade.get("direction"))
-        for k in _scratch:
-            trade.pop(k, None)
-        out.append(trade)
-    return out
+# Trade-row utilities extracted to nui/manager/trade_utils.py (re-exported below).
 
 # A3.T1.5a + A3.T1.5b + A3.T1.6 — strategies/trades carve COMPLETE.
 # All 13 trade-mutating endpoints now live in routers/trades.py:
@@ -981,20 +591,7 @@ def _filter_live_truth_open_trades(open_trades: list[dict]) -> list[dict]:
 
 
 
-def _best_pair(rows):
-    totals: dict[str, float] = defaultdict(float)
-    for r in rows:
-        if r["pnl_pct"]:
-            totals[r["symbol"]] += r["pnl_pct"]
-    return max(totals, key=totals.get) if totals else None
-
-
-def _worst_pair(rows):
-    totals: dict[str, float] = defaultdict(float)
-    for r in rows:
-        if r["pnl_pct"]:
-            totals[r["symbol"]] += r["pnl_pct"]
-    return min(totals, key=totals.get) if totals else None
+# _best_pair / _worst_pair extracted to nui/manager/trade_utils.py (re-exported below).
 
 
 
@@ -1084,19 +681,7 @@ _ADPT_OMS_CODES:  dict[float, str] = {1.0: "HEDGING", 0.0: "NETTING"}
 # endpoint is idempotent — enqueueing the same command type twice is fine.
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _audit_v3(action: str, target: str = None, result: str = "success",
-              detail: str = "", strategy_id: str = None,
-              actor: str = "web_ui") -> None:
-    """Write a system-action audit row from the web UI layer."""
-    try:
-        with get_db() as db:
-            _write_audit_log(
-                db, time.time(), actor, "web_ui",
-                strategy_id, action, None, result, detail or (target or ""), None,
-            )
-            db.commit()
-    except Exception as exc:
-        log.debug(f"[audit_v3] write failed: {exc}")
+# _audit_v3 extracted to nui/manager/audit_log.py (re-exported at module top).
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1132,182 +717,42 @@ class ReconAdoptRequest(BaseModel):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Container operations (via docker-socket-proxy)
+# Container operations (via docker-socket-proxy) — extracted to
+# nui/manager/docker_helpers.py. Re-exported here for back-compat with
+# routers/admin.py's _mgr._docker_request / _mgr._collect_container_stats
+# late-binding lookup.
 # ─────────────────────────────────────────────────────────────────────────────
-
-_DOCKER_HOST_ENV = os.environ.get("DOCKER_HOST", "tcp://docker-socket-proxy:2375")
-_DOCKER_HOST = _DOCKER_HOST_ENV.removeprefix("tcp://")
-
-
-def _docker_request(
-    method: str,
-    path: str,
-    timeout: int = 5,
-    body: bytes | None = None,
-    headers: dict | None = None,
-) -> tuple[int, bytes]:
-    """Thin wrapper around urllib for docker-socket-proxy calls.
-
-    Item 51-C/c: body + headers params added so /containers/exec and
-    /exec/{id}/start can post their JSON envelopes. Backward compatible
-    with callers that don't pass body.
-    """
-    url = f"http://{_DOCKER_HOST}{path}"
-    req = urllib.request.Request(url, method=method, data=body)
-    if headers:
-        for k, v in headers.items():
-            req.add_header(k, v)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read()
-    except urllib.error.HTTPError as e:
-        return e.code, (e.read() or b"")
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"docker proxy unreachable: {e}")
-
-
-# Cached compose-project name for the manager's own deployment.
-# Resolved once on first call to list_containers() — the daemon's project
-# label doesn't change after boot. None = couldn't determine (fall back to
-# unfiltered list).
-_compose_project_cache: str | None = None
-_compose_project_resolved: bool = False
-
-
-def _resolve_compose_project(arr: list) -> str | None:
-    """Return the compose project that owns this manager container, so the
-    Health page only lists containers from this NT-V3 deployment instead of
-    every container on the host's Docker daemon.
-
-    Resolution order:
-      1. NT_V3_COMPOSE_PROJECT env var (operator escape hatch)
-      2. The manager's own entry in `arr`, matched by HOSTNAME → its
-         `com.docker.compose.project` label
-      3. None → caller falls back to unfiltered list
-    """
-    global _compose_project_cache, _compose_project_resolved
-    if _compose_project_resolved:
-        return _compose_project_cache
-    _compose_project_resolved = True
-
-    override = os.environ.get("NT_V3_COMPOSE_PROJECT", "").strip()
-    if override:
-        _compose_project_cache = override
-        return override
-
-    hostname = os.environ.get("HOSTNAME", "").strip()
-    if hostname and arr:
-        for c in arr:
-            cid = c.get("Id") or ""
-            names = c.get("Names") or []
-            if cid.startswith(hostname) or any(
-                n.lstrip("/") == hostname for n in names
-            ):
-                project = (c.get("Labels") or {}).get("com.docker.compose.project")
-                if project:
-                    _compose_project_cache = project
-                    log.info(f"[admin] auto-detected compose project: {project}")
-                    return project
-                break
-    return None
-
-
-# /api/v1/admin/containers carved into routers/admin.py (A3.T1.2).
-# Helpers (_docker_request, _resolve_compose_project, _collect_container_stats,
-# _DOCKER_HOST, _container_stats_cache, _STATS_EXECUTOR) remain in this module
-# and are accessed by routers/admin.py via late `_mgr.X` attribute lookup
-# (plan §4.4.1 risk-mitigation: re-exported from manager.py until all routes
-# move).
-
-
-# INT-030: container stats cache (30 s TTL) and one-shot stats fetcher.
-_container_stats_cache: dict = {"ts": 0.0, "by_id": {}}
-_CONTAINER_STATS_TTL_S = 30.0
-# INT-030-FOLLOWUP (I-3): singleton ThreadPoolExecutor reused across calls so
-# every UI poll doesn't spin up a fresh pool. Sized for ~8 concurrent
-# strategies + manager + redis + postgres + sockets — header room over the
-# typical 4-strategy install but bounded so we don't hammer the
-# docker-socket-proxy under hot-start surge.
-import concurrent.futures as _cf
-_STATS_EXECUTOR = _cf.ThreadPoolExecutor(max_workers=8, thread_name_prefix="container-stats")
-
-
-def _collect_container_stats(ids: list) -> dict:
-    """Return {container_id: {cpu_pct, ram_mb}} for the given IDs.
-
-    Uses /containers/{id}/stats?stream=false from the docker-socket-proxy.
-    Bounded by a 1.5 s per-call timeout and a 16-worker thread pool so a
-    slow daemon can't stall the /admin/containers endpoint. Result cached
-    for 30 s because the UI polls /admin/containers every 30 s anyway.
-    """
-    if not ids:
-        return {}
-    now = time.time()
-    cache = _container_stats_cache
-    if (now - cache["ts"]) < _CONTAINER_STATS_TTL_S and cache["by_id"]:
-        return {cid: cache["by_id"].get(cid, {}) for cid in ids}
-
-    def _one(cid: str) -> tuple:
-        try:
-            code, body = _docker_request(
-                "GET", f"/containers/{cid}/stats?stream=false", timeout=4.0,
-            )
-            if code != 200 or not body:
-                return cid, {}
-            d = json.loads(body)
-            # Docker stats CPU calculation:
-            #   cpu_pct = (cpu_total_delta / system_cpu_delta) * online_cpus * 100
-            cpu = d.get("cpu_stats") or {}
-            pre = d.get("precpu_stats") or {}
-            cpu_total = (cpu.get("cpu_usage") or {}).get("total_usage") or 0
-            pre_cpu_total = (pre.get("cpu_usage") or {}).get("total_usage") or 0
-            sys_cur = cpu.get("system_cpu_usage") or 0
-            sys_pre = pre.get("system_cpu_usage") or 0
-            online = cpu.get("online_cpus") or 1
-            cpu_pct = None
-            cpu_delta = cpu_total - pre_cpu_total
-            sys_delta = sys_cur - sys_pre
-            if cpu_delta > 0 and sys_delta > 0:
-                cpu_pct = round((cpu_delta / sys_delta) * online * 100, 1)
-            ram_bytes = (d.get("memory_stats") or {}).get("usage") or 0
-            ram_mb = round(ram_bytes / (1024 * 1024), 1) if ram_bytes else None
-            return cid, {"cpu_pct": cpu_pct, "ram_mb": ram_mb}
-        except Exception as exc:
-            log.debug(f"[container-stats] {cid[:12]} failed: {exc}")
-            return cid, {}
-
-    # INT-030 + INT-030-FOLLOWUP (I-3): use the module-level singleton
-    # executor. as_completed with an outer wallclock budget means a single
-    # hung container can't consume the whole window — partial results land
-    # in the cache and missing entries render as "—" in the UI.
-    # INT-030 + INT-030-FOLLOWUP-2 (review found this raised TimeoutError when
-    # any future hadn't completed by the deadline, surfacing as HTTP 500).
-    # Fix: wrap as_completed in a try/except for TimeoutError so partial
-    # results are returned cleanly. Using concurrent.futures.wait with
-    # FIRST_COMPLETED is even safer — it returns done/not-done sets without
-    # raising on incomplete futures.
-    out = {cid: {} for cid in ids}
-    futures = {_STATS_EXECUTOR.submit(_one, cid): cid for cid in ids}
-    budget = 5.0   # outer wallclock budget across all containers
-    try:
-        done, not_done = _cf.wait(list(futures.keys()), timeout=budget,
-                                  return_when=_cf.ALL_COMPLETED)
-    except Exception as exc:
-        log.debug(f"[container-stats] wait error: {exc}")
-        done, not_done = set(), set(futures.keys())
-    for fut in done:
-        try:
-            cid, stats = fut.result(timeout=0.1)
-            out[cid] = stats
-        except Exception as exc:
-            log.debug(f"[container-stats] future failed: {exc}")
-    # Cancel still-pending futures so they don't pollute the singleton.
-    for fut in not_done:
-        try: fut.cancel()
-        except Exception: pass
-    _container_stats_cache["ts"]    = now
-    _container_stats_cache["by_id"] = out
-    return out
+from .docker_helpers import (  # noqa: E402
+    _DOCKER_HOST,
+    _docker_request,
+    _resolve_compose_project,
+    _collect_container_stats,
+    _container_stats_cache,
+    _CONTAINER_STATS_TTL_S,
+    _STATS_EXECUTOR,
+)
+from .audit_log import (  # noqa: E402
+    _write_audit_log_standalone,
+    _audit_v3,
+)
+from .trade_utils import (  # noqa: E402
+    _parse_trade_ts,
+    _normalize_trade_direction,
+    _trade_qty,
+    _filter_live_truth_open_trades,
+    _best_pair,
+    _worst_pair,
+)
+from .background import (  # noqa: E402
+    _heartbeat_monitor,
+    _db_change_broadcaster,
+    _reap_stale_pg_commands,
+    _start_background_threads,
+)
+from .helpers import (  # noqa: E402
+    _seed_nui_metadata_baseline,
+    _apply_unmanaged_status_for_stopped_strategies,
+)
 
 
 # container/{name}/restart + /stop admin endpoints carved into routers/admin.py (A3.T1.2).
