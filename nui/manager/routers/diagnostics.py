@@ -1,0 +1,468 @@
+"""Diagnostics router — A3.T1.7+ chunk 5 carve (AUD-002, LD-5).
+
+Owns 8 read-only diagnostic endpoints previously colocated in manager.py:
+
+  GET /api/v1/account-state
+  GET /api/v1/adapter-config
+  GET /api/v1/component-state
+  GET /api/v1/component-health
+  GET /api/v1/quotes
+  GET /api/v1/regime
+  GET /api/v1/instrument-status
+  GET /api/v1/stats
+
+Per canonical plan §4.4.1 (manager.py ≤ 800 LoC target).
+
+Late-binding pattern: all heavy lookups go through
+``from nui.manager import manager as _mgr`` inside handler bodies.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Optional
+
+import psycopg2.extras
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
+
+from nui.manager.auth import security, _SESSION_COOKIE
+
+router = APIRouter(prefix="/api/v1", tags=["diagnostics"])
+
+
+def _require_authed_local(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    from nui.manager import manager as _mgr
+    return _mgr._require_authed(credentials=credentials, session_token=session_token)
+
+
+def _iso_string(value) -> Optional[str]:
+    """Best-effort ISO8601 stringification for tz-aware datetimes."""
+    if value is None:
+        return None
+    try:
+        return value.isoformat()
+    except Exception:
+        return str(value)
+
+
+@router.get("/account-state")
+def get_account_state(_=Depends(_require_authed_local)):
+    """Return latest account state data published by strategies.
+
+    Reads ``account_*`` metadata keys written by strategies via
+    NautilusUIClient.report_account_state().
+    """
+    from nui.manager import manager as _mgr
+    with _mgr.get_db() as db:
+        rows = db.execute(
+            "SELECT strategy_id, key, value, updated_at FROM metadata "
+            "WHERE key LIKE 'account_%'"
+        ).fetchall()
+    result: dict = {}
+    for r in rows:
+        sid = r["strategy_id"]
+        if sid not in result:
+            result[sid] = {}
+        key = r["key"].replace("account_", "", 1)
+        try:
+            result[sid][key] = json.loads(r["value"])
+        except (json.JSONDecodeError, TypeError):
+            result[sid][key] = r["value"]
+        result[sid]["_updated_at"] = r["updated_at"]
+    return {"strategies": result}
+
+
+@router.get("/adapter-config")
+def get_adapter_config(
+    strategy: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Return adapter configuration published by strategies (AL-P3-ADPT-001).
+
+    Reads adapter_* stat rows from portfolio_stats and decodes numeric codes
+    to human-readable account_type / oms_type strings.
+    """
+    from nui.manager import manager as _mgr
+    try:
+        sql = (
+            "SELECT DISTINCT ON (strategy_id, stat_name) "
+            "strategy_id, stat_name, stat_value, created_at "
+            "FROM portfolio_stats WHERE stat_name LIKE 'adapter_%'"
+        )
+        params: tuple = ()
+        if strategy:
+            sql += " AND strategy_id = ?"
+            params = (strategy,)
+        sql += " ORDER BY strategy_id, stat_name, created_at DESC"
+        with _mgr.get_db() as db:
+            rows = db.execute(sql, params).fetchall()
+        raw_by_sid: dict = {}
+        for r in rows:
+            sid = r["strategy_id"]
+            if sid not in raw_by_sid:
+                raw_by_sid[sid] = {}
+            val = r["stat_value"]
+            fval = float(val) if val is not None else 0.0
+            raw_by_sid[sid][r["stat_name"]] = 0.0 if fval != fval else fval
+        result = {
+            sid: {
+                "account_type": _mgr._ADPT_ACCT_CODES.get(raw.get("adapter_account_type_code"), "unknown"),
+                "oms_type":     _mgr._ADPT_OMS_CODES.get(raw.get("adapter_oms_type_code"), "unknown"),
+                "rate_per_sec": raw.get("adapter_rate_per_sec", 0.0),
+            }
+            for sid, raw in raw_by_sid.items()
+        }
+        return {"strategies": result}
+    except Exception as exc:
+        _mgr.log.error(f"[ADPT] adapter-config query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Adapter config query failed")
+
+
+@router.get("/component-state")
+def get_component_state(
+    component_id: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=1000),
+    _=Depends(_require_authed_local),
+):
+    """Return component state transitions from PG (AL-P2-ARCH-002)."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = "SELECT * FROM component_state_log WHERE 1=1"
+                params: list = []
+                if component_id:
+                    sql += " AND component_id = %s"
+                    params.append(component_id)
+                if state:
+                    sql += " AND state = %s"
+                    params.append(state.upper())
+                sql += " ORDER BY created_at DESC LIMIT %s"
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"transitions": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[COMPONENT] state query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Component state query failed")
+
+
+@router.get("/component-health")
+def get_component_health(_=Depends(_require_authed_local)):
+    """Return latest state per component (AL-P2-ARCH-002)."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("""
+                    SELECT DISTINCT ON (component_id)
+                        component_id, component_type, state, trader_id,
+                        ts_event, created_at
+                    FROM component_state_log
+                    ORDER BY component_id, created_at DESC
+                """)
+                rows = cur.fetchall()
+
+        _severity_map = {
+            "PRE_INITIALIZED": "grey", "READY": "blue", "STARTING": "blue",
+            "RUNNING": "green", "STOPPING": "blue", "STOPPED": "grey",
+            "RESUMING": "blue", "RESETTING": "blue", "DISPOSING": "grey",
+            "DISPOSED": "grey", "DEGRADING": "yellow", "DEGRADED": "yellow",
+            "FAULTING": "red", "FAULTED": "red",
+        }
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["severity"] = _severity_map.get(d["state"], "grey")
+            result.append(d)
+        return {"components": result}
+    except Exception as exc:
+        _mgr.log.error(f"[COMPONENT] health query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Component health query failed")
+
+
+@router.get("/quotes")
+def get_quotes(
+    instrument_id: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Return latest quote snapshots (AL-P2-DATA-001/007)."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                if instrument_id:
+                    cur.execute(
+                        "SELECT * FROM quote_snapshots WHERE instrument_id = %s",
+                        (instrument_id,),
+                    )
+                else:
+                    cur.execute("SELECT * FROM quote_snapshots ORDER BY updated_at DESC")
+                rows = cur.fetchall()
+        return {"quotes": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[QUOTES] query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Quotes query failed")
+
+
+@router.get("/regime")
+def get_btc_regime(_=Depends(_require_authed_local)):
+    """
+    BTC regime snapshot for the Portfolio BTC regime panel (NUI V2).
+
+    Source of truth: PG market data tables (candles / candles_5m).
+    Intentionally defensive — if required tables/data are missing it
+    returns an "unknown" regime rather than raising, so the UI can keep
+    rendering other live data.
+    """
+    from nui.manager import manager as _mgr
+    pg = _mgr._pg_marketdata_conn or _mgr._pg_conn
+    if pg is None:
+        return {
+            "state": "—",
+            "stateLabel": "PG not configured",
+            "btcPrice": 0.0,
+            "btcSma200": 0.0,
+            "atrRank": 0.0,
+            "volThreshold": 0.0,
+            "longMult": 0.0,
+            "shortMult": 0.0,
+            "asOf": int(time.time() * 1000),
+            "history": [],
+        }
+
+    btc_symbol = (os.environ.get("NAUTILUS_UI_BTC_SYMBOL") or "BTCUSDT").strip().upper()
+    btc_symbol_candidates = [btc_symbol]
+    if btc_symbol.endswith("USDT") and len(btc_symbol) > 4:
+        btc_symbol_candidates.append(btc_symbol[:-4])
+    elif btc_symbol == "BTC":
+        btc_symbol_candidates.append("BTCUSDT")
+    btc_symbol_candidates = list(dict.fromkeys(btc_symbol_candidates))
+    venue = (os.environ.get("NAUTILUS_UI_BTC_VENUE") or "BINANCE").strip().upper()
+
+    btc_price = 0.0
+    sma200 = 0.0
+    as_of_ms = int(time.time() * 1000)
+
+    try:
+        with pg.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                for symbol in btc_symbol_candidates:
+                    cur.execute(
+                        "SELECT ts, close FROM candles_5m WHERE symbol=%s AND venue=%s ORDER BY ts DESC LIMIT 1",
+                        (symbol, venue),
+                    )
+                    row = cur.fetchone()
+                    if row and row[1] is not None:
+                        btc_price = float(row[1])
+                        if row[0] is not None:
+                            as_of_ms = int(row[0].timestamp() * 1000)
+                        break
+
+                if btc_price <= 0:
+                    for symbol in btc_symbol_candidates:
+                        cur.execute(
+                            "SELECT ts, close FROM candles WHERE symbol=%s AND venue=%s AND timeframe='1d' ORDER BY ts DESC LIMIT 1",
+                            (symbol, venue),
+                        )
+                        row = cur.fetchone()
+                        if row and row[1] is not None:
+                            btc_price = float(row[1])
+                            if row[0] is not None:
+                                as_of_ms = int(row[0].timestamp() * 1000)
+                            break
+
+                for symbol in btc_symbol_candidates:
+                    cur.execute(
+                        "SELECT close FROM candles WHERE symbol=%s AND venue=%s AND timeframe='1d' ORDER BY ts DESC LIMIT 200",
+                        (symbol, venue),
+                    )
+                    closes = [float(r[0]) for r in cur.fetchall() if r and r[0] is not None]
+                    if len(closes) >= 200:
+                        sma200 = sum(closes[:200]) / 200.0
+                        break
+    except Exception as exc:
+        _mgr.log.warning(f"[REGIME] BTC regime query failed (symbols={btc_symbol_candidates}, venue={venue}): {exc}")
+
+    state_labels = {
+        "A": "State A (Bull + Stable)",
+        "B": "State B (Bull + Vol)",
+        "C": "State C (Bear + Stable)",
+        "D": "State D (Bear + Vol)",
+    }
+    state = "—"
+    label = "Loading…"
+    long_mult = 0.0
+    short_mult = 0.0
+    history: list = []
+    try:
+        with _mgr.get_db() as db:
+            latest = db.execute(
+                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            if latest:
+                state = str(latest["state"] or "—")
+                long_mult = float(latest["long_mult"] or 0.0)
+                short_mult = float(latest["short_mult"] or 0.0)
+                label = state_labels.get(state, f"State {state}")
+            cycle_rows = db.execute(
+                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "ORDER BY ts DESC LIMIT 12"
+            ).fetchall()
+            history = [
+                {
+                    "state": str(r["state"] or "—"),
+                    "long":  float(r["long_mult"] or 0.0),
+                    "short": float(r["short_mult"] or 0.0),
+                    "t":     _iso_string(r["ts"]) if r.get("ts") is not None else None,
+                }
+                for r in reversed(cycle_rows)
+            ]
+    except Exception as exc:
+        _mgr.log.warning(f"[REGIME] regime_log read failed: {exc}")
+
+    if state == "—" and btc_price > 0 and sma200 > 0:
+        if btc_price >= sma200:
+            state = "A"
+            label = state_labels["A"]
+        else:
+            state = "D"
+            label = state_labels["D"]
+
+    atr_rank = 0.0
+    vol_threshold = 0.6
+    try:
+        with pg.connection() as pg_conn:
+            with pg_conn.cursor() as cur:
+                for symbol in btc_symbol_candidates:
+                    cur.execute(
+                        "SELECT high, low, close FROM candles WHERE symbol=%s AND venue=%s "
+                        "AND timeframe='1d' ORDER BY ts DESC LIMIT 115",
+                        (symbol, venue),
+                    )
+                    rows = cur.fetchall()
+                    if len(rows) < 30:
+                        continue
+                    closes = [float(r[2]) for r in rows if r and r[2] is not None]
+                    highs = [float(r[0]) for r in rows if r and r[0] is not None]
+                    lows = [float(r[1]) for r in rows if r and r[1] is not None]
+                    if len(closes) < 30 or len(highs) != len(closes) or len(lows) != len(closes):
+                        continue
+                    trs = []
+                    for i in range(len(closes) - 1):
+                        h, l, prev_c = highs[i], lows[i], closes[i + 1]
+                        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
+                    if len(trs) < 14:
+                        continue
+                    atr_series = []
+                    atr = sum(trs[:14]) / 14.0
+                    atr_series.append(atr)
+                    for tr in trs[14:114]:
+                        atr = (atr * 13 + tr) / 14.0
+                        atr_series.append(atr)
+                    if not atr_series:
+                        continue
+                    current_atr = atr_series[0]
+                    sorted_window = sorted(atr_series)
+                    pos = sum(1 for v in sorted_window if v < current_atr)
+                    atr_rank = pos / float(len(sorted_window))
+                    break
+    except Exception as exc:
+        _mgr.log.warning(f"[REGIME] ATR rank computation failed: {exc}")
+
+    return {
+        "state": state,
+        "stateLabel": label,
+        "btcPrice": btc_price,
+        "btcSma200": sma200,
+        "atrRank": atr_rank,
+        "volThreshold": vol_threshold,
+        "longMult": long_mult,
+        "shortMult": short_mult,
+        "asOf": as_of_ms,
+        "history": history,
+    }
+
+
+@router.get("/instrument-status")
+def get_instrument_status(
+    instrument_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    _=Depends(_require_authed_local),
+):
+    """Return instrument status events (AL-P2-DATA-004)."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = "SELECT * FROM instrument_status_log WHERE 1=1"
+                params: list = []
+                if instrument_id:
+                    sql += " AND instrument_id = %s"
+                    params.append(instrument_id)
+                sql += " ORDER BY created_at DESC LIMIT %s"
+                params.append(limit)
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        return {"events": [dict(r) for r in rows]}
+    except Exception as exc:
+        _mgr.log.error(f"[INSTRUMENT] status query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Instrument status query failed")
+
+
+@router.get("/stats")
+def get_portfolio_stats(
+    strategy: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Return latest portfolio statistics per strategy (AL-P2-STAT-001/002)."""
+    from nui.manager import manager as _mgr
+    try:
+        sql = (
+            "SELECT DISTINCT ON (strategy_id, stat_name, currency) "
+            "strategy_id, stat_name, stat_value, currency, ts_calculated, created_at "
+            "FROM portfolio_stats"
+        )
+        params: tuple = ()
+        if strategy:
+            sql += " WHERE strategy_id = ?"
+            params = (strategy,)
+        sql += " ORDER BY strategy_id, stat_name, currency, created_at DESC"
+        with _mgr.get_db() as db:
+            rows = db.execute(sql, params).fetchall()
+
+        result: dict = {}
+        for r in rows:
+            sid = r["strategy_id"]
+            if sid not in result:
+                result[sid] = {"returns_stats": {}, "pnl_stats": {}}
+            val = r["stat_value"]
+            fval = float(val) if val is not None else None
+            stat = {"value": None if (fval is not None and fval != fval) else fval, "calculated_at": str(r["created_at"])}
+            if r["currency"]:
+                key = f"{r['stat_name']}_{r['currency']}"
+                result[sid]["pnl_stats"][key] = stat
+            else:
+                result[sid]["returns_stats"][r["stat_name"]] = stat
+
+        return {"strategies": result}
+    except Exception as exc:
+        _mgr.log.error(f"[STATS] query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Portfolio stats query failed")

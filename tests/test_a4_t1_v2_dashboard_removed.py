@@ -23,6 +23,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UI_ASSETS = REPO_ROOT / "nui" / "manager" / "ui_assets.py"
 MANAGER_PY = REPO_ROOT / "nui" / "manager" / "manager.py"
+DASHBOARD_ROUTER = REPO_ROOT / "nui" / "manager" / "routers" / "dashboard.py"
 
 
 def _ui_text() -> str:
@@ -31,6 +32,14 @@ def _ui_text() -> str:
 
 def _manager_text() -> str:
     return MANAGER_PY.read_text()
+
+
+def _dashboard_router_text() -> str:
+    """Return routers/dashboard.py contents, or empty string if it doesn't
+    exist (pre-A3.T1.7+ chunk 3)."""
+    if DASHBOARD_ROUTER.is_file():
+        return DASHBOARD_ROUTER.read_text()
+    return ""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -125,16 +134,37 @@ def test_dispatcher_still_returns_v3():
 
 
 def test_v3_root_endpoint_still_registered():
-    """The ``/`` route handler must still be in manager.py."""
-    text = _manager_text()
-    # Both `@app.get("/")` (single-quoted or double) and the handler that
-    # calls _get_dashboard_html must exist.
-    assert re.search(r"""@app\.get\(\s*['"]/['"]""", text), (
-        "manager.py no longer registers the `/` root dashboard endpoint."
+    """The ``/`` route handler must still serve the V3 dashboard.
+
+    Post A3.T1.7+ chunk 3 carve, the endpoint lives in
+    ``nui/manager/routers/dashboard.py`` instead of manager.py. Either
+    location is acceptable; both must end up serving the live dashboard.
+    """
+    manager_text = _manager_text()
+    dashboard_text = _dashboard_router_text()
+    # `/` route may be declared via @app.get("/") (manager.py) or
+    # @<router>.get("/") (routers/dashboard.py).
+    app_pattern = re.compile(r"""@app\.get\(\s*['"]/['"]""")
+    router_pattern = re.compile(r"""@\w+_?router\.get\(\s*['"]/['"]""")
+    has_app = bool(app_pattern.search(manager_text))
+    has_router = bool(router_pattern.search(dashboard_text))
+    assert has_app or has_router, (
+        "Neither manager.py nor routers/dashboard.py registers the `/` "
+        "root dashboard endpoint."
     )
-    assert "_get_dashboard_html()" in text, (
-        "manager.py no longer calls _get_dashboard_html() — the live "
-        "dashboard would have been deleted alongside V2."
+    if has_router:
+        # When the route lives in the router file, manager.py must include it.
+        assert re.search(
+            r"from\s+\.routers\.dashboard\s+import\s+.*root_router",
+            manager_text,
+        ), (
+            "routers/dashboard.py registers `/` but manager.py does not "
+            "include the router — the live dashboard would 404."
+        )
+    # Either file must still call _get_dashboard_html() (or _mgr._get_dashboard_html()).
+    assert "_get_dashboard_html()" in manager_text or "_get_dashboard_html()" in dashboard_text, (
+        "Nothing calls _get_dashboard_html() — the live dashboard would "
+        "have been deleted alongside V2."
     )
 
 

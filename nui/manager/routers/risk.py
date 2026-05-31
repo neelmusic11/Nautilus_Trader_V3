@@ -1,0 +1,318 @@
+"""Risk router — A3.T1.7+ chunk 4 carve (AUD-002, LD-5).
+
+Owns the 5 ``/api/v1/risk*`` endpoints previously colocated in manager.py:
+
+  GET /api/v1/risk-status
+  GET /api/v1/risk/rejections
+  GET /api/v1/risk/funding
+  GET /api/v1/risk/rate-utilization
+  GET /api/v1/risk/max-notionals
+
+Per canonical plan §4.4.1 (manager.py ≤ 800 LoC target).
+
+Late-binding pattern: all heavy lookups go through
+``from nui.manager import manager as _mgr`` inside handler bodies so the
+module loads without circular dependency on the (still loading) parent.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+import psycopg2.extras
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
+
+from nui.manager.auth import security, _SESSION_COOKIE
+
+router = APIRouter(prefix="/api/v1", tags=["risk"])
+
+
+def _require_authed_local(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    from nui.manager import manager as _mgr
+    return _mgr._require_authed(credentials=credentials, session_token=session_token)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AL-P2-ACCT-003: RiskEngine rate utilization display
+# ─────────────────────────────────────────────────────────────────────────────
+
+_RATE_STAT_NAMES = frozenset({
+    "submit_rate_limit", "submit_rate_interval_secs", "submit_rate_recv_count",
+    "submit_rate_sent_count", "submit_rate_qsize", "submit_rate_is_limiting",
+    "modify_rate_limit", "modify_rate_interval_secs", "modify_rate_recv_count",
+    "modify_rate_sent_count", "modify_rate_qsize", "modify_rate_is_limiting",
+})
+_RATE_INT_FIELDS = frozenset({"limit", "recv_count", "sent_count", "qsize"})
+
+
+def _coerce_rate_field(field: str, value: float):
+    if field == "is_limiting":
+        return bool(value)
+    if field in _RATE_INT_FIELDS:
+        return int(value)
+    return value
+
+
+# AL-P2-RISK-003 — max-notionals
+_MAX_NOTIONAL_PREFIX = "max_notional_"
+
+
+@router.get("/risk-status")
+def get_risk_status(_=Depends(_require_authed_local)):
+    """Aggregate risk engine state across all strategies.
+
+    Reads ``risk_trading_state`` metadata key published by circuit_breaker
+    module on each state change. Returns per-strategy state + overall status.
+    """
+    from nui.manager import manager as _mgr
+    with _mgr.get_db() as db:
+        rows = db.execute(
+            "SELECT strategy_id, value, updated_at FROM metadata "
+            "WHERE key='risk_trading_state'"
+        ).fetchall()
+        dd_rows = db.execute("""
+            SELECT e.strategy_id, e.drawdown_pct, e.equity
+            FROM equity_snapshots e
+            INNER JOIN (
+                SELECT strategy_id, MAX(id) AS max_id
+                FROM equity_snapshots
+                WHERE strategy_id IN (SELECT id FROM strategies)
+                GROUP BY strategy_id
+            ) L ON e.id = L.max_id
+        """).fetchall()
+    dd_map = {r["strategy_id"]: {"drawdown_pct": r["drawdown_pct"], "equity": r["equity"]} for r in dd_rows}
+    strategies = []
+    any_halted = False
+    any_reducing = False
+    for r in rows:
+        state = r["value"] or "UNKNOWN"
+        sid = r["strategy_id"]
+        if state == "HALTED":
+            any_halted = True
+        elif state == "REDUCING":
+            any_reducing = True
+        entry = {
+            "strategy_id": sid,
+            "trading_state": state,
+            "updated_at": r["updated_at"],
+        }
+        if sid in dd_map:
+            entry["drawdown_pct"] = dd_map[sid]["drawdown_pct"]
+            entry["equity"] = dd_map[sid]["equity"]
+        strategies.append(entry)
+    overall = "HALTED" if any_halted else ("REDUCING" if any_reducing else "ACTIVE")
+    return {
+        "overall_state": overall,
+        "strategies": strategies,
+    }
+
+
+@router.get("/risk/rejections")
+def get_risk_rejections(
+    strategy: Optional[str] = Query(default=None),
+    limit:  int = Query(default=50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    _=Depends(_require_authed_local),
+):
+    """Return recent order denials and rejections from PG order_events.
+
+    AL-P2-RISK-001: Rejection history for risk dashboard.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT strategy_id, value FROM metadata WHERE key='nt_strategy_id'"
+                )
+                actor_to_sid = {str(r["value"]): str(r["strategy_id"]) for r in cur.fetchall()}
+                sql = """
+                    SELECT event_type, strategy_id, instrument_id,
+                           client_order_id, reason, side, order_type,
+                           ts_event, created_at
+                    FROM order_events
+                    WHERE event_type IN ('REJECTED', 'DENIED', 'CANCEL_REJECTED', 'MODIFY_REJECTED')
+                """
+                params: list = []
+                if strategy:
+                    sid_to_actor = {v: k for k, v in actor_to_sid.items()}
+                    pg_value = sid_to_actor.get(strategy, strategy)
+                    sql += " AND strategy_id = %s"
+                    params.append(pg_value)
+                sql += " ORDER BY ts_event DESC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+        out = []
+        for r in rows:
+            row = dict(r)
+            actor = row.get("strategy_id")
+            row["strategy_id"] = actor_to_sid.get(str(actor), actor)
+            out.append(row)
+        return {"rejections": out}
+    except Exception as exc:
+        _mgr.log.error(f"[RISK] rejection query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Rejection query failed")
+
+
+@router.get("/risk/funding")
+def get_funding_summary(
+    strategy: Optional[str] = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+    _=Depends(_require_authed_local),
+):
+    """Return funding adjustment summary from PG funding_adjustments.
+
+    AL-P1-POSADJ-001: Funding payment history for PnL decomposition.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cutoff_ns = int((time.time() - days * 86400) * 1e9)
+                sql = """
+                    SELECT strategy_id, instrument_id, position_id,
+                           adjustment_type, pnl_change, ts_event, created_at
+                    FROM funding_adjustments
+                    WHERE ts_event >= %s
+                """
+                params: list = [cutoff_ns]
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                sql += " ORDER BY ts_event DESC LIMIT 500"
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+                total_sql = """
+                    SELECT strategy_id,
+                           SUM(CASE WHEN adjustment_type = 2 THEN pnl_change ELSE 0 END) AS total_funding,
+                           SUM(CASE WHEN adjustment_type = 1 THEN pnl_change ELSE 0 END) AS total_commission,
+                           COUNT(*) AS event_count
+                    FROM funding_adjustments
+                    WHERE ts_event >= %s
+                """
+                total_params: list = [cutoff_ns]
+                if strategy:
+                    total_sql += " AND strategy_id = %s"
+                    total_params.append(strategy)
+                total_sql += " GROUP BY strategy_id"
+                cur.execute(total_sql, total_params)
+                totals = cur.fetchall()
+
+        return {
+            "adjustments": [dict(r) for r in rows],
+            "totals": [dict(r) for r in totals],
+            "days": days,
+        }
+    except Exception as exc:
+        _mgr.log.error(f"[RISK] funding query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Funding query failed")
+
+
+@router.get("/risk/rate-utilization")
+def get_rate_utilization(
+    strategy: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Return RiskEngine order-rate throttler utilization per strategy.
+
+    AL-P2-ACCT-003: Reads latest submit/modify rate stats written by
+    NUIBridgeActor into portfolio_stats.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = """
+                    SELECT DISTINCT ON (strategy_id, stat_name)
+                        strategy_id, stat_name, stat_value, ts_calculated
+                    FROM portfolio_stats
+                    WHERE stat_name = ANY(%s)
+                """
+                params: list = [list(_RATE_STAT_NAMES)]
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                sql += " ORDER BY strategy_id, stat_name, ts_calculated DESC"
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+        result: dict = {}
+        for r in rows:
+            sid = r["strategy_id"]
+            if sid not in result:
+                result[sid] = {"submit": {}, "modify": {}, "ts_calculated": r["ts_calculated"]}
+            name: str = r["stat_name"]
+            for prefix, bucket in (("submit_rate_", "submit"), ("modify_rate_", "modify")):
+                if name.startswith(prefix):
+                    field = name[len(prefix):]
+                    result[sid][bucket][field] = _coerce_rate_field(field, r["stat_value"])
+                    break
+            if r["ts_calculated"] > result[sid]["ts_calculated"]:
+                result[sid]["ts_calculated"] = r["ts_calculated"]
+
+        return {"strategies": result, "count": len(result)}
+    except Exception as exc:
+        _mgr.log.error(f"[RISK] rate utilization query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Rate utilization query failed")
+
+
+@router.get("/risk/max-notionals")
+def get_max_notionals(
+    strategy: Optional[str] = Query(default=None),
+    _=Depends(_require_authed_local),
+):
+    """Return per-instrument max_notional_per_order limits from RiskEngine.
+
+    AL-P2-RISK-003: Reads latest max_notional_{instrument_id} entries written
+    by NUIBridgeActor into portfolio_stats.
+    """
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                sql = """
+                    SELECT DISTINCT ON (strategy_id, stat_name)
+                        strategy_id, stat_name, stat_value, ts_calculated
+                    FROM portfolio_stats
+                    WHERE stat_name LIKE %s
+                """
+                params: list = [f"{_MAX_NOTIONAL_PREFIX}%"]
+                if strategy:
+                    sql += " AND strategy_id = %s"
+                    params.append(strategy)
+                sql += " ORDER BY strategy_id, stat_name, ts_calculated DESC"
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+        result: dict = {}
+        for r in rows:
+            sid = r["strategy_id"]
+            if sid not in result:
+                result[sid] = {"instruments": {}, "ts_calculated": r["ts_calculated"]}
+            iid = r["stat_name"][len(_MAX_NOTIONAL_PREFIX):]
+            result[sid]["instruments"][iid] = r["stat_value"]
+            if r["ts_calculated"] > result[sid]["ts_calculated"]:
+                result[sid]["ts_calculated"] = r["ts_calculated"]
+
+        return {"strategies": result, "count": len(result)}
+    except Exception as exc:
+        _mgr.log.error(f"[RISK] max notionals query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Max notionals query failed")
