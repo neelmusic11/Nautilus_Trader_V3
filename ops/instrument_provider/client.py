@@ -66,7 +66,7 @@ class InstrumentProviderClient:
     def __init__(
         self,
         base_url: str = "http://nt-v3-instrument-provider:8765",
-        timeout_s: float = 5.0,
+        timeout_s: float = 15.0,
         fallback_on_error: bool = True,
         client_cert: Optional[str] = None,
         client_key: Optional[str] = None,
@@ -79,6 +79,18 @@ class InstrumentProviderClient:
         self.client_key = client_key
         self.ca_bundle = ca_bundle
         self._consecutive_failures = 0
+        self._fallback_total = 0  # H4: counter for fallback events
+        # H1 (2026-05-31 audit): refuse to talk to a https:// sidecar
+        # without an explicit pinned CA bundle. Without `verify=`,
+        # `requests` defaults to the system trust store, which lets a
+        # MITM with any CA-signed cert intercept. Fail loud at boot.
+        if self.base_url.startswith("https://") and not self._tls_enabled():
+            raise RuntimeError(
+                f"[instr-client] FATAL §9.6.2: base_url is {self.base_url} "
+                "but mTLS credentials are not configured. Set "
+                "SIDECAR_CLIENT_CERT + SIDECAR_CLIENT_KEY + SIDECAR_CA_BUNDLE "
+                "or switch INSTRUMENT_PROVIDER_URL to http:// for tests."
+            )
         if self._tls_enabled() and not self.base_url.startswith("https://"):
             log.warning(
                 f"[instr-client] mTLS configured but base_url is {self.base_url} "
@@ -93,7 +105,22 @@ class InstrumentProviderClient:
         if self._tls_enabled():
             kwargs["cert"] = (self.client_cert, self.client_key)
             kwargs["verify"] = self.ca_bundle
+        # H1: when neither TLS is configured nor https:// requested,
+        # we fall through to plaintext http:// without TLS — the only
+        # valid use case is local unit tests (constructor enforces this).
         return kwargs
+
+    def _record_fallback(self, reason: str) -> None:
+        """H4 (2026-05-31 audit): track every fallback event so an
+        operator can see when strategies degrade off the mTLS sidecar
+        path. Emits a SECURITY log line + bumps an internal counter
+        exposed via the sidecar metrics scan substrate."""
+        self._fallback_total += 1
+        log.warning(
+            f"[instr-client] SECURITY: sidecar fallback #{self._fallback_total} "
+            f"(reason={reason}); A-6 ≤24/24h budget violated for this call. "
+            "Investigate sidecar health immediately."
+        )
 
     def health(self) -> Optional[dict]:
         """Return sidecar `/health` response or None on error."""
@@ -110,7 +137,12 @@ class InstrumentProviderClient:
         ids: Iterable[str],
         venue: str = "futures",
     ) -> Optional[list[dict]]:
-        """Fetch instrument metadata for the given IDs."""
+        """Fetch instrument metadata for the given IDs.
+
+        Returns the instrument list on success. On error returns None when
+        ``fallback_on_error=True`` (default) — paired with an H4 SECURITY
+        log line so the fallback is visible. Raises when False.
+        """
         ids_csv = ",".join(ids)
         url = f"{self.base_url}/instruments"
         params = {"ids": ids_csv, "venue": venue}
@@ -130,11 +162,18 @@ class InstrumentProviderClient:
         except Exception as exc:
             self._consecutive_failures += 1
             log.warning(
-                f"[instr-client] get_instruments failed (#{self._consecutive_failures} consecutive): {exc}"
+                f"[instr-client] get_instruments failed "
+                f"(#{self._consecutive_failures} consecutive): {exc}"
             )
             if not self.fallback_on_error:
                 raise
+            self._record_fallback(reason=f"{type(exc).__name__}: {exc}")
             return None
+
+    def fallback_count(self) -> int:
+        """Return the number of fallback events since construction.
+        H4: exposed for the sidecar metrics scan substrate."""
+        return self._fallback_total
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -242,19 +242,34 @@ def get_metrics() -> str:
 
 
 def main() -> None:
-    """Entry point — start refresh thread + uvicorn (TLS-aware)."""
+    """Entry point — start refresh thread + uvicorn (TLS-aware).
+
+    §9.6.2 mandates mTLS with no plaintext path admissible. We
+    hard-fail when the three SSL env vars are not all set to
+    non-empty paths. ``SIDECAR_ALLOW_PLAINTEXT=1`` is the only
+    escape hatch — local unit tests only, never production.
+    Closes C3 (2026-05-31 audit).
+    """
     import ssl
     import uvicorn
 
     refresh_thread = threading.Thread(target=_refresh_cache, daemon=True, name="instr-refresh")
     refresh_thread.start()
 
-    # §9.6.2 — mTLS via env vars. All three must be set for TLS to engage;
-    # otherwise we boot plaintext (test/dev only — never production).
     ssl_certfile = os.environ.get("SIDECAR_SSL_CERTFILE", "").strip()
     ssl_keyfile = os.environ.get("SIDECAR_SSL_KEYFILE", "").strip()
     ssl_ca_certs = os.environ.get("SIDECAR_SSL_CA_CERTS", "").strip()
+    allow_plaintext = os.environ.get("SIDECAR_ALLOW_PLAINTEXT", "").strip() == "1"
     tls_enabled = bool(ssl_certfile and ssl_keyfile and ssl_ca_certs)
+
+    if not tls_enabled and not allow_plaintext:
+        log.error(
+            "[startup] FATAL §9.6.2: SIDECAR_SSL_CERTFILE, "
+            "SIDECAR_SSL_KEYFILE, SIDECAR_SSL_CA_CERTS must all be set "
+            "to non-empty paths. Set SIDECAR_ALLOW_PLAINTEXT=1 only for "
+            "local unit tests. Refusing to start without mTLS."
+        )
+        raise SystemExit(2)
 
     if tls_enabled:
         log.info(
@@ -273,9 +288,9 @@ def main() -> None:
         )
     else:
         log.warning(
-            "[startup] sidecar starting on :8765 in PLAINTEXT mode — "
-            "SIDECAR_SSL_CERTFILE/KEYFILE/CA_CERTS not all set. Acceptable "
-            "only for local unit tests; production must use mTLS per §9.6.2."
+            "[startup] sidecar starting on :8765 in PLAINTEXT mode via "
+            "SIDECAR_ALLOW_PLAINTEXT=1 (test/dev only — must NEVER ship "
+            "to production per §9.6.2)."
         )
         uvicorn.run(app, host="0.0.0.0", port=8765, log_level="info")
 

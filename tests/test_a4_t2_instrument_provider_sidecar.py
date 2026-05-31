@@ -29,7 +29,9 @@ import pytest
 
 
 REPO = Path(__file__).resolve().parent.parent
-SIDECAR_DIR = REPO / "ops" / "instrument-provider"
+# B1 (2026-05-31 audit): directory renamed to underscore form so
+# `from ops.instrument_provider...` actually resolves.
+SIDECAR_DIR = REPO / "ops" / "instrument_provider"
 SERVER_PY = SIDECAR_DIR / "server.py"
 CLIENT_PY = SIDECAR_DIR / "client.py"
 DOCKERFILE = SIDECAR_DIR / "Dockerfile"
@@ -161,16 +163,18 @@ def test_client_raises_on_error_when_fallback_disabled() -> None:
 
 # -- Gate 6: docker-compose has the (commented) sidecar service block --
 
-def test_compose_has_commented_sidecar_block() -> None:
+def test_compose_has_live_sidecar_block() -> None:
+    """A-6 live: the instrument-provider service is no longer
+    commented (was a scaffold in PR #33, became live in fdafc36)."""
     src = COMPOSE.read_text(encoding="utf-8")
-    # Block is intentionally commented; check the commented service def
-    # so future re-enable just uncomments rather than re-authoring.
-    assert "instrument-provider:" in src, (
-        "docker-compose.yml must contain `instrument-provider:` service "
-        "block (commented out for scaffold; uncomment to enable)"
+    # Service header is uncommented (zero leading `#` before the key)
+    assert re.search(r"^\s+instrument-provider:\s*$", src, re.MULTILINE), (
+        "docker-compose.yml must contain a LIVE `instrument-provider:` "
+        "service header (no leading `#`)."
     )
-    assert "context: ./ops/instrument-provider" in src, (
-        "compose block must reference the scaffold build context"
+    # B1 (2026-05-31 audit): path uses underscore now.
+    assert "context: ./ops/instrument_provider" in src, (
+        "compose build context must use the underscore form."
     )
     assert "REFRESH_INTERVAL_S" in src, (
         "compose block must declare REFRESH_INTERVAL_S env var"
@@ -203,14 +207,13 @@ def test_dockerfile_has_expected_structure() -> None:
 
 # -- Gate 8: README documents deferred items + rollout sequence --------
 
-def test_readme_documents_deferred_items() -> None:
+def test_readme_documents_required_topics() -> None:
+    """README documents TLS + NS integration + rollout. Post-A-6, the
+    'Deferred' framing no longer applies — the topics are LIVE."""
     src = README.read_text(encoding="utf-8")
     required_topics = [
-        "Deferred to follow-up PRs",
         "TLS",
-        "mutual cert",
         "NS",
-        "Prometheus",
         "rollout",
         "scripts/fleet-restart.sh",  # operational rule
     ]

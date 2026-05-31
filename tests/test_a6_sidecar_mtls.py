@@ -43,8 +43,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SIDECAR_DIR = REPO_ROOT / "secrets" / "sidecar"
 COMPOSE_YML = REPO_ROOT / "docker-compose.yml"
-SERVER_PY = REPO_ROOT / "ops" / "instrument-provider" / "server.py"
-CLIENT_PY = REPO_ROOT / "ops" / "instrument-provider" / "client.py"
+SERVER_PY = REPO_ROOT / "ops" / "instrument_provider" / "server.py"
+CLIENT_PY = REPO_ROOT / "ops" / "instrument_provider" / "client.py"
 STRATEGY_OVERLAYS_DIR = REPO_ROOT / "strategies.d"
 
 _CERTS_PRESENT = SIDECAR_DIR.is_dir() and any(SIDECAR_DIR.glob("*.crt"))
@@ -166,11 +166,15 @@ def test_compose_instrument_provider_service_uncommented():
 
 
 def test_compose_mounts_sidecar_certs():
+    """The sidecar service must read its server cert + CA + server key.
+    Post-B2 audit fix, these are mounted as individual files (NOT the
+    full directory — see test_a6_audit_remediation.py::test_b2_*)."""
     text = COMPOSE_YML.read_text()
-    assert "./secrets/sidecar:/secrets/sidecar:ro" in text, (
-        "docker-compose.yml must bind-mount ./secrets/sidecar into the "
-        "instrument-provider container so it can read its server cert."
-    )
+    for f in ("sidecar_ca.crt", "sidecar_server.crt", "sidecar_server.key"):
+        assert f"./secrets/sidecar/{f}:/secrets/sidecar/{f}:ro" in text, (
+            f"docker-compose.yml must single-file-mount {f} into the "
+            f"instrument-provider container."
+        )
 
 
 def test_compose_passes_ssl_env_to_sidecar():

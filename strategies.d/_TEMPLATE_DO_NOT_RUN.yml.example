@@ -46,7 +46,10 @@ services:
       - ${STRATEGIES_DIR}:/app/strategies:ro
       - ./nui/sdk:/app/sdk:ro
       - ./logs/REPLACE_ME_strategy_name:/app/logs:rw
-      - ./secrets/sidecar:/secrets/sidecar:ro
+      - ./secrets/sidecar/sidecar_ca.crt:/secrets/sidecar/sidecar_ca.crt:ro
+      - ./secrets/sidecar/sidecar_client.crt:/secrets/sidecar/sidecar_client.crt:ro
+      - ./secrets/sidecar/sidecar_client.key:/secrets/sidecar/sidecar_client.key:ro
+      - ./ops:/app/ops:ro
     tmpfs:
       - /tmp:size=64m
       - /app/nui_db:size=16m   # SQLite compat shim

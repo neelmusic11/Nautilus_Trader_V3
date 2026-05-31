@@ -586,7 +586,7 @@ services:
   #   docker compose up -d instrument-provider
   instrument-provider:
     build:
-      context: ./ops/instrument-provider
+      context: ./ops/instrument_provider
       dockerfile: Dockerfile
     image: nt-v3-instrument-provider:latest
     container_name: nt-v3-instrument-provider
@@ -602,11 +602,20 @@ services:
       SIDECAR_SSL_KEYFILE:    "/secrets/sidecar/sidecar_server.key"
       SIDECAR_SSL_CA_CERTS:   "/secrets/sidecar/sidecar_ca.crt"
     volumes:
-      - ./secrets/sidecar:/secrets/sidecar:ro
+      # Sidecar gets the CA cert (to verify clients), server cert+key
+      # (to present its own identity), and a dedicated healthcheck cert
+      # for the curl probe below. It does NOT mount sidecar_ca.key — only
+      # the cert-rotation operator outside the container should have it.
+      - ./secrets/sidecar/sidecar_ca.crt:/secrets/sidecar/sidecar_ca.crt:ro
+      - ./secrets/sidecar/sidecar_server.crt:/secrets/sidecar/sidecar_server.crt:ro
+      - ./secrets/sidecar/sidecar_server.key:/secrets/sidecar/sidecar_server.key:ro
+      - ./secrets/sidecar/sidecar_healthcheck.crt:/secrets/sidecar/sidecar_healthcheck.crt:ro
+      - ./secrets/sidecar/sidecar_healthcheck.key:/secrets/sidecar/sidecar_healthcheck.key:ro
     healthcheck:
-      # Use the locally-pinned CA + client cert to verify the sidecar's
-      # mTLS handshake. Plaintext probes are rejected post-9.6.2.
-      test: ["CMD-SHELL", "curl --silent --fail --cacert /secrets/sidecar/sidecar_ca.crt --cert /secrets/sidecar/sidecar_client.crt --key /secrets/sidecar/sidecar_client.key https://localhost:8765/health || exit 1"]
+      # H3: use a dedicated healthcheck cert (separate from the strategy
+      # client cert) so a compromised sidecar does not gain access to the
+      # strategy-fleet credential. Plaintext probes are rejected per §9.6.2.
+      test: ["CMD-SHELL", "curl --silent --fail --cacert /secrets/sidecar/sidecar_ca.crt --cert /secrets/sidecar/sidecar_healthcheck.crt --key /secrets/sidecar/sidecar_healthcheck.key https://localhost:8765/health || exit 1"]
       interval: 30s
       timeout: 5s
       start_period: 10s

@@ -31,9 +31,19 @@ CLIENT_VALIDITY_DAYS=1825
 CA_SUBJECT="/CN=NT-V3 sidecar CA"
 SERVER_SUBJECT="/CN=instrument-provider"
 CLIENT_SUBJECT="/CN=strategy-client"
+HEALTHCHECK_SUBJECT="/CN=sidecar-healthcheck"
 
-# Subject Alternative Names for the server cert (docker network names + IP).
-SERVER_SAN="DNS:nt-v3-instrument-provider,DNS:instrument-provider,DNS:localhost,IP:127.0.0.1"
+# Subject Alternative Names for the server cert.
+# H2 (2026-05-31 audit): default to docker-service names only. The
+# localhost/127.0.0.1 SAN was dropped because a same-host attacker holding
+# the server private key could otherwise spoof the sidecar from loopback.
+# For local dev, set SIDECAR_DEV_SAN=1 to opt back into the loopback names.
+if [[ "${SIDECAR_DEV_SAN:-0}" == "1" ]]; then
+  SERVER_SAN="DNS:nt-v3-instrument-provider,DNS:instrument-provider,DNS:localhost,IP:127.0.0.1"
+  echo -e "\033[0;33m[warn]\033[0m SIDECAR_DEV_SAN=1 → adding localhost + 127.0.0.1 to server SAN (dev only)"
+else
+  SERVER_SAN="DNS:nt-v3-instrument-provider,DNS:instrument-provider"
+fi
 
 GRN='\033[0;32m'; YEL='\033[0;33m'; BLU='\033[0;34m'; RST='\033[0m'
 log() { echo -e "${BLU}[sidecar-certs]${RST} $*"; }
@@ -103,6 +113,32 @@ if write_or_skip "$CERTS_DIR/sidecar_client.crt"; then
   chmod 600 "$CERTS_DIR/sidecar_client.key"
   chmod 644 "$CERTS_DIR/sidecar_client.crt"
   ok "Wrote client cert + key"
+fi
+
+# ── 4. Healthcheck cert (sidecar's own probe; separate from strategy client) ─
+# H3 (2026-05-31 audit): the sidecar's docker-compose healthcheck must not
+# present the strategy client cert — if the sidecar is compromised, the
+# attacker would gain the credential used by every strategy. Mint a
+# dedicated healthcheck cert (same CA so the sidecar accepts it) so the
+# strategy client cert never lives inside the sidecar container.
+if write_or_skip "$CERTS_DIR/sidecar_healthcheck.crt"; then
+  openssl req -new -nodes -newkey rsa:2048 \
+    -keyout "$CERTS_DIR/sidecar_healthcheck.key" \
+    -out    "$CERTS_DIR/sidecar_healthcheck.csr" \
+    -subj   "$HEALTHCHECK_SUBJECT" \
+    >/dev/null 2>&1
+
+  openssl x509 -req -in "$CERTS_DIR/sidecar_healthcheck.csr" \
+    -CA       "$CERTS_DIR/sidecar_ca.crt" \
+    -CAkey    "$CERTS_DIR/sidecar_ca.key" \
+    -CAcreateserial \
+    -out      "$CERTS_DIR/sidecar_healthcheck.crt" \
+    -days     "$CLIENT_VALIDITY_DAYS" \
+    >/dev/null 2>&1
+  rm -f "$CERTS_DIR/sidecar_healthcheck.csr"
+  chmod 600 "$CERTS_DIR/sidecar_healthcheck.key"
+  chmod 644 "$CERTS_DIR/sidecar_healthcheck.crt"
+  ok "Wrote healthcheck cert + key"
 fi
 
 # Drop the CA private key permission down: only the cert-rotation operator
