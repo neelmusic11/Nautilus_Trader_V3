@@ -123,12 +123,21 @@ _last_cdc_fail_alert_ts: float = 0.0
 _last_cdc_fail_cursor: dict[str, int] = {"acked": 0, "failed": 0}
 
 # Redis disk-growth alert (3.1.15+): NT-core's RedisMessageBusDatabase
-# autotrim is configured for 60min retention. AOF rewrite can transiently
-# balloon disk during snapshotting; long-running translator outages would
-# defeat the autotrim. Alert when used_memory_dataset crosses thresholds
-# so disk-fill never silently degrades the cluster.
-_REDIS_MEM_WARN_BYTES = int(os.environ.get("REDIS_MEM_WARN_BYTES", str(512 * 1024 * 1024)))   # 512 MiB
-_REDIS_MEM_CRIT_BYTES = int(os.environ.get("REDIS_MEM_CRIT_BYTES", str(1024 * 1024 * 1024)))  # 1 GiB
+# autotrim is configured per-strategy. AOF rewrite can transiently balloon
+# disk during snapshotting; long-running translator outages would defeat
+# the autotrim. Alert when used_memory_dataset crosses thresholds so
+# disk-fill never silently degrades the cluster.
+#
+# 2026-05-31 thresholds (operator request after sidecar smoke gate):
+#   WARN raised 512 MiB → 1.5 GiB (was constantly tripped — fleet steady
+#     state runs ~945 MiB today, dominated by S4/S5 per-instrument streams).
+#   CRIT raised 1 GiB → 1.8 GiB (200 MiB cushion below maxmemory=2 GiB so
+#     we get a Telegram alert BEFORE the noeviction policy starts dropping
+#     writes).
+# To restore the old thresholds for a noisy testbed: set
+#   REDIS_MEM_WARN_BYTES=536870912  REDIS_MEM_CRIT_BYTES=1073741824
+_REDIS_MEM_WARN_BYTES = int(os.environ.get("REDIS_MEM_WARN_BYTES", str(1536 * 1024 * 1024)))  # 1.5 GiB
+_REDIS_MEM_CRIT_BYTES = int(os.environ.get("REDIS_MEM_CRIT_BYTES", str(1843 * 1024 * 1024)))  # 1.8 GiB
 _REDIS_MEM_COOLDOWN_SECS = int(os.environ.get("REDIS_MEM_COOLDOWN_SECS", "1800"))
 _last_redis_mem_alert_ts: float = 0.0
 _last_redis_mem_severity: str | None = None  # tracks WARN→CRIT transitions
