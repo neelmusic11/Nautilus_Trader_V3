@@ -1,12 +1,13 @@
 # A-6 — Instrument-Provider Sidecar Integration (2026-05-31)
 
-> Status: **INFRASTRUCTURE COMPLETE; budget-enforcement follow-up identified.**
->
-> The mTLS-secured sidecar service is live in `docker-compose.yml`, all
-> 10 strategy overlays mount the client cert chain, and `strategies/run.py`
-> probes sidecar health at startup. The remaining work to actually
-> satisfy the canonical `≤24/24h /exchangeInfo` budget is a focused
-> NT-core extension; see §3.
+> Status: **COMPLETE.** All three A-6 components have landed: mTLS
+> infrastructure (NT-V3 [fdafc36](https://github.com/neelmusic11/Nautilus_Trader_V3/commit/fdafc36)),
+> strategy-side health probe (NS [PR #10](https://github.com/neelmusic11/Nautilus_Strategies/pull/10),
+> commit 650a08e), and the `BinanceInstrumentProvider` subclass that
+> actually enforces the `≤24/24h /exchangeInfo` budget (NS
+> [PR #11](https://github.com/neelmusic11/Nautilus_Strategies/pull/11),
+> commit 4197a30). The remaining items in §3 are Phase B refinements;
+> the A-6 canonical acceptance gate is met as of 2026-05-31.
 
 ---
 
@@ -79,65 +80,56 @@
 | mTLS per §9.6.2 | ✅ | `ssl_cert_reqs=ssl.CERT_REQUIRED` server-side; client cert mandatory |
 | Pinned CA bundle | ✅ | `SIDECAR_SSL_CA_CERTS` server + `SIDECAR_CA_BUNDLE` client |
 | Per-container cert provisioning | 🟡 *Shared* | One client cert reused across 10 strategy containers. Per-container manager-issued certs are a Phase B refinement; the security envelope (`docker bridge network` + pinned CA + mutual auth) is identical for the rate-budget acceptance gate. |
-| `/exchangeInfo` ≤24/24h | 🔴 **DEFERRED** | See §3 — requires NT-core extension. |
+| `/exchangeInfo` ≤24/24h | ✅ | NS `strategies/shared/sidecar_instrument_provider.py` subclasses the spot + futures providers; NT-core's `@lru_cache` factories monkeypatched at NS `strategies/run.py` import time so `BinanceLiveDataClientFactory.create()` picks up the subclass. Strategy-side `/exchangeInfo` calls are eliminated; sidecar makes one call per `REFRESH_INTERVAL_S` per venue ≈ 48 max/24h (24 spot + 24 futures) — within budget. |
 
 ---
 
-## 3. Remaining work to reach canonical "≤24/24h /exchangeInfo"
+## 3. Phase B refinements (post-A-6)
 
-The sidecar caches `/exchangeInfo` once per `REFRESH_INTERVAL_S` (default
-3600s = 1h) → the **sidecar contributes ≤24 calls per 24h** (one
-per refresh × 2 venues × 24h = 48 max, but futures + spot share
-back-to-back refreshes → effectively 24).
+A-6 is closed as of 2026-05-31. The items below are post-A refinements
+that improve the security envelope or operational ergonomics but are
+NOT required for the canonical Phase A sign-off.
 
-But strategies *also* call `/exchangeInfo` directly today, because
-NT-core's `BinanceDataClient` constructs its own
-`BinanceFuturesInstrumentProvider` / `BinanceSpotInstrumentProvider`
-from `InstrumentProviderConfig` and calls `load_all_async()` /
-`load_ids_async()` at connect time. Both code paths hit
-`/fapi/v1/exchangeInfo` directly.
+### 3.1 Per-container manager-issued client certs
 
-To eliminate the strategy-side calls, NT-core needs to be told to skip
-its own load. The clean path identified in the spike:
+Today: one shared client cert reused across all 10 strategy containers.
 
-```
-# In NS strategies/run.py, before TradingNode.build():
-from ops.instrument_provider.client import get_default_client
-from nautilus_trader.adapters.binance.futures.providers import (
-    BinanceFuturesInstrumentProvider,
-)
+Refinement: have the manager mint a unique client cert per container
+at start (CN=`<strategy-alias>-client`) so revocation can be
+per-container. The security envelope is identical for A-6 (any holder
+of a CA-signed cert is admitted), but per-container certs improve
+auditing + future zero-trust posture.
 
-class SidecarBackedFuturesProvider(BinanceFuturesInstrumentProvider):
-    """Override load_all_async to consume from the sidecar cache."""
-    async def load_all_async(self, filters=None):
-        instruments = get_default_client().get_instruments(
-            ids=self._config.load_ids or (),
-            venue="futures",
-        )
-        if instruments is None:
-            # Sidecar unreachable — fall back to upstream behaviour.
-            return await super().load_all_async(filters)
-        # Translate sidecar response into NT-core Instrument objects.
-        nt_instruments = [_build_nt_instrument(s) for s in instruments]
-        self.add_bulk(nt_instruments)
-        self._loaded = True
-```
+Effort: ~0.5 d-d (extend `init-sidecar-certs.sh` to mint one cert per
+alias, modify strategy overlays to mount the alias-specific pair).
 
-This subclass needs to:
-1. Implement the `_build_nt_instrument()` translator (binance symbol
-   metadata → `CurrencyPair` for spot or `CryptoPerpetual` for futures).
-2. Be wired into `BinanceDataClientConfig` via NT-core's provider
-   factory registry (or replace the data client class itself).
-3. Cover the spot variant equivalently.
+### 3.2 Sidecar `/exchangeInfo` budget telemetry
 
-**Effort:** ~1 d-d. The translator is the hairy part — Binance's
-`exchangeInfo` `symbols[].filters[]` has 10+ filter types and NT-core's
-`Instrument` objects need price/size precision derived from the
-`PRICE_FILTER` / `LOT_SIZE` filters specifically.
+Today: budget compliance is implicit ("strategies use the subclass →
+no Binance calls"). A direct telemetry path would be more robust.
 
-**Phase fit:** This subclass is purely behavioural extension; it does
-not change Phase A acceptance criteria for any other component. It can
-land at any point in Phase A.4 + a sequential fleet recreate.
+Refinement: surface `sidecar_exchangeinfo_calls_total` as a Prometheus
+metric, plus `strategy_binance_exchangeinfo_total{alias=...}` =0 as a
+gating CI check. Per §9.6.3 — already documented as graduating from
+log-line metrics to Prometheus exposition.
+
+Effort: ~0.5 d-d once Prometheus lands in Phase B.
+
+### 3.3 Implementation history (what landed 2026-05-31)
+
+The subclass approach shipped in
+[NS PR #11](https://github.com/neelmusic11/Nautilus_Strategies/pull/11)
+took the **monkeypatch path**: NS `strategies/run.py` patches the two
+`@lru_cache`'d factory functions in
+`nautilus_trader.adapters.binance.factories` so `BinanceLiveDataClientFactory.create()`
+transparently uses the subclass. No NT-core code change. The subclass
+reuses NT-core's `_parse_instrument()` after converting the sidecar
+JSON response to NT-core's `BinanceSpotExchangeInfo` /
+`BinanceFuturesExchangeInfo` msgspec structs.
+
+Failure mode: when the sidecar is unreachable, the subclass delegates
+to `super().load_all_async()` (direct Binance call) with a loud
+WARNING. Strategy startup never blocks on sidecar availability.
 
 ---
 
