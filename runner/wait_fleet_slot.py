@@ -57,13 +57,18 @@ _LOCK_KEY = "fleet:startup:slot"
 
 def _log(msg: str, *, err: bool = False) -> None:
     stream = sys.stderr if err else sys.stdout
-    print(f"[fleet-slot] {msg}", file=stream, flush=True)
+    print(f"Fleet startup throttle: {msg}", file=stream, flush=True)
 
 
 def _exec_cmd() -> None:
     """Replace this process with the CMD passed to the entrypoint."""
     if len(sys.argv) < 2:
-        _log("no CMD provided — exiting 1", err=True)
+        _log(
+            "no strategy command was provided to start. This usually means "
+            "the docker-compose CMD entry is missing or misconfigured. "
+            "Container will exit with code 1.",
+            err=True,
+        )
         sys.exit(1)
     os.execvp(sys.argv[1], sys.argv[1:])
 
@@ -131,7 +136,10 @@ def _redis_call(sock: socket.socket, *args: str | int) -> object:
 
 def main() -> None:
     if os.environ.get("FLEET_STARTUP_DISABLE", "0") == "1":
-        _log("FLEET_STARTUP_DISABLE=1 — skipping throttle")
+        _log(
+            "throttle disabled by environment variable "
+            "(FLEET_STARTUP_DISABLE=1). Starting strategy immediately."
+        )
         _exec_cmd()
         return  # unreachable
 
@@ -151,17 +159,31 @@ def main() -> None:
             # Verify reachability with a PING before relying on it.
             reply = _redis_call(s, "PING")
             if reply != "PONG":
-                _log(f"unexpected PING reply: {reply!r}", err=True)
+                _log(
+                    "Redis returned an unexpected reply to PING — cannot use "
+                    f"the throttle. Reply was: {reply!r}",
+                    err=True,
+                )
                 s.close()
                 return None
             return s
         except Exception as exc:  # noqa: BLE001
-            _log(f"Redis unreachable ({host}:{port}): {exc!r}", err=True)
+            _log(
+                f"Redis is unreachable at {host}:{port}. The throttle needs "
+                "Redis to coordinate fleet startup. Underlying error: "
+                f"{exc!r}",
+                err=True,
+            )
             return None
 
     s = _open_sock()
     if s is None:
-        _log("proceeding without throttle (fail-open)", err=True)
+        _log(
+            "starting strategy without the throttle (Redis unreachable). "
+            "The fleet may briefly exceed Binance's shared rate limit if "
+            "multiple strategies restart at the same time.",
+            err=True,
+        )
         _exec_cmd()
         return
 
@@ -173,16 +195,26 @@ def main() -> None:
             try:
                 reply = _redis_call(s, "SET", _LOCK_KEY, my_id, "NX", "EX", ttl)
             except Exception as exc:  # noqa: BLE001
-                _log(f"Redis SET failed: {exc!r} — proceeding without throttle", err=True)
+                _log(
+                    "Redis lock acquisition failed — starting strategy "
+                    f"without the throttle. Underlying error: {exc!r}",
+                    err=True,
+                )
                 break
             if reply == "OK":
-                _log(f"acquired fleet startup slot (TTL={ttl}s, holder={my_id})")
+                _log(
+                    f"slot acquired. Strategy will now start. The slot is "
+                    f"held for {ttl}s so any other strategy starting at the "
+                    f"same time waits its turn. (holder id: {my_id})"
+                )
                 acquired = True
                 break
             elapsed = time.time() - start
             if elapsed > max_wait:
                 _log(
-                    f"max wait {max_wait}s exceeded — proceeding without throttle",
+                    f"waited {max_wait}s for a slot without success — "
+                    "starting strategy without the throttle so it does not "
+                    "stay blocked forever.",
                     err=True,
                 )
                 break
@@ -195,8 +227,9 @@ def main() -> None:
                     holder = "<unknown>"
                     holder_ttl = "?"
                 _log(
-                    f"waiting for fleet startup slot "
-                    f"({int(elapsed)}s elapsed, holder={holder}, ttl_left={holder_ttl}s)"
+                    f"waiting for an open slot — another strategy is "
+                    f"starting first. Elapsed: {int(elapsed)}s. Current "
+                    f"holder: {holder}. Slot frees in: {holder_ttl}s."
                 )
                 last_log = now
             time.sleep(poll)
@@ -209,7 +242,14 @@ def main() -> None:
     if not acquired:
         # We're proceeding without the lock — log it loudly so soak monitors
         # can correlate any subsequent Binance -1003 burst with our gap.
-        _log("WARN: starting NT-core without holding fleet startup slot", err=True)
+        _log(
+            "WARNING — strategy is starting without holding a fleet "
+            "startup slot. If multiple strategies start in parallel they "
+            "may briefly exceed Binance's shared rate limit. Investigate "
+            "the prior log lines to understand why the throttle was "
+            "skipped.",
+            err=True,
+        )
 
     _exec_cmd()
 
