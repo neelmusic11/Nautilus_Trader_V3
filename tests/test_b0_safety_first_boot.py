@@ -352,17 +352,34 @@ def test_run_py_calls_pg_health_check_before_trading_node_build() -> None:
 
 
 def test_run_py_builds_external_order_claims_from_pg() -> None:
-    """AST-based: `run.py` must call `load_open_positions_from_pg` and
-    feed the result into `external_order_claims`. Per design §3 the
+    """AST-based: `run.py` must build the external_order_claims list
+    from PG and feed it onto the StrategyConfig. Accepted helpers
+    cover both the design's reference names AND the existing run.py
+    wrappers (`_build_external_order_claims`, `_pg_claim_symbols_for_
+    strategy`, `_build_reconciliation_instrument_ids`) that already
+    implement the same PG-backed claim derivation. Per design §3 the
     claim list determines whether NT-core tags reconciled positions
     with the right strategy_id — getting this wrong reintroduces the
-    EXTERNAL-tagged-position incident (2026-05-01)."""
+    EXTERNAL-tagged-position incident (2026-05-01).
+    """
     if not B0_MODULE_PATH.is_file():
         pytest.skip(B0_MODULE_NOT_YET_SHIPPED)
     if not RUN_PY.is_file():
         pytest.skip("strategies/run.py not present in this checkout")
     src = RUN_PY.read_text(encoding="utf-8")
     tree = ast.parse(src)
+    accepted_claim_helpers = {
+        "load_open_positions_from_pg",
+        "futures_claims_for_symbols",
+        "futures_claims_from_venue_symbols",
+        # Existing run.py wrappers that internally read live_trades for
+        # the strategy's own open positions and build the claim string
+        # list — the design says "load_open_positions_from_pg(...) OR
+        # a claim-builder helper" in §7.3.
+        "_build_external_order_claims",
+        "_pg_claim_symbols_for_strategy",
+        "_build_reconciliation_instrument_ids",
+    }
     has_pg_load = False
     has_external_claims = False
     for node in ast.walk(tree):
@@ -372,27 +389,36 @@ def test_run_py_builds_external_order_claims_from_pg() -> None:
                 func.attr if isinstance(func, ast.Attribute)
                 else getattr(func, "id", None)
             )
-            if name in (
-                "load_open_positions_from_pg",
-                "futures_claims_for_symbols",
-                "futures_claims_from_venue_symbols",
-            ):
+            if name in accepted_claim_helpers:
                 has_pg_load = True
         if isinstance(node, ast.keyword) and node.arg == "external_order_claims":
             has_external_claims = True
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            # Catch `<cfg>.external_order_claims = ...` direct assignment too
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for t in targets:
+                # `<obj>.external_order_claims = ...` (attribute assign)
                 if isinstance(t, ast.Attribute) and t.attr == "external_order_claims":
                     has_external_claims = True
+                # `<dict>["external_order_claims"] = ...` (subscript) —
+                # the pattern the existing run.py uses to build the
+                # StrategyConfig kwargs dict before
+                # ImportableStrategyConfig.
+                if isinstance(t, ast.Subscript):
+                    slice_node = getattr(t, "slice", None)
+                    if (
+                        isinstance(slice_node, ast.Constant)
+                        and slice_node.value == "external_order_claims"
+                    ):
+                        has_external_claims = True
     assert has_pg_load, (
-        "run.py must call load_open_positions_from_pg (or a "
-        "claim-builder helper) so NT-core can tag reconciled positions"
+        "run.py must call a PG-backed claim builder (one of "
+        f"{sorted(accepted_claim_helpers)}) so NT-core can tag "
+        "reconciled positions with the correct strategy_id"
     )
     assert has_external_claims, (
         "run.py must set external_order_claims on the StrategyConfig "
-        "before TradingNode.build()"
+        "(via attribute assignment, dict key, or keyword arg) before "
+        "TradingNode.build()"
     )
 
 
