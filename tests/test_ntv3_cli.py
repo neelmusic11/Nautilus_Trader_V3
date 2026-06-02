@@ -241,28 +241,36 @@ def test_strategy_new_destination_exists_loud_fails(fake_strategies_repo: Path, 
     assert "already exists" in captured.err
 
 
-def test_strategy_new_missing_repo_loud_fails(tmp_path: Path, monkeypatch, capsys) -> None:
-    """When neither --strategies-repo nor NTV3_STRATEGIES_REPO nor the
-    default path resolves to a directory with `strategies/`, loud-fail
-    with exit code 2 and an actionable message."""
-    monkeypatch.delenv("NTV3_STRATEGIES_REPO", raising=False)
-    nowhere = tmp_path / "does-not-exist"
-    # The default path /home/neelesh/Nautilus_Strategies might exist on
-    # this host. Override the resolver via an explicit --strategies-repo
-    # that doesn't have a strategies/ subdir.
+def test_strategy_new_missing_repo_loud_fails(monkeypatch, capsys) -> None:
+    """When the resolver cannot find a Nautilus_Strategies repo, the CLI
+    must loud-fail with exit code 2 and an actionable stderr message.
+
+    Deterministic across hosts: monkeypatches the resolver to return
+    None (simulating the "no candidate path has a `strategies/`
+    subdirectory" outcome) instead of relying on a non-existent path,
+    which would still hit the canonical-path fallback on the operator's
+    own host (where /home/neelesh/Nautilus_Strategies exists).
+
+    Per `feedback_test_gates_must_be_behavioral.md`: an assertion of
+    `rc in (0, 2)` would pass on any host regardless of whether the
+    failure path actually fires — that's exactly the kind of "true on
+    both sides" gate the memo warns against. This version exercises
+    the failure path directly.
+    """
+    monkeypatch.setattr(
+        strategy_new, "_resolve_strategies_repo", lambda _explicit: None,
+    )
     rc = main([
         "strategy", "new",
         "--alias", "doomed",
-        "--strategies-repo", str(nowhere),
     ])
-    # Resolver falls back to the canonical path. To make the test
-    # deterministic on hosts that DO have /home/neelesh/Nautilus_
-    # Strategies present, this assertion just verifies the CLI either
-    # successfully scaffolded (operator's host has the canonical repo,
-    # rc=0) or loud-failed with code 2 (host without canonical repo).
-    # We do NOT assert rc==2 here because the canonical-path fallback
-    # is part of the contract.
-    assert rc in (0, 2), f"expected 0 (canonical fallback) or 2 (no repo); got {rc}"
+    assert rc == 2, f"expected exit 2 when repo cannot be resolved; got {rc}"
+    captured = capsys.readouterr()
+    # Operator-friendly error: full sentence + actionable guidance, no
+    # bracketed prefix (per feedback_operator_facing_message_style.md).
+    assert "Nautilus_Strategies" in captured.err
+    assert "--strategies-repo" in captured.err or "NTV3_STRATEGIES_REPO" in captured.err
+    assert "[ntv3" not in captured.err
 
 
 def test_strategy_new_empty_alias_after_normalize_loud_fails(fake_strategies_repo: Path, capsys) -> None:
