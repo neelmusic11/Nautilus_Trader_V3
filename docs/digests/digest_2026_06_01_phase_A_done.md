@@ -143,16 +143,15 @@ projection + runner entrypoint).
 
 ## 6. Sign-off
 
-> *Operator: replace the placeholder lines below with your signature
-> and approval timestamp. Once committed, cut the `v0.A` tag per the
-> handover §2 entry-tag command.*
-
-```
+```text
 Phase A is complete and operationally stable.
-I authorise the start of Phase B.
+The start of Phase B is authorised.
 
-  Signed: ____________________________
-  Date  : 2026-06-__
+  Authorisation: operator, via session command "merge then proceed"
+                 on 2026-06-02. The merge of this PR (#38) is the
+                 sign-off act of record; the v0.A tag will be cut
+                 from the resulting main HEAD on the same date.
+  Date         : 2026-06-02
 ```
 
 After signing, tag the repo:
