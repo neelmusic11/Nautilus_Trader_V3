@@ -204,12 +204,18 @@ These docs underpin the A→B→B+ redesign program. They are frozen forensic re
 | Topic | Document |
 |---|---|
 | Canonical redesign plan (A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) |
+| Phase B plain-English README (orientation for the dense plan) | [docs/PHASE_B_README.md](docs/PHASE_B_README.md) |
 | Plan audit (verified findings) | [docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md) |
 | Original redesign plan (superseded by A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_2026_05_20.md) |
+| B.0 safety-first boot — design memo | [docs/B0_SAFETY_FIRST_BOOT_DESIGN.md](docs/B0_SAFETY_FIRST_BOOT_DESIGN.md) |
 | Phase A done milestone runbook | [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md) |
 | A3.T2.3 operator endpoints — LD-6 tag-and-allowlist closure memo | [docs/A3_T2_3_OPERATOR_ENDPOINTS_CLOSURE_2026_05_30.md](docs/A3_T2_3_OPERATOR_ENDPOINTS_CLOSURE_2026_05_30.md) |
+| A-6 instrument-provider sidecar integration memo | [docs/A6_SIDECAR_INTEGRATION_2026_05_31.md](docs/A6_SIDECAR_INTEGRATION_2026_05_31.md) |
+| Redis memory audit (2026-05-31 cleanup) | [docs/REDIS_MEMORY_AUDIT_2026_05_31.md](docs/REDIS_MEMORY_AUDIT_2026_05_31.md) |
 | On-call runbook v2 (post-A.4 alerts) | [docs/OPS_RUNBOOK_v2.md](docs/OPS_RUNBOOK_v2.md) |
 | First weekly digest (Phase A baseline) | [docs/digest_2026_05_22.md](docs/digest_2026_05_22.md) |
+| KPI-D baseline digest | [docs/digests/digest_2026_05_30.md](docs/digests/digest_2026_05_30.md) |
+| Phase A sign-off digest (draft, awaiting operator signature) | [docs/digests/digest_2026_06_01_phase_A_done.md](docs/digests/digest_2026_06_01_phase_A_done.md) |
 | 2026-05-23 fleet handover | [docs/HANDOVER_2026_05_23.md](docs/HANDOVER_2026_05_23.md) |
 | 2026-05-20 dev kickoff handover | [docs/HANDOVER_DEV_KICKOFF_2026_05_20.md](docs/HANDOVER_DEV_KICKOFF_2026_05_20.md) |
 | Gate 1 (NT core) review report | [docs/GATE1_REPORT.md](docs/GATE1_REPORT.md) |
