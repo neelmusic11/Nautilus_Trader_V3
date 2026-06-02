@@ -4,10 +4,11 @@
 sign-off line at §6 is required before tagging `v0.A`.
 
 **Window covered:** 2026-04-30 (first Phase A.1+A.2 PR #5 merge) →
-2026-06-01 (Phase A engineering + operator smoke gate complete).
+2026-06-02 (post-engineering hardening complete).
 **Repos:** NT-V3 (`neelmusic11/Nautilus_Trader_V3`) + Nautilus_Strategies
 (`neelmusic11/Nautilus_Strategies`).
 **Canonical plan:** [`docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`](../COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) §4 Phase A.
+**Refresh history:** initial draft 2026-06-01; refreshed 2026-06-02 to include the post-engineering hardening pass (S2 zvwap restart-loop incident, NS PR #16/#17 merges, NT-V3 PR #40 ship, operator-facing-message style memo).
 
 ---
 
@@ -115,14 +116,28 @@ ages out of the window.
 - NT-V3 `5a6bedd` — Compose env vars synced to 1.5 / 1.8 GiB
 - (manual, 2026-05-31) — one-time `DEL` of 1530 orphaned `data.instrument.*` streams → Redis 1006 → 132 MiB
 
+### Post-engineering hardening (2026-06-01 → 2026-06-02)
+
+Work that landed AFTER the Phase A engineering checklist was complete but
+BEFORE this digest's sign-off. Treated as Phase A operational hardening,
+not Phase B work, because the failures these PRs addressed were all
+consequences of the Phase A surface (B.0.1 boot wiring + bridge L3
+projection + runner entrypoint).
+
+- NS `942f09d` — **B.0.1 safety-first boot impl** merged with mid-PR fix for libpq `connect_timeout` rejecting float; operator-readable log messages rewritten in the same merge. Triggered by the 2026-06-02 S2 zvwap 71-restart loop incident (see §7 "Known operational noise" entry).
+- NS `4e36daa` (PR #17) — **S4 ralli-v1 symbol-doubling root cause** in the bridge `MISSED_INSERTED` writer (was emitting venue-form `VICUSDT-PERP` while the other two `live_trades` writers normalised to bare `VIC`); rewrote every WS-2 SQL `reason` string to plain English; ships a dry-run-first cleanup SQL for the 18 historical `-PERP` rows. S4 ralli-v1 restarted 2026-06-02 20:44 to load the bridge fix; no new `-PERP` rows since.
+- NT-V3 PR #40 — **`[fleet-slot]` runner-entrypoint messages** rewritten to operator-readable form. Needs runner image rebuild + fleet recreate to take effect (operator-scheduled).
+- Memory addition: **`feedback_operator_facing_message_style.md`** born from the operator's instruction during the S2 incident ("the end user doesnt know all this development jargon"). Lays out the rule applied by all three PRs above and by every operator-facing string written from this point forward.
+
 ---
 
-## 5. Fleet steady-state (2026-06-01 08:13 UTC)
+## 5. Fleet steady-state (2026-06-02 12:30 UTC)
 
-- 10/10 strategy containers `(healthy)` — 18 h uptime since 2026-05-31 cleanup
-- Redis `used_memory_human:106.39M` (`maxmemory_human:2.00G`; WARN at 1.5 G); health-monitor reports `redis.mem within bounds` every 5 min
-- Trading activity: NS4DCA-CTL active on demo (2 open + 2 closed positions in 24 h); 9 of 10 strategies registered + heartbeating with no open trades
-- 0 open PRs in either repo
+- 10/10 strategy containers `(healthy)`. Uptime: 17–19 h on all strategies (S2 zvwap = 17 h because it restarted after the libpq-fix merge of NS PR #16; the other 9 = 18–19 h).
+- `nt-v3-instrument-provider` reports `(unhealthy)` per Docker's healthcheck, but the strategies are loading 749 futures symbols from it in 25–30 ms per A-6's runtime smoke gate — the healthcheck definition itself is the issue (mTLS curl), not the service. Cosmetic; flagged for Phase B follow-up.
+- Redis `used_memory_human:330.04M` (`maxmemory_human:2.00G`; WARN at 1.5 GiB). The post-cleanup low-water mark was 106 MiB on 2026-06-01; the rise to 330 MiB is the per-strategy MsgBus streams accumulating during the soak. Well below WARN.
+- Trading activity: NS4DCA-CTL active on demo (open + closed positions today). Other strategies registered + heartbeating with no open trades.
+- Open PRs: NT-V3 has 5 (#37 B.0 design, #38 this digest, #39 B.1.T1 Settings + Phase B README, #41 B.1.T2 CLI MVP, #42 CI baseline fixes). NS has 0 (PR #16 + PR #17 both merged 2026-06-02).
 
 ---
 
@@ -153,15 +168,22 @@ gh release create v0.A --notes-file docs/digests/digest_2026_06_01_phase_A_done.
 
 ## 7. Open items carried forward into Phase B
 
-These were tracked through Phase A but ship in Phase B per the canonical plan:
+### 7.1 Open Phase B work as of 2026-06-02
 
-- **B.0 safety-first boot sequence** — design memo + test scaffold landing as `b0-research-safety-first-boot` PR (concurrent with this digest); implementation (B.0.1) opens after design review. Closes the unattended-position window from today's 30–60 s to ≤ 5 s.
-- **B.1.T1 Pydantic v2 `Settings` singleton** — `nui/sdk/settings.py` (new) + `dsn.py` becomes a thin wrapper.
-- **B.1.T2 `ntv3` CLI MVP** — `ntv3 strategy new/validate/deploy`.
-- **B.2 + B.3 strategy migrations** in LD-21 order: S6 → S1V1 → S2 → S7 → S8 → S3 → S5 → S4 → S1V12 → NS4DCA.
-- **B+ lifecycle CLI verbs** + SDK helpers + `@deprecated` v1 APIs.
+- **B.0 safety-first boot** — design + tests on NT-V3 PR #37 (awaiting design review + answers to 5 open questions in design §9.2). Implementation B.0.1 ALREADY MERGED on NS (commit `942f09d`) using the design's recommended defaults.
+- **B.0.2.\<strategy\>** per-strategy migrations — NOT YET STARTED. LD-21 order: S6 → S1V1 → S2 → S7 → S8 → S3 → S5 → S4 → S1V12 → NS4DCA.
+- **B.1.T1 Pydantic Settings singleton** — NT-V3 PR #39 (code complete + 15/15 tests; Phase B README bundled in same PR). dsn.py intentionally NOT refactored — boundary documented in `nui/sdk/settings.py`.
+- **B.1.T2 `ntv3` CLI MVP** — NT-V3 PR #41 (code complete + 22/22 tests; `strategy new` working end-to-end, `validate` + `deploy` as honest stubs).
+- **B.1.T3** auto-generated `strategy_config.yaml` from dataclass — NOT YET STARTED.
+- **B.1.T4** parity test harness scaffold — NOT YET STARTED. Mandatory gate before any B.2 migration merges (LD-22, LD-34).
+- **B.1.T5** authoring + operator guides v2 — NOT YET STARTED.
+- **B.2 + B.3 strategy migrations** — blocked on B.1.T2/T3/T4 landing.
+- **B+ lifecycle CLI verbs** + SDK helpers + `@deprecated` v1 APIs — blocked on B.2/B.3 landing.
 
-The operational noise items (`/openOrders` -1003 cascades, NT-core
-per-instrument streams under `stream_per_topic:false`, `instrument-provider`
-healthcheck false-positive) are documented in the Phase B+C handover §1
-and are Phase B candidates — none are blocking Phase B start.
+### 7.2 Known operational noise (not blocking, all Phase B candidates)
+
+- **2026-06-02 S2 zvwap restart-loop incident.** S2 entered a 71-restart loop on the first NS PR #16 deploy attempt because the b0_boot_phase module passed a float to libpq's `connect_timeout` parameter, which libpq rejects with `invalid integer value`. Diagnosed and fixed within the same PR before main-merge; supervisor counter caught the loop correctly (no orphan positions). The operator-facing message rewrite happened in the same merge. Root cause was a defect in the new B.0.1 code, not the older Phase A surface — fix is the dominant content of NS commit `942f09d`.
+- **`/openOrders` `-1003` reconciliation polling.** Every strategy's ExecEngine polls Binance every 2–3 min; fleet aggregate intermittently exceeds 6,000/min IP limit. Not blocking; logs ~150–200 errors per strategy per hour. Phase B candidate: stagger the reconciliation timer or switch to user-data WebSocket exclusively. Tracked in handover §1.
+- **`data.instrument.*` per-topic streams.** NT-core v1.224.0 publishes per-instrument streams regardless of `stream_per_topic: false`. Cleanup on 2026-05-31 removed 1,530 historical entries; new ones accumulate ~1 per 2 hours per instrument. Phase B candidate: NT-core MsgBus topic-exclusion config or periodic XTRIM job.
+- **`nt-v3-instrument-provider` healthcheck.** Reports `unhealthy` in `docker ps`, but strategies load 749 futures symbols from it in 30 ms per the A-6 smoke gate. The healthcheck definition (mTLS curl) is wrong; the service is fine. Phase B candidate: fix the healthcheck or accept it as cosmetic.
+- **Markdown-lint warnings on MEMORY.md.** Pre-existing structural issues (heading + list + table spacing) inherited from prior sessions. Lint reports show 27+ warnings but don't fail CI. Phase B candidate: one-pass cleanup if anyone cares.
