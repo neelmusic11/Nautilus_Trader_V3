@@ -12,16 +12,45 @@ This module is the relay-side writer; strategies pick up commands within one
 poll interval (default 1800 s).
 
 Supported commands (handled by strategy_runtime._execute_command):
-  PAUSE_ENTRIES   — block new entries
-  RESUME_ENTRIES  — unblock entries
-  FORCE_EXIT      — close position(s); payload: {"symbol": "BTC"} or "all"
-  CLOSE_ALL       — alias for FORCE_EXIT all
-  RESET_CIRCUIT_BREAKER — reset the halted flag
-  TRIGGER_CALIBRATION   — re-calibrate on next bar
-  RELOAD_CONFIG   — re-read YAML and apply config
-  SET_PARAM       — change one runtime parameter
-  BLACKLIST       — add symbol to exclusion list
-  BLACKLIST_DELETE— remove symbol from exclusion
+  PAUSE_ENTRIES   — block new entries; payload: {}
+  RESUME_ENTRIES  — unblock entries; payload: {}
+  FORCE_EXIT      — close position(s).
+                    Payload shapes (the default force_exit callback in
+                    Nautilus_Strategies/strategies/shared/nui_pg_wiring.py
+                    reads `tradeid` first, then falls back to the legacy
+                    alias `trade_row_id`):
+                      {"tradeid": "all"}             — close every open position
+                      {"tradeid": <int>}             — close one live_trades row by id
+                      {"tradeid": <int>, "symbol": "<SYM>"}
+                                                     — close one row, symbol hint
+                      {"trade_row_id": <int>}        — legacy alias for tradeid
+                    DO NOT use {"symbol": "all"} or {"symbol": "<SYM>"}
+                    as the only payload. Symbol-only payloads are refused
+                    with "missing tradeid/trade_row_id" on every strategy
+                    that uses the default callback (S2, S3, S4, S5, S8).
+                    See the 2026-06-03 incident report.
+  CLOSE_ALL       — handled by the manager's durable command bus
+                    (NT-V3 nui/manager/commands.py:_runtime_command_from_
+                    action), which rewrites the action to "force_exit"
+                    with payload {"tradeid": "all"} before insertion.
+                    Telegram-relay paths should write FORCE_EXIT directly
+                    rather than CLOSE_ALL — this module does NOT
+                    implement the alias rewrite.
+  RESET_CIRCUIT_BREAKER — reset the halted flag; payload: {}
+  TRIGGER_CALIBRATION   — re-calibrate on next bar; payload: {}
+  RELOAD_CONFIG   — re-read YAML and apply config; payload: {}
+  SET_PARAM       — change one runtime parameter; payload: {"key": ..., "value": ...}
+  BLACKLIST       — add symbol to exclusion list; payload: {"symbol": "<SYM>"}
+  BLACKLIST_DELETE— remove symbol from exclusion; payload: {"symbol": "<SYM>"}
+
+Command name case
+-----------------
+Command names are normalised to UPPERCASE at the runtime poller (see
+nui/sdk/client.py:_dispatch_command which uppercases aliases like
+"FORCE_EXIT" → "force_exit" then dispatches on lowercase). Both forms
+work at the SQL layer but UPPERCASE is the convention used by the daemon,
+the Telegram bot, and the manager's audit log — keep the convention so
+audit-log greps are predictable.
 """
 from __future__ import annotations
 

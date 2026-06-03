@@ -1477,10 +1477,18 @@ class BotHandler:
 
         failures: list[str] = []
         for sid in targets:
-            if _cw.write_command(sid, "force_exit", {"symbol": "all"}) is None:
-                failures.append(f"{sid}:force_exit")
-            if _cw.write_command(sid, "pause", {}) is None:
-                failures.append(f"{sid}:pause")
+            # Canonical FORCE_EXIT payload form is `{"tradeid": "all"}` per
+            # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback.
+            # The historic `{"symbol": "all"}` was refused with
+            # "missing tradeid/trade_row_id" on every strategy using the
+            # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
+            # kill-switch incident report. Command names are normalised to
+            # UPPERCASE for audit-log consistency with the daemon path and
+            # the manager's durable command bus.
+            if _cw.write_command(sid, "FORCE_EXIT", {"tradeid": "all"}) is None:
+                failures.append(f"{sid}:FORCE_EXIT")
+            if _cw.write_command(sid, "PAUSE_ENTRIES", {}) is None:
+                failures.append(f"{sid}:PAUSE_ENTRIES")
 
         if failures:
             short = ", ".join(failures[:6]) + (" ..." if len(failures) > 6 else "")
@@ -1665,13 +1673,48 @@ class BotHandler:
         import commands_writer as _cw
         monitored = getattr(self._relay, "_monitored_containers", {})
         targets = list(monitored.values())
-        payload = {"symbol": sym.lower() if sym == "ALL" else sym}
-        count   = _cw.write_command_all_strategies("FORCE_EXIT", payload, strategy_ids=targets)
-        if targets and count != len(targets):
-            raise CommandEnqueueError(
-                f"Failed to enqueue FORCE_EXIT for {len(targets)-count}/{len(targets)} strategies"
+
+        # The SDK's default force_exit callback (per
+        # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback)
+        # supports only two payload shapes:
+        #   {"tradeid": "all"}  — close every open position
+        #   {"tradeid": <int>}  — close one live_trades row by id
+        # There is no native "close-by-symbol" path. Telegram does not
+        # know the live_trades row id for an arbitrary symbol, so the
+        # per-symbol form has to be served from the web dashboard
+        # (which has the row id) or via the JSON API directly.
+        if sym.upper() == "ALL":
+            payload = {"tradeid": "all"}
+            count = _cw.write_command_all_strategies(
+                "FORCE_EXIT", payload, strategy_ids=targets,
             )
-        self._send(chat_id, f"[OK] FORCE_EXIT <code>{_html.escape(sym)}</code> issued to {count} strategies.")
+            if targets and count != len(targets):
+                raise CommandEnqueueError(
+                    f"Failed to enqueue FORCE_EXIT for {len(targets)-count}/{len(targets)} strategies"
+                )
+            self._send(
+                chat_id,
+                f"[OK] FORCE_EXIT issued to {count} strategies — closing every "
+                "open position.",
+            )
+            return
+
+        # Per-symbol close from Telegram is not yet supported. Surface a
+        # clear refusal so the operator knows where to go next, rather
+        # than silently enqueueing a payload the SDK will refuse.
+        self._send(
+            chat_id,
+            (
+                f"[REJECTED] FORCE_EXIT <code>{_html.escape(sym)}</code> — per-symbol "
+                "close is not supported via Telegram because the strategy "
+                "SDK requires a trade-row id (which Telegram does not "
+                "know). Two options:\n"
+                "• Close the specific position from the web dashboard "
+                "(it has the row id available).\n"
+                "• Use <code>/force_exit ALL</code> to close every open "
+                "position on every strategy."
+            ),
+        )
 
     async def _cmd_cancel_open_order(self, chat_id: str, sym: str) -> None:
         await self._cmd_confirm(
