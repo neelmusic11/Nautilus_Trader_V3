@@ -259,7 +259,35 @@ def _check_thresholds() -> str | None:
             )
 
         # ── 1. Daily loss ─────────────────────────────────────────────────────
-        pnl_today = q.get_pnl_today()
+        # R2 audit R2-F2 follow-up — per-branch try/except isolation. An
+        # unexpected exception from `get_pnl_today` must NOT propagate to
+        # the function-level outer except (which would silently skip both
+        # consec-loss and drawdown — exactly the dead-branch class that
+        # NT-V3 #45 closed for consec-loss). On failure: log loudly with
+        # traceback so the operator sees the safety mechanism degrading,
+        # then fall through to consec-loss + drawdown with an empty pnl
+        # map (no daily-loss breach this cycle).
+        #
+        # R1 audit A7 + R2-B/F follow-up — this wrap is a layer-2 net.
+        # Layer 1 is queries.py's own inner try/except inside
+        # `get_pnl_today` (see queries.py:540 — wraps the PG read,
+        # log.warning on failure, returns ``{}``). This wrap (layer 2)
+        # only fires if layer 1 regresses to re-raise OR if attribute
+        # lookup on `q.get_pnl_today` itself raises AttributeError
+        # because the helper was renamed/removed. Production trigger
+        # frequency today is ~zero; keep the wrap as defense-in-depth
+        # so a future regression surfaces here instead of recreating
+        # NT-V3 #45's invisibility class.
+        try:
+            pnl_today = q.get_pnl_today()
+        except Exception:
+            log.exception(
+                "[kill_switch] Daily-loss check pnl-read raised; daily-loss "
+                "branch SKIPPED this cycle. Consec-loss and drawdown still "
+                "run. Investigate the traceback for the underlying cause "
+                "(typically a PG-read failure)."
+            )
+            pnl_today = {}
         for sid, pnl in pnl_today.items():
             if pnl < DAILY_LOSS_THRESHOLD:
                 return f"daily_loss {pnl:.2%} < {DAILY_LOSS_THRESHOLD:.0%} (strategy: {sid})"
@@ -338,16 +366,48 @@ def _check_thresholds() -> str | None:
         # source — a large gap between initial_equity and peak suggests drift
         # that the daemon should not punish with a false fire.
         now = time.time()
+        # R2 audit R2-F2 follow-up — per-branch try/except isolation. An
+        # unexpected exception from `get_nui_capital_state` (or the
+        # legacy-fallback `get_nui_equity_with_peak`) must NOT propagate
+        # to the function-level outer except. Daily-loss + consec-loss
+        # have already finished above; the drawdown branch is allowed to
+        # be skipped independently when its data source fails. The
+        # legacy-fallback AttributeError path is kept as an inner
+        # try/except so the broader except can catch real PG-side
+        # failures (ConnectionError, RuntimeError, psycopg-side errors)
+        # without swallowing the legacy-API signal.
+        #
+        # R1 audit A7 + R2-B/F follow-up — like the daily-loss wrap
+        # above, this is a layer-2 net. queries.py's
+        # `get_nui_capital_state` (see queries.py:375) already wraps
+        # the PG read in an inner try/except and returns ``{}`` on
+        # failure; this wrap (layer 2) only fires if queries.py
+        # regresses to re-raise OR if `q.get_nui_capital_state` itself
+        # fails attribute lookup because the helper was
+        # renamed/removed. Production trigger frequency today is ~zero;
+        # the wrap is defense-in-depth against future regressions that
+        # would otherwise recreate NT-V3 #45's invisibility class for
+        # the drawdown branch.
         try:
-            cap = q.get_nui_capital_state()
-        except AttributeError:
-            # Older queries.py without get_nui_capital_state — fall back to
-            # the 2-tuple variant. The grace/drift checks are unavailable.
-            cap = {
-                sid: {"equity": eq, "peak": pk,
-                      "initial_equity": None, "peak_seeded_at": None}
-                for sid, (eq, pk) in q.get_nui_equity_with_peak().items()
-            }
+            try:
+                cap = q.get_nui_capital_state()
+            except AttributeError:
+                # Older queries.py without get_nui_capital_state — fall back to
+                # the 2-tuple variant. The grace/drift checks are unavailable.
+                cap = {
+                    sid: {"equity": eq, "peak": pk,
+                          "initial_equity": None, "peak_seeded_at": None}
+                    for sid, (eq, pk) in q.get_nui_equity_with_peak().items()
+                }
+        except Exception:
+            log.exception(
+                "[kill_switch] Drawdown check capital-state read raised; "
+                "drawdown branch SKIPPED this cycle. Daily-loss and "
+                "consec-loss results from earlier in this cycle are "
+                "unaffected. Investigate the traceback for the underlying "
+                "cause (typically a PG-read failure)."
+            )
+            cap = {}
 
         for sid, state in cap.items():
             current_equity = state["equity"]

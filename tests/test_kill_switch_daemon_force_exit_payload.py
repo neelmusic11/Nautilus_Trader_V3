@@ -1019,18 +1019,32 @@ def test_check_thresholds_outer_swallow_logs_with_traceback(
     V2 AttributeError hid for months because the swallow logged at
     DEBUG while the production logger ran at WARNING.
 
-    Force an unexpected RuntimeError out of `get_pnl_today` and assert
-    the outer except logs at ERROR level (`log.exception` default)
-    with the operator-readable "raised" prefix in the message.
+    R2-F2 follow-up note: every leaf PG-read in ``_check_thresholds``
+    now has its own per-branch try/except, so triggering the OUTER
+    except requires an exception that escapes the per-strategy
+    iteration loop bodies (which sit BELOW all per-branch wraps and
+    are the only remaining unprotected surface). We trigger it by
+    feeding the drawdown loop a malformed capital-state value that
+    causes ``state["equity"]`` to raise TypeError — a realistic
+    simulation of a future schema-drift regression. The point of the
+    test is the outer-except's logging level + message shape, not the
+    specific cause of the escape.
     """
     import logging
     daemon = _import_daemon(monkeypatch)
     _isolate_thresholds(monkeypatch, daemon)
 
     fake_queries = _make_queries_fake()
-    fake_queries.get_pnl_today = MagicMock(
-        side_effect=RuntimeError("simulated upstream failure"),
-    )
+    # Daily-loss + consec-loss run clean to reach the drawdown loop.
+    fake_queries.get_pnl_today = MagicMock(return_value={})
+    fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
+    # Capital-state read succeeds but returns malformed per-strategy
+    # values. ``state["equity"]`` raises TypeError because the value
+    # is a str, not a dict — escapes the inner cap-read try/except
+    # and propagates to the function-level outer except.
+    fake_queries.get_nui_capital_state = MagicMock(return_value={
+        "regression_test_strategy": "intentionally not a dict",
+    })
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
     caplog.set_level(logging.WARNING, logger="kill_switch_daemon")
 
@@ -1208,4 +1222,745 @@ def test_run_kill_switch_daemon_delegates_to_fire_helper():
     assert "await _fire_kill_switch(" in src, (
         "run_kill_switch_daemon must delegate the trigger fan-out to "
         "_fire_kill_switch instead of re-inlining it. See NT-V3 #46."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PR #48 R1/R2 audit deferred-finding closures (this PR — "kill-switch
+# defense-in-depth bundle"):
+#
+#   - R2-F2 — per-branch try/except isolation for `get_pnl_today` and
+#     `get_nui_capital_state`. The R1 inner-try around
+#     `find_consec_loss_breaches` closed the dead-branch class for
+#     consec-loss but the other two branches still relied on the
+#     function-level outer except. A future PG-side ConnectionError or
+#     psycopg-side failure in either helper would re-create the exact
+#     NT-V3 #45 bug for daily-loss or drawdown.
+#
+#   - TF-F3 — true behavioural delegation test for
+#     `run_kill_switch_daemon`. The source-substring lock above passes
+#     for `async def` + `await _fire_kill_switch` regardless of whether
+#     the call is structurally reachable (e.g. `if False: await ...`
+#     would pass). A behavioural test drives the poll loop end-to-end
+#     and asserts the helper is actually invoked.
+#
+#   - TF-F2 — AST V2-reference checker hardening. The existing lock
+#     above walks `ast.Attribute` nodes for `q.X` / `queries.X`. A
+#     future regression using `getattr(q, "TRADES_DIR")` (or with a
+#     default value) would slip through unchanged. The hardened
+#     `_find_v2_helper_refs` walker also catches Constant-str getattr.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# ── Item A (R2-F2) — per-branch isolation behavioural tests ──────────────────
+
+
+def test_check_thresholds_pnl_today_failure_does_not_kill_consec_loss(monkeypatch):
+    """R2-F2 lock — daily-loss branch is isolated. When `get_pnl_today`
+    raises (PG ConnectionError, psycopg side error, etc.), the
+    consec-loss branch MUST still run. Without per-branch isolation the
+    exception escapes to the function-level outer try and silently
+    skips both consec-loss and drawdown — the same dead-branch class
+    that NT-V3 #45 closed for consec-loss alone.
+
+    Setup: pnl read raises; consec-loss helper returns a breach.
+    Expect: the consec-loss reason is returned (proves consec-loss
+    branch was reached AND fired).
+
+    R2-G coverage note: this test (and its drawdown counterpart below)
+    are the ONLY behavioural locks that prove PG-read errors don't
+    escape to the function-level outer except. The modified
+    ``test_check_thresholds_outer_swallow_logs_with_traceback`` covers
+    a different bug class (schema-drift TypeError on per-strategy
+    iteration body), not PG-read failure. Do NOT delete either of
+    these tests without replacing them with an equivalent behavioural
+    lock — otherwise the per-branch isolation can silently regress."""
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_pnl_today = MagicMock(
+        side_effect=RuntimeError("simulated PG ConnectionError"),
+    )
+    fake_queries.find_consec_loss_breaches = MagicMock(return_value=(
+        [("s4_ralli_v1_binance_nt", [-1.0, -2.0, -3.0, -4.0, -5.0])],
+        [],
+    ))
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+
+    reason = daemon._check_thresholds()
+
+    assert reason is not None, (
+        "consec-loss must STILL fire when daily-loss raises — per-"
+        "branch try/except must isolate the daily-loss branch. If "
+        "this test fails, the NT-V3 #45 dead-branch class has been "
+        "re-introduced for daily-loss."
+    )
+    assert "consecutive" in reason.lower()
+    assert "s4_ralli_v1_binance_nt" in reason
+
+
+def test_check_thresholds_pnl_today_failure_does_not_kill_drawdown(monkeypatch):
+    """R2-F2 lock — daily-loss branch isolation must keep drawdown
+    reachable. Drawdown is the third branch down; without per-branch
+    isolation a pnl-read failure would escape to the outer except and
+    silently skip it (precisely NT-V3 #45's failure mode)."""
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_pnl_today = MagicMock(
+        side_effect=ConnectionError("simulated PG conn failure"),
+    )
+    fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
+    fake_queries.get_nui_capital_state = MagicMock(return_value={
+        "regression_test_strategy": {
+            "equity": 1200.0,
+            "peak": 1500.0,
+            "initial_equity": 1000.0,
+            "peak_seeded_at": time.time() - 86400.0,
+        },
+    })
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+
+    reason = daemon._check_thresholds()
+
+    assert reason is not None, (
+        "drawdown must STILL fire when daily-loss raises (and "
+        "consec-loss is clean) — per-branch isolation must keep "
+        "drawdown reachable. See NT-V3 #45."
+    )
+    assert "drawdown" in reason.lower()
+    assert "regression_test_strategy" in reason
+
+
+def test_check_thresholds_pnl_today_failure_logs_with_traceback(
+    monkeypatch, caplog,
+):
+    """R2-F2 lock — daily-loss branch failure logs at log.exception
+    level. The production telegram-relay logger is at WARNING; a
+    log.debug swallow (the original NT-V3 #45 invisibility class)
+    would hide the degrade. log.exception with traceback gives the
+    operator a breadcrumb."""
+    import logging
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_pnl_today = MagicMock(
+        side_effect=RuntimeError("simulated pnl-read failure"),
+    )
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+    caplog.set_level(logging.WARNING, logger="kill_switch_daemon")
+
+    _ = daemon._check_thresholds()
+
+    error_records = [
+        r for r in caplog.records
+        if r.name == "kill_switch_daemon" and r.levelname == "ERROR"
+    ]
+    assert error_records, (
+        "daily-loss branch failure must log at log.exception (ERROR "
+        "level) so production WARNING-level logger surfaces the "
+        "degrade. See R2-F2 + NT-V3 #45."
+    )
+    assert any(
+        "Daily-loss check pnl-read raised" in r.getMessage()
+        for r in error_records
+    ), (
+        f"log message must surface the operator-readable failure "
+        f"context; got "
+        f"{[r.getMessage() for r in error_records]!r}"
+    )
+
+
+def test_daily_loss_breach_short_circuits_before_drawdown_setup_runs(monkeypatch):
+    """R1 audit A1 follow-up — this test was originally named
+    ``..._capital_state_failure_does_not_kill_daily_loss`` and was
+    framed as a per-branch isolation lock. The R1 audit (A1) caught
+    that as tautological: the daily-loss breach returns BEFORE the
+    drawdown branch's data source is consulted, so the capital-state
+    side_effect is never reached and the per-branch wrap is not
+    exercised. The test still locks a real invariant — the branch
+    ordering means daily-loss remains authoritative even when drawdown's
+    data source is about to fail — so it stays under an honest name.
+
+    Lock: the daily-loss short-circuit MUST return before
+    ``get_nui_capital_state`` is consulted. The ``side_effect`` exists
+    only as a tripwire to fail loudly if a future refactor reorders
+    the branches.
+    """
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_pnl_today = MagicMock(return_value={
+        "s2_zvwap_binance_nt": -0.99,
+    })
+    # R2-H follow-up — the side_effect's only role is to fail loudly
+    # IF a future branch reorder consults capital-state when it
+    # shouldn't. The `assert called is False` below is the actual
+    # ordering lock; the RuntimeError is caught by the per-branch wrap
+    # added in this PR and its message text never reaches an
+    # assertion. A short tripwire signal is enough.
+    fake_queries.get_nui_capital_state = MagicMock(
+        side_effect=RuntimeError("tripwire: drawdown branch consulted unexpectedly"),
+    )
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+
+    reason = daemon._check_thresholds()
+
+    assert reason is not None
+    assert "daily_loss" in reason.lower()
+    assert "s2_zvwap_binance_nt" in reason
+    # R1 audit A1 — lock the ordering invariant. The daily-loss
+    # short-circuit MUST return before drawdown's data source is
+    # consulted. Without this assertion the test is silently relying
+    # on the outer-except swallow rather than the early-return
+    # semantic.
+    assert fake_queries.get_nui_capital_state.called is False, (
+        "daily-loss breach must short-circuit before drawdown's "
+        "`get_nui_capital_state` is consulted. If this assertion "
+        "fires, a future refactor reordered the branches and the "
+        "early-return contract is broken."
+    )
+
+
+def test_check_thresholds_capital_state_failure_isolated_not_swallowed_by_outer(
+    monkeypatch, caplog,
+):
+    """R1 audit A2 — strengthen the isolation lock.
+
+    ``reason is None`` alone cannot distinguish two failure modes:
+    (a) the per-branch wrap caught the exception and logged "Drawdown
+    check capital-state read raised", or (b) the function-level outer
+    except caught it and logged "_check_thresholds raised". Both
+    produce ``reason=None``. Removing the per-branch wrap would still
+    make the prior version of this test pass.
+
+    True isolation lock: assert the per-branch wrap's specific
+    operator log message is PRESENT AND the function-level outer-
+    except message is ABSENT. The presence-of-one + absence-of-other
+    pair is what actually fails if isolation is removed.
+    """
+    import logging
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_nui_capital_state = MagicMock(
+        side_effect=RuntimeError("simulated psycopg-side failure"),
+    )
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+    caplog.set_level(logging.WARNING, logger="kill_switch_daemon")
+
+    reason = daemon._check_thresholds()
+
+    assert reason is None, (
+        f"drawdown branch raising must not produce a phantom breach; "
+        f"got {reason!r}"
+    )
+    messages = [
+        r.getMessage() for r in caplog.records
+        if r.name == "kill_switch_daemon"
+    ]
+    # R2-C contract — the two assertion strings below MUST stay
+    # substring-disjoint:
+    #   - per-branch wrap text: "Drawdown check capital-state read raised"
+    #   - function-level outer-except text:  "_check_thresholds raised"
+    # If you reword either daemon log line, ensure no substring of one
+    # appears inside the other. The presence-of-one + absence-of-other
+    # pair is what makes this test catch isolation regressions; a
+    # substring collision would let the absence assertion pass even
+    # though the outer except actually fired.
+    # Per-branch wrap fired (isolation worked):
+    assert any(
+        "Drawdown check capital-state read raised" in m for m in messages
+    ), (
+        f"per-branch wrap operator-log message must be PRESENT — its "
+        f"absence indicates the per-branch try/except was removed and "
+        f"the exception escaped to the outer except. Got: {messages!r}"
+    )
+    # Function-level outer-except did NOT fire (it would mean
+    # isolation failed and the exception escaped the wrap):
+    assert not any(
+        "_check_thresholds raised" in m for m in messages
+    ), (
+        f"function-level outer-except message must be ABSENT — its "
+        f"presence indicates per-branch isolation failed and the "
+        f"exception escaped the wrap. Got: {messages!r}"
+    )
+
+
+def test_check_thresholds_capital_state_failure_logs_with_traceback(
+    monkeypatch, caplog,
+):
+    """R2-F2 lock — drawdown branch failure logs at log.exception
+    level. Mirror of the daily-loss branch lock above."""
+    import logging
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_nui_capital_state = MagicMock(
+        side_effect=RuntimeError("simulated capital-state failure"),
+    )
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+    caplog.set_level(logging.WARNING, logger="kill_switch_daemon")
+
+    _ = daemon._check_thresholds()
+
+    error_records = [
+        r for r in caplog.records
+        if r.name == "kill_switch_daemon" and r.levelname == "ERROR"
+    ]
+    assert error_records, (
+        "drawdown branch failure must log at log.exception (ERROR "
+        "level) so production WARNING-level logger surfaces the "
+        "degrade. See R2-F2 + NT-V3 #45."
+    )
+    assert any(
+        "Drawdown check capital-state read raised" in r.getMessage()
+        for r in error_records
+    ), (
+        f"log message must surface the operator-readable failure "
+        f"context; got "
+        f"{[r.getMessage() for r in error_records]!r}"
+    )
+
+
+def test_check_thresholds_capital_state_legacy_attributerror_fallback_preserved(monkeypatch):
+    """Regression lock — broadening the drawdown try/except must NOT
+    swallow the legacy-API AttributeError fallback. Older queries.py
+    versions lack `get_nui_capital_state`; the daemon falls back to
+    `get_nui_equity_with_peak` (2-tuple shape). That fallback path
+    must remain intact."""
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.get_nui_capital_state = MagicMock(
+        side_effect=AttributeError("legacy queries.py lacks this attribute"),
+    )
+    fake_queries.get_nui_equity_with_peak = MagicMock(return_value={
+        "legacy_strategy": (1200.0, 1500.0),
+    })
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+
+    reason = daemon._check_thresholds()
+
+    # Legacy fallback maps to {"initial_equity": None, "peak_seeded_at": None}
+    # which lands on Case A2 legacy-row WARN — DD skipped, reason=None.
+    assert reason is None
+    fake_queries.get_nui_equity_with_peak.assert_called_once()
+
+
+# ── Item B (TF-F3) — true behavioural delegation test ────────────────────────
+
+
+def test_run_kill_switch_daemon_actually_calls_fire_helper_on_breach(monkeypatch):
+    """TF-F3 lock — the source-substring lock above
+    (`test_run_kill_switch_daemon_delegates_to_fire_helper`) catches a
+    refactor that removes the helper entirely, but it does NOT catch a
+    regression that makes the call structurally unreachable
+    (`if False: await _fire_kill_switch(...)` would pass the lock).
+
+    This test drives the actual poll loop end-to-end:
+      1. POLL_INTERVAL_S patched to 0 so `asyncio.sleep(0)` is just a
+         yield to the event loop.
+      2. `_check_thresholds` patched to return a fixed breach reason
+         (no real PG reads).
+      3. `_fire_kill_switch` patched to record calls and trigger the
+         state's cooldown — so subsequent iterations correctly skip
+         via the in_cooldown branch (mimics production).
+      4. The daemon task is spawned; we yield to it via
+         `asyncio.sleep(0)` until either the helper records a call or
+         we time out (50 yields).
+
+    If `await _fire_kill_switch(...)` is unreachable in the daemon
+    source, `fire_calls` stays empty and the test fails."""
+    daemon = _import_daemon(monkeypatch)
+    monkeypatch.setattr(daemon, "POLL_INTERVAL_S", 0)
+
+    fire_calls: list[tuple[object, object, str]] = []
+
+    async def fake_fire(relay, state, reason):
+        # Mimic real behaviour: trigger the cooldown so subsequent
+        # iterations correctly skip via `state.in_cooldown`. Otherwise
+        # the daemon spin-fires on every yield, which would make the
+        # test pass for the wrong reason (would never catch a bug
+        # where the post-fire cooldown logic regressed).
+        state.trigger(reason)
+        fire_calls.append((relay, state, reason))
+
+    monkeypatch.setattr(daemon, "_fire_kill_switch", fake_fire)
+    monkeypatch.setattr(
+        daemon,
+        "_check_thresholds",
+        lambda: "daily_loss -99.00% < -5% (strategy: test_strategy)",
+    )
+
+    class FakeRelay:
+        async def on_event(self, name, payload):
+            return None
+
+    async def run_one_cycle() -> None:
+        state = daemon.KillSwitchState()
+        task = asyncio.create_task(
+            daemon.run_kill_switch_daemon(FakeRelay(), state),
+        )
+        # Bound the wait so a regression that never delegates does not
+        # hang the test forever. The daemon fires on its first cycle
+        # under normal operation; 50 yields is overkill.
+        for _ in range(50):
+            await asyncio.sleep(0)
+            if fire_calls:
+                break
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run_one_cycle())
+
+    assert fire_calls, (
+        "run_kill_switch_daemon must actually call _fire_kill_switch "
+        "when _check_thresholds returns a breach reason. If this "
+        "test fails, the source-substring lock above passed but the "
+        "wiring is unreachable in production (e.g. `if False: "
+        "await ...`). See TF-F3."
+    )
+    _relay, state, reason = fire_calls[0]
+    assert "daily_loss" in reason
+    assert "test_strategy" in reason
+    assert state.triggered_count >= 1
+    assert state.cooldown_until > time.time()
+
+
+def test_run_kill_switch_daemon_skips_fire_when_no_breach(monkeypatch):
+    """Sanity counterpart to the delegation test — when
+    `_check_thresholds` returns None (no breach), `_fire_kill_switch`
+    must NOT be called. Without this lock, a buggy daemon that fires
+    on every cycle would pass the delegation test but trip the kill-
+    switch every poll cycle in production."""
+    daemon = _import_daemon(monkeypatch)
+    monkeypatch.setattr(daemon, "POLL_INTERVAL_S", 0)
+
+    fire_calls: list[str] = []
+
+    async def fake_fire(relay, state, reason):
+        fire_calls.append(reason)
+        state.trigger(reason)
+
+    monkeypatch.setattr(daemon, "_fire_kill_switch", fake_fire)
+    monkeypatch.setattr(daemon, "_check_thresholds", lambda: None)
+
+    class FakeRelay:
+        async def on_event(self, name, payload):
+            return None
+
+    async def run_a_few_cycles() -> None:
+        state = daemon.KillSwitchState()
+        task = asyncio.create_task(
+            daemon.run_kill_switch_daemon(FakeRelay(), state),
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run_a_few_cycles())
+
+    assert not fire_calls, (
+        f"_fire_kill_switch must NOT be called when _check_thresholds "
+        f"returns None; got {fire_calls!r}"
+    )
+
+
+# ── Item C (TF-F2) — AST V2-reference checker hardening ──────────────────────
+
+
+def _find_v2_helper_refs(src: str) -> list[str]:
+    """Return live executable references to V2 SQLite-era helpers in
+    `src`. Detects three regression shapes:
+
+      1. Direct attribute access: ``q.TRADES_DIR``, ``queries.TRADES_DIR``.
+      2. ``getattr`` evasion: ``getattr(q, "TRADES_DIR")``, including
+         the 3-arg default form.
+      3. Absolute ``from`` import: ``from queries import TRADES_DIR``
+         (and the aliased form ``... as foo``).
+
+    The third shape is the most realistic future-contributor evasion
+    (R1 audit A3 follow-up): a "modernization cleanup" pulling the
+    name in via a plain import has no ``q.X`` or ``getattr`` form to
+    match. The walker treats the import statement itself as the
+    regression — by the time it's imported, the V2 helper is back in
+    the daemon's namespace, and any bare reference downstream is just
+    a side effect.
+
+    **Documented limitations (R2 audit follow-up):**
+
+    - ``from queries import *`` star imports are NOT detected — the AST
+      ``alias.name`` is the literal string ``"*"``, which never matches
+      the forbidden attrs. Rely on ruff / flake8's ``F401``/``F403``
+      to catch star imports in production code (they are vanishingly
+      rare).
+    - Relative imports of the form ``from .queries import TRADES_DIR``
+      (level >= 1) are NOT flagged — they would resolve to a different
+      ``queries`` submodule, not the top-level ``queries.py`` the
+      daemon depends on. If a future refactor moves ``queries.py`` into
+      a package, revisit this guard.
+
+    Comments and docstrings — which intentionally reference the dead
+    helper names in forensic notes explaining WHY the V3 rewrite
+    happened — are NOT matched because the AST only models executable
+    code.
+
+    See TF-F2 for the original finding: the daemon's existing lock
+    (``test_check_thresholds_does_not_reference_v2_sqlite_helpers``)
+    walks only ``ast.Attribute`` nodes, so a future contributor
+    silencing the lock by switching to ``getattr(q, "X")`` or
+    ``from queries import X`` would slip through. This helper is the
+    hardened replacement.
+    """
+    import ast as _ast
+
+    tree = _ast.parse(src)
+    # R2-E follow-up — deliberate asymmetry note. ``forbidden_bases``
+    # is matched against ``Name.id`` for attribute/getattr cases (the
+    # module-alias name in the daemon's namespace) AND against
+    # ``ImportFrom.module`` for the from-import case (the imported
+    # module name in the source). Both are strings; both happen to
+    # share the same set, so a single ``forbidden_bases`` collection
+    # is correct. If a future refactor splits this into a shared
+    # helper, preserve the asymmetry: ``Name.id`` is what shows up
+    # in attribute access (``q.X`` — ``q`` is a Name), while
+    # ``ImportFrom.module`` is the imported module path
+    # (``from queries import …`` — ``queries`` is the module string).
+    forbidden_attrs = {"TRADES_DIR", "_open_trades_dbs"}
+    forbidden_bases = {"q", "queries"}
+    refs: list[str] = []
+
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Attribute) and node.attr in forbidden_attrs:
+            base = node.value
+            if isinstance(base, _ast.Name) and base.id in forbidden_bases:
+                refs.append(f"{base.id}.{node.attr}")
+            continue
+
+        if isinstance(node, _ast.Call):
+            func = node.func
+            if not (isinstance(func, _ast.Name) and func.id == "getattr"):
+                continue
+            if len(node.args) < 2:
+                continue
+            base = node.args[0]
+            attr_arg = node.args[1]
+            if not (
+                isinstance(base, _ast.Name) and base.id in forbidden_bases
+            ):
+                continue
+            if (
+                isinstance(attr_arg, _ast.Constant)
+                and isinstance(attr_arg.value, str)
+                and attr_arg.value in forbidden_attrs
+            ):
+                refs.append(f"getattr({base.id}, {attr_arg.value!r})")
+            continue
+
+        # R1 audit A3 — `from queries import TRADES_DIR` is the most
+        # realistic future-contributor evasion. Lock the import
+        # statement directly; a bare use downstream of a forbidden
+        # import is just a side effect of the same regression.
+        if isinstance(node, _ast.ImportFrom):
+            # R2-A follow-up — require absolute imports. Relative
+            # imports (``from .queries import …``, level >= 1) target a
+            # ``queries`` submodule that isn't the daemon's top-level
+            # dependency, so they're not regressions in the current
+            # flat layout. If the layout ever changes, revisit.
+            if node.level != 0:
+                continue
+            if node.module not in forbidden_bases:
+                continue
+            for alias in node.names:
+                if alias.name in forbidden_attrs:
+                    suffix = f" as {alias.asname}" if alias.asname else ""
+                    refs.append(
+                        f"from {node.module} import {alias.name}{suffix}"
+                    )
+
+    return refs
+
+
+def test_v2_ast_check_catches_direct_attribute_access():
+    """The V2-reference checker must catch the original bug shape
+    (``q.TRADES_DIR``) — the most direct way to reintroduce the dead
+    helper."""
+    snippet = (
+        "import queries as q\n"
+        "trade_dir = q.TRADES_DIR\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == ["q.TRADES_DIR"], (
+        f"direct attribute access must trip the check; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_catches_getattr_string_evasion():
+    """TF-F2 lock — a future contributor cannot silence the V2-helper
+    lock by switching to ``getattr(q, "TRADES_DIR")``. The AST checker
+    walks ``Call`` nodes for ``getattr`` with a ``Constant`` str second
+    arg and flags forbidden names regardless of access form."""
+    snippet = (
+        "import queries as q\n"
+        'trade_dir = getattr(q, "TRADES_DIR")\n'
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == ["getattr(q, 'TRADES_DIR')"], (
+        f"getattr-based evasion must trip the check; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_catches_getattr_with_default_evasion():
+    """The 3-arg ``getattr(q, "X", default)`` form is the most common
+    evasion shape — silently degrades to the default rather than
+    raising AttributeError, making the regression invisible at runtime
+    too. The lock must catch this form too."""
+    snippet = (
+        "import queries as q\n"
+        'trade_dir = getattr(q, "_open_trades_dbs", None)\n'
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == ["getattr(q, '_open_trades_dbs')"], (
+        f"3-arg getattr evasion must trip the check; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_catches_queries_base_form():
+    """The lock must catch ``queries.X`` not just ``q.X`` — the daemon
+    imports ``queries as q`` but a future refactor that drops the alias
+    (or a new caller written without it) would otherwise slip through."""
+    snippet = (
+        "import queries\n"
+        "x = queries.TRADES_DIR\n"
+        'y = getattr(queries, "TRADES_DIR")\n'
+    )
+    refs = sorted(_find_v2_helper_refs(snippet))
+    assert refs == sorted([
+        "queries.TRADES_DIR",
+        "getattr(queries, 'TRADES_DIR')",
+    ]), f"queries.* forms must trip the check; got {refs!r}"
+
+
+def test_v2_ast_check_does_not_false_positive_on_comments():
+    """The AST walker must NOT match forbidden names appearing in
+    comments or docstrings — the daemon's source intentionally
+    references ``TRADES_DIR`` and ``_open_trades_dbs`` in forensic
+    notes explaining the V3 rewrite. Those references must remain
+    findable by grep without false-positiving the regression lock."""
+    snippet = (
+        "# The V2 SQLite helper q.TRADES_DIR was removed during the\n"
+        "# PG migration. Do not reintroduce.\n"
+        '"""Module docstring noting q.TRADES_DIR + _open_trades_dbs."""\n'
+        "x = 1\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == [], (
+        f"comments and docstrings must not false-positive; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_does_not_false_positive_on_unrelated_modules():
+    """The lock targets the ``q`` / ``queries`` bases specifically. A
+    ``getattr`` or attribute access on a different module with the
+    same attribute name must NOT trip the check."""
+    snippet = (
+        "import other_module\n"
+        'x = getattr(other_module, "TRADES_DIR")\n'
+        "y = other_module.TRADES_DIR\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == [], (
+        f"unrelated modules must not false-positive; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_catches_from_queries_import_evasion():
+    """R1 audit A3 lock — ``from queries import TRADES_DIR`` is the
+    most realistic future-contributor evasion. The original PR's
+    walker only caught ``q.X`` / ``queries.X`` direct access and
+    ``getattr`` — a plain ``from`` import would slip through with no
+    test failure. The walker now treats the import statement itself
+    as the regression."""
+    snippet = (
+        "from queries import TRADES_DIR\n"
+        "trade_dir = TRADES_DIR\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == ["from queries import TRADES_DIR"], (
+        f"from-import evasion must trip the check; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_catches_from_queries_import_with_alias():
+    """A3 lock — the aliased ``... as foo`` form is the same regression
+    with extra typing. Lock it too."""
+    snippet = (
+        "from queries import _open_trades_dbs as opener\n"
+        "dbs = opener()\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == [
+        "from queries import _open_trades_dbs as opener",
+    ], f"aliased from-import must trip the check; got {refs!r}"
+
+
+def test_v2_ast_check_from_queries_does_not_false_positive_on_legit_names():
+    """A3 negative lock — ``from queries import`` of legit V3 helper
+    names (the kind a future contributor would reasonably write) must
+    NOT trip the check. Otherwise a cleanup PR that imports
+    ``find_consec_loss_breaches`` directly would get a misleading
+    failure."""
+    snippet = (
+        "from queries import get_pnl_today, find_consec_loss_breaches\n"
+        "pnls = get_pnl_today()\n"
+        "breaches, dq = find_consec_loss_breaches(5)\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == [], (
+        f"legit queries imports must not false-positive; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_does_not_false_positive_on_unrelated_from_imports():
+    """A3 negative lock — ``from other_module import TRADES_DIR`` is
+    unrelated to the queries module and must NOT trip. The lock
+    targets the queries module specifically."""
+    snippet = (
+        "from other_module import TRADES_DIR\n"
+        "trade_dir = TRADES_DIR\n"
+    )
+    refs = _find_v2_helper_refs(snippet)
+    assert refs == [], (
+        f"unrelated from-import must not false-positive; got {refs!r}"
+    )
+
+
+def test_v2_ast_check_against_current_daemon_source():
+    """Live-source regression lock backed by the hardened
+    ``_find_v2_helper_refs`` walker. Complements the original
+    ``test_check_thresholds_does_not_reference_v2_sqlite_helpers``
+    lock with extra coverage of getattr-evasion forms."""
+    src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
+    refs = _find_v2_helper_refs(src)
+    assert refs == [], (
+        f"kill_switch_daemon must not reference V2 SQLite-era helpers "
+        f"in any executable form (direct attribute or getattr). Got: "
+        f"{refs!r}. Use V3 PG-native helpers "
+        f"(`find_consec_loss_breaches`, etc.) instead. See NT-V3 #45 "
+        f"+ TF-F2."
     )
