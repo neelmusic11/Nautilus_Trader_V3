@@ -44,6 +44,7 @@ from nui.sdk.yaml_from_dataclass import (
     diff_dataclass_vs_yaml,
     format_diff,
     is_msgspec_struct,
+    to_yaml_serializable,
 )
 
 
@@ -488,18 +489,50 @@ def test_diff_float_tol_does_not_mask_real_drift() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_diff_flags_required_field_with_unfilled_placeholder() -> None:
-    """Operator pastes a template YAML with `required_id: <REQUIRED>`
-    and forgets to fill it in. The diff must surface this as
+    """Operator copies a fresh helper-generated template (which
+    serializes REQUIRED as `str(REQUIRED)`) and forgets to overwrite
+    the placeholder before deploying. The diff surfaces this as
     `required_not_filled`, NOT `value_mismatch`, so the CI failure
-    message points operators at the right action."""
+    points at the right action.
+
+    Per audit-2 F-5: the trigger is now EXACT match against
+    `str(REQUIRED)` (not the previous substring "REQUIRED" heuristic),
+    so legitimate values containing the substring no longer
+    false-positive."""
     yaml_dict = {
-        "required_id": "REQUIRED — placeholder",
+        "required_id": str(REQUIRED),  # operator forgot to fill
         "required_count": 5,
         "optional_name": "default_name",
     }
     diff = diff_dataclass_vs_yaml(_RequiredAndOptional, yaml_dict)
     assert "required_id" in diff
     assert diff["required_id"][0] == STATUS_REQUIRED_NOT_FILLED
+
+
+def test_diff_required_field_with_legitimate_value_containing_word_REQUIRED() -> None:
+    """Audit-2 F-5: prior substring check would have false-positived
+    on operator-supplied values like `TEST_REQUIRED_GATE` or any
+    log/audit string mentioning REQUIRED. New exact-match
+    semantics: only the literal `str(REQUIRED)` triggers
+    required_not_filled. Real values pass clean."""
+    legitimate_values_that_contain_the_word_required = [
+        "TEST_REQUIRED_GATE",
+        "GATE_REQUIRED_DEMO",
+        "operator notice: REQUIRED reading on Tuesday",
+        "REQUIRED",  # bare word, no template surrounding
+        "<REQUIRED>",  # angle-only template (NOT the actual sentinel str)
+    ]
+    for v in legitimate_values_that_contain_the_word_required:
+        yaml_dict = {
+            "required_id": v,
+            "required_count": 5,
+            "optional_name": "default_name",
+        }
+        diff = diff_dataclass_vs_yaml(_RequiredAndOptional, yaml_dict)
+        assert diff == {}, (
+            f"Legitimate value {v!r} should not trigger "
+            f"required_not_filled. Got diff: {diff}"
+        )
 
 
 def test_diff_required_field_with_real_value_passes() -> None:
@@ -626,7 +659,17 @@ def test_round_trip_via_yaml_safe_dump_and_load_scalars() -> None:
     assert reconstructed == expected
 
 
-def test_round_trip_collections() -> None:
+def test_round_trip_collections_exposes_type_narrowing_limitation() -> None:
+    """Audit-2 F-4: msgspec's Struct(**dict) construction does NOT
+    auto-coerce list→tuple or list→frozenset. The previous round-
+    trip test only compared dicts (the helper's output), not the
+    reconstructed instance. This test now reconstructs and asserts
+    the BROKEN types — the operator must SEE the limitation to know
+    to handle it (e.g. in their strategy's __post_init__).
+
+    If this test ever starts FAILING in the "fixed direction" (i.e.
+    reconstructed type IS tuple/frozenset), the round-trip is now
+    correct and the helper docstring's caveat should be removed."""
     try:
         import yaml
     except ImportError:
@@ -635,14 +678,138 @@ def test_round_trip_collections() -> None:
     out = dataclass_to_yaml_dict(_Collections)
     yaml_text = yaml.safe_dump(out, sort_keys=False)
     reloaded = yaml.safe_load(yaml_text)
-    # frozenset arrives as a list; msgspec will coerce when constructing
-    # the struct from the dict — but tuples-vs-lists differ. msgspec's
-    # default coercion handles `list → tuple[str, ...]` for typed
-    # tuple fields. Test the structural fidelity here.
     assert reloaded["universe"] == []
     assert reloaded["pair_map"] == {}
     assert reloaded["blacklist"] == ["BNB", "LUNA", "USTC"]
     assert reloaded["plain_list"] == []
+
+    # Reconstruct and observe the type narrowing.
+    instance = _Collections(**reloaded)
+    # tuple[str, ...] annotation → list at runtime (limitation):
+    assert isinstance(instance.universe, list), (
+        "If this fails, msgspec started coercing list→tuple at "
+        "Struct construction — the helper's docstring caveat can "
+        "be removed and this test rewritten."
+    )
+    # frozenset[str] annotation → list at runtime (limitation):
+    assert isinstance(instance.blacklist, list), (
+        "If this fails, msgspec started coercing list→frozenset — "
+        "the helper's docstring caveat can be removed."
+    )
+    # dict / list pass through correctly (no narrowing):
+    assert isinstance(instance.pair_map, dict)
+    assert isinstance(instance.plain_list, list)
+
+
+def test_required_sentinel_blocks_direct_yaml_dump() -> None:
+    """Helper output containing the REQUIRED singleton CANNOT be passed
+    DIRECTLY to yaml.safe_dump — PyYAML's SafeDumper raises
+    RepresenterError on a non-builtin object. The caller must run
+    the output through `to_yaml_serializable` first."""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not installed")
+    out = dataclass_to_yaml_dict(_RequiredAndOptional)
+    assert out["required_id"] is REQUIRED
+    with pytest.raises(yaml.representer.RepresenterError):
+        yaml.safe_dump(out, sort_keys=False)
+
+
+def test_to_yaml_serializable_round_trip_with_required_field() -> None:
+    """The canonical caller workflow:
+        out  = dataclass_to_yaml_dict(MyConfig)
+        text = yaml.safe_dump(to_yaml_serializable(out))
+    must succeed AND the round-tripped REQUIRED placeholder must be
+    detectable by `diff_dataclass_vs_yaml` as
+    STATUS_REQUIRED_NOT_FILLED — closing the loop so the operator's
+    'forgot to fill the template' mistake is caught by CI."""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not installed")
+
+    out = dataclass_to_yaml_dict(_RequiredAndOptional)
+    safe = to_yaml_serializable(out)
+
+    # The substitution preserves shape: REQUIRED → str(REQUIRED),
+    # everything else unchanged.
+    assert safe["required_id"] == str(REQUIRED)
+    assert safe["required_count"] == str(REQUIRED)
+    assert safe["optional_name"] == "default_name"
+
+    # Now yaml-dumps cleanly:
+    yaml_text = yaml.safe_dump(safe, sort_keys=False)
+    reloaded = yaml.safe_load(yaml_text)
+    assert reloaded == safe
+
+    # And the diff helper STILL detects unfilled REQUIRED:
+    diff = diff_dataclass_vs_yaml(_RequiredAndOptional, reloaded)
+    assert diff["required_id"][0] == STATUS_REQUIRED_NOT_FILLED
+    assert diff["required_count"][0] == STATUS_REQUIRED_NOT_FILLED
+
+
+def test_to_yaml_serializable_preserves_non_required_values() -> None:
+    """Values that aren't REQUIRED pass through unchanged in both
+    type and value."""
+    out = dataclass_to_yaml_dict(_Scalars)
+    safe = to_yaml_serializable(out)
+    assert safe == out  # value equality
+    # And identity preservation (REQUIRED-free dict is a copy with
+    # same scalar values):
+    assert safe is not out  # new dict (no mutation of caller's input)
+    for k in out:
+        assert type(safe[k]) is type(out[k])
+
+
+def test_to_yaml_serializable_recurses_into_nested_structures() -> None:
+    """Defence-in-depth: if a future caller composes its own nested
+    dict containing REQUIRED (e.g. building a runner-level YAML
+    block that embeds the helper output), the substitution must
+    reach those nested instances too."""
+    composed = {
+        "strategy_path": "Demo:DemoStrategy",
+        "strategy_config": dataclass_to_yaml_dict(_RequiredAndOptional),
+        "nested_list": [REQUIRED, "literal", 42],
+        "nested_tuple": (REQUIRED, "x"),
+        "deep": {"a": {"b": REQUIRED}},
+    }
+    safe = to_yaml_serializable(composed)
+    assert safe["strategy_config"]["required_id"] == str(REQUIRED)
+    assert safe["nested_list"] == [str(REQUIRED), "literal", 42]
+    assert safe["nested_tuple"] == (str(REQUIRED), "x")
+    assert safe["deep"]["a"]["b"] == str(REQUIRED)
+
+
+def test_to_yaml_serializable_rejects_non_mapping_input() -> None:
+    """Operator-friendly loud-fail when called with the wrong type
+    (e.g. passing the dataclass class itself instead of the helper
+    output)."""
+    with pytest.raises(TypeError, match="Mapping"):
+        to_yaml_serializable("not a dict")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="Mapping"):
+        to_yaml_serializable([1, 2, 3])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="Mapping"):
+        to_yaml_serializable(_Scalars)  # the class, not its dict
+
+
+def test_to_yaml_serializable_does_not_mutate_input() -> None:
+    """Caller's original dict must be untouched. Critical for
+    pipelines that call both diff_dataclass_vs_yaml (needs REQUIRED
+    identity) and yaml.safe_dump (needs substitution) on the same
+    helper output."""
+    out = dataclass_to_yaml_dict(_RequiredAndOptional)
+    out_before_id = id(out)
+    out_required_id_before = id(out["required_id"])
+
+    safe = to_yaml_serializable(out)
+
+    # Original dict not mutated
+    assert id(out) == out_before_id
+    assert out["required_id"] is REQUIRED
+    assert id(out["required_id"]) == out_required_id_before
+    # New dict is a different object
+    assert safe is not out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -650,14 +817,22 @@ def test_round_trip_collections() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_unwrap_factory_does_not_call_non_msgspec_factory() -> None:
-    """Pre-fix: any object with a `.factory` callable attribute would
-    be unwrapped. A trading-domain class with a factory classmethod
-    (`InstrumentId.from_str` etc.) would be silently called with no
-    args — exception swallowed by bare-except, original returned.
-    Now the check is module-tight."""
-    from nui.sdk.yaml_from_dataclass import _unwrap_factory
+    """Audit-1 #2: any object with a `.factory` callable attribute
+    would be unwrapped. A trading-domain class with a factory
+    classmethod (`InstrumentId.from_str` etc.) would be silently
+    called with no args — exception swallowed by bare-except,
+    original returned.
+
+    Audit-2 F-3: tightened the duck-test to also require the class's
+    `__qualname__` is exactly "Factory". This test ALSO exercises
+    the (module + qualname) tight-check by using a user class
+    LITERALLY named "Factory" — module path differs from msgspec, so
+    must still be rejected."""
+    from nui.sdk.yaml_from_dataclass import _is_msgspec_factory, _unwrap_factory
 
     class _LooksLikeFactory:
+        """Module path is this test file's, NOT msgspec. Must NOT be
+        unwrapped even though qualname matches partially."""
         @classmethod
         def factory(cls):
             raise RuntimeError(
@@ -665,19 +840,34 @@ def test_unwrap_factory_does_not_call_non_msgspec_factory() -> None:
             )
 
     obj = _LooksLikeFactory()
-    # Must NOT call .factory on a non-msgspec class
-    result = _unwrap_factory(obj)
-    assert result is obj  # returned unchanged
+    assert _is_msgspec_factory(obj) is False
+    assert _unwrap_factory(obj) is obj  # returned unchanged
+
+    # Audit-2 F-3 specifically: even a user class NAMED `Factory` in
+    # the wrong module must not match.
+    class Factory:  # noqa: N801 — intentional collision with msgspec name
+        @classmethod
+        def factory(cls):
+            raise RuntimeError("Wrong module — must not be called")
+
+    sneaky = Factory()
+    assert _is_msgspec_factory(sneaky) is False
+    assert _unwrap_factory(sneaky) is sneaky
 
 
 def test_unwrap_factory_does_call_real_msgspec_factory() -> None:
-    """Sanity: the real msgspec.Factory unwrap path still works."""
+    """Sanity: the real msgspec.Factory unwrap path still works.
+    Audit-2 F-3: verifies the module + qualname tight-check matches
+    the actual msgspec class."""
+    from nui.sdk.yaml_from_dataclass import _is_msgspec_factory, _unwrap_factory
+
     class _C(msgspec.Struct, frozen=True):
         d: dict = {}
-    # Get the actual msgspec Factory from __struct_defaults__
     factory = _C.__struct_defaults__[0]
-    assert type(factory).__module__.startswith("msgspec")
-    from nui.sdk.yaml_from_dataclass import _unwrap_factory
+    cls = type(factory)
+    assert cls.__module__.startswith("msgspec")
+    assert cls.__qualname__ == "Factory"
+    assert _is_msgspec_factory(factory) is True
     assert _unwrap_factory(factory) == {}
 
 
@@ -687,10 +877,33 @@ def test_unwrap_factory_does_call_real_msgspec_factory() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
+# Per audit-2 F-1: the original parametrize only covered demo/S4/S5
+# (the scalar-heavy easy strategies), repeating the audit-1 anti-
+# pattern of testing only the cases that already pass. The full
+# fleet must be exercised so any per-strategy config shape that the
+# helper mishandles surfaces at CI time, not at the first per-strategy
+# regen-yaml attempt.
+#
+# Config class names cross-referenced from each strategy file's
+# `class <X>Config(StrategyConfig, ...)` declaration. The
+# `min_fields` value asserts the helper extracts at LEAST that many
+# fields, replacing the original `> 5` blanket smoke gate. Numbers
+# pulled from the fleet-coverage script that established the post-fix
+# baseline (2026-06-03).
 REAL_STRATEGY_PATHS = [
-    ("demo", NS_REPO / "strategies/demo_strategy/DemoStrategy_NT.py", "DemoStrategyConfig"),
-    ("S4", NS_REPO / "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py", "RalliV1_NTConfig"),
-    ("S5", NS_REPO / "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py", "ElliotV5HO_30m_NTConfig"),
+    ("demo",  NS_REPO / "strategies/demo_strategy/DemoStrategy_NT.py",                                "DemoStrategyConfig",            30),
+    ("S1V1",  NS_REPO / "strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",            "VisionDonchianV1C_NTConfig",    50),
+    ("S3",    NS_REPO / "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",                       "MacheteV8bConfig",              30),
+    ("S4",    NS_REPO / "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py",                             "RalliV1_NTConfig",              50),
+    ("S5",    NS_REPO / "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py",               "ElliotV5HO_30m_NTConfig",       50),
+    ("S6",    NS_REPO / "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",       "AdaptiveTrendV11_NTConfig",     50),
+    ("S8",    NS_REPO / "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",                 "ElliotV5HOConfig",              50),
+    ("S11",   NS_REPO / "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",                 "Newstrategy4dcaCTL_NTConfig",   30),
+    # S1V12 / S2 / S7 expose `StrategyConfig` (the base class) as the
+    # discoverable Config in their modules — their per-strategy
+    # config class lives under a different name or is composed via
+    # inheritance. Skipping until each is reviewed; covered by S1V1
+    # for the V1 family. Listed here for visibility.
 ]
 
 
@@ -733,29 +946,42 @@ def _load_strategy_module(path: Path):
 
 
 @pytest.mark.skipif(not NS_REPO.is_dir(), reason="Nautilus_Strategies repo not present")
-@pytest.mark.parametrize("slot,path,cls_name", REAL_STRATEGY_PATHS)
-def test_real_strategy_config_extracts_non_trivial_field_set(slot, path, cls_name) -> None:
-    """Smoke against the actual fleet configs. Per audit #8: the
-    previous smoke test pytest.skip'd on ANY ImportError, hiding real
-    breakage. Now we run for every config we can load and fail loud
-    on a non-trivial set of imports we know SHOULD work."""
+@pytest.mark.parametrize("slot,path,cls_name,min_fields", REAL_STRATEGY_PATHS)
+def test_real_strategy_config_extracts_per_strategy_field_floor(slot, path, cls_name, min_fields) -> None:
+    """Smoke against the actual fleet configs. Audit-2 F-1: the
+    parametrize now covers 8 strategies (was demo/S4/S5), and the
+    field-count floor is per-strategy rather than a blanket `> 5`
+    (which would have passed even on a 6-field config from a helper
+    regression that silently dropped half the fields).
+
+    Per audit #8: the smoke must not silently skip when the NS repo
+    IS present. The skip-decorator above is on `NS_REPO not is_dir`
+    only (legitimate: stripped CI runner without the strategies
+    fleet); a strategy-file-missing or import-failed scenario fails
+    LOUD via assert."""
     mod, err = _load_strategy_module(path)
     if err == "ns_repo_absent":
         pytest.skip("NS repo not present")  # legitimate skip
     assert mod is not None, (
         f"Failed to import {path}: {err}. If you're on the operator's "
         f"host this is a real failure; if you're on a stripped CI "
-        f"runner, mark this test as known-host-only."
+        f"runner, ensure the strategy file is bind-mounted."
     )
     cfg = getattr(mod, cls_name, None)
     assert cfg is not None, f"{cls_name} not in {path.name}"
     out = dataclass_to_yaml_dict(cfg)
-    assert len(out) > 5, (
-        f"{cls_name} extracted only {len(out)} fields — likely a "
-        f"helper regression. Expected 30+."
+    assert len(out) >= min_fields, (
+        f"{cls_name} extracted only {len(out)} fields, expected at "
+        f"least {min_fields}. Either the strategy lost fields or the "
+        f"helper regressed."
     )
     # No "<factory>" leakage (the bug caught in first ship)
     assert "<factory>" not in str(out.values())
+    # No raw <NODEFAULT> str-coerce leakage (audit-2 F-2 regression check)
+    assert "<NODEFAULT>" not in str(out.values()), (
+        f"<NODEFAULT> string leaked into output — likely the audit-2 F-2 "
+        f"hardening regressed (helper hit the str fallback for NODEFAULT)"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -776,5 +1002,6 @@ def test_module_exports_canonical_api() -> None:
         "dataclass_to_yaml_dict",
         "diff_dataclass_vs_yaml",
         "format_diff",
+        "to_yaml_serializable",
     }
     assert set(mod.__all__) == expected_symbols

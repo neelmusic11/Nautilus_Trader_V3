@@ -49,12 +49,36 @@ nested-key sections is operator's responsibility.
 Type handling
 =============
 - Plain scalars (str, int, float, bool, None) → unchanged
-- Tuples → lists (YAML round-trips cleanly to tuple at load)
+- Tuples → lists
 - Dicts → unchanged
 - frozensets / sets → sorted lists (deterministic ordering)
 - Enum instances → `.value` (the underlying primitive)
 - pathlib.Path → str(value)
 - Anything else → str(value) with a WARNING log
+
+Round-trip caveat (audit-2 F-4)
+================================
+
+The helper produces YAML-friendly types, but the round-trip
+``dataclass → helper → yaml.safe_dump → yaml.safe_load →
+cls(**reloaded)`` does **not** preserve the original Python types for
+``tuple`` or ``frozenset`` fields. msgspec's ``Struct(**dict)``
+construction does NOT auto-coerce list→tuple or list→frozenset; the
+reconstructed instance stores ``list`` in fields annotated
+``tuple[str, ...]`` or ``frozenset[str]``. Behavioural fallout:
+
+- Code that does ``x in self.universe`` still works (``__contains__``
+  is the same shape on list / tuple / frozenset).
+- Code that does ``self.blacklist.union(...)``, ``self.universe.index(...)``
+  beyond list's, or relies on tuple immutability, **silently breaks**.
+
+The helper does NOT auto-fix this — coercion would require either
+``ruamel.yaml`` (preserves type via ``!!set`` / ``!!python/tuple``
+tags) or a post-load reconstruction layer. Strategy code that needs
+``frozenset``/``tuple`` semantics MUST coerce at strategy
+``__post_init__`` or accept that fields land as ``list``. A future
+helper extension may add a ``reconstruct(cls, yaml_dict)`` companion
+that fixes types; for now the limitation is documented + tested.
 
 This module deliberately does NOT depend on PyYAML or pydantic-
 settings. It returns a plain dict; the caller calls `yaml.safe_dump`
@@ -71,14 +95,20 @@ from typing import Any, Mapping
 try:
     import msgspec
     _NODEFAULT = msgspec.NODEFAULT
-except ImportError:
-    # The helper is useless without msgspec. We let import succeed so
-    # `import nui.sdk.yaml_from_dataclass` doesn't crash test discovery
-    # in environments where msgspec is genuinely absent, but every
-    # public function raises if called. This loud-fail semantics is
-    # per the post-B.0.2 lesson: silent no-ops hide real bugs.
-    msgspec = None  # type: ignore[assignment]
-    _NODEFAULT = object()  # placeholder; never reached because functions raise
+except ImportError as _exc:
+    # The helper is useless without msgspec. Per audit-2 finding F-2:
+    # the previous soft-fallback (`_NODEFAULT = object()`) created a
+    # subtle identity-mismatch failure mode under test-harness module
+    # reloading (a stubbed msgspec would have a different NODEFAULT
+    # instance, and the `value is _NODEFAULT` check would silently
+    # always return False, sending real required fields through the
+    # str-coerce-with-warning path). Loud-fail at import time per the
+    # "loud-fail on invalid input" rule.
+    raise ImportError(
+        "nui.sdk.yaml_from_dataclass requires msgspec but it is not "
+        "installed in this environment. Install msgspec or run this "
+        "code inside a NautilusTrader-compatible container."
+    ) from _exc
 
 log = logging.getLogger(__name__)
 
@@ -137,22 +167,34 @@ def is_msgspec_struct(cls: Any) -> bool:
 def _is_msgspec_factory(value: Any) -> bool:
     """Tight check: ``value`` is a ``msgspec._core.Factory`` instance.
 
-    Per audit finding #2 on the first ship: the original duck-test
-    (`hasattr(value, "factory") and callable(...)`) would false-
-    positive on any class with a `.factory` classmethod or a
-    `*Factory` static class. NT-core has several such classes
-    (`InstrumentId.from_str`, identifier factories). The bare
-    `except Exception` further masked any failure mode. This check
-    verifies the module path is ``msgspec`` so non-msgspec classes
-    with a `.factory` attribute are NOT silently called.
+    Audit-1 #2: the original duck-test (`hasattr(value, "factory")
+    and callable(...)`) would false-positive on any class with a
+    `.factory` classmethod or a `*Factory` static class (NT-core's
+    InstrumentId-style identifier factories). The bare ``except
+    Exception`` further masked any failure mode.
+
+    Audit-2 F-3: msgspec doesn't expose `Factory` on the public
+    `msgspec.structs` path; it lives at `msgspec._core.Factory`
+    (a Cython class). Importing from the private path is fragile
+    across msgspec versions. Instead this check verifies BOTH:
+
+      * the class's ``__module__`` starts with "msgspec" (rules out
+        unrelated factory-named user classes), AND
+      * the class's ``__qualname__`` is exactly "Factory" (rules out
+        an unrelated msgspec internal that also happens to have
+        a `.factory` attribute).
+
+    The two-clause check is strict enough to false-negative-out any
+    non-Factory object while avoiding the private-path import.
     """
-    cls = type(value)
     if not hasattr(value, "factory"):
         return False
     if not callable(getattr(value, "factory", None)):
         return False
+    cls = type(value)
     mod = getattr(cls, "__module__", "")
-    return mod.startswith("msgspec")
+    qual = getattr(cls, "__qualname__", "")
+    return mod.startswith("msgspec") and qual == "Factory"
 
 
 def _unwrap_factory(value: Any) -> Any:
@@ -394,7 +436,14 @@ def diff_dataclass_vs_yaml(
         if exp_v is REQUIRED:
             # YAML supplies a value for a required field — but check
             # it's not the unfilled-template sentinel string.
-            if isinstance(act_v, str) and "REQUIRED" in act_v:
+            #
+            # Audit-2 F-5: the original substring check (`"REQUIRED"
+            # in act_v`) false-positives on legitimate values like
+            # `"TEST_REQUIRED_GATE"`. Now uses exact match against
+            # `str(REQUIRED)` — the operator triggers
+            # required_not_filled only if they paste the literal
+            # sentinel string the helper would have emitted.
+            if isinstance(act_v, str) and act_v == str(REQUIRED):
                 diff[key] = (STATUS_REQUIRED_NOT_FILLED, REQUIRED, act_v)
             # Otherwise the operator filled in a value — correct.
             continue
@@ -402,6 +451,59 @@ def diff_dataclass_vs_yaml(
             diff[key] = (STATUS_VALUE_MISMATCH, exp_v, act_v)
 
     return diff
+
+
+def to_yaml_serializable(d: Mapping[str, Any]) -> dict[str, Any]:
+    """Walk a helper-output dict and substitute the ``REQUIRED``
+    singleton for its string form so the result is yaml.safe_dump-able.
+
+    The ``dataclass_to_yaml_dict`` helper marks fields without a
+    default using the ``REQUIRED`` singleton object. The singleton is
+    necessary for safe ``is``-comparison in ``diff_dataclass_vs_yaml``
+    (a string sentinel would collide with any default string that
+    happens to contain the same text). But PyYAML's ``SafeDumper`` can
+    only serialize built-in scalars / dicts / lists — passing a
+    singleton object to ``yaml.safe_dump`` raises
+    ``yaml.representer.RepresenterError``.
+
+    This helper does the obvious thing: copy the dict, replacing every
+    occurrence of ``REQUIRED`` with ``str(REQUIRED)``. The
+    substituted string round-trips through YAML cleanly AND remains
+    exact-match for ``diff_dataclass_vs_yaml``'s
+    ``STATUS_REQUIRED_NOT_FILLED`` detection — so a YAML written
+    today, loaded by an operator next week, and lint-checked against
+    the original dataclass still surfaces the unfilled REQUIRED.
+
+    Recursive on nested dicts + lists for defence-in-depth (the
+    current ``dataclass_to_yaml_dict`` doesn't produce nested
+    REQUIRED markers, but a future caller might compose its own
+    nested structure containing REQUIRED).
+
+    Use:
+        out  = dataclass_to_yaml_dict(MyConfig)
+        text = yaml.safe_dump(to_yaml_serializable(out), sort_keys=False)
+    """
+    if not isinstance(d, Mapping):
+        raise TypeError(
+            f"to_yaml_serializable expects a Mapping; got "
+            f"{type(d).__name__}. Pass the dict returned by "
+            f"dataclass_to_yaml_dict, not the dataclass itself."
+        )
+    return {k: _yaml_sub_value(v) for k, v in d.items()}
+
+
+def _yaml_sub_value(v: Any) -> Any:
+    """Substitute REQUIRED for its string form recursively. Other
+    values pass through unchanged."""
+    if v is REQUIRED:
+        return str(REQUIRED)
+    if isinstance(v, Mapping):
+        return {k: _yaml_sub_value(sv) for k, sv in v.items()}
+    if isinstance(v, list):
+        return [_yaml_sub_value(sv) for sv in v]
+    if isinstance(v, tuple):
+        return tuple(_yaml_sub_value(sv) for sv in v)
+    return v
 
 
 def format_diff(diff: dict[str, tuple[str, Any, Any]]) -> str:
@@ -439,4 +541,5 @@ __all__ = [
     "dataclass_to_yaml_dict",
     "diff_dataclass_vs_yaml",
     "format_diff",
+    "to_yaml_serializable",
 ]
