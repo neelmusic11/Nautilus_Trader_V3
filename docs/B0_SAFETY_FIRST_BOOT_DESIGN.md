@@ -1,15 +1,27 @@
 # B.0 — Safety-First Strategy Boot Sequence (DESIGN, 2026-06-01)
 
-**Status:** DESIGN — research deliverable per handover §B.0.
-Implementation lands as a follow-up task (B.0.1) AFTER user review.
+> **2026-06-04 reclassification banner.** This memo is now the Phase D design memo. The endeavour was originally inserted into the canonical plan as **B.0** (between Phase A sign-off and Phase B); on 2026-06-04 the operator reclassified the entire safety-first-boot effort as a separate **Phase D** that follows Phase B+. The 4-phase state machine (§2), NT-core hook map (§3), PG-down handling (§5), and per-strategy 4-edit pattern (§7) below remain authoritative for the implementation. §1 (Problem statement) is also forensically valid as a description of the cold-start unattended-position window the rewrite addresses. **Specifically superseded by this banner: §11 ("Why this ships before B.1") + §12 ("Sign-off + next steps")** — these sections were drafted when the work was sequenced before B.1; the work is now sequenced AFTER Phase B+. Implementation status documented in canonical plan §7 supersedes this memo's "implementation lands as a follow-up" line below: B.0.1 (shared module) shipped via NS PR #16; B.0.2.S6 (AT-V11 retrofit) deadlocked production 2026-06-02 and was reverted via NS PR #20. Sub-task IDs (B.0, B.0.1, B.0.2.S*) are preserved for git-history continuity across the reclassification. **Naming convention for new work:** sub-task labels MAY use `D.0.*` / `D.0.2.*` form (canonical plan §7.2 + PHASE_B_README §"How Per-Strategy Migrations Work" use the D-prefix for task IDs); **branch names retain the `b0-2-<alias>` prefix** per CLAUDE.md §1 git-history-continuity rule so `git log` / `gh pr list` stays continuous with the 2026-06-02 incident artifacts. Phase D canonical memory (`project_phase_d_safety_first_boot.md`) reads either D- or B-prefix at author discretion as long as the dual-naming pattern is consistent within any single PR.
+>
+> **The 5 named post-mortem fixes (Phase D backlog; canonical plan §7.2)** — inlined here so a reader does not absorb the rest of this memo without seeing what the rewrite must address:
+>
+> 1. **Sidecar freshness threshold.** Replace hardcoded `DEFAULT_SIDECAR_FRESH_MAX_AGE_S = 300s` (vs sidecar's 3600s refresh) — preferred: derive threshold from sidecar `health()` payload's `refresh_interval_s` so the two constants cannot drift.
+> 2. **cfg accessor fix.** `b0_enter_phase1` and the markers read `getattr(strategy, "cfg", None)` but fleet strategies use `self._cfg`. Tuple-fallback `_cfg → cfg → config`.
+> 3. **Loud-fail on `strategy_id is None`.** Current behaviour silently no-ops the PG load — should raise.
+> 4. **Failing-gate diagnostics inside `b0_promote_to_phase3`.** Current code returns False silently for each of the 4 AND-gate conditions; log which condition failed.
+> 5. **Behavioural test (not AST-only)** driving phase transitions with realistic sidecar timing (`lambda: random.uniform(0, REFRESH_INTERVAL_S)`); the current AST tests confirmed structural intent and missed the runtime deadlock.
+
+**Status:** Phase D design memo (reclassified 2026-06-04; **B.0.1 shared module shipped + on-main but defective per the 5 fixes above; B.0.2.S6 reverted; retrofits deferred to Phase D**). `Status:` field intentionally written so a single grep answers correctly.
 No production code in this PR; only the design memo + behavioural test scaffold.
 
 **Branch:** `b0-research-safety-first-boot`
 **Author:** session 2026-06-01
 **Reviewer:** operator
 **Related work:**
-- Canonical plan: `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md` §5 (B.1 onward)
-- Handover: memory `project_phase_b_c_handover_2026_06_01.md` §B.0
+- **Canonical plan §7 (Phase D)** — the canonical Phase D anchor (renumbered from §6.5 during the 2026-06-04 reclassification PR): `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md` §7
+- Phase D canonical memory: `~/.claude/projects/-home-neelesh/memory/project_phase_d_safety_first_boot.md`
+- 2026-06-03 handover (READ FIRST each session): `~/.claude/projects/-home-neelesh/memory/project_phase_b_handover_2026_06_03.md`
+- Canonical plan §5 (Phase B.1 onward; useful for reading the surrounding redesign program)
+- Phase A baseline handover: `project_phase_b_c_handover_2026_06_01.md` §B.0 (SUPERSEDED for next-pickup; useful for Phase A history)
 - Phase A A-6 sidecar (shipped 2026-05-31): `docs/A6_SIDECAR_*.md`, NS PR #11 / #12 / #13, NT-V3 `90446d8`
 - Log-truth migration (shipped 2026-05-01): memory `project_nt_v3_log_truth_shipped.md`
 - Phase 2.5 race-guard (shipped 2026-05-23): memory `project_phase_2_5_race_guard_gap_2026_05_23.md`
@@ -328,18 +340,22 @@ These items are NOT B.0's responsibility, even though they are sometimes confuse
 
 ---
 
-## 11. Why this ships before B.1
+## 11. Why this ships before B.1 — SUPERSEDED 2026-06-04
 
-The canonical plan's B.1 (Pydantic Settings singleton + CLI MVP + dataclass-as-truth + parity harness) is preparatory tooling — useful for the strategy-migration cohort in B.2 / B.3, but not a runtime safety guarantee for today's fleet. B.0 is a runtime safety guarantee for the fleet running RIGHT NOW. If a real-money cutover happens before B.0 ships, every container restart exposes the operator to the unattended-position window (30–60 s today, in the worst case longer if Binance returns -1003 storm). B.0 closes this window to ≤ 5 s without any new tooling. B.0.1's implementation can proceed in parallel with B.1.T1 once this design is approved — the surfaces are independent.
+> **SUPERSEDED 2026-06-04 — DO NOT FOLLOW.** This section was drafted on 2026-06-01 when the work was sequenced BEFORE B.1. On 2026-06-04 the operator reclassified the work as Phase D (post-B+). Phase D does NOT proceed in parallel with B.1; Phase D begins only AFTER Phase B+ is signed off. The runtime-safety rationale (closing the unattended-position window) remains valid as the WHY of Phase D's existence — it just no longer drives pre-B sequencing. Prose below is preserved as historical forensic record only.
+
+~~The canonical plan's B.1 (Pydantic Settings singleton + CLI MVP + dataclass-as-truth + parity harness) is preparatory tooling — useful for the strategy-migration cohort in B.2 / B.3, but not a runtime safety guarantee for today's fleet. B.0 is a runtime safety guarantee for the fleet running RIGHT NOW. If a real-money cutover happens before B.0 ships, every container restart exposes the operator to the unattended-position window (30–60 s today, in the worst case longer if Binance returns -1003 storm). B.0 closes this window to ≤ 5 s without any new tooling. B.0.1's implementation can proceed in parallel with B.1.T1 once this design is approved — the surfaces are independent.~~
 
 ---
 
-## 12. Sign-off + next steps
+## 12. Sign-off + next steps — SUPERSEDED 2026-06-04
 
-This document is the DESIGN ship for B.0. The next user actions:
+> **SUPERSEDED 2026-06-04 — DO NOT FOLLOW.** This section was the "next user actions" sequence at design-ship time (2026-06-01). All three actions were taken in 2026-06-01 / 2026-06-02: design approved; B.0.1 shared module shipped via NS PR #16; the 5 open questions in §9.2 were answered. Phase D rewrite (canonical plan §7.2's 5 named fixes) governs all future actions. Prose below is preserved as historical forensic record only.
 
-1. Review §2 (state machine), §3 (lifecycle hook map), §5 (PG-down handling), §9 (risks + open questions).
-2. Answer the 5 open questions in §9.2.
-3. Approve or request revision.
+~~This document is the DESIGN ship for B.0. The next user actions:~~
 
-On approval, B.0.1 (implementation) opens a fresh branch `b0-1-impl-safety-first-boot` and lands the four touchpoints in §7. Until then, this branch carries only the design memo + test scaffold.
+1. ~~Review §2 (state machine), §3 (lifecycle hook map), §5 (PG-down handling), §9 (risks + open questions).~~
+2. ~~Answer the 5 open questions in §9.2.~~
+3. ~~Approve or request revision.~~
+
+~~On approval, B.0.1 (implementation) opens a fresh branch `b0-1-impl-safety-first-boot` and lands the four touchpoints in §7. Until then, this branch carries only the design memo + test scaffold.~~

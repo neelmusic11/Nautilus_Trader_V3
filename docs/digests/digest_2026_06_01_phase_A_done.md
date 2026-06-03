@@ -10,6 +10,8 @@ sign-off line at §6 is required before tagging `v0.A`.
 **Canonical plan:** [`docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`](../COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) §4 Phase A.
 **Refresh history:** initial draft 2026-06-01; refreshed 2026-06-02 to include the post-engineering hardening pass (S2 zvwap restart-loop incident, NS PR #16/#17 merges, NT-V3 PR #40 ship, operator-facing-message style memo).
 
+> **2026-06-04 reclassification footnote.** This signed digest references the B.0/B.0.2 work in its pre-2026-06-04 sequencing (originally inserted between Phase A and Phase B). On 2026-06-04 the operator reclassified that endeavour as a separate **Phase D** following Phase B+ — see canonical plan §7 (renumbered from §6.5) + memory `project_phase_d_safety_first_boot.md`. The body of this digest is preserved unchanged for sign-off integrity (it documents 2026-06-01 state); when interpreting its B.0.2.* "NOT YET STARTED" / "NEXT" framings, read them as the Phase D backlog, not as Phase B in-flight work.
+
 ---
 
 ## 1. TL;DR

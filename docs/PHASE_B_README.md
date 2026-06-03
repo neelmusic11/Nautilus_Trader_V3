@@ -6,13 +6,16 @@ A plain-English README for the multi-month redesign of the trading platform. No 
 
 A year of organic growth left us with a trading stack where adding a new strategy takes about 13 follow-up commits before it actually stays up for a week. Roughly one in three commits across the codebase is a bug fix, not new work. Ten different failure modes are firing in production at any given time. Strategies are written by gluing five different "mixin" classes together in a precise order — get it wrong and the strategy boots, looks healthy, and silently does the wrong thing. Configuration lives in 22 different places, and they don't always agree.
 
-We laid out a three-phase program to fix this without ripping the whole thing up:
+We now have a four-phase program (the fourth, Phase D, was added 2026-06-04 after the B.0.2.S6 deadlock revealed that safety-first-boot needed its own envelope and shouldn't sit inside Phase B):
 
 - **Phase A** — Stop the bleeding. Land the boring foundations.
 - **Phase B** — Replace the painful seams with something an author can reason about.
 - **Phase B+** — Polish the ergonomics so writing a new strategy is a one-day job.
+- **Phase D** — Safety-first strategy boot (boot order rework so a freshly-started strategy honours its open positions within five seconds instead of sixty). Was inserted as "B.0" between A and B in the original plan; reclassified as a separate final phase on 2026-06-04.
 
 There was originally a Phase C ("rewrite the whole strategy layer above NT-core") but we cancelled it — too expensive, too risky, and Phase B+ captures most of the benefit.
+
+**2026-06-04 note on Phase D.** The safety-first-boot work was originally inserted between Phase A and Phase B as "B.0". On 2026-06-02 the first per-strategy retrofit (AT-V11) deadlocked production within ninety seconds of restart; it was reverted the same day. The follow-up review surfaced five named fixes the shared module needs before any per-strategy retrofit can re-ship safely. Per operator decision on 2026-06-04, the entire endeavour — research memo, shared-module rewrite, per-strategy migrations — was reclassified as **Phase D** and moved to AFTER Phase B+. Rationale: Phase B's composition collapse and Phase B+'s operator-experience polish address larger failure surfaces and shouldn't be gated behind the safety-first-boot rework. Phase D applies the safety wins as the final shoring-up pass.
 
 ## Where We Are: Phase A is done
 
@@ -44,25 +47,7 @@ Phase B is the meat of the redesign — about 60 dev-days of work over 15-17 wee
 2. **Builds a command-line tool** so creating, validating, and deploying a strategy is one command, not a wiki article.
 3. **Replaces the 5-mixin chain** with composed services that you can actually unit-test.
 
-It splits into four sub-phases, with one new piece bolted on at the front:
-
-### B.0 — Safety-first boot sequence (newly added 2026-06-01)
-
-This wasn't in the original plan. We added it because real-money trading is approaching and there's currently a 30 to 60-second window after every container restart where the strategy is "alive" but doesn't yet know it owns positions. During that window, the strategy has not yet armed its hard-floor stops, hasn't subscribed to mark-price for its open instruments, and can't accept a force-exit command from the operator. A position can move catastrophically and the strategy will just sit there.
-
-B.0 closes this window to under 5 seconds by booting strategies in four phases:
-
-- **Phase 0** — Before the strategy starts: check that PostgreSQL is reachable. If it isn't, refuse to start (we can't safely run without knowing which positions we own).
-- **Phase 1 (first 5 seconds)** — Load the strategy's own open positions from the database, subscribe to mark-price for just those instruments, arm hard-floor stops, register the force-exit handler. New entries are DISABLED.
-- **Phase 2 (5 to 60 seconds)** — Let NT-core finish loading the full instrument list in the background. Honor existing positions and stops. Rebuild indicators from local cached data. Entries still DISABLED.
-- **Phase 3 (60 seconds+)** — Full functionality. New entries permitted. Universe subscriptions go live.
-
-Phase 3 promotion is an AND-gate: the shared instrument sidecar must report fresh data (cache age under 5 minutes), the execution engine must have completed one clean reconciliation cycle, indicators must have rebuilt from local data, and at least 60 seconds must have elapsed. All four conditions, no shortcuts.
-
-**Status:**
-- B.0 (design): memo + behavioural test scaffold — DONE
-- B.0.1 (implementation): shared module + runner PG-health-check + demo template — DONE
-- B.0.2.\<strategy\>: per-strategy 4-edit migrations applied in lowest-failure-first order (S6 first, S11 last) — NEXT, one PR per strategy
+Phase B splits into three sub-phases (B.1, B.2, B.3). The safety-first-boot work that briefly lived here as "B.0" between 2026-06-01 and 2026-06-04 has been reclassified as **Phase D** and moved to AFTER Phase B+ — see the dedicated Phase D paragraph above + `B0_SAFETY_FIRST_BOOT_DESIGN.md` for the 4-phase state-machine design.
 
 ### B.1 — The tooling foundation (weeks 1 to 4, about 14 dev-days)
 
@@ -120,7 +105,7 @@ Now that the structural work is done, B+ makes the day-to-day developer experien
 
 ## Phase C — Cancelled
 
-The original plan had a fourth phase that would have rewritten the entire strategy layer above NT-core into a greenfield SDK. We cancelled it: too expensive (about 80 dev-days), too risky (four new high-stakes surfaces simultaneously), and analysis showed Phase B+ captures 70-80% of the developer-ergonomics benefit at 15% of the cost. The constraint "most stable and robust without complete redesign" rules C out. If we ever revisit, the entry point is documented in the canonical plan (`COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md` §6 + `WIKI/audits/08_phase_b_endpoint_analysis.md`); the trigger conditions are spelled out.
+The original plan had a fourth phase that would have rewritten the entire strategy layer above NT-core into a greenfield SDK. We cancelled it: too expensive (about 80 dev-days), too risky (four new high-stakes surfaces simultaneously), and analysis showed Phase B+ captures 70-80% of the developer-ergonomics benefit at 15% of the cost. The constraint "most stable and robust without complete redesign" rules C out. If we ever revisit, the entry point is documented in the canonical plan (`COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md` §8 — Phase C deferred section, specifically §8.4 trigger conditions; renumbered from §6 during the 2026-06-04 reorganisation cascade); the trigger conditions are spelled out.
 
 ## How Success Gets Measured
 
@@ -135,10 +120,15 @@ The current trailing 30-day KPI-C reading is 32.1% — within a percentage point
 
 ## How Per-Strategy Migrations Work in Practice
 
-Whether it's the B.0.2 boot-sequence migration or the B.2/B.3 composition migration, the per-strategy ceremony is the same:
+Two distinct per-strategy migration ceremonies exist on the roadmap, each shipping in its own phase:
 
-1. **Branch.** `migrate/<alias>` (composition) or `b0-2-<alias>` (boot sequence) in `Nautilus_Strategies`.
-2. **Generate the diff.** For composition migrations, `ntv3 strategy migrate <alias>` writes the new version. For B.0.2 migrations, apply the 4-edit pattern from `demo_strategy/DemoStrategy_NT.py` by hand. Typical diff: 30-40 lines per strategy.
+- **B.2 / B.3 composition migrations** (Phase B). Convert a strategy from the 5-mixin chain to composed services.
+- **D.0.2 boot-sequence migrations** (Phase D — post-B+). Apply the safety-first-boot 4-edit pattern from `demo_strategy/DemoStrategy_NT.py` after the shared `b0_boot_phase` module rewrite ships in Phase D.
+
+The ceremony is the same either way:
+
+1. **Branch.** `migrate/<alias>` (composition, Phase B) or `b0-2-<alias>` (boot sequence, Phase D — sub-task IDs preserved across the reclassification per CLAUDE.md §1) in `Nautilus_Strategies`.
+2. **Generate the diff.** For composition migrations, `ntv3 strategy migrate <alias>` writes the new version. For D.0.2 migrations, apply the 4-edit pattern from `demo_strategy/DemoStrategy_NT.py` by hand. Typical diff: 30-40 lines per strategy.
 3. **Manual review.** Diffs are small; an operator scans for surprises.
 4. **Validate.** `ntv3 strategy validate <alias>` runs the 6 checks (importability, dataclass field parity, gate registry agreement, MRO conformance, signature checks, smoke import).
 5. **Backtest equivalence.** The parity harness runs both old and new strategy against 30 days of historical data. Every gate decision matches per-bar; every entry/exit timestamp/symbol/side matches; PnL matches within 1 basis point.
@@ -150,18 +140,15 @@ Every step is gated; nothing ships without proof.
 
 ## Where Everything Lives
 
-- **Canonical plan** (dense, with locked decisions): `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`
-- **Phase B+C handover** (operational pickup brief): the memory file at `~/.claude/projects/-home-neelesh/memory/project_phase_b_c_handover_2026_06_01.md`
-- **B.0 design** (what the safety-first boot looks like in detail): `docs/B0_SAFETY_FIRST_BOOT_DESIGN.md`
+- **Canonical plan** (dense, with locked decisions; Phase D spec at §7): `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`
+- **2026-06-03 handover** (operational pickup brief — READ FIRST every session): `~/.claude/projects/-home-neelesh/memory/project_phase_b_handover_2026_06_03.md`
+- **Phase D canonical memory** (post-2026-06-04 reclassification): `~/.claude/projects/-home-neelesh/memory/project_phase_d_safety_first_boot.md`
+- **Phase A baseline reference** (SUPERSEDED for next-pickup; useful for Phase A history): `~/.claude/projects/-home-neelesh/memory/project_phase_b_c_handover_2026_06_01.md`
+- **Phase D / B.0 design memo** (what the safety-first boot looks like in detail): `docs/B0_SAFETY_FIRST_BOOT_DESIGN.md`
 - **Phase A audit memos** (forensic record of what got built): the `project_phase_a_audit_*` files in the same memory directory
 - **Live tracker** (one-glance status table for every phase): `project_redesign_execution_2026_05_21.md` in memory
 - **This README**: orientation for anyone joining the work or revisiting after time away
 
-## Open Pull Requests (snapshot at write time, may be stale)
+## Live Status
 
-- NT-V3 PR #37 — B.0 design + behavioural test scaffold
-- NT-V3 PR #38 — Phase A sign-off digest draft
-- NS PR #16 — B.0.1 implementation (shared module + runner gate + demo template)
-- NT-V3 PR for B.1.T1 — Settings singleton (this PR)
-
-The next moves once those clear: open per-strategy B.0.2 migration PRs in LD-21 order, push B.1.T2 (`ntv3` CLI MVP), continue through B.1.T3-T5, then B.2.
+Snapshot lists are not kept in this README — they age too fast. For current PR + issue state, see GitHub directly or the live tracker at `~/.claude/projects/-home-neelesh/memory/MEMORY.md`.
