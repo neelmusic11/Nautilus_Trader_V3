@@ -342,3 +342,105 @@ def get_exit_reason_stats_all() -> dict[str, int]:
     callers fall back to 'unknown' or skip the breakdown. Future migration
     can add live_trades.exit_reason TEXT and this becomes a real GROUP BY."""
     return {}
+
+
+def find_consec_loss_breaches(n_required: int) -> tuple[
+    list[tuple[str, list[float]]],
+    list[tuple[str, int, int]],
+]:
+    """Evaluate the consecutive-losses kill-switch trigger against V3
+    PG-native ``live_trades``. Returns a tuple ``(breaches, data_quality_warnings)``:
+
+    - **breaches** — list of ``(strategy_id, recent_pnls_newest_first)``
+      tuples for each strategy whose last ``n_required`` closed trades
+      were all losses. ``recent_pnls`` includes only the non-NULL pnls
+      that the helper evaluated.
+
+    - **data_quality_warnings** — list of ``(strategy_id, n_non_null,
+      n_total)`` tuples for each strategy where more than 50 percent of
+      the last ``n_required`` closed rows had NULL ``pnl_usdt``. These
+      strategies are NOT evaluated for a breach (the data is too sparse
+      to make a reliable call) and the caller is expected to log a
+      WARNING per strategy so the operator sees the kill-switch is
+      partially blind to them.
+
+    V3 PG-native (closes NT-V3 #45). The dead V2 SQLite-era code path
+    has been silently AttributeError-swallowed by the daemon since the
+    PG migration. See NT-V3 #45 for the forensic record.
+
+    Implementation notes:
+
+    - The PG query ranks closed rows newest-first per strategy
+      (``ROW_NUMBER OVER PARTITION BY strategy_id ORDER BY exit_ts DESC,
+      id DESC``), keeps the first ``n_required``, then aggregates with
+      ``BOOL_AND(pnl_usdt < 0)`` over the non-NULL rows.
+
+    - Production data shows many V3 strategies write closed rows with
+      ``pnl_usdt = NULL`` (reconciliation closes, cache-projection rows,
+      etc.). Operator-chosen semantic (R1 audit RT-F1 + checkpoint):
+      if the last ``n_required`` rows are more than 50 percent NULL,
+      the helper emits a data-quality warning and does NOT evaluate
+      the breach — silent skip is the wrong default for a safety
+      mechanism. Strategies whose recent close history is mostly real
+      P&L are evaluated normally.
+
+    - ``BOOL_AND`` over an all-NULL column returns NULL (PG aggregate
+      semantic). The Python branch requires ``all_non_null_negative is
+      True`` AND ``n_non_null >= 1`` to fire a breach.
+
+    - ``pnl_usdt = 0`` (strict breakeven) is NOT a loss — the
+      comparison is ``< 0``.
+
+    - Returns ``([], [])`` when ``n_required <= 0``.
+    """
+    if int(n_required) <= 0:
+        return [], []
+    n = int(n_required)
+    rows = _query(
+        """
+        WITH ranked AS (
+            SELECT
+                strategy_id,
+                pnl_usdt,
+                ROW_NUMBER() OVER (
+                    PARTITION BY strategy_id
+                    ORDER BY exit_ts DESC, id DESC
+                ) AS rn
+            FROM live_trades
+            WHERE status   = 'closed'
+              AND exit_ts  IS NOT NULL
+        )
+        SELECT
+            strategy_id,
+            COUNT(*)        AS n_total,
+            COUNT(pnl_usdt) AS n_non_null,
+            ARRAY_AGG(pnl_usdt ORDER BY rn) AS recent_pnls,
+            BOOL_AND(pnl_usdt < 0)          AS all_non_null_negative
+        FROM ranked
+        WHERE rn <= %s
+        GROUP BY strategy_id
+        HAVING COUNT(*) >= %s
+        ORDER BY strategy_id
+        """,
+        (n, n),
+    )
+    breaches: list[tuple[str, list[float]]] = []
+    warnings: list[tuple[str, int, int]] = []
+    for r in rows:
+        sid = r.get("strategy_id")
+        if not sid:
+            continue
+        n_total = int(r.get("n_total") or 0)
+        n_non_null = int(r.get("n_non_null") or 0)
+        if n_total <= 0:
+            continue
+        null_ratio = (n_total - n_non_null) / n_total
+        if null_ratio > 0.5:
+            warnings.append((sid, n_non_null, n_total))
+            continue
+        all_non_null_negative = r.get("all_non_null_negative")
+        if all_non_null_negative is True and n_non_null >= 1:
+            recent = r.get("recent_pnls") or []
+            non_null_pnls = [float(p) for p in recent if p is not None]
+            breaches.append((sid, non_null_pnls))
+    return breaches, warnings
