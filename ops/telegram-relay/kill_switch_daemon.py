@@ -95,56 +95,140 @@ async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:
             trigger_reason = await loop.run_in_executor(None, _check_thresholds)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
-            log.debug(f"[kill_switch] Check error: {exc}")
+        except Exception:
+            # R1 audit RT-F2 — was `log.debug(...)`; the production
+            # telegram-relay logger runs at WARNING level, so a DEBUG
+            # swallow is invisible to operators and is precisely what
+            # hid the V2 `TRADES_DIR` AttributeError for months. WARNING
+            # with exception traceback is loud enough for the operator
+            # to notice when the safety mechanism degrades.
+            log.exception(
+                "[kill_switch] Threshold-check raised; this cycle's "
+                "evaluation was discarded. The kill-switch will retry "
+                "next poll. Investigate the traceback for the underlying "
+                "cause (typically a PG-read failure)."
+            )
             continue
 
         if not trigger_reason:
             continue
 
-        # ── Trigger ───────────────────────────────────────────────────────────
-        state.trigger(trigger_reason)
-        log.warning("[kill_switch] ACTION: issuing PAUSE_ENTRIES + FORCE_EXIT ALL")
-
+        # R1 audit RT-F5 — defense in depth: `_fire_kill_switch` catches
+        # its own internal failures, but the daemon's docstring promises
+        # "Never returns unless cancelled. Never raises." An unforeseen
+        # exception escaping the helper would silently kill the daemon
+        # coroutine and the kill-switch would be inert until container
+        # restart. Catch and log; the cooldown clock was already set
+        # inside `_fire_kill_switch.state.trigger()` so a partial fire
+        # still suppresses repeat firing.
         try:
-            import commands_writer as cw
-            pause_count = cw.write_command_all_strategies("PAUSE_ENTRIES")
-            # FORCE_EXIT canonical payload: {"tradeid": "all"} per
-            # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback
-            # and nt_data.js:1106 (dashboard's manual Force-Exit button).
-            # Sending `{"symbol": "all"}` was historically tolerated by some
-            # custom callbacks (NS4DCA, AT-V11, S1-VD-*, S7) but produced
-            # `"missing tradeid"` refusals on every strategy that uses the
-            # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
-            # incident report. The canonical form is now the only form.
-            force_exit_count = cw.write_command_all_strategies(
-                "FORCE_EXIT", {"tradeid": "all"},
-            )
-            log.warning(
-                "[kill_switch] Fan-out complete. PAUSE_ENTRIES enqueued for "
-                "%s strategies; FORCE_EXIT (close-all) enqueued for %s "
-                "strategies. Each strategy's runtime poller will pick the "
-                "commands up within one poll interval (default 1800s).",
-                pause_count, force_exit_count,
-            )
+            await _fire_kill_switch(relay, state, trigger_reason)
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            # `log.exception` auto-attaches the full traceback so an
-            # operator (or post-incident reviewer) sees the stack
-            # context for the underlying failure, not just `str(exc)`.
-            # Was `log.error("…: %s", exc)` before R2 audit CRITICAL #1.
             log.exception(
-                "[kill_switch] Fan-out FAILED to write one or more "
-                "commands to the strategy command queue. Some strategies "
-                "may not pause or exit. See traceback below for the "
-                "underlying error."
+                "[kill_switch] Unexpected exception escaped the trigger "
+                "fan-out helper. The kill-switch was likely partially "
+                "fired (state was set; PG enqueues may or may not have "
+                "landed). Inspect PG `nui_commands` and container logs."
             )
 
-        # Fire KILL_SWITCH_TRIGGERED event through relay → Telegram
+
+async def _fire_kill_switch(
+    relay, state: KillSwitchState, trigger_reason: str,
+) -> None:
+    """Execute the kill-switch trigger fan-out.
+
+    Behaviour:
+      1. Mark the state as triggered (starts the cooldown clock).
+      2. Enqueue PAUSE_ENTRIES then FORCE_EXIT (close-all) for every
+         strategy. Order matters: PAUSE_ENTRIES prevents new positions
+         opening in the window between the trip and the close fan-out
+         landing.
+      3. Emit the KILL_SWITCH_TRIGGERED event so the relay routes a
+         Telegram alert to the operator.
+
+    Exposed as a standalone async function (instead of inline inside
+    ``run_kill_switch_daemon``) so the breach→fan-out wiring can be
+    exercised in tests without driving the polling loop. The function
+    never raises: the fan-out write failure path is caught and logged
+    with traceback so the surrounding daemon loop keeps running through
+    the cooldown window.
+
+    Closes NT-V3 #46 — the integration-test gap that left the
+    breach→fan-out wiring untested.
+    """
+    # ── Trigger ──────────────────────────────────────────────────────────────
+    state.trigger(trigger_reason)
+    log.warning("[kill_switch] ACTION: issuing PAUSE_ENTRIES + FORCE_EXIT ALL")
+
+    # R1 audit RT-F4 — `cw.write_command_all_strategies` opens N short-
+    # lived `psycopg2.connect(connect_timeout=5)` per strategy (= 20
+    # connect+INSERT+close round-trips for a 10-strategy fleet). Inline
+    # in the asyncio loop it stalls every other relay task during the
+    # fan-out window (Telegram bot poller, margin/stats/daily-summary,
+    # auto-remediation). Offload to the default executor so the loop
+    # keeps servicing those tasks. The fan-out itself is independent
+    # of asyncio state, so this is safe.
+    def _do_fan_out_sync() -> tuple[int, int]:
+        import commands_writer as cw
+        pause = cw.write_command_all_strategies("PAUSE_ENTRIES")
+        # FORCE_EXIT canonical payload: {"tradeid": "all"} per
+        # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback
+        # and nt_data.js:1106 (dashboard's manual Force-Exit button).
+        # Sending `{"symbol": "all"}` was historically tolerated by some
+        # custom callbacks (NS4DCA, AT-V11, S1-VD-*, S7) but produced
+        # `"missing tradeid"` refusals on every strategy that uses the
+        # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
+        # incident report. The canonical form is now the only form.
+        force_exit = cw.write_command_all_strategies(
+            "FORCE_EXIT", {"tradeid": "all"},
+        )
+        return pause, force_exit
+
+    try:
+        loop = asyncio.get_running_loop()
+        pause_count, force_exit_count = await loop.run_in_executor(
+            None, _do_fan_out_sync,
+        )
+        log.warning(
+            "[kill_switch] Fan-out complete. PAUSE_ENTRIES enqueued for "
+            "%s strategies; FORCE_EXIT (close-all) enqueued for %s "
+            "strategies. Each strategy's runtime poller will pick the "
+            "commands up within one poll interval (default 1800s).",
+            pause_count, force_exit_count,
+        )
+    except Exception:
+        # `log.exception` auto-attaches the full traceback so an
+        # operator (or post-incident reviewer) sees the stack
+        # context for the underlying failure, not just `str(exc)`.
+        log.exception(
+            "[kill_switch] Fan-out FAILED to write one or more "
+            "commands to the strategy command queue. Some strategies "
+            "may not pause or exit. See traceback below for the "
+            "underlying error."
+        )
+
+    # R1 audit RT-F5 — Telegram notify path is independent of the
+    # fan-out and the daemon must NOT crash on a notify-side failure
+    # (Telegram API outage, relay's own internal raise from rate
+    # limiter / formatter / mute_state, etc.). The safety mechanism
+    # already fired; the operator's alert is best-effort.
+    try:
         await relay.on_event("KILL_SWITCH_TRIGGERED", {
             "strategy_id": "system",
             "reason":      trigger_reason,
             "cooldown_s":  COOLDOWN_SECONDS,
         })
+    except Exception:
+        log.exception(
+            "[kill_switch] Telegram notify FAILED after the kill-switch "
+            "fired. The kill-switch state was set and PAUSE_ENTRIES + "
+            "FORCE_EXIT have been enqueued for the fleet. The operator "
+            "may not have received the Telegram alert; check PG "
+            "`nui_commands` for the enqueued commands and container "
+            "logs for the daemon's state."
+        )
 
 
 def _check_thresholds() -> str | None:
@@ -155,6 +239,25 @@ def _check_thresholds() -> str | None:
     try:
         import queries as q
 
+        # R1 audit RT-F3 — surface PG unavailability so a silent-degrade
+        # doesn't hide a blind safety mechanism. `_trades_available()`
+        # returning False means daily-loss + consec-loss reads will
+        # quietly return empty; the drawdown check uses a separate
+        # connection path (`get_nui_capital_state`) so it may still
+        # work, but if PG is fully down it will also fail. Either way
+        # the operator needs to know.
+        try:
+            trades_ok = q._trades_available()
+        except Exception:
+            trades_ok = False
+        if not trades_ok:
+            log.warning(
+                "[kill_switch] PG trade-read unavailable this cycle. "
+                "Daily-loss and consecutive-loss checks are SKIPPED. "
+                "Drawdown still runs against the `strategies` table. "
+                "The kill-switch is partially blind until PG recovers."
+            )
+
         # ── 1. Daily loss ─────────────────────────────────────────────────────
         pnl_today = q.get_pnl_today()
         for sid, pnl in pnl_today.items():
@@ -162,25 +265,69 @@ def _check_thresholds() -> str | None:
                 return f"daily_loss {pnl:.2%} < {DAILY_LOSS_THRESHOLD:.0%} (strategy: {sid})"
 
         # ── 2. Consecutive losses ──────────────────────────────────────────────
-        trades_dir = q.TRADES_DIR
-        dbs = q._open_trades_dbs(trades_dir)
+        # V3 PG-native (closes NT-V3 #45). The previous V2 SQLite-era
+        # pattern (`q.TRADES_DIR` + `q._open_trades_dbs`) raised
+        # AttributeError every poll cycle because both helpers were
+        # removed during the PG migration. The AttributeError was
+        # silently swallowed by the outer `except Exception` at the
+        # bottom of this function, AND because the failing call sat
+        # ABOVE the drawdown branch (below), the drawdown check has
+        # never run in V3 either. The single V3 helper restores both
+        # trigger paths.
         try:
-            for sid, conn in dbs.items():
-                try:
-                    rows = conn.execute(
-                        "SELECT pnl_pct FROM live_trades WHERE status='closed' "
-                        "ORDER BY exit_time_ns DESC LIMIT ?",
-                        (CONSEC_LOSSES,)
-                    ).fetchall()
-                    if len(rows) >= CONSEC_LOSSES:
-                        if all((r[0] or 0.0) < 0.0 for r in rows):
-                            return (f"consecutive_losses >= {CONSEC_LOSSES} "
-                                    f"(strategy: {sid})")
-                except Exception:
-                    pass
-        finally:
-            for conn in dbs.values():
-                conn.close()
+            breaches, dq_warnings = q.find_consec_loss_breaches(CONSEC_LOSSES)
+        except Exception:
+            # R1 audit RT-F2 — was `log.debug(...)`; the production
+            # telegram-relay logger is at WARNING level so DEBUG would
+            # be invisible (the exact swallow mode that hid the V2
+            # bug). WARNING with traceback gives the operator a
+            # breadcrumb when the safety check degrades.
+            log.exception(
+                "[kill_switch] consec-loss check raised; this branch "
+                "is SKIPPED this cycle. Drawdown still runs. "
+                "Investigate the traceback."
+            )
+            breaches, dq_warnings = [], []
+
+        # R1 audit RT-F1 — surface data-quality issues so the operator
+        # knows the kill-switch is partially blind to strategies whose
+        # recent close history is mostly NULL pnl_usdt (typically
+        # reconciliation closes or cache-projection rows that don't
+        # represent real P&L). Without this, those strategies would be
+        # silently un-checked.
+        for sid, n_non_null, n_total in dq_warnings:
+            log.warning(
+                "[kill_switch] %s: consec-loss check SKIPPED this cycle "
+                "— %s of the last %s closed rows have NULL pnl_usdt "
+                "(likely reconciliation closes or cache-projection rows "
+                "that don't represent real P&L). Investigate the close "
+                "path for missing PnL writes; the kill-switch cannot "
+                "evaluate consecutive losses for this strategy until "
+                "the data quality improves.",
+                sid, n_total - n_non_null, n_total,
+            )
+
+        for sid, recent_pnls in breaches:
+            # R2 audit RT-F1 follow-up — when the consec-loss check
+            # evaluates fewer than CONSEC_LOSSES rows (because some
+            # had NULL pnl_usdt and were filtered before BOOL_AND
+            # could see them), the reason string must reflect what
+            # was actually observed. Without this, the operator at
+            # 3 AM would read "last 5 closed trades all negative"
+            # but the evidence base was 3 negative + 2 NULL. The
+            # full-evidence path keeps the simpler message.
+            n_eval = len(recent_pnls)
+            n_null = CONSEC_LOSSES - n_eval
+            if n_null <= 0:
+                return (
+                    f"consecutive_losses: last {CONSEC_LOSSES} closed "
+                    f"trades all negative (strategy: {sid})"
+                )
+            return (
+                f"consecutive_losses: {n_eval} of last {CONSEC_LOSSES} "
+                f"closed trades had negative pnl_usdt; {n_null} had "
+                f"NULL pnl_usdt and were skipped (strategy: {sid})"
+            )
 
         # ── 3. Max drawdown ───────────────────────────────────────────────────
         # Peaks are authoritative in NUI DB (strategies.equity_peak column).
@@ -283,7 +430,19 @@ def _check_thresholds() -> str | None:
                 return (f"max_drawdown {dd:.2%} < {MAX_DRAWDOWN_THRESHOLD:.0%} "
                         f"(strategy: {sid}, peak: {peak:.2f}, current: {current_equity:.2f})")
 
-    except Exception as exc:
-        log.debug(f"[kill_switch] _check_thresholds error: {exc}")
+    except Exception:
+        # R1 audit RT-F2 — THIS is the swallow that hid the V2
+        # `TRADES_DIR` AttributeError for months in production. Was
+        # `log.debug(...)` with prod logger at WARNING level → invisible.
+        # WARNING with traceback is loud enough that the next regression
+        # in any branch (daily-loss, consec-loss, or drawdown) surfaces
+        # to the operator instead of silently disabling the kill-switch.
+        log.exception(
+            "[kill_switch] _check_thresholds raised. The kill-switch "
+            "skipped this cycle's evaluation. Inspect the traceback for "
+            "the underlying cause (typically a PG-read failure or a "
+            "queries.py API drift). The kill-switch will retry next "
+            "poll cycle."
+        )
 
     return None

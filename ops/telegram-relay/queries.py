@@ -582,6 +582,33 @@ def get_exit_reason_stats(**_legacy) -> dict[str, int]:
     return {}
 
 
+def find_consec_loss_breaches(n_required: int, **_legacy) -> tuple[
+    list[tuple[str, list[float]]],
+    list[tuple[str, int, int]],
+]:
+    """V3 PG-native: evaluate the consec-losses kill-switch trigger. Returns
+    ``(breaches, data_quality_warnings)``:
+
+    - ``breaches`` is a list of ``(strategy_id, recent_pnls)`` for each
+      strategy whose last ``n_required`` closed trades were all losses.
+    - ``data_quality_warnings`` is a list of ``(strategy_id, n_non_null,
+      n_total)`` for each strategy where more than 50 percent of the
+      last ``n_required`` closed rows had NULL ``pnl_usdt`` — those
+      strategies are not evaluated for a breach (data is too sparse to
+      make a reliable call) and the caller is expected to surface the
+      warning to the operator.
+
+    Replaces the dead V2 SQLite-era per-strategy code path that has been
+    silently AttributeError-swallowed by the daemon since the V3 PG
+    migration. See NT-V3 #45 for the forensic record."""
+    if _trades_available():
+        try:
+            return pg_live_trades.find_consec_loss_breaches(int(n_required))
+        except Exception as exc:
+            log.warning(f"[queries] PG consec_loss_breaches failed: {exc}")
+    return [], []
+
+
 # ── Marketdata freshness ─────────────────────────────────────────────────────
 
 def get_data_freshness(**_legacy) -> dict:
