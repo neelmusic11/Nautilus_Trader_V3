@@ -1,12 +1,12 @@
 """Generate YAML-ready dictionaries from a strategy config dataclass.
 
 Per canonical plan §5.1.3 (B.1.T3). The strategy's Python dataclass
-(a `msgspec.Struct` subclass — typically named `<Strategy>Config`)
-holds the authoritative defaults for every tunable knob. The YAML
-overlay duplicates those defaults; in practice the two drift over
-time, and a typo'd YAML field is silently ignored (which is what the
-existing `forbid_unknown_fields=True` audit closure tried to address
-at the type-checker layer).
+(a `msgspec.Struct` subclass — typically `<Strategy>Config`) holds
+the authoritative defaults for every tunable knob. The YAML overlay
+duplicates those defaults; in practice the two drift over time, and
+a typo'd YAML field is silently ignored unless
+`forbid_unknown_fields=True` is set (which the AUD-035 closure made
+universal at the type-check layer).
 
 This helper inverts the dependency: the dataclass IS the source of
 truth, and the YAML is generated from it. A CI lint can then assert
@@ -24,22 +24,37 @@ module; that's a separate concern handled by the caller (the future
 `ntv3 strategy regen-yaml` subcommand).
 
 A `msgspec.Struct` exposes `__struct_fields__` (tuple of field names
-in declaration order) and `__struct_defaults__` (tuple of defaults
-aligned by index). Fields without a default use the sentinel
-`msgspec.NODEFAULT`. We translate that to `REQUIRED` in the output
-dict so a downstream serializer can render it as a YAML comment or
-flag.
+in declaration order) and `__struct_defaults__` (tuple of defaults).
+For `kw_only=True` structs (which `StrategyConfig` is), msgspec
+includes `msgspec.NODEFAULT` markers within `__struct_defaults__`
+for required fields that come AFTER the first optional field. The
+helper treats `NODEFAULT` from either source (positional gap or
+in-tuple marker) the same way — both surface as the `REQUIRED`
+sentinel in the output.
+
+Important limitation — flat vs nested YAML
+==========================================
+
+The helper produces a FLAT dict mirroring the dataclass's flat
+field list. Real strategy YAMLs nest some fields under top-level
+blocks (e.g. `nui:` block with `nui.strategy_id`, `nui.display_name`
+keys vs the dataclass's flat `nui_strategy_id`, `nui_display_name`
+fields). When diffing a real YAML against the helper output, the
+caller MUST flatten the YAML (or pass `ignore_keys` for the nested
+top-level keys and lose visibility into drift on the nested fields).
+A future helper extension (`nested_prefixes` parameter, planned for
+B.1.T3 follow-up) will address this; until then, drift detection on
+nested-key sections is operator's responsibility.
 
 Type handling
 =============
 - Plain scalars (str, int, float, bool, None) → unchanged
-- Tuples → lists (YAML prefers list syntax; the strategy reads back
-  with the same field type so the round-trip is lossless)
-- Dicts → unchanged (YAML maps preserve order in PyYAML safe mode)
-- frozensets / sets → sorted lists (deterministic ordering for
-  reproducible YAML)
-- Anything else → str(value) with a WARNING log (so a future complex
-  default surfaces visibly)
+- Tuples → lists (YAML round-trips cleanly to tuple at load)
+- Dicts → unchanged
+- frozensets / sets → sorted lists (deterministic ordering)
+- Enum instances → `.value` (the underlying primitive)
+- pathlib.Path → str(value)
+- Anything else → str(value) with a WARNING log
 
 This module deliberately does NOT depend on PyYAML or pydantic-
 settings. It returns a plain dict; the caller calls `yaml.safe_dump`
@@ -47,24 +62,63 @@ settings. It returns a plain dict; the caller calls `yaml.safe_dump`
 """
 from __future__ import annotations
 
+import enum
 import logging
+import math
+import pathlib
 from typing import Any, Mapping
 
 try:
     import msgspec
     _NODEFAULT = msgspec.NODEFAULT
 except ImportError:
+    # The helper is useless without msgspec. We let import succeed so
+    # `import nui.sdk.yaml_from_dataclass` doesn't crash test discovery
+    # in environments where msgspec is genuinely absent, but every
+    # public function raises if called. This loud-fail semantics is
+    # per the post-B.0.2 lesson: silent no-ops hide real bugs.
     msgspec = None  # type: ignore[assignment]
-    _NODEFAULT = object()  # sentinel that won't match anything
+    _NODEFAULT = object()  # placeholder; never reached because functions raise
 
 log = logging.getLogger(__name__)
 
 
-# Public sentinel returned for fields without a default. A downstream
-# serializer can render this as a YAML comment ("# REQUIRED — set me")
-# or fail-loud if the operator skipped a required field.
-REQUIRED = "<REQUIRED — no default>"
+# ─────────────────────────────────────────────────────────────────────────────
+# REQUIRED sentinel — singleton object, NOT a string.
+# ─────────────────────────────────────────────────────────────────────────────
+# Per the adversarial audit on the first ship: a string sentinel collides with
+# legitimate string defaults and breaks identity comparisons. A singleton
+# class with a recognisable __repr__ is comparable via `is` (not `==`), so a
+# config field that happens to default to the string "<REQUIRED — no default>"
+# does NOT trigger the diff's "skip required" branch.
 
+class _RequiredSentinel:
+    """Singleton marker for fields without a default. Compare via `is`."""
+
+    _instance: "_RequiredSentinel | None" = None
+
+    def __new__(cls) -> "_RequiredSentinel":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:  # pragma: no cover — trivial
+        return "<REQUIRED — no default; YAML must supply>"
+
+    def __str__(self) -> str:  # pragma: no cover — trivial
+        return self.__repr__()
+
+    def __bool__(self) -> bool:
+        # Falsy so `if expected[key]: ...` does the right thing.
+        return False
+
+
+REQUIRED = _RequiredSentinel()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# msgspec.Struct introspection
+# ─────────────────────────────────────────────────────────────────────────────
 
 def is_msgspec_struct(cls: Any) -> bool:
     """True iff ``cls`` looks like a ``msgspec.Struct`` subclass.
@@ -80,37 +134,72 @@ def is_msgspec_struct(cls: Any) -> bool:
     )
 
 
+def _is_msgspec_factory(value: Any) -> bool:
+    """Tight check: ``value`` is a ``msgspec._core.Factory`` instance.
+
+    Per audit finding #2 on the first ship: the original duck-test
+    (`hasattr(value, "factory") and callable(...)`) would false-
+    positive on any class with a `.factory` classmethod or a
+    `*Factory` static class. NT-core has several such classes
+    (`InstrumentId.from_str`, identifier factories). The bare
+    `except Exception` further masked any failure mode. This check
+    verifies the module path is ``msgspec`` so non-msgspec classes
+    with a `.factory` attribute are NOT silently called.
+    """
+    cls = type(value)
+    if not hasattr(value, "factory"):
+        return False
+    if not callable(getattr(value, "factory", None)):
+        return False
+    mod = getattr(cls, "__module__", "")
+    return mod.startswith("msgspec")
+
+
 def _unwrap_factory(value: Any) -> Any:
     """msgspec wraps mutable defaults (``dict = {}``, ``list = []``)
-    in a ``msgspec._core.Factory`` instance that holds the callable
-    used to produce a fresh default per-instance. The wrapper itself
-    isn't useful in a YAML; call its ``.factory()`` to get the
-    representative default value.
+    in a ``msgspec._core.Factory`` instance whose ``.factory``
+    attribute is the callable used to produce a fresh default per
+    instance. We call it to get the representative default value.
 
-    Detected duck-typed via ``hasattr(value, "factory")`` so the
-    helper survives a future rename or relocation of the internal
-    ``msgspec._core.Factory`` class.
+    Non-msgspec objects with a ``.factory`` attribute are NOT
+    unwrapped — per audit finding #2, a bare-except swallow on a
+    surprise factory invocation hides real bugs. We let any exception
+    from a legitimate msgspec.Factory propagate (it would be a
+    msgspec bug, and the loud crash is preferable to silent fallback).
     """
-    if hasattr(value, "factory") and callable(getattr(value, "factory", None)):
-        try:
-            return value.factory()
-        except Exception:  # noqa: BLE001 — best-effort unwrap
-            return value
+    if _is_msgspec_factory(value):
+        return value.factory()
     return value
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Value coercion
+# ─────────────────────────────────────────────────────────────────────────────
 
 def _coerce_value(value: Any) -> Any:
     """Convert a Python default value into a YAML-friendly form.
 
-    See module docstring for the rules. Recursive on tuples (so a
-    tuple of tuples → list of lists). Mutable defaults arrive as
-    ``msgspec.Factory`` wrappers; we unwrap before the type dispatch
-    so ``dict = {}`` and ``list = []`` look like ``{}`` and ``[]``
-    (not the ``<factory>`` sentinel).
+    See module docstring for the rules. Recursive on tuples/lists/
+    dicts. Mutable defaults arrive as ``msgspec.Factory`` wrappers;
+    we unwrap before the type dispatch so ``dict = {}`` and
+    ``list = []`` look like ``{}`` and ``[]``.
+
+    Returns the REQUIRED singleton for ``NODEFAULT`` inputs (covers
+    both the "field has no default at all" case AND the "field is
+    required but appears after an optional in a kw_only Struct" case
+    where msgspec uses NODEFAULT as a placeholder inside
+    __struct_defaults__).
     """
     if value is _NODEFAULT:
         return REQUIRED
     value = _unwrap_factory(value)
+    # Enum BEFORE the int/bool/str check — IntEnum is also an int, so
+    # the catch-all scalar branch would strip the .value layer if we
+    # checked int first.
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, pathlib.PurePath):
+        return str(value)
     if isinstance(value, tuple):
         return [_coerce_value(v) for v in value]
     if isinstance(value, (frozenset, set)):
@@ -118,7 +207,6 @@ def _coerce_value(value: Any) -> Any:
         try:
             return sorted(_coerce_value(v) for v in value)
         except TypeError:
-            # Heterogeneous set — fall back to stringified sort key
             return sorted((_coerce_value(v) for v in value), key=repr)
     if isinstance(value, dict):
         return {k: _coerce_value(v) for k, v in value.items()}
@@ -126,28 +214,39 @@ def _coerce_value(value: Any) -> Any:
         return value
     if isinstance(value, list):
         return [_coerce_value(v) for v in value]
-    # Anything else — stringify with a warning so an unexpected type
-    # surfaces in operator logs the first time it appears in a config.
     log.warning(
         "[yaml_from_dataclass] coercing %r (type=%s) to str — unexpected "
-        "default type for a strategy config field",
+        "default type for a strategy config field. If this type appears "
+        "in production configs, add explicit handling in _coerce_value.",
         value, type(value).__name__,
     )
     return str(value)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Main public entry: dataclass → YAML-ready dict
+# ─────────────────────────────────────────────────────────────────────────────
+
 def dataclass_to_yaml_dict(cls: Any) -> dict[str, Any]:
     """Return a YAML-ready dict of {field_name: default_value} for a
     ``msgspec.Struct`` subclass.
 
-    Field order matches the declaration order in the dataclass. Fields
-    without a default are rendered with the ``REQUIRED`` sentinel.
+    Field order matches the declaration order. Fields without a
+    default get the ``REQUIRED`` singleton (NOT silently None).
 
     Raises ``TypeError`` if ``cls`` is not a ``msgspec.Struct``
     subclass. The strict check prevents accidental use on a plain
-    dataclass / Pydantic model — those have different introspection
-    APIs and the caller almost certainly meant something else.
+    dataclass / Pydantic model.
+
+    Raises ``RuntimeError`` if msgspec itself isn't importable in
+    this environment.
     """
+    if msgspec is None:
+        raise RuntimeError(
+            "msgspec is required for dataclass_to_yaml_dict but is not "
+            "installed in this environment. Install msgspec or run this "
+            "code inside a NautilusTrader-compatible container."
+        )
     if not is_msgspec_struct(cls):
         raise TypeError(
             f"Expected a msgspec.Struct subclass; got {cls!r}. The "
@@ -158,73 +257,186 @@ def dataclass_to_yaml_dict(cls: Any) -> dict[str, Any]:
 
     fields: tuple[str, ...] = getattr(cls, "__struct_fields__")
     defaults: tuple[Any, ...] = getattr(cls, "__struct_defaults__")
-    # __struct_defaults__ is right-aligned to __struct_fields__: it
-    # contains only the trailing fields that have defaults. The first
-    # N - len(defaults) fields are required (no default).
+    # For kw_only=True structs (StrategyConfig is), msgspec returns
+    # `__struct_defaults__` right-aligned to fields BUT with NODEFAULT
+    # markers in the slots that correspond to required fields that
+    # appear after the first optional. We handle both cases uniformly:
+    # any NODEFAULT we see (from a positional gap before the first
+    # default OR an embedded marker after) becomes REQUIRED via
+    # `_coerce_value(_NODEFAULT) → REQUIRED`.
     n_fields = len(fields)
     n_defaults = len(defaults)
-    n_required = n_fields - n_defaults
+    n_required_prefix = n_fields - n_defaults
 
     out: dict[str, Any] = {}
     for i, field_name in enumerate(fields):
-        if i < n_required:
+        if i < n_required_prefix:
             value: Any = _NODEFAULT
         else:
-            value = defaults[i - n_required]
+            value = defaults[i - n_required_prefix]
         out[field_name] = _coerce_value(value)
     return out
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Drift detection
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Diff statuses. Strings for readability in CI output (the diff dict
+# is the contract; the strings are documented public API).
+STATUS_MISSING_IN_YAML = "missing_in_yaml"
+STATUS_MISSING_REQUIRED_IN_YAML = "missing_required_in_yaml"
+STATUS_EXTRA_IN_YAML = "extra_in_yaml"
+STATUS_VALUE_MISMATCH = "value_mismatch"
+STATUS_REQUIRED_NOT_FILLED = "required_not_filled"
+
+
+def _values_equal(
+    a: Any,
+    b: Any,
+    *,
+    float_tol: float,
+) -> bool:
+    """Strict equality with two opt-in relaxations:
+
+    1. ``float_tol > 0`` → use ``math.isclose(rel_tol=float_tol)``
+       when both sides are floats (catches benign YAML round-trip
+       precision wiggle without masking real drift).
+    2. Otherwise the comparison checks BOTH ``type()`` equality AND
+       value equality. Python's ``True == 1`` and ``1 == 1.0`` would
+       hide real type drift (a YAML ``1`` for a ``bool: True``
+       dataclass field passes the lint, then fails at msgspec load).
+    """
+    type_a, type_b = type(a), type(b)
+    if float_tol > 0 and type_a is float and type_b is float:
+        return math.isclose(a, b, rel_tol=float_tol)
+    if type_a is not type_b:
+        return False
+    return a == b
+
+
 def diff_dataclass_vs_yaml(
     cls: Any,
-    yaml_dict: Mapping[str, Any],
+    yaml_dict: Mapping[str, Any] | None,
     *,
     ignore_keys: frozenset[str] = frozenset(),
+    float_tol: float = 0.0,
 ) -> dict[str, tuple[str, Any, Any]]:
     """Compare a dataclass's expected defaults against a loaded YAML
     dict and return a diff.
 
-    The returned dict maps field name → (status, dataclass_value,
-    yaml_value), where status is one of:
-        "missing_in_yaml"   — field in dataclass but not in YAML
-        "extra_in_yaml"     — field in YAML but not in dataclass
-        "value_mismatch"    — both present but different value
+    Returns ``{field_name: (status, dataclass_value, yaml_value)}``,
+    where status is one of:
 
-    ``ignore_keys`` lets callers exempt runner-level YAML keys (like
-    ``strategy_path``, ``nt``, ``symbol_map``) that aren't part of the
-    strategy's dataclass — those are runner concerns, not dataclass
-    concerns, so they belong outside this diff.
+    - ``"missing_in_yaml"`` — optional dataclass field absent from YAML
+    - ``"missing_required_in_yaml"`` — REQUIRED dataclass field absent
+      from YAML (operator must supply this; an empty YAML for a
+      required field is a real bug, not a default)
+    - ``"extra_in_yaml"`` — YAML key the dataclass doesn't declare
+    - ``"value_mismatch"`` — both present, values differ (type-aware)
+    - ``"required_not_filled"`` — YAML has the REQUIRED sentinel
+      value (operator pasted from a template and forgot to fill in)
 
-    Use in a CI lint:
-        from nui.sdk.yaml_from_dataclass import diff_dataclass_vs_yaml
-        diff = diff_dataclass_vs_yaml(DemoStrategyConfig, yaml_dict)
-        assert not diff, f"YAML drift: {diff}"
+    ``ignore_keys`` is applied ONLY to the YAML side. Keys removed
+    from the YAML side that the dataclass declares will appear as
+    ``missing_in_yaml`` / ``missing_required_in_yaml``. Per audit
+    finding #9: the earlier two-sided strip silently hid drift on
+    legitimate dataclass fields that happened to share a name with a
+    runner-level YAML key. The current one-sided strip is the correct
+    semantics for "exclude runner-injected YAML noise from the diff".
+
+    ``float_tol`` is an opt-in relative tolerance for float
+    comparisons (see ``_values_equal``). Default 0.0 means strict
+    equality. Set to e.g. ``1e-9`` for catching legitimate YAML
+    round-trip precision wiggle while still flagging real drift.
+
+    Raises ``TypeError`` on a ``None`` or non-Mapping ``yaml_dict``
+    (per audit finding #6: silent ``dict(None) → TypeError`` from
+    inside the helper is unhelpful; a clear error at the boundary is
+    better).
     """
+    if yaml_dict is None:
+        raise TypeError(
+            "yaml_dict is None — did `yaml.safe_load` see an empty "
+            "file? Empty YAML is a valid Python representation but "
+            "almost never a valid strategy config; the operator likely "
+            "needs to populate the file."
+        )
+    if not isinstance(yaml_dict, Mapping):
+        raise TypeError(
+            f"yaml_dict must be a Mapping (dict-like); got "
+            f"{type(yaml_dict).__name__}. A top-level YAML list or "
+            f"scalar is not a valid strategy config shape."
+        )
+
     expected = dataclass_to_yaml_dict(cls)
     actual = dict(yaml_dict)
 
+    # ignore_keys is YAML-side only (audit finding #9). Stripping from
+    # `expected` too would hide drift on legitimately-declared fields.
+    actual_keys = set(actual.keys()) - ignore_keys
+    expected_keys = set(expected.keys())
+
     diff: dict[str, tuple[str, Any, Any]] = {}
 
-    expected_keys = set(expected.keys()) - ignore_keys
-    actual_keys = set(actual.keys()) - ignore_keys
-
     for key in expected_keys - actual_keys:
-        diff[key] = ("missing_in_yaml", expected[key], None)
+        if expected[key] is REQUIRED:
+            diff[key] = (STATUS_MISSING_REQUIRED_IN_YAML, REQUIRED, None)
+        else:
+            diff[key] = (STATUS_MISSING_IN_YAML, expected[key], None)
+
     for key in actual_keys - expected_keys:
-        diff[key] = ("extra_in_yaml", None, actual[key])
+        diff[key] = (STATUS_EXTRA_IN_YAML, None, actual[key])
+
     for key in expected_keys & actual_keys:
-        if expected[key] == REQUIRED:
-            # YAML provides the value for a required field — that's
-            # the correct behaviour, not drift.
+        exp_v = expected[key]
+        act_v = actual[key]
+        if exp_v is REQUIRED:
+            # YAML supplies a value for a required field — but check
+            # it's not the unfilled-template sentinel string.
+            if isinstance(act_v, str) and "REQUIRED" in act_v:
+                diff[key] = (STATUS_REQUIRED_NOT_FILLED, REQUIRED, act_v)
+            # Otherwise the operator filled in a value — correct.
             continue
-        if expected[key] != actual[key]:
-            diff[key] = ("value_mismatch", expected[key], actual[key])
+        if not _values_equal(exp_v, act_v, float_tol=float_tol):
+            diff[key] = (STATUS_VALUE_MISMATCH, exp_v, act_v)
+
     return diff
+
+
+def format_diff(diff: dict[str, tuple[str, Any, Any]]) -> str:
+    """Render a diff (from ``diff_dataclass_vs_yaml``) as a multi-line
+    string suitable for an ``assert not diff, format_diff(diff)``
+    failure message.
+
+    Empty diff → empty string. Otherwise a table-style block:
+
+        YAML drift detected (N findings):
+          <field_name>  | <status>             | expected=... | yaml=...
+          ...
+    """
+    if not diff:
+        return ""
+    lines = [f"YAML drift detected ({len(diff)} findings):"]
+    width = max(len(k) for k in diff)
+    for key in sorted(diff):
+        status, exp, act = diff[key]
+        lines.append(
+            f"  {key:<{width}} | {status:<28} | "
+            f"expected={exp!r} | yaml={act!r}"
+        )
+    return "\n".join(lines)
 
 
 __all__ = [
     "REQUIRED",
+    "STATUS_MISSING_IN_YAML",
+    "STATUS_MISSING_REQUIRED_IN_YAML",
+    "STATUS_EXTRA_IN_YAML",
+    "STATUS_VALUE_MISMATCH",
+    "STATUS_REQUIRED_NOT_FILLED",
     "is_msgspec_struct",
     "dataclass_to_yaml_dict",
     "diff_dataclass_vs_yaml",
+    "format_diff",
 ]
