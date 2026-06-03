@@ -891,19 +891,17 @@ NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
 # pulled from the fleet-coverage script that established the post-fix
 # baseline (2026-06-03).
 REAL_STRATEGY_PATHS = [
-    ("demo",  NS_REPO / "strategies/demo_strategy/DemoStrategy_NT.py",                                "DemoStrategyConfig",            30),
-    ("S1V1",  NS_REPO / "strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",            "VisionDonchianV1C_NTConfig",    50),
-    ("S3",    NS_REPO / "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",                       "MacheteV8bConfig",              30),
-    ("S4",    NS_REPO / "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py",                             "RalliV1_NTConfig",              50),
-    ("S5",    NS_REPO / "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py",               "ElliotV5HO_30m_NTConfig",       50),
-    ("S6",    NS_REPO / "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",       "AdaptiveTrendV11_NTConfig",     50),
-    ("S8",    NS_REPO / "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",                 "ElliotV5HOConfig",              50),
-    ("S11",   NS_REPO / "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",                 "Newstrategy4dcaCTL_NTConfig",   30),
-    # S1V12 / S2 / S7 expose `StrategyConfig` (the base class) as the
-    # discoverable Config in their modules — their per-strategy
-    # config class lives under a different name or is composed via
-    # inheritance. Skipping until each is reviewed; covered by S1V1
-    # for the V1 family. Listed here for visibility.
+    ("demo",  NS_REPO / "strategies/demo_strategy/DemoStrategy_NT.py",                                "DemoStrategyConfig",                30),
+    ("S1V1",  NS_REPO / "strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",            "VisionDonchianV1C_NTConfig",        50),
+    ("S1V12", NS_REPO / "strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py",           "VisionDonchianV1_2_NTConfig",       30),
+    ("S2",    NS_REPO / "strategies/S2/S2_ZvwapStrategy_Binance/ZvwapStrategy_NT.py",                 "ZvwapStrategyConfig",               30),
+    ("S3",    NS_REPO / "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",                       "MacheteV8bConfig",                  30),
+    ("S4",    NS_REPO / "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py",                             "RalliV1_NTConfig",                  50),
+    ("S5",    NS_REPO / "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py",               "ElliotV5HO_30m_NTConfig",           50),
+    ("S6",    NS_REPO / "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",       "AdaptiveTrendV11_NTConfig",         50),
+    ("S7",    NS_REPO / "strategies/S7/S7_VisionDonchianChand_Binance/VisionDonchianChand_NT.py",     "VisionDonchianV1_2_Chand_NTConfig", 30),
+    ("S8",    NS_REPO / "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",                 "ElliotV5HOConfig",                  50),
+    ("S11",   NS_REPO / "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",                 "Newstrategy4dcaCTL_NTConfig",       30),
 ]
 
 

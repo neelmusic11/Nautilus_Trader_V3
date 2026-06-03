@@ -83,6 +83,62 @@ that fixes types; for now the limitation is documented + tested.
 This module deliberately does NOT depend on PyYAML or pydantic-
 settings. It returns a plain dict; the caller calls `yaml.safe_dump`
 (or any other serializer) on the result.
+
+Known limitations (deferred to a follow-up PR — see commit history
+and PR #43 for the full audit trail)
+====================================================================
+
+The B.1.T3 first ship went through three rounds of adversarial audit
+(audit-1, audit-2, audit-3 — 36 findings total across the three).
+The 7 audit-1 blockers + audit-2's 5 user-confirmed fixes + the new
+``to_yaml_serializable`` helper are in this ship. The 8 audit-3
+findings listed below are real but operationally low-impact for the
+current empty-call-site state of this helper, and were explicitly
+deferred per user direction to a follow-up PR that will harden the
+helper once a real consumer (the ``ntv3 strategy regen-yaml`` CLI)
+exists to inform the right shape of the fixes.
+
+Deferred audit-3 findings:
+
+  HIGH:
+    F-R3-2: `str(REQUIRED)` is the wire-format contract between writer
+            (`to_yaml_serializable`) and reader (`diff_dataclass_vs_yaml
+            STATUS_REQUIRED_NOT_FILLED`) with no test pinning the literal.
+            A `__repr__` typo silently breaks every YAML on disk under
+            the old literal. Fix: extract `_REQUIRED_YAML_PLACEHOLDER`
+            module constant; reference from both sites.
+    F-R3-3: `_yaml_sub_value` returns non-container leaves (e.g. mutable
+            `set`) by reference — shared-state risk if a caller composes
+            their own input containing one. Fix: `copy.copy` on the
+            fall-through OR document the no-deep-copy contract.
+
+  MEDIUM:
+    F-R3-4: `_yaml_sub_value` preserves tuples in nested input, but
+            `yaml.safe_dump` rejects tuples. The test `test_to_yaml_
+            serializable_recurses_into_nested_structures` codifies the
+            bug by asserting `nested_tuple == (...)`. Fix: coerce
+            tuple → list and update the test.
+    F-R3-5: `_is_msgspec_factory` check is empirical against installed
+            msgspec version; downstream smoke assertion is case-
+            sensitive and weaker than its sibling. Fix: regex
+            `r"<[Ff]actory\\s+object"`.
+    F-R3-6: `Mapping` imported from `typing` (deprecated since 3.9);
+            also silently converts OrderedDict/MappingProxyType to dict.
+            Fix: `from collections.abc import Mapping`.
+
+  LOW:
+    F-R3-7: Round-trip test asserts the broken type narrowing — would
+            flip if msgspec 0.21+ adds coercion. Fix: version-pin skip.
+    F-R3-8: F-2 ImportError message shadows the original exception.
+            Fix: append `Original error: {_exc!r}` to message.
+    F-R3-9: `_RequiredSentinel.__bool__ → False` is a footgun. Fix:
+            delete `__bool__`; assert `bool(REQUIRED) is True` instead.
+
+The cycle-3 limit per `CLAUDE.md §1` was the trigger to stop polishing
+in this PR. The follow-up will either harden incrementally or redesign
+the singleton-sentinel approach (e.g. emit a YAML-comment marker
+instead of an object sentinel — eliminates the wire-format-contract
+fragility entirely).
 """
 from __future__ import annotations
 
