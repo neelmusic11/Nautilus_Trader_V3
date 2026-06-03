@@ -108,10 +108,36 @@ async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:
 
         try:
             import commands_writer as cw
-            cw.write_command_all_strategies("PAUSE_ENTRIES")
-            cw.write_command_all_strategies("FORCE_EXIT", {"symbol": "all"})
-        except Exception as exc:
-            log.warning(f"[kill_switch] Command write failed: {exc}")
+            pause_count = cw.write_command_all_strategies("PAUSE_ENTRIES")
+            # FORCE_EXIT canonical payload: {"tradeid": "all"} per
+            # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback
+            # and nt_data.js:1106 (dashboard's manual Force-Exit button).
+            # Sending `{"symbol": "all"}` was historically tolerated by some
+            # custom callbacks (NS4DCA, AT-V11, S1-VD-*, S7) but produced
+            # `"missing tradeid"` refusals on every strategy that uses the
+            # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
+            # incident report. The canonical form is now the only form.
+            force_exit_count = cw.write_command_all_strategies(
+                "FORCE_EXIT", {"tradeid": "all"},
+            )
+            log.warning(
+                "[kill_switch] Fan-out complete. PAUSE_ENTRIES enqueued for "
+                "%s strategies; FORCE_EXIT (close-all) enqueued for %s "
+                "strategies. Each strategy's runtime poller will pick the "
+                "commands up within one poll interval (default 1800s).",
+                pause_count, force_exit_count,
+            )
+        except Exception:
+            # `log.exception` auto-attaches the full traceback so an
+            # operator (or post-incident reviewer) sees the stack
+            # context for the underlying failure, not just `str(exc)`.
+            # Was `log.error("…: %s", exc)` before R2 audit CRITICAL #1.
+            log.exception(
+                "[kill_switch] Fan-out FAILED to write one or more "
+                "commands to the strategy command queue. Some strategies "
+                "may not pause or exit. See traceback below for the "
+                "underlying error."
+            )
 
         # Fire KILL_SWITCH_TRIGGERED event through relay → Telegram
         await relay.on_event("KILL_SWITCH_TRIGGERED", {
