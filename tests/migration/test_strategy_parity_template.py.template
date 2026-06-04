@@ -1,0 +1,75 @@
+"""Per-strategy parity test TEMPLATE — copy this file as
+``test_<strategy>_parity.py`` for each B.2 / B.3 / D.0.2 strategy migration.
+
+The ``.template`` extension keeps pytest from collecting this file directly.
+Copy + rename to drop the .template extension when starting a new migration.
+
+Per LD-22: per-bar gate decisions match 100% + every entry/exit
+timestamp+symbol+side matches + PnL within 1bp on last 30d.
+
+Per LD-34: ``tests/migration/test_<strategy>_parity.py`` is the merge gate
+for the corresponding per-strategy migration PR.
+
+Usage:
+
+  1. Copy this file as ``test_<alias>_parity.py``
+     (e.g. ``test_s6_at_v11_parity.py``).
+  2. Populate the three placeholders below with real class references and
+     catalog path. Importing the strategy class triggers the bind-mount
+     sys.path setup in ``tests/conftest.py``.
+  3. Run ``pytest tests/migration/test_<alias>_parity.py -v``.
+  4. The test fails-LOUDLY with an AssertionError listing which placeholders
+     are still ``None`` until all three are populated
+     (per feedback_skip_in_acceptance_gates_is_silent_failure.md;
+      pytest.skip / xfail are NOT permitted in acceptance-gate files).
+"""
+from __future__ import annotations
+
+import pytest
+
+from tests.migration._parity_harness import (
+    ParityRunner,
+    assert_ld22_equality,
+)
+
+# ── REQUIRED: populate these three when authoring the per-strategy test ──
+
+STRATEGY_V1 = None  # e.g. from strategies.s6_at_v11.AdaptiveTrendV11_NT_v1 import AdaptiveTrendV11_NT_v1
+STRATEGY_V2 = None  # e.g. from strategies.s6_at_v11.AdaptiveTrendV11_NT_v2 import AdaptiveTrendV11_NT_v2
+CATALOG_PATH = None  # e.g. "tests/migration/data/s6_at_v11_30d.parquet"
+
+# Optional per-strategy config knobs (override defaults in the harness)
+STRATEGY_CONFIG = None  # e.g. AdaptiveTrendV11Config(initial_equity=400.0, ...)
+
+
+def _check_placeholders() -> None:
+    unpopulated = [
+        name
+        for name, value in {
+            "STRATEGY_V1": STRATEGY_V1,
+            "STRATEGY_V2": STRATEGY_V2,
+            "CATALOG_PATH": CATALOG_PATH,
+        }.items()
+        if value is None
+    ]
+    if unpopulated:
+        raise AssertionError(
+            "Per-strategy parity test placeholders are not populated: "
+            f"{', '.join(unpopulated)}. Populate the module-level constants "
+            "or delete this file from the migration suite. Do NOT use "
+            "pytest.skip / xfail — see feedback_skip_in_acceptance_gates_is_silent_failure.md.",
+        )
+
+
+def test_strategy_parity() -> None:
+    """v1 vs v2 strategy parity per LD-22 strict equality."""
+    _check_placeholders()
+    runner_v1 = ParityRunner(STRATEGY_V1, STRATEGY_CONFIG, CATALOG_PATH)
+    runner_v2 = ParityRunner(STRATEGY_V2, STRATEGY_CONFIG, CATALOG_PATH)
+    trace_v1 = runner_v1.run()
+    trace_v2 = runner_v2.run()
+    assert_ld22_equality(trace_v1, trace_v2)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
