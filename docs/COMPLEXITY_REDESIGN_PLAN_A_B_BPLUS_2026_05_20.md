@@ -1,12 +1,25 @@
-# NT-V3 Complexity Redesign Plan — A → B → B+ (Phase C Deferred)
+# NT-V3 Complexity Redesign Plan — A → B → B+ → D (Phase C Deferred)
 
-**Date:** 2026-05-20
+**Date:** 2026-05-20 (original) · **2026-06-04 revision:** reclassified the B.0 safety-first-boot endeavour as **Phase D** (see banner below).
 **Author:** Integration of 11-round Q&A + verified audit + lifecycle complexity analysis + endpoint analysis + plan audit
 **Status:** AUTHORITATIVE. This is the canonical execution plan. Supersedes `COMPLEXITY_REDESIGN_PLAN_2026_05_20.md` (which committed to full A→B→C; deferred per `lifecycle_complexity_2026_05_20/08_phase_b_endpoint_analysis.md`).
 **Engineering capacity assumption:** 1 FTE shared with live ops (~30–50% calendar stretch on all dev-day estimates)
-**Plan envelope:** A → B → B+ (~110 dev-days = ~28–33 calendar weeks at shared FTE)
-**Phase C status:** DEFERRED — see §7 for trigger conditions to revisit.
+**Plan envelope:** A → B → B+ → D (~110 dev-days for A/B/B+ + Phase D estimated separately in §7).
+**Phase C status:** DEFERRED indefinitely — see §8 for trigger conditions to revisit.
+**Phase D status:** Safety-first strategy boot. Originally inserted as B.0 (design memo + B.0.1 shared module shipped 2026-06-02; B.0.2.S6 deadlocked production 2026-06-02; reverted via NS PR #20). Per operator decision 2026-06-04, the research + rewrite + per-strategy migrations are reclassified into a separate **Phase D** that follows Phase B+. The phase ordering is now A → B → B+ → D. See §7 for Phase D scope + ordering rationale.
 **Pre-execution improvements:** Apply IMP-1, IMP-2, IMP-3 from `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §1` BEFORE Week 1 kickoff (~6 dev-days; lifts plan-wide execution readiness from 73 → ~80).
+
+---
+
+## 2026-06-04 plan reorganisation (READ FIRST)
+
+Two structural changes to the original A → B → B+ plan, ratified by the operator on 2026-06-04:
+
+1. **B.0 safety-first-boot reclassified as Phase D.** Originally inserted between Phase A sign-off and Phase B as B.0 (research memo PR #37; shared module B.0.1 PR #16; per-strategy migration B.0.2.S6 PR #18 → revert PR #20). Phase D is now the FINAL phase: A → B → B+ → D. Rationale: B.2/B.3 composition collapse + B+ ergonomics are the higher-leverage items and should not be gated behind the B.0 rewrite. B.0.1's shared module remains on main as best-effort (the 5 named post-mortem fixes accumulate as a Phase D backlog). No per-strategy B.0.2 migrations until Phase D.
+
+2. **B.2 composition collapse no longer transitively gated on per-strategy safety-first-boot migrations.** The original LD-21 ordering was an authorial preference, not a correctness requirement. Composition mechanics are independent of safety-first-boot. B.2/B.3 ship against the current per-strategy boot path; the safety-first-boot retrofits apply later in Phase D.
+
+Sub-task naming preserves historical IDs (B.0, B.0.1, B.0.2.S*, etc.) for git-history continuity; the WORK belongs to Phase D from 2026-06-04 onward.
 
 ---
 
@@ -14,9 +27,9 @@
 
 **Problem (one paragraph).** Today, adding a strategy costs a median of **13 follow-up commits** before reaching a 7-day fix-free window, with the most recent batch (S2/S3/S7/S8 on `298b8cf` 2026-05-17) still not stable 4 days later (`lifecycle_complexity_2026_05_20/00_journey_today.md §1.1`). Across the trading stack, **roughly 1 in 3 commits is a remediation, not a feature** — `02_failure_modes_history.md` line 9 measures 62/204 NS + 84/268 NT-V3 fix-commits in the last 30 days (30–31%). The 2026-05-20 verified audit catalogued **54 findings (40 VERIFIED, 11 PARTIALLY-VERIFIED, 1 DOWNGRADED, 1 REFUTED)** with **5 P0 / 15 P1 / 8 P2 items in the TODO** (`AUDIT_NT-V3_2026_05_20_VERIFIED.md §1`, `AUDIT_NT-V3_2026_05_20_TODO_VERIFIED.md §9`). The lifecycle complexity package classified **22 ACCIDENTAL · 8 ESSENTIAL · 7 ACCIDENTAL-BUT-SUNK** items across 4 layers (`01_complexity_inventory.md §5.A`). **17 failure-mode families** are catalogued and **10 are firing in production right now** (`02_failure_modes_history.md` summary table A).
 
-**Solution shape (one paragraph).** Phase **A — Stabilise foundations** (~37 dev-days / ~10–12 calendar weeks at shared FTE) closes the 5 firing-now P0 incidents, lands 4 CI gates retroactively, deletes ~18,200 LoC of dead code, carves the manager monolith, and installs an Alembic-backed migration ledger. Phase **B — Reshape the seams** (~60 dev-days / ~15–17 calendar weeks at shared FTE) introduces a Pydantic v2 `Settings` singleton, a `ntv3` CLI for `new/validate/deploy`, dataclass-as-truth with auto-generated YAML overlays, and migrates all 10 strategies off the 5-mixin chain onto composed services. Phase **B+ — Ergonomic polish** (~12–14 dev-days / ~3–4 calendar weeks at shared FTE) extends the `ntv3` CLI to a full lifecycle surface, adds thin SDK helpers that drop strategy-class boilerplate ~40%, marks v1 APIs `@deprecated`, and adds a `ntv3 dev` simulated-market hot-reload workflow — all built on top of Phase B's composed services WITHOUT introducing a new SDK, bridge, or manager. **Phase C — Greenfield above strategy class** is DEFERRED indefinitely per `08_phase_b_endpoint_analysis.md §5` (the user's stated constraint "most stable and robust without complete redesign" rules it out for now; trigger conditions to revisit are in §7).
+**Solution shape (one paragraph).** Phase **A — Stabilise foundations** (~37 dev-days / ~10–12 calendar weeks at shared FTE) closes the 5 firing-now P0 incidents, lands 4 CI gates retroactively, deletes ~18,200 LoC of dead code, carves the manager monolith, and installs an Alembic-backed migration ledger. Phase **B — Reshape the seams** (~60 dev-days / ~15–17 calendar weeks at shared FTE) introduces a Pydantic v2 `Settings` singleton, a `ntv3` CLI for `new/validate/deploy`, dataclass-as-truth with auto-generated YAML overlays, and migrates all 10 strategies off the 5-mixin chain onto composed services. Phase **B+ — Ergonomic polish** (~12–14 dev-days / ~3–4 calendar weeks at shared FTE) extends the `ntv3` CLI to a full lifecycle surface, adds thin SDK helpers that drop strategy-class boilerplate ~40%, marks v1 APIs `@deprecated`, and adds a `ntv3 dev` simulated-market hot-reload workflow — all built on top of Phase B's composed services WITHOUT introducing a new SDK, bridge, or manager. Phase **D — Safety-first strategy boot** (~21 dev-days nominal / ~5–7 calendar weeks at shared FTE) is the final phase post-B+: rewrites the shared `b0_boot_phase` module per the 5 named post-mortem fixes and applies the 4-edit safety pattern to each of the 10 strategies, closing the cold-start unattended-position window (per §7). **Phase C — Greenfield above strategy class** is DEFERRED indefinitely per `08_phase_b_endpoint_analysis.md §5` (the user's stated constraint "most stable and robust without complete redesign" rules it out for now; trigger conditions to revisit are in §8).
 
-**The 4 KPI targets that define success post-B+:**
+**The 4 KPI targets that define success post-B+.** Phase B+ is the KPI destination; Phase D is a post-KPI safety-hardening phase that ships an explicit Phase-D-specific measurement (D-4: per-restart unattended-position window ≤ 5 s on ≥ 7 of 10 strategies — see §7.3) without altering KPI-A/B/C/D targets.
 
 | KPI | Today | Phase A target | Phase B target | **Phase B+ target** | (Phase C target if revisited) |
 |---|---:|---:|---:|---:|---:|
@@ -75,11 +88,11 @@ This section preserves every locked decision (LD-1 through LD-44) from the origi
 ### 3.1 Cross-cutting (apply throughout A · B · B+)
 
 - **LD-1 (Engineering capacity):** 1 FTE shared with live ops (expect ~30–50% calendar stretch on all dev-day estimates).
-- **LD-2 (Plan envelope):** A → B → B+ chain (~110 dev-days total). **Phase C deferred per `08_phase_b_endpoint_analysis.md §5`.**
+- **LD-2 (Plan envelope):** A → B → B+ → D chain (~110 dev-days for A/B/B+ + Phase D estimated separately in §7). **Phase C deferred per `08_phase_b_endpoint_analysis.md §5`.** **Phase D is the safety-first-boot endeavour (formerly B.0), reclassified per the 2026-06-04 plan reorganisation; see banner above the table of contents and §7.**
 - **LD-3 (Live disruption tolerance):** Backtest equivalence + 1-day soak per migration. Soak passes per IMP-10 criteria (§3.10).
 - **LD-4 (Operator UX north star):** CLI for creation, dashboard for ongoing observation. Phase B+ extends CLI to full lifecycle (LD-B+1); dashboard remains for observation.
 
-**Rationale.** LD-1 forces every "dev-day" estimate in this plan to be multiplied by ~1.4–1.6× when converted to calendar weeks. LD-2's revised envelope ends at B+; Phase C content remains in §7 as forensic record only. LD-3 sets the parity bar for every migration in B. LD-4 governs every "should this go in the CLI or the dashboard?" question; B+ shifts the CLI from create-only to full-lifecycle-capable while keeping the dashboard primary for observation.
+**Rationale.** LD-1 forces every "dev-day" estimate in this plan to be multiplied by ~1.4–1.6× when converted to calendar weeks. LD-2's revised envelope ends at B+; Phase C content remains in §8 as forensic record only. LD-3 sets the parity bar for every migration in B. LD-4 governs every "should this go in the CLI or the dashboard?" question; B+ shifts the CLI from create-only to full-lifecycle-capable while keeping the dashboard primary for observation.
 
 ### 3.2 Phase A — Stabilise foundations (LD-5 … LD-8, LD-17 … LD-20)
 
@@ -100,7 +113,7 @@ This section preserves every locked decision (LD-1 through LD-44) from the origi
 - **LD-10 (YAML retention model):** Auto-generated baseline + operator-editable overlay. `ntv3 strategy regen-yaml` generates from dataclass; CI lint flags edits not in schema.
 - **LD-11 (Mixin retirement):** Full collapse to composition in Phase B (Strategy inherits `StrategyBase` only; SLGate/DailyPnLKill/OrderLifecycle/PositionMetadata become composed services). ~8 dev-days.
 - **LD-12 (CLI scope in B):** Create + validate + deploy only (`ntv3 strategy new/validate/deploy`). Lifecycle ops stay in dashboard during Phase B; lifecycle CLI verbs land in Phase B+ via LD-B+1. ~5 dev-days CLI + tests.
-- **LD-21 (Strategy migration order):** Lowest-failure first → highest last. Sequence: S6 (AT-V11) → S1V1 → S2 → S7 → S8 → S3 → S5 → S11 → S1V1C → S4 (RalliV1, currently crash-looping).
+- **LD-21 (Strategy migration order):** Lowest-failure first → highest last. Sequence: S6 (AT-V11) → S1V1 → S2 → S7 → S8 → S3 → S5 → S11 → S1V1C → S4 (RalliV1, currently crash-looping). **Phase D applies a one-row deviation (S6 demoted from row 1 to row 3) — see §7.2 table + deviation note. Phase B and rows 4–10 of Phase D follow LD-21 verbatim.**
 - **LD-22 (Parity test strictness):** Per-bar gate decisions match 100% + every entry/exit timestamp+symbol+side matches + PnL within 1bp on last 30d.
 - **LD-23 (`deploy.toml` shape):** TOML, minimal (alias + env + resource limits + monitor labels). ~10 lines per strategy.
 - **LD-24 (Settings injection pattern):** Module-level `Settings.load()` at process boot; read-only after. `from ntv3.runtime import Settings; Settings.pg_dsn`.
@@ -120,7 +133,7 @@ Derived from `08_phase_b_endpoint_analysis.md §6`. Each item is built on top of
 
 ### 3.5 Phase C — DEFERRED (LD-13 … LD-16, LD-25 partial, LD-26 … LD-28)
 
-These LDs are NOT scheduled but remain valid IF C is revisited per §7 trigger conditions. Listed here for forensic record:
+These LDs are NOT scheduled but remain valid IF C is revisited per §8 trigger conditions. Listed here for forensic record:
 
 - **LD-13** Strategy spec format YAML over TOML — deferred (B+ keeps Pydantic v2 dataclass + auto-YAML overlay; no `strategy.yaml`).
 - **LD-14** 2 files per strategy (`strategy.yaml` + `signal.py`) — deferred (B+ keeps 4 files: `config.py` + `NT.py` + `STRATEGY.md` + `__init__.py`).
@@ -161,7 +174,7 @@ These LDs are NOT scheduled but remain valid IF C is revisited per §7 trigger c
   - **Phase A done** = all 4 CI gates green retroactively + Alembic applied + orphan tree deleted + median follow-up commits drops below 5 on next new strategy add.
   - **Phase B done** = all 10 strategies on composed services + ntv3 CLI working for create/validate/deploy + Settings singleton load-bearing + median follow-up commits ≤ 3 (IMP-5 reconciled).
   - **Phase B+ done** = full CLI lifecycle (9 verbs) + SDK helpers cut strategy LoC ≥40% on PoC strategies + v1 APIs `@deprecated` + `ntv3 dev` hot-reload + KPI-A ≤ 2.
-  - **Phase C done** = NOT SCHEDULED. Moved to §7 (deferred).
+  - **Phase C done** = NOT SCHEDULED. Moved to §8 (deferred).
 
 ### 3.9 Operational (LD-41 … LD-44, cross-cutting)
 
@@ -181,24 +194,24 @@ These three pre-execution items from `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.
 | IMP | Description | Effort | Where landed |
 |---|---|---|---|
 | **IMP-1** | Resolve Week 1 capacity gap. Time-lock LD-43 P0s to Week 1; move LD-36 retroactive sweep to Weeks 2-3 (A.1 window). | 1 hr audit + 30 min edit | §4.2 (A1.T7 absorbs sweep); §4.1 footnoted |
-| **IMP-2** | Cross-cutting concerns §9.6 (security, observability, on-call runbook, capacity planning). Author the section as a Week-0 prerequisite; ~4 dev-days of implementation distribute across A.4 + B.1 + B+.1 (~2.5 embedded + ~1.5 added: A4.T7 runbook + Week-0 capacity baseline). | 2 dev-days author + 4 dev-days impl | **§9.6 (authored 2026-05-21); §4.5.7 A4.T7 OPS_RUNBOOK_v2.md; §9.6.5 Week-0 host capacity baseline; A4.T2 / B1.T2 / B+.1 cross-cutting notes; §10.4 RX-5/RX-6.** |
+| **IMP-2** | Cross-cutting concerns §10.6 (security, observability, on-call runbook, capacity planning). Author the section as a Week-0 prerequisite; ~4 dev-days of implementation distribute across A.4 + B.1 + B+.1 (~2.5 embedded + ~1.5 added: A4.T7 runbook + Week-0 capacity baseline). | 2 dev-days author + 4 dev-days impl | **§10.6 (authored 2026-05-21); §4.5.7 A4.T7 OPS_RUNBOOK_v2.md; §10.6.5 Week-0 host capacity baseline; A4.T2 / B1.T2 / B+.1 cross-cutting notes; §11.4 RX-5/RX-6.** |
 | **IMP-3** | Budget 4 KPI instrumentation scripts as A1.T8. `scripts/kpi/kpi_{a,b,c,d}_*` + `tests/fm_patterns.yaml`. Without these, A-4 acceptance is unverifiable. | 3.5 dev-days | §4.2.5 (A1.T8) |
 
 In-flight improvements applied inline (per the audit's IMP-4..IMP-10 with §1.IMP-2 deferred to Week-1 prerequisite):
 
 | IMP | Description | Where applied |
 |---|---|---|
-| **IMP-4** | Add RX-6 risk (in-container supervisor masking); A4.T6 supervisor wrapper. | §4.5.6 (A4.T6); §10 RX-6 |
-| **IMP-5** | Reconcile B-5 acceptance to ≤3 (KPI-A target post-B). | §5.5 B-5; §8 KPI table |
+| **IMP-4** | Add RX-6 risk (in-container supervisor masking); A4.T6 supervisor wrapper. | §4.5.6 (A4.T6); §11 RX-6 |
+| **IMP-5** | Reconcile B-5 acceptance to ≤3 (KPI-A target post-B). | §5.5 B-5; §9 KPI table |
 | **IMP-7** | Add Phase B.1 mini-acceptance gate. | §5.1 closing checkpoint upgraded |
-| **IMP-10** | Define 1-day soak acceptance for LD-3. | §5.6 (B operational notes), §9 footnote |
+| **IMP-10** | Define 1-day soak acceptance for LD-3. | §5.6 (B operational notes), §10 footnote |
 
 Improvements deferred or made obsolete by C deferral:
 
 | IMP | Description | Status in this plan |
 |---|---|---|
 | **IMP-6** | Reword C-1 acceptance to "healthy container in <1h" | OBSOLETE — Phase C deferred |
-| **IMP-8** | Add A.10–A.13 sample artifacts | APPLIED — B+ adds A.10–A.13 (per §15 below) |
+| **IMP-8** | Add A.10–A.13 sample artifacts | APPLIED — B+ adds A.10–A.13 (per §16 below) |
 | **IMP-9** | S4/Phase 3.1.17 dependency explicit | KEPT — see §5.3 S4 note (S4 stays on v1 with sign-off if 3.1.17 not shipped) |
 
 ---
@@ -382,7 +395,7 @@ Total ~7 dev-days, ~2 calendar weeks at shared FTE (parallelisable items).
 - **Files touched:** `docker-compose.yml` adds `nt-v3-instrument-provider` service; `ops/instrument-provider/{Dockerfile,server.py,client.py}` (new); strategy runner `strategies/run.py` swaps `InstrumentProviderConfig(load_all=True)` for `load_ids=[<universe>]` against the sidecar's published cache; loose-coupled fallback to direct Binance when sidecar down, with a `log.warning(...)` and `prometheus_counter.inc()`.
 - **Citation:** `AUDIT_NT-V3_2026_05_20_VERIFIED.md:417-419` (AUD-046 VERIFIED HIGH MANIFESTS NOW — s4-ralli-v1, s1-vd-v12-bidir zombies); `01_complexity_inventory.md L4-04`. Per LD-8, this lands in A.4 (not A.1) to eliminate the -1003 storm before Phase B begins.
 - **Acceptance assertion:** Across all 10 strategies in any 24h window, total Binance `/exchangeInfo` requests ≤ 24 (was 10+ per restart). `nt-v3-s4-ralli-v1` exits zombie state. `docker logs nt-v3-s4-ralli-v1 --since 1h | grep -c -1003` < 5.
-- **Cross-cutting note (IMP-2):** Sidecar adds new in-cluster network surface; per §10 RX-1 (security), the sidecar requires TLS + mutual cert auth (per-container cert provisioned by manager); add ~0.5 dev-day to T2.
+- **Cross-cutting note (IMP-2):** Sidecar adds new in-cluster network surface; per §11 RX-1 (security), the sidecar requires TLS + mutual cert auth (per-container cert provisioned by manager); add ~0.5 dev-day to T2.
 
 #### 4.5.3 A4.T3 — AUD-049 `op_id UNIQUE` on `nui_commands` (1 dev-day)
 
@@ -409,17 +422,17 @@ Per `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.4 + §9 IMP-4`, today's st
 - **Citation:** `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.4` (RX-6 risk); `00_journey_today.md §1 NB` (firing behavior).
 - **Acceptance assertion:** Deliberate `Strategy.on_start` crash on a demo strategy: container exits within 60s of 3rd retry; Prometheus counter is non-zero; health monitor alert fires.
 
-#### 4.5.7 A4.T7 — `OPS_RUNBOOK_v2.md` authoring (IMP-2 concern (d) per §9.6.4; 1 dev-day)
+#### 4.5.7 A4.T7 — `OPS_RUNBOOK_v2.md` authoring (IMP-2 concern (d) per §10.6.4; 1 dev-day)
 
-Per §9.6.4, on-call rotation needs a runbook v2 mapping the new failure modes introduced by A.4's sidecar (A4.T2), `nui_commands` idempotency (A4.T3), and supervisor wrapper (A4.T6) — plus forward-looking entries for Phase B's `ntv3` CLI auth — to concrete triage steps.
+Per §10.6.4, on-call rotation needs a runbook v2 mapping the new failure modes introduced by A.4's sidecar (A4.T2), `nui_commands` idempotency (A4.T3), and supervisor wrapper (A4.T6) — plus forward-looking entries for Phase B's `ntv3` CLI auth — to concrete triage steps.
 
-- **Files touched:** `docs/OPS_RUNBOOK_v2.md` (new — one page per new component per §9.6.4; ~30 pages total); cross-links added to `docs/STRATEGY_AUTHORING_GUIDE.md` and `docs/OPERATOR_GUIDE.md` v1 (Phase A versions per LD-44).
-- **Citation:** `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.9` "On-call" + §9.6.4 above.
-- **Acceptance assertion:** `docs/OPS_RUNBOOK_v2.md` exists and contains the 5 minimum sections from §9.6.4. Each new alert in §9.6.3 has a matching runbook entry. Operator can answer "what do I do when KPI-A > 5 pages me at 3am?" in ≤30 seconds by `grep`ping the runbook.
+- **Files touched:** `docs/OPS_RUNBOOK_v2.md` (new — one page per new component per §10.6.4; ~30 pages total); cross-links added to `docs/STRATEGY_AUTHORING_GUIDE.md` and `docs/OPERATOR_GUIDE.md` v1 (Phase A versions per LD-44).
+- **Citation:** `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.9` "On-call" + §10.6.4 above.
+- **Acceptance assertion:** `docs/OPS_RUNBOOK_v2.md` exists and contains the 5 minimum sections from §10.6.4. Each new alert in §10.6.3 has a matching runbook entry. Operator can answer "what do I do when KPI-A > 5 pages me at 3am?" in ≤30 seconds by `grep`ping the runbook.
 - **Doc update (LD-37):** Updates to `STRATEGY_AUTHORING_GUIDE.md` + `OPERATOR_GUIDE.md` v1 in same PR per LD-37.
 - **Sequence:** Drafted alongside A4.T2 + A4.T6 implementation; sign-off requirement is "alerts and triage steps agree" — runbook lands in the same PR cluster as the components it documents.
 
-**Phase A.4 checkpoint @ end of week 10:** V2 dashboard + vendored JS gone; shared instrument sidecar eliminating cold-start -1003 storms with TLS + mutual cert auth (per §9.6.2); `nui_commands` idempotent; overlay-glob helper consolidated; dashboard reads strategy-keyed lifecycle (Telegram still backward-compatible); in-container supervisor masking is no longer silent; new Prometheus metrics live (per §9.6.3); `OPS_RUNBOOK_v2.md` shipped (per §9.6.4).
+**Phase A.4 checkpoint @ end of week 10:** V2 dashboard + vendored JS gone; shared instrument sidecar eliminating cold-start -1003 storms with TLS + mutual cert auth (per §10.6.2); `nui_commands` idempotent; overlay-glob helper consolidated; dashboard reads strategy-keyed lifecycle (Telegram still backward-compatible); in-container supervisor masking is no longer silent; new Prometheus metrics live (per §10.6.3); `OPS_RUNBOOK_v2.md` shipped (per §10.6.4).
 
 ### 4.6 Phase A cancel/pivot gate (week 6 check) — LD-29
 
@@ -633,7 +646,7 @@ Per `08_phase_b_endpoint_analysis.md §6` B+.2: thin convenience modules wrappin
   - Refactor of 1-2 strategy classes (e.g. S6 AT-V11, S2 ZvwapStrategy) to use the helpers as a proof-of-concept (per LD-21 ordering — lowest-failure first).
 - **Acceptance assertion:** Refactored strategy class drops from ~1,500-2,000 LoC to ~700-900 LoC. Behavior parity per LD-22 (backtest equivalence ≤1bp). Other strategies not touched; helpers are opt-in.
 - **Rollback note (LD-31):** Per-strategy revert (the helpers are opt-in, not required). The helper modules themselves stay; the refactor PR is what reverts.
-- **Doc update (LD-37):** `STRATEGY_AUTHORING_GUIDE.md v2.1` updates to show the helper pattern with a before/after example (see §15 A.11).
+- **Doc update (LD-37):** `STRATEGY_AUTHORING_GUIDE.md v2.1` updates to show the helper pattern with a before/after example (see §16 A.11).
 
 ### 6.3 Phase B+.3 — Mark v1 APIs @deprecated (LD-B+3; 1 dev-day)
 
@@ -658,7 +671,7 @@ Per `08_phase_b_endpoint_analysis.md §6` B+.4: implements LD-35 (local-dev stor
   - `ntv3/dev/__init__.py`.
 - **Acceptance assertion:** `ntv3 dev s99-demo` runs on a developer laptop in <60s cold start and produces bar-by-bar gate decisions + entry/exit signals to the console; editing `signal.py` (or equivalent strategy module) triggers reload + replay against the same simulated stream.
 - **Rollback note (LD-31):** CLI verb revert; no production impact (dev-only).
-- **Doc update (LD-37):** `STRATEGY_AUTHORING_GUIDE.md v2.1` shows the dev workflow with a worked example (see §15 A.13).
+- **Doc update (LD-37):** `STRATEGY_AUTHORING_GUIDE.md v2.1` shows the dev workflow with a worked example (see §16 A.13).
 - **Cross-cutting (IMP-2):** `ntv3 dev` requires no role (purely local).
 
 ### 6.5 Phase B+ cancel/pivot gate (week 2 of B+) — LD-29 derived
@@ -682,15 +695,89 @@ Concretely: by end of B+ week 2, `ntv3 strategy {restart,pause,resume,logs,force
 | B+-5 | KPI snapshot at B+ done captured in weekly digest | Median follow-up commits ≤ 2 (per LD-38 post-B+ target); failure families firing ≤ 2 |
 | B+-6 | `STRATEGY_AUTHORING_GUIDE.md v2.1` + `OPERATOR_GUIDE.md v2.1` shipped | Files updated alongside features in same PRs |
 
-The engineer writes "Phase B+ Done" summary; user signs off per LD-30. On sign-off, cut tag `v0.B+` per LD-41. **Plan complete.** Phase C remains deferred per §7.
+The engineer writes "Phase B+ Done" summary; user signs off per LD-30. On sign-off, cut tag `v0.B+` per LD-41. Phase D begins at the next sprint boundary. Phase C remains deferred per §8.
 
 ---
 
-## 7. Phase C — DEFERRED (not scheduled)
+## 7. Phase D — Safety-first strategy boot (formerly B.0)
+
+**Origin:** B.0 was inserted into the A→B→B+ plan on 2026-06-01 as a research deliverable (PR #37 design memo) addressing the cold-start unattended-position window between strategy boot and full reconciliation. Per operator decision **2026-06-04**, the entire endeavour — research memo, shared-module rewrite, and 10 per-strategy migrations — is reclassified as **Phase D** and sequenced AFTER Phase B+ completes.
+
+**Phase D entry tag:** `v0.B+` (Phase B+ complete, signed off). **Exit tag:** `v0.D`. **Envelope:** estimated separately; see §7.4.
+
+### 7.1 Why a separate phase (rationale for the 2026-06-04 reorganisation)
+
+1. **B.2 composition collapse + B+ ergonomics have higher leverage.** The B.2/B.3 mixin-collapse (LD-11) eliminates the structural complexity that drove ~30% of the failure-mode catalog. B+ closes the operator-experience gaps. Both deliver against the 4 KPI targets (§1). The safety-first-boot retrofits, while real safety wins, address a narrower failure surface (unattended-position window during cold start) and per the 2026-06-03 forensic record require structural rework before they can re-ship safely (5 named post-mortem fixes).
+2. **B.0.2.S6 production deadlock proved the shared module needs rewrite, not migration.** PR #18 (2026-06-02) deadlocked AT-V11 in Phase 2 within 90 seconds of restart. NS PR #20 reverted same day; NS PR #19 (B.0.2.S1V1) closed without merging. Five named structural fixes (§7.2) are required before any per-strategy retrofit can re-ship.
+3. **LD-21's per-strategy-migration-first ordering was authorial, not mechanical.** Composition mechanics (B.2/B.3) are independent of safety-first-boot. LD-21's lowest-failure-first sequence (S6 → S1V1 → S2 → S7 → S8 → S3 → S5 → S11 → S1V1C → S4) governs Phase B migration order unchanged; **Phase D applies a one-row deviation (S6 demoted from row 1 to row 3) to clear the 2026-06-02 NS PR #18 deadlock-regression residue on a cleaner target first — see §7.2 table + deviation note. Rows 4–10 follow LD-21 verbatim.**
+4. **The B.0.1 shared module on main is best-effort, not load-bearing.** `strategies/shared/b0_boot_phase.py` shipped via NS PR #16 (2026-06-02) and remains on main with the 5 known post-mortem defects (§7.2). No live strategy currently invokes it (B.0.2.S6 was the only attempted integration; reverted). The module is dead-but-imported until Phase D rewrites it.
+
+### 7.2 Phase D scope (preserved from B.0 forensic record)
+
+**D.0 — Shared module rewrite (was B.0).** Apply the 5 named fixes per the 2026-06-02 post-mortem:
+
+1. **Sidecar freshness threshold.** Current `DEFAULT_SIDECAR_FRESH_MAX_AGE_S = 300s` is incompatible with the sidecar's 3600s refresh interval. Either raise to `>= 2 × REFRESH_INTERVAL_S` (4500s) or — preferred — derive the threshold from the sidecar's `health()` payload (`refresh_interval_s` is exposed there) so the two constants cannot drift.
+2. **cfg accessor fix.** `b0_enter_phase1` and the markers read `getattr(strategy, "cfg", None)` but every fleet strategy uses `self._cfg`. Tuple-fallback `_cfg → cfg → config` works.
+3. **Loud-fail on `strategy_id is None`.** Current behaviour silently no-ops the PG load. Per `feedback_long_term_fixes.md` + the post-mortem, this should raise loudly.
+4. **Failing-gate diagnostics inside `b0_promote_to_phase3`.** Current code returns False silently for each of the 4 AND-gate conditions. Operators cannot diagnose a stuck Phase 2 without code-instrumentation.
+5. **Behavioural test (not AST-only) that drives a strategy through phase transitions** with realistic sidecar timing (`lambda: random.uniform(0, REFRESH_INTERVAL_S)`). The current AST tests confirmed structural intent and missed the runtime deadlock.
+
+Plus: implement runner-side `external_order_claims` population from B.0 design §3 (not implemented in the shipped module; either implement or amend the memo). NT-V3 #44 (closed via NS PR #22 on 2026-06-03) already partially addresses the claims-construction path.
+
+**D.0.2.* — Per-strategy safety-first-boot migrations.** After D.0 ships, apply the 4-edit pattern to each strategy in LD-21 order. The same per-strategy ceremony from CLAUDE.md §4 applies (branch → 4-edit → tests → 2×2 audit → push → merge → validate). LD-21 order within Phase D:
+
+| Order | Strategy | Slot |
+|---|---|---|
+| 1 | S1V1 (s1-vd) | s1-vd |
+| 2 | S2 Zvwap | s2-zvwap-strategy |
+| 3 | S6 AT-V11 (re-attempt) | s6-at-v11-ho |
+| 4 | S7 VisionDonchand | s7-visiondonchand |
+| 5 | S8 ElliotV5HO 5m | s8-elliotv5ho-5m |
+| 6 | S3 Machete v8b | s3-machete-v8b |
+| 7 | S5 ElliotV5HO 30m | s5-elliot-v5ho-30m |
+| 8 | S11 NS4DCA SPOT | ns4dca-ctl |
+| 9 | S1V1C | s1-vd-v12-bidir |
+| 10 | S4 RalliV1 | s4-ralli-v1 |
+
+**Phase D deviation from LD-21.** The original LD-21 (lowest-failure first) put S6 AT-V11 in row 1. Phase D moves S6 to row 3: the 2026-06-02 NS PR #18 → NS PR #20 deadlock incident left S6 as the only fleet strategy with deadlock-residue regression risk; running it third means the rewrite's behaviour has been confirmed on two cleaner targets first. S1V1 and S2 (next-lowest failure-count after S6) take rows 1 + 2.
+
+### 7.3 Phase D acceptance criteria (sign-off gate per LD-30, LD-40)
+
+**Phase D is "done" when all of the following are true:**
+
+| # | Criterion | Source / measurement |
+|---|---|---|
+| D-1 | D.0 shared module rewrite shipped — all 5 named fixes per §7.2 applied; full 2×2 audit discipline cleared | Module diff on main + audit-round PR body disclosure |
+| D-2 | Behavioural test driving phase transitions with realistic sidecar timing passes | Existing `tests/test_b0_boot_phase.py` retained (file/test names preserved for git-history continuity per CLAUDE.md §1); a NEW companion file `tests/test_b0_boot_phase_behavioural.py` is added for the behavioural layer the rewrite enables |
+| D-3 | All 10 strategies migrated to safety-first-boot 4-edit pattern (or explicit carve-out with operator sign-off; see Phase-D-specific carve-out note below) | Per-strategy AST wiring tests + per-strategy 1-restart soak passing |
+| D-4 | Live-fleet per-restart unattended-position window measured ≤ 5 seconds on ≥ 7 of the 10 strategies (sampling at every post-migration restart in the validation window) | Container-log sampling automated via `scripts/kpi/kpi_phase_d_window.sh` (new) reading the `b0_phase_promoted` marker timestamps; covers every restart in a 7-day window per migration |
+| D-5 | Runner-side `external_order_claims` population from B.0 design §3 is either (a) fully implemented building on NS PR #22's `_to_venue_base` boundary-normalize work (`9bea785`, 2026-06-03) or (b) the design memo is amended to scope the claim to NS PR #22's already-shipped surface | `git diff strategies/run.py` + memo update — NS PR #22 closed NT-V3 #44's bare-symbol path; D-5 picks up the remaining venue-form path |
+
+**D-3 Phase-D-specific carve-out note.** A D-3 carve-out is distinct from the Phase B-era IMP-9 carve-out (which governs S4's blocked migration on the Phase 3.1.17 signing-unification dependency, not safety-first-boot). The D-3 carve-out applies only when a strategy's runtime architecture makes the 4-edit pattern unsafe to apply (e.g. legacy NS4DCA spot-path execution that doesn't pass through the canonical `on_start` sequence). User sign-off is required per LD-30.
+
+**D-3 vs D-4 reconcile.** D-3 covers migration adoption (the 4-edit pattern is applied); D-4 covers the per-restart unattended-window measurement. A strategy can satisfy D-3 (migrated, no carve-out) and fall short of D-4 (window > 5 s on its restarts). The Phase-D-done bar is "all 10 migrated AND ≥ 7 of 10 windowed at or below 5 s"; the remaining ≤ 3 are documented as known-tail and tracked separately for follow-up tuning. D-3 is binary per strategy; D-4 is a sampling threshold across the fleet.
+
+Engineer writes "Phase D Done" summary; user signs off per LD-30. On sign-off, cut tag `v0.D` per LD-41.
+
+### 7.4 Phase D envelope estimate
+
+Estimate ~6 + (10 × 1.5) = ~21 dev-days nominal (~5–7 calendar weeks at shared FTE per LD-1):
+- D.0 shared module rewrite + behavioural test: ~6 dev-days (the 5 named fixes are well-characterized; rewrite is bounded).
+- Per-strategy migration: ~1.5 dev-days each (4-edit pattern is mechanical; the ceremony per CLAUDE.md §4 applies + 2×2 audit per migration per CLAUDE.md §1).
+
+Cancel/pivot gate at week 3 of D: if D.0 has not shipped + cleared adversarial audit by week 3, write a 1-page triage memo. User decides: extend D by 2 weeks; ship D.0 only and defer all D.0.2 migrations; or stop Phase D and accept B+ as final state.
+
+### 7.5 Phase D forensic record
+
+The original B.0 design memo (`docs/B0_SAFETY_FIRST_BOOT_DESIGN.md`) remains authoritative for the 4-phase state machine, NT-core lifecycle hook map, and the per-strategy 4-edit pattern. The 2026-06-02 NS PR #18 → NS PR #20 deadlock incident is the reference case for the 2×2 audit discipline in `NT-V3/CLAUDE.md §1`. The 5 named fixes above are drawn from the post-mortem 19-finding adversarial audit captured in the 2026-06-02 session memory.
+
+---
+
+## 8. Phase C — DEFERRED (not scheduled)
 
 Per `08_phase_b_endpoint_analysis.md §5 + §7`, Phase C is deferred indefinitely. It is NOT a committed deliverable. The plan ends at B+ unless one or more trigger conditions fire that justify revisiting.
 
-### 7.1 What Phase C would deliver IF revisited
+### 8.1 What Phase C would deliver IF revisited
 
 - **Single-file declarative spec** (`strategy.yaml` + `signal.py`) — 4 files → 2 (LD-14).
 - **Strategy class shrinks** from B+'s ~700-900 LoC → 200-500 LoC (LD-14 + LD-16).
@@ -701,7 +788,7 @@ Per `08_phase_b_endpoint_analysis.md §5 + §7`, Phase C is deferred indefinitel
 - **Maintenance recovery:** +290 hr/yr post-C (vs B+'s +175 hr/yr from A; cumulative +470 hr/yr). Source: `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §4.3`.
 - **Time-to-first-stable-trade:** B+'s ~1 day → <1 hour (LD-25, LD-40 C-1 acceptance).
 
-### 7.2 Trigger conditions to revisit C
+### 8.2 Trigger conditions to revisit C
 
 Per `08_phase_b_endpoint_analysis.md §7`:
 
@@ -715,7 +802,7 @@ Per `08_phase_b_endpoint_analysis.md §7`:
 
 If none of these triggers fire within 2-3 years of B+-done, C is probably never needed.
 
-### 7.3 Deferred LDs (preserved for forensic record)
+### 8.3 Deferred LDs (preserved for forensic record)
 
 The original A→B→C plan committed to these LDs that are now deferred:
 
@@ -728,17 +815,17 @@ The original A→B→C plan committed to these LDs that are now deferred:
 - **LD-27** Shared PG schema during C — deferred (no v2 schema; live_trades/order_events/metadata unchanged).
 - **LD-28** v1 deprecation policy — **partial in B+**: `@deprecated` warnings ship via B+.3; hard-removal at adapter sunset is deferred.
 
-### 7.4 Pointer to original A→B→C plan for full Phase C scope
+### 8.4 Pointer to original A→B→C plan for full Phase C scope
 
 The full Phase C plan (16 weeks; ~80 dev-days; SDK+bridge+manager rewrite; 10 native migrations; adapter sunset Month 6) is preserved in `COMPLEXITY_REDESIGN_PLAN_2026_05_20.md §6` as forensic record. **Do not execute it from this plan**; if C is revisited, the engineer re-reads that section, applies any updated audit findings, and proposes a fresh execution plan for user sign-off.
 
 ---
 
-## 8. KPI dashboard (weekly)
+## 9. KPI dashboard (weekly)
 
 Per LD-38, four KPIs are tracked weekly. The weekly Friday digest (LD-32) reports each. KPI scripts shipped in A1.T8 per IMP-3.
 
-### 8.1 KPI definitions, measurement, and trajectory
+### 9.1 KPI definitions, measurement, and trajectory
 
 | KPI | Definition | Measurement command | Today | Phase A target | Phase B target | **Phase B+ target** | (Phase C target if revisited) |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -747,7 +834,7 @@ Per LD-38, four KPIs are tracked weekly. The weekly Friday digest (LD-32) report
 | **KPI-C** (Remediation hours vs feature work) | Weekly engineer log column "remediation vs feature"; cross-check against `fix:` vs `feat:` commit ratio. | `scripts/kpi/kpi_c_remediation_ratio.sh` (A1.T8) | **~33%** | ≤25% | ≤15% | **≤10%** | ≤5% |
 | **KPI-D** (Median time-to-first-stable-trade) | For each strategy added in the last 90 days, time from `git push` (add commit) to first PG `live_trades` row that survives a 7-day fix-free window. | `scripts/kpi/kpi_d_first_stable_trade.sql` (A1.T8) | **4–7 days; 0/3 reach 7-day window** | ~3 days | ~1 day | **~1 day** (B+ helpers reduce dev iteration, not first-trade time) | <1 hour |
 
-### 8.2 Weekly digest format (LD-32)
+### 9.2 Weekly digest format (LD-32)
 
 Each Friday, the engineer publishes a 1-page digest at `/home/neelesh/NT-V3/docs/digests/digest_YYYY_MM_DD.md`. Template:
 
@@ -775,7 +862,7 @@ Each Friday, the engineer publishes a 1-page digest at `/home/neelesh/NT-V3/docs
 - [Bulleted]
 ```
 
-### 8.3 Milestone reports (LD-32)
+### 9.3 Milestone reports (LD-32)
 
 At each phase boundary (A→B, B→B+, B+→done), the engineer publishes a comprehensive milestone report:
 
@@ -787,7 +874,7 @@ Each milestone report covers: phase scope shipped, acceptance criteria status (L
 
 ---
 
-## 9. Acceptance criteria summary (Set R1+ adjusted for A+B+B+)
+## 10. Acceptance criteria summary (Set R1+ adjusted for A+B+B+)
 
 Single tabular view of all phase-done assertions.
 
@@ -808,7 +895,7 @@ Single tabular view of all phase-done assertions.
 | **B+ done** | `ntv3 dev` hot-reload <60s cold start | Manual verification |
 | **B+ done** | KPI-A ≤ 2 | `scripts/kpi/kpi_a_followup_commits.sh` ≤ 2 |
 
-### 9.6 Cross-cutting concerns (IMP-2)
+### 10.6 Cross-cutting concerns (IMP-2)
 
 Per `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.9 + §9 IMP-2`, the plan ships five new attack/coupling surfaces that without explicit handling become silent operational risks:
 
@@ -820,19 +907,19 @@ Per `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.9 + §9 IMP-2`, the plan s
 
 This section specifies acceptance criteria for each concern, where the implementation lands in the existing task graph, and the residual dev-day budget on top of each host phase. Total IMP-2 implementation budget: **~4 dev-days, of which ~2.5 are embedded in existing tasks and ~1.5 are ADDED as new line items** (A4.T7 + pre-execution host baseline). The audit's original ~5-dev-day envelope shrinks because Phase C deferral removed the "v2 manager during cohabitation" concern that previously needed its own auth + observability hardening.
 
-#### 9.6.1 CLI auth (concern (a) — §6.9 "Security")
+#### 10.6.1 CLI auth (concern (a) — §6.9 "Security")
 
 - **Acceptance:** `ntv3` CLI reads `~/.ntv3/credentials` (Argon2-hashed operator password). Each verb declares a required role: `ntv3 strategy deploy --env live`, `ntv3 strategy force-exit`, and any `--env live` invocation require `production_operator`; `ntv3 strategy new`, `validate`, `logs`, `status` require no role. CLI test asserts `ntv3 strategy deploy --env live <sid>` with an empty credentials file exits with `EAUTH` and issues zero manager requests.
 - **Implementation lands in:** §5.1.2 B1.T2 (already noted at line 469) for the auth-model + `~/.ntv3/credentials` reader + role check on B's `deploy`. §6.1 B+.1 (already noted at line 613) extends gating to `force-exit` + `--env live`.
 - **Residual budget:** ~0.5 dev-day inside B1.T2 (auth tests) + ~0.5 dev-day inside B+.1 (lifecycle-verb gating). Embedded.
 
-#### 9.6.2 Sidecar TLS (concern (b) — §6.9 "Security")
+#### 10.6.2 Sidecar TLS (concern (b) — §6.9 "Security")
 
 - **Acceptance:** Strategy↔sidecar transport uses TLS with mutual cert auth. Manager issues per-container certs at container start; sidecar verifies caller identity against a pinned CA bundle. Test: invoking the sidecar with `--cacert <wrong_ca>` returns TLS handshake failure; correct cert resolves successfully. No plaintext path admissible.
 - **Implementation lands in:** §4.5.2 A4.T2 (already noted at line 385; +~0.5 dev-day).
 - **Residual budget:** 0 — already embedded in A4.T2.
 
-#### 9.6.3 Prometheus metrics per new component (concern (c) — §6.9 "Observability")
+#### 10.6.3 Prometheus metrics per new component (concern (c) — §6.9 "Observability")
 
 - **Acceptance:** Each new component emits a minimum metric set:
 
@@ -844,23 +931,23 @@ This section specifies acceptance criteria for each concern, where the implement
   | Supervisor wrapper (A4.T6) | `strategy_internal_restarts_total{strategy=...}` | counter | Already in IMP-4 — listed for completeness |
   | KPI runtime | KPI-A/B/C/D weekly values surfaced via `digests/digest_*.md` (Phase A baseline); optional direct Prometheus exposition via `scripts/kpi/kpi_*_exporter.py` deferred to post-A.4 | digest fields | Operator-facing KPI dashboard |
 
-  Alerting thresholds (consumed by `OPS_RUNBOOK_v2.md` per §9.6.4):
+  Alerting thresholds (consumed by `OPS_RUNBOOK_v2.md` per §10.6.4):
   - KPI-A > 5 follow-up commits → on-call page.
   - KPI-B > 5 firing families → on-call page.
   - KPI-C > 25% remediation ratio → weekly-digest alert (not on-call).
   - KPI-D > 7d time-to-first-stable-trade → weekly-digest alert.
   - `strategy_internal_restarts_total` non-zero in any 1h window → on-call page (per RX-6).
   - `sidecar_active_clients == 0` for > 60s → on-call page (sidecar SPOF).
-- **Implementation lands in:** Sidecar metrics inside §4.5.2 A4.T2 acceptance; CLI metrics inside §5.1.2 B1.T2 acceptance; CI-gate metrics ride on existing A1.T4..T7; alerting rules ship with `OPS_RUNBOOK_v2.md` (§9.6.4 / A4.T7).
+- **Implementation lands in:** Sidecar metrics inside §4.5.2 A4.T2 acceptance; CLI metrics inside §5.1.2 B1.T2 acceptance; CI-gate metrics ride on existing A1.T4..T7; alerting rules ship with `OPS_RUNBOOK_v2.md` (§10.6.4 / A4.T7).
 - **Residual budget:** ~0.5 dev-day inside A4.T2 (sidecar metrics + Grafana panel scaffold) + ~0.5 dev-day inside B1.T2 (CLI metrics). Embedded.
 
-#### 9.6.4 `OPS_RUNBOOK_v2.md` for on-call (concern (d) — §6.9 "On-call")
+#### 10.6.4 `OPS_RUNBOOK_v2.md` for on-call (concern (d) — §6.9 "On-call")
 
-- **Acceptance:** New file `docs/OPS_RUNBOOK_v2.md` exists and covers, for each new component, the failure modes it can produce + the operator's first three triage actions. Minimum sections: (1) CLI auth lockout recovery (local Argon2 password reset path); (2) sidecar SPOF fallback (per-container `load_all=True` emergency switch); (3) CI gate flake triage (which gate, who owns it, ack window); (4) KPI alert routing (which alert means what + on-call escalation tree); (5) supervisor-counter alerts (which counter means the container must be cycled). One-page-per-component density; cross-linked from `STRATEGY_AUTHORING_GUIDE.md v2` (§12.1) and `OPERATOR_GUIDE.md v2` (§12.2).
+- **Acceptance:** New file `docs/OPS_RUNBOOK_v2.md` exists and covers, for each new component, the failure modes it can produce + the operator's first three triage actions. Minimum sections: (1) CLI auth lockout recovery (local Argon2 password reset path); (2) sidecar SPOF fallback (per-container `load_all=True` emergency switch); (3) CI gate flake triage (which gate, who owns it, ack window); (4) KPI alert routing (which alert means what + on-call escalation tree); (5) supervisor-counter alerts (which counter means the container must be cycled). One-page-per-component density; cross-linked from `STRATEGY_AUTHORING_GUIDE.md v2` (§13.1) and `OPERATOR_GUIDE.md v2` (§13.2).
 - **Implementation lands in:** **New A4.T7 line item** (§4.5.7) shipped during Phase A.4 polish at the same time as the sidecar (A4.T2) and supervisor wrapper (A4.T6) reach production.
 - **Residual budget:** ~1.0 dev-day in A.4 (ADDED to plan; not embedded).
 
-#### 9.6.5 Host capacity baseline (concern (e) — §6.9 "Capacity planning")
+#### 10.6.5 Host capacity baseline (concern (e) — §6.9 "Capacity planning")
 
 - **Acceptance:** Pre-execution measurement script `scripts/ops/host_capacity_baseline.sh` runs `docker stats --no-stream` over 7 days, computes per-service RAM + CPU + disk baselines, and writes `docs/digests/host_capacity_baseline_2026_05_21.md` (or current date). New cost expectations documented inline:
   - Shared instrument sidecar (A4.T2): ~100 MB RAM + ~0.1 CPU + ~0 GB disk.
@@ -871,7 +958,7 @@ This section specifies acceptance criteria for each concern, where the implement
 - **Implementation lands in:** **New Week-0 (pre-execution) deliverable**, runs alongside IMP-1 + IMP-3. Lives at `scripts/ops/host_capacity_baseline.sh`; digest committed under `docs/digests/`.
 - **Residual budget:** ~0.5 dev-day in Week 0 (ADDED to pre-execution envelope; pre-exec total revises from ~6 to ~6.5 dev-days).
 
-#### 9.6.6 Budget summary
+#### 10.6.6 Budget summary
 
 | Concern | Where it lands | Residual dev-days |
 |---|---|---:|
@@ -882,15 +969,15 @@ This section specifies acceptance criteria for each concern, where the implement
 | (e) Host capacity baseline | Week 0 (NEW pre-exec) | ~0.5 (added) |
 | **Total IMP-2 impl** | | **~4.0 dev-days; ~1.5 ADDED, ~2.5 embedded** |
 
-§9.6 is the canonical acceptance reference. §10.4 RX-5 + RX-6 are the corresponding risk entries; both reference §9.6 for the mitigation surface.
+§10.6 is the canonical acceptance reference. §11.4 RX-5 + RX-6 are the corresponding risk entries; both reference §10.6 for the mitigation surface.
 
 ---
 
-## 10. Risk register
+## 11. Risk register
 
 Top risks per phase + cross-cutting. Each with mitigation. Cross-references the `06_comparison_matrix.md §4` risk register, `01_complexity_inventory.md §5.C` "essential items mistaken for accidental", and `COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md §6.4 + §6.9`.
 
-### 10.1 Phase A risks
+### 11.1 Phase A risks
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
@@ -900,7 +987,7 @@ Top risks per phase + cross-cutting. Each with mitigation. Cross-references the 
 | RA-4 | **Phase A.4 sidecar SPOF takes down all 10 strategies if sidecar dies** (A4.T2) | MED | Strategies cache instruments in memory (1h grace); sidecar `restart: always` + 30s health-check; emergency flag `--instrument-sidecar-fallback=load_all`. |
 | RA-5 | **Live-ops fire during Phase A pulls engineer attention off plan** (cross-cutting, per LD-1 shared FTE) | HIGH | Per LD-43, the 3 firing-now P0s are time-locked to Week 1; LD-1's ~30–50% calendar stretch is already budgeted; weekly digest per LD-32 flags slippage early. Per IMP-4 A4.T6, in-container supervised restarts no longer hide from monitoring. |
 
-### 10.2 Phase B risks
+### 11.2 Phase B risks
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
@@ -911,7 +998,7 @@ Top risks per phase + cross-cutting. Each with mitigation. Cross-references the 
 | RB-5 | **Two managers + two bridges co-exist during migration (operational overhead)** | LOW (was MED) | Per this plan's revised scope, no v2 manager or v2 bridge is built in B+ — only one manager + one bridge exist throughout. RB-5 ceases to apply. |
 | RB-6 | **Live-PnL loss attributable to migration discovered post-cutover** | HIGH | Per LD-31, every migrated strategy retains `--legacy-on` rollback; per LD-22, the parity gate makes this very unlikely (1bp threshold); per `07_roadmap_per_option.md §2` — `ntv3 fleet rollback <alias>` is <60s. |
 
-### 10.3 Phase B+ risks (new)
+### 11.3 Phase B+ risks (new)
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
@@ -920,7 +1007,7 @@ Top risks per phase + cross-cutting. Each with mitigation. Cross-references the 
 | **RB+3** | **`@deprecated` warnings flood logs in production** | LOW | Per LD-B+3, use `filterwarnings = ["once::DeprecationWarning:strategies.shared"]` to log once per process; don't spam. Production deploys verify log volume in 24h soak. |
 | **RB+4** | **`ntv3 dev` stub feed diverges from real Binance feed shape** | LOW | Stub feed schema asserted against captured live feed; updated when Binance changes shape (rare). `ntv3 dev` is for iteration, not for parity testing — parity uses real catalog (LD-22). |
 
-### 10.4 Cross-cutting risks (IMP-2, IMP-4)
+### 11.4 Cross-cutting risks (IMP-2, IMP-4)
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
@@ -928,10 +1015,10 @@ Top risks per phase + cross-cutting. Each with mitigation. Cross-references the 
 | RX-2 | **Audit-driven false-positive churn** (FM-17) — implementing audit findings without source verification | MED | Per `feedback_verify_audit_findings_at_source.md` + `feedback_audit_verify_through_mixin_chain.md` user-memory rules; every PR cites source `file:line` per `feedback_nt_v3_operating_standards.md`; multi-round audits per `feedback_multi_round_audits.md`. |
 | RX-3 | **Mock/prod divergence in CI** (testcontainers vs live PG) | LOW | Per LD-33, real PG via `testcontainers-python` for all integration tests; no mocks for DB-touching code. |
 | RX-4 | **Repo-sync drift between NT-V3 + Nautilus_Strategies** (`feedback_keep_repos_synced.md`) | MED | Per `feedback_strategies_separate_repo.md` — edit in source + rsync + commit in both repos; CI test asserts cross-repo agreement (already part of LD-18 (b) strategy_id 5-source). |
-| RX-5 | **CLI/sidecar security posture undefined** (IMP-2) | MED | §10 IMP-2 specifies: CLI auth model (Argon2 + per-action role); sidecar TLS + mutual cert auth; on-call runbook v2 updated before each new component reaches production; host capacity baseline established pre-Phase-A. |
+| RX-5 | **CLI/sidecar security posture undefined** (IMP-2) | MED | §11 IMP-2 specifies: CLI auth model (Argon2 + per-action role); sidecar TLS + mutual cert auth; on-call runbook v2 updated before each new component reaches production; host capacity baseline established pre-Phase-A. |
 | **RX-6** | **In-container supervisor masks crash loops from Docker** (IMP-4 / `00_journey_today.md §1 NB`) | HIGH | A4.T6 wraps `Strategy.on_start` to exit container after 3 failures in 60s + increment `strategy_internal_restarts_total{strategy=...}` Prometheus counter. Health-monitor alerts on counter non-zero in any 1h window. |
 
-### 10.5 Things NOT to do (per `01_complexity_inventory.md §5.C` "ESSENTIAL items most often mistaken for accidental")
+### 11.5 Things NOT to do (per `01_complexity_inventory.md §5.C` "ESSENTIAL items most often mistaken for accidental")
 
 The plan deliberately does NOT touch the following three items. The audit may push toward removing them; they are load-bearing.
 
@@ -941,20 +1028,20 @@ The plan deliberately does NOT touch the following three items. The audit may pu
 
 ---
 
-## 11. Sign-off + rollback protocol
+## 12. Sign-off + rollback protocol
 
-### 11.1 Phase boundary sign-off (LD-30)
+### 12.1 Phase boundary sign-off (LD-30)
 
 At each phase boundary (A→B, B→B+, B+→done), the engineer:
 
-1. Verifies every acceptance criterion in §9 above against live measurements.
+1. Verifies every acceptance criterion in §10 above against live measurements.
 2. Writes the milestone report (`digests/milestone_phase_X_done.md`) per LD-32.
 3. Sends the report to the user with a one-paragraph "Phase X Done" summary.
 4. Waits for written sign-off from the user.
 
 The user reviews the milestone report, asks any clarifying questions, and signs off **in writing** (e.g. by replying to the engineer's message with "Approved — proceed to Phase Y"). The engineer cuts the phase tag (`v0.A`, `v0.B`, `v0.B+`) per LD-41 only after receiving the written sign-off. **No `v0.C` tag in this plan.**
 
-### 11.2 Per-PR rollback expectation (LD-31)
+### 12.2 Per-PR rollback expectation (LD-31)
 
 Every PR in the plan is:
 
@@ -970,7 +1057,7 @@ Specific rollback patterns:
 - **B+ CLI verb PR**: revert one verb's PR; manager API stays; other verbs continue to work.
 - **B+ helper refactor PR**: revert per-strategy; helper modules stay (opt-in).
 
-### 11.3 Per-phase soft-revert branch (LD-31)
+### 12.3 Per-phase soft-revert branch (LD-31)
 
 At the start of each phase, a soft-revert branch is opened:
 
@@ -980,17 +1067,17 @@ At the start of each phase, a soft-revert branch is opened:
 
 If a phase mid-stream needs a mass rollback, the soft-revert branch is the rollback target. The branch lives until the next phase tag is cut.
 
-### 11.4 Per-strategy `--legacy-on` rollback (LD-31)
+### 12.4 Per-strategy `--legacy-on` rollback (LD-31)
 
 During Phase B (B.2 + B.3) and Phase B+, each strategy carries a `--legacy-on` flag (settable via env var `NT_V3_LEGACY_ON_<alias>=1`). When set, the strategy boots the v1 code path instead of the v2 code path. **The flag is retained indefinitely in this plan** (no adapter sunset; no hard removal). It remains useful as an ongoing safety net.
 
 ---
 
-## 12. Operator onboarding deliverables (LD-44)
+## 13. Operator onboarding deliverables (LD-44)
 
 Two living markdown docs are maintained throughout the plan, with three versioned cuts per LD-44.
 
-### 12.1 `STRATEGY_AUTHORING_GUIDE.md`
+### 13.1 `STRATEGY_AUTHORING_GUIDE.md`
 
 Path: `/home/neelesh/NT-V3/docs/STRATEGY_AUTHORING_GUIDE.md` (new file).
 
@@ -1002,7 +1089,7 @@ Path: `/home/neelesh/NT-V3/docs/STRATEGY_AUTHORING_GUIDE.md` (new file).
 
 No v3 cut (Phase C deferred).
 
-### 12.2 `OPERATOR_GUIDE.md`
+### 13.2 `OPERATOR_GUIDE.md`
 
 Path: `/home/neelesh/NT-V3/docs/OPERATOR_GUIDE.md` (new file).
 
@@ -1018,23 +1105,23 @@ Both guides are updated in the same PR as the feature shipping (LD-37 cadence) s
 
 ---
 
-## 13. Branching, environments, secrets
+## 14. Branching, environments, secrets
 
-### 13.1 Branching strategy (LD-41)
+### 14.1 Branching strategy (LD-41)
 
 - **Trunk-based** with short-lived feature branches (`feat/<descr>`, `fix/<descr>`, `migrate/<alias>`).
 - **Per-phase tags:** `v0.A.0` (Phase A start), `v0.A` (Phase A done), `v0.B` (Phase B done), `v0.B+` (Phase B+ done). **No `v0.C` tag.**
 - **Per-phase soft-revert branches:** `revert/phase_a`, `revert/phase_b`, `revert/phase_bplus` per LD-31.
 - **Pre-merge CI** runs all 4 LD-18 gates + LD-22 parity gate (where applicable) + lint rules (`NT001` ImportError, `NT003` DSN, `NT004` v1 import — NT004 active from B+).
 
-### 13.2 Migration environment (LD-42)
+### 14.2 Migration environment (LD-42)
 
 - **Demo Binance account** — separate API key/secret, futures testnet routed per memory `reference_binance_demo_mode.md` (`BinanceEnvironment.DEMO`).
 - **Cloned live PG** — daily snapshot via pgBackRest (per `project_nt_v3_storage_tiering.md`); deployed to a `nt-v3-postgres-clone` container on the dev host; mounted into migration-environment strategies via `PG_DSN_FILE=/run/secrets/clone_pg_dsn`.
 - **Zero live PnL risk:** all parity soaks (LD-22) run on demo + clone. Only after parity passes does the strategy cut over to live.
 - **Refresh cadence:** clone refreshed daily at 02:00 UTC (cron in `nt-v3-backup-scheduler`).
 
-### 13.3 Secrets (LD-39)
+### 14.3 Secrets (LD-39)
 
 Documented precedence (single source of truth in `/home/neelesh/NT-V3/docs/secrets.md`):
 
@@ -1048,7 +1135,7 @@ The CLI's `Settings.load()` (LD-24) tries Docker secrets first, falls back to en
 
 ---
 
-## 14. Per-PR template (the building block)
+## 15. Per-PR template (the building block)
 
 Every PR in the plan uses the following template. This is the unit of progress that the engineer ships and the user reviews. For B+ items, the PR references LD-B+1..B+4 instead of LD-1..LD-44.
 
@@ -1084,7 +1171,7 @@ Every PR in the plan uses the following template. This is the unit of progress t
 
 ---
 
-## 15. Appendix A — Sample artifacts
+## 16. Appendix A — Sample artifacts
 
 ### A.1 Sample `ntv3 strategy new s12/my_strategy` session (Phase B onward)
 
@@ -1213,7 +1300,7 @@ strategy_config.yaml:8: g1_enable: true
 
 ### A.8 Sample weekly digest format (LD-32)
 
-See §8.2 above. A concrete worked example:
+See §9.2 above. A concrete worked example:
 
 ```markdown
 # Weekly Digest — 2026-06-12 (Phase A week 4)
@@ -1251,7 +1338,7 @@ See §8.2 above. A concrete worked example:
 **Date:** 2026-08-15 (week 10 of plan; ~10 weeks elapsed; shared FTE stretch on the nominal 7.5 dev-weeks per LD-1)
 **Cut tag:** `v0.A` (cut after user sign-off)
 
-## Acceptance criteria status (LD-40, §9)
+## Acceptance criteria status (LD-40, §10)
 - ✓ A-1: All 4 CI gates green retroactively (`tests/test_yaml_typo_loud_fail.py` + 4 others; green for 14 consecutive CI runs).
 - ✓ A-2: Alembic applied (`alembic current = head:001_baseline; schema_migrations count = 33`).
 - ✓ A-3: Orphan tree deleted; 4 docs updated.
@@ -1429,7 +1516,7 @@ Ready in 4.2s. Streaming bars...
 
 ---
 
-## 16. Appendix B — Cross-references to source documents
+## 17. Appendix B — Cross-references to source documents
 
 ### B.1 Audit findings (AUD-###) referenced in this plan
 
@@ -1503,7 +1590,7 @@ The full evidence base for this plan lives at:
 - `/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/05_redesign_option_C_greenfield.md` (Phase C scope; deferred per this plan)
 - `/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/06_comparison_matrix.md`
 - `/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/07_roadmap_per_option.md`
-- **`/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/08_phase_b_endpoint_analysis.md` — the endpoint analysis that drove the C-deferral decision; §6 defines B+; §7 defines C revisit triggers.**
+- **`/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/08_phase_b_endpoint_analysis.md` — the endpoint analysis that drove the C-deferral decision; §6 defines B+; §8 defines C revisit triggers.**
 
 ### B.5 Feedback memory cross-references
 
@@ -1529,11 +1616,11 @@ The behavioural rules governing this plan execution live at `/home/neelesh/.clau
 
 ---
 
-## 17. Appendix C — Phase C as future option
+## 18. Appendix C — Phase C as future option
 
 Phase C — Greenfield above strategy class — is **deferred indefinitely** per `08_phase_b_endpoint_analysis.md §5`. The user's stated constraint "most stable and robust without complete redesign" rules it out as a committed deliverable; this plan ends at B+.
 
-**If C is revisited** (per §7.2 trigger conditions), the engineer:
+**If C is revisited** (per §8.2 trigger conditions), the engineer:
 
 1. Re-reads `COMPLEXITY_REDESIGN_PLAN_2026_05_20.md §6` (the original Phase C plan; 16 weeks; ~80 dev-days; SDK + bridge + manager rewrite; 10 native migrations; LegacyStrategyAdapter sunset Month 6).
 2. Re-runs the verified audit against the then-current codebase (the 2026-05-20 findings may have evolved).
@@ -1546,4 +1633,4 @@ The full Phase C delivery (single-file `strategy.yaml` + `signal.py`; pure-Pytho
 
 *End of plan.*
 
-*This plan is one file. It is not the implementation; it is the contract for the implementation. Every PR shipped against it cites the section (`§X.Y.Z`) it executes and the locked decision (`LD-N` or `LD-B+N`) it consumes. Every milestone report verifies the acceptance criteria (LD-40) against live measurements. Every cancel/pivot gate (LD-29) has a verifiable assertion. The destination is Phase B+ done at `v0.B+`; Phase C is deferred and may be revisited per §7 trigger conditions.*
+*This plan is one file. It is not the implementation; it is the contract for the implementation. Every PR shipped against it cites the section (`§X.Y.Z`) it executes and the locked decision (`LD-N` or `LD-B+N`) it consumes. Every milestone report verifies the acceptance criteria (LD-40) against live measurements. Every cancel/pivot gate (LD-29) has a verifiable assertion. The destination is Phase B+ done at `v0.B+`; Phase C is deferred and may be revisited per §8 trigger conditions.*
