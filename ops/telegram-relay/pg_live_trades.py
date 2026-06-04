@@ -183,11 +183,20 @@ def get_open_positions_for(strategy_id: str) -> list[dict]:
 
 
 def get_pnl_today_all() -> dict[str, float]:
-    """Realized PnL today per strategy.
+    """Realized PnL today per strategy, returned as a FRACTION of stake.
 
-    PG stores pnl_usdt (absolute). Legacy SQLite stored pnl_pct. We derive a
-    percent approximation ``pnl_usdt / (entry_price * qty) * 100`` per row and
-    sum, falling back to 0 when stake is missing.
+    PG stores ``pnl_usdt`` (absolute USDT). Per-trade fractional return is
+    ``pnl_usdt / (entry_price * qty)``. Returns are summed across the
+    strategy's closed trades for the current UTC day.
+
+    Unit contract: ALL callers in this codebase compare against
+    ``DAILY_LOSS_THRESHOLD`` (a fractional value like ``-0.05`` meaning -5%)
+    and format with ``:.2%`` / ``:.1%`` (which multiplies by 100 for
+    display). This function therefore MUST return fractions, not
+    percent-points. Multiplying by 100 here used to produce percent-points
+    and silently tripped the kill-switch on every small loss (every -5bp
+    closed trade compared "less than -0.05" and fired); see
+    ``project_telegram_killswitch_incident_2026_06_04.md``.
     """
     rows = _query(
         "SELECT strategy_id, entry_price, qty, pnl_usdt "
@@ -198,12 +207,13 @@ def get_pnl_today_all() -> dict[str, float]:
         sid = r.get("strategy_id")
         stake = float(r.get("entry_price") or 0.0) * float(r.get("qty") or 0.0)
         pnl_abs = float(r.get("pnl_usdt") or 0.0)
-        pct = (pnl_abs / stake * 100.0) if stake > 0 else 0.0
-        result[sid] = round(result.get(sid, 0.0) + pct, 4)
+        frac = (pnl_abs / stake) if stake > 0 else 0.0
+        result[sid] = round(result.get(sid, 0.0) + frac, 6)
     return result
 
 
 def get_pnl_today_for(strategy_id: str) -> float:
+    """Same fractional-return contract as ``get_pnl_today_all`` — single strategy."""
     rows = _query(
         "SELECT entry_price, qty, pnl_usdt FROM live_trades "
         "WHERE strategy_id=%s AND status='closed' "
@@ -214,8 +224,8 @@ def get_pnl_today_for(strategy_id: str) -> float:
     for r in rows:
         stake = float(r.get("entry_price") or 0.0) * float(r.get("qty") or 0.0)
         pnl_abs = float(r.get("pnl_usdt") or 0.0)
-        total += (pnl_abs / stake * 100.0) if stake > 0 else 0.0
-    return round(total, 4)
+        total += (pnl_abs / stake) if stake > 0 else 0.0
+    return round(total, 6)
 
 
 def get_recent_closed_for(strategy_id: str, limit: int = 3) -> list[dict]:
@@ -233,14 +243,15 @@ def get_recent_closed_for(strategy_id: str, limit: int = 3) -> list[dict]:
         qty = float(r.get("qty") or 0.0)
         pnl_abs = float(r.get("pnl_usdt") or 0.0)
         stake = entry_price * qty
-        pnl_pct = (pnl_abs / stake * 100.0) if stake > 0 else 0.0
+        # Fractional return — bot_handler formats with ``:+.2%``.
+        pnl_pct = (pnl_abs / stake) if stake > 0 else 0.0
         out.append({
             "strategy_id": strategy_id,
             "symbol":      r.get("symbol"),
             "direction":   _direction(r),
             "entry_price": entry_price,
             "exit_price":  exit_price,
-            "pnl_pct":     round(pnl_pct, 4),
+            "pnl_pct":     round(pnl_pct, 6),
             "exit_reason": "",
             "bars_held":   0,
             "exit_dt":     _ns_to_utc(_ts_to_ns(r.get("exit_ts"))),
@@ -269,9 +280,11 @@ def get_pnl_ndays_all(n: int) -> dict[str, dict[str, float]]:
             continue
         stake = float(r.get("entry_price") or 0.0) * float(r.get("qty") or 0.0)
         pnl_abs = float(r.get("pnl_usdt") or 0.0)
-        pct = (pnl_abs / stake * 100.0) if stake > 0 else 0.0
+        # Fractional return — bot_handler aggregates these across days
+        # and formats with ``:+.2%`` / ``:+.1%``.
+        frac = (pnl_abs / stake) if stake > 0 else 0.0
         day_map = out.setdefault(sid, {})
-        day_map[day] = round(day_map.get(day, 0.0) + pct, 4)
+        day_map[day] = round(day_map.get(day, 0.0) + frac, 6)
     return out
 
 
@@ -291,14 +304,15 @@ def get_closed_trades_all(limit: int = 50) -> list[dict]:
         qty         = float(r.get("qty") or 0.0)
         pnl_abs     = float(r.get("pnl_usdt") or 0.0)
         stake       = entry_price * qty
-        pnl_pct     = (pnl_abs / stake * 100.0) if stake > 0 else 0.0
+        # Fractional return — bot_handler formats with ``:+.2%``.
+        pnl_pct     = (pnl_abs / stake) if stake > 0 else 0.0
         out.append({
             "strategy_id": r.get("strategy_id"),
             "symbol":      r.get("symbol"),
             "direction":   _direction(r),
             "entry_price": entry_price,
             "exit_price":  exit_price,
-            "pnl_pct":     round(pnl_pct, 4),
+            "pnl_pct":     round(pnl_pct, 6),
             "exit_reason": "",
             "bars_held":   0,
             "exit_dt":     _ns_to_utc(_ts_to_ns(r.get("exit_ts"))),
@@ -318,8 +332,9 @@ def get_performance_by_symbol_all() -> list[dict]:
         symbol = r.get("symbol") or "?"
         stake  = float(r.get("entry_price") or 0.0) * float(r.get("qty") or 0.0)
         pnl_abs = float(r.get("pnl_usdt") or 0.0)
-        pct = (pnl_abs / stake * 100.0) if stake > 0 else 0.0
-        sym_stats.setdefault((sid, symbol), []).append(pct)
+        # Fractional return — see contract on get_pnl_today_all docstring.
+        frac = (pnl_abs / stake) if stake > 0 else 0.0
+        sym_stats.setdefault((sid, symbol), []).append(frac)
     out: list[dict] = []
     for (sid, sym), pnls in sym_stats.items():
         wins = sum(1 for p in pnls if p > 0)

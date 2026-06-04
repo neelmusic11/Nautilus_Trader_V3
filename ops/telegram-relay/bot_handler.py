@@ -1157,10 +1157,13 @@ class BotHandler:
         best  = max(t["pnl_pct"] for t in trades)
         worst = min(t["pnl_pct"] for t in trades)
         suffix = f" (last {n})" if n else ""
+        # Fractional pnl_pct — format as percent for user-facing display.
+        # See ``pg_live_trades.get_pnl_today_all`` docstring for the unit
+        # contract; the 2026-06-04 incident is what re-aligned it.
         self._send(chat_id,
             f"<b>Profit Summary{suffix}</b>\n\n"
             f"Trades: {total}   Win rate: {wr:.1%}\n"
-            f"Avg PnL: {avg:+.4f}   Best: {best:+.4f}   Worst: {worst:+.4f}"
+            f"Avg PnL: {avg:+.2%}   Best: {best:+.2%}   Worst: {worst:+.2%}"
         )
 
     async def _cmd_performance(self, chat_id: str) -> None:
@@ -1172,10 +1175,13 @@ class BotHandler:
             return
         lines = ["<b>Performance by Symbol (top 20)</b>\n"]
         for row in stats[:20]:
+            # total_pnl / avg_pnl carry fractional returns per
+            # pg_live_trades.get_performance_by_symbol_all; format as
+            # percent to match operator's reading habit.
             lines.append(
                 f"  <code>{_html.escape(row['symbol'])}</code>  "
                 f"n={row['trades']}  wr={row['win_rate']:.0%}  "
-                f"total={row['total_pnl']:+.4f}  avg={row['avg_pnl']:+.4f}"
+                f"total={row['total_pnl']:+.2%}  avg={row['avg_pnl']:+.2%}"
             )
         self._send(chat_id, "\n".join(lines))
 
