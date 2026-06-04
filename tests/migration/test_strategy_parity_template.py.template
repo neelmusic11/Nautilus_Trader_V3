@@ -1,0 +1,123 @@
+"""Per-strategy parity test TEMPLATE — copy this file as
+``test_<strategy>_parity.py`` for each B.2 / B.3 / D.0.2 strategy migration.
+
+The ``.template`` extension keeps pytest from collecting this file directly.
+Copy + rename to drop the .template extension when starting a new migration.
+
+Per LD-22: per-bar gate decisions match 100% + every entry/exit
+timestamp+symbol+side matches + PnL within 1bp on last 30d.
+
+Per LD-34: ``tests/migration/test_<strategy>_parity.py`` is the merge gate
+for the corresponding per-strategy migration PR.
+
+Usage:
+
+  1. Copy this file as ``test_<alias>_parity.py``
+     (e.g. ``test_s6_at_v11_parity.py``).
+  2. Fill in ALL FIVE placeholders below: the v1 strategy class, the v2
+     strategy class, the v1 strategy config, the v2 strategy config, and
+     the catalog directory path. Most migrations will use the same config
+     CLASS for v1 and v2 — but instantiate two copies so the test still
+     works if a future migration adds a v2-only field. If shapes are
+     identical you can write ``STRATEGY_CONFIG_V2 = STRATEGY_CONFIG_V1``
+     verbatim — explicit aliasing makes the v1=v2 case visible at the
+     top of the file rather than hidden in a shared default.
+  3. If your strategy uses symbols NOT in the harness's default
+     ``_DEFAULT_INSTRUMENT_FACTORIES`` (BTCUSDT-PERP, ETHUSDT-PERP),
+     REPLACE the ``INSTRUMENT_FACTORIES = None`` line below with a dict
+     mapping each new symbol to a callable that returns an NT-core
+     ``Instrument`` (use ``TestInstrumentProvider`` or build a custom
+     ``CryptoPerpetual``). Leaving it as ``None`` means defaults only;
+     the harness will then fail-loud when it sees a symbol it can't
+     build (so you'll know if you forgot).
+  4. Run ``pytest tests/migration/test_<alias>_parity.py -v``.
+  5. The test fails-LOUDLY with an AssertionError listing which placeholders
+     are still ``None`` until ALL FIVE are populated
+     (per feedback_skip_in_acceptance_gates_is_silent_failure.md;
+      pytest.skip / xfail are NOT permitted in acceptance-gate files).
+
+If your strategy legitimately holds open positions at end-of-run (e.g. a
+30d catalog ends mid-position), pass ``dangling_policy="include"`` to
+ParityRunner so unrealised PnL is folded into the parity comparison
+rather than raising.
+"""
+from __future__ import annotations
+
+from tests.migration._parity_harness import (
+    ParityRunner,
+    assert_ld22_equality,
+)
+
+# ── REQUIRED: populate these five when authoring the per-strategy test ──
+
+STRATEGY_V1 = None  # e.g. from strategies.s6_at_v11.AdaptiveTrendV11_NT_v1 import AdaptiveTrendV11_NT_v1
+STRATEGY_V2 = None  # e.g. from strategies.s6_at_v11.AdaptiveTrendV11_NT_v2 import AdaptiveTrendV11_NT_v2
+STRATEGY_CONFIG_V1 = None  # e.g. AdaptiveTrendV11Config(universe=("BTCUSDT-PERP",), initial_equity=400.0, ...)
+STRATEGY_CONFIG_V2 = None  # e.g. AdaptiveTrendV11Config(universe=("BTCUSDT-PERP",), initial_equity=400.0, ...)
+CATALOG_PATH = None  # e.g. "tests/migration/data/s6_at_v11_30d"  (directory holding the CSVs)
+
+# Optional — pass to ParityRunner(symbols=...) if your strategy's universe
+# differs from the harness default (BTCUSDT-PERP, ETHUSDT-PERP).
+SYMBOLS = ("BTCUSDT-PERP", "ETHUSDT-PERP")
+
+# Optional — pass extra factories if your strategy uses symbols not in
+# _DEFAULT_INSTRUMENT_FACTORIES. Example:
+#   from nautilus_trader.test_kit.providers import TestInstrumentProvider
+#   INSTRUMENT_FACTORIES = {
+#       "SOLUSDT-PERP": TestInstrumentProvider.solusdt_perp_binance,
+#   }
+INSTRUMENT_FACTORIES = None
+
+# Optional — set to "include" if your strategy legitimately holds open
+# positions at the end of the catalog window. Default "raise" kills the
+# parity run with a diagnostic; "warn" logs + continues; "include" folds
+# unrealised PnL into the equality comparison silently.
+DANGLING_POLICY = "raise"
+
+
+def _check_placeholders() -> None:
+    unpopulated = [
+        name
+        for name, value in {
+            "STRATEGY_V1": STRATEGY_V1,
+            "STRATEGY_V2": STRATEGY_V2,
+            "STRATEGY_CONFIG_V1": STRATEGY_CONFIG_V1,
+            "STRATEGY_CONFIG_V2": STRATEGY_CONFIG_V2,
+            "CATALOG_PATH": CATALOG_PATH,
+        }.items()
+        if value is None
+    ]
+    if unpopulated:
+        raise AssertionError(
+            "Per-strategy parity test placeholders are not populated: "
+            f"{', '.join(unpopulated)}. Fill in the five required placeholders "
+            "(strategy v1 class, strategy v2 class, strategy config v1, "
+            "strategy config v2, catalog directory path) or delete this file "
+            "from the migration suite. Do not use pytest.skip / xfail — see "
+            "feedback_skip_in_acceptance_gates_is_silent_failure.md.",
+        )
+
+
+def test_strategy_parity() -> None:
+    """v1 vs v2 strategy parity per LD-22 strict equality."""
+    _check_placeholders()
+
+    runner_v1 = ParityRunner(
+        STRATEGY_V1,
+        strategy_config=STRATEGY_CONFIG_V1,
+        catalog_dir=CATALOG_PATH,
+        symbols=SYMBOLS,
+        instrument_factories=INSTRUMENT_FACTORIES,
+        dangling_policy=DANGLING_POLICY,
+    )
+    runner_v2 = ParityRunner(
+        STRATEGY_V2,
+        strategy_config=STRATEGY_CONFIG_V2,
+        catalog_dir=CATALOG_PATH,
+        symbols=SYMBOLS,
+        instrument_factories=INSTRUMENT_FACTORIES,
+        dangling_policy=DANGLING_POLICY,
+    )
+    trace_v1 = runner_v1.run()
+    trace_v2 = runner_v2.run()
+    assert_ld22_equality(trace_v1, trace_v2)

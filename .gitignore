@@ -105,6 +105,12 @@ Thumbs.db
 # A1: PG data bind-mount
 data/
 
+# B1.T4: committed synthetic catalog under tests/migration/data/ is
+# regenerable from generate_synthetic_catalog.py but committed so CI
+# clones can run the parity harness without manual setup.
+!tests/migration/data/
+!tests/migration/data/**
+
 # Pre-built nautilus_trader wheels — staged locally by
 # scripts/install-from-release.sh or scripts/build-nautilus-wheel.sh.
 # Per docs/DISTRIBUTION_MODEL.md: wheels are NEVER committed; they are
