@@ -38,10 +38,33 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL_S  = int(os.environ.get("KILL_SWITCH_POLL_S", "60"))
 COOLDOWN_SECONDS = int(os.environ.get("KILL_SWITCH_COOLDOWN_S", "3600"))
 
-# Thresholds (configurable via env)
+# Thresholds (configurable via env). FRACTIONAL contract — -0.05 = -5%.
+# Setting these as percent-points (e.g. "-5.0" meaning "-5%") would silently
+# disarm the kill switch because the daily-PnL stream and these thresholds
+# would no longer share units. The sanity check below catches that footgun.
 DAILY_LOSS_THRESHOLD   = float(os.environ.get("KILL_DAILY_LOSS",   "-0.05"))   # -5%
 MAX_DRAWDOWN_THRESHOLD = float(os.environ.get("KILL_MAX_DRAWDOWN", "-0.15"))   # -15%
 CONSEC_LOSSES          = int(os.environ.get("KILL_CONSEC_LOSSES",  "5"))
+
+# Operator-facing footgun guard (R1 F2 + R2-1 audit).
+# Fractional contract: -0.05 means -5%. If either threshold has
+# |value| > 1.0, the operator most likely confused units and meant
+# percent-points (e.g. set KILL_DAILY_LOSS=-5.0 thinking "-5%"). Under
+# the fractional contract that value means -500%, which never trips —
+# silently disarming the kill switch. Refuse to arm so the relay fails
+# loudly at startup instead of running unprotected.
+if abs(DAILY_LOSS_THRESHOLD) > 1.0 or abs(MAX_DRAWDOWN_THRESHOLD) > 1.0:
+    raise SystemExit(
+        "Kill-switch threshold is mis-configured. "
+        f"KILL_DAILY_LOSS={DAILY_LOSS_THRESHOLD!r}, "
+        f"KILL_MAX_DRAWDOWN={MAX_DRAWDOWN_THRESHOLD!r}. "
+        "Both must be FRACTIONAL values in [-1.0, 1.0] "
+        "(e.g. -0.05 for -5%, -0.15 for -15%). "
+        "If you intentionally want to disable a threshold, set its "
+        "value to a clearly out-of-range fraction like -0.999 (-99.9%). "
+        "Refusing to arm so this misconfiguration does not silently "
+        "disable the kill switch."
+    )
 # Grace window (seconds) after equity_peak is first seeded by report_equity().
 # During this window the drawdown check is skipped for that strategy so the
 # baseline can settle after a config reconcile or first-boot seed.

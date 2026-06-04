@@ -157,7 +157,17 @@ class TradeEntryEvent(BaseEvent):
 
 
 class TradeExitEvent(BaseEvent):
-    """Published as event_type='TRADE_EXIT' via PG trigger on live_trades UPDATE."""
+    """Published as event_type='TRADE_EXIT' via PG trigger on live_trades UPDATE.
+
+    Unit contract (per incident 2026-06-04): ``pnl_pct`` is a FRACTIONAL
+    return on stake (e.g. ``-0.01`` for a -1% trade), NOT a percent-point
+    value (``-1.0``). Consumers format with ``:+.2%`` / ``:+.1%`` (which
+    multiplies by 100 for display) and the kill-switch ``daily_loss``
+    threshold compares against fractional values. Writing percent-points
+    here silently revives the kill-switch units bug; see
+    ``project_telegram_killswitch_incident_2026_06_04.md`` for the
+    forensic record.
+    """
     sym:         str
     direction:   str
     entry_price: float
