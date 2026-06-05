@@ -729,36 +729,54 @@ def test_r2_1_coerce_fractional_pnl_unit_contract():
 
 
 def test_r2_2_module_load_assertion_rejects_empty_shape():
-    """R2 finding R2-2: every alternate in `_EVENT_ALTERNATE_KEY_SHAPES`
-    must be non-empty. An empty `frozenset()` would silently disable
-    schema enforcement (the check loop would compute `missing=[]`
-    and fast-return `[]`). The module-load assertion catches it at
-    import time. This test reloads `event_schema` after injecting an
-    empty shape and asserts the assertion fires."""
-    import importlib
+    """R2-2 / R3-1: the module-load validator must raise AssertionError
+    when a registry contains an empty frozenset alternate.
+
+    R3 finding R3-1 was that the original version of this test inlined
+    a copy of the assertion loop and never exercised the production
+    code path. The validator was refactored into the callable
+    ``_assert_alternate_shapes_valid`` so this test can invoke the
+    production code directly with a deliberately-bad registry.
+    Deleting the validator body would now fail this test."""
     import event_schema
-    import sys
-    # Save current registry to restore after the test.
-    saved = dict(event_schema._EVENT_ALTERNATE_KEY_SHAPES)
-    try:
-        # Force a re-execution of the module-load assertion by
-        # rebuilding the registry with an empty shape then re-running
-        # the validation loop manually. (Re-importing the module via
-        # importlib would re-execute the assertion as the original
-        # registry; we want to prove the rule, not the import.)
-        bad_shapes = (frozenset(),)
-        with pytest.raises(AssertionError, match="empty frozenset"):
-            for et, shapes in {"TEST": bad_shapes}.items():
-                for s in shapes:
-                    if not s:
-                        raise AssertionError(
-                            f"_EVENT_ALTERNATE_KEY_SHAPES[{et!r}] contains an "
-                            "empty frozenset — that would silently disable "
-                            "schema enforcement"
-                        )
-    finally:
-        event_schema._EVENT_ALTERNATE_KEY_SHAPES.clear()
-        event_schema._EVENT_ALTERNATE_KEY_SHAPES.update(saved)
+
+    bad_registry = {
+        "TRADE_EXIT": (
+            frozenset(),
+            frozenset({"strategy_id", "sym", "pnl_pct"}),
+        ),
+    }
+    with pytest.raises(AssertionError, match="empty frozenset"):
+        event_schema._assert_alternate_shapes_valid(bad_registry)
+
+
+def test_r2_2_module_load_assertion_accepts_non_empty_registry():
+    """Positive control: the validator must NOT raise for a clean
+    registry. Together with the negative test above this locks the
+    validator behaviour in both directions."""
+    import event_schema
+
+    good_registry = {
+        "EVENT_A": (
+            frozenset({"strategy_id", "alpha"}),
+            frozenset({"strategy_id", "beta"}),
+        ),
+    }
+    # Must not raise.
+    event_schema._assert_alternate_shapes_valid(good_registry)
+
+
+def test_r2_2_production_registry_still_valid_at_import():
+    """The validator runs against the real `_EVENT_ALTERNATE_KEY_SHAPES`
+    at module load. Calling it again here proves the production
+    registry remains valid (and serves as a regression guard: if a
+    future PR adds an empty alternate to the production registry,
+    this test will fail at runtime too — not only at import-time
+    where the failure would only manifest as relay-container crash)."""
+    import event_schema
+    event_schema._assert_alternate_shapes_valid(
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES
+    )
 
 
 def test_r2_2_check_required_keys_defensive_skips_empty_shape():
@@ -791,12 +809,38 @@ def test_r2_2_check_required_keys_defensive_skips_empty_shape():
 def test_r2_4_venue_suffix_sorted_longest_first():
     """R2 finding R2-4: a future entry like ``.BIN`` must NOT shadow
     ``.BINANCE``. The tuple is sorted longest-first at module load
-    so the longest matching suffix always wins."""
+    so the longest matching suffix always wins.
+
+    R3 finding R3-2 noted that the length-monotonicity check is
+    tautological for any `sorted(..., key=len, reverse=True)` call.
+    The stronger invariant is the strict shadow-pair property:
+    no earlier-listed entry may be a suffix of a later one. The
+    suffix-of check would catch a future entry like ``.BIN`` listed
+    before ``.BINANCE`` (which the length-sort already prevents) AND
+    catches the post-sort tie-break case where two distinct entries
+    happen to be equal-length suffix-shadows (none exist today, but
+    the test is the invariant, not the current registry).
+    """
     import formatter
-    lengths = [len(s) for s in formatter._KNOWN_VENUE_SUFFIXES]
+    suffixes = formatter._KNOWN_VENUE_SUFFIXES
+
+    # Length-monotonicity (cheap shape check).
+    lengths = [len(s) for s in suffixes]
     assert lengths == sorted(lengths, reverse=True), (
         f"_KNOWN_VENUE_SUFFIXES must be sorted longest-first; got {lengths}"
     )
+
+    # Strict shadow-pair invariant: for every (a, b) where `a` is
+    # listed BEFORE `b`, `b` must NOT end with `a` — otherwise a
+    # string ending in `b` would match `a` first and be mis-stripped.
+    for i, earlier in enumerate(suffixes):
+        for later in suffixes[i + 1:]:
+            assert not later.endswith(earlier), (
+                f"shadow-pair violation: earlier entry {earlier!r} is a "
+                f"suffix of later entry {later!r}; _strip_venue_suffix "
+                f"would mis-strip a {later!r}-terminated symbol to "
+                f"a {earlier!r}-form"
+            )
 
 
 def test_r2_4_longest_suffix_wins_for_shadowing_pair():

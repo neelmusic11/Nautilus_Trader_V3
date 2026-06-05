@@ -328,21 +328,33 @@ _EVENT_ALTERNATE_KEY_SHAPES: dict[str, tuple[frozenset[str], ...]] = {
 }
 
 
-# Module-load assertion (R2 finding R2-2): every registered shape must
-# have at least one key. An accidental `frozenset()` entry would
-# silently disable schema enforcement for that event-type forever —
-# the loop in `check_required_keys` would compute `missing=[]` and
-# fast-return `[]`. Catch the foot-gun at import time.
-for _event_type, _shapes in _EVENT_ALTERNATE_KEY_SHAPES.items():
-    for _shape in _shapes:
-        if not _shape:
-            raise AssertionError(
-                f"_EVENT_ALTERNATE_KEY_SHAPES[{_event_type!r}] contains an "
-                "empty frozenset — that would silently disable schema "
-                "enforcement (check_required_keys would always return []). "
-                "Every alternate shape must specify at least one required key."
-            )
-del _event_type, _shapes, _shape
+def _assert_alternate_shapes_valid(
+    registry: dict[str, tuple[frozenset[str], ...]],
+) -> None:
+    """Module-load + test-callable validator for alternate-shape registries.
+
+    Every registered shape must have at least one key. An accidental
+    `frozenset()` entry would silently disable schema enforcement for
+    that event-type forever — the loop in `check_required_keys` would
+    compute `missing=[]` and fast-return `[]`. This validator catches
+    the foot-gun at import time AND is callable from tests so the
+    invariant has direct coverage (R2 finding R2-2; R3 finding R3-1
+    made the original inline assertion untestable).
+    """
+    for event_type, shapes in registry.items():
+        for shape in shapes:
+            if not shape:
+                raise AssertionError(
+                    f"_EVENT_ALTERNATE_KEY_SHAPES[{event_type!r}] contains an "
+                    "empty frozenset — that would silently disable schema "
+                    "enforcement (check_required_keys would always return []). "
+                    "Every alternate shape must specify at least one required "
+                    "key."
+                )
+
+
+# Module-load assertion (R2 finding R2-2 / R3-1).
+_assert_alternate_shapes_valid(_EVENT_ALTERNATE_KEY_SHAPES)
 
 
 def check_required_keys(event_type: str, data: dict) -> list[str]:
