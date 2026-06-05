@@ -328,6 +328,23 @@ _EVENT_ALTERNATE_KEY_SHAPES: dict[str, tuple[frozenset[str], ...]] = {
 }
 
 
+# Module-load assertion (R2 finding R2-2): every registered shape must
+# have at least one key. An accidental `frozenset()` entry would
+# silently disable schema enforcement for that event-type forever —
+# the loop in `check_required_keys` would compute `missing=[]` and
+# fast-return `[]`. Catch the foot-gun at import time.
+for _event_type, _shapes in _EVENT_ALTERNATE_KEY_SHAPES.items():
+    for _shape in _shapes:
+        if not _shape:
+            raise AssertionError(
+                f"_EVENT_ALTERNATE_KEY_SHAPES[{_event_type!r}] contains an "
+                "empty frozenset — that would silently disable schema "
+                "enforcement (check_required_keys would always return []). "
+                "Every alternate shape must specify at least one required key."
+            )
+del _event_type, _shapes, _shape
+
+
 def check_required_keys(event_type: str, data: dict) -> list[str]:
     """
     Return list of missing required keys for a known event_type.
@@ -337,12 +354,21 @@ def check_required_keys(event_type: str, data: dict) -> list[str]:
     returns [] when any one of the alternate shapes is fully satisfied.
     When none matches, returns the SHORTEST missing-key list among the
     alternates so the diagnostic points at the closest near-match shape.
+
+    Empty shapes are rejected at module load (see the assertion above);
+    inside this loop, additionally skip empty shapes defensively (the
+    assertion is the load-time guard; this is the runtime guard so the
+    invariant cannot collapse via dict mutation).
     """
     alternates = _EVENT_ALTERNATE_KEY_SHAPES.get(event_type)
     if alternates is not None:
         # Shape-discriminated: any one fully-present shape clears the check.
         best_missing: list[str] | None = None
         for shape in alternates:
+            if not shape:
+                # Defence-in-depth — runtime mutation could bypass the
+                # module-load assertion; treat empty as "shape disabled".
+                continue
             missing = [k for k in shape if k not in data]
             if not missing:
                 return []

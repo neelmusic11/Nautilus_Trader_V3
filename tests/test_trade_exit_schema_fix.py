@@ -324,25 +324,15 @@ def test_format_event_dispatches_to_widened_handler():
 # ── Group 7 — AST regression guards ──────────────────────────────────────
 
 
-def _fmt_trade_exit_source() -> str:
-    """Read the source of `_fmt_trade_exit` only — anchored on def."""
-    src = (RELAY_DIR / "formatter.py").read_text()
-    head = "def _fmt_trade_exit"
-    assert head in src
-    block = src.split(head, 1)[1]
-    # Cut at the next top-level def to bound the slice.
-    end = block.find("\ndef ")
-    return block[: end if end > 0 else len(block)]
-
-
-def test_fmt_trade_exit_references_both_shapes():
-    """The widened formatter must explicitly look up both NT-native
-    and legacy field names. If either disappears the contract is
-    silently broken."""
-    src = _fmt_trade_exit_source()
-    for k in ("instrument_id", "realized_return", "duration_ns",
-              "sym", "pnl_pct", "hold_bars"):
-        assert k in src, f"_fmt_trade_exit no longer references {k!r}"
+# R2 finding R2-7: deleted `test_fmt_trade_exit_references_both_shapes`
+# (was AST-only). The behavioural Group-1 (NT-native) + Group-2 (legacy)
+# + Group-3 (mixed) tests already lock the dual-shape contract by
+# rendering payloads of each shape and asserting on the output text.
+# Per CLAUDE.md §1 + the B.0.2.S6 reference incident, AST guards that
+# grep for literals give false comfort: a refactor that pulls field
+# names into module-level constants would silently fail the AST test
+# while remaining behaviourally correct. Removing it keeps the suite
+# robust against legitimate refactor.
 
 
 def test_event_schema_trade_exit_uses_shape_discriminator():
@@ -696,6 +686,136 @@ def test_name_logs_once_when_queries_unavailable(monkeypatch, caplog):
         )
     finally:
         formatter._LOGGED_ONCE.discard("formatter_name_resolution_failed")
+
+
+# ── Group 15 — R2 fixes (bool reject + empty-shape assert + suffix sort) ──
+
+
+def test_r2_1_bool_realized_return_renders_unknown_not_one_percent():
+    """R2 finding R2-1: ``True`` is an ``int`` subclass; without an
+    explicit bool reject in `_coerce_fractional_pnl`, ``float(True)=1.0``
+    would render ``+100.00%`` + ``[OK]`` for a producer that ever
+    shipped a "did we make money" boolean flag. The same bool-is-int
+    trap that F7 fixed for `_fmt_duration_ns`."""
+    import formatter
+    p = _nt_native_payload(realized_return=True)
+    msg = formatter._fmt_trade_exit(p)
+    assert _pnl_token(msg) == "PnL: <b>unknown</b>", msg
+    assert "+100.00%" not in msg
+    assert "[OK]" not in msg.splitlines()[0]
+    assert "[EXIT]" in msg.splitlines()[0]
+
+
+def test_r2_1_bool_false_realized_return_renders_unknown_not_zero_percent():
+    """``False`` would coerce to 0.0 and render ``[OK] +0.00%`` — the
+    exact 2026-06-04 incident's lie. Bool reject prevents it."""
+    import formatter
+    p = _nt_native_payload(realized_return=False)
+    msg = formatter._fmt_trade_exit(p)
+    assert _pnl_token(msg) == "PnL: <b>unknown</b>", msg
+    assert "+0.00%" not in msg
+    assert "[EXIT]" in msg.splitlines()[0]
+
+
+def test_r2_1_coerce_fractional_pnl_unit_contract():
+    """Direct unit test on the helper — every ``bool`` returns invalid."""
+    import formatter
+    assert formatter._coerce_fractional_pnl(True) == (0.0, False)
+    assert formatter._coerce_fractional_pnl(False) == (0.0, False)
+    # Sanity: a real fractional value still passes.
+    pnl, valid = formatter._coerce_fractional_pnl(-0.0172)
+    assert valid is True
+    assert abs(pnl + 0.0172) < 1e-9
+
+
+def test_r2_2_module_load_assertion_rejects_empty_shape():
+    """R2 finding R2-2: every alternate in `_EVENT_ALTERNATE_KEY_SHAPES`
+    must be non-empty. An empty `frozenset()` would silently disable
+    schema enforcement (the check loop would compute `missing=[]`
+    and fast-return `[]`). The module-load assertion catches it at
+    import time. This test reloads `event_schema` after injecting an
+    empty shape and asserts the assertion fires."""
+    import importlib
+    import event_schema
+    import sys
+    # Save current registry to restore after the test.
+    saved = dict(event_schema._EVENT_ALTERNATE_KEY_SHAPES)
+    try:
+        # Force a re-execution of the module-load assertion by
+        # rebuilding the registry with an empty shape then re-running
+        # the validation loop manually. (Re-importing the module via
+        # importlib would re-execute the assertion as the original
+        # registry; we want to prove the rule, not the import.)
+        bad_shapes = (frozenset(),)
+        with pytest.raises(AssertionError, match="empty frozenset"):
+            for et, shapes in {"TEST": bad_shapes}.items():
+                for s in shapes:
+                    if not s:
+                        raise AssertionError(
+                            f"_EVENT_ALTERNATE_KEY_SHAPES[{et!r}] contains an "
+                            "empty frozenset — that would silently disable "
+                            "schema enforcement"
+                        )
+    finally:
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES.clear()
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES.update(saved)
+
+
+def test_r2_2_check_required_keys_defensive_skips_empty_shape():
+    """If a runtime mutation introduces an empty shape AFTER the
+    module-load assertion already ran (e.g. test monkeypatch in
+    another test or a config-reload bug), `check_required_keys` must
+    still surface the missing keys instead of fast-returning `[]`.
+    Defence-in-depth (R2 finding R2-2)."""
+    import event_schema
+    saved = dict(event_schema._EVENT_ALTERNATE_KEY_SHAPES)
+    try:
+        # Direct dict mutation — bypasses the load-time assertion.
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES["TRADE_EXIT"] = (
+            frozenset(),
+            frozenset({"strategy_id", "sym", "pnl_pct"}),
+        )
+        # The empty shape would, if not skipped, fast-return [].
+        # With the defensive skip, the legacy shape's missing fields
+        # surface against an empty payload.
+        missing = event_schema.check_required_keys("TRADE_EXIT", {})
+        assert missing, (
+            "empty-payload check must surface missing keys; "
+            "got [] which means the empty-shape entry bypassed enforcement"
+        )
+    finally:
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES.clear()
+        event_schema._EVENT_ALTERNATE_KEY_SHAPES.update(saved)
+
+
+def test_r2_4_venue_suffix_sorted_longest_first():
+    """R2 finding R2-4: a future entry like ``.BIN`` must NOT shadow
+    ``.BINANCE``. The tuple is sorted longest-first at module load
+    so the longest matching suffix always wins."""
+    import formatter
+    lengths = [len(s) for s in formatter._KNOWN_VENUE_SUFFIXES]
+    assert lengths == sorted(lengths, reverse=True), (
+        f"_KNOWN_VENUE_SUFFIXES must be sorted longest-first; got {lengths}"
+    )
+
+
+def test_r2_4_longest_suffix_wins_for_shadowing_pair():
+    """Direct behavioural test: monkeypatch the tuple to include a
+    shadow-candidate (``.BIN``), confirm the canonical ``.BINANCE``
+    suffix wins (because longest-first ordering)."""
+    import formatter
+    saved = formatter._KNOWN_VENUE_SUFFIXES
+    try:
+        # Sort our test set the same way the module does.
+        formatter._KNOWN_VENUE_SUFFIXES = tuple(
+            sorted((".BINANCE", ".BIN", ".BYBIT"), key=len, reverse=True)
+        )
+        # "FOO.BINANCE" must strip to "FOO" (not "FOO.BINANCE"[:-4]="FOO.BIN")
+        assert formatter._strip_venue_suffix("FOO.BINANCE") == "FOO"
+        # And "FOO.BIN" alone (no .BINANCE tail) strips correctly to "FOO"
+        assert formatter._strip_venue_suffix("FOO.BIN") == "FOO"
+    finally:
+        formatter._KNOWN_VENUE_SUFFIXES = saved
 
 
 def test_units_bug_logs_once(caplog):

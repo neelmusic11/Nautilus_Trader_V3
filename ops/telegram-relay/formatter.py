@@ -39,7 +39,12 @@ log = logging.getLogger(__name__)
 # `instrument_id` is the fully-qualified NT-core form ("SYM.BINANCE").
 # Only strip when the suffix is a known venue — instrument symbols may
 # legitimately contain dots (some weighted-index instruments).
-_KNOWN_VENUE_SUFFIXES: tuple[str, ...] = (
+#
+# **Sorted longest-first** at module load (R2 finding R2-4): if a future
+# entry shadows a longer one (e.g. ".BIN" before ".BINANCE"), the
+# longest-matching-suffix discipline keeps the canonical form correct
+# regardless of insertion order in the tuple below.
+_KNOWN_VENUE_SUFFIXES: tuple[str, ...] = tuple(sorted((
     ".BINANCE",
     ".BINANCE_US",
     ".BYBIT",
@@ -48,7 +53,7 @@ _KNOWN_VENUE_SUFFIXES: tuple[str, ...] = (
     ".OKX",
     ".SIMULATED",
     ".BACKTEST",
-)
+), key=len, reverse=True))
 
 
 def _strip_venue_suffix(instrument_id_str: str) -> str:
@@ -57,7 +62,10 @@ def _strip_venue_suffix(instrument_id_str: str) -> str:
     "SPORTFUNUSDT-PERP.BINANCE" -> "SPORTFUNUSDT-PERP".
     Multi-dot symbols ("FOO.BAR.BINANCE") strip only the venue tail
     -> "FOO.BAR". Unknown suffix is left intact rather than greedy-
-    stripping (would corrupt index-style symbols).
+    stripping (would corrupt index-style symbols). Walks the
+    `_KNOWN_VENUE_SUFFIXES` tuple longest-first so a hypothetical
+    short prefix (".BIN") would never shadow its longer canonical
+    form (".BINANCE").
     """
     for suffix in _KNOWN_VENUE_SUFFIXES:
         if instrument_id_str.endswith(suffix):
@@ -366,8 +374,19 @@ def _coerce_fractional_pnl(raw: Any) -> tuple[float, bool]:
     (1000% on stake). A producer regression that shipped percent-points
     here (e.g. ``-1.72`` for -1.72%) would otherwise re-create the
     2026-06-04 P0 kill-switch units incident at the display layer.
+
+    Rejects ``bool`` explicitly (R2 finding R2-1) — Python's bool-is-int
+    trap would otherwise let ``True`` / ``False`` coerce through
+    ``float()`` and render as ``+100.00%`` / ``+0.00%`` with a
+    confident ``[OK]`` icon if a producer ever shipped a "did we make
+    money" flag instead of the fractional value. This mirrors the
+    same guard `_fmt_duration_ns` uses (R1 finding F7).
     """
     if raw is None:
+        return (0.0, False)
+    # bool subclasses int; reject before the float coercion so True/False
+    # don't render as definite percentages.
+    if isinstance(raw, bool):
         return (0.0, False)
     try:
         pnl = float(raw)
