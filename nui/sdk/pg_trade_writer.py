@@ -64,6 +64,23 @@ def _read_dsn() -> Optional[str]:
     return resolve_dsn_or_none("trading_ops")
 
 
+# P7-D-1 symbol normalisation at SDK boundary. Same three-form fallback as
+# _read_dsn so ns4dca-style sys.path-inserted imports still resolve. The
+# canonical impl lives in NS at strategies.shared.symbol_normalization;
+# venue_binance.py:30-61 holds an SDK-side fallback that produces the same
+# bare-form output for the current Binance ticker set (1000-prefix map +
+# USDT/-PERP suffix strip). The two implementations are NOT structurally
+# identical — see F5 in the 2026-06-05 R1 audit — so a new leveraged-ticker
+# prefix in NS must be mirrored here when it lands.
+try:
+    from .venue_binance import normalize_logical_symbol
+except ImportError:
+    try:
+        from nui.sdk.venue_binance import normalize_logical_symbol
+    except ImportError:
+        from venue_binance import normalize_logical_symbol
+
+
 def _ns_to_timestamptz(ts_ns: int) -> datetime:
     """Convert unix nanoseconds to UTC-aware datetime."""
     return datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc)
@@ -99,6 +116,10 @@ class PgTradeWriter:
         self._strategy_id = strategy_id
         self._venue = venue.upper()
         self._conn = None
+        # P7-D-1 R2-F4: dedup for one-shot WARNINGs on empty-after-
+        # normalise symbol inputs to update_open_upnl's hot path. Without
+        # dedup, every heartbeat would re-warn for the same broken row.
+        self._warned_empty_symbols: set[str] = set()
 
     # ── Connection ────────────────────────────────────────────────────────────
 
@@ -191,6 +212,20 @@ class PgTradeWriter:
         if not self.connected:
             return None
 
+        # P7-D-1: normalise at SDK boundary so callers may pass either
+        # venue-form (`BUSDT-PERP`) or bare-form (`B`). live_trades stores
+        # the bare logical form; the bridge already normalises on its side.
+        # The caller's `symbol` parameter is left intact (it's the logged
+        # value in `f"log_trade_open({symbol}): ..."` strings); the bare
+        # form is held in `logical_symbol` and used for SQL.
+        logical_symbol = normalize_logical_symbol(symbol)
+        if not logical_symbol:
+            log.warning(
+                f"[PG] log_trade_open({symbol!r}): empty after "
+                f"normalisation; refusing to INSERT a sentinel row"
+            )
+            return None
+
         side = "buy" if direction == "long" else "sell"
         pos_dir = 1 if direction == "long" else -1
         entry_ts = _ns_to_timestamptz(entry_time_ns)
@@ -232,7 +267,7 @@ class PgTradeWriter:
                 # writer fires (the bridge does not take the same
                 # advisory lock). Without ON CONFLICT, the unique partial
                 # index uniq_live_trades_open
-                # (postgres/init/36_live_trades_unique_open.sql) raises
+                # (postgres/init/38_live_trades_unique_open.sql) raises
                 # IntegrityError, which the outer except below catches
                 # only as a warning + returns pg_id=None — leaving the
                 # strategy without its trade_row_id. With DO NOTHING the
@@ -255,7 +290,7 @@ class PgTradeWriter:
                     RETURNING id
                     """,
                     (
-                        self._strategy_id, symbol, self._venue,
+                        self._strategy_id, logical_symbol, self._venue,
                         side, pos_dir, entry_price, qty, entry_ts,
                         entry_time_ns,
                         nt_position_id,
@@ -268,12 +303,23 @@ class PgTradeWriter:
                     pg_id = row[0]
                 else:
                     # Conflict fired — bridge (or a sibling fill on a
-                    # weird race) inserted first. Re-query for the id
-                    # of the row PG kept, so the strategy still gets a
-                    # usable trade_row_id.
+                    # weird race) inserted first. Re-query for the id AND
+                    # nt_position_id of the row PG kept, then reconcile.
+                    # Returning the row id blindly can hand the SDK caller
+                    # someone else's pid, which then makes later
+                    # log_trade_close UPDATE by SDK-pid match 0 rows. See
+                    # test_log_trade_open_race_recovery_* for the contract:
+                    #   - NULL pid + SDK has pid    → UPDATE pid to SDK's
+                    #   - both NULL                 → return id (no pid yet)
+                    #   - pid matches SDK's         → return id (no-op)
+                    #   - SDK pid None, existing pid populated → return id
+                    #     (legacy caller; row has a pid from another writer)
+                    #   - pid populated and differs → RECONCILE_NEEDED;
+                    #     return None so caller does not capture a
+                    #     mismatched trade_row_id.
                     cur.execute(
                         """
-                        SELECT id
+                        SELECT id, nt_position_id
                         FROM live_trades
                         WHERE strategy_id = %s
                           AND symbol = %s
@@ -282,16 +328,100 @@ class PgTradeWriter:
                         ORDER BY id DESC
                         LIMIT 1
                         """,
-                        (self._strategy_id, symbol, pos_dir),
+                        (self._strategy_id, logical_symbol, pos_dir),
                     )
                     existing = cur.fetchone()
                     if existing:
-                        pg_id = existing[0]
-                        log.info(
-                            f"[PG] log_trade_open({symbol}): race recovered "
-                            f"via ON CONFLICT — returning existing id={pg_id} "
-                            f"(bridge or sibling fill inserted first)"
-                        )
+                        existing_id, existing_pid = existing[0], existing[1]
+                        if existing_pid is None and nt_position_id:
+                            # NULL pid + SDK has pid → backfill the row's
+                            # pid before adopting it. Race-recovery UPDATE
+                            # must also gate `status = 'open'` so a row
+                            # that closed between SELECT and UPDATE is not
+                            # silently pid-poisoned (then mismatching the
+                            # close path later). Assign pg_id only AFTER
+                            # the UPDATE succeeds — if it raises, the outer
+                            # except rolls back and pg_id stays None so
+                            # the caller does not capture an unreconciled
+                            # row id. Additionally guard rowcount=0 so the
+                            # SDK does not return a closed row's id (the
+                            # row closed between SELECT and UPDATE — narrow
+                            # race window but possible under hard-stop hits
+                            # on tight spreads). See
+                            # test_log_trade_open_race_recovery_rowcount_zero_returns_none.
+                            cur.execute(
+                                """
+                                UPDATE live_trades
+                                   SET nt_position_id = %s
+                                 WHERE id = %s
+                                   AND status = 'open'
+                                """,
+                                (nt_position_id, existing_id),
+                            )
+                            if cur.rowcount == 0:
+                                log.warning(
+                                    f"[PG] log_trade_open({symbol}): race "
+                                    f"recovery UPDATE matched 0 rows — "
+                                    f"existing row id={existing_id} likely "
+                                    f"closed between SELECT and UPDATE. "
+                                    f"Returning None so caller does not "
+                                    f"capture a closed row's id"
+                                )
+                                pg_id = None
+                            else:
+                                pg_id = existing_id
+                                log.info(
+                                    f"[PG] log_trade_open({symbol}): race "
+                                    f"recovered via ON CONFLICT — adopted "
+                                    f"id={pg_id}, backfilled "
+                                    f"nt_position_id={nt_position_id!r}"
+                                )
+                        elif existing_pid is None and nt_position_id is None:
+                            # Both NULL — legacy non-pid caller, no prior
+                            # writer recorded a pid yet. Safe to adopt.
+                            pg_id = existing_id
+                            log.info(
+                                f"[PG] log_trade_open({symbol}): race "
+                                f"recovered via ON CONFLICT — returning "
+                                f"existing id={pg_id} (both pids NULL)"
+                            )
+                        elif existing_pid == nt_position_id:
+                            # Pids match — idempotent retry or same-pid race.
+                            pg_id = existing_id
+                            log.info(
+                                f"[PG] log_trade_open({symbol}): race "
+                                f"recovered via ON CONFLICT — returning "
+                                f"existing id={pg_id} "
+                                f"(nt_position_id={existing_pid!r} matches)"
+                            )
+                        elif nt_position_id is None:
+                            # SDK caller has no pid; existing row has one
+                            # from another writer. Caller chain currently
+                            # discards the return (see record_open in
+                            # strategies/shared/trade_logging.py) so the
+                            # mismatch is observable only via this log.
+                            pg_id = existing_id
+                            log.info(
+                                f"[PG] log_trade_open({symbol}): race "
+                                f"recovered via ON CONFLICT — returning "
+                                f"existing id={pg_id}, existing row has "
+                                f"nt_position_id={existing_pid!r}; SDK "
+                                f"caller passed no pid (legacy path)"
+                            )
+                        else:
+                            # Pids populated on both sides AND they differ.
+                            # Refuse to hand the caller a mismatched id.
+                            log.warning(
+                                f"[PG] log_trade_open({symbol}): "
+                                f"RECONCILE_NEEDED — ON CONFLICT winner "
+                                f"id={existing_id} has "
+                                f"nt_position_id={existing_pid!r}, SDK "
+                                f"caller has nt_position_id="
+                                f"{nt_position_id!r}; returning None so "
+                                f"caller does not capture a mismatched "
+                                f"trade_row_id"
+                            )
+                            pg_id = None
             self._conn.commit()
         except Exception as exc:
             log.warning(f"[PG] log_trade_open({symbol}): {exc}")
@@ -333,6 +463,18 @@ class PgTradeWriter:
         if not self.connected:
             return
 
+        # P7-D-1: same SDK-boundary normalisation as log_trade_open so
+        # close-by-(symbol, entry_ts) and close-by-(symbol, NULL-pid)
+        # fallbacks match the bare form stored at open. The caller's
+        # `symbol` parameter is preserved for log strings.
+        logical_symbol = normalize_logical_symbol(symbol)
+        if not logical_symbol:
+            log.warning(
+                f"[PG] log_trade_close({symbol!r}): empty after "
+                f"normalisation; refusing to UPDATE without a match key"
+            )
+            return
+
         entry_ts = _ns_to_timestamptz(entry_time_ns)
         exit_ts  = _ns_to_timestamptz(exit_time_ns)
 
@@ -360,19 +502,19 @@ class PgTradeWriter:
                 if rowcount == 0:
                     cur.execute(
                         f"UPDATE live_trades SET {_CLOSE_SET} WHERE strategy_id = %s AND symbol = %s AND entry_ts = %s AND status = 'open'",
-                        _close_vals + (self._strategy_id, symbol, entry_ts),
+                        _close_vals + (self._strategy_id, logical_symbol, entry_ts),
                     )
                     rowcount = cur.rowcount or 0
                 if rowcount == 0 and not nt_position_id:
                     cur.execute(
                         "SELECT COUNT(*) FROM live_trades WHERE strategy_id = %s AND symbol = %s AND status = 'open' AND nt_position_id IS NULL",
-                        (self._strategy_id, symbol),
+                        (self._strategy_id, logical_symbol),
                     )
                     row = cur.fetchone()
                     if row and int(row[0]) == 1:
                         cur.execute(
                             f"UPDATE live_trades SET {_CLOSE_SET} WHERE strategy_id = %s AND symbol = %s AND status = 'open' AND nt_position_id IS NULL",
-                            _close_vals + (self._strategy_id, symbol),
+                            _close_vals + (self._strategy_id, logical_symbol),
                         )
             self._conn.commit()
         except Exception as exc:
@@ -413,6 +555,28 @@ class PgTradeWriter:
                 for nt_pid, current_price, upnl_usdt, symbol, side in updates:
                     if not nt_pid:
                         continue
+                    # P7-D-1: SDK-boundary symbol normalisation so the
+                    # NULL-pid backfill SELECT/UPDATE matches the bare form
+                    # stored at open. Use distinct name `logical_symbol`
+                    # (per R1 F9) to avoid silently mutating loop-state
+                    # should the primary UPDATE later grow a symbol clause.
+                    logical_symbol = normalize_logical_symbol(symbol)
+                    if not logical_symbol:
+                        # Per R2-F4: warn loudly on first occurrence per
+                        # broken-symbol value, then suppress for the rest
+                        # of the writer's lifetime so we don't spam the
+                        # heartbeat log. Operators see the row stop
+                        # updating; this is their grep-target.
+                        key = repr(symbol)
+                        if key not in self._warned_empty_symbols:
+                            self._warned_empty_symbols.add(key)
+                            log.warning(
+                                f"[PG] update_open_upnl: row with "
+                                f"symbol={symbol!r} normalises to empty; "
+                                f"dropping every heartbeat for this row "
+                                f"until restart"
+                            )
+                        continue
                     # Normalize caller's side to PG's order-side convention.
                     s = (side or "").lower()
                     pg_side = "buy" if s in ("long", "buy") else "sell"
@@ -443,7 +607,7 @@ class PgTradeWriter:
                            AND status         = 'open'
                            AND nt_position_id IS NULL
                         """,
-                        (self._strategy_id, symbol, pos_dir),
+                        (self._strategy_id, logical_symbol, pos_dir),
                     )
                     row = cur.fetchone()
                     if not row or int(row[0]) != 1:
@@ -462,7 +626,7 @@ class PgTradeWriter:
                            AND nt_position_id IS NULL
                         """,
                         (nt_pid, current_price, upnl_usdt, now_ts,
-                         self._strategy_id, symbol, pos_dir),
+                         self._strategy_id, logical_symbol, pos_dir),
                     )
             self._conn.commit()
         except Exception as exc:
@@ -498,7 +662,12 @@ class PgTradeWriter:
         try:
             with self._conn.cursor() as cur:
                 for nt_pid, symbol, direction, entry_price, qty, upnl_usdt in rows:
-                    sym = str(symbol or "").upper().strip()
+                    # P7-D-1: SDK-boundary normalisation. Was previously
+                    # half-baked at `.upper().strip()` only — which kept
+                    # the `-PERP`/`USDT` suffix and 1000-prefix intact, so
+                    # the legacy NULL-pid fallback SELECT could not match
+                    # bare-form rows written by log_trade_open.
+                    sym = normalize_logical_symbol(symbol)
                     if not sym:
                         continue
                     d = str(direction or "").lower().strip()
