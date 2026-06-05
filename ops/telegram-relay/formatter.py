@@ -9,6 +9,9 @@ Design principles:
   - Business language: "went offline" not "container exited"
   - Progressive disclosure: critical info first, technical detail hidden
   - All strategy_ids resolved via StrategyNameResolver from NUI DB
+  - Omit absent / degenerate fields rather than rendering misleading
+    defaults (the 2026-06-04 incident-class rule — see
+    `project_telegram_killswitch_incident_2026_06_04.md` §3.B)
 
 Event types handled:
   ONLINE / OFFLINE / UNHEALTHY / RESTART
@@ -25,9 +28,61 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+
+# ── Known venue suffixes for NT-core instrument-id stripping ─────────────────
+# Used by `_fmt_trade_exit` when shipping NT-native payloads whose
+# `instrument_id` is the fully-qualified NT-core form ("SYM.BINANCE").
+# Only strip when the suffix is a known venue — instrument symbols may
+# legitimately contain dots (some weighted-index instruments).
+#
+# **Sorted longest-first** at module load (R2 finding R2-4): if a future
+# entry shadows a longer one (e.g. ".BIN" before ".BINANCE"), the
+# longest-matching-suffix discipline keeps the canonical form correct
+# regardless of insertion order in the tuple below.
+_KNOWN_VENUE_SUFFIXES: tuple[str, ...] = tuple(sorted((
+    ".BINANCE",
+    ".BINANCE_US",
+    ".BYBIT",
+    ".COINBASE",
+    ".KRAKEN",
+    ".OKX",
+    ".SIMULATED",
+    ".BACKTEST",
+), key=len, reverse=True))
+
+
+def _strip_venue_suffix(instrument_id_str: str) -> str:
+    """Strip a known venue suffix from an NT-core instrument id.
+
+    "SPORTFUNUSDT-PERP.BINANCE" -> "SPORTFUNUSDT-PERP".
+    Multi-dot symbols ("FOO.BAR.BINANCE") strip only the venue tail
+    -> "FOO.BAR". Unknown suffix is left intact rather than greedy-
+    stripping (would corrupt index-style symbols). Walks the
+    `_KNOWN_VENUE_SUFFIXES` tuple longest-first so a hypothetical
+    short prefix (".BIN") would never shadow its longer canonical
+    form (".BINANCE").
+    """
+    for suffix in _KNOWN_VENUE_SUFFIXES:
+        if instrument_id_str.endswith(suffix):
+            return instrument_id_str[: -len(suffix)]
+    return instrument_id_str
+
+
+# Module-level once-flags for noisy fallbacks (don't repeat WARN every event)
+_LOGGED_ONCE: set[str] = set()
+
+
+def _log_once(key: str, message: str) -> None:
+    """Emit a WARN log the first time we hit `key`; silent thereafter."""
+    if key in _LOGGED_ONCE:
+        return
+    _LOGGED_ONCE.add(key)
+    log.warning(message)
 
 
 def _esc(s: Any) -> str:
@@ -69,7 +124,12 @@ def _badge(dry_run: bool) -> str:
 
 
 def _name(d: dict) -> str:
-    """Resolve strategy display name from event data."""
+    """Resolve strategy display name from event data.
+
+    When the `queries` module / NUI DB is unavailable, falls back to
+    the raw strategy_id and logs a one-time WARN so operators see the
+    DB-down signal (instead of silently rendering bare ids forever).
+    """
     try:
         from queries import resolve_container, resolve_name
         sid = d.get("strategy_id", "")
@@ -78,8 +138,13 @@ def _name(d: dict) -> str:
             return _esc(resolve_name(sid))
         if container:
             return _esc(resolve_container(container, sid))
-    except Exception:
-        pass
+    except Exception as exc:
+        _log_once(
+            "formatter_name_resolution_failed",
+            f"[formatter] strategy name resolution via queries module failed: "
+            f"{type(exc).__name__}: {exc} — falling back to raw strategy_id; "
+            f"messages will show bare ids until the NUI DB is reachable.",
+        )
     return _esc(d.get("strategy_id", d.get("container", "?")))
 
 
@@ -89,6 +154,7 @@ def _mode_str(d: dict) -> str:
     Prefers the explicit ``mode`` field if present; falls back to the
     ``dry_run`` boolean; finally queries NUI DB for the strategy's mode
     (trigger-sourced events from live_trades don't carry mode/dry_run).
+    On DB failure, emits a one-time WARN and omits the badge.
     """
     raw_mode = d.get("mode")
     if raw_mode:
@@ -103,8 +169,12 @@ def _mode_str(d: dict) -> str:
             looked_up = get_strategy_mode(sid)
             if looked_up:
                 return mode_badge(looked_up)
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_once(
+                "formatter_mode_lookup_failed",
+                f"[formatter] strategy mode lookup via queries module failed: "
+                f"{type(exc).__name__}: {exc} — omitting mode badge.",
+            )
     return ""  # omit badge rather than show misleading [STALE]
 
 
@@ -228,27 +298,242 @@ def _fmt_trade_entry(d: dict) -> str:
     )
 
 
-def _fmt_trade_exit(d: dict) -> str:
-    name        = _name(d)
-    sym         = _esc(d.get("sym", "?"))
-    direction   = d.get("direction", "long")
-    entry_price = d.get("entry_price", 0.0)
-    exit_price  = d.get("exit_price", 0.0)
-    pnl_pct     = d.get("pnl_pct", 0.0)
-    reason      = _esc(d.get("reason", ""))
-    hold_bars   = d.get("hold_bars", 0)
-    mode        = _mode_str(d)
+# Caps + guards for `_fmt_duration_ns` and the fractional-PnL sanity check.
+# `_MAX_DURATION_DAYS` clamps NT-core `duration_ns` values that would
+# otherwise render absurd (e.g. a 64-bit-wraparound stale init → ~106k years).
+# `_MAX_FRACTIONAL_PNL` (=1000% on stake) is the upper bound for what a
+# legitimate single-trade close can reasonably represent; anything beyond
+# is almost certainly a units bug like the 2026-06-04 P0 kill-switch
+# incident, where a percent-point value was misread as a fraction.
+_MAX_DURATION_DAYS: int = 999
+_MAX_FRACTIONAL_PNL: float = 10.0
 
-    icon      = "[OK]" if pnl_pct >= 0 else "[FAIL]"
-    dir_label = "LONG" if direction == "long" else "SHORT"
-    price_part = (f"Entry: {entry_price:.5g} → Exit: {exit_price:.5g}"
-                  if entry_price else f"Exit: {exit_price:.5g}")
+
+def _fmt_duration_ns(ns: Any) -> str:
+    """Render a nanosecond duration in operator-readable form.
+
+    Output ladder: '5s' / '12m' / '2h 13m' / '1d 4h'. Used by
+    `_fmt_trade_exit` when the producer ships `duration_ns` (the NT-core
+    `PositionClosed.duration_ns` shape used by `nui_bridge_actor`).
+    Clamps to `_MAX_DURATION_DAYS` so a stale-init wraparound renders
+    `"?"` instead of `"1157407d 9h"`. `bool` is explicitly excluded —
+    `True` would coerce through `int()` to `1` (=1ns) and silently
+    render `"0s"`; the bool case is treated as malformed.
+    """
+    # bool is a subclass of int in Python — reject before the int coercion
+    # so True/False don't silently coerce to 1/0 ns.
+    if ns is None or isinstance(ns, bool):
+        return "0s"
+    try:
+        if isinstance(ns, float) and not math.isfinite(ns):
+            return "?"
+        ns_int = int(ns)
+    except (TypeError, ValueError):
+        return "?"
+    if ns_int <= 0:
+        return "0s"
+    total_seconds = ns_int // 1_000_000_000
+    days, rem = divmod(total_seconds, 86400)
+    if days > _MAX_DURATION_DAYS:
+        return "?"
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m"
+    return f"{seconds}s"
+
+
+def _coerce_useful_price(v: Any) -> float | None:
+    """Return a positive finite float for a price field, else None.
+
+    Used by `_fmt_trade_exit` to distinguish "price unavailable" from
+    "price genuinely zero". The PG trigger writes
+    ``COALESCE(NEW.entry_price, 0)`` on legacy payloads — a NULL price
+    arrives as 0.0 and previously rendered ``Exit: 0`` (the incident
+    class). Treating 0 as "unavailable" omits the misleading line.
+    """
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or f <= 0:
+        return None
+    return f
+
+
+def _coerce_fractional_pnl(raw: Any) -> tuple[float, bool]:
+    """Return (pnl_pct, valid) for a TRADE_EXIT fractional return.
+
+    Valid only when the value is finite AND ``|value| < _MAX_FRACTIONAL_PNL``
+    (1000% on stake). A producer regression that shipped percent-points
+    here (e.g. ``-1.72`` for -1.72%) would otherwise re-create the
+    2026-06-04 P0 kill-switch units incident at the display layer.
+
+    Rejects ``bool`` explicitly (R2 finding R2-1) — Python's bool-is-int
+    trap would otherwise let ``True`` / ``False`` coerce through
+    ``float()`` and render as ``+100.00%`` / ``+0.00%`` with a
+    confident ``[OK]`` icon if a producer ever shipped a "did we make
+    money" flag instead of the fractional value. This mirrors the
+    same guard `_fmt_duration_ns` uses (R1 finding F7).
+    """
+    if raw is None:
+        return (0.0, False)
+    # bool subclasses int; reject before the float coercion so True/False
+    # don't render as definite percentages.
+    if isinstance(raw, bool):
+        return (0.0, False)
+    try:
+        pnl = float(raw)
+    except (TypeError, ValueError):
+        return (0.0, False)
+    if not math.isfinite(pnl):
+        return (0.0, False)
+    if abs(pnl) >= _MAX_FRACTIONAL_PNL:
+        _log_once(
+            "fmt_trade_exit_pnl_out_of_range",
+            f"[formatter] TRADE_EXIT realized_return / pnl_pct value "
+            f"{pnl!r} exceeds ±{_MAX_FRACTIONAL_PNL} — almost certainly a "
+            f"percent-points vs fraction units bug (see 2026-06-04 P0 "
+            f"kill-switch incident). Rendering as 'unknown' to avoid "
+            f"falsified Telegram surface.",
+        )
+        return (0.0, False)
+    return (pnl, True)
+
+
+def _fmt_trade_exit(d: dict) -> str:
+    """Format a TRADE_EXIT event for either of the two payload shapes.
+
+    Two TRADE_EXIT producers ship into ``relay.on_event``:
+
+    - **NT-native** (NUI bridge ``_on_position_event`` ➜ `_pg_notify`):
+      ``instrument_id`` / ``realized_pnl`` / ``realized_return`` /
+      ``duration_ns``. The bridge mirrors NT-core's `PositionClosed`
+      event shape; no ``direction`` or ``entry/exit_price`` are emitted.
+    - **Legacy NUI-v2** (PG trigger on ``live_trades`` UPDATE,
+      backtester replay): ``sym`` / ``direction`` / ``entry_price`` /
+      ``exit_price`` / ``pnl_pct`` / ``hold_bars`` / ``reason``.
+
+    Both are valid TRADE_EXIT payloads. When both are present the
+    NT-native fields win (the bridge is the production source of
+    truth). Fields that are genuinely absent — including
+    ``realized_return``/``pnl_pct`` themselves (NS4DCA's known-NULL
+    closes today) — render as **omitted tokens** rather than
+    misleading defaults. The 2026-06-04 incident's
+    ``[OK] EXIT ? LONG EXTERNAL PnL: +0.00%`` garbage line came from
+    defaulting ``direction='long'`` / ``pnl_pct=0.0`` /
+    ``exit_price=0.0`` for an NT-native payload that had none of
+    them. See ``project_telegram_killswitch_incident_2026_06_04.md``
+    §3.B.
+
+    Hostile-input guards applied (R1 audit, 2026-06-04):
+
+    - NaN / inf in `realized_return` / `pnl_pct` → PnL rendered
+      as ``unknown`` + neutral icon (NaN >= 0 is False, inf >= 0 is
+      True, both would lie via the icon).
+    - `|pnl_pct| >= 1000%` → treated as percent-points-vs-fraction
+      units bug; PnL rendered as ``unknown``.
+    - `instrument_id` venue suffix stripped only when it matches a
+      known venue (`_KNOWN_VENUE_SUFFIXES`); multi-dot symbols and
+      bare-symbol forms pass through intact.
+    - Price line rendered only when BOTH `entry_price` and
+      `exit_price` are positive finite (legacy `COALESCE(_, 0)` →
+      0 arrives as "no useful price").
+    - `duration_ns` clamped to `_MAX_DURATION_DAYS`; absurd values
+      render ``?``.
+
+    Unit contract is FRACTIONAL: both ``realized_return`` (NT-native,
+    a Python float) and ``pnl_pct`` (legacy, written by `PgTradeWriter`
+    + the PG trigger) are fractions on stake (-0.0172 for -1.72%);
+    rendered with ``:+.2%`` (Python ``%`` formatter ×100 for display).
+    Locked by `event_schema.TradeExitEvent` docstring + the
+    `pg_live_trades` unit tests (NT-V3 #53).
+    """
+    name = _name(d)
+    mode = _mode_str(d)
+
+    # ── Symbol: NT-native instrument_id strips known-venue suffix ──────
+    instrument_id = d.get("instrument_id")
+    if instrument_id:
+        raw_sym = _strip_venue_suffix(str(instrument_id))
+    else:
+        raw_sym = str(d.get("sym", "?"))
+    sym = _esc(raw_sym)
+
+    # ── Fractional PnL: prefer realized_return, fall back to pnl_pct ──
+    # The "no useful PnL" case (NS4DCA's NULL-pnl closes today, and
+    # any future payload that doesn't ship either field) is honored:
+    # we render `PnL: unknown` with a neutral icon instead of the
+    # incident-class `[OK] PnL: +0.00%` lie.
+    pnl_raw = d.get("realized_return")
+    if pnl_raw is None:
+        pnl_raw = d.get("pnl_pct")
+    pnl_pct, pnl_valid = _coerce_fractional_pnl(pnl_raw)
+
+    # ── Held duration: NT-native ns wins; legacy bars fallback ────────
+    duration_ns = d.get("duration_ns")
+    if duration_ns is not None:
+        held_label = _fmt_duration_ns(duration_ns)
+    else:
+        hold_bars = d.get("hold_bars", 0)
+        try:
+            hold_bars_int = int(hold_bars) if hold_bars is not None else 0
+        except (TypeError, ValueError):
+            hold_bars_int = 0
+        held_label = f"{hold_bars_int} bars" if hold_bars_int > 0 else "?"
+
+    # ── Direction: legacy-only field. Omit when NT-native (bridge
+    # does not populate this; defaulting to "LONG" lies on shorts). ──
+    direction = d.get("direction")
+    if direction == "long":
+        dir_label = "LONG"
+    elif direction == "short":
+        dir_label = "SHORT"
+    else:
+        dir_label = ""
+
+    # ── Prices: legacy-only fields. Treat None AND zero as "missing":
+    # the PG trigger does `COALESCE(NEW.entry_price, 0)`, so NULL prices
+    # land as 0.0 in the payload and the prior code rendered "Exit: 0".
+    # Render the price line ONLY when both are positive + finite. ──
+    entry_price = _coerce_useful_price(d.get("entry_price"))
+    exit_price  = _coerce_useful_price(d.get("exit_price"))
+    if entry_price is not None and exit_price is not None:
+        price_part = f"   Entry: {entry_price:.5g} → Exit: {exit_price:.5g}"
+    else:
+        price_part = ""
+
+    reason = _esc(d.get("reason", ""))
     reason_part = f"   Reason: {reason}" if reason else ""
+
+    # Icon: neutral when PnL unknown; sign-driven otherwise.
+    if not pnl_valid:
+        icon = "[EXIT]"
+        pnl_line = "PnL: <b>unknown</b>"
+    else:
+        icon = "[OK]" if pnl_pct >= 0 else "[FAIL]"
+        pnl_line = f"PnL: <b>{pnl_pct:+.2%}</b>"
+
+    # Join header tokens with double-space, dropping empty ones so the
+    # line doesn't carry "  " padding around an omitted dir_label.
+    header_tokens = [
+        f"{icon} <b>EXIT</b> <code>{sym}</code>",
+        dir_label,
+        mode,
+    ]
+    header = "  ".join(t for t in header_tokens if t)
+
     return (
-        f"{icon} <b>EXIT</b> <code>{sym}</code>  {dir_label}  {mode}\n"
+        f"{header}\n"
         f"<b>{name}</b>\n"
-        f"PnL: <b>{pnl_pct:+.2%}</b>   {price_part}\n"
-        f"Held: {hold_bars} bars{reason_part}"
+        f"{pnl_line}{price_part}\n"
+        f"Held: {held_label}{reason_part}"
     )
 
 

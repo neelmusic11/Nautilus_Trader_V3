@@ -159,6 +159,10 @@ class TradeEntryEvent(BaseEvent):
 class TradeExitEvent(BaseEvent):
     """Published as event_type='TRADE_EXIT' via PG trigger on live_trades UPDATE.
 
+    This is the LEGACY NUI-v2 payload shape. The NT-native production
+    shape is `TradeExitNTNativeEvent` below; `_fmt_trade_exit` accepts
+    either. Both shapes are FRACTIONAL on stake.
+
     Unit contract (per incident 2026-06-04): ``pnl_pct`` is a FRACTIONAL
     return on stake (e.g. ``-0.01`` for a -1% trade), NOT a percent-point
     value (``-1.0``). Consumers format with ``:+.2%`` / ``:+.1%`` (which
@@ -175,6 +179,29 @@ class TradeExitEvent(BaseEvent):
     pnl_pct:     float
     reason:      str
     hold_bars:   int
+
+
+class TradeExitNTNativeEvent(BaseEvent):
+    """NT-native TRADE_EXIT payload shape — emitted by the NS NUI bridge
+    (`shared.nui_bridge_actor._on_position_event`) when NT-core fires a
+    `PositionClosed` event.
+
+    This payload mirrors NT-core's `PositionClosed` event surface
+    directly; field names are NT-core's, not the legacy NUI-v2 names.
+    No `direction` or `entry_price/exit_price` are emitted (the bridge
+    doesn't track them at close-time). `_fmt_trade_exit` accepts this
+    shape and prefers it over the legacy shape when both are present
+    (the bridge is the production source of truth).
+
+    Unit contract: ``realized_return`` is a FRACTIONAL return on stake
+    (NT-core convention) — same scale as the legacy ``pnl_pct`` so the
+    formatter's ``:+.2%`` rendering is correct for either shape.
+    """
+    instrument_id:   str    # NT-core fully-qualified id, e.g. "SYM.BINANCE"
+    position_id:     str
+    realized_pnl:    str | None  # str(Money) or None when NT-core leaves it unset
+    realized_return: float  # fraction; e.g. -0.0172 for -1.72%
+    duration_ns:     int    # NT-core PositionClosed.duration_ns
 
 
 class CircuitBreakerEvent(BaseEvent):
@@ -250,7 +277,14 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
     # ── PG-sourced strategy events (actual runtime names) ──────────────────────
     # Names match PG trigger event types and formatter._FORMATTERS keys.
     "TRADE_ENTRY":                frozenset({"strategy_id", "sym", "direction", "price"}),
-    "TRADE_EXIT":                 frozenset({"strategy_id", "sym", "direction", "pnl_pct"}),
+    # TRADE_EXIT is shape-discriminated: see `_EVENT_ALTERNATE_KEY_SHAPES`
+    # below. Listed here with the strategy_id sanity floor as a fallback
+    # for code paths that bypass the discriminator. The discriminator
+    # in `check_required_keys` returns [] when EITHER the NT-native key
+    # set OR the legacy key set is fully present, so an empty-shape
+    # producer regression still surfaces (closes R1 F4 from the
+    # 2026-06-04 P1 audit cycle).
+    "TRADE_EXIT":                 frozenset({"strategy_id"}),
     "CIRCUIT_BREAKER":            frozenset({"strategy_id", "drawdown_pct"}),
     "CIRCUIT_BREAKER_RECOVERED":  frozenset({"strategy_id"}),
     "MONTH_PLAN":                 frozenset({"strategy_id", "month_key", "regime"}),
@@ -271,11 +305,89 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
 }
 
 
+# ── Shape-discriminated event types ───────────────────────────────────────────
+# Some event types accept multiple alternate payload shapes (different
+# producers ship different field sets but all are valid). `check_required_keys`
+# returns [] when at least one of the shapes is fully present; otherwise it
+# returns the SHORTEST missing-key list (the closest "near-match" shape) so
+# operators see actionable diagnostic when no shape matches.
+#
+# This closes R1 F4 from the 2026-06-04 P1 audit: loosening TRADE_EXIT to
+# `{strategy_id}` would let a degenerate producer ship an empty payload
+# without surfacing the bug (the same incident-class the PR exists to kill).
+_EVENT_ALTERNATE_KEY_SHAPES: dict[str, tuple[frozenset[str], ...]] = {
+    # TRADE_EXIT has two production-valid shapes:
+    #   - NT-native (NUI bridge `_on_position_event` ➜ `_pg_notify`)
+    #   - Legacy NUI-v2 (PG trigger on `live_trades` UPDATE / backtester)
+    # See `_fmt_trade_exit` docstring + the `TradeExitEvent` /
+    # `TradeExitNTNativeEvent` TypedDicts for the field rationale.
+    "TRADE_EXIT": (
+        frozenset({"strategy_id", "instrument_id", "realized_return"}),
+        frozenset({"strategy_id", "sym", "pnl_pct"}),
+    ),
+}
+
+
+def _assert_alternate_shapes_valid(
+    registry: dict[str, tuple[frozenset[str], ...]],
+) -> None:
+    """Module-load + test-callable validator for alternate-shape registries.
+
+    Every registered shape must have at least one key. An accidental
+    `frozenset()` entry would silently disable schema enforcement for
+    that event-type forever — the loop in `check_required_keys` would
+    compute `missing=[]` and fast-return `[]`. This validator catches
+    the foot-gun at import time AND is callable from tests so the
+    invariant has direct coverage (R2 finding R2-2; R3 finding R3-1
+    made the original inline assertion untestable).
+    """
+    for event_type, shapes in registry.items():
+        for shape in shapes:
+            if not shape:
+                raise AssertionError(
+                    f"_EVENT_ALTERNATE_KEY_SHAPES[{event_type!r}] contains an "
+                    "empty frozenset — that would silently disable schema "
+                    "enforcement (check_required_keys would always return []). "
+                    "Every alternate shape must specify at least one required "
+                    "key."
+                )
+
+
+# Module-load assertion (R2 finding R2-2 / R3-1).
+_assert_alternate_shapes_valid(_EVENT_ALTERNATE_KEY_SHAPES)
+
+
 def check_required_keys(event_type: str, data: dict) -> list[str]:
     """
     Return list of missing required keys for a known event_type.
     Returns [] if event_type is unknown (unknown events are allowed — no schema yet).
+
+    For shape-discriminated event types (`_EVENT_ALTERNATE_KEY_SHAPES`),
+    returns [] when any one of the alternate shapes is fully satisfied.
+    When none matches, returns the SHORTEST missing-key list among the
+    alternates so the diagnostic points at the closest near-match shape.
+
+    Empty shapes are rejected at module load (see the assertion above);
+    inside this loop, additionally skip empty shapes defensively (the
+    assertion is the load-time guard; this is the runtime guard so the
+    invariant cannot collapse via dict mutation).
     """
+    alternates = _EVENT_ALTERNATE_KEY_SHAPES.get(event_type)
+    if alternates is not None:
+        # Shape-discriminated: any one fully-present shape clears the check.
+        best_missing: list[str] | None = None
+        for shape in alternates:
+            if not shape:
+                # Defence-in-depth — runtime mutation could bypass the
+                # module-load assertion; treat empty as "shape disabled".
+                continue
+            missing = [k for k in shape if k not in data]
+            if not missing:
+                return []
+            if best_missing is None or len(missing) < len(best_missing):
+                best_missing = missing
+        return best_missing or []
+
     required = _EVENT_REQUIRED_KEYS.get(event_type)
     if required is None:
         return []
