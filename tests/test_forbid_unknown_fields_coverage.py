@@ -37,6 +37,11 @@ from pathlib import Path
 
 import pytest
 
+# The check logic is the single source of truth in nui/sdk/strategy_checks.py
+# (B.1.T2.b), shared with `ntv3 strategy validate`. This gate keeps the fleet
+# inventory (COVERAGE_TARGETS) + the file-anchored class loading.
+from nui.sdk.strategy_checks import check_forbid_unknown_fields
+
 NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
 if str(NS_REPO) not in sys.path:
     sys.path.insert(0, str(NS_REPO))
@@ -89,18 +94,9 @@ def test_config_class_sets_forbid_unknown_fields(mod_rel: str, class_name: str) 
     YAML or trigger a decode path.
     """
     cls = import_from_file(NS_REPO / mod_rel, class_name, NS_REPO)
-
-    struct_config = getattr(cls, "__struct_config__", None)
-    assert struct_config is not None, (
-        f"{class_name} has no __struct_config__ — is it a msgspec.Struct subclass?"
-    )
-
-    actual = getattr(struct_config, "forbid_unknown_fields", None)
-    assert actual is True, (
-        f"{class_name} declares forbid_unknown_fields={actual!r}; "
-        f"expected True per AUD-035 / W1.T1. Add `forbid_unknown_fields=True` "
-        f"to the class declaration (alongside `frozen=True`). See "
-        f"strategies/GATE_REGISTRY.md \"Why this exists\" for the contract."
+    result = check_forbid_unknown_fields(cls)
+    assert result.passed, (
+        f"{class_name}: {result.summary}\n" + "\n".join(result.details)
     )
 
 

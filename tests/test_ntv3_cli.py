@@ -330,16 +330,19 @@ def test_no_bracketed_prefix_in_stdout_progress_path(fake_strategies_repo: Path,
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# strategy validate / deploy — stub contracts
+# strategy validate (implemented, B.1.T2.b) / deploy (stub)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_strategy_validate_stub_exits_3(capsys) -> None:
-    """The validate stub must return exit code 3 (feature not yet
-    implemented) so callers can distinguish it from real failures."""
+def test_strategy_validate_unknown_alias_exits_2(capsys) -> None:
+    """validate now runs the 6 checks (B.1.T2.b). An unknown alias is a
+    'could not run' condition → exit 2, with a plain-English message naming
+    the known aliases and no bracketed jargon prefix. (Full behavioural
+    coverage lives in tests/test_ntv3_cli_validate.py.)"""
     rc = main(["strategy", "validate", "my_alpha"])
-    assert rc == 3
+    assert rc == 2
     captured = capsys.readouterr()
-    assert "not yet implemented" in captured.err.lower()
+    assert "cannot validate" in captured.err.lower()
+    assert "known aliases" in captured.err.lower()
     # Operator-facing: no bracketed prefix
     assert "[ntv3" not in captured.err
 
