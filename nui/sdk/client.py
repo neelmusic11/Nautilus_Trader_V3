@@ -487,6 +487,37 @@ class NautilusUIClient:
             "version":  self.version,
         })
 
+        # Phase E.2 (2026-06-07): restore persisted pause state. Default-deny
+        # — if the metadata table records this strategy as paused, restore
+        # ``self._paused=True`` so the heartbeat loop reports the correct
+        # status from the first beat and the entry gates stay closed until
+        # explicit /resume. Read AFTER the strategies upsert (which sets
+        # status='online') so the next heartbeat re-writes status='paused'
+        # cleanly.
+        if self._load_persisted_paused_state():
+            self._paused = True
+            self.log(
+                "INFO",
+                "Restored paused state from previous session: entry signals "
+                "stay suppressed until you send /resume.",
+            )
+            # R2-H2 (2026-06-07): the strategies row was upserted to
+            # status='online' moments ago; the dashboard's next read
+            # would otherwise show 'online' for the full heartbeat
+            # interval (3 min default) until poll() fires. Write the
+            # corrected status immediately so the operator-facing view
+            # matches the runtime gate state. Fire-and-forget: if the
+            # heartbeat write fails, the next scheduled heartbeat picks
+            # up the correct status from self._paused.
+            try:
+                self.heartbeat(status="paused")
+            except Exception as exc:  # noqa: BLE001 — cosmetic, not load-bearing
+                _log.warning(
+                    "Immediate post-restore heartbeat failed for %s: %s "
+                    "(non-fatal; next poll will report the correct status). "
+                    "| strategy_id=%s component=NautilusUIClient severity=WARNING",
+                    self.strategy_id, exc, self.strategy_id,
+                )
 
         # W2-004: Initialize internal PgTradeWriter for trade writes
         self._init_pg_writer()
@@ -662,6 +693,126 @@ class NautilusUIClient:
     @property
     def is_paused(self) -> bool:
         return self._paused
+
+    # ── Persistent pause state (Phase E.2, 2026-06-07) ──────────────────────
+    #
+    # Bug pre-fix: kill_switch_daemon writes PAUSE_ENTRIES to nui_commands;
+    # `_execute_standard_command("pause")` sets ``self._paused=True`` and
+    # writes ``status='paused'`` via heartbeat. On container restart,
+    # ``register()`` unconditionally upserts ``status='online'`` and
+    # ``_paused`` resets to False (in-memory only) — the operator's pause
+    # intent is silently lost.
+    #
+    # Fix: persist the pause flag in the durable ``metadata`` table
+    # (separate from heartbeat-volatile ``strategies.status``). Read on
+    # ``register()``; if persisted as ``'1'``, restore ``self._paused=True``
+    # BEFORE the heartbeat loop re-writes status. Default-deny: a paused
+    # strategy stays paused across restarts until explicit /resume.
+
+    _PAUSED_METADATA_KEY = "paused"
+    _PAUSED_PERSIST_MAX_ATTEMPTS = 3
+    _PAUSED_PERSIST_BACKOFF_S = 2.0
+
+    def _persist_paused_state(self, paused: bool) -> bool:
+        """Upsert metadata(strategy_id, key='paused', value='1' or '0').
+
+        Called from ``_execute_standard_command`` on pause / resume.
+        Delegates to ``set_metadata`` so the SQL/lock contract stays in
+        one place. Retries up to 3 times with 2s linear backoff to ride
+        out transient PG hiccups (the most likely failure at command-time
+        is a brief idle-timeout flap on the command-poller thread's
+        connection — exactly the scenario retry catches).
+
+        Returns
+        -------
+        bool
+            True if the write committed; False if all retries failed.
+            The caller MUST surface a different operator-facing message
+            on False so the operator does not falsely believe PAUSE is
+            durable — log monitoring on ERROR alone is insufficient
+            because the contradicting INFO/notification overshadows the
+            buried failure record.
+
+        Fail mode (R1 + R2 audit 2026-06-07): on persistent write failure
+        AFTER all retries, log at ERROR level for the alert pipeline
+        AND return False so the caller surfaces the truth to the
+        operator. The in-memory flag still flipped, the heartbeat that
+        follows still writes ``strategies.status='paused'`` — but the
+        DURABLE metadata flag is the only thing that survives container
+        restart, so persist failure is the original Phase E.2 bug class
+        recurring under PG outage.
+        """
+        value = "1" if paused else "0"
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, self._PAUSED_PERSIST_MAX_ATTEMPTS + 1):
+            try:
+                self.set_metadata(self._PAUSED_METADATA_KEY, value)
+                return True
+            except Exception as exc:  # noqa: BLE001 — write is best-effort
+                last_exc = exc
+                if attempt < self._PAUSED_PERSIST_MAX_ATTEMPTS:
+                    time.sleep(self._PAUSED_PERSIST_BACKOFF_S)
+        _log.error(
+            "Could not persist paused=%s for %s after %d attempts: %s. "
+            "The in-memory flag flipped, but if the strategy restarts "
+            "before metadata catches up the prior persisted value wins. "
+            "Investigate PG reachability from the strategy container. "
+            "| strategy_id=%s error_code=PAUSED_PERSIST_FAILED "
+            "component=NautilusUIClient severity=ERROR",
+            value, self.strategy_id, self._PAUSED_PERSIST_MAX_ATTEMPTS,
+            last_exc, self.strategy_id,
+        )
+        return False
+
+    def _load_persisted_paused_state(self) -> bool:
+        """Return True iff metadata table records the strategy as paused.
+
+        Called from ``register()`` so the first heartbeat reports the
+        correct status. Returns False for ``no row`` (fresh strategy) or
+        any explicit non-``'1'`` value. Retries up to 3 times with 2s
+        backoff on DB errors.
+
+        Fail mode (R1 audit 2026-06-07): on persistent read failure
+        AFTER all retries, returns True (fail-closed = default-deny
+        strict). The original Phase E.2 bug class — strategy comes back
+        online silently after PAUSE_ENTRIES — must NOT recur under PG
+        outage at boot. A brand-new strategy on a freshly-bootstrapped
+        PG can't hit this path because a "no row" SELECT does not raise.
+        """
+        for attempt in range(1, self._PAUSED_PERSIST_MAX_ATTEMPTS + 1):
+            try:
+                with self._lock:
+                    conn = self._conn()
+                    row = conn.execute(
+                        "SELECT value FROM metadata WHERE strategy_id=? AND key=?",
+                        (self.strategy_id, self._PAUSED_METADATA_KEY),
+                    ).fetchone()
+                if row is None:
+                    return False
+                # R2-M1 (2026-06-07): psycopg2's DictRow subclasses list,
+                # not dict — index 0 works for both tuple and DictRow
+                # cursor types. Don't pretend to support a dict-shaped
+                # row that real cursors never return.
+                value = row[0]
+                return str(value).strip() == "1"
+            except Exception as exc:  # noqa: BLE001 — retry path
+                if attempt < self._PAUSED_PERSIST_MAX_ATTEMPTS:
+                    time.sleep(self._PAUSED_PERSIST_BACKOFF_S)
+                    continue
+                _log.error(
+                    "Could not read persisted paused state for %s after "
+                    "%d attempts: %s. Failing closed (= staying paused) so "
+                    "a PG outage at boot does not silently re-enable entries. "
+                    "Investigate PG reachability before sending /resume. "
+                    "| strategy_id=%s error_code=PAUSED_READ_FAILED "
+                    "component=NautilusUIClient severity=ERROR",
+                    self.strategy_id, self._PAUSED_PERSIST_MAX_ATTEMPTS,
+                    exc, self.strategy_id,
+                )
+                return True
+        # Unreachable: every iteration either returns or sleeps + continues;
+        # the final iteration's except branch returns True (fail-closed).
+        raise AssertionError("_load_persisted_paused_state loop fell through")
 
     # ── Pair locks (entry-only safety gate) ─────────────────────────────────
 
@@ -2417,23 +2568,65 @@ class NautilusUIClient:
     def _execute_standard_command(self, command: str, payload: Optional[dict] = None) -> Optional[str]:
         if command == "pause":
             self._paused = True
+            # Phase E.2: persist BEFORE heartbeat so a crash between
+            # in-memory flip and heartbeat-status write still survives
+            # restart in the paused state (default-deny).
+            persisted = self._persist_paused_state(True)
             self.heartbeat(status="paused")
-            self.log("INFO", "[CMD] Paused — entry signals suppressed, managing open exits")
+            if persisted:
+                self.log(
+                    "INFO",
+                    "[CMD] Paused — entry signals suppressed, managing open exits",
+                )
+                ack_detail = "paused"
+            else:
+                # R2-H1 (2026-06-07): persist failed after all retries.
+                # Operator must know the pause is in-memory only; without
+                # this distinction the contradicting INFO ack would
+                # mislead them into thinking durability is intact.
+                self.log(
+                    "WARN",
+                    "Paused in memory only — durable persistence to PG "
+                    "failed. Entry signals are suppressed for this "
+                    "session, but the next container restart will start "
+                    "in the unpaused state until PG is reachable. "
+                    "Investigate now before restarting.",
+                )
+                ack_detail = "paused (in-memory only; persistence failed)"
             self._queue_notification("command_ack", {
                 "command": "pause",
                 "strategy": self.display_name,
+                "persisted": persisted,
             })
-            return "paused"
+            return ack_detail
 
         if command == "resume":
             self._paused = False
+            persisted = self._persist_paused_state(False)
             self.heartbeat(status="online")
-            self.log("INFO", "[CMD] Resumed — entry signals active")
+            if persisted:
+                self.log("INFO", "[CMD] Resumed — entry signals active")
+                ack_detail = "resumed"
+            else:
+                # R2-H1: persist of resume=False failed. The risk here is
+                # the inverse of the pause path — next restart restores
+                # the stale paused=True and the strategy comes up paused
+                # even though the operator explicitly resumed. Loud about
+                # it.
+                self.log(
+                    "WARN",
+                    "Resumed in memory only — durable persistence to PG "
+                    "failed. Entry signals are active for this session, "
+                    "but the next container restart will come up paused "
+                    "until PG persistence catches up. Investigate now.",
+                )
+                ack_detail = "resumed (in-memory only; persistence failed)"
             self._queue_notification("command_ack", {
                 "command": "resume",
                 "strategy": self.display_name,
+                "persisted": persisted,
             })
-            return "resumed"
+            return ack_detail
 
         if command == "stop":
             self.log("WARN", "[CMD] Stop/restart received — requesting cooperative shutdown")
