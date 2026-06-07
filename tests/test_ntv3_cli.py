@@ -347,14 +347,15 @@ def test_strategy_validate_unknown_alias_exits_2(capsys) -> None:
     assert "[ntv3" not in captured.err
 
 
-def test_strategy_deploy_stub_exits_3(capsys) -> None:
-    """The deploy stub returns 3 and prints actionable manual steps."""
+def test_strategy_deploy_unlocatable_config_exits_2(capsys) -> None:
+    """deploy now generates an overlay (B.1.T2.c). With no locatable config for
+    the alias it's a 'could not run' condition → exit 2, plain-English message,
+    no bracketed jargon prefix. (Full behavioural coverage lives in
+    tests/test_ntv3_cli_deploy.py.)"""
     rc = main(["strategy", "deploy", "my_alpha"])
-    assert rc == 3
+    assert rc == 2
     captured = capsys.readouterr()
-    assert "not yet implemented" in captured.err.lower()
-    # Manual deploy instructions must mention fleet-restart.sh
-    assert "fleet-restart.sh" in captured.err
+    assert "could not find a strategy_config.yaml" in captured.err.lower()
     assert "[ntv3" not in captured.err
 
 

@@ -57,7 +57,7 @@ services:
       PYTHONPATH:              /app
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED:        "1"
-      NAUTILUS_UI_STRATEGY_ID: REPLACE_ME_strategy_id      # stable, unique
+      NAUTILUS_UI_STRATEGY_ID: "REPLACE_ME_strategy_id"    # stable, unique (quoted: avoids YAML type-coercion)
       STRATEGY_MODE:           ${BINANCE_MODE:-demo}
       POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
       TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
