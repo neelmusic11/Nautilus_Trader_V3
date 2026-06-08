@@ -14,64 +14,33 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
+
+# The check logic + the PG-service inventory are the single source of truth in
+# nui/sdk/strategy_checks.py (B.1.T2.b), shared with `ntv3 strategy validate`.
+from nui.sdk.strategy_checks import (
+    DSN_PROVISIONING_TARGETS,
+    check_dsn_pg_secret_defined,
+    check_dsn_service_provisioning,
+    read_yaml,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 
 # (service_name, expected_env_dsn_file_var, expected_secret_name)
-EXPECTED: list[tuple[str, str, str]] = [
-    ("manager",              "POSTGRES_DSN_FILE",      "pg_dsn"),
-    ("telegram-relay",       "TRADING_OPS_DSN_FILE",   "pg_dsn"),
-    ("health-monitor",       "POSTGRES_DSN_FILE",      "pg_dsn"),
-    ("binance-data-updater", "PG_MARKETDATA_DSN_FILE", "pg_dsn"),
-]
-
-
-def _load_compose() -> dict:
-    with COMPOSE_FILE.open() as f:
-        return yaml.safe_load(f)
+EXPECTED = DSN_PROVISIONING_TARGETS
 
 
 @pytest.mark.parametrize("service,env_var,secret_name", EXPECTED,
                          ids=[s[0] for s in EXPECTED])
 def test_service_has_dsn_env_and_secret(service: str, env_var: str, secret_name: str):
-    compose = _load_compose()
-    services = compose.get("services", {})
-    assert service in services, f"service '{service}' missing from {COMPOSE_FILE.name}"
-    svc = services[service]
-
-    # Env var presence — compose accepts either dict or list[str] form.
-    env = svc.get("environment", {})
-    if isinstance(env, list):
-        env_keys = {item.split("=", 1)[0] for item in env if isinstance(item, str)}
-    else:
-        env_keys = set(env.keys())
-    assert env_var in env_keys, (
-        f"service '{service}' missing env var '{env_var}' "
-        f"(needed for canonical DSN resolver per AUD-025)"
-    )
-
-    # Secret mount presence.
-    secrets = svc.get("secrets", [])
-    if isinstance(secrets, list):
-        # secrets: can be either ['name', ...] or [{'source': 'name', ...}, ...]
-        secret_names = {
-            (item if isinstance(item, str) else item.get("source", ""))
-            for item in secrets
-        }
-    else:
-        secret_names = set()
-    assert secret_name in secret_names, (
-        f"service '{service}' missing secret '{secret_name}' "
-        f"(needed for canonical DSN resolver per AUD-025)"
-    )
+    compose = read_yaml(COMPOSE_FILE)
+    result = check_dsn_service_provisioning(compose, service, env_var, secret_name)
+    assert result.passed, f"{result.summary}\n" + "\n".join(result.details)
 
 
 def test_pg_dsn_secret_defined_at_top_level():
     """The pg_dsn secret must exist in compose's top-level `secrets:` section."""
-    compose = _load_compose()
-    top_secrets = compose.get("secrets", {})
-    assert "pg_dsn" in top_secrets, (
-        f"top-level 'secrets:' section in {COMPOSE_FILE.name} must declare 'pg_dsn'"
-    )
+    compose = read_yaml(COMPOSE_FILE)
+    result = check_dsn_pg_secret_defined(compose)
+    assert result.passed, result.summary

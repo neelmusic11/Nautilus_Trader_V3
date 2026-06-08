@@ -32,23 +32,18 @@ Citation:
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
+# The canonical MRO tail + the check logic are the single source of truth in
+# nui/sdk/strategy_checks.py (B.1.T2.b), shared with `ntv3 strategy validate`.
+# This gate keeps the fleet inventory (LIVE_STRATEGIES) + the PR2 tracking
+# tests; it calls `check_canonical_mro` per strategy.
+from nui.sdk.strategy_checks import check_canonical_mro, filtered_mro_names, import_class
+
 # Make the strategies package importable.
 NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
-if str(NS_REPO) not in sys.path:
-    sys.path.insert(0, str(NS_REPO))
-
-CANONICAL_MRO_TAIL: list[str] = [
-    "OrderLifecycleMixin",
-    "PositionMetadataMixin",
-    "SLGateMixin",
-    "DailyPnLKillMixin",
-    "Strategy",
-]
 
 # Every live strategy class — dotted import path → leaf class name.
 LIVE_STRATEGIES: dict[str, str] = {
@@ -80,25 +75,6 @@ CURRENT_OUTLIER_MRO: list[str] = [
 ]
 
 
-def _import_class(spec: str) -> type:
-    """Import a class given a `module.path:ClassName` spec."""
-    module_path, _, class_name = spec.partition(":")
-    module = __import__(module_path, fromlist=[class_name])
-    return getattr(module, class_name)
-
-
-def _filtered_mro_names(cls: type) -> list[str]:
-    """Walk `cls.__mro__[1:]` and stop at `Strategy` — anything below
-    (Actor / Component / object) is NT-core base infrastructure.
-    """
-    names = [c.__name__ for c in cls.__mro__[1:]]
-    if "Strategy" not in names:
-        raise AssertionError(
-            f"{cls.__name__} bases {names!r} do not contain 'Strategy'"
-        )
-    return names[: names.index("Strategy") + 1]
-
-
 @pytest.mark.parametrize(
     "label,spec",
     [(k, v) for k, v in LIVE_STRATEGIES.items() if k not in PR2_RETROFIT_ALLOWLIST],
@@ -106,15 +82,10 @@ def _filtered_mro_names(cls: type) -> list[str]:
 )
 def test_canonical_mro_for_conforming_strategies(label: str, spec: str) -> None:
     """Every non-allowlisted strategy MUST match the canonical 4-mixin chain."""
-    cls = _import_class(spec)
-    actual = _filtered_mro_names(cls)
-    assert actual == CANONICAL_MRO_TAIL, (
-        f"{label} ({cls.__name__}): MRO drift from canonical chain.\n"
-        f"  expected: {CANONICAL_MRO_TAIL}\n"
-        f"  actual:   {actual}\n"
-        f"See strategies/shared/MIXIN_ORDER.md for the canonical order. "
-        f"If you intentionally introduced a new mixin, update MIXIN_ORDER.md "
-        f"AND CANONICAL_MRO_TAIL in this test in the same PR."
+    cls = import_class(spec, NS_REPO)
+    result = check_canonical_mro(cls)
+    assert result.passed, (
+        f"{label} ({cls.__name__}): {result.summary}\n" + "\n".join(result.details)
     )
 
 
@@ -130,8 +101,8 @@ def test_allowlisted_outliers_have_known_current_mro(label: str, spec: str) -> N
     `PR2_RETROFIT_ALLOWLIST` (which moves it to the canonical-conforming
     test above) and re-run.
     """
-    cls = _import_class(spec)
-    actual = _filtered_mro_names(cls)
+    cls = import_class(spec, NS_REPO)
+    actual = filtered_mro_names(cls)
     assert actual == CURRENT_OUTLIER_MRO, (
         f"{label} ({cls.__name__}): MRO no longer matches the allowlisted "
         f"outlier shape.\n"

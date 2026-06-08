@@ -36,105 +36,25 @@ Citation:
 """
 from __future__ import annotations
 
-import importlib
-import inspect
 import json
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
+# The snapshot-building + diffing logic + the shared-mixin class set are the
+# single source of truth in nui/sdk/strategy_checks.py (B.1.T2.b), shared with
+# `ntv3 strategy validate`. This gate keeps the snapshot file I/O + the
+# explicit bootstrap / UPDATE_MIXIN_SIGNATURE_SNAPSHOT regeneration path.
+from nui.sdk.strategy_checks import (
+    SHARED_MIXIN_CLASSES,
+    build_mixin_snapshot,
+    diff_mixin_snapshots,
+)
+
 NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
-if str(NS_REPO) not in sys.path:
-    sys.path.insert(0, str(NS_REPO))
 
 SNAPSHOT_PATH = Path(__file__).resolve().parent / "snapshots" / "mixin_signatures.json"
-
-# Each entry: <module path>:<class name>. The class is the mixin itself,
-# defined in that module. Public methods only (no leading underscore? —
-# see note below: SL-prefixed `_sl_*` methods are part of the public
-# contract by convention, so the underscore filter is bypassed).
-SHARED_MIXIN_CLASSES: list[str] = [
-    "strategies.shared.sl_gate_mixin:SLGateMixin",
-    "strategies.shared.position_metadata_mixin:PositionMetadataMixin",
-    "strategies.shared.order_lifecycle_mixin:OrderLifecycleMixin",
-    "strategies.shared.daily_pnl_kill_mixin:DailyPnLKillMixin",
-]
-
-
-def _import_class(spec: str) -> type:
-    module_path, _, class_name = spec.partition(":")
-    module = importlib.import_module(module_path)
-    return getattr(module, class_name)
-
-
-def _is_contract_method(name: str) -> bool:
-    """Filter to the contract surface.
-
-    The shared mixins use the `_sl_*` and `_pnl_*` prefixes for their
-    public-by-convention API (strategies call them by name) and the
-    plain prefix for genuinely internal helpers. Dunders are excluded.
-
-    Specifically: include `_sl_*`, `_pnl_*`, `attach_*`, `detach_*`,
-    `register_*`, and any method without a leading underscore. Exclude
-    `__*` (dunders) and `_<single>*` private one-underscore-only names
-    that don't match a documented prefix.
-    """
-    if name.startswith("__") and name.endswith("__"):
-        return False
-    if not name.startswith("_"):
-        return True
-    # Allow documented prefixes — these are part of the cross-mixin
-    # contract that strategies depend on.
-    for prefix in ("_sl_", "_pnl_", "_olm_", "_pmm_", "_daily_pnl_kill_"):
-        if name.startswith(prefix):
-            return True
-    return False
-
-
-def _signature_str(method: object) -> str:
-    """Return a stable string representation of a method signature.
-
-    `inspect.signature(method)` returns a Signature object whose `str()`
-    is sufficient for our purpose (`(self, high: float, low: float) -> None`
-    style). We capture both names and annotations.
-    """
-    try:
-        sig = inspect.signature(method)  # type: ignore[arg-type]
-    except (ValueError, TypeError) as e:
-        # Some C-extension methods (rare in pure-Python mixins) lack a
-        # signature; record the failure rather than masking it.
-        return f"<unintrospectable: {type(e).__name__}: {e}>"
-    return str(sig)
-
-
-def _build_current_snapshot() -> dict[str, dict[str, str]]:
-    """Walk every shared mixin class and build the current snapshot.
-
-    Output shape:
-      {
-        "strategies.shared.sl_gate_mixin:SLGateMixin": {
-          "_sl_on_btc_bar": "(self, high: float, low: float) -> None",
-          ...
-        },
-        ...
-      }
-    """
-    out: dict[str, dict[str, str]] = {}
-    for spec in SHARED_MIXIN_CLASSES:
-        cls = _import_class(spec)
-        # Only methods defined on the mixin itself (not inherited).
-        members: dict[str, str] = {}
-        for name in sorted(vars(cls)):
-            if not _is_contract_method(name):
-                continue
-            attr = getattr(cls, name)
-            if not callable(attr):
-                continue
-            members[name] = _signature_str(attr)
-        out[spec] = members
-    return out
 
 
 def _load_snapshot() -> dict[str, dict[str, str]]:
@@ -159,7 +79,7 @@ def test_shared_mixin_signatures_match_snapshot() -> None:
     must opt in via env var, so an accidental signature change still
     fails CI.
     """
-    current = _build_current_snapshot()
+    current = build_mixin_snapshot(NS_REPO)
 
     if os.environ.get("UPDATE_MIXIN_SIGNATURE_SNAPSHOT"):
         _save_snapshot(current)
@@ -181,27 +101,7 @@ def test_shared_mixin_signatures_match_snapshot() -> None:
         )
 
     # Build human-readable diff if drift exists.
-    diff_lines: list[str] = []
-    all_keys = set(current) | set(snapshot)
-    for cls_spec in sorted(all_keys):
-        cur_methods = current.get(cls_spec, {})
-        snap_methods = snapshot.get(cls_spec, {})
-        method_keys = set(cur_methods) | set(snap_methods)
-        for m in sorted(method_keys):
-            cur_sig = cur_methods.get(m)
-            snap_sig = snap_methods.get(m)
-            if cur_sig == snap_sig:
-                continue
-            if snap_sig is None:
-                diff_lines.append(f"  ADDED    {cls_spec}::{m}{cur_sig}")
-            elif cur_sig is None:
-                diff_lines.append(f"  REMOVED  {cls_spec}::{m}{snap_sig}")
-            else:
-                diff_lines.append(
-                    f"  CHANGED  {cls_spec}::{m}\n"
-                    f"    snapshot: {snap_sig}\n"
-                    f"    current : {cur_sig}"
-                )
+    diff_lines = diff_mixin_snapshots(current, snapshot)
 
     assert not diff_lines, (
         "Shared-mixin signature drift detected. Strategies call these "
@@ -230,8 +130,8 @@ def test_snapshot_file_is_committed() -> None:
 
 def test_all_four_canonical_mixins_in_snapshot_set() -> None:
     """Sanity: the snapshot covers all 4 shared mixins. If a 5th mixin
-    is added, update `SHARED_MIXIN_CLASSES` AND `MIXIN_ORDER.md` AND
-    `CANONICAL_MRO_TAIL` in `test_mixin_mro_canonical.py` in the same PR.
+    is added, update `SHARED_MIXIN_CLASSES` AND `CANONICAL_MRO_TAIL` in
+    `nui/sdk/strategy_checks.py` AND `MIXIN_ORDER.md` in the same PR.
     """
     assert len(SHARED_MIXIN_CLASSES) == 4, (
         f"Expected 4 shared mixin classes; have {len(SHARED_MIXIN_CLASSES)}"

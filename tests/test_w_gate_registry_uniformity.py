@@ -34,34 +34,17 @@ the registry's prior header claim of "16 toggles" double-counted
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
-import yaml
+
+# The check logic + the canonical 15-toggle set are the single source of
+# truth in nui/sdk/strategy_checks.py (B.1.T2.b) — both this gate AND
+# `ntv3 strategy validate` call into it, so the gate and the CLI never drift.
+from nui.sdk.strategy_checks import CANONICAL_GATE_TOGGLES, check_gate_uniformity
 
 # Repo roots.
 NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
 NS_STRATEGIES_DIR = NS_REPO / "strategies"
-
-# Canonical 15-toggle set per GATE_REGISTRY.md table (lines 25-39).
-# Note: `g7_volume_sort` is the canonical name (no `_enabled` suffix).
-CANONICAL_GATE_TOGGLES: frozenset[str] = frozenset({
-    "g1_enabled",
-    "g2_enabled",
-    "g9_enabled",
-    "g9_liq_enabled",
-    "g7_volume_sort",
-    "rc1_enabled",
-    "reg_v11_enabled",
-    "s13_enabled",
-    "s14_enabled",
-    "vscore_enabled",
-    "gamma_enabled",
-    "g2_ho_enabled",
-    "gvwap_macro_enabled",
-    "gvwap_dev_enabled",
-    "gvwap_width_enabled",
-})
 
 # The 10 production strategy YAML paths (matching the overlays in
 # strategies.d/*.yml). demo_strategy is excluded — it's the canonical
@@ -80,29 +63,6 @@ PRODUCTION_YAML_PATHS: list[Path] = [
 ]
 
 
-def _flatten_keys(node: Any, out: set[str]) -> None:
-    """Walk a YAML tree and collect every mapping key encountered.
-
-    The `strategy:` block in many strategy YAMLs nests params one level
-    deep; the canonical gate toggles live there. By flattening, we tolerate
-    `strategy.g1_enabled: true` and `g1_enabled: true` alike — what matters
-    is whether the key is anywhere in the document.
-    """
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if isinstance(k, str):
-                out.add(k)
-            _flatten_keys(v, out)
-    elif isinstance(node, list):
-        for item in node:
-            _flatten_keys(item, out)
-
-
-def _read_yaml(path: Path) -> dict[str, Any]:
-    with path.open() as f:
-        return yaml.safe_load(f) or {}
-
-
 @pytest.mark.parametrize(
     "yaml_path",
     PRODUCTION_YAML_PATHS,
@@ -110,21 +70,10 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 )
 def test_strategy_yaml_declares_all_canonical_gate_toggles(yaml_path: Path) -> None:
     assert yaml_path.exists(), f"Production YAML missing: {yaml_path}"
-    doc = _read_yaml(yaml_path)
-
-    present: set[str] = set()
-    _flatten_keys(doc, present)
-
-    missing = CANONICAL_GATE_TOGGLES - present
-    assert not missing, (
-        f"{yaml_path.relative_to(NS_REPO)}: missing canonical gate toggle(s) "
-        f"{sorted(missing)}.\n"
-        f"Canonical set ({len(CANONICAL_GATE_TOGGLES)}): "
-        f"{sorted(CANONICAL_GATE_TOGGLES)}.\n"
-        f"Add each missing key with `false` default to the YAML + the "
-        f"matching Config dataclass field (per GATE_REGISTRY.md §"
-        f"'Adding a new gate to the canonical schema'). Defaults MUST be "
-        f"`false` to preserve current behaviour (LD-36)."
+    result = check_gate_uniformity(yaml_path)
+    assert result.passed, (
+        f"{yaml_path.relative_to(NS_REPO)}: {result.summary}\n"
+        + "\n".join(result.details)
     )
 
 
