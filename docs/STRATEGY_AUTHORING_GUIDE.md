@@ -1,0 +1,179 @@
+# Strategy Authoring Guide
+
+**Version:** v2 (Phase B) · **Audience:** anyone adding or changing a strategy in the NT-V3 fleet · **Last updated:** 2026-06-08
+
+> **What changed from the old way (v1 → v2).** In Phase A, adding a strategy was a four-step manual ritual — `cp` a folder, hand-edit the YAML, hand-write a Compose overlay, `docker compose up`. Every step could fail silently: a typo'd YAML key was simply ignored, a missing overlay meant the container never started, a wrong strategy-id meant two strategies fought over the same database rows. Phase B replaces three of those four steps with the `ntv3` CLI and makes every remaining step **loud-fail**: a mistake stops you at authoring time with a plain-English message, not three days later in production.
+>
+> This guide describes the system **as it ships at the end of Phase B**. The composition collapse that removes the mixin chain (Phase B.2) and the local hot-reload dev loop (Phase B+) are **not** covered here — they get their own guide revisions (v2.1) when they land.
+
+> **Status (2026-06-08).** This guide documents the **Phase B end-state** of the `ntv3` strategy CLI, assembled from NT-V3 PRs **#58** (`validate`), **#59** (`deploy`), and **#60** (`gen-template`). On a checkout that doesn't yet have all three merged, `validate`/`deploy` are stubs (exit 3) and `gen-template` is not yet a verb. This guide is intended to merge **after** #58/#59/#60 land on `main`.
+
+---
+
+## 1. The mental model: the dataclass is the truth
+
+A strategy's configuration has exactly one source of truth: its **Config class**, a `msgspec.Struct` declared in the strategy's Python module (e.g. `DemoStrategyConfig`). The YAML file does not define what settings exist — it only supplies *values* for fields the Config already declares.
+
+Two consequences follow, and they are the heart of the v2 model:
+
+1. **`forbid_unknown_fields=True`.** Fleet Configs should set this, and a CI gate enforces it (§4, check 4). If a YAML key does not match a declared field, the strategy refuses to boot with a clear error naming the offending key — a typo can no longer be silently ignored. (Enforced both at runtime by NautilusTrader and at merge time by the gate.)
+
+   > **Known gap (2026-06-08).** The demo template's `DemoStrategyConfig` currently ships with `forbid_unknown_fields=False`, so a freshly-scaffolded strategy **fails check 4 until you add `forbid_unknown_fields=True` to its Config class** — make that your first edit. (`DemoStrategyConfig` is also not yet in the CI forbid-coverage gate's target list; closing both is a tracked follow-up.)
+
+2. **The template is generated, never hand-curated.** The canonical config template (`CANONICAL_CONFIG_SUPERSET.yaml`) is the *superset* of every fleet strategy's fields, produced by introspecting the live Config classes. You never hand-edit it; you regenerate it (`ntv3 strategy gen-template`). Each strategy's own YAML is a **subset** of that template — you keep the lines you need and comment out the rest.
+
+If you remember nothing else: **change the dataclass, regenerate the template, point your YAML at the fields that exist.** Everything in this guide is downstream of that.
+
+---
+
+## 2. The fast path — author a new strategy with `ntv3`
+
+This is the supported v2 workflow end to end. Run the commands from the NT-V3 repo root.
+
+### Step 1 — scaffold from the demo template
+
+```bash
+python3 -m ntv3 strategy new --template demo --alias my_alpha --slot S99
+```
+
+This copies `Nautilus_Strategies/strategies/demo_strategy/` into a new slot, substitutes the placeholder identifiers (the camel-cased alias replaces the `DemoStrategy` token — e.g. `DemoStrategy_NT` → `MyAlpha_NT` — plus the strategy-id and directory names), and leaves a **runnable stub**. Use `--dry-run` first to see exactly what would be copied and substituted without writing anything.
+
+- `--alias` is the snake_case logical name (`my_alpha`). It drives directory names, class names, and strategy IDs.
+- `--slot` is the slot label (`S99`). If omitted, it's derived from a leading `s<digits>` prefix in the alias (e.g. `s4_ralli` → `S4`); any alias without that prefix defaults to `S99`.
+- `--strategies-repo` overrides where the `Nautilus_Strategies` repo lives (defaults to `$NTV3_STRATEGIES_REPO`, then `/home/neelesh/Nautilus_Strategies`).
+
+After scaffolding, replace the demo signal-logic methods with your alpha and tune the config YAML.
+
+### Step 2 — validate (operates on an existing overlay)
+
+```bash
+python3 -m ntv3 strategy validate s99-my-alpha   # the overlay stem, not the snake_case alias
+```
+
+This runs the **six authoring checks** (§4) locally — the exact same checks CI runs at merge time, so you get merge feedback at authoring time. It prints one PASS/FAIL line per check; a failing check explains what is wrong and how to fix it. Fix every FAIL before moving on.
+
+> **Heads-up on names.** `new --alias` and `deploy` take the **snake_case logical name** (`my_alpha`). `validate` takes the **overlay stem** — the `strategies.d/<stem>.yml` filename — which `deploy` produces as `<slot>-<alias-with-hyphens>` (e.g. `s99-my-alpha`). They are not the same token. If you want them to match, pin the stem with `deploy --name my-alpha` (§4 below) — overlay/service stems are hyphen-case (no underscores) — then `validate my-alpha`.
+
+> **Ordering note.** `validate` resolves a strategy from its `strategies.d/<stem>.yml` Compose overlay, so it needs that overlay to already exist. `new` (Step 1) writes the strategy *into the strategies repo*, not the overlay — so a **brand-new** scaffold has no overlay yet. Its first validation happens as part of `deploy` (Step 4), which writes the overlay and then re-runs validate as a gate. Standalone `validate <stem>` is what you run to **re-check** a strategy whose overlay already exists (e.g. after editing its Config or YAML). So the runnable order for a fresh strategy is new → edit → deploy (validates) → iterate with validate.
+
+Exit codes: `0` all six passed · `1` at least one check failed (a real problem to fix) · `2` could not run (unknown alias / no overlay, or an artifact would not load).
+
+### Step 3 — keep the template in sync (only if you changed Config fields)
+
+If you added, removed, or renamed a field on any Config class, regenerate the canonical template so it tracks the code:
+
+```bash
+python3 -m ntv3 strategy gen-template          # rewrites CANONICAL_CONFIG_SUPERSET.yaml
+python3 -m ntv3 strategy gen-template --check   # CI-style: exit 1 if the committed file is stale
+```
+
+The template is a generated build artifact — regenerate it wholesale, commit the result, never hand-edit it. CI runs `--check` to guarantee the committed template never drifts from the live Configs. See §5 for how the template is structured.
+
+### Step 4 — deploy to the demo environment
+
+```bash
+python3 -m ntv3 strategy deploy my_alpha            # prepare only: writes the overlay, prints the restart command
+python3 -m ntv3 strategy deploy my_alpha --restart  # prepare AND bring the container up (rate-aware)
+```
+
+`deploy` takes the snake_case alias and writes the `strategies.d/<name>.yml` Compose overlay (stem defaults to `<slot>-<alias-with-hyphens>`, e.g. `s99-my-alpha`; override with `--name`) plus the strategy's log directory, then **re-runs validate as a gate**: if validation fails it rolls back the overlay and stops (unless you pass `--force`). By default it only *prints* the rate-aware restart command — pass `--restart` to actually run it. The strategy registers itself in the database at boot, so deploy performs no database writes. See the Operator Guide §3 for the full deploy contract and flags. `--env live` is refused in Phase B (demo only).
+
+---
+
+## 3. What the demo template gives you
+
+`Nautilus_Strategies/strategies/demo_strategy/` is the canonical, copy-me starting point. It contains:
+
+- **`DemoStrategy_NT.py`** — the strategy class plus its `DemoStrategyConfig` (`msgspec.Struct`). The class mixes in the four shared mixins (§6) in canonical order.
+- **`strategy_config.yaml`** — the operator-editable YAML, organised into labelled sections: `REQUIRED` (the few fields you must change per strategy), `GATE_STACK` (copy verbatim — do not add or remove fields), `RUNTIME`, and `NUI`. Runner-level keys (`strategy_path`, `config_path`, `account`, the `nt:` engine block) sit at the top level; your strategy's own field overrides nest under the `strategy:` block (or `config:` for a couple of strategies — see §5.1).
+- **`README.md`** — the per-strategy notes file.
+
+The rule printed at the top of the demo YAML is the rule for all strategies: **only `REQUIRED` fields change per strategy; copy `GATE_STACK` verbatim.** The gate stack is uniform across the whole fleet by design, and a CI gate enforces it (§4, check 1).
+
+---
+
+## 4. The six authoring checks (what `validate` and CI enforce)
+
+These are the LD-18 authoring gates. The check logic lives in one place — `nui/sdk/strategy_checks.py` — and both `ntv3 strategy validate` and the six CI gate tests call it, so local and CI verdicts can never disagree. Four checks are scoped to the strategy you name; two validate shared fleet infrastructure and are labelled `(fleet-wide)` so a failure there is understood as not specific to your strategy.
+
+| # | Check | Scope | What it enforces |
+|---|---|---|---|
+| 1 | **gate uniformity** | this strategy | The strategy's YAML declares exactly the 15 canonical gate toggles (`g1_enabled`, `g2_enabled`, `g9_enabled`, …) — no more, no fewer. The gate stack is fleet-uniform; this catches a dropped or stray toggle. |
+| 2 | **strategy_id derivation** | this strategy | The strategy ID the overlay/runner uses agrees with the strategy ID the Config derives. A mismatch is how two strategies end up fighting over the same database rows. |
+| 3 | **MRO snapshot** | this strategy | The class's method-resolution order ends in the canonical mixin chain (§6). Catches a mixin added in the wrong order or omitted. |
+| 4 | **forbid_unknown_fields** | this strategy | The Config class declares `forbid_unknown_fields=True`. This is what makes a typo'd YAML key loud-fail instead of being silently ignored. |
+| 5 | **mixin signature snapshot** | fleet-wide | The public signatures of the four shared mixins match the committed snapshot. Catches an accidental change to a shared contract that would ripple across every strategy. |
+| 6 | **DSN-loader uniqueness** | fleet-wide | Every PostgreSQL-touching ops service provisions its database connection string exactly once, from the canonical secret. Catches a service wired to the wrong (or a duplicate) DSN. |
+
+A failing check from `validate` reads like: which check, what is wrong, and the one edit that fixes it. CI fails the same way on the same condition.
+
+---
+
+## 5. The canonical config superset template
+
+`ntv3 strategy gen-template` produces `CANONICAL_CONFIG_SUPERSET.yaml` (committed under `Nautilus_Strategies/strategies/`). It is built by introspecting the live Config classes with NautilusTrader's own native primitive (`msgspec.structs.fields`) — there is no parallel hand-maintained schema to drift out of sync.
+
+The template is organised into **three tiers**, so an author can see at a glance which settings are universal and which are strategy-specific:
+
+1. **Active (uncommented).** Fields declared by **every** strategy that all share the **same** default. These are the safe, copy-verbatim core. They are live YAML.
+2. **Shared-but-divergent (commented).** Fields declared by every strategy but with *different* defaults across strategies. These are commented out with a per-strategy annotation (`# varies by strategy (keep each strategy's own): 0.12=S1; 0.2=S4` — values are rendered with Python `repr`, so string-typed fields appear quoted) so you choose a value deliberately rather than inherit a wrong one. A uniqueness-critical field like a per-strategy ID is here, never in the active tier.
+3. **Strategy-specific (commented).** Fields only some strategies declare. Commented out with a `# used by: …` annotation listing which strategies need them.
+
+To build your strategy's YAML: start from the active core, then uncomment and set the divergent and specific fields your strategy actually uses. Comment out (or delete) the rest. The CI lint (§5.1) then proves every key you kept maps to a real Config field.
+
+### 5.1 The YAML-matches-dataclass lint (T3.c)
+
+A CI gate (`tests/test_yaml_matches_dataclass.py`) asserts that **every key in a strategy's override block is a declared field of that strategy's own Config class.** It is the static, merge-time mirror of the runtime `forbid_unknown_fields` contract — it catches a typo'd or stale key in CI *before* the strategy boots.
+
+The override block is the YAML's `strategy:` key for most strategies, or `config:` for a couple of them. A strategy must carry exactly one of those blocks, not both. If you rename a Config field, update the YAML key in the same PR — the lint will fail otherwise, with a message naming the unknown key and explaining whether it is a typo or a stale rename.
+
+---
+
+## 6. The shared mixin chain (current state in Phase B)
+
+Every fleet strategy composes four shared mixins, in this exact order, ending in NautilusTrader's `Strategy`:
+
+```
+OrderLifecycleMixin → PositionMetadataMixin → SLGateMixin → DailyPnLKillMixin → Strategy
+```
+
+These provide, respectively: order-lifecycle bookkeeping, position metadata persistence, the stop-loss gate, and the daily-PnL kill switch. The MRO-snapshot check (§4, check 3) enforces this order; the mixin-signature check (check 5) freezes their public contracts.
+
+> **Forward note.** Phase B.2 replaces this mixin chain with explicit **composed services** (the "0-mixin" model). That migration is gated behind the B.1 mini-acceptance gate and is **not** part of v2. Until B.2 ships, the four-mixin chain above is the current, enforced reality — author against it. When B.2 lands, this section is rewritten for v2.1.
+
+---
+
+## 7. Migrating an existing strategy (Phase B.2 preview)
+
+Migrating a live strategy to the v2 model is a separate, ceremonial process (the B.2 work), summarised here so authors know it exists:
+
+1. Branch `migrate/<alias>` in `Nautilus_Strategies`.
+2. Generate the migration diff, manually review it, and `validate`.
+3. **Run the parity harness** (`tests/migration/`): the old and new versions of the strategy run against ~30 days of historical data, and every gate decision, entry, exit, and PnL number must match within 1 basis point. If parity fails, the migration does not merge.
+4. Deploy as a `-v2` container on the demo account, soak for one day comparing old vs new, then cut over once equivalence is proven. A `--legacy-on` flag flips back to the old code path instantly if something goes wrong.
+
+The parity harness is the non-negotiable gate. Authoring a brand-new strategy (§2) does not need it; *migrating an existing one* does.
+
+---
+
+## 8. The review discipline (read before you open a PR)
+
+Strategy changes ship under the project's **2×2 review discipline** (`NT-V3/CLAUDE.md §1`): two rounds of code review **and** two rounds of adversarial audit before any push, with a human checkpoint between rounds. A CRITICAL or HIGH audit finding blocks merge; MEDIUM/LOW may be deferred with explicit rationale. Tests passing is not the same as an audit being clean — the audit verifies the tests test the right thing. This exists because a strategy change with passing tests once deadlocked production within 90 seconds (the B.0.2.S6 incident). Do not skip it.
+
+---
+
+## 9. Quick reference
+
+| You want to… | Command |
+|---|---|
+| Scaffold a new strategy | `ntv3 strategy new --template demo --alias <name> --slot <S##>` |
+| See what scaffolding would do, write nothing | `ntv3 strategy new … --dry-run` |
+| Run the six checks locally | `ntv3 strategy validate <overlay-stem>` (e.g. `s99-my-alpha`) |
+| Regenerate the canonical template | `ntv3 strategy gen-template` |
+| Fail if the committed template is stale | `ntv3 strategy gen-template --check` |
+| Write the overlay, print the restart command | `ntv3 strategy deploy <alias>` |
+| Write the overlay and bring the container up | `ntv3 strategy deploy <alias> --restart` |
+
+> Invoke the CLI as `python3 -m ntv3 …` (or `ntv3 …` once installed on PATH).
+
+**Related docs:** Operator Guide (`docs/OPERATOR_GUIDE.md`) for running the fleet · Phase B README (`docs/PHASE_B_README.md`) for the plain-English why · the canonical plan (`docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`) for the full spec · OPS Runbook (`docs/OPS_RUNBOOK_v2.md`) for component failure modes.
