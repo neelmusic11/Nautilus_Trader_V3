@@ -164,6 +164,8 @@ Docs are split into two folders by audience:
 | 0→running in 10 min | [docs/QUICKSTART.md](docs/QUICKSTART.md) |
 | **Binance API key setup** (Demo + Live, HMAC + Ed25519, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
 | **Strategy deployment full reference** (BYOS, overlays, demo↔live) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
+| **Strategy authoring guide v2** (dataclass-as-truth, the `ntv3` CLI, the 6 authoring checks) | [docs/STRATEGY_AUTHORING_GUIDE.md](docs/STRATEGY_AUTHORING_GUIDE.md) |
+| **Operator guide v2** (CLI create/validate/deploy + dashboard observation, safe fleet restart) | [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
 | Day-to-day operator guide | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
 | Production deploy (TLS, HA, sizing) | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
