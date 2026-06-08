@@ -160,24 +160,26 @@ def test_deploy_happy_path_generates_validated_overlay(capsys, cleanup_overlay):
     assert "registers itself" in out
 
 
-def test_deploy_rolls_back_overlay_on_validation_failure(capsys, cleanup_overlay):
-    # demo_strategy fails check #4 (DemoStrategyConfig forbid_unknown_fields=False),
-    # so deploy must roll the overlay back and exit 1.
+def test_deploy_rolls_back_overlay_on_validation_failure(capsys, cleanup_overlay, monkeypatch):
+    # Contract under test: validation fails ⇒ deploy rolls the overlay back and
+    # exits 1. Force the gate to fail, decoupled from which strategy/check fails
+    # (deploy writes the overlay first, then gates on validate).
+    monkeypatch.setattr(deploy_mod.validate_cmd, "run", lambda _ns: 1)
     cleanup_overlay.append("s99-demo-strategy")
     rc = main(["strategy", "deploy", "demo_strategy"])
-    out = capsys.readouterr().out
     err = capsys.readouterr().err
     assert rc == 1
-    assert "FAIL  forbid_unknown_fields" in out
+    assert "removed the generated overlay" in err
     overlay = NT_V3_ROOT_DEFAULT / "strategies.d" / "s99-demo-strategy.yml"
     assert not overlay.exists(), "overlay should have been rolled back on failure"
 
 
-def test_deploy_force_keeps_overlay_despite_validation_failure(capsys, cleanup_overlay):
+def test_deploy_force_keeps_overlay_despite_validation_failure(capsys, cleanup_overlay, monkeypatch):
+    # --force overrides a failing validation: overlay is kept, exit 0.
+    monkeypatch.setattr(deploy_mod.validate_cmd, "run", lambda _ns: 1)
     cleanup_overlay.append("s99-demo-strategy")
     rc = main(["strategy", "deploy", "demo_strategy", "--force"])
     out = capsys.readouterr().out
-    # With --force, a failing validation does not block: exit 0, overlay kept.
     assert rc == 0
     overlay = NT_V3_ROOT_DEFAULT / "strategies.d" / "s99-demo-strategy.yml"
     assert overlay.exists()

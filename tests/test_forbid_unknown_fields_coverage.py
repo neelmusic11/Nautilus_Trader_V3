@@ -52,7 +52,8 @@ from strategies.shared.validate_yamls import import_from_file  # type: ignore  #
 
 # (module relative path under NS_REPO, class name).
 # 10 strategy Configs + 1 dormant S11 Futures variant + 1 shared
-# NUIBridgeConfig = 12 total. Matches NS-side test exactly.
+# NUIBridgeConfig + 1 demo template Config = 13 total. Matches NS-side test
+# exactly.
 COVERAGE_TARGETS: list[tuple[str, str]] = [
     ("strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",
      "VisionDonchianV1C_NTConfig"),
@@ -78,6 +79,11 @@ COVERAGE_TARGETS: list[tuple[str, str]] = [
      "Newstrategy4dcaCTL_NTFuturesConfig"),
     ("strategies/shared/nui_bridge_actor.py",
      "NUIBridgeConfig"),
+    # The demo template Config — the seed `ntv3 strategy new` copies. It must
+    # ship the flag so every fresh scaffold starts compliant (closes the
+    # 2026-06-08 gap: it previously shipped forbid_unknown_fields=False).
+    ("strategies/demo_strategy/DemoStrategy_NT.py",
+     "DemoStrategyConfig"),
 ]
 
 
@@ -102,12 +108,12 @@ def test_config_class_sets_forbid_unknown_fields(mod_rel: str, class_name: str) 
 
 def test_coverage_target_count_matches_fleet_inventory() -> None:
     """Sanity: 10 live strategies + 1 dormant S11 Futures + 1 shared
-    NUIBridgeConfig = 12. If a new Config is added (a new strategy, or
-    a new shared component), this test prompts the developer to add it
-    to COVERAGE_TARGETS in the same PR.
+    NUIBridgeConfig + 1 demo template = 13. If a new Config is added (a new
+    strategy, or a new shared component), this test prompts the developer to
+    add it to COVERAGE_TARGETS in the same PR.
     """
-    assert len(COVERAGE_TARGETS) == 12, (
-        f"Expected 12 coverage targets; have {len(COVERAGE_TARGETS)}. "
+    assert len(COVERAGE_TARGETS) == 13, (
+        f"Expected 13 coverage targets; have {len(COVERAGE_TARGETS)}. "
         f"If a new Config was added, append it to COVERAGE_TARGETS in this "
         f"file AND in the NS-side mirror at "
         f"Nautilus_Strategies/tests/test_forbid_unknown_fields_coverage.py."
