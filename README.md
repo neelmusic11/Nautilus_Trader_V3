@@ -165,6 +165,7 @@ Docs are split into two folders by audience:
 | **Binance API key setup** (Demo + Live, HMAC + Ed25519, common pitfalls) | [docs/BINANCE_API_SETUP.md](docs/BINANCE_API_SETUP.md) |
 | **Strategy deployment full reference** (BYOS, overlays, demo↔live) | [docs/STRATEGY_DEPLOYMENT.md](docs/STRATEGY_DEPLOYMENT.md) |
 | **Strategy authoring guide v2** (dataclass-as-truth, the `ntv3` CLI, the 6 authoring checks) | [docs/STRATEGY_AUTHORING_GUIDE.md](docs/STRATEGY_AUTHORING_GUIDE.md) |
+| Canonical config superset — design (the `gen-template` 3-tier model) | [docs/CANONICAL_CONFIG_SUPERSET_DESIGN.md](docs/CANONICAL_CONFIG_SUPERSET_DESIGN.md) |
 | **Operator guide v2** (CLI create/validate/deploy + dashboard observation, safe fleet restart) | [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md) |
 | Strategy plugin pattern — minimum viable overlay | [strategies.d/README.md](strategies.d/README.md) |
 | Day-to-day operator guide | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
