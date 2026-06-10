@@ -601,6 +601,11 @@ services:
       SIDECAR_SSL_CERTFILE:   "/secrets/sidecar/sidecar_server.crt"
       SIDECAR_SSL_KEYFILE:    "/secrets/sidecar/sidecar_server.key"
       SIDECAR_SSL_CA_CERTS:   "/secrets/sidecar/sidecar_ca.crt"
+      # RC-001: healthcheck.py probes this URL over mTLS. Must be a SAN on
+      # the server cert — production certs drop the localhost SAN (H2), so
+      # localhost would fail TLS hostname verification. The service name is
+      # the cert CN + a SAN and resolves to this container on nautilus-net.
+      SIDECAR_HEALTHCHECK_URL: "https://instrument-provider:8765/health"
     volumes:
       # Sidecar gets the CA cert (to verify clients), server cert+key
       # (to present its own identity), and a dedicated healthcheck cert
@@ -615,9 +620,13 @@ services:
       # H3: use a dedicated healthcheck cert (separate from the strategy
       # client cert) so a compromised sidecar does not gain access to the
       # strategy-fleet credential. Plaintext probes are rejected per §9.6.2.
-      test: ["CMD-SHELL", "curl --silent --fail --cacert /secrets/sidecar/sidecar_ca.crt --cert /secrets/sidecar/sidecar_healthcheck.crt --key /secrets/sidecar/sidecar_healthcheck.key https://localhost:8765/health || exit 1"]
+      # RC-001: probe via healthcheck.py (mTLS GET /health using the
+      # healthcheck cert) instead of curl — curl is not installed in the
+      # python:3.12-slim image, which left this container permanently
+      # unhealthy. healthcheck.py defaults to the cert paths mounted below.
+      test: ["CMD", "python", "/app/healthcheck.py"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       start_period: 10s
       retries: 3
     security_opt:

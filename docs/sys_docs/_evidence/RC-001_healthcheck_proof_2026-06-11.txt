@@ -1,0 +1,16 @@
+RC-001 — instrument-provider healthcheck runtime proof (2026-06-11)
+Fix: ops/instrument_provider/healthcheck.py (mTLS GET /health via requests), wired into Dockerfile HEALTHCHECK + docker-compose.yml. curl probe removed.
+BEFORE: unhealthy, FailingStreak 30210, health log = '/bin/sh: 1: curl: not found'
+----------------------------------------------------------------
+AFTER (post-rebuild + force-recreate):
+Status: healthy FailingStreak: 0
+  log: 0 '' @ 2026-06-11T01:28:12
+----------------------------------------------------------------
+Unit tests: tests/test_rc001_instrument_provider_healthcheck.py — 8 passed
+
+=== FINAL (Round 2, SAN-valid URL) 2026-06-11 ===
+Probe URL: https://instrument-provider:8765/health
+Status=healthy FailingStreak=0
+Unit tests: 10 passed (incl. 2 SAN-consistency guards that catch the C1 localhost regression)
+Audit: R1 adversarial found C1(CRIT)/H1/H2(HIGH) — all closed; R2 adversarial = merge-ready, 0 new CRIT/HIGH/MED.
+Files: ops/instrument_provider/healthcheck.py (new), Dockerfile, docker-compose.yml, tests/test_rc001_instrument_provider_healthcheck.py (new)
