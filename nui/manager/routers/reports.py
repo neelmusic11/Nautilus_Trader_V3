@@ -201,6 +201,32 @@ def get_fills_report(
         raise HTTPException(status_code=500, detail="Fills report failed")
 
 
+def _build_positions_sql(
+    strategy: Optional[str], status: Optional[str], limit: int
+) -> tuple[str, list]:
+    """Build the live_trades positions query (extracted for regression test).
+
+    F-004b: order by ``entry_ts`` (the position-open timestamp). live_trades
+    has only entry_ts/exit_ts/created_ts; the prior ordering referenced a
+    non-existent column, which raised at query time and made GET
+    /reports/positions always return 500. ``NULLS LAST`` keeps any row with a
+    null entry_ts (shouldn't occur for open positions) off the top.
+    """
+    sql = "SELECT * FROM live_trades WHERE 1=1"
+    params: list = []
+    if strategy:
+        sql += " AND strategy_id = %s"
+        params.append(strategy)
+    if status:
+        sql += " AND status = %s"
+        params.append(status.lower())
+    # id DESC tiebreaker → total, stable ordering for equal entry_ts (matches
+    # the fleet convention in nui/sdk/pg_healer.py).
+    sql += " ORDER BY entry_ts DESC NULLS LAST, id DESC LIMIT %s"
+    params.append(limit)
+    return sql, params
+
+
 @router.get("/reports/positions")
 def get_positions_report(
     strategy: Optional[str] = Query(default=None),
@@ -218,16 +244,7 @@ def get_positions_report(
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = "SELECT * FROM live_trades WHERE 1=1"
-                params: list = []
-                if strategy:
-                    sql += " AND strategy_id = %s"
-                    params.append(strategy)
-                if status:
-                    sql += " AND status = %s"
-                    params.append(status.lower())
-                sql += " ORDER BY opened_at DESC LIMIT %s"
-                params.append(limit)
+                sql, params = _build_positions_sql(strategy, status, limit)
                 cur.execute(sql, params)
                 rows = cur.fetchall()
         return {"positions": [dict(r) for r in rows]}
