@@ -24,7 +24,16 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # Post-baseline, schema changes ship as Alembic migrations only; this count
 # is FROZEN. Bump only if a new init file is consciously added (rare; per
 # A2.T3 design init files are FROZEN after baseline).
-EXPECTED_COUNT = 37
+#
+# RC-002 (2026-06-11): bumped 37 -> 38. The +1 is
+# 36_nui_commands_status_check.sql, added in PR #18 (a3-t5-beta, commit
+# e8dc535) when the fleet canonicalised on nui_commands; the count was not
+# bumped at the time, leaving this gate red. Numbering legitimately SKIPS
+# 37: commit b0c414d ("rebase init 36/37 -> 38/39 per A3.T5 Option A")
+# renumbered the prior 36/37 files to 38/39, so no 37_*.sql exists by
+# design — it was renamed, not lost (verified in git history). The gate is
+# back to truthfully matching the 38 files on disk.
+EXPECTED_COUNT = 38
 
 
 def test_init_file_count_matches_expected() -> None:
