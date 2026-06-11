@@ -59,8 +59,8 @@ BEGIN
         'data',        _data
     );
 
-    INSERT INTO strategy_events (strategy_id, event_type, payload, ts)
-    VALUES (NEW.strategy_id, 'TRADE_ENTRY', _env, _ts);
+    INSERT INTO events (category, type, strategy_id, payload, ts)
+    VALUES ('strategy', 'TRADE_ENTRY', NEW.strategy_id, _env, to_timestamp(_ts));
 
     RETURN NEW;
 END;
@@ -114,8 +114,8 @@ BEGIN
         'data',        _data
     );
 
-    INSERT INTO strategy_events (strategy_id, event_type, payload, ts)
-    VALUES (NEW.strategy_id, 'TRADE_EXIT', _env, _ts);
+    INSERT INTO events (category, type, strategy_id, payload, ts)
+    VALUES ('strategy', 'TRADE_EXIT', NEW.strategy_id, _env, to_timestamp(_ts));
 
     RETURN NEW;
 END;
@@ -163,8 +163,8 @@ BEGIN
         'data',        _data
     );
 
-    INSERT INTO strategy_events (strategy_id, event_type, payload, ts)
-    VALUES (NEW.strategy_id, 'CIRCUIT_BREAKER', _env, _ts);
+    INSERT INTO events (category, type, strategy_id, payload, ts)
+    VALUES ('strategy', 'CIRCUIT_BREAKER', NEW.strategy_id, _env, to_timestamp(_ts));
 
     RETURN NEW;
 END;
@@ -209,8 +209,8 @@ BEGIN
         'data',        _data
     );
 
-    INSERT INTO strategy_events (strategy_id, event_type, payload, ts)
-    VALUES (NEW.strategy_id, 'CIRCUIT_BREAKER_RECOVERED', _env, _ts);
+    INSERT INTO events (category, type, strategy_id, payload, ts)
+    VALUES ('strategy', 'CIRCUIT_BREAKER_RECOVERED', NEW.strategy_id, _env, to_timestamp(_ts));
 
     RETURN NEW;
 END;
@@ -221,4 +221,4 @@ CREATE TRIGGER trg_risk_state_cb_recovered
     AFTER UPDATE ON risk_state
     FOR EACH ROW EXECUTE FUNCTION notify_circuit_breaker_recovered();
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('15_event_triggers.sql', '2c630754f473d4656eb85caa67acd451') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('15_event_triggers.sql', '4304f35527ee2734c4bdf23f1398b414') ON CONFLICT DO NOTHING;
