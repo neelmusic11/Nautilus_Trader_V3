@@ -84,6 +84,29 @@ LOW-MEDIUM: write-sites are concentrated (~12, mostly 1/table); backfill is smal
 that audit first. The stateful tables (notification_events, command_log) are
 deliberately excluded, which removes the trickiest cases.
 
+## 5a. SCOPING FINDING (2026-06-11) — S3 is FLEET-WIDE, fold into Re-Arm
+
+The 11 tables' writers are NOT manager-contained — they span **strategy code**
+(`Nautilus_Strategies/strategies/shared/nui_bridge_actor.py`,
+`strategies/_binance_error_classifier.py`, `nui/sdk/client.py` shared SDK), the
+**manager** (`regime_timeline.py`, `routers/diagnostics.py`, `background.py`, …),
+and the **telegram-relay** (`ops/telegram-relay/pg_subscriber.py`). So the clean
+write-path rewrite (→ `log_event()`) touches **two repos + 3 services** and needs
+strategy/manager/relay image rebuilds — which, with the fleet in blackout, can only
+be validated at restart.
+
+**Conclusion: execute S3's write-path change AS PART OF the Re-Arm fleet rebuild**
+(when all images rebuild + the fleet restarts anyway), not as a standalone live
+migration now. The additive DB half (create `events` + backfill + read-side via
+compat views) could land earlier, but the value comes from the coordinated cutover.
+Same applies to **S5 (namespace nautilus)** — it's a `PostgresCacheDatabase` config
+change the engine applies on restart, so it also rides Re-Arm.
+
+DB-only alternative if a standalone reduction is wanted before Re-Arm: replace each
+old table with a compat VIEW over `events` + an INSTEAD OF INSERT trigger (zero code
+change) — but 11 view+trigger reconstructions are their own complexity and error
+surface; not recommended over the clean cutover-at-Re-Arm.
+
 ## 6. Return to track
 S3 is a dedicated-session unit; it does not block M5/Re-Arm and is not blocked by them
 (disjoint surface). On completion, resume pointer stays `00_INDEX.md` → M5. Next
