@@ -70,8 +70,8 @@ single验证 event for everything staged. Update this manifest as items land.
 | P-1 | Fresh `initdb` replays clean (Plan 13) | ✅ DONE (branch `redesign-db-cleanup-plan13-14`) |
 | P-2 | Manager image rebuildable + boots (dsn-import fix) | ✅ DONE (same branch) |
 | P-3 | Pin image bases (Dockerfile `FROM …` + compose redis/proxy) by `@sha256` digest | ✅ DONE (same branch; 15 sites — see `14d_BASE_IMAGE_PINS.md`) |
-| P-4 | `pgbackrest stanza-create` + full backup post-wipe in the runbook | ☐ TODO (Plan 13 §5 / edge F8) |
-| P-5 | Per-carried-table column diff before any data carry | ☐ TODO (Plan 13 §5) |
+| P-4 | `pgbackrest stanza-create` + full backup post-wipe in the runbook | ✅ DONE (runbook ready — see "P-4 RUNBOOK" below; F8/F12) |
+| P-5 | Per-carried-table column diff before any data carry | ✅ DONE (`scripts/rearm-carried-table-column-diff.sh`; live==fresh for all 4 carried tables 2026-06-11; exit-1 drift path proven; F10) |
 | P-6 | Fresh pre-wipe backup at Re-Arm time | ☐ (have `backups/pre_rearm_20260611_141600Z.dump`; re-take at Re-Arm) |
 
 ### Staged changes to VERIFY during Re-Arm (code-complete, not yet runtime-proven)
@@ -96,3 +96,56 @@ tables are recreated by the engine on strategy boot. So the Re-Arm DB sequence i
 wipe → fresh `initdb` (corrected, replays clean) → carry market data → start
 platform → **fleet restart recreates nautilus tables + applies staged code** →
 verify the whole staged batch. S3/S5 write-path code rides this restart.
+
+### P-4 RUNBOOK — pgbackrest re-stanza + first backup after the wipe (edge F8/F12)
+
+**Why (F8, CRITICAL):** a fresh `initdb` mints a NEW PostgreSQL *system identifier*.
+The existing pgbackrest stanza `nt-v3` in the repo (`./data/pgbackrest-repo`,
+backups from 2026-05-31 — verified present) is bound to the OLD system-id, so after
+the wipe: (a) those backups CANNOT restore the new cluster, and (b) `archive-push`
+of the new cluster's WAL will FAIL on the system-id mismatch — i.e. **ZERO PITR
+coverage** until the stanza is re-created and a fresh full backup is taken. The only
+recovery in that window is the **pre-wipe filesystem copy of PGDATA** (F12 rollback
+artifact — NOT a pgbackrest backup, which would land under the old system-id).
+
+Facts (verified 2026-06-11): stanza `nt-v3`; pgbackrest runs IN `nt-v3-postgres` as
+OS user `postgres` (peer auth, `pg1-user=postgres`, control DB `postgres`); config
+mounted `./postgres/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro`; repo host
+`./data/pgbackrest-repo` → `/var/lib/pgbackrest`; backups invoked
+`docker exec -u postgres nt-v3-postgres pgbackrest --stanza=nt-v3 …`.
+
+**Step P4a — BEFORE the wipe (preserve the old repo as a safety net).**
+The pre-wipe filesystem PGDATA copy is the primary rollback artifact (§A3 P4). Also
+move the OLD pgbackrest repo aside intact so the old cluster stays restorable during
+the rollback window AND the new cluster starts on a clean repo (avoids stanza-delete
+footguns):
+```bash
+# fleet already down + PG stopped at this point in the §A3 sequence
+mv ./data/pgbackrest-repo ./data/pgbackrest-repo.pre-rearm   # preserve old-system-id backups
+mkdir -p ./data/pgbackrest-repo                              # fresh empty repo for the new cluster
+# (host-dir owner/mode handled by scripts/setup-host-dirs.sh — repo dir is postgres-owned)
+```
+Rationale: starting on an EMPTY repo + `stanza-create` is cleaner and safer than
+`stanza-delete --force` on the populated repo (no risk to the preserved old backups,
+no stop/--force ordering hazard). `pgbackrest-repo.pre-rearm` is deleted only after
+the post-Re-Arm soak, alongside the OLD PGDATA dir.
+
+**Step P4b — AFTER fresh initdb + platform up + boot gates pass (new system-id live).**
+Run in order; do not arm any strategy for trading until P4b completes:
+```bash
+PG=nt-v3-postgres
+docker exec -u postgres $PG pgbackrest --stanza=nt-v3 stanza-create   # binds repo to NEW system-id
+docker exec -u postgres $PG pgbackrest --stanza=nt-v3 check           # verifies archive_command + config round-trip
+docker exec -u postgres $PG pgbackrest --stanza=nt-v3 backup --type=full   # FIRST PITR baseline of the new cluster
+docker exec -u postgres $PG pgbackrest --stanza=nt-v3 info            # confirm: one full backup, new system-id, wal min==max fresh
+```
+**Acceptance:** `info` shows exactly one new full backup dated at Re-Arm time and a
+WAL range that starts at the new cluster's first segment; `check` exits 0. Only then
+is PITR coverage restored. (If the empty-repo approach is not used, the equivalent is
+`stanza-delete --force` → `stanza-create` → `check` → `backup --type=full`, with PG
+archiving stopped via `pgbackrest --stanza=nt-v3 stop` first; the move-aside path
+above is preferred.)
+
+**Where this sits in §A3:** insert P4b between "post-wipe boot gates pass" and
+"sequential evidence-captured restarts" — backups must exist before any strategy
+writes trading-state to the new volume.
