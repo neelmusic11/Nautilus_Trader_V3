@@ -54,3 +54,43 @@ M0 Blackout+Capture → **M1 Make gates real** (RC-001, RC-002, F-004b, RC-003, 
 
 ---
 
+
+---
+
+## §A5 — RE-ARM STAGING MANIFEST (operator strategy: stage-before-Re-Arm)
+
+**Strategy (2026-06-11):** accumulate as many changes as possible BEFORE Re-Arm —
+code-complete + on branches, NOT live-applied — so the whole batch is checked +
+verified together DURING the Re-Arm fleet rebuild + restart. Re-Arm becomes the
+single验证 event for everything staged. Update this manifest as items land.
+
+### Prereqs to Re-Arm (gating the §A3 sequence)
+| # | Prereq | Status |
+|---|---|---|
+| P-1 | Fresh `initdb` replays clean (Plan 13) | ✅ DONE (branch `redesign-db-cleanup-plan13-14`) |
+| P-2 | Manager image rebuildable + boots (dsn-import fix) | ✅ DONE (same branch) |
+| P-3 | Pin image bases (Dockerfile `FROM postgres:16-alpine` etc.) | ☐ TODO (Plan 13 §5 / edge F7) |
+| P-4 | `pgbackrest stanza-create` + full backup post-wipe in the runbook | ☐ TODO (Plan 13 §5 / edge F8) |
+| P-5 | Per-carried-table column diff before any data carry | ☐ TODO (Plan 13 §5) |
+| P-6 | Fresh pre-wipe backup at Re-Arm time | ☐ (have `backups/pre_rearm_20260611_141600Z.dump`; re-take at Re-Arm) |
+
+### Staged changes to VERIFY during Re-Arm (code-complete, not yet runtime-proven)
+| Item | What lands at Re-Arm | Source |
+|---|---|---|
+| M2 RC-004/RC-005 | S4 recon-health + structured health soak | NS branches (◐) |
+| M2 F-002 | `risk_state_persistence_enabled` flip + restart-persist | NS (◐) |
+| M2 F-001 | portfolio_stats upsert → 7.8M→~8k row collapse (live) | NT-V3 (◐) |
+| M2 F-003 | atomic command claim end-to-end NOTIFY soak | NT-V3/NS (◐) |
+| M3 F-005/F-006 | query indexes + nightly retention (init 41/42 applied on fresh DB) | NT-V3 (◐) |
+| M4 B-003/B-004 | gate-truth class cross-check + live v1/v2 parity run | NT-V3 (◐) |
+| Plan 14 S2 | 8 dead tables stay dropped on the fresh DB (alembic `002`) | ✅ live + branch |
+| **Plan 14 S3** | events unification write-path (11→1) — **build code-complete BEFORE Re-Arm** | 14b (design done; code TODO) |
+| **Plan 14 S5** | nautilus → `nautilus.*` schema (engine config; applied on restart) | 14a §1d (TODO) |
+| Plan 14 S4 | capital_pool_config → capital_pool | 14a §1c (TODO) |
+
+### Re-Arm DB build (revised per Plan 14 finding)
+A fresh `initdb` produces only OUR 57 (now 56 after S2) tables; the ~30 nautilus
+tables are recreated by the engine on strategy boot. So the Re-Arm DB sequence is:
+wipe → fresh `initdb` (corrected, replays clean) → carry market data → start
+platform → **fleet restart recreates nautilus tables + applies staged code** →
+verify the whole staged batch. S3/S5 write-path code rides this restart.
