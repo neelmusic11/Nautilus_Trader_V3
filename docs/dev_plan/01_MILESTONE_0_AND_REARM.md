@@ -85,7 +85,8 @@ single验证 event for everything staged. Update this manifest as items land.
 | M4 B-003/B-004 | gate-truth class cross-check + live v1/v2 parity run | NT-V3 (◐) |
 | P-3 base pins | all images rebuild from `@sha256`-pinned bases (byte-identical) | ✅ branch (`14d`) |
 | Plan 14 S2 | 8 dead tables stay dropped on the fresh DB (alembic `002`) | ✅ live + branch |
-| **Plan 14 S3** | events unification write-path (11→1) — **build code-complete BEFORE Re-Arm** | 14b (design done; code TODO) |
+| **Plan 14 S3 additive** | unified `events` table + `log_event()` build clean on fresh initdb; NOTIFY contract preserved | ✅ branch (`5245fc8`; replay-proven) |
+| **Plan 14 S3 cutover** | repoint 16 writers + 6 readers → `events`, backfill 5 tables, drop 11 sources + 3 triggers — **fleet-coupled, lands AT Re-Arm**; gates A2/B2/E1 (`14b §7h`) | 14b §7g (design done; cutover code TODO) |
 | **Plan 14 S5** | nautilus → `nautilus.*` schema (engine config; applied on restart) | 14a §1d (TODO) |
 | Plan 14 S4 | capital_pool_config → capital_pool | 14a §1c (TODO) |
 
