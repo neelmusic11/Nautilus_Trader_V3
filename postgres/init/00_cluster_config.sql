@@ -12,6 +12,27 @@
 -- pile-up that froze the cluster on 2026-05-09 cannot recur even if every
 -- other layer's safety net fails.
 
+-- ─── Ledger bootstrap (Plan 13 — collation-robust) ────────────────────────
+-- The schema_migrations ledger is canonically defined+owned by
+-- 00a_schema_migrations.sql. But EVERY init file (this one included) appends a
+-- tail `INSERT INTO schema_migrations(...)`, and the postgres entrypoint globs
+-- /docker-entrypoint-initdb.d/* in BYTE order on the alpine/musl base image
+-- (`_`=0x5F < `a`=0x61), so THIS file (00_cluster_config.sql) runs BEFORE
+-- 00a_schema_migrations.sql under ON_ERROR_STOP=1 → the tail INSERT below would
+-- hit a missing table (42P01) and abort the whole init (proven 2026-06-11 Re-Arm
+-- rehearsal; regression of the 2026-05-29 finding #6). We therefore create the
+-- ledger here, idempotently, so it exists before the first tail INSERT under
+-- EITHER collation: under musl this file wins and creates it; under glibc 00a
+-- sorts first and creates it, and this IF NOT EXISTS is a harmless no-op. The
+-- column set below MUST stay byte-identical to 00a's (enforced by
+-- tests/test_initdb_bootstrap_invariants.py).
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    filename     TEXT PRIMARY KEY,
+    checksum     TEXT NOT NULL,
+    applied_ts   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    applied_by   TEXT NOT NULL DEFAULT CURRENT_USER
+);
+
 -- ─── Cluster-wide auto-killers ────────────────────────────────────────────
 ALTER SYSTEM SET idle_in_transaction_session_timeout = '5min';
 ALTER SYSTEM SET log_lock_waits = on;
@@ -64,4 +85,4 @@ ALTER ROLE backup_user SET lock_timeout      = '120s';
 -- SELECT rolname, rolconfig FROM pg_roles WHERE rolname IN
 --   ('nt_trading_ops','strategy_user','backup_user');
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('00_cluster_config.sql', '48e33814124acdec31648d5599e6c1be') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('00_cluster_config.sql', 'fc6ac0a9287d3bef688caa1f6078c4b7') ON CONFLICT DO NOTHING;
