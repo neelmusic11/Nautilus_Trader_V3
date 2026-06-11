@@ -297,7 +297,10 @@ def _init_pg_conn():
         log.debug("[PG-NUI] psycopg2 not installed — Phase 7 PG endpoints disabled")
         return None
 
-    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    try:
+        from nui.manager.dsn import resolve_dsn_or_none  # package topology (AUD-025)
+    except ImportError:
+        from dsn import resolve_dsn_or_none  # bare-script topology (legacy ops containers)
     dsn = resolve_dsn_or_none("trading_ops")
 
     if not dsn:
@@ -328,7 +331,10 @@ def _init_pg_conn_from_kind(
         log.debug(f"{label} psycopg2 not installed — PG endpoints disabled")
         return None
 
-    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    try:
+        from nui.manager.dsn import resolve_dsn_or_none  # package topology (AUD-025)
+    except ImportError:
+        from dsn import resolve_dsn_or_none  # bare-script topology (legacy ops containers)
     dsn = resolve_dsn_or_none(kind)
 
     if not dsn:

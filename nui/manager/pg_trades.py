@@ -44,7 +44,10 @@ _conn = None
 def _read_dsn() -> str | None:
     """Thin wrapper around the canonical resolver (AUD-025).
     Returns None on miss to preserve graceful-degrade semantics."""
-    from dsn import resolve_dsn_or_none  # local import keeps module import cheap
+    try:
+        from nui.manager.dsn import resolve_dsn_or_none  # package topology (AUD-025)
+    except ImportError:
+        from dsn import resolve_dsn_or_none  # bare-script topology fallback
     return resolve_dsn_or_none("trading_ops")
 
 

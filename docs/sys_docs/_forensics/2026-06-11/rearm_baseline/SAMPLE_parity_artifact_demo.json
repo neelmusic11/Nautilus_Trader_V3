@@ -1,0 +1,38 @@
+{
+  "alias": "demo-self-parity",
+  "command": "ParityRunner(DemoParityStrategy) x2 -> assert_ld22_equality",
+  "data_range": "2 symbols x 3 days x 5m (synthetic catalog tests/migration/data)",
+  "deltas": {
+    "entry_events_match": true,
+    "equity_drift": 0.0,
+    "equity_drift_bp": 0.0,
+    "exit_events_match": true,
+    "gate_decisions_match": true,
+    "realised_pnl_drift": 0.0,
+    "unrealised_pnl_drift": 0.0
+  },
+  "ld22_failure_reason": "",
+  "ld22_pass": true,
+  "schema": "ntv3.parity_artifact.v1",
+  "tolerance_bp": 1.0,
+  "v1": {
+    "entry_events_count": 0,
+    "exit_events_count": 0,
+    "final_equity": 400.0,
+    "gate_decisions_count": 1728,
+    "gate_decisions_sha256_16": "9774da94305175a7",
+    "realised_pnl": 0.0,
+    "starting_balance_usdt": 400.0,
+    "unrealised_pnl": 0.0
+  },
+  "v2": {
+    "entry_events_count": 0,
+    "exit_events_count": 0,
+    "final_equity": 400.0,
+    "gate_decisions_count": 1728,
+    "gate_decisions_sha256_16": "9774da94305175a7",
+    "realised_pnl": 0.0,
+    "starting_balance_usdt": 400.0,
+    "unrealised_pnl": 0.0
+  }
+}

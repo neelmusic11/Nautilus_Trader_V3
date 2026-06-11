@@ -1,0 +1,10 @@
+=== 6. open positions + live_trades summary (account-reset baseline) ===
+live_trades|reconciled_closed|80
+live_trades|open|5
+ERROR:  operator does not exist: text <> integer
+LINE 1: ...t, count(*) total, count(*) FILTER (WHERE quantity<>0) open_...
+                                                             ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+position_rows=87
+ns4dca_ctl_binance_nt|4
+s4_ralli_v1_binance_nt|1

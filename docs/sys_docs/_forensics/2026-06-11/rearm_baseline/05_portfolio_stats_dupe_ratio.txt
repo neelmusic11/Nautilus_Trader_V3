@@ -1,0 +1,2 @@
+=== 5. portfolio_stats disk-bomb: rows vs DISTINCT key (F-001 upsert target) ===
+7813988|8200

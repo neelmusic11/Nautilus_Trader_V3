@@ -1,0 +1,53 @@
+Runtime-test evidence — nautilus-gated deferred tests run in-image (2026-06-11)
+================================================================================
+These tests were deferred to Re-Arm ONLY because the offline `myenv` lacks
+nautilus_trader/msgspec/pydantic. They were executed inside the strategy image
+WITHOUT any destructive action (read-only of repo + NS, no PG writes, no fleet
+restart). This is a non-destructive runtime proof.
+
+Test image (throwaway, derived once):
+  FROM nt-v3-nautilus-runner:latest   (nautilus 1.224.0, msgspec 0.21.1)
+  + apt-get install git
+  + pip install pytest pydantic pyyaml
+  tag: nt-v3-nautilus-runner-test:latest
+
+Common run env (identity host-path mounts so absolute paths in overlays resolve):
+  -v /home/neelesh/NT-V3:/home/neelesh/NT-V3
+  -v /home/neelesh/Nautilus_Strategies:/home/neelesh/Nautilus_Strategies
+  -v /home/neelesh/.bashrc:/home/neelesh/.bashrc:ro
+  -w /home/neelesh/NT-V3
+  -e PYTHONPATH=/home/neelesh/NT-V3:/home/neelesh/Nautilus_Strategies/strategies
+  -e NT_V3_NS_STRATEGIES_DIR=/home/neelesh/Nautilus_Strategies/strategies
+  -e NTV3_STRATEGIES_REPO=/home/neelesh/Nautilus_Strategies
+  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*'
+  --entrypoint python ... -m pytest <targets> -q
+
+--------------------------------------------------------------------------------
+RESULT 1 — migration parity suite (B-004 runtime half)
+  target: tests/migration/
+  RESULT: 28 passed in 1.44s
+  Proves: ParityRunner drives a strategy through NT-core BacktestEngine against
+  the synthetic catalog, produces a ParityTrace, assert_ld22_equality holds on
+  self-parity (zero drift), and build_parity_artifact/write_parity_artifact emit
+  the json+md artifact. The demo self-parity gate (test_demo_strategy_parity.py)
+  is green: same code + same data -> identical traces.
+
+RESULT 2 — ntv3 CLI + B-002 Settings + B-003 gate-truth + SDK settings
+  target: tests/test_ntv3_cli_validate.py tests/test_ntv3_cli_deploy.py
+          tests/test_ntv3_cli.py tests/test_ntv3_cli_gen_template.py
+          tests/test_b002_settings_load_bearing.py tests/test_b003_gate_truth.py
+          tests/test_sdk_settings.py
+  RESULT: 91 passed in 2.19s
+  Proves: gen-template (msgspec DemoStrategyConfig superset render, git-tracked
+  fleet-set discovery), validate (6-check lint), deploy (overlay render +
+  rollback + injection guards), and B-002 Settings.strategies_repo being
+  load-bearing for ntv3 strategy new/gen-template repo resolution — all under
+  real msgspec + pydantic.
+
+NOTE on the 1 transient failure during bring-up (now green):
+  test_deploy_rejects_config_traversal asserts a "../../.bashrc" --config is
+  rejected with "not under <repo>". That rejection only fires if the resolved
+  path EXISTS; with /home/neelesh/.bashrc not mounted the code instead returned
+  the (also-correct) "could not find" path. Mounting .bashrc:ro made it green,
+  confirming the code is correct and the earlier miss was a missing-host-file
+  test-fixture artifact, not a regression.
