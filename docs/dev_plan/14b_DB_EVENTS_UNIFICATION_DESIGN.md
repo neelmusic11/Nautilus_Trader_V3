@@ -221,3 +221,40 @@ land without them:
   `idx_events_created_at` index supports it; per-`category` windows map cleanly).
   Cutover gate must fail if `events` is a writer target while the prune lacks an
   `events` DELETE.
+
+---
+
+## 8. CUTOVER CONTRACT — per-category field mapping (authoritative, 2026-06-11)
+
+The exact map every repointed writer/reader/index/NOTIFY follows. `events` columns:
+`category` (required), `type`, `strategy_id`, `instrument_id`, `severity`, `payload`
+(JSONB; everything else), `ts` (event time). Source columns NOT mapped to a top-level
+`events` column go into `payload`. Verified vs live `information_schema.columns`.
+
+| source (rows) | category | type ← | strategy_id ← | instrument_id ← | payload {…} | NOTIFY |
+|---|---|---|---|---|---|---|
+| `strategy_events` (492) | `strategy` | `event_type` | `strategy_id` | – | the EXISTING `payload` (already the full relay envelope) — kept verbatim | **yes** (forward payload) |
+| `nui_strategy_events` (272) | `nui_strategy` | `event` | `strategy_id` | – | `{detail}` | no |
+| `component_state_log` (468) | `component_state` | `state` | – | – | `{trader_id, component_id, component_type, ts_event, ts_init}` | no |
+| `regime_log` (12) | `regime` | `state` | `strategy_id` | – | `{long_mult, short_mult, trigger_reason}` | no |
+| `cache_integrity_log` (645) | `cache_integrity` | `check_type` | `strategy_id` | – | `{result, details, ts_checked}` | no |
+| `signal_events` (0) | `signal` | `signal_type` | `strategy_id` | `instrument_id` | FULL envelope `{type:'SIGNAL_EVENT', strategy_id, signal_type, signal_name, signal_value, instrument_id, ts}` (A2) | **yes** |
+| `reconciliation_events` (0) | `reconciliation` | `event_type` | `strategy_id` | `instrument_id` | FULL envelope `{type:'RECONCILIATION_EVENT', strategy_id, instrument_id, event_type, side, quantity, reason, ts}` + `before_state`/`after_state` (A2) | **yes** |
+| `position_check_events` (0) | `position_check` | `action_taken` | `strategy_id` | `instrument_id` | `{cached_qty, venue_qty, discrepancy}` | no |
+| `instrument_status_log` (0) | `instrument_status` | `action` | – | `instrument_id` | `{reason, trading_event, is_trading, is_quoting}` | no |
+| `timestamp_audit_log` (0) | `timestamp_audit` | `event_type` | – | – | `{source, original_ts, parsed_ts, description}` | no |
+| `health_events` (0, no writer) | `health` | `event_type` | `strategy_id` | – | `{detail, resolved_ts}` | n/a (no writer to repoint) |
+
+Reader rewrites (the 6 endpoints) follow the inverse:
+- `/component-states`, `/component-health` (DISTINCT ON `component_id`): `FROM events
+  WHERE category='component_state'`, read `component_id`/`state` from `payload->>…` /
+  `type`. **Needs gate B2 index** `(category, (payload->>'component_id'), ts DESC)`.
+- `/instrument-status`: `WHERE category='instrument_status'`, fields from `payload`.
+- regime widget + `regime_timeline`: `WHERE category='regime' AND strategy_id=…`,
+  `long_mult`/`short_mult`/`trigger_reason` from `payload`, `state` from `type`.
+
+`ts`: app writers pass an aware `datetime` (or omit → DEFAULT now()); the relay
+envelope inside `payload` keeps its own epoch `ts` for the 3 NOTIFY categories.
+NO BACKFILL: Re-Arm wipes → the 11 sources start empty → `events` starts empty →
+writers fill it fresh. (The 14b §3 backfill step was for an in-place live migration,
+which is NOT the path; event/log telemetry resets at Re-Arm like the demo account.)
