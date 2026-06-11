@@ -33,7 +33,11 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # renumbered the prior 36/37 files to 38/39, so no 37_*.sql exists by
 # design — it was renamed, not lost (verified in git history). The gate is
 # back to truthfully matching the 38 files on disk.
-EXPECTED_COUNT = 38
+#
+# 2026-06-11 (F-001): +1 → 39. Added 40_portfolio_stats_covering_indexes.sql
+# (the portfolio_stats upsert-key + covering indexes that bound the disk-bomb).
+# Numbering continues 39 → 40 (the 37 gap from b0c414d remains by design).
+EXPECTED_COUNT = 39
 
 
 def test_init_file_count_matches_expected() -> None:
