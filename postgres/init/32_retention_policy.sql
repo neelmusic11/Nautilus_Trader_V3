@@ -25,8 +25,26 @@
 --   order_events       created_at  < now() - 180 days  (cold-tier first)
 --   live_trades        exit_ts     < now() - 365 days  (closed status only;
 --                                                       cold-tier first)
---   portfolio_stats    NEVER (persistent — user override 2026-04-30)
+--   portfolio_stats    NEVER (persistent — user override 2026-04-30; bounded to
+--                      one row per stat by F-001 upsert, so retention moot)
 --   reconciliation_log <retain TBD; investigate F-8 silence first>
+--
+-- Operational/log tables (F-006, 2026-06-11) — NOT cold-archived, so they are
+-- pruned directly by age (no verify-before-destroy gate). The runtime
+-- authoritative policy is the SQL function prune_operational_logs() in
+-- 42_operational_log_retention.sql, scheduled nightly at 05:45 UTC in
+-- postgres/scheduler/crontab. Conservative default windows (operator-tunable
+-- via the function's parameters / the cron line):
+--   equity_snapshots    ts (epoch)        < now() - 90 days
+--   notification_events created_at (epoch)< now() - 90 days
+--   strategy_events     created_at (tz)   < now() - 7 days
+--   nui_strategy_events ts (epoch)        < now() - 30 days
+--   component_state_log created_at (tz)   < now() - 30 days
+--   nui_commands        completed_at(epoch)< now() - 30 days  (status IN
+--                       ('done','failed') ONLY — pending/processing NEVER pruned)
+--   nui_audit_log       EXCLUDED — immutable/hash-chained (35_audit_log_immutability:
+--                       REVOKE ALL from nt_trading_ops); pruning is a separate
+--                       compliance decision, not routine retention.
 --
 -- WS-3 Phase 1 forward-dep:
 --   When CachePostgresDatabase is enabled, NT-core creates:
@@ -39,4 +57,4 @@
 --
 -- ============================================================================
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('32_retention_policy.sql', '065dd9dca147f0fa9bf61b03510ab872') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('32_retention_policy.sql', 'ddcd6e84d2f87cda9d317b3572616d71') ON CONFLICT DO NOTHING;

@@ -39,7 +39,9 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # Numbering continues 39 → 40 (the 37 gap from b0c414d remains by design).
 # 2026-06-11 (F-005): +1 → 40. Added 41_f005_query_indexes.sql (covering indexes
 # for the candles / candles_5m / funding_rates / nui_commands hot read paths).
-EXPECTED_COUNT = 40
+# 2026-06-11 (F-006): +1 → 41. Added 42_operational_log_retention.sql
+# (prune_operational_logs() for the unbounded operational/log tables).
+EXPECTED_COUNT = 41
 
 
 def test_init_file_count_matches_expected() -> None:
