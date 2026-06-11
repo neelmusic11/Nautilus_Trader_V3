@@ -41,7 +41,9 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # for the candles / candles_5m / funding_rates / nui_commands hot read paths).
 # 2026-06-11 (F-006): +1 → 41. Added 42_operational_log_retention.sql
 # (prune_operational_logs() for the unbounded operational/log tables).
-EXPECTED_COUNT = 41
+# 2026-06-11 (Plan 14 S3): +1 → 42. Added 43_events_unified.sql (the additive
+# unified `events` table; the 11 source tables drop in the Re-Arm cutover).
+EXPECTED_COUNT = 42
 
 
 def test_init_file_count_matches_expected() -> None:

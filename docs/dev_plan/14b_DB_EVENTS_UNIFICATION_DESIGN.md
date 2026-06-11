@@ -112,3 +112,112 @@ S3 is a dedicated-session unit; it does not block M5/Re-Arm and is not blocked b
 (disjoint surface). On completion, resume pointer stays `00_INDEX.md` → M5. Next
 concrete step when S3 is picked up: **inventory the read-sites** for the 11 tables
 (grep `FROM <table>` / endpoint handlers) before writing `003_events_table`.
+
+---
+
+## 7. VERIFIED INVENTORY + REVISED PLAN (2026-06-11) — supersedes §2–§5 specifics
+
+Full two-repo write/read/DDL inventory done (delegated Explore sweep) + verified vs
+the live `nt_trading` DB. The merge is feasible but has two complications the §1–§5
+sketch missed, and one row-count fact that simplifies the schema.
+
+### 7a. Verified facts
+- **Single database.** All 11 tables live in `nt_trading.public` (NOT separate
+  `nautilus`/`trading_ops` databases — those were init-file *grouping* labels). One
+  `events` table with one NOTIFY trigger is therefore feasible. ✅
+- **Row counts (live):** strategy_events 492 · cache_integrity_log 645 ·
+  component_state_log 468 · nui_strategy_events 272 · regime_log 12 · the other 6 = 0.
+  **Total ≈ 1,889 rows, growing slowly.** The high-volume logs (`nui_logs` 10.7k,
+  `notification_events` 2.6k) are deliberately EXCLUDED from the merge.
+
+### 7b. DESIGN REFINEMENT — drop RANGE partitioning (simpler, per "simple robust fast")
+§2 proposed `PARTITION BY RANGE (ts)` + monthly partitions. With ~1,900 slow-growing
+rows that is over-engineering. **Revised: a PLAIN indexed `events` table** + the
+existing F-006 prune extended to it. Same query surface, far less moving machinery.
+Partitioning can be added later iff `events` ever absorbs a high-volume source.
+
+### 7c. COMPLICATION 1 — `strategy_events` is written by 4 PG TRIGGERS, not app code
+`postgres/init/15_event_triggers.sql` has 4 trigger functions that INSERT into
+`strategy_events` on `live_trades`/`risk_state` mutations (TRADE_ENTRY/EXIT,
+CIRCUIT_BREAKER/_RECOVERED). Plus one app writer (`NS/_binance_error_classifier.py`).
+→ Cutover repoints the **trigger bodies** to INSERT into `events` (category
+`'strategy'`), not a `log_event()` call. The app writer goes through `log_event()`.
+
+### 7d. COMPLICATION 2 — the `nautilus_events` NOTIFY contract must be preserved
+The telegram-relay (`ops/telegram-relay/pg_subscriber.py`) LISTENs on channel
+`nautilus_events`. Three source tables NOTIFY it today: `strategy_events`
+(`trg_strategy_event_notify` → `notify_strategy_event()`), `signal_events`
+(`trg_signal_event`), `reconciliation_events` (`trg_reconciliation_event`). The
+relay envelope `{strategy_id, venue, dry_run, event, ts, data}` is **stored whole in
+`strategy_events.payload`**; the trigger just forwards `NEW.payload::text` (truncating
+>7900 B). → The unified `events` table carries **one** NOTIFY trigger that forwards
+`NEW.payload::text` for the categories that today notify (`strategy`, `signal`,
+`reconciliation`), so the relay contract is byte-identical and the 3 old triggers retire.
+
+### 7e. Consolidated writer set (16 → `log_event()` / repointed triggers)
+| writer | table | mechanism |
+|---|---|---|
+| `15_event_triggers.sql` ×4 (trade entry/exit, breaker, breaker-recovered) | strategy_events | **PG trigger** → repoint body to `events` |
+| `NS/_binance_error_classifier.py:205` `_publish_pg()` | strategy_events | app → `log_event()` |
+| `nui/sdk/client.py:477,610` register/unregister | nui_strategy_events | app → `log_event()` |
+| `nui/manager/background.py:59` heartbeat crash | nui_strategy_events | app → `log_event()` |
+| `nui/sdk/pg_trade_writer.py:875` `log_regime()` | regime_log | app → `log_event()` |
+| `NS/nui_bridge_actor.py` ×7 (`_insert_component_state`/`_insert_instrument_status`/`_insert_signal_event`/`_insert_reconciliation_event`/`_insert_position_check_event`/`_insert_timestamp_audit`/`_insert_cache_integrity`) | 7 tables | app → `log_event()` |
+
+### 7f. Consolidated reader set (6 endpoints → query `events`)
+`nui/manager/routers/diagnostics.py` × (component-states :142, component-health :173,
+instrument-status :415, regime widget :315/:324) + `nui/manager/regime_timeline.py:23`.
+Each `FROM <table> WHERE …` becomes `FROM events WHERE category='…' AND …`; former
+table columns read from `payload->>'…'`. Plus `42_operational_log_retention.sql`
+prune (3 tables) → prune `events` by `category`. (Several tables have ZERO readers —
+signal/reconciliation/position_check/timestamp_audit/cache_integrity — pure
+write+NOTIFY; trivial to retire.)
+
+### 7g. Revised staged build order (additive now → cutover at Re-Arm)
+1. **[STAGE NOW] `events` table** — new init file `43_events_unified.sql` (plain table
+   + indexes + the forwarding NOTIFY trigger preserving `nautilus_events`) + rollback +
+   ledger sync + count bump. Offline-proven by `test_initdb_replay`. **Additive** — the
+   11 old tables still exist; Re-Arm builds both until cutover.
+2. **[STAGE NOW] `log_event()` SDK helper** + behavioural test (shadow-table, F-006
+   pattern). The single write path all app writers will call.
+3. **[Re-Arm-coupled] writer cutover** — repoint the 16 writers (4 triggers in SQL +
+   12 app sites in 2 repos) → `events`; behavioural parity per site.
+4. **[Re-Arm-coupled] backfill** the 5 non-empty tables → `events` (idempotent,
+   category-tagged).
+5. **[Re-Arm-coupled] reader cutover** — 6 endpoints + prune → `events`; row-parity.
+6. **[Re-Arm-coupled] drop** the 11 old tables + their 3 NOTIFY triggers
+   (delete-in-same-PR; rollback recreates). Net `public` table count −10 (events is +1).
+
+Steps 1–2 are safe to land on the staging branch now (additive, offline-verified).
+Steps 3–6 rebuild strategy/manager/relay images and can only be validated when the
+fleet restarts → they land in the Re-Arm cutover, exactly as §5a concluded.
+
+### 7h. ADVERSARIAL AUDIT (2026-06-11) — staged foundation + pre-cutover GATES
+Independent audit of the additive files (`43_events_unified.sql`,
+`nui/sdk/event_log.py`, tests). Verdict: **safe to commit additive; no CRITICAL.**
+Folded into the staged commit: **A1** — the >7900 B NOTIFY truncation fallback now
+keys `'event'` (not `'type'`) + adds `'category'`, preserving the relay's
+`envelope.get("event")` read byte-for-byte; **C3/C4** — helper docstrings now state
+the `ts` contract (prefer aware `datetime`) and the `commit=False` aborted-txn
+caveat, + a `datetime`-ts test. The following are **HARD GATES for the Re-Arm
+cutover** (steps 3–6) — wire into the cutover acceptance check, do NOT let cutover
+land without them:
+
+- **[GATE A2 · HIGH]** The signal/reconciliation cutover writer MUST build the FULL
+  legacy envelope into `payload` — `{type:'SIGNAL_EVENT', strategy_id, signal_type,
+  signal_name, signal_value, instrument_id, ts}` and `{type:'RECONCILIATION_EVENT',
+  …}` (the shapes `notify_signal_event()`/`notify_reconciliation_event()` build in
+  SQL today, `21_sprint7_schema.sql`). Passing the raw column dict as `payload` would
+  NOTIFY a body with no top-level `type` → the relay silently DROPS it
+  (`pg_subscriber.py`). Parity test required per category.
+- **[GATE B2 · MED]** The `component-health` reader (`diagnostics.py` DISTINCT ON
+  `component_id`) and `instrument-status` reader query columns that live in
+  `payload` after merge. Before/with reader cutover, add an expression index
+  (e.g. `((payload->>'component_id'))`) or promote `component_id` to a column — else
+  that endpoint full-scans. The 3 shipped indexes cover the other readers.
+- **[GATE E1 · MED]** `events` is UNBOUNDED today (empty, so harmless). The instant
+  the writer cutover lands, extend `42_operational_log_retention.sql`
+  `prune_operational_logs()` with an `events` branch (key on `created_at`, the
+  `idx_events_created_at` index supports it; per-`category` windows map cleanly).
+  Cutover gate must fail if `events` is a writer target while the prune lacks an
+  `events` DELETE.
