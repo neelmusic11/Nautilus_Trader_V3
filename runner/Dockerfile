@@ -28,7 +28,7 @@
 
 ARG NT_CORE_BUILD_MODE=local
 
-FROM python:3.12-slim-bookworm AS nt-core-builder
+FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS nt-core-builder
 ARG NT_CORE_BUILD_MODE
 ARG TARGETARCH
 
@@ -88,7 +88,7 @@ RUN if [ "$NT_CORE_BUILD_MODE" = "local" ]; then \
   "requests>=2.31.0" \
   "cryptography>=42.0.0"
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS runtime
 ARG NT_CORE_BUILD_MODE
 
 WORKDIR /app

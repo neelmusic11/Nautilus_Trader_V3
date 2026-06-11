@@ -2,7 +2,7 @@
 # MessageBus stream. Projects domain events into the canonical NT-core PG
 # schema. See docs/WS3_OPTION_E_PLAN.md.
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS runtime
 
 # Pinned versions, no surprises:
 #   redis     5.x — XREADGROUP / XACK / XINFO support, hiredis acceleration

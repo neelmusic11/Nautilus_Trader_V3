@@ -69,7 +69,7 @@ single验证 event for everything staged. Update this manifest as items land.
 |---|---|---|
 | P-1 | Fresh `initdb` replays clean (Plan 13) | ✅ DONE (branch `redesign-db-cleanup-plan13-14`) |
 | P-2 | Manager image rebuildable + boots (dsn-import fix) | ✅ DONE (same branch) |
-| P-3 | Pin image bases (Dockerfile `FROM postgres:16-alpine` etc.) | ☐ TODO (Plan 13 §5 / edge F7) |
+| P-3 | Pin image bases (Dockerfile `FROM …` + compose redis/proxy) by `@sha256` digest | ✅ DONE (same branch; 15 sites — see `14d_BASE_IMAGE_PINS.md`) |
 | P-4 | `pgbackrest stanza-create` + full backup post-wipe in the runbook | ☐ TODO (Plan 13 §5 / edge F8) |
 | P-5 | Per-carried-table column diff before any data carry | ☐ TODO (Plan 13 §5) |
 | P-6 | Fresh pre-wipe backup at Re-Arm time | ☐ (have `backups/pre_rearm_20260611_141600Z.dump`; re-take at Re-Arm) |
@@ -83,6 +83,7 @@ single验证 event for everything staged. Update this manifest as items land.
 | M2 F-003 | atomic command claim end-to-end NOTIFY soak | NT-V3/NS (◐) |
 | M3 F-005/F-006 | query indexes + nightly retention (init 41/42 applied on fresh DB) | NT-V3 (◐) |
 | M4 B-003/B-004 | gate-truth class cross-check + live v1/v2 parity run | NT-V3 (◐) |
+| P-3 base pins | all images rebuild from `@sha256`-pinned bases (byte-identical) | ✅ branch (`14d`) |
 | Plan 14 S2 | 8 dead tables stay dropped on the fresh DB (alembic `002`) | ✅ live + branch |
 | **Plan 14 S3** | events unification write-path (11→1) — **build code-complete BEFORE Re-Arm** | 14b (design done; code TODO) |
 | **Plan 14 S5** | nautilus → `nautilus.*` schema (engine config; applied on restart) | 14a §1d (TODO) |

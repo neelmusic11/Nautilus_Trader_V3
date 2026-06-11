@@ -100,7 +100,7 @@ services:
   #
   # No password — Redis is on the internal nautilus-net only, not exposed.
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
     container_name: nt-v3-redis
     restart: unless-stopped
     networks:
@@ -311,7 +311,7 @@ services:
   # strategy SDK), not direct docker calls. `restart: unless-stopped` on each
   # strategy container handles native crash-restart.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3
+    image: tecnativa/docker-socket-proxy:0.3@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
     container_name: nt-v3-docker-socket-proxy
     restart: unless-stopped
     networks:
@@ -364,7 +364,7 @@ services:
   # compartmentalized. See docs/sys_docs/STORAGE_TIERING.md §Layer 2 for the trust
   # boundary diagram.
   backup-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3
+    image: tecnativa/docker-socket-proxy:0.3@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
     container_name: nt-v3-backup-socket-proxy
     restart: unless-stopped
     networks:
