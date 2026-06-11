@@ -113,7 +113,12 @@ observer that issues commands only when the operator clicks a button.
 NT-V3/
 ├── nui/
 │   ├── manager/              ← FastAPI application (Python 3.12)
-│   │   ├── manager.py        ← ~4 600-line monolith: routes, auth, SSE
+│   │   ├── manager.py        ← app wiring / lifespan only (~764 lines; 0 route
+│   │   │                       decorators — endpoints carved out, see routers/)
+│   │   ├── routers/          ← endpoint modules carved from the old monolith
+│   │   │                       (~5,014 lines / 13 files: admin, strategies,
+│   │   │                       trades, diagnostics, reports, risk, auth, system,
+│   │   │                       sse, dashboard, audit, strategies_2). [A3.T1 carve]
 │   │   ├── auth.py           ← JWT issue/verify; bcrypt password hash
 │   │   ├── commands.py       ← Command dispatcher → pg_notify / direct
 │   │   ├── db.py             ← SQLite WAL helpers

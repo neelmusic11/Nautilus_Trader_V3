@@ -210,6 +210,20 @@ class Settings(BaseModel):
         ),
     )
 
+    # ── CLI: Nautilus_Strategies repo location (B-002 / LD-24) ──────────
+    strategies_repo: str = Field(
+        default="",
+        description=(
+            "Filesystem path to the Nautilus_Strategies sibling repo, used "
+            "by `ntv3 strategy new/deploy` to locate the strategy template "
+            "tree. Reads NTV3_STRATEGIES_REPO; an empty value lets the CLI "
+            "resolver fall back to an explicit --strategies-repo arg or the "
+            "canonical default. B-002: this is the Phase-B code path made "
+            "load-bearing on the immutable Settings singleton — the env var "
+            "now has exactly one read site (here)."
+        ),
+    )
+
     @classmethod
     def from_env(cls) -> "Settings":
         """Resolve every field from os.environ.
@@ -281,6 +295,7 @@ class Settings(BaseModel):
             log_level=(
                 os.environ.get("LOG_LEVEL", "INFO") or "INFO"
             ).strip().upper(),
+            strategies_repo=os.environ.get("NTV3_STRATEGIES_REPO", "").strip(),
         )
 
 
