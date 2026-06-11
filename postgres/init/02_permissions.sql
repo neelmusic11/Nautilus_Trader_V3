@@ -30,12 +30,10 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
 -- Audit log: INSERT only — no UPDATE, no DELETE (append-only integrity)
 REVOKE UPDATE, DELETE ON audit_log FROM strategy_user;
 
--- Capital pool log: also append-only (same integrity guarantee as audit_log)
--- Strategies may INSERT but never UPDATE or DELETE historical allocation records.
-REVOKE UPDATE, DELETE ON capital_pool_log FROM strategy_user;
+-- [Plan 14 S4, 2026-06-11] capital_pool_log REVOKE removed with the dropped table.
 
 -- A/B test results: append-only — outcomes must not be edited after logging.
 -- EKF states: UPDATE is permitted (checkpoint overwrites on each fill).
 REVOKE DELETE ON ab_test_results FROM strategy_user;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('02_permissions.sql', '7def3ea92a577e2b469fb4efe41a1fd7') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('02_permissions.sql', '557274a3356e2ae0e3752278acc1b2a0') ON CONFLICT DO NOTHING;

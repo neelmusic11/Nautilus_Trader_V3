@@ -71,42 +71,15 @@ CREATE TABLE IF NOT EXISTS position_snapshots (
 -- Phase 10: add reserved_usdt to any existing tables (idempotent)
 ALTER TABLE position_snapshots ADD COLUMN IF NOT EXISTS reserved_usdt DOUBLE PRECISION DEFAULT 0.0;
 
--- ─── Capital Pool (Phase 10) ──────────────────────────────────────────────────
--- Shared allocation state between S6 and S7 strategies.
-CREATE TABLE IF NOT EXISTS capital_pool (
-    id             BIGSERIAL PRIMARY KEY,
-    pool_id        TEXT NOT NULL DEFAULT 'main',
-    strategy_id    TEXT NOT NULL,
-    allocated_usdt DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-    max_usdt       DOUBLE PRECISION NOT NULL,
-    priority       INT NOT NULL,
-    -- lower = higher priority (S6=1, S7=2)
-    updated_ts     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (pool_id, strategy_id)
-);
-
--- Pool-level parameters (total capital, circuit breaker threshold)
-CREATE TABLE IF NOT EXISTS capital_pool_config (
-    pool_id       TEXT PRIMARY KEY DEFAULT 'main',
-    total_usdt    DOUBLE PRECISION NOT NULL,
-    cb_threshold  DOUBLE PRECISION NOT NULL DEFAULT 9500.0,
-    -- Block new S7 entries when pool_total < cb_threshold
-    updated_ts    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Append-only allocation activity log
--- UPDATE and DELETE are revoked from strategy_user in 02_permissions.sql
-CREATE TABLE IF NOT EXISTS capital_pool_log (
-    id               BIGSERIAL PRIMARY KEY,
-    pool_id          TEXT NOT NULL DEFAULT 'main',
-    ts               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    event            TEXT NOT NULL,
-    -- ALLOCATED, RELEASED, REBALANCED, CB_TRIGGERED, CB_CLEARED
-    strategy_id      TEXT,
-    delta_usdt       DOUBLE PRECISION,
-    pool_total_after DOUBLE PRECISION,
-    details          JSONB
-);
+-- ─── Capital Pool (Phase 10) — REMOVED ───────────────────────────────────────
+-- [Plan 14 S4, 2026-06-11] capital_pool / capital_pool_config / capital_pool_log
+-- DROPPED as dead: all empty (0 rows) with ZERO application consumers — the
+-- cross-strategy allocator described here (S6 priority 1 / S7 priority 2 /
+-- cb_threshold) was designed (DYNAMIC_CAPITAL_POOL.md) but never wired into any
+-- strategy. capital_pool_log was already dropped live in S2 (alembic 002); the
+-- other two are operator-approved drops. Removed from the schema build so a fresh
+-- Re-Arm initdb does not recreate them. The 03_capital_pool_seed.sql seed file is
+-- removed with them. See 14a §1c.
 
 -- ─── Fills (denormalized for fast P&L queries) ────────────────────────────────
 CREATE TABLE IF NOT EXISTS fills (
@@ -152,20 +125,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details  JSONB
 );
 
--- ─── Calibration History ──────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS calibration_history (
-    id            BIGSERIAL PRIMARY KEY,
-    strategy_id   TEXT NOT NULL,
-    calibrated_ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    bar_ts        TIMESTAMPTZ,
-    params        JSONB NOT NULL,
-    metrics       JSONB,
-    -- e.g. {"sharpe": 0.931, "mdd": -0.159, "n_trades": 420}
-    status        TEXT NOT NULL DEFAULT 'active'
-    -- active, superseded, failed
-);
-CREATE INDEX IF NOT EXISTS idx_calibration_latest
-    ON calibration_history (strategy_id, calibrated_ts DESC);
+-- ─── Calibration History — REMOVED ───────────────────────────────────────────
+-- [Plan 14 S4, 2026-06-11] calibration_history DROPPED as dead (0 rows, 0 code
+-- consumers; dropped live in S2/alembic 002). Was also redundantly defined in
+-- 11_trading_ops_schema.sql — both removed. See 14a.
 
 -- ─── Regime Transitions ───────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS regime_log (
@@ -180,21 +143,11 @@ CREATE TABLE IF NOT EXISTS regime_log (
 CREATE INDEX IF NOT EXISTS idx_regime_log_strategy_ts
     ON regime_log (strategy_id, ts DESC);
 
--- ─── ML: EKF W_out State Checkpoints (Phase 11) ───────────────────────────────
--- Per-asset, per-strategy EKF output weights. Written after every fill.
--- n_updates column mirrors the value inside ekf_state_json for fast queries
--- (avoids deserializing the full JSONB blob when counting updates).
-CREATE TABLE IF NOT EXISTS ml_ekf_states (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    symbol          TEXT NOT NULL,
-    ekf_state_json  JSONB NOT NULL,
-    n_updates       INT NOT NULL DEFAULT 0,
-    updated_ts      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (strategy_id, symbol)
-);
-CREATE INDEX IF NOT EXISTS idx_ml_ekf_strategy
-    ON ml_ekf_states (strategy_id);
+-- ─── ML: EKF W_out State Checkpoints (Phase 11) — REMOVED ────────────────────
+-- [Plan 14 S4, 2026-06-11] ml_ekf_states DROPPED as dead (0 rows, 0 code
+-- consumers; dropped live in S2/alembic 002). Was redundantly defined in THREE
+-- files (here, 11_trading_ops_schema.sql, 06_ml_tables.sql) — all removed.
+-- ab_test_results (below / 06_ml_tables.sql) is NOT dead and is kept.
 
 -- ─── ML: A/B Test Results (Phase 11) ─────────────────────────────────────────
 -- One row per closed trade. arm = 'P1_baseline' | 'P5_ml'.
@@ -216,4 +169,4 @@ CREATE TABLE IF NOT EXISTS ab_test_results (
 CREATE INDEX IF NOT EXISTS idx_ab_test_test_arm
     ON ab_test_results (test_id, arm, strategy_id);
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('01_schema.sql', 'cf3086bec1639808f82dc27ef4d7aac6') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('01_schema.sql', 'e00a9a330dbe5ecaeae8514ae32d96db') ON CONFLICT DO NOTHING;

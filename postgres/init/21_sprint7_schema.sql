@@ -131,61 +131,13 @@ CREATE OR REPLACE TRIGGER trg_signal_event
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-BT-007: Backtest run tracking and results storage
--- Enables NUI backtest history view and result comparison.
+-- AL-P2-BT-007: Backtest run tracking — REMOVED
+-- [Plan 14 S4, 2026-06-11] backtest_runs / backtest_results / backtest_trades
+-- DROPPED as dead (all 0 rows, 0 code consumers; dropped live in S2/alembic 002).
+-- The internal FKs (results/trades → runs) all live within this removed set, so
+-- nothing kept references them. Removed from the schema build so a fresh Re-Arm
+-- initdb does not recreate them. See 14a.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS backtest_runs (
-    id              BIGSERIAL PRIMARY KEY,
-    run_id          TEXT UNIQUE NOT NULL,     -- UUID for each backtest run
-    strategy_id     TEXT NOT NULL,
-    strategy_path   TEXT NOT NULL,            -- e.g. "AdaptiveTrendV11_NT:AdaptiveTrendV11_NTStrategy"
-    config_hash     TEXT,                     -- SHA256 of YAML config for dedup
-    config_snapshot JSONB NOT NULL,           -- full strategy config at run time
-    venue_config    JSONB,                    -- SimulatedExchange config (fees, fills, etc.)
-    data_start      TIMESTAMPTZ,
-    data_end        TIMESTAMPTZ,
-    status          TEXT NOT NULL DEFAULT 'PENDING',  -- PENDING, RUNNING, COMPLETED, FAILED
-    error_message   TEXT,
-    started_at      TIMESTAMPTZ,
-    completed_at    TIMESTAMPTZ,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_backtest_runs_strategy
-    ON backtest_runs (strategy_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_backtest_runs_status
-    ON backtest_runs (status);
-
-CREATE TABLE IF NOT EXISTS backtest_results (
-    id              BIGSERIAL PRIMARY KEY,
-    run_id          TEXT NOT NULL REFERENCES backtest_runs(run_id),
-    stat_name       TEXT NOT NULL,            -- e.g. "sharpe_ratio", "max_drawdown", "total_pnl"
-    stat_value      DOUBLE PRECISION,
-    currency        TEXT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_backtest_results_run
-    ON backtest_results (run_id);
-
--- Backtest trade-level results for detailed analysis
-CREATE TABLE IF NOT EXISTS backtest_trades (
-    id              BIGSERIAL PRIMARY KEY,
-    run_id          TEXT NOT NULL REFERENCES backtest_runs(run_id),
-    instrument_id   TEXT NOT NULL,
-    side            TEXT NOT NULL,            -- BUY, SELL
-    entry_price     NUMERIC NOT NULL,
-    exit_price      NUMERIC,
-    quantity        NUMERIC NOT NULL,
-    pnl             NUMERIC,
-    pnl_pct         NUMERIC,
-    commission      NUMERIC,
-    entry_ts        BIGINT NOT NULL,
-    exit_ts         BIGINT,
-    hold_duration_ns BIGINT,
-    tags            JSONB,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_backtest_trades_run
-    ON backtest_trades (run_id);
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -255,22 +207,8 @@ CREATE INDEX IF NOT EXISTS idx_queue_fill_alerts_queue
 -- Tracks PositionAdjusted events for funding payments and commission
 -- corrections that modify an existing position's PnL.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS position_adjustments (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    position_id     TEXT NOT NULL,
-    instrument_id   TEXT NOT NULL,
-    adjustment_type TEXT NOT NULL,            -- COMMISSION, FUNDING
-    quantity_change NUMERIC,
-    pnl_change      NUMERIC,
-    reason          TEXT,
-    ts_event_ns     BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_pos_adj_strategy
-    ON position_adjustments (strategy_id, ts_event_ns DESC);
-CREATE INDEX IF NOT EXISTS idx_pos_adj_position
-    ON position_adjustments (position_id);
+-- [Plan 14 S4, 2026-06-11] position_adjustments DROPPED as dead (0 rows, 0 code
+-- consumers; dropped live in S2/alembic 002).
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -278,17 +216,8 @@ CREATE INDEX IF NOT EXISTS idx_pos_adj_position
 -- Tracks TradingState transitions and RiskEngine rejections for
 -- the NUI risk dashboard and Telegram alerting.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS risk_events (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    event_type      TEXT NOT NULL,            -- STATE_CHANGE, RATE_LIMIT_HIT, ORDER_DENIED
-    trading_state   TEXT,                     -- ACTIVE, HALTED, REDUCING
-    details         JSONB,
-    ts_event_ns     BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_risk_events_strategy
-    ON risk_events (strategy_id, ts_event_ns DESC);
+-- [Plan 14 S4, 2026-06-11] risk_events DROPPED as dead (0 rows, 0 code consumers;
+-- dropped live in S2/alembic 002).
 
 -- Strategy containers and the manager write/read these sprint tables at runtime.
 -- Existing bootstrap grants do not automatically cover tables created by later
@@ -297,14 +226,11 @@ GRANT SELECT, INSERT, UPDATE ON reconciliation_events TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON position_check_events TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON order_book_snapshots TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON signal_events TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON backtest_runs TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON backtest_results TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON backtest_trades TO strategy_user;
+-- [Plan 14 S4, 2026-06-11] grants for backtest_runs/results/trades,
+-- position_adjustments, risk_events removed with their dropped tables.
 GRANT SELECT, INSERT, UPDATE ON timestamp_audit_log TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON cache_integrity_log TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON queue_fill_alerts TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON position_adjustments TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON risk_events TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('21_sprint7_schema.sql', '6205797d0528ebdc70ba644f143c2480') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('21_sprint7_schema.sql', 'b76c7887df3627ebb5ee8560e7f2aace') ON CONFLICT DO NOTHING;

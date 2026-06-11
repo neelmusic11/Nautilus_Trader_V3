@@ -88,7 +88,7 @@ single验证 event for everything staged. Update this manifest as items land.
 | **Plan 14 S3 additive** | unified `events` table + `log_event()` build clean on fresh initdb; NOTIFY contract preserved | ✅ branch (`5245fc8`; replay-proven) |
 | **Plan 14 S3 cutover** | repoint 16 writers + 6 readers → `events`, backfill 5 tables, drop 11 sources + 3 triggers — **fleet-coupled, lands AT Re-Arm**; gates A2/B2/E1 (`14b §7h`) | 14b §7g (design done; cutover code TODO) |
 | **Plan 14 S5** | nautilus → `nautilus.*` schema (engine config; applied on restart) | 14a §1d (TODO) |
-| Plan 14 S4 | capital_pool_config → capital_pool | 14a §1c (TODO) |
+| Plan 14 S4 | 10 dead tables removed from the init build (capital ×2 + the S2-8 that else resurrect) — fresh initdb now 48 our-tables (was 57) | ✅ branch (replay-proven; live capital ×2 vanish at the wipe) |
 
 ### Re-Arm DB build (revised per Plan 14 finding)
 A fresh `initdb` produces only OUR 57 (now 56 after S2) tables; the ~30 nautilus

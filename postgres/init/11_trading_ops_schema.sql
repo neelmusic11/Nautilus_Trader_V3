@@ -170,26 +170,12 @@ CREATE TABLE IF NOT EXISTS fills (
 );
 CREATE INDEX IF NOT EXISTS idx_fills_strategy ON fills (strategy_id, fill_ts DESC);
 
--- ─── calibration_history ──────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS calibration_history (
-    id              BIGSERIAL   PRIMARY KEY,
-    strategy_id     TEXT        NOT NULL,
-    calibrated_ts   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    n_symbols       INT,
-    regime          TEXT,
-    carry_mult      DOUBLE PRECISION,
-    detail          JSONB
-);
-
--- ─── ml_ekf_states ────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS ml_ekf_states (
-    strategy_id     TEXT    NOT NULL,
-    symbol          TEXT    NOT NULL,
-    ekf_state_json  JSONB   NOT NULL,
-    n_updates       INT     NOT NULL DEFAULT 0,
-    updated_ts      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (strategy_id, symbol)
-);
+-- ─── calibration_history / ml_ekf_states — REMOVED ───────────────────────────
+-- [Plan 14 S4, 2026-06-11] both DROPPED as dead (0 rows, 0 code consumers;
+-- dropped live in S2/alembic 002). These were REDUNDANT, column-conflicting
+-- re-definitions of the same-named tables in 01_schema.sql (lower-numbered →
+-- it won via IF NOT EXISTS, so these were always inert no-ops). Removed here and
+-- in 01_schema.sql / 06_ml_tables.sql. ab_test_results below is KEPT.
 
 -- ─── ab_test_results ─────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS ab_test_results (
@@ -246,4 +232,4 @@ REVOKE UPDATE, DELETE ON audit_log FROM strategy_user;
 -- audit_log: strategies may only INSERT (never UPDATE or DELETE)
 REVOKE UPDATE ON audit_log FROM trading_ops_writer;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('11_trading_ops_schema.sql', '374e4998fc0170688f93120a548de024') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('11_trading_ops_schema.sql', '93b0462387106f87753a553b32a69d44') ON CONFLICT DO NOTHING;

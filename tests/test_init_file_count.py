@@ -43,7 +43,9 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # (prune_operational_logs() for the unbounded operational/log tables).
 # 2026-06-11 (Plan 14 S3): +1 → 42. Added 43_events_unified.sql (the additive
 # unified `events` table; the 11 source tables drop in the Re-Arm cutover).
-EXPECTED_COUNT = 42
+# 2026-06-11 (Plan 14 S4): -1 → 41. Removed 03_capital_pool_seed.sql (the
+# capital-pool feature is dead — both tables dropped from init as 0-row/0-consumer).
+EXPECTED_COUNT = 41
 
 
 def test_init_file_count_matches_expected() -> None:

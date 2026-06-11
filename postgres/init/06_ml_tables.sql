@@ -17,18 +17,9 @@
 --   seed = trade_id (reproducible: same trade always gets same arm).
 --   UNIQUE constraint on seed enforces one-row-per-trade at the DB level.
 
-CREATE TABLE IF NOT EXISTS ml_ekf_states (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    symbol          TEXT NOT NULL,
-    ekf_state_json  JSONB NOT NULL,
-    n_updates       INT NOT NULL DEFAULT 0,
-    updated_ts      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (strategy_id, symbol)
-);
-
-CREATE INDEX IF NOT EXISTS idx_ml_ekf_strategy
-    ON ml_ekf_states (strategy_id);
+-- [Plan 14 S4, 2026-06-11] ml_ekf_states DROPPED as dead (0 rows, 0 code
+-- consumers; dropped live in S2/alembic 002; also removed from 01_schema.sql +
+-- 11_trading_ops_schema.sql). ab_test_results below is NOT dead and is kept.
 
 CREATE TABLE IF NOT EXISTS ab_test_results (
     id          BIGSERIAL PRIMARY KEY,
@@ -47,4 +38,4 @@ CREATE TABLE IF NOT EXISTS ab_test_results (
 CREATE INDEX IF NOT EXISTS idx_ab_test_test_arm
     ON ab_test_results (test_id, arm, strategy_id);
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('06_ml_tables.sql', '13377040906b3f998ad47b3bcde006cd') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('06_ml_tables.sql', 'd41a7fec0015d657c8cdce7449e64648') ON CONFLICT DO NOTHING;
