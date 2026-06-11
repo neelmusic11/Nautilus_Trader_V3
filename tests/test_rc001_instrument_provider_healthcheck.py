@@ -27,6 +27,16 @@ INIT_CERTS_SH = REPO_ROOT / "scripts" / "init-sidecar-certs.sh"
 
 
 def _load_module():
+    # Test isolation: a sibling suite (test_a3_t1_7_reports_router_carve.py)
+    # replaces sys.modules["requests"] with an empty stub and never restores
+    # it, so healthcheck.py's `import requests` would bind that stub when
+    # tests run together. Force the real package before loading the module.
+    import sys
+
+    req = sys.modules.get("requests")
+    if req is None or not hasattr(req, "get"):
+        sys.modules.pop("requests", None)
+        importlib.import_module("requests")
     spec = importlib.util.spec_from_file_location("ip_healthcheck", HEALTHCHECK_PY)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

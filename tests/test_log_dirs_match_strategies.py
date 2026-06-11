@@ -38,11 +38,16 @@ PLATFORM_DIRS: set[str] = {
 # Stale strategy log dirs from before the current overlay set. Curated;
 # add explicitly when retiring a strategy. Operators may still grep
 # historical logs here; cleanup is a separate decision.
-LEGACY_DIRS: set[str] = {
-    "at-v11",          # superseded by at-v11-ho (2026-04-27)
-    "s1-vd-v12",       # superseded by s1-vd-v12-bidir (2026-04-27)
-    "ns4dca",          # superseded by ns4dca-ctl (2026-04-27)
-}
+#
+# RC-006 (2026-06-11): emptied. at-v11 / s1-vd-v12 / ns4dca were NOT truly
+# legacy — they were the live mount targets of at-v11-ho/s1-vd-v12-bidir/
+# ns4dca-ctl, which still mounted the OLD short names (the 2026-04-27 rename
+# never updated the overlay mounts; documented as "alias drift" in
+# docs/AUDIT_NT-V3_2026_05_20.md). RC-006 renamed those mounts to match the
+# overlay stem and removed the empty short-name dirs, so the allowlist that
+# was hiding the divergence is no longer needed. test_overlay_log_mount_
+# matches_stem below now prevents the divergence from recurring.
+LEGACY_DIRS: set[str] = set()
 
 
 def _discover_overlay_aliases() -> set[str]:
@@ -92,3 +97,35 @@ def test_overlay_set_nonempty() -> None:
     """Catch a YAML-set wipe (e.g. accidental rm strategies.d/*.yml)."""
     aliases = _discover_overlay_aliases()
     assert aliases, "No overlays discovered under strategies.d/*.yml — investigate"
+
+
+import re
+
+_LOG_MOUNT_RE = re.compile(r"\./logs/([A-Za-z0-9._-]+):/app/logs")
+
+
+def test_overlay_log_mount_matches_stem() -> None:
+    """RC-006: each overlay's `./logs/<X>:/app/logs` mount must equal its
+    filename stem.
+
+    setup-host-dirs.sh provisions strategy log dirs by overlay filename
+    stem, so a mount whose host path differs from the stem is provisioned
+    under the wrong name → the real mount is auto-created root:root → FM-14
+    crash-loop the moment file-logging is enabled. This is the divergence
+    (at-v11-ho.yml mounting ./logs/at-v11, etc.) that the alias-vs-mount gap
+    hid for months; this gate makes the mount path == stem a hard invariant.
+    """
+    mismatches: list[str] = []
+    for f in sorted(STRATEGIES_D.glob("*.yml")):
+        if f.name.startswith("_"):
+            continue
+        m = _LOG_MOUNT_RE.search(f.read_text(encoding="utf-8"))
+        if m is None:
+            continue  # overlay declares no host log mount → nothing to provision
+        mounted = m.group(1)
+        if mounted != f.stem:
+            mismatches.append(f"{f.name}: mounts ./logs/{mounted} but stem is {f.stem}")
+    assert not mismatches, (
+        "overlay log mount path must match the filename stem (setup-host-dirs.sh "
+        "provisions by stem): " + " | ".join(mismatches)
+    )
