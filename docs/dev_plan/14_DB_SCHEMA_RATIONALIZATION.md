@@ -70,18 +70,20 @@ needs its own audit. Flagged, not scheduled.
 
 ## 2. Execution phases (each under the 8-step / 2×2; capture-before-destructive)
 
-- **S0 — Ledger fix (do first, cheap, non-destructive):** reconcile the live
-  `schema_migrations` (37 drifted rows) to the 41 disk files in a txn (re-run the
-  idempotent tail-INSERTs + delete rows for files no longer on disk), after a
-  backup. Solves the immediate trust problem; orthogonal to the rest. (Plan-13
-  Phase 1 already proved fresh-init works for the DR path.)
-- **S1 — Full inventory + classify:** every table → owner / rows / real code refs
-  / retention / keep-drop-merge verdict. One evidenced spreadsheet; operator signs the drop+merge lists.
-- **S2 — Drop dead:** the S1-confirmed dead tables, delete-in-same-PR (rule 4), each with a rollback and a "0 refs / 0 rows / not in any view" proof.
-- **S3 — Unify events:** create `events` (partitioned) → rewrite write-sites → backfill from the 15 olds → cut reads over → drop olds. Behavioural parity tests.
-- **S4 — Consolidate command/capital tables.**
-- **S5 — Namespace nautilus** (engine schema config) + resolve collisions.
-- **S6 — Deploy the clean schema** via the Plan-13 fresh-init path (or fold into the actual Re-Arm). Re-run the replay gate → clean ledger == file count on the slimmed set.
+> **STATUS (2026-06-11, branch `redesign-db-cleanup-plan13-14`):** S0 ✅ · S1 ✅ ·
+> S2 ✅ · S3 additive ✅ (cutover → Re-Arm) · S4 ✅ (redefined — see below) ·
+> S5 TODO (Re-Arm-coupled) · S6 = the Re-Arm deploy. Fresh-init schema now **48
+> our-tables** (was 57: +`events` −10 dead). Re-Arm prereqs P-1..P-6 all done.
+
+- **S0 — Ledger fix (do first, cheap, non-destructive):** ✅ DONE on live — reconciled
+  `schema_migrations` 37→38 truthful rows (renamed 2 stale rows in place, added the
+  unrecorded `36_nui_commands_status_check`; excluded 40/41/42 not-applied-live). Backed up, txn+assertions.
+- **S1 — Full inventory + classify:** ✅ DONE — `14a_DB_TABLE_INVENTORY.md` (30 nautilus-engine + 57 ours; 8 confirmed-dead).
+- **S2 — Drop dead:** ✅ DONE — 8 dead tables dropped LIVE via alembic `002` (87→79). **Init-file removal completed under S4** (see below — S2's drop alone would have resurrected them on fresh init).
+- **S3 — Unify events:** **ADDITIVE HALF ✅ DONE** (commit `5245fc8`): `events` table (plain, NOT partitioned — ~1,900 slow rows) + `notify_event()` (relay contract preserved) + `nui/sdk/event_log.py` helper, replay-proven + adversarially audited. **CUTOVER (rewrite 16 writers + 6 readers → backfill → drop 11 olds) is FLEET-COUPLED → rides Re-Arm** (design + per-table inventory + hard gates A2/B2/E1 in `14b §7`).
+- **S4 — REDEFINED → dead-table init purge** ✅ DONE (commit `a998b58`): the capital tables turned out DEAD (0 rows / 0 consumers — a designed-but-never-wired allocator), so "consolidate" became "drop". Investigation found S2's 8 were still `CREATE`'d in init → would resurrect on fresh Re-Arm initdb, so purged all 10 dead tables from `postgres/init/` (capital ×3, calibration_history, ml_ekf_states [defined 3×], position_adjustments, risk_events, backtest ×3) + deleted `03_capital_pool_seed.sql` (`EXPECTED_COUNT` 42→41). Replay-proven; fresh build verified all 10 absent. (The command-table consolidation originally bundled here is deferred — `nui_commands`/`command_log`/`commands` is its own scope, not yet done.)
+- **S5 — Namespace nautilus** (engine schema config) + resolve collisions. **TODO — Re-Arm-coupled** (a `PostgresCacheDatabase` schema config applied on engine restart). Next candidate.
+- **S6 — Deploy the clean schema** via the Plan-13 fresh-init path (or fold into the actual Re-Arm). Re-run the replay gate → clean ledger == file count on the slimmed set. **= the Re-Arm DB build itself.**
 
 ## 3. Acceptance / definition of done
 - Table count materially reduced (target ~30–35) with a per-table evidenced verdict; **zero behavioural regressions** (every former query proven against `events`/consolidated tables).

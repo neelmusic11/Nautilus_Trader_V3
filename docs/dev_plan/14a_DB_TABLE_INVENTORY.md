@@ -43,6 +43,12 @@ so ownership is structural and the name collisions with our tables vanish.
 **DROP — confirmed dead (0 rows AND 0 real py-refs):**
 `backtest_runs`, `backtest_results`, `backtest_trades`, `calibration_history`,
 `capital_pool_log`, `ml_ekf_states`, `position_adjustments`, `risk_events` (8).
+> ✅ **DONE 2026-06-11.** All 8 dropped LIVE in S2 (alembic `002`) AND removed from
+> the init build in S4 (`a998b58`) — S2 alone left them `CREATE`'d in init, which
+> would resurrect them on a fresh Re-Arm initdb. `capital_pool` + `capital_pool_config`
+> (below, originally CONSOLIDATE) were also found dead and dropped in S4 → **10 total
+> purged from init**; fresh build verified 48 our-tables. `ml_ekf_states` was defined
+> 3× and `calibration_history` 2× (redundant col-conflicting defs) — all removed.
 
 **DROP candidates — pending one more ref/view check:**
 `commands` (vestigial vs `nui_commands`), `audit_log` + `timestamp_audit_log`
