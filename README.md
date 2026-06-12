@@ -27,16 +27,15 @@ platform supplies everything else.
   ALL, no-new-privileges; only one container holds the docker socket
   (Strict mode tecnativa proxy — read-only API)
 
-## Platform services (`[3.1.16]`, 10 containers + strategies)
+## Platform services (`[3.1.16]`, 9 containers + strategies)
 
 | Container | Image | Purpose |
 |---|---|---|
-| `nt-v3-postgres` | nt-v3-postgres:16-pgbr (postgres:16-alpine + pgBackRest) | Authoritative trade/event store; canonical NT-core schema + WS-2 schema; pgBackRest archive |
+| `nt-v3-postgres` | nt-v3-postgres:16-pgbr (postgres:16-alpine + pgBackRest) | Authoritative trade/event store; WS-2 schema (`live_trades` etc.); pgBackRest archive |
 | `nt-v3-manager` | nt-v3-manager (built / pulled) | FastAPI dashboard + REST API + SSE stream |
-| `nt-v3-redis` | redis:7-alpine | NT-core MessageBus stream broker (AOF, noeviction); 1 stream per strategy |
-| `nt-v3-cdc-translator` | nt-v3-cdc-translator | Out-of-process XREADGROUP consumer; projects MsgBus events into canonical PG schema |
+| `nt-v3-redis` | redis:7-alpine | NT-core MessageBus stream broker (AOF, noeviction); 1 stream per strategy (un-consumed since the CDC translator was removed — Plan 14 S6) |
 | `nt-v3-binance-data-updater` | nt-v3-binance-data-updater | UTC-scheduled candle/funding refresh |
-| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies + translator-lag + Redis disk-growth + stablecoin canary; Telegram alerts |
+| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies + Redis disk-growth; Telegram alerts |
 | `nt-v3-telegram-relay` | nt-v3-telegram-relay | Outbound Telegram alert gateway |
 | `nt-v3-backup-scheduler` | nt-v3-backup-scheduler | All scheduled work: pgBackRest full/diff, pg_dump tiers, cold-archive, hot-tier-trim, disk-watch, freshness probe |
 | `nt-v3-docker-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Strict-mode read-only Docker API gateway (`EXEC: 0`) for health-monitor |

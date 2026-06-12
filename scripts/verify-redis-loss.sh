@@ -53,7 +53,7 @@ snapshot() {
 
   # Per-table row counts. Using -c '"...identifier..."' with a single-quoted
   # bash arg lets us pass quoted SQL identifiers without shell-escape gymnastics.
-  for tbl in "position" "order" "trade" "live_trades"; do
+  for tbl in "live_trades"; do
     n=$(docker exec -i nt-v3-postgres psql -U "$PG_USER" -d "$PG_DB" -tAc \
         "SELECT count(*) FROM \"$tbl\"" 2>/dev/null | tr -d ' ' || echo "?")
     echo "${tbl}_count=$n" >> "$f"
@@ -66,10 +66,6 @@ snapshot() {
 
   redis_status=$(docker inspect nt-v3-redis --format '{{.State.Status}}' 2>/dev/null || echo missing)
   echo "redis_status=$redis_status" >> "$f"
-
-  translator_failed=$(docker logs --since 5m nt-v3-cdc-translator 2>&1 \
-    | awk 'match($0, /failed=([0-9]+)/, m) { s += m[1] } END { print s + 0 }')
-  echo "translator_failed_5m=$translator_failed" >> "$f"
 }
 
 if [[ "$PHASE" == "pre" ]]; then
@@ -92,28 +88,18 @@ fi
 echo ""
 echo "── Comparing pre vs post ──"
 
-pre_position=$(grep '^position_count=' "$SNAP_DIR/pre.txt" | cut -d= -f2)
-post_position=$(grep '^position_count=' "$SNAP_DIR/post.txt" | cut -d= -f2)
-if [[ "$pre_position" =~ ^[0-9]+$ && "$post_position" =~ ^[0-9]+$ ]]; then
-  if [[ "$post_position" -ge "$pre_position" ]]; then
-    chk "position rows: pre=$pre_position post=$post_position (≥ baseline)"
+# NT-core engine tables (position/order) were removed with the canonical
+# projection; live_trades is the only remaining table to parity-check.
+pre_live_trades=$(grep '^live_trades_count=' "$SNAP_DIR/pre.txt" | cut -d= -f2)
+post_live_trades=$(grep '^live_trades_count=' "$SNAP_DIR/post.txt" | cut -d= -f2)
+if [[ "$pre_live_trades" =~ ^[0-9]+$ && "$post_live_trades" =~ ^[0-9]+$ ]]; then
+  if [[ "$post_live_trades" -ge "$pre_live_trades" ]]; then
+    chk "live_trades rows: pre=$pre_live_trades post=$post_live_trades (≥ baseline)"
   else
-    fail "position rows shrank: pre=$pre_position post=$post_position"
+    fail "live_trades rows shrank: pre=$pre_live_trades post=$post_live_trades"
   fi
 else
-  fail "position row counts unavailable (pre='$pre_position' post='$post_position') — psql query failed"
-fi
-
-pre_order=$(grep '^order_count=' "$SNAP_DIR/pre.txt" | cut -d= -f2)
-post_order=$(grep '^order_count=' "$SNAP_DIR/post.txt" | cut -d= -f2)
-if [[ "$pre_order" =~ ^[0-9]+$ && "$post_order" =~ ^[0-9]+$ ]]; then
-  if [[ "$post_order" -ge "$pre_order" ]]; then
-    chk "order rows: pre=$pre_order post=$post_order (≥ baseline)"
-  else
-    fail "order rows shrank: pre=$pre_order post=$post_order"
-  fi
-else
-  fail "order row counts unavailable (pre='$pre_order' post='$post_order') — psql query failed"
+  fail "live_trades row counts unavailable (pre='$pre_live_trades' post='$post_live_trades') — psql query failed"
 fi
 
 # All 4 strategies must be running/healthy AFTER recovery
@@ -132,35 +118,6 @@ if [[ "$post_redis" == "running" ]]; then
   chk "Redis: $post_redis"
 else
   fail "Redis: $post_redis (expected running)"
-fi
-
-# Translator: failed=0 sustained
-post_failed=$(grep '^translator_failed_5m=' "$SNAP_DIR/post.txt" | cut -d= -f2)
-if [[ "$post_failed" == "0" ]]; then
-  chk "Translator failed=0 over last 5m"
-else
-  fail "Translator failed=$post_failed over last 5m (expected 0)"
-fi
-
-# Bridge ↔ canonical reconciliation: no stale rows.
-# Heredoc keeps the SQL readable and dodges the nested-quote escape mess.
-PG_USER=$(docker exec nt-v3-postgres printenv POSTGRES_USER 2>/dev/null)
-PG_DB=$(docker exec nt-v3-postgres printenv POSTGRES_DB 2>/dev/null)
-stale=$(docker exec -i nt-v3-postgres psql -U "$PG_USER" -d "$PG_DB" -tA \
-  2>/dev/null <<'SQL' | tr -d ' '
-SELECT count(*)
-FROM live_trades wt
-JOIN "position" c ON c.id = wt.nt_position_id
-WHERE wt.status = 'open'
-  AND c.signed_qty = 0
-  AND c.ts_closed IS NOT NULL;
-SQL
-)
-[ -z "$stale" ] && stale="?"
-if [[ "$stale" == "0" ]]; then
-  chk "Bridge↔canonical: no stale open rows ($stale)"
-else
-  fail "Bridge↔canonical: $stale stale open rows (canonical says closed; reconcile didn't fire)"
 fi
 
 echo ""

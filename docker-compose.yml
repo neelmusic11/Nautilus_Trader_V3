@@ -87,11 +87,13 @@ secrets:
 
 services:
 
-  # ── Redis — WS-3 Option E MessageBus publish channel ────────────────────────
+  # ── Redis — NT-core MessageBus stream broker ────────────────────────────────
   # Carries NT-core domain events (OrderFilled, PositionOpened, etc.) from each
-  # running strategy as a stream. The CDC translator service consumes from
-  # these streams and projects events into the canonical NT-core PG schema.
-  # See docs/WS3_OPTION_E_PLAN.md.
+  # running strategy as a stream. Plan 14 S6 (2026-06-12) DELETED the CDC
+  # translator that consumed these streams + projected them into the canonical
+  # NT-core PG schema; Redis is retained as the MessageBus transport. The
+  # streams are now un-consumed (NT-core RedisMessageBusDatabase autotrim bounds
+  # them at ~60 min); disabling the publish is a deferred follow-up (14f §3).
   #
   # AOF persistence (everysec fsync) keeps Redis state durable across restarts.
   # noeviction policy is critical — we must NOT lose stream entries (translator
@@ -672,7 +674,7 @@ services:
       POSTGRES_DSN_FILE:     /run/secrets/pg_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
-      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-cdc-translator,nt-v3-backup-scheduler"
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
       # Redis dataset memory thresholds (bytes). Bumped 2026-05-23 from
       # 512 MiB → 800 MiB WARN: baseline fleet steady-state is ~510 MiB
       # even after the S11 autotrim_mins tightening (60→15 in
@@ -743,90 +745,6 @@ services:
     volumes:
       - ./logs/binance-data-updater:/app/logs:rw
     mem_limit: 1g
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "20m"
-        max-file: "5"
-
-  # ── CDC translator — WS-3 Option E out-of-process consumer ────────────────
-  # Subscribes to NT-core's Redis MessageBus stream (one stream per running
-  # strategy) via XREADGROUP, decodes each event, and writes idempotent rows
-  # into the canonical NT-core PG schema ("order", "position", "trade",
-  # "account", "order_event", "account_event"). See docs/WS3_OPTION_E_PLAN.md.
-  cdc-translator:
-    build:
-      context: ./services/cdc-translator
-      dockerfile: Dockerfile
-    image: nt-v3-cdc-translator:latest
-    container_name: nt-v3-cdc-translator
-    restart: unless-stopped
-    networks:
-      - nautilus-net
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    environment:
-      REDIS_HOST: nt-v3-redis
-      REDIS_PORT: "6379"
-      POSTGRES_HOST: nt-v3-postgres
-      POSTGRES_PORT: "5432"
-      POSTGRES_USERNAME: nt_trading_ops
-      POSTGRES_DATABASE: nt_trading
-      CDC_CONSUMER_GROUP: cdc-translator
-      CDC_CONSUMER_NAME: translator-1
-      CDC_LAG_ALERT_SECS: "60"
-      CDC_MSGBUS_ENCODING: msgpack
-      CDC_LOG_LEVEL: INFO
-      # With `stream_per_topic: false` set in each strategy YAML's
-      # nt.message_bus block, NT-core writes ONE shared stream per trader
-      # at `trader-<TRADER_ID>:<streams_prefix>`. The translator discovers
-      # all matching streams via SCAN and dispatches by payload['type'].
-      # Market data events (QuoteTick, TradeTick, Bar, etc.) arrive on
-      # the same stream and are skipped via SKIP_TYPES in handlers/__init__.
-      CDC_STREAM_PATTERN: "trader-*:nautilus_msgbus"
-    secrets:
-      - pg_password
-    # Source POSTGRES_PASSWORD from the docker secret file before exec'ing
-    # the python translator. Same pattern documented for the (now-reverted)
-    # ns4dca-ctl Patch 05 attempt — see docs/WS3_OPTION_E_PLAN.md §4 Phase 2.
-    command:
-      - sh
-      - -c
-      - |
-        if [ -f /run/secrets/pg_password ] && [ -z "$$POSTGRES_PASSWORD" ]; then
-          export POSTGRES_PASSWORD="$$(cat /run/secrets/pg_password)"
-        fi
-        exec python3 /app/translator.py
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - python3 -c "import time,pathlib,sys; f=pathlib.Path('/tmp/cdc_translator_alive'); sys.exit(0 if f.exists() and (time.time()-float(f.read_text().strip()))<120 else 1)"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 512M
-    # Defense-in-depth: the Dockerfile already creates user `translator` with
-    # uid 1000 and switches to it via `USER translator`, but make the
-    # constraint explicit at compose level so a Dockerfile regression that
-    # accidentally drops the USER directive doesn't silently regress to root.
-    user: "1000:1000"
-    read_only: true
-    tmpfs:
-      # uid/gid match the user above so the heartbeat file write at
-      # /tmp/cdc_translator_alive succeeds.
-      - /tmp:size=16m,uid=1000,gid=1000
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     logging:
       driver: "json-file"
       options:

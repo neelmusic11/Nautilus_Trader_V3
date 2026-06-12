@@ -1,5 +1,15 @@
 # Plan 14 · S5 — Namespace the engine tables into `nautilus.*` (design + decision)
 
+> **⛔ MOOTED by S6 (2026-06-12).** The 2026-06-12 ground-truth audit
+> (`14f_DB_CANONICAL_PROJECTION_DELETION.md`, memory
+> `project_canonical_projection_truth_2026_06_12.md`) established that the engine
+> never writes PG (in-memory cache; the engine tables were a manual one-time
+> projection load) and that the projection is non-critical observability. The
+> operator chose **Option C — delete the projection** (S6). With the ~30 engine
+> tables removed, there is nothing left to namespace → **S5 will not be built.**
+> This file is retained as the investigation record; §2's "engine recreates its 30
+> tables on boot" premise is also corrected as FALSE by that audit.
+
 > DESIGN (non-destructive investigation, 2026-06-11). Like S3-cutover, S5 is
 > fleet-coupled and validated only at the Re-Arm restart. Status SoT: `00_INDEX.md`.
 

@@ -4,7 +4,6 @@ Containers built from subdirectories here:
   * ``instrument_provider/`` — shared Binance /exchangeInfo cache (A4.T2,
     A-6 §9.6.2 mTLS).
   * ``health-monitor/``      — log + container scanner.
-  * ``cdc-translator/``      — Redis MsgBus → PG canonical projection.
   * ``telegram-relay/``      — PG NOTIFY → Telegram bot.
 
 The Python-importable subpackages (currently only ``instrument_provider``)

@@ -212,7 +212,7 @@ fi
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
   mapfile -t TARGETS < <(docker ps --filter "label=nautilus.monitor=true" --format '{{.Names}}' \
     | grep -E '^nt-v3-' \
-    | grep -vE '^nt-v3-(postgres|manager|health-monitor|binance-data-updater|docker-socket-proxy|redis|cdc-translator|backup-scheduler|telegram-relay)$' \
+    | grep -vE '^nt-v3-(postgres|manager|health-monitor|binance-data-updater|docker-socket-proxy|redis|backup-scheduler|telegram-relay)$' \
     | sort)
 fi
 

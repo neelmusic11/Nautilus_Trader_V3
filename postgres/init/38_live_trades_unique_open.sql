@@ -28,8 +28,8 @@
 -- symbol. Detailed audit: Explore agent 2026-05-16 (per SLBT plan §6.1).
 --
 -- Idempotent: CREATE UNIQUE INDEX IF NOT EXISTS + pre-cleanup UPDATE on
--- (status='open' rows only). Pattern matches sibling migration
--- 33_canonical_trade_idempotency.sql.
+-- (status='open' rows only). Uses the same fresh-DB to_regclass guard
+-- pattern used across the init migrations.
 --
 -- Production deployment NOTE: this migration takes ACCESS EXCLUSIVE LOCK
 -- on live_trades while building the index. For a heavily-loaded prod DB,
@@ -90,4 +90,4 @@ BEGIN
     END IF;
 END $$;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('38_live_trades_unique_open.sql', 'b930f8504b5e65a2c53219b98c10f358') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('38_live_trades_unique_open.sql', 'a56f24dee476f9a15f45294f320d0efd') ON CONFLICT DO NOTHING;

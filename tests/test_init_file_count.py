@@ -45,7 +45,7 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # unified `events` table; the 11 source tables drop in the Re-Arm cutover).
 # 2026-06-11 (Plan 14 S4): -1 → 41. Removed 03_capital_pool_seed.sql (the
 # capital-pool feature is dead — both tables dropped from init as 0-row/0-consumer).
-EXPECTED_COUNT = 41
+EXPECTED_COUNT = 40
 
 
 def test_init_file_count_matches_expected() -> None:

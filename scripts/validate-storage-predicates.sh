@@ -78,44 +78,6 @@ if ! grep -qE 'PREDICATE_CANONICAL_VERSIONS=\(' "$ARCHIVE_SH"; then
     FAIL=1
 fi
 
-# ─── Check 4b: WS-3 Phase 1 NT-core predicates ────────────────────────────
-# NT-core canonical tables MUST appear in cold-archive.sh AND hot-tier-trim.sh
-# with the same predicate text. The position predicate is unique (uses
-# closing_order_id + 365d window).
-EXPECTED_NT_POSITION_CORE="closing_order_id IS NOT NULL AND created_at < now() - INTERVAL '365 days'"
-if ! grep -qF "$EXPECTED_NT_POSITION_CORE" "$ARCHIVE_SH"; then
-    note "FAIL: $ARCHIVE_SH ARCHIVE_PREDICATES[position] does not contain canonical NT-core position predicate"
-    FAIL=1
-fi
-if ! grep -qF "$EXPECTED_NT_POSITION_CORE" "$TRIM_SH"; then
-    note "FAIL: $TRIM_SH does not contain canonical NT-core position predicate"
-    FAIL=1
-fi
-if ! grep -qF "$EXPECTED_NT_POSITION_CORE" "$PLAN"; then
-    note "FAIL: §4d in $PLAN does not contain canonical NT-core position predicate"
-    FAIL=1
-fi
-# All five NT-core retention-listed tables must appear in both writer + trim
-for nt_t in order order_event position trade account_event; do
-    if ! grep -qE "\\[$nt_t\\]" "$ARCHIVE_SH"; then
-        note "FAIL: $ARCHIVE_SH ARCHIVE_PREDICATES missing NT-core key [$nt_t]"
-        FAIL=1
-    fi
-done
-# `order` and `position` are reserved; SQL must double-quote in trim CTE
-if ! grep -qE 'FROM "order"' "$TRIM_SH"; then
-    note "FAIL: $TRIM_SH must reference NT-core order as FROM \"order\" (reserved-word quoted)"
-    FAIL=1
-fi
-if ! grep -qE 'FROM "position"' "$TRIM_SH"; then
-    note "FAIL: $TRIM_SH must reference NT-core position as FROM \"position\" (reserved-word quoted)"
-    FAIL=1
-fi
-if ! grep -qE 'quote_table_name\(\)' "$ARCHIVE_SH"; then
-    note "FAIL: $ARCHIVE_SH must define quote_table_name() helper for reserved-word table refs"
-    FAIL=1
-fi
-
 # ─── Check 5: live PG status enum probe (audit-4 F-AUDIT4-6) ──────────────
 # Best-effort: only fires if docker + nt-v3-postgres are reachable.
 PROBE_OK=0
