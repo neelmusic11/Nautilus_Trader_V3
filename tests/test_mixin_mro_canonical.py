@@ -73,7 +73,9 @@ PR2_RETROFIT_ALLOWLIST: frozenset[str] = frozenset()
 # marker (`_NTV3_COMPOSED_SERVICES`) and inherit NO deprecated mixin. Behavior
 # preservation is proven by the per-strategy LD-22 parity gate
 # (tests/migration/test_<alias>_parity.py). Future B.2/B.3 migrations add here.
-MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6"})
+#   S6    — B-006 (M5, first deletion); parity tests/migration/test_s6_at_v11_parity.py
+#   S1V1C — B-007 (M6, 2nd deletion);   parity tests/migration/test_s1_vd_parity.py
+MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C"})
 
 _DEPRECATED_MIXINS = frozenset({
     "OrderLifecycleMixin", "PositionMetadataMixin",
