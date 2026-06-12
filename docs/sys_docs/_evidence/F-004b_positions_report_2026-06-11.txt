@@ -1,0 +1,14 @@
+F-004b — /reports/positions ORDER BY column fix (2026-06-11)
+Bug: reports.py built 'ORDER BY opened_at DESC' but live_trades has no opened_at column -> 500.
+Fix: extracted _build_positions_sql(); ORDER BY entry_ts DESC NULLS LAST, id DESC (matches pg_healer.py).
+--- live-schema proof (read-only) ---
+[old column FAILS]
+ERROR:  column "opened_at" does not exist
+[new ordering EXECUTES + returns rows]
+----+-----------------------+-------------------------------
+ 85 | ns4dca_ctl_binance_nt | 2026-06-10 16:35:14.874447+00
+ 84 | ns4dca_ctl_binance_nt | 2026-06-10 10:55:13.145189+00
+(2 rows)
+
+Tests: tests/test_f004b_positions_report_entry_ts.py (4 pass incl live-schema EXPLAIN) + carve suite (6 pass).
+2x2: R1 adversarial = 0 CRIT/HIGH; sibling-endpoint sweep CLEAN (no other phantom-column 500s); applied LOW id-DESC tiebreaker.

@@ -55,6 +55,21 @@ _create_owned ./backups/weekly           "$MGR_UID" "$MGR_GID" 750
 # Telegram-relay state
 _create_owned ./relay_state              "$MGR_UID" "$MGR_GID" 750
 
+# LD-43 / W1.T2 / FM-14: read_only non-root services need host log/data dirs
+# pre-owned by UID 1000. Strategy log dirs are discovered below; platform
+# services such as binance-data-updater + redis must stay explicit here.
+# Without this, Docker auto-creates the bind-mount target as root and the
+# non-root (UID 1000) service cannot write → crash-loop / unhealthy.
+_create_owned ./logs/binance-data-updater "$MGR_UID" "$MGR_GID" 755
+# redis runs as 1000:1000 and writes its AOF/RDB to ./data/redis (RC-006:
+# sibling FM-14 — same non-root-writer-on-bind-mount class as data-updater).
+_create_owned ./data/redis               "$MGR_UID" "$MGR_GID" 750
+# backup-scheduler runs crond as root but drops to UID 1000 via su-exec
+# (scheduler-run.sh) before writing per-job logs to ./logs/backups (RC-006:
+# the su-exec drop makes the effective writer 1000 → same FM-14 class, even
+# though the service has no `user:` directive).
+_create_owned ./logs/backups             "$MGR_UID" "$MGR_GID" 755
+
 # WS-1 Stage 4 v3 cold-tier archive (CSV+zstd). Owned by UID 1000:1000
 # because cold-archive.sh runs as that UID (scheduler-run.sh su-exec drop).
 # Without this, Docker would auto-create the bind-mount target as root on

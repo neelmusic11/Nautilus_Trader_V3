@@ -51,6 +51,7 @@
     "_sl_load_funding": "(self) -> 'None'",
     "_sl_observe_close": "(self, canon: 'str', close: 'float') -> 'None'",
     "_sl_on_btc_bar": "(self, high: 'float', low: 'float') -> 'None'",
+    "_sl_reg_warn_warmup": "(self, n_closes: 'int', n_atr_hist: 'int') -> 'None'",
     "_sl_regime_state": "(self) -> 'tuple[str, float, float]'",
     "_sl_reload_funding": "(self) -> 'bool'",
     "_sl_s13_ok": "(self) -> 'bool'",

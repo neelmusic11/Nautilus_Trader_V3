@@ -206,6 +206,9 @@ These docs underpin the A→B→B+ redesign program. They are frozen forensic re
 
 | Topic | Document |
 |---|---|
+| **Canonical development plan (2026-06-11, self-contained — supersedes the A→B→B+ plan; start here)** | [docs/NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md](docs/NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md) |
+| **Per-phase working split — status dashboard (single source of truth for item status)** | [docs/dev_plan/00_INDEX.md](docs/dev_plan/00_INDEX.md) |
+| Milestone 0 (blackout + forensic capture) & Re-Arm milestone | [docs/dev_plan/01_MILESTONE_0_AND_REARM.md](docs/dev_plan/01_MILESTONE_0_AND_REARM.md) |
 | Canonical redesign plan (A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) |
 | Phase B plain-English README (orientation for the dense plan) | [docs/PHASE_B_README.md](docs/PHASE_B_README.md) |
 | Plan audit (verified findings) | [docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md) |

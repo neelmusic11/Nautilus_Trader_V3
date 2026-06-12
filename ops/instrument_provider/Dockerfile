@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir \
 WORKDIR /app
 COPY server.py /app/server.py
 COPY client.py /app/client.py
+COPY healthcheck.py /app/healthcheck.py
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -24,7 +25,15 @@ EXPOSE 8765
 
 # Sidecar exposes /health for the docker healthcheck. 30s is generous —
 # the refresh thread populates the cache in <2s under normal conditions.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8765/health', timeout=3)" || exit 1
+# RC-001: probe over mTLS via healthcheck.py (the server mandates mTLS per
+# §9.6.2; the prior plaintext urllib probe and the compose curl probe both
+# failed — curl is absent from this image). Reused by the compose
+# healthcheck. requests is already installed; no OS package is added.
+# timeout=10s gives headroom over the probe's worst case (~6s: requests
+# applies the 3s timeout independently to connect and read) + interpreter
+# start, so the script returns its operator-readable failure before Docker
+# SIGKILLs it.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD ["python", "/app/healthcheck.py"]
 
 CMD ["python", "server.py"]

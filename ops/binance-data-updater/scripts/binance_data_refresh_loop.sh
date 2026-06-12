@@ -31,11 +31,33 @@
 set -euo pipefail
 
 LOG_DIR="/app/logs"
-mkdir -p "$LOG_DIR"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+# File logging is best-effort, never fatal.
+#
+# Bug fixed 2026-06-08: previously `_log` piped through `tee -a "$LOG_DIR/..."`,
+# and under `set -euo pipefail` a `tee` failure (the bind-mounted host log dir
+# created with the wrong owner → "Permission denied") returned non-zero and
+# EXITED the whole updater on its very first log line. Docker's `unless-stopped`
+# policy then turned that into a tight crash-loop (observed: RestartCount=1283
+# before the dir perms happened to get fixed). stdout (captured by `docker logs`)
+# is the source of truth; the on-disk file is a convenience. So a log-write
+# failure must NEVER crash the loop. (The intentional fail-closed behaviour —
+# exit non-zero so Docker restarts us when a *critical PG write* step fails —
+# is unchanged; only the log-write path is made non-fatal.)
+if [[ -w "$LOG_DIR" ]]; then
+  _LOG_FILE_OK=1
+else
+  _LOG_FILE_OK=0
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') [dbv3-updater] WARNING: log dir $LOG_DIR is not writable — continuing with stdout-only logging (on-disk log file disabled). Fix the host log-dir ownership (uid 1000) to restore file logs." >&2
+fi
 
 _log() {
-	  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') [dbv3-updater] $*" \
-	    | tee -a "$LOG_DIR/dbv3_binance_refresh_$(date -u +%Y-%m-%d).log"
+	  local _line="$(date -u '+%Y-%m-%dT%H:%M:%SZ') [dbv3-updater] $*"
+	  printf '%s\n' "$_line"
+	  if [[ "${_LOG_FILE_OK:-0}" == "1" ]]; then
+	    printf '%s\n' "$_line" >> "$LOG_DIR/dbv3_binance_refresh_$(date -u +%Y-%m-%d).log" 2>/dev/null || true
+	  fi
 }
 
 _stamp_health() {

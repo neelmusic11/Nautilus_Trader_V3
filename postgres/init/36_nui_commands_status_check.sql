@@ -36,3 +36,5 @@ BEGIN
 END $$;
 
 COMMIT;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('36_nui_commands_status_check.sql', '01261746287872733779c4e0ad55a82b') ON CONFLICT DO NOTHING;

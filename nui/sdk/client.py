@@ -1278,35 +1278,43 @@ class NautilusUIClient:
           recon_adopt    → {"symbol": str, "instrument_id": str}   — adopt unmanaged position
           recon_accept   → {"symbol": str, "instrument_id": str}   — accept drift as correct state
         """
-        leases: dict[int, str] = {}
         with self._lock:
             conn = self._conn()
             try:
-                # RECON-ADOPT (2026-04-25): commands that mutate NT cache must
-                # be handled by NUIBridgeActor (which has self.cache access),
-                # NOT by the SDK (which runs in a separate context). Skip them
-                # at the SQL level so the SDK never claims the lease — the
-                # bridge actor's poller will pick them up.
+                now = time.time()
+                lease_expires = now + 120
+                # F-003: ATOMIC CLAIM. Previously this did SELECT pending then a
+                # separate per-row UPDATE with no `status='pending'` guard — so a
+                # concurrent consumer (LISTEN-drain vs the 30s safety poll, the
+                # reaper re-queueing an expired lease, or a second instance during
+                # a restart overlap) could SELECT the same row and double-dispatch
+                # an operator command (kill_switch / force_exit / pause). Now a
+                # single `UPDATE ... WHERE status='pending' ... RETURNING` claims
+                # all pending rows in one statement: a racing claimer's WHERE no
+                # longer matches, so exactly one consumer wins each row (closes
+                # the SIMULTANEOUS double-dispatch race). The per-row lease_id is
+                # minted in SQL and returned (same shape the bridge fallback poll
+                # already uses). issued_at is returned so we preserve oldest-first
+                # dispatch order. recon_adopt stays excluded — the bridge actor
+                # (with NT cache access) owns it.
+                #
+                # force_exit ARE claimed here: the SDK is the PRIMARY handler
+                # (force_exit via the fleet-registered set_command_callback; the
+                # kill-switch daemon's PAUSE_ENTRIES is written as a `pause` row,
+                # handled by the built-in _execute_standard_command). The bridge
+                # _poll_pending_nui_commands is the N-22 LISTEN-drop fallback for
+                # these; the CAS makes the two mutually exclusive so a safety
+                # command in nui_commands executes exactly once, not twice.
+                # (kill_switch's flatten-all is a SEPARATE PG-NOTIFY path in the
+                # bridge, not a nui_commands row, so it isn't part of this race.)
                 rows = conn.execute("""
-                    SELECT id, command, payload FROM nui_commands
-                    WHERE strategy_id = ? AND status = 'pending'
-                      AND command NOT IN ('recon_adopt')
-                    ORDER BY issued_at
-                """, (self.strategy_id,)).fetchall()
-
-                if rows:
-                    now = time.time()
-                    lease_expires = now + 120
-                    for r in rows:
-                        lease_id = uuid.uuid4().hex[:16]
-                        leases[r["id"]] = lease_id
-                        conn.execute(
-                            "UPDATE nui_commands "
-                            "SET status='processing', acked_at=?, "
-                            "    lease_expires_ts=?, lease_id=? "
-                            "WHERE id=?",
-                            (now, lease_expires, lease_id, r["id"]),
-                        )
+                    UPDATE nui_commands
+                       SET status='processing', acked_at=?, lease_expires_ts=?,
+                           lease_id=substring(replace(gen_random_uuid()::text, '-', '') FROM 1 FOR 16)
+                     WHERE strategy_id = ? AND status = 'pending'
+                       AND command NOT IN ('recon_adopt')
+                    RETURNING id, command, payload, lease_id, issued_at
+                """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()
             except Exception:
                 try:
@@ -1315,12 +1323,15 @@ class NautilusUIClient:
                     pass
                 raise
 
+        # F-003 R1: id is the secondary key so same-issued_at ties dispatch in
+        # insertion order (UPDATE ... RETURNING has no inherent row order).
+        rows = sorted(rows, key=lambda r: (r["issued_at"], r["id"]))
         return [
             {
                 "id":       r["id"],
                 "command":  r["command"],
                 "payload":  json.loads(r["payload"]) if r["payload"] else {},
-                "lease_id": leases.get(r["id"]),
+                "lease_id": r["lease_id"],
             }
             for r in rows
         ]
