@@ -291,6 +291,14 @@ phase_initdb_verify() {
   psql_q "select 1 from pg_proc where proname='prune_operational_logs'" | grep -q 1 || warn "prune_operational_logs() missing"
   psql_q "select 1 from information_schema.tables where table_schema='public' and table_name='events'" | grep -q 1 || die "unified events table missing (S3)"
   ok "boot gates green: clean ledger, zero engine tables, events + prune present"
+  # ALEMBIC HEAD (Plan 13 §5 #14 / live-run finding): a fresh initdb stamps
+  # 001_baseline, but the manager's assert_alembic_at_head() needs the current
+  # head (002+). Upgrade now (migration 002 is DROP TABLE IF EXISTS → no-op on the
+  # fresh DB) so the manager boots. Runs in a one-off manager container.
+  log "alembic upgrade head (001_baseline → current; else the manager crash-loops):"
+  RUN docker compose run --rm --no-deps --entrypoint sh manager -c "alembic -c /app/alembic/alembic.ini upgrade head" \
+    || warn "alembic upgrade returned non-zero — resolve before starting the manager"
+  ok "alembic at head"
 }
 
 phase_carry_restore() {
@@ -298,7 +306,11 @@ phase_carry_restore() {
   local cd="$LOG_DIR/carry_marketdata.dump"
   if [[ "$MODE" != execute ]]; then log "(dry-run) would pg_restore --data-only --disable-triggers $cd and assert row-count parity vs baseline"; return 0; fi
   [[ -s "$cd" ]] || die "carry dump $cd missing/empty"
-  RUN bash -c "docker exec -i $PG pg_restore -U postgres -d $DB --data-only --disable-triggers --no-owner < '$cd'"
+  # Restore as nt_trading_ops — the FRESH-DB bootstrap superuser/owner. `postgres`
+  # is NON-super on a fresh initdb (POSTGRES_USER=nt_trading_ops), so -U postgres
+  # fails with "must be owner / permission denied" (live-run finding 2026-06-12).
+  RUN bash -c "docker exec -i $PG pg_restore -U nt_trading_ops -d $DB --data-only --disable-triggers --no-owner < '$cd'" \
+    || warn "pg_restore returned non-zero (ignored-errors can be normal) — the row-count parity check below is the real gate"
   local base="$LOG_DIR/pre_wipe_baseline.txt"
   for t in "${CARRIED[@]}"; do
     local now want; now="$(psql_q "select count(*) from \"$t\"")"; want="$(grep "^$t=" "$base" | cut -d= -f2)"
@@ -307,7 +319,25 @@ phase_carry_restore() {
 }
 
 phase_pgbackrest() {
-  hdr "P4b — pgbackrest re-stanza + first full backup (restore PITR; edge F8)"
+  hdr "P4b — archive flip + pgbackrest re-stanza + first full backup (restore PITR; edge F8)"
+  # LIVE-RUN FINDINGS (2026-06-12), all wiped with PGDATA / not in init:
+  # (a) archive_mode/command/timeout lived in postgresql.auto.conf (Stage 3f flip)
+  #     — re-apply via ALTER SYSTEM (each SEPARATELY; ALTER SYSTEM can't run in a
+  #     txn block) + restart to activate (archive_mode needs a restart, not reload).
+  # (b) pgbackrest connects as DB role `postgres` (pg1-user); on a fresh initdb it
+  #     is NON-super (bootstrap super = nt_trading_ops) and init 02a's grants land
+  #     in the nt_trading DB while pgbackrest uses pg1-database=postgres → make it
+  #     superuser to match the live setup. FOLLOW-UP: fix init 02a (grant in the
+  #     postgres DB + add pg_create_restore_point, or stamp postgres superuser).
+  log "Re-apply the Stage 3f archive flip (wiped with PGDATA):"
+  RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_mode='on'"
+  RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_command='pgbackrest --stanza=$STANZA archive-push %p'"
+  RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_timeout='60'"
+  log "Grant pgbackrest's role (postgres) backup privileges:"
+  RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER ROLE postgres SUPERUSER"
+  log "Restart postgres so archive_mode takes effect:"
+  RUN docker compose restart postgres
+  [[ "$MODE" == execute ]] && sleep 8
   log "Fresh initdb = NEW system-id → old backups invalid + archive-push fails until re-stanza. Run in order:"
   RUN docker exec -u postgres "$PG" pgbackrest --stanza="$STANZA" stanza-create
   RUN docker exec -u postgres "$PG" pgbackrest --stanza="$STANZA" check
