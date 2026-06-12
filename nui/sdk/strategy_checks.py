@@ -482,9 +482,39 @@ def check_strategy_id_agreement(
 
 
 def check_canonical_mro(strategy_cls: type) -> CheckResult:
-    """Check #3 — the strategy class matches the canonical 4-mixin MRO chain."""
+    """Check #3 — the strategy class matches the canonical 4-mixin MRO chain,
+    OR (B-006+) is a composed-service migration that has left the mixin chain."""
     name = "MRO snapshot"
     actual = tuple(filtered_mro_names(strategy_cls))
+
+    # B-006 (M5) onward: a strategy that declares `_NTV3_COMPOSED_SERVICES` has
+    # migrated off the 4-mixin chain to composed services. For it the canonical
+    # contract is INVERTED — it must NOT still inherit any deprecated mixin.
+    # Behavior preservation is proven separately by the per-strategy LD-22 parity
+    # gate (tests/migration/test_<alias>_parity.py).
+    composed = getattr(strategy_cls, "_NTV3_COMPOSED_SERVICES", None)
+    if composed:
+        deprecated = {
+            "OrderLifecycleMixin", "PositionMetadataMixin",
+            "SLGateMixin", "DailyPnLKillMixin",
+        }
+        leaked = [m for m in actual if m in deprecated]
+        if leaked:
+            return CheckResult(
+                name, "alias", False,
+                f"{strategy_cls.__name__}: composed-service migration still "
+                f"inherits deprecated mixin(s) {leaked}",
+                (
+                    f"  declared services: {list(composed)}",
+                    f"  residual mixins:   {leaked}",
+                    "Remove the mixin inheritance — the service holds the behavior.",
+                ),
+            )
+        return CheckResult(
+            name, "alias", True,
+            f"composed-service migration ({', '.join(composed)}); off the mixin chain",
+        )
+
     if actual == CANONICAL_MRO_TAIL:
         return CheckResult(name, "alias", True,
                            "matches the canonical 4-mixin chain")
