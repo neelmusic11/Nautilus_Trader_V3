@@ -7,6 +7,26 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — Plan 14 S6 (2026-06-12) — DELETE the canonical NT-core projection
+
+**Stage-before-Re-Arm (LD-RD-1 blackout); committed on `redesign-db-cleanup-plan13-14` (PR #66) + NS PR #41 — NOT applied live.**
+
+A 3-agent code-proven audit established the truth: the NT-core engine runs an in-memory cache and **never writes PostgreSQL**; the ~30 "engine" tables were populated only by an out-of-process Redis→PG **CDC translator** and were created by a one-time manual `psql -f` load recreated by nothing — a HIGH latent Re-Arm blocker. Only the canonical `"position"` table had a real consumer; production trading never depended on the projection (it was observability/"future-direction" that never grew a consumer). Operator chose to delete it (Option C).
+
+### Removed
+
+- `services/cdc-translator/` (the whole service) + its `docker-compose` service + the `cdc-translator-tests` CI job.
+- `postgres/init/33_canonical_trade_idempotency.sql` + rollback (dead with the canonical `"trade"` table); `EXPECTED_COUNT` 41→40.
+- The bridge's `_reconcile_open_pg_against_canonical` (NS) — the shutdown-race case is now handled by the strictly-more-authoritative venue-truth orphan-close (NT-core `ExecutionMassStatus`).
+- Health-monitor CDC checks (`check_translator_lag`/`check_translator_handler_failures`) + the stablecoin canary (read the deleted `"position"`; the bridge's own stablecoin filter remains the primary guard). Redis disk-growth alert kept.
+- Engine-table branches across 7 scripts (hot-tier-trim, cold-archive, verify-redis-loss, verify-dr-drill, validate-storage-predicates, fleet-restart, emergency-restart).
+
+### Impact
+
+- **Eliminates the HIGH latent Re-Arm engine-table blocker** — the engine tables vanish at the Re-Arm wipe and nothing recreates/consumes them; no live DB op needed. S5 (nautilus namespace) mooted.
+- −2867 lines. 2×2 audit: R1 (completeness + behavioral) 1 CRITICAL + MED/LOW all fixed; R2 fix-delta zero new CRITICAL/HIGH; 64 gates green. Design: `docs/dev_plan/14f`.
+- Deferred follow-up: disable the now-un-consumed Redis MessageBus publish (fleet-wide YAML).
+
 ## [3.1.17] — SHIPPED 2026-05-08 — Whole-repo audit hardening + canonical fast-install
 
 **Status 2026-05-08 18:00 UTC** — `main` is now the single canonical branch. `Test` and `release/v3.1.16` retired (zero unique commits vs. main). PRs #3 and #4 closed. Fresh-machine end-user install now goes through `scripts/install-from-release.sh` (pre-built wheel from GitHub Release, no Rust compile, ~5-10 min).

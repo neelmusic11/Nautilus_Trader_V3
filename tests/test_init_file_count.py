@@ -45,6 +45,9 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # unified `events` table; the 11 source tables drop in the Re-Arm cutover).
 # 2026-06-11 (Plan 14 S4): -1 → 41. Removed 03_capital_pool_seed.sql (the
 # capital-pool feature is dead — both tables dropped from init as 0-row/0-consumer).
+# 2026-06-12 (Plan 14 S6): -1 → 40. Removed 33_canonical_trade_idempotency.sql
+# (dead with the canonical "trade" table — the whole NT-core projection was
+# deleted; see docs/dev_plan/14f).
 EXPECTED_COUNT = 40
 
 
