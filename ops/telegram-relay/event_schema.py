@@ -156,6 +156,14 @@ class TradeEntryEvent(BaseEvent):
     regime:    str
 
 
+class TradeEntryNTNativeEvent(BaseEvent):
+    """NT-native TRADE_ENTRY payload shape from NUI bridge PositionOpened."""
+    instrument_id: str
+    position_id:   str
+    direction:     str
+    price:         float
+
+
 class TradeExitEvent(BaseEvent):
     """Published as event_type='TRADE_EXIT' via PG trigger on live_trades UPDATE.
 
@@ -276,7 +284,10 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
     "STALE_DATA_RECOVERED":       frozenset({"strategy_id", "db_type"}),
     # ── PG-sourced strategy events (actual runtime names) ──────────────────────
     # Names match PG trigger event types and formatter._FORMATTERS keys.
-    "TRADE_ENTRY":                frozenset({"strategy_id", "sym", "direction", "price"}),
+    # TRADE_ENTRY is shape-discriminated: see `_EVENT_ALTERNATE_KEY_SHAPES`.
+    # Listed here with the strategy_id sanity floor as a fallback for code
+    # paths that bypass the discriminator.
+    "TRADE_ENTRY":                frozenset({"strategy_id"}),
     # TRADE_EXIT is shape-discriminated: see `_EVENT_ALTERNATE_KEY_SHAPES`
     # below. Listed here with the strategy_id sanity floor as a fallback
     # for code paths that bypass the discriminator. The discriminator
@@ -316,6 +327,13 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
 # `{strategy_id}` would let a degenerate producer ship an empty payload
 # without surfacing the bug (the same incident-class the PR exists to kill).
 _EVENT_ALTERNATE_KEY_SHAPES: dict[str, tuple[frozenset[str], ...]] = {
+    # TRADE_ENTRY has two production-valid shapes:
+    #   - NT-native (NUI bridge `_on_position_event` -> `_pg_notify`)
+    #   - Legacy NUI-v2 (PG trigger on `live_trades` INSERT / backtester)
+    "TRADE_ENTRY": (
+        frozenset({"strategy_id", "instrument_id", "position_id"}),
+        frozenset({"strategy_id", "sym", "direction", "price"}),
+    ),
     # TRADE_EXIT has two production-valid shapes:
     #   - NT-native (NUI bridge `_on_position_event` ➜ `_pg_notify`)
     #   - Legacy NUI-v2 (PG trigger on `live_trades` UPDATE / backtester)

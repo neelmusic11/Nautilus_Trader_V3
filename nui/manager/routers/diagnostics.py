@@ -139,13 +139,25 @@ def get_component_state(
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = "SELECT * FROM component_state_log WHERE 1=1"
+                # Plan 14 S3: component_state_log → events(category='component_state').
+                # Reconstruct the original column shape from type + payload (14b §8).
+                sql = (
+                    "SELECT id, "
+                    "payload->>'trader_id'       AS trader_id, "
+                    "payload->>'component_id'    AS component_id, "
+                    "payload->>'component_type'  AS component_type, "
+                    "type                         AS state, "
+                    "(payload->>'ts_event')::bigint AS ts_event, "
+                    "(payload->>'ts_init')::bigint  AS ts_init, "
+                    "created_at "
+                    "FROM events WHERE category = 'component_state'"
+                )
                 params: list = []
                 if component_id:
-                    sql += " AND component_id = %s"
+                    sql += " AND payload->>'component_id' = %s"
                     params.append(component_id)
                 if state:
-                    sql += " AND state = %s"
+                    sql += " AND type = %s"
                     params.append(state.upper())
                 sql += " ORDER BY created_at DESC LIMIT %s"
                 params.append(limit)
@@ -166,12 +178,20 @@ def get_component_health(_=Depends(_require_authed_local)):
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                # Plan 14 S3: component_state_log → events(category='component_state').
+                # The B2 partial index ((payload->>'component_id'), created_at DESC)
+                # WHERE category='component_state' serves this DISTINCT ON.
                 cur.execute("""
-                    SELECT DISTINCT ON (component_id)
-                        component_id, component_type, state, trader_id,
-                        ts_event, created_at
-                    FROM component_state_log
-                    ORDER BY component_id, created_at DESC
+                    SELECT DISTINCT ON (payload->>'component_id')
+                        payload->>'component_id'   AS component_id,
+                        payload->>'component_type' AS component_type,
+                        type                        AS state,
+                        payload->>'trader_id'      AS trader_id,
+                        (payload->>'ts_event')::bigint AS ts_event,
+                        created_at
+                    FROM events
+                    WHERE category = 'component_state'
+                    ORDER BY payload->>'component_id', created_at DESC
                 """)
                 rows = cur.fetchall()
 
@@ -312,7 +332,9 @@ def get_btc_regime(_=Depends(_require_authed_local)):
     try:
         with _mgr.get_db() as db:
             latest = db.execute(
-                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "SELECT type AS state, (payload->>'long_mult')::float AS long_mult, "
+                "(payload->>'short_mult')::float AS short_mult, ts "
+                "FROM events WHERE category = 'regime' "  # Plan 14 S3: was regime_log
                 "ORDER BY ts DESC LIMIT 1"
             ).fetchone()
             if latest:
@@ -321,7 +343,9 @@ def get_btc_regime(_=Depends(_require_authed_local)):
                 short_mult = float(latest["short_mult"] or 0.0)
                 label = state_labels.get(state, f"State {state}")
             cycle_rows = db.execute(
-                "SELECT state, long_mult, short_mult, ts FROM regime_log "
+                "SELECT type AS state, (payload->>'long_mult')::float AS long_mult, "
+                "(payload->>'short_mult')::float AS short_mult, ts "
+                "FROM events WHERE category = 'regime' "  # Plan 14 S3: was regime_log
                 "ORDER BY ts DESC LIMIT 12"
             ).fetchall()
             history = [
@@ -412,7 +436,17 @@ def get_instrument_status(
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                sql = "SELECT * FROM instrument_status_log WHERE 1=1"
+                # Plan 14 S3: instrument_status_log → events(category='instrument_status').
+                sql = (
+                    "SELECT id, instrument_id, type AS action, "
+                    "payload->>'reason'         AS reason, "
+                    "payload->>'trading_event'  AS trading_event, "
+                    "(payload->>'is_trading')::boolean AS is_trading, "
+                    "(payload->>'is_quoting')::boolean AS is_quoting, "
+                    "(payload->>'ts_event')::bigint    AS ts_event, "
+                    "created_at "
+                    "FROM events WHERE category = 'instrument_status'"
+                )
                 params: list = []
                 if instrument_id:
                     sql += " AND instrument_id = %s"

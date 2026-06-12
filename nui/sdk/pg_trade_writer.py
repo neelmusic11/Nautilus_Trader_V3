@@ -28,6 +28,7 @@ trade lifecycle.  See tests/test_single_writer_live_trades.py.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -864,19 +865,26 @@ class PgTradeWriter:
         long_mult: float,
         short_mult: float,
     ) -> None:
-        """INSERT a regime transition row into regime_log."""
+        """INSERT a regime transition into events(category='regime').
+
+        Plan 14 S3: regime_state→type, long_mult/short_mult→payload (14b §8).
+        events.ts is omitted → DEFAULT now(), matching the old regime_log.ts
+        (TIMESTAMPTZ NOT NULL DEFAULT now()) the regime readers order/return by.
+        """
         if not self.connected:
             return
 
         try:
             with self._conn.cursor() as cur:
+                # Plan 14 S3: regime_log → events(category='regime'); state→type,
+                # long_mult/short_mult into payload (14b §8).
                 cur.execute(
                     """
-                    INSERT INTO regime_log
-                        (strategy_id, state, long_mult, short_mult)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO events (category, type, strategy_id, payload)
+                    VALUES ('regime', %s, %s, %s::jsonb)
                     """,
-                    (self._strategy_id, regime_state, long_mult, short_mult),
+                    (regime_state, self._strategy_id,
+                     json.dumps({"long_mult": long_mult, "short_mult": short_mult})),
                 )
             self._conn.commit()
         except Exception as exc:

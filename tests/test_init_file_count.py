@@ -37,7 +37,18 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # 2026-06-11 (F-001): +1 → 39. Added 40_portfolio_stats_covering_indexes.sql
 # (the portfolio_stats upsert-key + covering indexes that bound the disk-bomb).
 # Numbering continues 39 → 40 (the 37 gap from b0c414d remains by design).
-EXPECTED_COUNT = 39
+# 2026-06-11 (F-005): +1 → 40. Added 41_f005_query_indexes.sql (covering indexes
+# for the candles / candles_5m / funding_rates / nui_commands hot read paths).
+# 2026-06-11 (F-006): +1 → 41. Added 42_operational_log_retention.sql
+# (prune_operational_logs() for the unbounded operational/log tables).
+# 2026-06-11 (Plan 14 S3): +1 → 42. Added 43_events_unified.sql (the additive
+# unified `events` table; the 11 source tables drop in the Re-Arm cutover).
+# 2026-06-11 (Plan 14 S4): -1 → 41. Removed 03_capital_pool_seed.sql (the
+# capital-pool feature is dead — both tables dropped from init as 0-row/0-consumer).
+# 2026-06-12 (Plan 14 S6): -1 → 40. Removed 33_canonical_trade_idempotency.sql
+# (dead with the canonical "trade" table — the whole NT-core projection was
+# deleted; see docs/dev_plan/14f).
+EXPECTED_COUNT = 40
 
 
 def test_init_file_count_matches_expected() -> None:

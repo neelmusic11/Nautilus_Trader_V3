@@ -89,8 +89,8 @@ def test_migration_creates_partial_unique_index():
 def test_migration_includes_pre_cleanup_step():
     """Pre-cleanup step closes lingering duplicate open rows BEFORE creating
     the unique index, otherwise CREATE UNIQUE INDEX would fail on prod DBs
-    with existing duplicates from past races (see sibling 33 for the
-    same pattern)."""
+    with existing duplicates from past races (the shared to_regclass
+    fresh-DB guard pattern)."""
     sql = MIGRATION_INIT.read_text()
     assert re.search(
         r"ROW_NUMBER\(\)\s+OVER\s*\(", sql, re.IGNORECASE
@@ -106,11 +106,12 @@ def test_migration_includes_pre_cleanup_step():
 
 def test_migration_wrapped_in_to_regclass_guard():
     """to_regclass guard makes the migration a no-op on fresh DBs where
-    live_trades may not yet exist — matches sibling 33 pattern."""
+    live_trades may not yet exist — the shared to_regclass fresh-DB guard
+    pattern."""
     sql = MIGRATION_INIT.read_text()
     assert "to_regclass('live_trades')" in sql, (
         "Migration must be guarded by to_regclass('live_trades') for "
-        "fresh-DB safety (matches sibling 33_canonical_trade_idempotency.sql)"
+        "fresh-DB safety (the shared to_regclass fresh-DB guard pattern)"
     )
 
 

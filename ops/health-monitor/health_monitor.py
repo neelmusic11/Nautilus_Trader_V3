@@ -91,42 +91,15 @@ POSTGRES_DSN = _read_pg_dsn()
 UNHEALTHY_THRESHOLD = 2  # consecutive unhealthy checks before alerting
 _STALE_ALERT_COOLDOWN_SECS = 3600  # 1h between successive stale-data alerts
 
-# WS-3 Option E (2026-05-03) — CDC translator + stablecoin canary monitoring.
+# Redis connection (used by _get_redis() for the disk-growth alert below).
 REDIS_HOST_HM = os.environ.get("REDIS_HOST", "nt-v3-redis")
 REDIS_PORT_HM = int(os.environ.get("REDIS_PORT", "6379"))
-CDC_GROUP_NAME = os.environ.get("CDC_GROUP_NAME", "cdc-translator")
-CDC_STREAM_PATTERN = os.environ.get(
-    "CDC_STREAM_PATTERN", "trader-*:nautilus_msgbus"
-)
-
-# Translator-lag alert: trip when consumer-group lag > N entries sustained
-# for AGE seconds. Cooldown stops repeats from spamming the channel.
-_CDC_LAG_THRESHOLD = int(os.environ.get("CDC_LAG_THRESHOLD", "100"))
-_CDC_LAG_AGE_SECS = int(os.environ.get("CDC_LAG_AGE_SECS", "300"))   # 5 min sustained
-_CDC_LAG_COOLDOWN_SECS = int(os.environ.get("CDC_LAG_COOLDOWN_SECS", "900"))  # 15 min between repeats
-_cdc_lag_first_seen: dict[str, float] = {}
-_cdc_lag_last_alert: dict[str, float] = {}
-
-# Stablecoin canary: daily check that canonical "position" never holds
-# stablecoin instruments (regression signal — always 0 in production).
-_STABLECOIN_COOLDOWN_SECS = int(os.environ.get("STABLECOIN_COOLDOWN_SECS", "86400"))
-_last_stablecoin_alert_ts: float = 0.0
-
-# Translator handler-failure alert (3.1.15+): the translator's per-batch
-# log line is "[cdc] batch acked=N failed=M". The §0.3 gate criterion is
-# failed=0 sustained. Soak (2026-05-03→04) caught two handler bugs that
-# silently dropped messages without setting failed>0, but going forward
-# any non-zero failed count means a translator handler bug — alert
-# immediately so we don't lose canonical events.
-_CDC_FAIL_COOLDOWN_SECS = int(os.environ.get("CDC_FAIL_COOLDOWN_SECS", "1800"))
-_last_cdc_fail_alert_ts: float = 0.0
-_last_cdc_fail_cursor: dict[str, int] = {"acked": 0, "failed": 0}
 
 # Redis disk-growth alert (3.1.15+): NT-core's RedisMessageBusDatabase
 # autotrim is configured per-strategy. AOF rewrite can transiently balloon
-# disk during snapshotting; long-running translator outages would defeat
-# the autotrim. Alert when used_memory_dataset crosses thresholds so
-# disk-fill never silently degrades the cluster.
+# disk during snapshotting; an un-consumed stream (the CDC consumer was
+# removed) would defeat the autotrim. Alert when used_memory_dataset
+# crosses thresholds so disk-fill never silently degrades the cluster.
 #
 # 2026-05-31 thresholds (operator request after sidecar smoke gate):
 #   WARN raised 512 MiB → 1.5 GiB (was constantly tripped — fleet steady
@@ -375,231 +348,6 @@ def check_data_freshness(_client: docker.DockerClient) -> None:
     _last_stale_alert_ts = now_s
 
 
-def _xinfo_groups_to_dicts(raw) -> list[dict]:
-    """Normalize XINFO GROUPS output to a list[dict].
-
-    Some redis-py paths return a list of dicts; raw execute_command returns
-    a flat list-of-list. Handle both for resilience across redis-py versions.
-    """
-    out: list[dict] = []
-    for item in raw or []:
-        if isinstance(item, dict):
-            out.append(item)
-        elif isinstance(item, (list, tuple)):
-            d = {}
-            for i in range(0, len(item), 2):
-                if i + 1 < len(item):
-                    d[item[i]] = item[i + 1]
-            out.append(d)
-    return out
-
-
-def check_translator_lag() -> None:
-    """Alert when the CDC translator falls behind a strategy stream.
-
-    Uses Redis consumer-group lag (unread entries) — a true "translator
-    can't keep up" signal. The translator's per-batch ack=N failed=0 line
-    is the steady-state baseline; lag growing means messages are arriving
-    faster than they can be processed.
-
-    Trip condition: lag > threshold sustained for >= AGE_SECS, with
-    COOLDOWN_SECS between repeat alerts on the same stream.
-    """
-    try:
-        r = _get_redis()
-        # SCAN, not KEYS — KEYS is O(N) and blocks Redis' single-threaded
-        # event loop for the duration. Under load that stalls every other
-        # client (translator, strategy MessageBus publishers). SCAN
-        # cursor-iterates and never blocks long enough to matter.
-        streams = list(r.scan_iter(match=CDC_STREAM_PATTERN, count=100))
-    except Exception as exc:
-        log.warning("[cdc.lag] redis discover failed: %s", exc)
-        return
-
-    now_s = time.time()
-    seen_streams: set[str] = set()
-    snapshot: list[str] = []  # for one-line steady-state info log
-
-    for stream in streams or []:
-        seen_streams.add(stream)
-        try:
-            raw = r.execute_command("XINFO", "GROUPS", stream)
-            groups = _xinfo_groups_to_dicts(raw)
-        except Exception as exc:
-            log.warning("[cdc.lag] XINFO GROUPS failed for %s: %s", stream, exc)
-            continue
-
-        cdc = next((g for g in groups if g.get("name") == CDC_GROUP_NAME), None)
-        if cdc is None:
-            # Translator hasn't joined this stream yet (new strategy boot).
-            continue
-        try:
-            lag = int(cdc.get("lag") or 0)
-        except (TypeError, ValueError):
-            continue
-
-        snapshot.append(f"{stream}={lag}")
-
-        if lag <= _CDC_LAG_THRESHOLD:
-            _cdc_lag_first_seen.pop(stream, None)
-            continue
-
-        first_seen = _cdc_lag_first_seen.get(stream)
-        if first_seen is None:
-            _cdc_lag_first_seen[stream] = now_s
-            log.info("[cdc.lag] stream=%s lag=%d (above threshold; arming sustain timer)",
-                     stream, lag)
-            continue
-
-        sustained_s = now_s - first_seen
-        if sustained_s < _CDC_LAG_AGE_SECS:
-            continue
-
-        last_alert = _cdc_lag_last_alert.get(stream, 0.0)
-        if now_s - last_alert < _CDC_LAG_COOLDOWN_SECS:
-            continue
-
-        send_telegram(
-            f"<b>CDC translator lag</b> on <code>{stream}</code>\n"
-            f"unread entries: <b>{lag}</b> (threshold: {_CDC_LAG_THRESHOLD})\n"
-            f"sustained: {int(sustained_s)}s (alert age: {_CDC_LAG_AGE_SECS}s)\n"
-            f"Investigate: <code>docker logs --tail 50 nt-v3-cdc-translator</code>\n"
-            f"Recover:     <code>docker compose restart cdc-translator</code>",
-            severity="HIGH",
-        )
-        _cdc_lag_last_alert[stream] = now_s
-
-    # Drop sustain-timer state for streams that disappeared (strategy stopped).
-    for stale in list(_cdc_lag_first_seen.keys()):
-        if stale not in seen_streams:
-            _cdc_lag_first_seen.pop(stale, None)
-
-    if snapshot:
-        log.info("[cdc.lag] streams=%d lag=[%s]", len(snapshot), ", ".join(snapshot))
-
-
-def check_stablecoin_canary() -> None:
-    """Alert if canonical 'position' table holds any stablecoin instruments.
-
-    The reconciliation pipeline filters stablecoin balances from positions
-    everywhere — appearance in canonical "position" is a regression signal
-    (typically: a new stablecoin symbol slipped through the filter).
-
-    Daily check, 24h cooldown between repeat alerts. Healthy = silent.
-    """
-    global _last_stablecoin_alert_ts
-    now_s = time.time()
-    if now_s - _last_stablecoin_alert_ts < _STABLECOIN_COOLDOWN_SECS:
-        return
-
-    if not POSTGRES_DSN:
-        return
-
-    try:
-        with psycopg2.connect(POSTGRES_DSN, connect_timeout=5) as conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT instrument_id
-                      FROM "position"
-                     WHERE split_part(instrument_id, '.', 1) IN ('USDT','USDC','BUSD','FDUSD','TUSD')
-                       AND closing_order_id IS NULL
-                """)
-                rows = cur.fetchall()
-    except Exception as exc:
-        log.warning("[stablecoin] PG query failed: %s", exc)
-        return
-
-    if not rows:
-        log.info("[stablecoin] canary clean — 0 stablecoin rows in canonical position")
-        _last_stablecoin_alert_ts = now_s  # mark as checked-clean to avoid re-running for 24h
-        return
-
-    sample = ", ".join(r[0] for r in rows[:10])
-    extra = f" (+{len(rows) - 10} more)" if len(rows) > 10 else ""
-    send_telegram(
-        f"<b>Stablecoin canary BREACHED</b>\n"
-        f"canonical \"position\" has <b>{len(rows)}</b> stablecoin row(s):\n"
-        f"<code>{sample}{extra}</code>\n"
-        f"Reconciliation filter has regressed. Check WS-3 Option E "
-        f"translator handlers / bridge actor stablecoin filter.",
-        severity="CRITICAL",
-    )
-    _last_stablecoin_alert_ts = now_s
-
-
-def check_translator_handler_failures(client: docker.DockerClient) -> None:
-    """Alert when the CDC translator reports handler failures in its
-    per-batch log line.
-
-    The translator emits ``[cdc] batch acked=N failed=M`` once per batch.
-    Soak (2026-05-03→04) caught two silently-dropped message classes
-    (``health:heartbeat`` non-msgpack payload, CryptoPerpetual handler
-    routing miss) that did NOT bump failed>0; those required separate
-    fixes (`450612f`). Going forward, any non-zero ``failed`` count
-    represents a NEW handler bug that drops canonical events — alert
-    immediately.
-
-    Cursor-based: tracks the last seen acked/failed cumulative deltas.
-    A growing failed counter trips the alert; matched-acked is healthy.
-    """
-    global _last_cdc_fail_alert_ts
-    now_s = time.time()
-    if now_s - _last_cdc_fail_alert_ts < _CDC_FAIL_COOLDOWN_SECS:
-        return
-    try:
-        container = client.containers.get("nt-v3-cdc-translator")
-    except docker.errors.NotFound:
-        return
-    except Exception as exc:
-        log.warning("[cdc.fail] translator container lookup failed: %s", exc)
-        return
-
-    # Pull a slice of recent stdout (last ~5 min). The translator emits
-    # multiple batch lines per second; tail bound prevents unbounded reads.
-    try:
-        logs = container.logs(since=int(now_s - 300), tail=2000).decode("utf-8", errors="replace")
-    except Exception as exc:
-        log.warning("[cdc.fail] translator log read failed: %s", exc)
-        return
-
-    total_failed = 0
-    total_acked = 0
-    for line in logs.splitlines():
-        if "[cdc] batch acked=" not in line:
-            continue
-        try:
-            # "... [cdc] batch acked=N failed=M"
-            tail = line.split("[cdc] batch acked=", 1)[1]
-            acked_str, _, rest = tail.partition(" failed=")
-            failed_str = rest.strip().split()[0] if rest else "0"
-            total_acked += int(acked_str)
-            total_failed += int(failed_str)
-        except (ValueError, IndexError):
-            continue
-
-    cursor_acked = _last_cdc_fail_cursor.get("acked", 0)
-    cursor_failed = _last_cdc_fail_cursor.get("failed", 0)
-    delta_failed = max(0, total_failed - cursor_failed)
-    delta_acked = max(0, total_acked - cursor_acked)
-    _last_cdc_fail_cursor["acked"] = total_acked
-    _last_cdc_fail_cursor["failed"] = total_failed
-
-    if delta_failed > 0:
-        send_telegram(
-            f"<b>CDC translator handler failures</b>\n"
-            f"failed batches in last 5 min: <b>{delta_failed}</b>\n"
-            f"alongside acked: {delta_acked}\n"
-            f"This is a handler-routing or schema-mismatch bug — "
-            f"canonical events are being dropped. Investigate now:\n"
-            f"<code>docker logs --since 5m nt-v3-cdc-translator | "
-            f"grep -B2 'failed=[1-9]'</code>",
-            severity="HIGH",
-        )
-        _last_cdc_fail_alert_ts = now_s
-    elif delta_acked > 0:
-        log.info("[cdc.fail] healthy: acked=%d failed=0 over 5m", delta_acked)
-
-
 def _scan_supervisor_lines_for_max_within_60s(
     log_text: str,
 ) -> dict[str, int]:
@@ -700,8 +448,8 @@ def check_redis_disk_growth() -> None:
     history. Under steady-state at ~10 events/sec aggregate, dataset size
     is well under 100 MiB. Growth above that signals one of:
       - autotrim disabled or misconfigured
-      - translator stopped consuming (XADD without XACK accumulates
-        pending entries indefinitely)
+      - an un-consumed stream (the CDC consumer was removed) — XADD
+        without XACK accumulates pending entries indefinitely
       - AOF rewrite stuck mid-rewrite (transient bloat)
       - new high-volume publisher added without retention tuning
 
@@ -746,8 +494,9 @@ def check_redis_disk_growth() -> None:
         f"<code>docker exec nt-v3-redis redis-cli INFO memory</code>\n"
         f"<code>docker exec nt-v3-redis redis-cli XINFO STREAM "
         f"trader-NS4DCA-CTL-BINANCE-NT:nautilus_msgbus FULL | head -30</code>\n"
-        f"Likely cause: translator-lag (XADD without XACK), autotrim "
-        f"disabled, or new high-volume publisher.",
+        f"Likely cause: an un-consumed stream (XADD without XACK; the CDC "
+        f"consumer was removed), autotrim disabled, or new high-volume "
+        f"publisher.",
         severity="HIGH" if severity == "CRIT" else "WARN",
     )
     _last_redis_mem_alert_ts = now_s
@@ -773,11 +522,8 @@ def main() -> None:
 
     # Counter cadences (each tick = CHECK_INTERVAL seconds, default 30s).
     FRESHNESS_EVERY = 20    # 10 min
-    CDC_LAG_EVERY = 10      # 5 min
-    CDC_FAIL_EVERY = 10     # 5 min
     REDIS_MEM_EVERY = 10    # 5 min
     INTERNAL_RESTART_EVERY = 10  # 5 min (A4.T6 RX-6 supervisor scan)
-    STABLECOIN_EVERY = 2880  # 24h (function has its own cooldown)
 
     freshness_counter = 0
     # Boot-immediate: first iteration runs the 5-min checks so deployment
@@ -785,9 +531,6 @@ def main() -> None:
     # We toggle this flag off after the first loop iteration; after that
     # the regular counters take over.
     boot_immediate = True
-    cdc_lag_counter = 0
-    stablecoin_counter = 0
-    cdc_fail_counter = 0
     redis_mem_counter = 0
     internal_restart_counter = 0
 
@@ -798,17 +541,6 @@ def main() -> None:
         if freshness_counter >= FRESHNESS_EVERY:
             check_data_freshness(client)
             freshness_counter = 0
-
-        cdc_lag_counter += 1
-        if boot_immediate or cdc_lag_counter >= CDC_LAG_EVERY:
-            check_translator_lag()
-            cdc_lag_counter = 0
-
-        cdc_fail_counter += 1
-        if boot_immediate or cdc_fail_counter >= CDC_FAIL_EVERY:
-            # Reads the translator's recent stdout for non-zero failed= counts.
-            check_translator_handler_failures(client)
-            cdc_fail_counter = 0
 
         redis_mem_counter += 1
         if boot_immediate or redis_mem_counter >= REDIS_MEM_EVERY:
@@ -822,15 +554,6 @@ def main() -> None:
         if boot_immediate or internal_restart_counter >= INTERNAL_RESTART_EVERY:
             check_strategy_internal_restarts(client)
             internal_restart_counter = 0
-
-        # Stablecoin canary — daily. The function's internal cooldown handles
-        # the actual day-cadence; this counter avoids re-running the PG query
-        # more than once per day. We do NOT include this in the boot-immediate
-        # set because it hits PG, and a manual rerun is cheap if needed.
-        stablecoin_counter += 1
-        if stablecoin_counter >= STABLECOIN_EVERY:
-            check_stablecoin_canary()
-            stablecoin_counter = 0
 
         boot_immediate = False
 

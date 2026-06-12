@@ -27,16 +27,15 @@ platform supplies everything else.
   ALL, no-new-privileges; only one container holds the docker socket
   (Strict mode tecnativa proxy — read-only API)
 
-## Platform services (`[3.1.16]`, 10 containers + strategies)
+## Platform services (`[3.1.16]`, 9 containers + strategies)
 
 | Container | Image | Purpose |
 |---|---|---|
-| `nt-v3-postgres` | nt-v3-postgres:16-pgbr (postgres:16-alpine + pgBackRest) | Authoritative trade/event store; canonical NT-core schema + WS-2 schema; pgBackRest archive |
+| `nt-v3-postgres` | nt-v3-postgres:16-pgbr (postgres:16-alpine + pgBackRest) | Authoritative trade/event store; WS-2 schema (`live_trades` etc.); pgBackRest archive |
 | `nt-v3-manager` | nt-v3-manager (built / pulled) | FastAPI dashboard + REST API + SSE stream |
-| `nt-v3-redis` | redis:7-alpine | NT-core MessageBus stream broker (AOF, noeviction); 1 stream per strategy |
-| `nt-v3-cdc-translator` | nt-v3-cdc-translator | Out-of-process XREADGROUP consumer; projects MsgBus events into canonical PG schema |
+| `nt-v3-redis` | redis:7-alpine | NT-core MessageBus stream broker (AOF, noeviction); 1 stream per strategy (un-consumed since the CDC translator was removed — Plan 14 S6) |
 | `nt-v3-binance-data-updater` | nt-v3-binance-data-updater | UTC-scheduled candle/funding refresh |
-| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies + translator-lag + Redis disk-growth + stablecoin canary; Telegram alerts |
+| `nt-v3-health-monitor` | nt-v3-health-monitor | Watches platform + strategies + Redis disk-growth; Telegram alerts |
 | `nt-v3-telegram-relay` | nt-v3-telegram-relay | Outbound Telegram alert gateway |
 | `nt-v3-backup-scheduler` | nt-v3-backup-scheduler | All scheduled work: pgBackRest full/diff, pg_dump tiers, cold-archive, hot-tier-trim, disk-watch, freshness probe |
 | `nt-v3-docker-socket-proxy` | tecnativa/docker-socket-proxy:0.3 | Strict-mode read-only Docker API gateway (`EXEC: 0`) for health-monitor |
@@ -209,6 +208,11 @@ These docs underpin the A→B→B+ redesign program. They are frozen forensic re
 | **Canonical development plan (2026-06-11, self-contained — supersedes the A→B→B+ plan; start here)** | [docs/NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md](docs/NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md) |
 | **Per-phase working split — status dashboard (single source of truth for item status)** | [docs/dev_plan/00_INDEX.md](docs/dev_plan/00_INDEX.md) |
 | Milestone 0 (blackout + forensic capture) & Re-Arm milestone | [docs/dev_plan/01_MILESTONE_0_AND_REARM.md](docs/dev_plan/01_MILESTONE_0_AND_REARM.md) |
+| Pre-B P0 runtime gates | [docs/dev_plan/02_PRE_B_P0_RUNTIME_GATES.md](docs/dev_plan/02_PRE_B_P0_RUNTIME_GATES.md) |
+| Phase A (done) · Phase B · Phase B+ | [03_PHASE_A.md](docs/dev_plan/03_PHASE_A.md) · [04_PHASE_B.md](docs/dev_plan/04_PHASE_B.md) · [05_PHASE_BPLUS.md](docs/dev_plan/05_PHASE_BPLUS.md) |
+| Phase C (deferred) · Phase D (safety boot) · Phase E (zero-trades) | [06_PHASE_C_DEFERRED.md](docs/dev_plan/06_PHASE_C_DEFERRED.md) · [07_PHASE_D.md](docs/dev_plan/07_PHASE_D.md) · [08_PHASE_E.md](docs/dev_plan/08_PHASE_E.md) |
+| Phase F (PG hardening) · Phase G (WS reconciliation, signed) · Track 3 (ghosts) · Phase H (stats archive) | [09_PHASE_F.md](docs/dev_plan/09_PHASE_F.md) · [10_PHASE_G.md](docs/dev_plan/10_PHASE_G.md) · [11_TRACK3_GHOST_PREVENTION.md](docs/dev_plan/11_TRACK3_GHOST_PREVENTION.md) · [12_PHASE_H_PORTFOLIO_STATS_HISTORY_ARCHIVE.md](docs/dev_plan/12_PHASE_H_PORTFOLIO_STATS_HISTORY_ARCHIVE.md) |
+| DB Plan 13 (initdb-replay fix) & Plan 14 (schema rationalization) + sub-designs | [13_DB_INITDB_REPLAY_FIX_AND_REBUILD.md](docs/dev_plan/13_DB_INITDB_REPLAY_FIX_AND_REBUILD.md) · [14_DB_SCHEMA_RATIONALIZATION.md](docs/dev_plan/14_DB_SCHEMA_RATIONALIZATION.md) · [14a_DB_TABLE_INVENTORY.md](docs/dev_plan/14a_DB_TABLE_INVENTORY.md) · [14b_DB_EVENTS_UNIFICATION_DESIGN.md](docs/dev_plan/14b_DB_EVENTS_UNIFICATION_DESIGN.md) · [14d_BASE_IMAGE_PINS.md](docs/dev_plan/14d_BASE_IMAGE_PINS.md) · [14e_DB_NAUTILUS_NAMESPACE_DESIGN.md](docs/dev_plan/14e_DB_NAUTILUS_NAMESPACE_DESIGN.md) · [14f_DB_CANONICAL_PROJECTION_DELETION.md](docs/dev_plan/14f_DB_CANONICAL_PROJECTION_DELETION.md) |
 | Canonical redesign plan (A→B→B+) | [docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md) |
 | Phase B plain-English README (orientation for the dense plan) | [docs/PHASE_B_README.md](docs/PHASE_B_README.md) |
 | Plan audit (verified findings) | [docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md](docs/COMPLEXITY_REDESIGN_PLAN_AUDIT_2026_05_20.md) |

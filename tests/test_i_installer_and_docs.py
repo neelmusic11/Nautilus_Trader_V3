@@ -115,13 +115,17 @@ def test_every_committed_doc_referenced_in_readme():
         pytest.skip("git not available — cannot enumerate tracked docs")
 
     EXEMPT = {"OPERATIONS.md"}  # legacy doc, deferred merge into USER_GUIDE
-    # Skip vendored NT-core docs and the docs/_archive/ tree (frozen historical
-    # records — explicitly not in the live README link table).
+    # Skip vendored NT-core docs and frozen-record trees (docs/_archive/ and the
+    # forensic-capture tree docs/sys_docs/_forensics/) — historical artifacts,
+    # explicitly not part of the live README link table. The _forensics/ captures
+    # (MANIFEST/REHEARSAL_FINDING/SAMPLE/FINDING_*) are M0 evidence artifacts, the
+    # same category as _archive/, not user-facing docs.
     tracked_md = {
         Path(line).name for line in out.stdout.splitlines()
         if line.endswith(".md")
         and not line.startswith("docs/nautilus_core_docs/")
         and not line.startswith("docs/_archive/")
+        and not line.startswith("docs/sys_docs/_forensics/")
     }
     readme = (REPO_ROOT / "README.md").read_text()
     unreferenced = [d for d in sorted(tracked_md) if d not in readme and d not in EXEMPT]

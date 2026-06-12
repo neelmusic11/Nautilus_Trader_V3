@@ -56,8 +56,7 @@ def test_compose_has_no_strategy_services():
         "telegram-relay",         # B1
         "backup-scheduler",       # WS-1 Stage 3 v2.6 — Docker-native scheduler container
         "backup-socket-proxy",    # WS-1 Stage 3 v2.6 — dedicated EXEC=1 proxy on internal backup-net
-        "redis",                  # WS-3 Option E [3.1.14] — NT-core MessageBus stream broker
-        "cdc-translator",         # WS-3 Option E [3.1.14] — out-of-process canonical projector
+        "redis",                  # NT-core MessageBus stream broker (cdc-translator projector removed — Plan 14 S6)
         "instrument-provider",    # A-6 (Phase A.4) — shared Binance /exchangeInfo cache (mTLS sidecar)
     }
     extras = set(service_names) - PLATFORM_SERVICES

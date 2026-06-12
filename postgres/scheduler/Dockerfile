@@ -14,7 +14,7 @@
 # manager API). See docs/STORAGE_TIERING.md §Layer 2 for the full
 # architecture diagram and trust-boundary rationale.
 
-FROM alpine:3.20
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 
 # Package rationale (kept minimal):
 #   docker-cli         → `docker exec` to nt-v3-postgres via backup-socket-proxy

@@ -61,11 +61,13 @@ services:
       STRATEGY_MODE:           ${BINANCE_MODE:-demo}
       POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
       TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
-      # WS-3 Option E [3.1.14+]: NT-core's RedisMessageBusDatabase publishes
-      # MessageBus events to Redis on the internal nautilus-net. The CDC
-      # translator (nt-v3-cdc-translator) consumes these out-of-process and
-      # projects them to the canonical NT-core PG schema. Strategies wire
-      # it via nt.message_bus.database.type: redis in the strategy YAML.
+      # NT-core's RedisMessageBusDatabase publishes MessageBus events to Redis
+      # on the internal nautilus-net, wired via nt.message_bus.database.type:
+      # redis in the strategy YAML. NOTE (Plan 14 S6, 2026-06-12): the CDC
+      # translator that consumed these streams + projected them to the canonical
+      # NT-core PG schema was DELETED; the streams are now un-consumed (NT-core
+      # autotrim bounds them at ~60 min). Disabling the publish is a deferred
+      # follow-up (docs/dev_plan/14f §3).
       REDIS_HOST:              nt-v3-redis
       REDIS_PORT:              "6379"
       # A4.T2 §9.6.2 — mTLS client config for the instrument-provider sidecar.

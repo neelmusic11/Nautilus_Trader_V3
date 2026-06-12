@@ -2,15 +2,13 @@
 # verify-dr-drill.sh — automated pass/fail check for the DR drill rehearsal.
 #
 # Run AFTER manually executing Phase 2 (pgBackRest restore to a parallel
-# container) per docs/sys_docs/DR_DRILL_RUNBOOK.md. This script then runs Phases 3-6:
+# container) per docs/sys_docs/DR_DRILL_RUNBOOK.md. This script then runs:
 #   - row-count parity check (DR vs live)
-#   - translator replay against DR
 #   - cleanup
 #
 # Usage:
 #   ./scripts/verify-dr-drill.sh \
-#       --dr-name nt-v3-postgres-dr \
-#       [--skip-translator-replay]
+#       --dr-name nt-v3-postgres-dr
 #
 # Exits 0 if all pass criteria met; non-zero on failure.
 #
@@ -31,12 +29,11 @@ warn() { echo -e "${YEL}[warn]${RST} $*"; }
 
 # ── Args ───────────────────────────────────────────────────────────────────
 DR_NAME="nt-v3-postgres-dr"
-SKIP_TRANSLATOR=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dr-name)                 DR_NAME="$2"; shift 2 ;;
     --dr-port)                 shift 2 ;;     # accepted for backward compat; no-op
-    --skip-translator-replay)  SKIP_TRANSLATOR=1; shift ;;
+    --skip-translator-replay)  shift ;;       # accepted for backward compat; no-op (cdc-translator removed)
     -h|--help)
       grep -E '^# (Usage|Run|Exits)' "$0" | sed 's/^# //'; exit 0 ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
@@ -58,7 +55,9 @@ fi
 # ── Phase 2: row-count parity ──────────────────────────────────────────────
 echo ""
 echo "── Row-count parity (live vs DR) ──"
-TABLES=("position" "order" "trade" "order_event" "live_trades")
+# NT-core engine tables (position/order/trade/order_event) were removed with the
+# canonical projection; only our live_trades table remains to parity-check.
+TABLES=("live_trades")
 
 declare -A LIVE_COUNTS DR_COUNTS
 
@@ -94,22 +93,6 @@ for tbl in "${TABLES[@]}"; do
     fi
   fi
 done
-
-# ── Phase 3: translator replay (optional) ──────────────────────────────────
-if [[ $SKIP_TRANSLATOR -eq 0 ]]; then
-  echo ""
-  echo "── Translator replay against DR ──"
-  if docker ps --format '{{.Names}}' | grep -q '^nt-v3-cdc-translator-dr$'; then
-    failed=$(docker logs --since 5m nt-v3-cdc-translator-dr 2>&1 | grep -oE 'failed=[0-9]+' | awk -F= '{s+=$2} END{print s+0}')
-    if [[ "$failed" -eq 0 ]]; then
-      chk "translator-dr: failed=0 over last 5m"
-    else
-      fail "translator-dr: failed=$failed (handler errors during replay)"
-    fi
-  else
-    warn "translator-dr container not running; skipped replay check (run Phase 4 in runbook first or pass --skip-translator-replay)"
-  fi
-fi
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo ""

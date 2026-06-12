@@ -49,6 +49,15 @@ NUI_PORT=8095
 # alert any silent writer failure before trim attempts a DELETE.
 30 5 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh hot-tier-trim /opt/nt-v3/scripts/hot-tier-trim.sh --real
 
+# F-006 operational-log retention (daily 05:45 UTC, after hot-tier-trim 05:30).
+# Prunes the unbounded operational/log tables (equity_snapshots,
+# notification_events, strategy_events, nui_strategy_events, component_state_log,
+# and terminal nui_commands) via prune_operational_logs(). These are NOT
+# cold-archived, so there is no verify-before-destroy gate; the function's
+# conservative windows + terminal-only nui_commands rule are the safety boundary.
+# nui_audit_log is deliberately excluded (immutable/hash-chained).
+45 5 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh operational-log-trim docker exec -u postgres nt-v3-postgres psql -U nt_trading_ops -d nt_trading -c "SELECT * FROM prune_operational_logs();"
+
 # Disk-pressure circuit breaker (every 30 min)
 */30 * * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 DISK_WATCH_MOUNT=/opt/nt-v3 /opt/scheduler-run.sh disk-watch /opt/nt-v3/scripts/disk-watch.sh
 

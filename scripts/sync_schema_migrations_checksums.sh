@@ -103,6 +103,12 @@ for f in "$INIT_DIR"/*.sql; do
   echo "" >> "$tmp"
   echo "INSERT INTO schema_migrations(filename, checksum) VALUES ('$basename', '$computed') ON CONFLICT DO NOTHING;" >> "$tmp"
   mv "$tmp" "$f"
+  # mktemp creates 600; init files MUST be world-readable (644) or the
+  # container postgres user cannot read the bind-mounted file at
+  # docker-entrypoint init time → `psql: error: <file>: Permission denied`
+  # (the 600→644 blocker first fixed under DB-013 P1; re-introduced here every
+  # time this script rewrote a file). Restore the canonical init-file mode.
+  chmod 644 "$f"
   echo "synced: $basename  checksum=$computed"
 done
 

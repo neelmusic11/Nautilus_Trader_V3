@@ -17,11 +17,16 @@ def get_regime_timeline(pg_conn, strategy_id: str, days: int = 90) -> list[dict]
     INTERVAL '%s days' is WRONG — psycopg2 does not expand %s inside literals.
     """
     with pg_conn.cursor() as cur:
+        # Plan 14 S3: regime_log → events(category='regime'). Column ORDER preserved
+        # (callers below read r[0..3] positionally): ts, state(=type), long_mult, short_mult.
         cur.execute(
             """
-            SELECT ts, state, long_mult, short_mult
-            FROM regime_log
-            WHERE strategy_id = %s
+            SELECT ts, type,
+                   (payload->>'long_mult')::float,
+                   (payload->>'short_mult')::float
+            FROM events
+            WHERE category = 'regime'
+              AND strategy_id = %s
               AND ts > NOW() - interval '1 day' * %s
             ORDER BY ts
             """,

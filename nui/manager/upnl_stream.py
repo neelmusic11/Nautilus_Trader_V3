@@ -113,7 +113,10 @@ _upnl_pg_state_lock = threading.Lock()
 def _resolve_pg_dsn_for_manager() -> str:
     """Read PG DSN via canonical resolver. Returns "" on miss (graceful-degrade
     semantic preserved for the subscriber's disabled-on-empty branch)."""
-    from dsn import resolve_dsn_or_none  # AUD-025 canonical resolver
+    try:
+        from nui.manager.dsn import resolve_dsn_or_none  # package topology (AUD-025)
+    except ImportError:
+        from dsn import resolve_dsn_or_none  # bare-script topology (legacy ops containers)
     return resolve_dsn_or_none("trading_ops") or ""
 
 

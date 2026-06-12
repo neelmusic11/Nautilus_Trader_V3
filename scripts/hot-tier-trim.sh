@@ -121,11 +121,6 @@ echo
 # ----------------------------------------------------------------------------
 LIVE_TRADES_PREDICATE="exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')"
 
-# WS-3 Phase 1: NT-core canonical tables. Note that `order` and `position` are
-# PG reserved words and MUST be double-quoted in SQL — the inline use below
-# already does that.
-NT_POSITION_PREDICATE="closing_order_id IS NOT NULL AND created_at < now() - INTERVAL '365 days'"
-
 if [ "$MODE" = "--dry-run" ]; then
     echo "Time-series tables (180-day retention):"
     run_query "candles"            "SELECT count(*) FROM candles WHERE ts < now() - INTERVAL '365 days';"
@@ -135,26 +130,16 @@ if [ "$MODE" = "--dry-run" ]; then
     run_query "reconciliation_log" "SELECT count(*) FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
     echo
 
-    echo "NT-core canonical (WS-3 Phase 1; 180-day retention except position):"
-    run_query 'nt_order'           'SELECT count(*) FROM "order" WHERE created_at < now() - INTERVAL $$180 days$$;'
-    run_query "nt_order_event"     "SELECT count(*) FROM order_event WHERE created_at < now() - INTERVAL '180 days';"
-    run_query 'nt_position (closed > 365d)' "SELECT count(*) FROM \"position\" WHERE $NT_POSITION_PREDICATE;"
-    run_query "nt_trade"           "SELECT count(*) FROM trade WHERE created_at < now() - INTERVAL '180 days';"
-    run_query "nt_account_event"   "SELECT count(*) FROM account_event WHERE created_at < now() - INTERVAL '180 days';"
-    echo
-
     echo "Operational tables (longer or persistent retention):"
     run_query "live_trades (terminal-closed > 365d)"   "SELECT count(*) FROM live_trades WHERE $LIVE_TRADES_PREDICATE;"
     echo
 
-    echo "Persistent (NEVER trimmed — user override + NT-core reference data):"
+    echo "Persistent (NEVER trimmed — user override):"
     echo "  portfolio_stats     would-trim: 0 (persistent)"
-    echo "  instrument          would-trim: 0 (NT-core; reference; ARCHIVE-ONLY)"
-    echo "  account/currency/strategy/client/trader/general/chain  would-trim: 0 (NT-core; no timestamp; not archived)"
     echo
 
     echo "Total table sizes (current):"
-    $PSQL_EXEC -c "SELECT relname AS table, pg_size_pretty(pg_total_relation_size(relid)) AS size, n_live_tup AS rows FROM pg_stat_user_tables WHERE relname IN ('candles', 'candles_5m', 'funding_rates', 'order_events', 'live_trades', 'reconciliation_log', 'portfolio_stats', 'order', 'order_event', 'position', 'trade', 'account_event', 'instrument') ORDER BY pg_total_relation_size(relid) DESC;" 2>/dev/null
+    $PSQL_EXEC -c "SELECT relname AS table, pg_size_pretty(pg_total_relation_size(relid)) AS size, n_live_tup AS rows FROM pg_stat_user_tables WHERE relname IN ('candles', 'candles_5m', 'funding_rates', 'order_events', 'live_trades', 'reconciliation_log', 'portfolio_stats') ORDER BY pg_total_relation_size(relid) DESC;" 2>/dev/null
 
     echo
     echo "=========================================="
@@ -238,54 +223,8 @@ WITH eligible_months AS (
      WHERE created_at < now() - INTERVAL '180 days'
      GROUP BY date_trunc('month', created_at)
 
-    -- WS-3 Phase 1 NT-core canonical tables. The audit-table key for these
-    -- in cold_archive_log is the unquoted name (e.g. 'order', 'position'),
-    -- but in the SQL we MUST double-quote the reserved words.
-    UNION ALL
-    SELECT 'order' AS t,
-           date_trunc('month', created_at)::date AS m,
-           count(*) AS live_count
-      FROM "order"
-     WHERE created_at < now() - INTERVAL '180 days'
-     GROUP BY date_trunc('month', created_at)
-
-    UNION ALL
-    SELECT 'order_event' AS t,
-           date_trunc('month', created_at)::date AS m,
-           count(*) AS live_count
-      FROM order_event
-     WHERE created_at < now() - INTERVAL '180 days'
-     GROUP BY date_trunc('month', created_at)
-
-    UNION ALL
-    SELECT 'position' AS t,
-           date_trunc('month', created_at)::date AS m,
-           count(*) AS live_count
-      FROM "position"
-     WHERE closing_order_id IS NOT NULL
-       AND created_at < now() - INTERVAL '365 days'
-     GROUP BY date_trunc('month', created_at)
-
-    UNION ALL
-    SELECT 'trade' AS t,
-           date_trunc('month', created_at)::date AS m,
-           count(*) AS live_count
-      FROM trade
-     WHERE created_at < now() - INTERVAL '180 days'
-     GROUP BY date_trunc('month', created_at)
-
-    UNION ALL
-    SELECT 'account_event' AS t,
-           date_trunc('month', created_at)::date AS m,
-           count(*) AS live_count
-      FROM account_event
-     WHERE created_at < now() - INTERVAL '180 days'
-     GROUP BY date_trunc('month', created_at)
-
     -- portfolio_stats: NEVER trim (user override) — deliberately omitted
     -- reconciliation_log: included above (180-day window per §4d D-5)
-    -- instrument: NT-core ARCHIVE-ONLY; never trim
-    -- account/currency/strategy/client/trader/general/chain: no timestamp; not archived/trimmed
 )
 SELECT e.t || '|' || e.m || '|' || e.live_count || '|' || COALESCE(c.rows_archived::text, 'NULL') || '|' || COALESCE(c.archive_version::text, 'NULL')
   FROM eligible_months e
@@ -324,12 +263,6 @@ trim_table "funding_rates"      "DELETE FROM funding_rates WHERE ts < now() - IN
 trim_table "order_events"       "DELETE FROM order_events WHERE created_at < now() - INTERVAL '180 days';"
 trim_table "live_trades"        "DELETE FROM live_trades WHERE $LIVE_TRADES_PREDICATE;"
 trim_table "reconciliation_log" "DELETE FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
-# WS-3 Phase 1 NT-core canonical tables (reserved words quoted)
-trim_table 'nt_order'           'DELETE FROM "order" WHERE created_at < now() - INTERVAL $$180 days$$;'
-trim_table "nt_order_event"     "DELETE FROM order_event WHERE created_at < now() - INTERVAL '180 days';"
-trim_table "nt_position"        "DELETE FROM \"position\" WHERE $NT_POSITION_PREDICATE;"
-trim_table "nt_trade"           "DELETE FROM trade WHERE created_at < now() - INTERVAL '180 days';"
-trim_table "nt_account_event"   "DELETE FROM account_event WHERE created_at < now() - INTERVAL '180 days';"
 
 log "INFO: VACUUM ANALYZE on trimmed tables"
 $PSQL_EXEC -c "VACUUM ANALYZE candles;" >>"$LOG_FILE" 2>&1
@@ -338,12 +271,6 @@ $PSQL_EXEC -c "VACUUM ANALYZE funding_rates;" >>"$LOG_FILE" 2>&1
 $PSQL_EXEC -c "VACUUM ANALYZE order_events;" >>"$LOG_FILE" 2>&1
 $PSQL_EXEC -c "VACUUM ANALYZE live_trades;" >>"$LOG_FILE" 2>&1
 $PSQL_EXEC -c "VACUUM ANALYZE reconciliation_log;" >>"$LOG_FILE" 2>&1
-# NT-core
-$PSQL_EXEC -c "VACUUM ANALYZE \"order\";" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE order_event;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE \"position\";" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE trade;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE account_event;" >>"$LOG_FILE" 2>&1
 
 log "==== hot-tier-trim --real end rc=0 ===="
 exit 0

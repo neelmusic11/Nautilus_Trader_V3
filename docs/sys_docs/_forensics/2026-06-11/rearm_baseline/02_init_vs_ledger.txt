@@ -1,0 +1,44 @@
+=== 2. disk init-file inventory vs live ledger (the drift Re-Arm resolves) ===
+-- init files on disk:
+00a_schema_migrations.sql
+00_cluster_config.sql
+01_schema.sql
+02a_pgbackrest_role.sql
+02b_schema_migrations_grants.sql
+02c_alembic_baseline_stamp.sql
+02_permissions.sql
+03_capital_pool_seed.sql
+06_ml_tables.sql
+10_marketdata_schema.sql
+11_trading_ops_schema.sql
+12_migration_log.sql
+13_nui_consolidation.sql
+14_event_system.sql
+15_event_triggers.sql
+16_venue_order_ids.sql
+17_order_events.sql
+18_funding_adjustments.sql
+19_precision_and_position_fields.sql
+20_sprint6_component_state_and_quotes.sql
+21_sprint7_schema.sql
+22_reconciliation_log.sql
+23_strategy_events_permissions.sql
+24_funding_rates_sym_ts_index.sql
+25_opening_closing_order_ids.sql
+26_entry_exit_ts_ns.sql
+27_manager_tables.sql
+28_telegram_relay_tables.sql
+29_nui_audit_log_notify.sql
+30_order_events_dismissal.sql
+31_cold_archive_log.sql
+32_retention_policy.sql
+33_canonical_trade_idempotency.sql
+34_initial_backfill_log.sql
+35_audit_log_immutability.sql
+36_nui_commands_status_check.sql
+38_live_trades_unique_open.sql
+39_aud009_backfill_strategy_config_metadata.sql
+40_portfolio_stats_covering_indexes.sql
+41_f005_query_indexes.sql
+42_operational_log_retention.sql
+-- disk count above; live ledger = 37 rows (drift: disk has 36_nui_commands_status_check + 38-42; ledger has stale 36_live_trades_unique_open/37_aud009)

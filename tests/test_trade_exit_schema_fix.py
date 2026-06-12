@@ -48,7 +48,6 @@ the full forensic record (sample log + emitter/consumer line refs).
 from __future__ import annotations
 
 import logging
-import math
 import sys
 from pathlib import Path
 
@@ -99,7 +98,55 @@ def _legacy_payload(**overrides) -> dict:
     return base
 
 
+def _entry_nt_native_payload(**overrides) -> dict:
+    """Payload as the NUI bridge emits from PositionOpened events."""
+    base = {
+        "strategy_id":   "RalliV1_NTStrategy-000",
+        "instrument_id": "POWERUSDT-PERP.BINANCE",
+        "position_id":   "S4-RALLI-POWERUSDT-PERP-3-LONG",
+        "side":          "1",
+        "mode":          "live",
+    }
+    base.update(overrides)
+    return base
+
+
 # ── Group 1 — NT-native rendering ────────────────────────────────────────
+
+
+def test_trade_entry_nt_native_omits_missing_price_not_zero():
+    """NT-native PositionOpened payloads without price must not render Price: 0."""
+    import formatter
+    msg = formatter._fmt_trade_entry(_entry_nt_native_payload())
+    assert "<code>POWERUSDT-PERP</code>" in msg, msg
+    assert "RalliV1_NTStrategy-000" in msg, msg
+    assert "Price:" not in msg, msg
+    assert "Price: 0" not in msg, msg
+
+
+def test_trade_entry_nt_native_renders_real_price_when_present():
+    """When the bridge ships avg open price, render that instead of defaulting."""
+    import formatter
+    msg = formatter._fmt_trade_entry(
+        _entry_nt_native_payload(direction="long", price="0.09672")
+    )
+    assert "<code>POWERUSDT-PERP</code>" in msg, msg
+    assert "LONG" in msg, msg
+    assert "Price: 0.09672" in msg, msg
+
+
+def test_trade_entry_nt_native_derives_direction_from_side():
+    """When `direction` is absent, _fmt_trade_entry derives it from `side`.
+    NT-core OrderSide stringifies to its IntFlag value (BUY='1', SELL='2'),
+    and the bridge may also send the name form — both must resolve."""
+    import formatter
+    # default payload: side='1', no direction → LONG
+    assert "LONG" in formatter._fmt_trade_entry(_entry_nt_native_payload())
+    # IntFlag value '2' (= SELL) → SHORT
+    assert "SHORT" in formatter._fmt_trade_entry(_entry_nt_native_payload(side="2"))
+    # name forms resolve too
+    assert "SHORT" in formatter._fmt_trade_entry(_entry_nt_native_payload(side="SELL"))
+    assert "LONG" in formatter._fmt_trade_entry(_entry_nt_native_payload(side="BUY"))
 
 
 def test_nt_native_renders_real_symbol_not_question_mark():
@@ -281,6 +328,39 @@ def test_fmt_duration_ns_ladder(ns, expected):
 
 
 # ── Group 5 — Schema advisory check ──────────────────────────────────────
+
+
+def test_check_required_keys_trade_entry_nt_native_clean():
+    """NT-native PositionOpened entry payload must not warn as malformed."""
+    import event_schema
+    missing = event_schema.check_required_keys(
+        "TRADE_ENTRY", _entry_nt_native_payload()
+    )
+    assert missing == [], (
+        f"NT-native TRADE_ENTRY payload still flagged: missing={missing}"
+    )
+
+
+def test_check_required_keys_trade_entry_legacy_clean():
+    """PG-trigger entry payload must remain valid."""
+    import event_schema
+    payload = {
+        "strategy_id": "s4_ralli_v1_binance_nt",
+        "sym": "POWER",
+        "direction": "long",
+        "price": 0.09672,
+    }
+    missing = event_schema.check_required_keys("TRADE_ENTRY", payload)
+    assert missing == [], f"Legacy TRADE_ENTRY payload still flagged: {missing}"
+
+
+def test_check_required_keys_trade_entry_only_strategy_id_flagged():
+    """A degenerate TRADE_ENTRY carrying only strategy_id must STILL be flagged
+    — the shape-discriminator's strategy_id floor surfaces the empty-payload bug
+    class (symmetry with the TRADE_EXIT degenerate-rejection test)."""
+    import event_schema
+    missing = event_schema.check_required_keys("TRADE_ENTRY", {"strategy_id": "x"})
+    assert missing, "degenerate TRADE_ENTRY ({strategy_id} only) should be flagged"
 
 
 def test_check_required_keys_nt_native_clean():

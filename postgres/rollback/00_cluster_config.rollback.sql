@@ -9,6 +9,13 @@
 -- backup_user role is left in place (other grants may depend on it); its
 -- settings are reset to defaults.
 --
+-- NOTE (Plan 13): 00_cluster_config.sql also bootstraps the schema_migrations
+-- ledger (idempotent CREATE TABLE IF NOT EXISTS, for byte-collation safety on
+-- the musl base image). This rollback intentionally does NOT drop that table —
+-- it is canonically owned by 00a_schema_migrations.sql and dropping it here
+-- would destroy the ledger for every other migration. Forward/rollback
+-- asymmetry is deliberate.
+--
 -- Run as postgres superuser:
 --   docker exec -i nt-v3-postgres psql -U postgres -d postgres \
 --       --no-psqlrc -v ON_ERROR_STOP=1 \

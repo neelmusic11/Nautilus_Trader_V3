@@ -10,7 +10,7 @@
 # `nui/manager/routers/X.py` that import via `from nui.manager.X import …`
 # (the canonical full-package form). Flat-layout images that COPY individual
 # files into /app/ break those imports at boot. Package layout is the fix.
-FROM node:20-alpine AS frontend-builder
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS frontend-builder
 WORKDIR /src
 # Build context is repo root (compose: context: .). Paths are relative
 # to the repo root. (Changed from ./nui in A2.T3 / AUD-023 so the
@@ -24,7 +24,7 @@ RUN npm run build
 
 
 # ── Stage 2: Python runtime ──────────────────────────────────────────────────
-FROM python:3.12-slim-bookworm AS base
+FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS base
 
 WORKDIR /app
 

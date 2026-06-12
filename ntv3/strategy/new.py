@@ -197,7 +197,11 @@ def _resolve_strategies_repo(explicit: Optional[str]) -> Optional[Path]:
     candidates = []
     if explicit:
         candidates.append(Path(explicit))
-    env_val = os.environ.get("NTV3_STRATEGIES_REPO", "").strip()
+    # B-002: NTV3_STRATEGIES_REPO is resolved through the immutable Settings
+    # singleton — the env var now has exactly one read site (settings.from_env),
+    # not a second ad-hoc os.environ.get here.
+    from nui.sdk.settings import get_settings
+    env_val = get_settings().strategies_repo.strip()
     if env_val:
         candidates.append(Path(env_val))
     candidates.append(Path("/home/neelesh/Nautilus_Strategies"))

@@ -278,24 +278,44 @@ def _fmt_restart(d: dict) -> str:
 
 def _fmt_trade_entry(d: dict) -> str:
     name  = _name(d)
-    sym   = _esc(d.get("sym", "?"))
-    direction = d.get("direction", "long")
-    price = d.get("price", 0.0)
-    stop  = d.get("stop", 0.0)
-    weight = d.get("weight", 0.0)
+    instrument_id = d.get("instrument_id")
+    if instrument_id:
+        raw_sym = _strip_venue_suffix(str(instrument_id))
+    else:
+        raw_sym = str(d.get("sym") or "?")   # `or` so a present-but-null sym → "?", not "None"
+    sym = _esc(raw_sym)
+
+    direction = d.get("direction")
+    if direction is None:
+        side = str(d.get("side", "")).upper()
+        if side in {"SELL", "2"}:
+            direction = "short"
+        elif side in {"BUY", "1"}:
+            direction = "long"
+    direction = str(direction or "").lower()
+    price = _coerce_useful_price(d.get("price", d.get("avg_px_open")))
+    stop = _coerce_useful_price(d.get("stop"))
+    try:
+        weight = float(d.get("weight", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        weight = 0.0
     regime = _esc(d.get("regime", "?"))
     mode  = _mode_str(d)
 
-    dir_icon = "LONG" if direction == "long" else "SHORT"
-    extra = ""
-    if stop and price:
+    dir_icon = "SHORT" if direction == "short" else "LONG" if direction == "long" else "ENTRY"
+    lines = [
+        f"{dir_icon}  <code>{sym}</code>  {mode}",
+        f"<b>{name}</b>",
+    ]
+    if stop is not None and price is not None:
         stop_pct = abs(price - stop) / price * 100
-        extra = f"\nStop: {stop:.5g} ({stop_pct:.1f}% away) Weight: {weight:.3f}   Regime: {regime}"
-    return (
-        f"{dir_icon}  <code>{sym}</code>  {mode}\n"
-        f"<b>{name}</b>\n"
-        f"Price: {price:.5g}{extra}"
-    )
+        lines.append(
+            f"Price: {price:.5g}\n"
+            f"Stop: {stop:.5g} ({stop_pct:.1f}% away) Weight: {weight:.3f}   Regime: {regime}"
+        )
+    elif price is not None:
+        lines.append(f"Price: {price:.5g}")
+    return "\n".join(lines)
 
 
 # Caps + guards for `_fmt_duration_ns` and the fractional-PnL sanity check.
@@ -463,7 +483,7 @@ def _fmt_trade_exit(d: dict) -> str:
     if instrument_id:
         raw_sym = _strip_venue_suffix(str(instrument_id))
     else:
-        raw_sym = str(d.get("sym", "?"))
+        raw_sym = str(d.get("sym") or "?")   # `or` so a present-but-null sym → "?", not "None"
     sym = _esc(raw_sym)
 
     # ── Fractional PnL: prefer realized_return, fall back to pnl_pct ──
