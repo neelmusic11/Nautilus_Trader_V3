@@ -28,6 +28,7 @@ trade lifecycle.  See tests/test_single_writer_live_trades.py.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -870,13 +871,15 @@ class PgTradeWriter:
 
         try:
             with self._conn.cursor() as cur:
+                # Plan 14 S3: regime_log → events(category='regime'); state→type,
+                # long_mult/short_mult into payload (14b §8).
                 cur.execute(
                     """
-                    INSERT INTO regime_log
-                        (strategy_id, state, long_mult, short_mult)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO events (category, type, strategy_id, payload)
+                    VALUES ('regime', %s, %s, %s::jsonb)
                     """,
-                    (self._strategy_id, regime_state, long_mult, short_mult),
+                    (regime_state, self._strategy_id,
+                     json.dumps({"long_mult": long_mult, "short_mult": short_mult})),
                 )
             self._conn.commit()
         except Exception as exc:

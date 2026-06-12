@@ -55,10 +55,13 @@ def _heartbeat_monitor() -> None:
                              json.dumps({"strategy": s["display_name"], "minutes": int(elapsed / 60)}),
                              time.time())
                         )
+                        # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
                         db.execute(
-                            "INSERT INTO nui_strategy_events (strategy_id, event, detail, ts) VALUES (?,?,?,?)",
-                            (s["id"], "crashed",
-                             f"No heartbeat for {int(elapsed/60)} min (threshold {int(threshold/60)} min)",
+                            "INSERT INTO events (category, type, strategy_id, payload, ts) "
+                            "VALUES ('nui_strategy','crashed',?,?::jsonb, to_timestamp(?))",
+                            (s["id"],
+                             json.dumps({"detail": f"No heartbeat for {int(elapsed/60)} min "
+                                         f"(threshold {int(threshold/60)} min)"}),
                              time.time())
                         )
                         _mgr._broadcast_sse("strategy_update", {"id": s["id"], "status": "offline"})

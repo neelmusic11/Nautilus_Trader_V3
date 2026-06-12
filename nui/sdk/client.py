@@ -474,9 +474,10 @@ class NautilusUIClient:
                     f"config initial_equity={cfg_initial:.2f} — equity_peak reset to NULL. "
                     f"Next report_equity() will seed the high-water mark. | strategy_id={self.strategy_id} error_code=EQUITY_PEAK_RESET component=NautilusUIClient severity=WARNING"
                 )
+            # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
             conn.execute("""
-                INSERT INTO nui_strategy_events (strategy_id, event, detail)
-                VALUES (?, 'started', ?)
+                INSERT INTO events (category, type, strategy_id, payload)
+                VALUES ('nui_strategy', 'started', ?, ?::jsonb)
             """, (self.strategy_id, json.dumps({"version": self.version, "mode": self.mode})))
             conn.commit()
 
@@ -607,9 +608,10 @@ class NautilusUIClient:
                 "UPDATE strategies SET status='offline' WHERE id=?",
                 (self.strategy_id,)
             )
+            # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
             conn.execute("""
-                INSERT INTO nui_strategy_events (strategy_id, event, detail)
-                VALUES (?, 'stopped', NULL)
+                INSERT INTO events (category, type, strategy_id, payload)
+                VALUES ('nui_strategy', 'stopped', ?, '{}'::jsonb)
             """, (self.strategy_id,))
             conn.commit()
         self.write_audit(source="strategy", action="unregister", result="success")
