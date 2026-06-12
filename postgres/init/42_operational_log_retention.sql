@@ -69,18 +69,26 @@ BEGIN
      WHERE created_at < extract(epoch FROM now() - make_interval(days => p_notification_days));
     GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'notification_events'; deleted := _n; RETURN NEXT;
 
-    DELETE FROM nui_strategy_events
-     WHERE ts < extract(epoch FROM now() - make_interval(days => p_nui_strategy_events_days));
-    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'nui_strategy_events'; deleted := _n; RETURN NEXT;
+    -- Plan 14 S3 (gate E1): the unified `events` table absorbed strategy_events,
+    -- nui_strategy_events, component_state_log (and 8 other former log tables). Prune
+    -- per CATEGORY at the windows the old tables used; events.created_at is timestamptz
+    -- (idx_events_created_at supports the predicate). Categories that had NO retention
+    -- before the merge (regime/cache_integrity/signal/reconciliation/position_check/
+    -- instrument_status/timestamp_audit/health) remain unpruned, as before.
+    DELETE FROM events
+     WHERE category = 'strategy'
+       AND created_at < now() - make_interval(days => p_strategy_events_days);
+    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'events:strategy'; deleted := _n; RETURN NEXT;
 
-    -- timestamptz tables: compare directly
-    DELETE FROM strategy_events
-     WHERE created_at < now() - make_interval(days => p_strategy_events_days);
-    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'strategy_events'; deleted := _n; RETURN NEXT;
+    DELETE FROM events
+     WHERE category = 'nui_strategy'
+       AND created_at < now() - make_interval(days => p_nui_strategy_events_days);
+    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'events:nui_strategy'; deleted := _n; RETURN NEXT;
 
-    DELETE FROM component_state_log
-     WHERE created_at < now() - make_interval(days => p_component_state_days);
-    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'component_state_log'; deleted := _n; RETURN NEXT;
+    DELETE FROM events
+     WHERE category = 'component_state'
+       AND created_at < now() - make_interval(days => p_component_state_days);
+    GET DIAGNOSTICS _n = ROW_COUNT; tbl := 'events:component_state'; deleted := _n; RETURN NEXT;
 
     -- nui_commands: TERMINAL rows ONLY — pending/processing are in-flight
     -- operator commands and must never be pruned. Use completed_at when set,
@@ -110,4 +118,4 @@ DROP FUNCTION IF EXISTS prune_strategy_events(integer);
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('42_operational_log_retention.sql', '1abfd3f589d927e20c31cad18bf84f77') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('42_operational_log_retention.sql', '91aa80b88326261083c2c8e6f3511fff') ON CONFLICT DO NOTHING;

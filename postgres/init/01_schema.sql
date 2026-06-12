@@ -130,18 +130,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
 -- consumers; dropped live in S2/alembic 002). Was also redundantly defined in
 -- 11_trading_ops_schema.sql — both removed. See 14a.
 
--- ─── Regime Transitions ───────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS regime_log (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    ts              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    state           TEXT NOT NULL,         -- A, B, C, D
-    long_mult       DOUBLE PRECISION,
-    short_mult      DOUBLE PRECISION,
-    trigger_reason  TEXT                   -- 'btc_crossed_sma200', 'atr_rank_changed', etc.
-);
-CREATE INDEX IF NOT EXISTS idx_regime_log_strategy_ts
-    ON regime_log (strategy_id, ts DESC);
+-- ─── Regime Transitions — REMOVED (Plan 14 S3 cutover) ───────────────────────
+-- → events(category='regime'); state→type, long_mult/short_mult/trigger_reason in
+--   payload, strategy_id direct. See 14b §8.
 
 -- ─── ML: EKF W_out State Checkpoints (Phase 11) — REMOVED ────────────────────
 -- [Plan 14 S4, 2026-06-11] ml_ekf_states DROPPED as dead (0 rows, 0 code
@@ -169,4 +160,4 @@ CREATE TABLE IF NOT EXISTS ab_test_results (
 CREATE INDEX IF NOT EXISTS idx_ab_test_test_arm
     ON ab_test_results (test_id, arm, strategy_id);
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('01_schema.sql', 'e00a9a330dbe5ecaeae8514ae32d96db') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('01_schema.sql', 'd7e22f4a893f4121d602a17fac21be23') ON CONFLICT DO NOTHING;

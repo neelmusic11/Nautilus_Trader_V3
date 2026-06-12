@@ -145,16 +145,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS idx_audit_ts      ON audit_log (ts DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_actor   ON audit_log (actor, ts DESC);
 
--- ─── health_events ────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS health_events (
-    id              BIGSERIAL   PRIMARY KEY,
-    ts              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    strategy_id     TEXT,
-    event_type      TEXT        NOT NULL,  -- 'stale_data' | 'heartbeat_miss' | 'cb_open'
-    detail          JSONB,
-    resolved_ts     TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_health_ts ON health_events (ts DESC);
+-- ─── health_events — REMOVED (Plan 14 S3 cutover) ────────────────────────────
+-- → events(category='health'); had no live writer anyway (14b §7e). event_type→type,
+--   detail/resolved_ts in payload. (run.py's boot existence-check is updated to events.)
 
 -- ─── fills ────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS fills (
@@ -232,4 +225,4 @@ REVOKE UPDATE, DELETE ON audit_log FROM strategy_user;
 -- audit_log: strategies may only INSERT (never UPDATE or DELETE)
 REVOKE UPDATE ON audit_log FROM trading_ops_writer;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('11_trading_ops_schema.sql', '93b0462387106f87753a553b32a69d44') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('11_trading_ops_schema.sql', '9771592f9dabb8da906b5d948c01721f') ON CONFLICT DO NOTHING;

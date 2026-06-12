@@ -99,15 +99,7 @@ CREATE TABLE IF NOT EXISTS notification_events (
 );
 CREATE INDEX IF NOT EXISTS idx_notif_pending ON notification_events (status, created_at);
 
--- ─── nui_strategy_events ─────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS nui_strategy_events (
-    id          BIGSERIAL PRIMARY KEY,
-    strategy_id TEXT NOT NULL,
-    event       TEXT NOT NULL,
-    detail      TEXT,
-    ts          DOUBLE PRECISION NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())
-);
-CREATE INDEX IF NOT EXISTS idx_nui_events_strategy_ts ON nui_strategy_events (strategy_id, ts DESC);
+-- ─── nui_strategy_events — REMOVED (Plan 14 S3 cutover) → events(category='nui_strategy')
 
 -- ─── nui_logs ────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS nui_logs (
@@ -140,15 +132,13 @@ CREATE INDEX IF NOT EXISTS idx_nui_audit_source ON nui_audit_log (source, ts DES
 GRANT SELECT, INSERT, UPDATE ON
     strategies, equity_snapshots, metadata,
     nui_commands, pair_locks, notification_events,
-    nui_strategy_events, nui_logs, nui_audit_log
-TO strategy_user;
+    nui_logs, nui_audit_log
+TO strategy_user;  -- nui_strategy_events removed (Plan 14 S3 → events)
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
 
 -- Audit log: append-only — no UPDATE, no DELETE (same integrity guarantee as audit_log bridge table)
 REVOKE UPDATE, DELETE ON nui_audit_log FROM strategy_user;
 -- Logs: append-only
 REVOKE UPDATE, DELETE ON nui_logs FROM strategy_user;
--- Strategy events: append-only
-REVOKE UPDATE, DELETE ON nui_strategy_events FROM strategy_user;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('27_manager_tables.sql', '33659c41de6a549533afd92337458961') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('27_manager_tables.sql', '10f986f06d187471fe9016ce3c38e4e2') ON CONFLICT DO NOTHING;

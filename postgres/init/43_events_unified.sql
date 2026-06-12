@@ -68,6 +68,12 @@ CREATE INDEX IF NOT EXISTS idx_events_strategy_ts
 -- Retention prune predicate (F-006-style age sweep).
 CREATE INDEX IF NOT EXISTS idx_events_created_at
     ON events (created_at);
+-- Gate B2 (14b §7h): the /component-health reader does DISTINCT ON (component_id)
+-- ORDER BY component_id, created_at DESC over category='component_state'. component_id
+-- lives in payload after the merge, so serve it with a partial expression index.
+CREATE INDEX IF NOT EXISTS idx_events_component_id
+    ON events ((payload->>'component_id'), created_at DESC)
+    WHERE category = 'component_state';
 
 -- ─── Unified NOTIFY trigger (preserves the 'nautilus_events' relay contract) ──
 -- Mirrors notify_strategy_event() (14_event_system.sql): forward the full envelope
@@ -123,4 +129,4 @@ COMMENT ON TABLE events IS
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('43_events_unified.sql', '50924b7cf588c5ab35bc594e45735597') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('43_events_unified.sql', '44086a9f5e1ecf4403afcd9ee1f79db0') ON CONFLICT DO NOTHING;

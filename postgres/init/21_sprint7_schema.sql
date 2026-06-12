@@ -4,70 +4,12 @@
 --         AL-P2-BT-007, AL-P2-STAT-003, AL-P2-CACHE-001, AL-P2-MISC-003
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-EXEC-003: Reconciliation corrective order events
--- Tracks automatic corrective orders fired by NT reconciliation engine.
--- Tier-1 alert: any row in this table indicates NT placed an order the
--- strategy did not initiate — must be reviewed immediately.
+-- AL-P2-EXEC-003 / AL-P2-MISC-002: reconciliation_events + position_check_events
+-- REMOVED (Plan 14 S3 cutover). → events(category='reconciliation' | 'position_check').
+-- reconciliation's NOTIFY (notify_reconciliation_event) is now carried by events'
+-- notify_event() — the writer builds the {type:'RECONCILIATION_EVENT',…} envelope
+-- into events.payload (14b §7h gate A2). See 14b §8.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS reconciliation_events (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    instrument_id   TEXT NOT NULL,
-    event_type      TEXT NOT NULL,           -- CORRECTIVE_ORDER, POSITION_MISMATCH, ORPHAN_ORDER
-    side            TEXT,                    -- BUY, SELL
-    quantity        NUMERIC,
-    reason          TEXT,                    -- human-readable description
-    before_state    JSONB,                   -- {position_qty, cached_qty, venue_qty} before correction
-    after_state     JSONB,                   -- {position_qty, cached_qty, venue_qty} after correction
-    ts_event        BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_reconciliation_events_strategy
-    ON reconciliation_events (strategy_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_reconciliation_events_type
-    ON reconciliation_events (event_type, created_at DESC);
-
--- Trigger: NOTIFY on reconciliation event for Telegram relay + NUI SSE
-CREATE OR REPLACE FUNCTION notify_reconciliation_event() RETURNS trigger AS $$
-BEGIN
-    PERFORM pg_notify('nautilus_events', json_build_object(
-        'type', 'RECONCILIATION_EVENT',
-        'strategy_id', NEW.strategy_id,
-        'instrument_id', NEW.instrument_id,
-        'event_type', NEW.event_type,
-        'side', NEW.side,
-        'quantity', NEW.quantity,
-        'reason', NEW.reason,
-        'ts', extract(epoch from NEW.created_at)::bigint
-    )::text);
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- PG 14+ CREATE OR REPLACE TRIGGER is idempotent + survives function
--- return-type changes (A2.T3 Commit 0 fix; mirrors 14_event_system.sql).
-CREATE OR REPLACE TRIGGER trg_reconciliation_event
-    AFTER INSERT ON reconciliation_events
-    FOR EACH ROW EXECUTE FUNCTION notify_reconciliation_event();
-
-
--- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-MISC-002: Position check discrepancy events
--- Logged when position_check finds a mismatch between cache and venue.
--- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS position_check_events (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    instrument_id   TEXT NOT NULL,
-    cached_qty      NUMERIC,
-    venue_qty       NUMERIC,
-    discrepancy     NUMERIC,                 -- venue_qty - cached_qty
-    action_taken    TEXT,                     -- ALERT_ONLY, CORRECTIVE_ORDER, etc.
-    ts_event        BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_position_check_events_strategy
-    ON position_check_events (strategy_id, created_at DESC);
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -89,45 +31,12 @@ CREATE TABLE IF NOT EXISTS order_book_snapshots (
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-DATA-005: Signal events from strategy CustomData publishing
--- Stores regime, gate, and confidence signal transitions.
+-- AL-P2-DATA-005: signal_events — REMOVED (Plan 14 S3 cutover)
+-- → events(category='signal'); signal_type→type, strategy_id/instrument_id direct,
+-- the rest in payload. signal's NOTIFY (notify_signal_event) is now carried by
+-- events' notify_event() — the writer builds the {type:'SIGNAL_EVENT',…} envelope
+-- into events.payload (14b §7h gate A2). See 14b §8.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS signal_events (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    signal_type     TEXT NOT NULL,            -- REGIME, GATE, CONFIDENCE
-    signal_name     TEXT NOT NULL,            -- e.g. "btc_sma_regime", "g1_bear_gate"
-    signal_value    TEXT NOT NULL,            -- e.g. "BULL_STABLE", "OPEN", "0.85"
-    instrument_id   TEXT,                     -- NULL for global signals (BTC regime)
-    metadata        JSONB,                    -- additional context
-    ts_event        BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_signal_events_strategy
-    ON signal_events (strategy_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_signal_events_type
-    ON signal_events (signal_type, signal_name, created_at DESC);
-
--- Trigger: NOTIFY on signal event for NUI SSE real-time display
-CREATE OR REPLACE FUNCTION notify_signal_event() RETURNS trigger AS $$
-BEGIN
-    PERFORM pg_notify('nautilus_events', json_build_object(
-        'type', 'SIGNAL_EVENT',
-        'strategy_id', NEW.strategy_id,
-        'signal_type', NEW.signal_type,
-        'signal_name', NEW.signal_name,
-        'signal_value', NEW.signal_value,
-        'instrument_id', COALESCE(NEW.instrument_id, ''),
-        'ts', extract(epoch from NEW.created_at)::bigint
-    )::text);
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- PG 14+ CREATE OR REPLACE TRIGGER (A2.T3 Commit 0 fix).
-CREATE OR REPLACE TRIGGER trg_signal_event
-    AFTER INSERT ON signal_events
-    FOR EACH ROW EXECUTE FUNCTION notify_signal_event();
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -152,37 +61,11 @@ CREATE OR REPLACE TRIGGER trg_signal_event
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-MISC-003: Timestamp audit log
--- Tracks any detected nanosecond timestamp precision issues in serialization.
+-- AL-P2-MISC-003 / AL-P2-CACHE-001: timestamp_audit_log + cache_integrity_log
+-- REMOVED (Plan 14 S3 cutover). → events(category='timestamp_audit' | 'cache_integrity').
+-- event_type/check_type→type; source/original_ts/parsed_ts/description and
+-- result/details/ts_checked move to events.payload. See 14b §8.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS timestamp_audit_log (
-    id              BIGSERIAL PRIMARY KEY,
-    source          TEXT NOT NULL,            -- SERIALIZER, BRIDGE, STRATEGY
-    event_type      TEXT NOT NULL,            -- PRECISION_LOSS, OUT_OF_RANGE, OVERFLOW
-    original_ts     BIGINT,                   -- original nanosecond timestamp
-    parsed_ts       BIGINT,                   -- parsed/corrected timestamp
-    description     TEXT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_timestamp_audit_log_source
-    ON timestamp_audit_log (source, created_at DESC);
-
-
--- ═══════════════════════════════════════════════════════════════════════════
--- AL-P2-CACHE-001: Cache integrity check results
--- Logged on every strategy startup and after reconciliation.
--- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS cache_integrity_log (
-    id              BIGSERIAL PRIMARY KEY,
-    strategy_id     TEXT NOT NULL,
-    check_type      TEXT NOT NULL,            -- INTEGRITY, RESIDUALS
-    result          TEXT NOT NULL,            -- PASS, FAIL, WARNING
-    details         JSONB,                    -- {issues: [...], counts: {...}}
-    ts_checked      BIGINT NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_cache_integrity_log_strategy
-    ON cache_integrity_log (strategy_id, created_at DESC);
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -222,15 +105,12 @@ CREATE INDEX IF NOT EXISTS idx_queue_fill_alerts_queue
 -- Strategy containers and the manager write/read these sprint tables at runtime.
 -- Existing bootstrap grants do not automatically cover tables created by later
 -- migrations, so keep explicit grants in the migration itself.
-GRANT SELECT, INSERT, UPDATE ON reconciliation_events TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON position_check_events TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON order_book_snapshots TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON signal_events TO strategy_user;
--- [Plan 14 S4, 2026-06-11] grants for backtest_runs/results/trades,
--- position_adjustments, risk_events removed with their dropped tables.
-GRANT SELECT, INSERT, UPDATE ON timestamp_audit_log TO strategy_user;
-GRANT SELECT, INSERT, UPDATE ON cache_integrity_log TO strategy_user;
+-- [Plan 14 S3 cutover, 2026-06-11] grants for reconciliation_events,
+-- position_check_events, signal_events, timestamp_audit_log, cache_integrity_log
+-- removed with their dropped tables (→ events). [S4] backtest/position_adjustments/
+-- risk_events grants likewise already removed.
 GRANT SELECT, INSERT, UPDATE ON queue_fill_alerts TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('21_sprint7_schema.sql', 'b76c7887df3627ebb5ee8560e7f2aace') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('21_sprint7_schema.sql', 'd70a7eb1724de79590ea8f045490c438') ON CONFLICT DO NOTHING;
