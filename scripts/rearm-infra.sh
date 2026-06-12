@@ -324,17 +324,20 @@ phase_pgbackrest() {
   # (a) archive_mode/command/timeout lived in postgresql.auto.conf (Stage 3f flip)
   #     — re-apply via ALTER SYSTEM (each SEPARATELY; ALTER SYSTEM can't run in a
   #     txn block) + restart to activate (archive_mode needs a restart, not reload).
-  # (b) pgbackrest connects as DB role `postgres` (pg1-user); on a fresh initdb it
-  #     is NON-super (bootstrap super = nt_trading_ops) and init 02a's grants land
-  #     in the nt_trading DB while pgbackrest uses pg1-database=postgres → make it
-  #     superuser to match the live setup. FOLLOW-UP: fix init 02a (grant in the
-  #     postgres DB + add pg_create_restore_point, or stamp postgres superuser).
+  # (b) pgbackrest connects as DB role `postgres` (pg1-user) to pg1-database=postgres;
+  #     on a fresh initdb it is NON-super (bootstrap super = nt_trading_ops). The
+  #     2026-06-12 live run forced `ALTER ROLE postgres SUPERUSER` because init 02a
+  #     granted the backup-control functions only in nt_trading, not the postgres DB.
+  #     RESOLVED at the root: init 02a now re-grants those functions IN the postgres
+  #     DB (\connect postgres), so the least-privilege `postgres` role works as-is —
+  #     the SUPERUSER workaround is removed (it re-introduced the OPS-PGBACKREST-001
+  #     blast radius). If `pgbackrest check` below ever fails on a missing grant, that
+  #     is a loud signal to extend 02a's grant set, NOT to re-add SUPERUSER here.
   log "Re-apply the Stage 3f archive flip (wiped with PGDATA):"
   RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_mode='on'"
   RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_command='pgbackrest --stanza=$STANZA archive-push %p'"
   RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER SYSTEM SET archive_timeout='60'"
-  log "Grant pgbackrest's role (postgres) backup privileges:"
-  RUN docker exec -i "$PG" psql -U nt_trading_ops -d "$DB" -c "ALTER ROLE postgres SUPERUSER"
+  log "pgbackrest role privileges come from init 02a (least-privilege, both DBs) — no SUPERUSER grant."
   log "Restart postgres so archive_mode takes effect:"
   RUN docker compose restart postgres
   [[ "$MODE" == execute ]] && sleep 8

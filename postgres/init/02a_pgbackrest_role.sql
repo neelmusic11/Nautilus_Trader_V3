@@ -87,4 +87,55 @@ GRANT EXECUTE ON FUNCTION pg_stat_file(text) TO postgres;
 GRANT EXECUTE ON FUNCTION pg_read_file(text, bigint, bigint) TO postgres;
 GRANT EXECUTE ON FUNCTION pg_read_binary_file(text, bigint, bigint) TO postgres;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('02a_pgbackrest_role.sql', 'a5e659b3fc5a32931f498258dcbde298') ON CONFLICT DO NOTHING;
+-- ─────────────────────────────────────────────────────────────────────────
+-- Re-grant the backup-control functions IN THE `postgres` DATABASE.
+-- ─────────────────────────────────────────────────────────────────────────
+-- pgBackRest connects with pg1-database=postgres (postgres/pgbackrest.conf —
+-- pinned to the system DB because nt_trading can be dropped/recreated during a
+-- recovery drill / Re-Arm, but `postgres` cannot). Function EXECUTE privileges
+-- are PER-DATABASE (pg_proc is not a shared catalog), so the grants above —
+-- applied in nt_trading, the init default DB — do NOT reach the `postgres` DB
+-- where pgBackRest actually authenticates. The role, REPLICATION, and pg_monitor
+-- ARE cluster-global (shared catalogs) and need no repeat.
+--
+-- Without this, on a fresh initdb the non-SUPERUSER `postgres` role (least-priv
+-- per the [3.1.17] reduction) hit `permission denied for function
+-- pg_backup_start` / `pg_create_restore_point` when pgBackRest ran in the
+-- postgres DB — which during the 2026-06-12 Re-Arm forced an emergency
+-- `ALTER ROLE postgres SUPERUSER`, re-introducing exactly the blast radius this
+-- file's least-privilege model (OPS-PGBACKREST-001) exists to remove. Granting
+-- in the correct database keeps least-privilege AND the system-DB control pin.
+-- (Re-Arm finding #4, 2026-06-12.)
+\connect postgres
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pg_backup_start') THEN
+        BEGIN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean) TO postgres';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_backup_stop(boolean) TO postgres';
+        EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE '[02a_pgbackrest_role/postgres-db] PG 15+ backup-fn GRANT skipped: %', SQLERRM;
+        END;
+    ELSIF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pg_start_backup') THEN
+        BEGIN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_start_backup(text, boolean, boolean) TO postgres';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION pg_stop_backup(boolean, boolean) TO postgres';
+        EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE '[02a_pgbackrest_role/postgres-db] PG 13-14 backup-fn GRANT skipped: %', SQLERRM;
+        END;
+    END IF;
+END
+$$;
+
+GRANT EXECUTE ON FUNCTION pg_switch_wal() TO postgres;
+GRANT EXECUTE ON FUNCTION pg_create_restore_point(text) TO postgres;
+GRANT EXECUTE ON FUNCTION pg_ls_dir(text) TO postgres;
+GRANT EXECUTE ON FUNCTION pg_stat_file(text) TO postgres;
+GRANT EXECUTE ON FUNCTION pg_read_file(text, bigint, bigint) TO postgres;
+GRANT EXECUTE ON FUNCTION pg_read_binary_file(text, bigint, bigint) TO postgres;
+
+-- Return to the init default database so the schema_migrations ledger INSERT
+-- below (and every subsequent init file) run against nt_trading.
+\connect nt_trading
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('02a_pgbackrest_role.sql', '09021eff9714a0d58a4edfa587c20dfd') ON CONFLICT DO NOTHING;

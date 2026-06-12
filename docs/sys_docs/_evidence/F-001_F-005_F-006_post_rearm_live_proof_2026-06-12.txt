@@ -1,0 +1,56 @@
+F-001 / F-005 / F-006 — POST-RE-ARM LIVE PLATFORM PROOF
+Captured 2026-06-12 against the live post-Re-Arm nt-v3-postgres container (nt_trading DB).
+Closes the PLATFORM half of these M2/M3 items: ◐ -> ✅ (platform). Strategy-soak halves remain
+scope-B (no strategies running under LD-RD-1 blackout) — but those were always strategy-runtime
+proofs, not platform-DB proofs. The DB-pressure / index-usage / disk-bomb closure is now LIVE-proven.
+
+Command basis:
+  docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading -tAc "<query>"
+
+==============================================================================
+F-005 — query indexes present on the live rebuilt DB (expect 4)
+==============================================================================
+idx_candles_5m_venue_ts
+idx_candles_venue_tf_ts
+idx_funding_rates_sym_ts_desc
+idx_nui_commands_actionable
+  -> all 4 present.
+
+F-005 — query plan USES the covering index on the live 3,785,652-row candles table:
+  EXPLAIN (COSTS OFF)
+  SELECT ts,open,high,low,close,volume FROM candles
+  WHERE venue='BINANCE' AND timeframe='1h' ORDER BY ts DESC LIMIT 500;
+
+  Limit
+    ->  Index Scan using idx_candles_venue_tf_ts on candles
+          Index Cond: ((venue = 'BINANCE'::text) AND (timeframe = '1h'::text))
+  -> hot read path is an Index Scan (no seq scan / no sort). PERF-002/004/006 closed on live data.
+
+==============================================================================
+F-001 — portfolio_stats upsert key + covering indexes present
+==============================================================================
+idx_portfolio_stats_distinct_on
+idx_portfolio_stats_strategy
+idx_portfolio_stats_ts_calc
+portfolio_stats_pkey
+uidx_portfolio_stats_key       <- the ON CONFLICT (strategy_id,stat_name,COALESCE(currency,'')) key
+
+F-001 — disk-bomb closure: live portfolio_stats row count
+  SELECT count(*) FROM portfolio_stats;  -> 0
+  (was 7,813,988 rows / 8,200 distinct keys at the pre-Re-Arm baseline 2026-06-11.
+   Re-Arm carried market data only; the unbounded-append table is gone, and the upsert
+   writer + unique key structurally prevent regrowth — one current row per (strategy,stat,ccy).)
+
+==============================================================================
+F-006 — operational-log retention function present
+==============================================================================
+  SELECT proname FROM pg_proc WHERE proname='prune_operational_logs';  -> prune_operational_logs
+  Installed; scheduled nightly 05:45 UTC in postgres/scheduler/crontab.
+
+==============================================================================
+Market-data carry verification (Re-Arm parity)
+==============================================================================
+  SELECT count(*) FROM candles;  -> 3,785,652   (carried intact)
+
+CONCLUSION: F-005 (index usage), F-001 (upsert key + bounded table), F-006 (prune fn) are now
+LIVE-PROVEN on the post-Re-Arm DB. Dashboard 00_INDEX rows updated ◐ -> ✅ (platform half).
