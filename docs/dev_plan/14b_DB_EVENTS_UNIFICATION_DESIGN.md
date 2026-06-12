@@ -236,7 +236,7 @@ The exact map every repointed writer/reader/index/NOTIFY follows. `events` colum
 | `strategy_events` (492) | `strategy` | `event_type` | `strategy_id` | – | the EXISTING `payload` (already the full relay envelope) — kept verbatim | **yes** (forward payload) |
 | `nui_strategy_events` (272) | `nui_strategy` | `event` | `strategy_id` | – | `{detail}` | no |
 | `component_state_log` (468) | `component_state` | `state` | – | – | `{trader_id, component_id, component_type, ts_event, ts_init}` | no |
-| `regime_log` (12) | `regime` | `state` | `strategy_id` | – | `{long_mult, short_mult, trigger_reason}` | no |
+| `regime_log` (12) | `regime` | `state` | `strategy_id` | – | `{long_mult, short_mult}` | no |
 | `cache_integrity_log` (645) | `cache_integrity` | `check_type` | `strategy_id` | – | `{result, details, ts_checked}` | no |
 | `signal_events` (0) | `signal` | `signal_type` | `strategy_id` | `instrument_id` | FULL envelope `{type:'SIGNAL_EVENT', strategy_id, signal_type, signal_name, signal_value, instrument_id, ts}` (A2) | **yes** |
 | `reconciliation_events` (0) | `reconciliation` | `event_type` | `strategy_id` | `instrument_id` | FULL envelope `{type:'RECONCILIATION_EVENT', strategy_id, instrument_id, event_type, side, quantity, reason, ts}` + `before_state`/`after_state` (A2) | **yes** |

@@ -865,7 +865,12 @@ class PgTradeWriter:
         long_mult: float,
         short_mult: float,
     ) -> None:
-        """INSERT a regime transition row into regime_log."""
+        """INSERT a regime transition into events(category='regime').
+
+        Plan 14 S3: regime_state→type, long_mult/short_mult→payload (14b §8).
+        events.ts is omitted → DEFAULT now(), matching the old regime_log.ts
+        (TIMESTAMPTZ NOT NULL DEFAULT now()) the regime readers order/return by.
+        """
         if not self.connected:
             return
 

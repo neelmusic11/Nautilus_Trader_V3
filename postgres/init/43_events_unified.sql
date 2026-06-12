@@ -93,9 +93,18 @@ BEGIN
             -- envelope.get("event") read (pg_subscriber.py) still resolves —
             -- preserving the notify_strategy_event() contract byte-for-byte — and
             -- add 'category' so a consumer can recover the full row by category.
+            -- The 'event' value must match the discriminator the FULL-payload path
+            -- carries, NOT NEW.type: for signal/reconciliation the full envelope's
+            -- discriminator is the constant 'SIGNAL_EVENT'/'RECONCILIATION_EVENT'
+            -- (NEW.type there is signal_type/event_type, e.g. 'ENTRY'/'CORRECTIVE_ORDER').
+            -- For strategy the discriminator IS NEW.type (= the envelope's "event").
             PERFORM pg_notify('nautilus_events', json_build_object(
                 'id', NEW.id,
-                'event', NEW.type,
+                'event', CASE NEW.category
+                             WHEN 'signal'         THEN 'SIGNAL_EVENT'
+                             WHEN 'reconciliation' THEN 'RECONCILIATION_EVENT'
+                             ELSE NEW.type
+                         END,
                 'category', NEW.category,
                 'strategy_id', NEW.strategy_id,
                 'ts', extract(epoch FROM NEW.ts),
@@ -129,4 +138,4 @@ COMMENT ON TABLE events IS
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('43_events_unified.sql', '44086a9f5e1ecf4403afcd9ee1f79db0') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('43_events_unified.sql', '4a8dd822ea8a8b5f791d84f961f3473c') ON CONFLICT DO NOTHING;

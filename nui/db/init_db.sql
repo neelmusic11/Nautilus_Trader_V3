@@ -1,3 +1,9 @@
+-- SUPERSEDED / LEGACY (Plan 14 S3, 2026-06-12). This is the old SQLite manager
+-- bootstrap (note the SQLite PRAGMAs). The live database is PostgreSQL, built
+-- exclusively from postgres/init/*.sql; this file is NOT referenced by any
+-- Dockerfile, compose service, or code path. It still CREATEs tables that the
+-- Postgres cutover dropped/consolidated into the unified `events` table
+-- (strategy_events, etc.) — do NOT use it to reason about the live schema.
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 
