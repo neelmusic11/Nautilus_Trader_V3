@@ -45,21 +45,38 @@ PG_IMAGE="${PG_IMAGE:-nt-v3-postgres:16-pgbr}"   # used for root-in-container fi
 CARRIED=(candles candles_5m funding_rates market_caps)   # P-5 set (Plan 13 §5 P3); nui_audit_log default EMPTY
 # Platform services to bring back (scope A) — strategies stay DOWN.
 PLATFORM_SVCS=(redis postgres manager instrument-provider binance-data-updater telegram-relay health-monitor docker-socket-proxy backup-socket-proxy backup-scheduler)
-ALL_PHASES=(preflight rebuild capture backup carry-dump preserve-repo wipe initdb-verify carry-restore pgbackrest final-verify)
+ALL_PHASES=(preflight rebuild capture backup carry-dump wipe initdb-verify carry-restore pgbackrest final-verify)
 
 # ── args
-MODE="dry-run"; ONLY_PHASE=""
-for a in "$@"; do case "$a" in
-  --execute) MODE="execute" ;;
-  --dry-run) MODE="dry-run" ;;
-  --phase) ONLY_PHASE="__next__" ;;
-  --list) printf '%s\n' "${ALL_PHASES[@]}"; exit 0 ;;
-  --help|-h) sed -n '2,40p' "$0"; exit 0 ;;
-  *) if [[ "$ONLY_PHASE" == "__next__" ]]; then ONLY_PHASE="$a"; else echo "unknown arg: $a" >&2; exit 2; fi ;;
-esac; done
+MODE="dry-run"; ONLY_PHASE=""; FROM_PHASE=""; WIPE_TOKEN=""; PENDING=""
+for a in "$@"; do
+  if [[ -n "$PENDING" ]]; then
+    case "$PENDING" in phase) ONLY_PHASE="$a";; from) FROM_PHASE="$a";; confirm-wipe) WIPE_TOKEN="$a";; esac
+    PENDING=""; continue
+  fi
+  case "$a" in
+    --execute) MODE="execute" ;;
+    --dry-run) MODE="dry-run" ;;
+    --phase) PENDING="phase" ;;
+    --from) PENDING="from" ;;                 # run from this phase to the end (one invocation)
+    --confirm-wipe) PENDING="confirm-wipe" ;; # pass REARM to satisfy the wipe gate non-interactively
+    --list) printf '%s\n' "${ALL_PHASES[@]}"; exit 0 ;;
+    --help|-h) sed -n '2,40p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $a" >&2; exit 2 ;;
+  esac
+done
+# Resolve --from to a start index.
+START_IDX=0
+if [[ -n "$FROM_PHASE" ]]; then
+  START_IDX=-1
+  for i in "${!ALL_PHASES[@]}"; do [[ "${ALL_PHASES[$i]}" == "$FROM_PHASE" ]] && START_IDX="$i"; done
+  [[ "$START_IDX" -ge 0 ]] || { echo "unknown --from phase: $FROM_PHASE" >&2; exit 2; }
+fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-LOG_DIR="$REPO_ROOT/logs/rearm/$STAMP"
+# REARM_RUN_DIR pins one run dir across multiple invocations so artifacts
+# (carry-dump → carry-restore, baseline → initdb-verify) are shared.
+LOG_DIR="${REARM_RUN_DIR:-$REPO_ROOT/logs/rearm/$STAMP}"
 mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/rearm.log"
 
@@ -79,7 +96,14 @@ RUN() {
 # RO: always-run read-only helper (both modes).
 RO() { "$@"; }
 
-want() { [[ -z "$ONLY_PHASE" || "$ONLY_PHASE" == "$1" ]]; }
+want() {
+  if [[ -n "$ONLY_PHASE" ]]; then [[ "$ONLY_PHASE" == "$1" ]]; return; fi
+  if [[ -n "$FROM_PHASE" ]]; then
+    local idx=-1; for i in "${!ALL_PHASES[@]}"; do [[ "${ALL_PHASES[$i]}" == "$1" ]] && idx="$i"; done
+    [[ "$idx" -ge "$START_IDX" ]]; return
+  fi
+  return 0
+}
 
 dexec()  { docker exec -i "$PG" "$@"; }
 psql_q() { dexec psql -U nt_trading_ops -d "$DB" -tA -c "$1"; }
@@ -214,32 +238,36 @@ phase_carry_dump() {
   log "NOT carried (start EMPTY): portfolio_stats (F-001 disk-bomb), live_trades/order*/position/trade/account* (venue reset), nui_audit_log (default empty)."
 }
 
-phase_preserve_repo() {
-  hdr "P4a — preserve old pgbackrest repo + filesystem PGDATA rollback copy (BEFORE wipe)"
-  log "Filesystem PGDATA rollback copy via root-in-container (uid-70 tree; the ONLY recovery in the post-wipe/pre-restanza window):"
-  root_fileop "cp -a /data/postgres /data/postgres.pre-rearm-$STAMP && echo copied"
-  log "Move old (old-system-id) pgbackrest repo aside; start the new cluster on a clean empty repo:"
-  RUN bash -c "[ -d '$REPO_DIR' ] && mv '$REPO_DIR' '${REPO_DIR}.pre-rearm-$STAMP' || true"
-  RUN bash -c "mkdir -p '$REPO_DIR'"
-  RUN bash "$REPO_ROOT/scripts/setup-host-dirs.sh"
-  ok "rollback artifacts staged (delete only after the post-Re-Arm soak)"
-}
-
 phase_wipe() {
-  hdr "${C_RED}WIPE — DESTRUCTIVE: stop PG-dependent services, wipe PGDATA, fresh initdb${C_RST}"
+  hdr "${C_RED}WIPE — DESTRUCTIVE: stop services, copy PGDATA (rollback), wipe, fresh initdb${C_RST}"
   local pgdata; pgdata="$(detect_pgdata_host)"
-  warn "This WIPES $pgdata and reinitializes the cluster from postgres/init/. Irreversible (rollback = the .pre-rearm copy)."
+  warn "This WIPES $pgdata and reinitializes the cluster from postgres/init/. Irreversible (rollback = the .pre-rearm copy taken below + the pg_dump from 'backup')."
   if [[ "$MODE" == "execute" ]]; then
-    echo -e "${C_RED}Type exactly REARM to proceed with the wipe of:${C_RST} $pgdata"
-    read -r confirm
-    [[ "$confirm" == "REARM" ]] || die "wipe not confirmed — aborting (no changes made)"
+    if [[ "$WIPE_TOKEN" == "REARM" ]]; then
+      warn "wipe pre-confirmed via --confirm-wipe REARM (operator-authorized; auditable in the command)"
+    else
+      echo -e "${C_RED}Type exactly REARM to proceed with the wipe of:${C_RST} $pgdata"
+      read -r confirm
+      [[ "$confirm" == "REARM" ]] || die "wipe not confirmed — aborting (no changes made)"
+    fi
   fi
-  log "Stop services that depend on PG (keep order; strategies already down):"
+  # 1. Quiesce: stop PG-dependent services, then PG itself, then remove the container.
+  log "Stop services that depend on PG (strategies already down):"
   RUN docker compose stop manager instrument-provider binance-data-updater telegram-relay health-monitor backup-scheduler
   RUN docker compose stop postgres
   RUN docker compose rm -f postgres
+  # 2. PG is now STOPPED → take a consistent filesystem PGDATA rollback copy (F12).
+  log "P4a — consistent filesystem PGDATA rollback copy (PG stopped) via root-in-container:"
+  root_fileop "cp -a /data/postgres /data/postgres.pre-rearm-$STAMP && echo copied"
+  # 3. Move the old (old-system-id) pgbackrest repo aside; new cluster starts on a clean repo.
+  log "P4a — move old pgbackrest repo aside + fresh empty repo:"
+  RUN bash -c "[ -d '$REPO_DIR' ] && mv '$REPO_DIR' '${REPO_DIR}.pre-rearm-$STAMP' || true"
+  RUN bash -c "mkdir -p '$REPO_DIR'"
+  RUN bash "$REPO_ROOT/scripts/setup-host-dirs.sh"
+  # 4. THE WIPE.
   log "Remove the cluster data dir (the wipe) via root-in-container — host user cannot rm the uid-70/700 tree:"
   root_fileop "rm -rf /data/postgres/pgdata && rm -rf /data/postgres/* 2>/dev/null; echo wiped; ls -A /data/postgres | head"
+  # 5. Recreate → fresh initdb replays the (bind-mounted) staged init files.
   log "Recreate postgres → fresh initdb replays postgres/init/ (Plan 13 collation-robust bootstrap):"
   RUN docker compose up -d postgres
   ok "wipe + recreate issued $([[ $MODE == execute ]] && echo '' || echo '(dry-run)')"
@@ -323,7 +351,6 @@ for p in "${ALL_PHASES[@]}"; do
     capture)       phase_capture ;;
     backup)        phase_backup ;;
     carry-dump)    phase_carry_dump ;;
-    preserve-repo) phase_preserve_repo ;;
     wipe)          phase_wipe ;;
     initdb-verify) phase_initdb_verify ;;
     carry-restore) phase_carry_restore ;;
