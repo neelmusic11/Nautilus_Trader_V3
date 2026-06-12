@@ -66,6 +66,20 @@ LIVE_STRATEGIES: dict[str, str] = {
 # have_known_current_mro parametrization yields zero cases.
 PR2_RETROFIT_ALLOWLIST: frozenset[str] = frozenset()
 
+# B-006 (M5) onward: strategies migrated off the 4-mixin chain to composed
+# services (OrderLogService + PositionMetadataService). They stay in the
+# 10-strategy registry but are NOT held to the canonical 4-mixin MRO — instead
+# `test_migrated_strategies_are_composed` asserts they declare the migration
+# marker (`_NTV3_COMPOSED_SERVICES`) and inherit NO deprecated mixin. Behavior
+# preservation is proven by the per-strategy LD-22 parity gate
+# (tests/migration/test_<alias>_parity.py). Future B.2/B.3 migrations add here.
+MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6"})
+
+_DEPRECATED_MIXINS = frozenset({
+    "OrderLifecycleMixin", "PositionMetadataMixin",
+    "SLGateMixin", "DailyPnLKillMixin",
+})
+
 # What the outliers currently have — used by the allowlisted-state test
 # so PR2 progress is testable rather than just informational.
 CURRENT_OUTLIER_MRO: list[str] = [
@@ -77,16 +91,39 @@ CURRENT_OUTLIER_MRO: list[str] = [
 
 @pytest.mark.parametrize(
     "label,spec",
-    [(k, v) for k, v in LIVE_STRATEGIES.items() if k not in PR2_RETROFIT_ALLOWLIST],
+    [(k, v) for k, v in LIVE_STRATEGIES.items()
+     if k not in PR2_RETROFIT_ALLOWLIST and k not in MIGRATED_TO_COMPOSITION],
     ids=lambda x: x if isinstance(x, str) and not x.startswith("strategies") else None,
 )
 def test_canonical_mro_for_conforming_strategies(label: str, spec: str) -> None:
-    """Every non-allowlisted strategy MUST match the canonical 4-mixin chain."""
+    """Every non-allowlisted, non-migrated strategy MUST match the canonical 4-mixin chain."""
     cls = import_class(spec, NS_REPO)
     result = check_canonical_mro(cls)
     assert result.passed, (
         f"{label} ({cls.__name__}): {result.summary}\n" + "\n".join(result.details)
     )
+
+
+@pytest.mark.parametrize(
+    "label,spec",
+    [(k, v) for k, v in LIVE_STRATEGIES.items() if k in MIGRATED_TO_COMPOSITION],
+    ids=lambda x: x if isinstance(x, str) and not x.startswith("strategies") else None,
+)
+def test_migrated_strategies_are_composed(label: str, spec: str) -> None:
+    """B-006+: a composed-service migrated strategy declares the migration marker,
+    inherits NO deprecated mixin, and passes check #3's composed-service branch."""
+    cls = import_class(spec, NS_REPO)
+    declared = getattr(cls, "_NTV3_COMPOSED_SERVICES", None)
+    assert declared, (
+        f"{label} ({cls.__name__}) is in MIGRATED_TO_COMPOSITION but does not "
+        "declare `_NTV3_COMPOSED_SERVICES`")
+    mro_names = set(filtered_mro_names(cls))
+    leaked = sorted(mro_names & _DEPRECATED_MIXINS)
+    assert not leaked, (
+        f"{label} ({cls.__name__}) migrated to composition but still inherits "
+        f"deprecated mixin(s): {leaked}")
+    # check #3 must AGREE (composed-service branch passes).
+    assert check_canonical_mro(cls).passed
 
 
 @pytest.mark.parametrize(
