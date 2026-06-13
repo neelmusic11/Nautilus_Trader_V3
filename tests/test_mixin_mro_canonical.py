@@ -84,7 +84,12 @@ PR2_RETROFIT_ALLOWLIST: frozenset[str] = frozenset()
 #           (the bidirectional sibling of S1V1C; like S6/S1V1C/S11 its
 #           SLGateMixin + DailyPnLKillMixin were DORMANT and are dropped — it
 #           holds OrderLogService + PositionMetadataService only.)
-MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11", "S5", "S1V12"})
+#   S4    — B-007 (6th + final deletion); parity tests/migration/test_s4_ralli_parity.py
+#           (the dynamic-universe RalliV1; LIKE S5 it ACTIVELY used SLGateMixin +
+#           DailyPnLKillMixin, so the migration holds all four composed
+#           services: OrderLogService + PositionMetadataService + SLGateService +
+#           DailyPnLKillService.)
+MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11", "S5", "S1V12", "S4"})
 
 _DEPRECATED_MIXINS = frozenset({
     "OrderLifecycleMixin", "PositionMetadataMixin",
