@@ -76,7 +76,11 @@ PR2_RETROFIT_ALLOWLIST: frozenset[str] = frozenset()
 #   S6    — B-006 (M5, first deletion); parity tests/migration/test_s6_at_v11_parity.py
 #   S1V1C — B-007 (M6, 2nd deletion);   parity tests/migration/test_s1_vd_parity.py
 #   S11   — B-007 (M6, 3rd deletion);   parity tests/migration/test_s11_ns4dca_parity.py
-MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11"})
+#   S5    — B-007 (4th deletion);       parity tests/migration/test_s5_elliot_parity.py
+#           (UNLIKE the prior three, S5 ACTIVELY used SLGateMixin +
+#           DailyPnLKillMixin, so the migration BUILT SLGateService +
+#           DailyPnLKillService; S5 holds all four composed services.)
+MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11", "S5"})
 
 _DEPRECATED_MIXINS = frozenset({
     "OrderLifecycleMixin", "PositionMetadataMixin",
