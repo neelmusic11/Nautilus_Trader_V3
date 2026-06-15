@@ -71,7 +71,7 @@ Legend: ☐ not started · ◐ code-complete/runtime-unproven · ✅ done-with-a
 | Plan 14 S6 | DB | complexity | ✅ | NT-V3 `cdfbfea`→**PR #66** + NS `f614e96`→**PR #41**; `services/cdc-translator/` deleted, compose service + CI job + migration 33 removed (`EXPECTED_COUNT` 41→40), bridge `_reconcile_open_pg_against_canonical` + HM cdc checks + 7-script engine branches gone; 64 gates green | DONE 2026-06-12. **DELETE the canonical projection** (operator Option C after the 3-agent ground-truth audit: engine never writes PG, projection = non-critical observability, only `"position"` had a reader). **Eliminates the HIGH latent Re-Arm engine-table blocker** (tables vanish at the wipe, nothing recreates/consumes them). Backstop=(b) venue-truth orphan-close. Canary deleted (bridge filter is primary guard). Design `14f`. 2×2: R1 1 CRIT (CI job)+MED/LOW fixed → R2 zero new C/H. Stage-before-Re-Arm. |
 | B-006 | B.2 | M5 | ⛔ |  | S6 migration, delete-in-same-window |
 | B-007 | B.2/B.3 | M6 | ⛔ |  | remaining migrations, per-strategy LD-RD-2. **Track-2 audit gate 9/9 DONE** (C1+C2+C3/C4, memory `project_audit_c3_c4_2026_06_12.md`); MAJOR-DRIFT re-backtest forks=S2/S3/S7/S8 |
-| BP-001 | B+ | M6 | ⛔ |  | read-only lifecycle CLI |
+| BP-001 | B+ | M6 | ◐ | PR #73 (`redesign-bp001-readonly-cli`) | read-only lifecycle CLI: `list`+`status`+`logs` code-complete, 2×2 clean (2C/2H closed R1, no new C/H R2), 44 tests; `status` runtime-verified live vs fleet. SF-1: status reads Docker not manager API (strategy-health → BP-002). NOT merged. |
 | BP-002 | B+ | M6 | ⛔ |  | mutating CLI (after F-003) |
 | BP-003/004/005 | B+ | M6 | ⛔ |  | helpers / deprecation / dev |
 | E-001 | E | parallel | ⛔ |  | S1/S6 history policy |
