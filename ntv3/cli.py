@@ -2,8 +2,9 @@
 
 Top-level argparse wiring: routes `ntv3 <subcommand> ...` to the
 corresponding subcommand module. Subcommands live under their own
-sub-packages (e.g. `ntv3.strategy`) so the surface stays organized
-as `strategy`, `dev`, and the lifecycle verbs land in Phase B+.
+sub-packages (e.g. `ntv3.strategy`) so the surface stays organized.
+The read-only lifecycle verbs (`list`/`status`/`logs`) landed in Phase B+
+(BP-001); the mutating verbs (`restart`/`pause`/…) land with BP-002.
 
 Adding a new subcommand
 =======================
@@ -16,9 +17,8 @@ Adding a new subcommand
 Exit codes
 ==========
 0  — success
-1  — user error (missing arg, unknown template, etc.)
-2  — system error (template directory not found, permission denied, etc.)
-3  — feature not yet implemented (validate / deploy stubs)
+1  — user error (missing arg, unknown template, bad alias, etc.)
+2  — system error (template/strategies directory not found, permission denied, etc.)
 """
 from __future__ import annotations
 
@@ -30,7 +30,8 @@ from ntv3 import __version__
 
 
 def _register_strategy_subcommands(strategy_subparsers: argparse._SubParsersAction) -> None:
-    """Wire the `strategy new / validate / deploy` subcommands."""
+    """Wire the `strategy` verbs: new / validate / deploy / gen-template +
+    the BP-001 read-only lifecycle verbs list / status / logs."""
     # Import inside the function so a broken subcommand module can't
     # crash the whole CLI at startup. Each subcommand handles its own
     # errors and returns an exit code.
@@ -39,14 +40,19 @@ def _register_strategy_subcommands(strategy_subparsers: argparse._SubParsersActi
     from ntv3.strategy import deploy as strategy_deploy
     from ntv3.strategy import gen_template as strategy_gen_template
     from ntv3.strategy import list_strategies as strategy_list
+    from ntv3.strategy import status_strategies as strategy_status
+    from ntv3.strategy import logs_strategies as strategy_logs
 
     strategy_new.register_subparser(strategy_subparsers)
     strategy_validate.register_subparser(strategy_subparsers)
     strategy_deploy.register_subparser(strategy_subparsers)
     strategy_gen_template.register_subparser(strategy_subparsers)
-    # BP-001 (Phase B+) read-only lifecycle: `list` (inventory) shipped;
-    # `status` / `logs` land next (runtime sources).
+    # BP-001 (Phase B+) read-only lifecycle: `list` (inventory), `status`
+    # (live Docker/runtime state), `logs` (host log tail). All read-only —
+    # no command execution, no mutation. Mutating verbs land in BP-002.
     strategy_list.register_subparser(strategy_subparsers)
+    strategy_status.register_subparser(strategy_subparsers)
+    strategy_logs.register_subparser(strategy_subparsers)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     # in B+ via LD-B+4 (simulated market + hot-reload).
     strategy_parser = subparsers.add_parser(
         "strategy",
-        help="strategy authoring + validation + deploy",
+        help="strategy authoring, validation, deploy, and read-only lifecycle",
     )
     strategy_subparsers = strategy_parser.add_subparsers(
         dest="verb",

@@ -83,6 +83,61 @@ def test_list_skips_broken_overlay_without_crashing(tmp_path, capsys):
     assert "broken.yml" in captured.err
 
 
+def test_list_config_from_command_not_comment(tmp_path, capsys):
+    """A5: a commented-out --config must not be reported instead of the real
+    one in the service's command."""
+    d = tmp_path / "strategies.d"
+    d.mkdir()
+    (d / "x.yml").write_text(textwrap.dedent("""\
+        # old: python -m run --config /OLD/wrong.yaml
+        services:
+          x:
+            container_name: nt-v3-x
+            command: >
+              python -m run --config /REAL/right.yaml
+            labels:
+              nautilus.strategy_id: "x_nt"
+    """))
+    main(["strategy", "list", "--root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "/REAL/right.yaml" in out
+    assert "/OLD/wrong.yaml" not in out
+
+
+def test_list_no_command_does_not_pick_commented_config(tmp_path, capsys):
+    """SF-3: a service with no command must render config '—', never scavenge a
+    commented-out --config from the file."""
+    d = tmp_path / "strategies.d"
+    d.mkdir()
+    (d / "x.yml").write_text(textwrap.dedent("""\
+        # stale: --config /OLD/wrong.yaml
+        services:
+          x:
+            container_name: nt-v3-x
+            labels:
+              nautilus.strategy_id: "x_nt"
+    """))
+    main(["strategy", "list", "--root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "/OLD/wrong.yaml" not in out
+    assert "—" in out  # config column empty
+
+
+def test_list_warns_on_duplicate_container(tmp_path, capsys):
+    """A8: two overlays declaring the same container_name are flagged."""
+    d = tmp_path / "strategies.d"
+    d.mkdir()
+    (d / "a.yml").write_text(
+        _overlay("a_nt", "/app/a.yaml", "nt-v3-shared"))
+    (d / "b.yml").write_text(
+        _overlay("b_nt", "/app/b.yaml", "nt-v3-shared"))
+    rc = main(["strategy", "list", "--root", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "nt-v3-shared" in captured.err
+    assert "identical" in captured.err
+
+
 def test_list_is_read_only_no_command_execution(tmp_path, capsys, monkeypatch):
     """BP-001 contract: list must not shell out. Fail if subprocess is used."""
     import subprocess
