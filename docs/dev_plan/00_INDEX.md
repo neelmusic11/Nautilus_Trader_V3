@@ -78,7 +78,7 @@ Legend: ☐ not started · ◐ code-complete/runtime-unproven · ✅ done-with-a
 | E-002 | E | parallel | ◐ |  | pause persistence runtime proof |
 | E-003 | E | parallel | ⛔ |  | -1003 vs health (after RC-001) |
 | E-005 | E | parallel | ⛔ |  | Elliot writer gap |
-| F-007/F-008 | F | post-corr | ⛔ |  | security / schema hardening |
+| F-007/F-008 | F | post-corr | ◐ | PR #74 (SEC-005), PR #75 (RS-009) | security / schema hardening. **DONE (offline, NOT merged):** F-007 PR-1 SEC-005 exception sanitization (#74, 15 sites + `_http_errors.py` + regression guard); RS-009 notification silence connection-reuse (#75, 1 query/iter on open conn, fail-open). Both 2×2-clean. **RE-CLASSIFIED:** SEC-003 NOTIFY-payload reduction is NOT offline — producer = `nui_bridge_actor.py` in NS live strategy containers + dashboard/SSE balance consumers → cross-repo + re-arm-coupled + operator decision (NOTIFY-consumer fallback). SCH-007 NUMERIC dual-write = `nui/sdk/pg_trade_writer.py` runs in strategy containers → effect on redeploy. **APPLY-GATED (author offline):** SCH-008/009/010 migrations, SEC-007 audit-hash. **OPERATOR-GATED:** SEC-002/004 role demotion → RLS. Plan: `09_PHASE_F.md` §F-007/F-008 + memory `project_pending_items_priority_2026_06_15.md`. |
 | Phase G | G | post-B+ | ◐ signed | `10_PHASE_G.md` §G (authored 2026-06-12) | SIGNED canonical §G; G-LD-1 (dedicated-IP vs subaccount) pending operator ratification; impl gated post-B+ |
 | Track 3 | T3 | post-B+ | ⛔ |  | ghost prevention C1–C5 |
 | Phase D | D | post-B+ | ⛔ |  | safety-first boot |
