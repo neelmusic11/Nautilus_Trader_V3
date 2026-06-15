@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.request
 
-from fastapi import HTTPException
+from nui.manager._http_errors import http_error
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def _docker_request(
     except urllib.error.HTTPError as e:
         return e.code, (e.read() or b"")
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"docker proxy unreachable: {e}")
+        raise http_error(503, "docker proxy unreachable", e, log=log)
 
 
 # Cached compose-project name for the manager's own deployment.
