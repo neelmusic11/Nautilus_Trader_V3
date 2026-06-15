@@ -78,7 +78,7 @@ Legend: ☐ not started · ◐ code-complete/runtime-unproven · ✅ done-with-a
 | E-002 | E | parallel | ◐ |  | pause persistence runtime proof |
 | E-003 | E | parallel | ⛔ |  | -1003 vs health (after RC-001) |
 | E-005 | E | parallel | ⛔ |  | Elliot writer gap |
-| F-007/F-008 | F | post-corr | ⛔ |  | security / schema hardening |
+| F-007/F-008 | F | post-corr | ◐ | PR #74 (`f-007-sec-005-exception-sanitization`) | security / schema hardening. **F-007 PR-1 (SEC-005 exception sanitization) DONE** — 15 response-leak sites scrubbed via `nui/manager/_http_errors.py` (log full server-side, generic to client) + package-wide regression guard; 2×2 clean (R1 1 HIGH closed, R2 no new C/H), 9 tests. NOT merged. Remaining F-007 (NOTIFY payload, strategy_user role demotion, RLS) + all F-008 schema migrations = operator-decision / Re-Arm-gated (plan: `09_PHASE_F.md` §F-007/F-008; revalidated 2026-06-15 vs post-Plan-14 source — leak class still live, containers on superuser `nt_trading_ops`). |
 | Phase G | G | post-B+ | ◐ signed | `10_PHASE_G.md` §G (authored 2026-06-12) | SIGNED canonical §G; G-LD-1 (dedicated-IP vs subaccount) pending operator ratification; impl gated post-B+ |
 | Track 3 | T3 | post-B+ | ⛔ |  | ghost prevention C1–C5 |
 | Phase D | D | post-B+ | ⛔ |  | safety-first boot |
