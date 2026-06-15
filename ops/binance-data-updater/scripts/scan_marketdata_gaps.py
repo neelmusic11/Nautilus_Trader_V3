@@ -253,22 +253,17 @@ def _scan_target(cur, t: Target) -> TargetResult:
 
 
 def _connect():
-    """Resolve marketdata DSN via canonical resolver (AUD-025); fall back to
-    discrete POSTGRES_HOST/USER/PASSWORD env vars for legacy dev environments."""
-    from dsn import resolve_dsn_or_none
-    dsn = resolve_dsn_or_none("marketdata")
-    if dsn:
-        return psycopg2.connect(dsn, connect_timeout=10)
+    """Connect to the marketdata DB via the shared, secure DSN resolver.
 
-    # Legacy dev fallback: discrete POSTGRES_* env vars (not in production).
-    return psycopg2.connect(
-        host=os.environ["POSTGRES_HOST"],
-        port=int(os.environ.get("POSTGRES_PORT", "5432")),
-        user=os.environ.get("POSTGRES_USERNAME") or os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
-        dbname=os.environ.get("POSTGRES_DATABASE") or os.environ["POSTGRES_DB"],
-        connect_timeout=10,
-    )
+    B-002 NT003 (one value, one source): the DSN comes ONLY through
+    pg_sync.read_dsn — the same resolver the main pg_sync writer uses — never a
+    bare POSTGRES_* env read. read_dsn enforces Docker-secret / *_DSN_FILE
+    resolution and gates direct *_DSN env vars behind ALLOW_PG_DSN_ENV=1 (dev
+    opt-in), raising a tried-list error if unset.
+    """
+    from pg_sync import read_dsn
+    dsn, _ = read_dsn()
+    return psycopg2.connect(dsn, connect_timeout=10)
 
 
 def _format_report(results: list[TargetResult]) -> str:
