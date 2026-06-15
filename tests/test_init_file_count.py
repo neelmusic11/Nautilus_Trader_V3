@@ -52,7 +52,10 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # (unique idempotency index on funding_adjustments(position_id, ts_event,
 # adjustment_type); apply-gated on the trading re-arm + coupled bridge-writer
 # ON CONFLICT edit).
-EXPECTED_COUNT = 41
+# 2026-06-15 (F-008 SCH-008): +1 → 42. Added 45_live_trades_status_check.sql
+# (CHECK on live_trades.status vocabulary; apply-gated, mandatory pre-apply
+# SELECT DISTINCT status vocab cross-check incl. the NS bridge writer).
+EXPECTED_COUNT = 42
 
 
 def test_init_file_count_matches_expected() -> None:
