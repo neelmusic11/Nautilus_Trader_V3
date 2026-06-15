@@ -39,6 +39,8 @@ import psycopg2.extras
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials
 
+from nui.manager._http_errors import http_error
+
 from nui.manager.auth import security, _SESSION_COOKIE
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
@@ -315,7 +317,7 @@ def get_failed_entries(
             ).fetchall()
             actor_to_sid = {str(r.get("value")): str(r.get("strategy_id")) for r in map_rows}
     except Exception as e:
-        raise HTTPException(500, f"failed-entries query failed: {e}")
+        raise http_error(500, "failed-entries query failed", e, log=_mgr.log)
     entries = []
     for r in rows:
         nt_actor = r.get("strategy_id")

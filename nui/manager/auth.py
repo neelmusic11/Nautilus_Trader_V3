@@ -157,8 +157,11 @@ def verify_token(token: str, token_type: str = "access") -> dict:
         if payload.get("exp", 0) < time.time():
             raise ValueError("expired")
         return payload
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Unauthorized: {e}")
+    except Exception:
+        # Don't echo the reason (expired vs malformed vs wrong-type) to the
+        # caller — that is a token-state oracle for an unauthenticated client
+        # (F-007 SEC-005). The 401 status is the contract; the detail is generic.
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 security = HTTPBearer(auto_error=False)

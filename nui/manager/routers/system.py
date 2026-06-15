@@ -36,6 +36,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from nui.manager._http_errors import http_error
+
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
 
@@ -132,4 +134,4 @@ def debug_msgbus():
             ]
         }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise http_error(500, "msgbus diagnostic query failed", exc, log=_mgr.log)

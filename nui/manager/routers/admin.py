@@ -77,6 +77,8 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 
+from nui.manager._http_errors import http_error, error_payload, sanitized
+
 from nui.manager.auth import (
     security,
     _SESSION_COOKIE,
@@ -255,9 +257,9 @@ def get_container_logs(
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise HTTPException(status_code=404, detail=f"container '{container}' not found")
-        raise HTTPException(status_code=502, detail=f"docker proxy error: {exc.code}")
+        raise http_error(502, f"docker proxy error (upstream HTTP {exc.code})", exc)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"docker proxy unreachable: {exc}")
+        raise http_error(502, "docker proxy unreachable", exc)
 
     # Docker multiplexed stream: 8-byte header per frame.
     # Byte 0: stream type (1=stdout, 2=stderr); bytes 4-7: frame payload size (big-endian uint32).
@@ -335,7 +337,7 @@ def list_containers(_=Depends(_require_authed_local)):
     try:
         arr = json.loads(body or "[]")
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"docker parse error: {e}")
+        raise http_error(502, "docker proxy response parse error", e)
     project = _mgr._resolve_compose_project(arr)
 
     # INT-030: collect stats only for running containers
@@ -389,7 +391,9 @@ def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,1
         raise HTTPException(400, "invalid container name")
     code, body = _mgr._docker_request("POST", f"/containers/{name}/restart?t=10", timeout=30)
     if code not in (204, 304):
-        raise HTTPException(502, f"docker restart failed: {code} {body[:200].decode('utf-8','replace')}")
+        _mgr.log.error("docker restart failed for %s: HTTP %s — %s",
+                       name, code, body[:200].decode("utf-8", "replace"))
+        raise HTTPException(502, f"docker restart failed (HTTP {code})")
     _mgr._audit_v3("restart_container", target=name, actor=_.get("sub", "web_ui"))
     return {"result": "restarted", "container": name}
 
@@ -403,7 +407,9 @@ def stop_container_by_name(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-
         raise HTTPException(400, "invalid container name")
     code, body = _mgr._docker_request("POST", f"/containers/{name}/stop?t=10", timeout=30)
     if code not in (204, 304):
-        raise HTTPException(502, f"docker stop failed: {code} {body[:200].decode('utf-8','replace')}")
+        _mgr.log.error("docker stop failed for %s: HTTP %s — %s",
+                       name, code, body[:200].decode("utf-8", "replace"))
+        raise HTTPException(502, f"docker stop failed (HTTP {code})")
     _mgr._audit_v3("stop_container", target=name, actor=_.get("sub", "web_ui"))
     return {"result": "stopped", "container": name}
 
@@ -528,9 +534,9 @@ def pg_vacuum(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
                         cur.execute(f"VACUUM ANALYZE {t}")
                         ran.append(t)
                     except Exception as e:
-                        errs.append({"table": t, "error": str(e)})
+                        errs.append({"table": t, "error": sanitized("vacuum failed", e)})
     except Exception as e:
-        raise HTTPException(500, f"vacuum failed: {e}")
+        raise http_error(500, "vacuum failed", e)
     _mgr._audit_v3("pg_vacuum", target=",".join(ran),
                    result="success" if not errs else "partial",
                    actor=_.get("sub", "web_ui"))
@@ -571,7 +577,7 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
     try:
         os.makedirs(backup_dir, exist_ok=True)
     except OSError as e:
-        raise HTTPException(500, f"cannot create backup dir: {e}")
+        raise http_error(500, "cannot create backup directory", e)
     ts = int(time.time())
     fname = f"nautilus_pg_{ts}.dump"
     path = os.path.join(backup_dir, fname)
@@ -582,7 +588,7 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
     try:
         u = urlparse(dsn)
     except ValueError as e:
-        raise HTTPException(500, f"invalid DSN: {e}")
+        raise http_error(500, "invalid database DSN", e)
     if u.scheme not in ("postgres", "postgresql"):
         raise HTTPException(500, f"unsupported DSN scheme: {u.scheme!r}")
     pg_host = u.hostname or ""
@@ -610,7 +616,7 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
     try:
         _backup_dsn = get_db_dsn()
     except Exception as exc:
-        raise HTTPException(500, f"backup DSN resolution failed: {exc}")
+        raise http_error(500, "backup DSN resolution failed", exc)
 
     _backup_conn = None
     try:
@@ -618,7 +624,7 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
             _backup_conn = psycopg2.connect(_backup_dsn, connect_timeout=5)
             _backup_conn.autocommit = True   # advisory lock held for the session
         except Exception as exc:
-            raise HTTPException(503, f"backup conn failed: {exc}")
+            raise http_error(503, "backup database connection failed", exc)
 
         # Disable the per-role 60 s statement_timeout for THIS session only.
         # Long lock_timeout is fine; the actual pg_dump runs as a subprocess
@@ -675,7 +681,7 @@ def pg_backup(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
     except Exception as e:
         try: os.remove(path)
         except OSError: pass
-        raise HTTPException(500, f"backup failed: {e}")
+        raise http_error(500, "backup failed", e)
     finally:
         # INT-013-FOLLOWUP-2 (C-1): always close the dedicated backup conn so
         # the session-scoped advisory lock is released even on exception.
@@ -709,7 +715,7 @@ def pg_migrate(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_toke
                     conn.commit()
                 applied.append(f"pg:{f.name}")
             except Exception as e:
-                errs.append({"file": f"pg:{f.name}", "error": str(e)[:200]})
+                errs.append({"file": f"pg:{f.name}", "error": sanitized("apply failed", e)})
     else:
         errs.append({"file": "pg_init_dir", "error": f"{pg_init_dir} not found"})
     _mgr._audit_v3("pg_migrate", target=",".join(applied),
@@ -998,7 +1004,7 @@ def admin_system_stats(_=Depends(_require_authed_local)):
     except ImportError:  # OK: import-tolerance:optional-dep — psutil is optional in stripped-down container builds
         return {"ts": time.time(), "_note": "psutil not installed"}
     except Exception as exc:
-        return {"ts": time.time(), "_error": str(exc)}
+        return {"ts": time.time(), **error_payload("system metrics unavailable", exc)}
 
 
 @router.get("/db-stats")
@@ -1049,8 +1055,7 @@ def admin_db_stats(_=Depends(_require_authed_local)):
             "schema_version": schema_ver,
         }
     except Exception as exc:
-        _mgr.log.debug(f"[db-stats] {exc}")
-        return {"ts": time.time(), "_error": str(exc)}
+        return {"ts": time.time(), **error_payload("database stats unavailable", exc, log=_mgr.log)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
