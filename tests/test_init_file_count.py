@@ -55,7 +55,10 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # 2026-06-15 (F-008 SCH-008): +1 → 42. Added 45_live_trades_status_check.sql
 # (CHECK on live_trades.status vocabulary; apply-gated, mandatory pre-apply
 # SELECT DISTINCT status vocab cross-check incl. the NS bridge writer).
-EXPECTED_COUNT = 42
+# 2026-06-15 (F-008 SCH-009): +1 → 43. Added 46_strategy_id_foreign_keys.sql
+# (FKs live_trades/risk_state/nui_commands.strategy_id → strategies(id) ON
+# DELETE RESTRICT; apply-gated, mandatory pre-apply orphan check per table).
+EXPECTED_COUNT = 43
 
 
 def test_init_file_count_matches_expected() -> None:
