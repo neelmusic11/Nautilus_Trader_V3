@@ -38,11 +38,15 @@ def _register_strategy_subcommands(strategy_subparsers: argparse._SubParsersActi
     from ntv3.strategy import validate as strategy_validate
     from ntv3.strategy import deploy as strategy_deploy
     from ntv3.strategy import gen_template as strategy_gen_template
+    from ntv3.strategy import list_strategies as strategy_list
 
     strategy_new.register_subparser(strategy_subparsers)
     strategy_validate.register_subparser(strategy_subparsers)
     strategy_deploy.register_subparser(strategy_subparsers)
     strategy_gen_template.register_subparser(strategy_subparsers)
+    # BP-001 (Phase B+) read-only lifecycle: `list` (inventory) shipped;
+    # `status` / `logs` land next (runtime sources).
+    strategy_list.register_subparser(strategy_subparsers)
 
 
 def build_parser() -> argparse.ArgumentParser:
