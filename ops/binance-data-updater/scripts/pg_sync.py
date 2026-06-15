@@ -50,8 +50,13 @@ def _dsn_from_file_env(env_var: str) -> tuple[str, str] | None:
     return dsn, f"env:{env_var}"
 
 
-def _read_dsn() -> tuple[str, str]:
+def read_dsn() -> tuple[str, str]:
     """Resolve PG DSN via canonical resolver (AUD-025) for the marketdata kind.
+
+    Shared entry point (B-002 NT003 one-source): the sibling data-updater
+    scripts (scan_marketdata_gaps.py, initial_historical_backfill.py) call this
+    instead of reading bare POSTGRES_* env, so the security policy below applies
+    uniformly to every data-updater PG connection.
 
     Security policy preserved: dev-stack default requires Docker secrets (or
     *_DSN_FILE env pointing at a file) — direct *_DSN env vars are gated by
@@ -80,12 +85,20 @@ def _read_dsn() -> tuple[str, str]:
 
     if dsn:
         return dsn, "canonical:marketdata"
-    # Surface a useful error including what the resolver tried.
+    # Surface a useful error including what the resolver tried. When the env
+    # gate is active, a dev who set a direct *_DSN env will have had it ignored
+    # — point them at ALLOW_PG_DSN_ENV so the failure is self-explaining.
+    hint = "" if allow_env else (
+        " (note: direct PG_MARKETDATA_DSN/POSTGRES_DSN env vars are ignored "
+        "unless ALLOW_PG_DSN_ENV=1 — dev only; production uses the pg_dsn secret)"
+    )
     try:
         resolve_dsn("marketdata")  # will raise with the tried-list message
     except DSNUnresolvedError as exc:
-        raise RuntimeError(f"PG DSN not configured: {exc}") from exc
-    raise RuntimeError("PG DSN not configured (expected /run/secrets/pg_marketdata_dsn)")
+        raise RuntimeError(f"PG DSN not configured: {exc}{hint}") from exc
+    raise RuntimeError(
+        f"PG DSN not configured (expected /run/secrets/pg_marketdata_dsn){hint}"
+    )
 
 
 class PgMarketdataSync:
@@ -101,7 +114,7 @@ class PgMarketdataSync:
         if not _PG_AVAILABLE:
             raise RuntimeError("psycopg2 is not installed (cannot write to PostgreSQL)")
 
-        dsn, source = _read_dsn()
+        dsn, source = read_dsn()
         try:
             self._conn: _Psycopg2Connection = psycopg2.connect(dsn, connect_timeout=5)
             self._conn.autocommit = False

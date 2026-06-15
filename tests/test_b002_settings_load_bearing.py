@@ -82,24 +82,37 @@ def test_ntv3_strategies_repo_env_has_one_read_site():
 
 
 def test_nt003_no_bare_postgres_dsn_env_reads():
-    # NT003: PG DSN/connection env vars must funnel through nui/sdk/dsn.py (the
-    # canonical resolver), never a bare os.environ read in nui/ or ntv3/. This
-    # locks the existing discipline (currently clean) so a regression fails CI.
+    # NT003: PG DSN/connection env vars must funnel through the canonical dsn.py
+    # resolver, never a bare os.environ read. This locks the discipline so a
+    # regression fails CI.
     #
-    # SCOPE: nui/ + ntv3/ only — the runtime + CLI surfaces B-002 governs. The
-    # standalone `ops/binance-data-updater/scripts/*.py` still read bare POSTGRES
-    # env vars; widening NT003 to ops/ (and routing those through dsn.py) is the
-    # full B-3 acceptance cleanup, logged as an M4 follow-up — out of B-002 scope.
+    # SCOPE: nui/ + ntv3/ + ops/ (full B-3 acceptance, 2026-06-15). The standalone
+    # ops/ service scripts now resolve their DSN through their dsn.py mirror only
+    # (the discrete-POSTGRES_* "dev fallback" in the binance-data-updater scripts
+    # was removed — they were DSN-first in production anyway). dsn.py mirrors are
+    # exempt (they reference the env-var NAMES as resolution keys).
+    #
+    # The pattern targets CONNECTION vars only (HOST/PORT/USER/PASSWORD/DB/DSN),
+    # so non-DSN reads like ops/health-monitor's POSTGRES_CONTAINER_NAME (a docker
+    # container name for `docker exec`, not a DSN component) are correctly ignored.
     exempt = {"dsn.py", "settings.py"}
     offenders = []
-    pat = re.compile(r"""(os\.environ(\.get)?|getenv)\s*[\(\[]\s*['"]POSTGRES""")
-    for f in _py_files("nui", "ntv3"):
+    # No trailing \b: this intentionally also catches suffixed connection vars
+    # like POSTGRES_DSN_FILE / POSTGRES_DBNAME (still DSN-related, still must
+    # funnel through dsn.py). POSTGRES_CONTAINER_NAME is NOT matched — CONTAINER
+    # is not in the alternation — so the health-monitor's docker-exec container
+    # name read stays correctly ignored.
+    pat = re.compile(
+        r"""(os\.environ(\.get)?|getenv)\s*[\(\[]\s*"""
+        r"""['"]POSTGRES_(HOST|PORT|USERNAME|USER|PASSWORD|DATABASE|DB|DSN)"""
+    )
+    for f in _py_files("nui", "ntv3", "ops"):
         if f.name in exempt:
             continue
         for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             if pat.search(line):
                 offenders.append(f"{f.relative_to(REPO)}:{i}: {line.strip()}")
     assert not offenders, (
-        "NT003: bare POSTGRES env read outside dsn.py/settings.py "
-        "(route it through nui/sdk/dsn.py):\n" + "\n".join(offenders)
+        "NT003: bare POSTGRES connection env read outside dsn.py/settings.py "
+        "(route it through the dsn.py resolver):\n" + "\n".join(offenders)
     )
