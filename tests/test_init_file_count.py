@@ -48,7 +48,11 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # 2026-06-12 (Plan 14 S6): -1 → 40. Removed 33_canonical_trade_idempotency.sql
 # (dead with the canonical "trade" table — the whole NT-core projection was
 # deleted; see docs/dev_plan/14f).
-EXPECTED_COUNT = 40
+# 2026-06-15 (F-008 SCH-010): +1 → 41. Added 44_funding_adjustments_unique.sql
+# (unique idempotency index on funding_adjustments(position_id, ts_event,
+# adjustment_type); apply-gated on the trading re-arm + coupled bridge-writer
+# ON CONFLICT edit).
+EXPECTED_COUNT = 41
 
 
 def test_init_file_count_matches_expected() -> None:
