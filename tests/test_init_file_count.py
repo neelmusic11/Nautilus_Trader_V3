@@ -58,7 +58,11 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # 2026-06-15 (F-008 SCH-009): +1 → 43. Added 46_strategy_id_foreign_keys.sql
 # (FKs live_trades/risk_state/nui_commands.strategy_id → strategies(id) ON
 # DELETE RESTRICT; apply-gated, mandatory pre-apply orphan check per table).
-EXPECTED_COUNT = 43
+# 2026-06-15 (SEC-007): +1 → 44. Added 47_audit_hash_includes_id.sql (audit
+# hash-chain v2: binds id + version tag, hash_version epoch column, row_hash/
+# prev_hash NOT NULL, verify_audit_chain(); apply-gated, live apply seals the
+# v1 epoch per the file's runbook).
+EXPECTED_COUNT = 44
 
 
 def test_init_file_count_matches_expected() -> None:
