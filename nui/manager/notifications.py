@@ -186,16 +186,39 @@ def _format(event_type: str, payload: dict) -> str:
 
 # ── Silence check ─────────────────────────────────────────────────────────────
 
-def _is_silenced(event_type: str) -> bool:
+def _silenced_event_types(conn) -> set:
+    """Return the set of event types currently silenced by the operator.
+
+    RS-009: the dispatch loop checks silence once per pending row (up to 20 per
+    iteration). The previous per-row `_is_silenced()` opened a FRESH psycopg2
+    connection each call (`get_db()` → `psycopg2.connect`), so a busy queue
+    meant up to 20 redundant connects per loop pass. This reads all
+    `notify_<event_type>='false'` flags in a SINGLE query on the loop's
+    already-open connection, re-read each iteration so an operator's silence
+    change is still picked up on the next pass.
+
+    Fail-OPEN on error (returns the empty set → nothing silenced → alerts are
+    delivered): a metadata read failure must never silently suppress alerts.
+    """
+    prefix = "notify_"
     try:
-        with get_db() as conn:
-            row = conn.execute(
-                "SELECT value FROM metadata WHERE strategy_id='__system__' AND key=?",
-                (f"notify_{event_type}",),
-            ).fetchone()
-        return row is not None and row["value"] == "false"
-    except Exception:
-        return False
+        # The LIKE is a coarse, index-friendly pre-filter — note the `_` in
+        # `notify_%` is a SQL single-char WILDCARD, so it can over-match keys
+        # like `notifyXfoo`. The Python `startswith` guard below makes the
+        # result EXACTLY equivalent to the old per-key `key='notify_<et>'`
+        # exact match (it drops any over-matched key), so a future
+        # `notify`-prefixed-but-not-`notify_` key can never be mis-silenced.
+        rows = conn.execute(
+            "SELECT key FROM metadata "
+            "WHERE strategy_id='__system__' AND key LIKE 'notify_%' AND value='false'",
+        ).fetchall()
+        return {
+            r["key"][len(prefix):] for r in rows
+            if r["key"] and r["key"].startswith(prefix)
+        }
+    except Exception as exc:
+        log.debug(f"[notifications] silence-flags read failed (fail-open): {exc}")
+        return set()
 
 
 # ── Retry constants ───────────────────────────────────────────────────────────
@@ -263,13 +286,17 @@ def _dispatch_loop():
                     LIMIT 20
                 """).fetchall()
 
+                # RS-009: read silence flags ONCE per iteration on this open
+                # connection, not once per row via a fresh connection.
+                silenced = _silenced_event_types(conn)
+
                 for row in rows:
                     eid        = row["id"]
                     event_type = row["event_type"]
                     payload    = json.loads(row["payload"] or "{}")
                     rc         = row["retry_count"]
 
-                    if _is_silenced(event_type):
+                    if event_type in silenced:
                         conn.execute(
                             "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
                             (now, eid),
