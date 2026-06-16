@@ -145,9 +145,11 @@ def test_enqueue_command_dedupes_via_idempotency_key(helper_ast: ast.Module, hel
     assert '"deduped": True' in func_src, (
         "enqueue_command must return deduped=True when an identical active command exists"
     )
-    # The active-duplicate lookup must exclude terminal lifecycle states so a
-    # terminal command releases the key for re-issue.
-    assert "_TERMINAL_LIFECYCLE" in helper_src
+    # The active-duplicate lookup keys off the `status` mirror ('done'/'failed' =
+    # terminal) so a completed/failed command releases the key for re-issue —
+    # consumers advance status today (lifecycle_state release lands with M-CL2).
+    assert ("status NOT IN ('done', 'failed')" in helper_src
+            or "status NOT IN ('done','failed')" in helper_src)
 
 
 # -- Gate 4: enqueue_durable_command delegates to the canonical ingress ------
