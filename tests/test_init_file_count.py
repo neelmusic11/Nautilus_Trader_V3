@@ -62,7 +62,12 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # hash-chain v2: binds id + version tag, hash_version epoch column, row_hash/
 # prev_hash NOT NULL, verify_audit_chain(); apply-gated, live apply seals the
 # v1 epoch per the file's runbook).
-EXPECTED_COUNT = 44
+# 2026-06-16 (Phase 15 M-CL1): +1 → 45. Added 48_nui_commands_lifecycle.sql
+# (universal command lifecycle: lifecycle_state + correlation_id/idempotency_key
+# + failure-evidence columns on nui_commands; legacy 4-state `status` kept as a
+# back-compat mirror; idempotency UNIQUE partial index + lifecycle/correlation
+# indexes; idempotent ALTERs, replay-safe on fresh initdb + live).
+EXPECTED_COUNT = 45
 
 
 def test_init_file_count_matches_expected() -> None:

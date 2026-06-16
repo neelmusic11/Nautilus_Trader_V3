@@ -1300,21 +1300,31 @@ class NautilusUIClient:
                 # dispatch order. recon_adopt stays excluded — the bridge actor
                 # (with NT cache access) owns it.
                 #
-                # force_exit ARE claimed here: the SDK is the PRIMARY handler
-                # (force_exit via the fleet-registered set_command_callback; the
-                # kill-switch daemon's PAUSE_ENTRIES is written as a `pause` row,
-                # handled by the built-in _execute_standard_command). The bridge
-                # _poll_pending_nui_commands is the N-22 LISTEN-drop fallback for
-                # these; the CAS makes the two mutually exclusive so a safety
-                # command in nui_commands executes exactly once, not twice.
-                # (kill_switch's flatten-all is a SEPARATE PG-NOTIFY path in the
-                # bridge, not a nui_commands row, so it isn't part of this race.)
+                # CANONICAL FIX 2026-06-16 (forensics
+                # `_forensics/2026-06-16/FINDING_force_exit_bridge_silent_noop_drift.md`):
+                # force_exit is now BRIDGE-EXCLUSIVE, not SDK-claimed. Rationale:
+                # the NUIBridgeActor is the in-process, NT-event-loop, lifecycle-
+                # coupled component; it claims force_exit and executes it
+                # synchronously on the loop via cache.strategy(...).
+                # _handle_force_exit_command(). The SDK command poller is a
+                # foreign daemon thread (started only if register() succeeded) —
+                # the wrong place to submit orders (off-loop) and a single point
+                # of failure. By EXCLUDING force_exit here, the bridge is the sole
+                # claimer → no SDK-vs-bridge race, no silent no-op, and force_exit
+                # availability depends only on the node being alive.
+                #
+                # recon_adopt stays excluded — the bridge (with NT cache access)
+                # owns it. The remaining commands the SDK claims (pause/resume/
+                # set_risk_state/reload_config/…) are not order-submitting, so the
+                # daemon-thread executor is fine for them. The CAS (UPDATE …
+                # WHERE status='pending' … RETURNING) still guards reaper-requeue /
+                # restart-overlap double-claim within the SDK's own polling.
                 rows = conn.execute("""
                     UPDATE nui_commands
                        SET status='processing', acked_at=?, lease_expires_ts=?,
                            lease_id=substring(replace(gen_random_uuid()::text, '-', '') FROM 1 FOR 16)
                      WHERE strategy_id = ? AND status = 'pending'
-                       AND command NOT IN ('recon_adopt')
+                       AND command NOT IN ('recon_adopt', 'force_exit')
                     RETURNING id, command, payload, lease_id, issued_at
                 """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()

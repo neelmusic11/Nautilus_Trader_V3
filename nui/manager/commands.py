@@ -14,6 +14,8 @@ Extracted from manager.py to reduce monolith size. Contains:
 
 import time
 import json
+import hashlib
+import uuid
 import threading
 import logging
 
@@ -96,23 +98,172 @@ def _query_command_status_breakdown() -> dict:
     }
 
 
-def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui", actor: str = "") -> dict:
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 15 M-CL1 — Universal command lifecycle: ONE canonical ingress.
+#
+# `enqueue_command` is the single producer entry point for ALL operator/system
+# commands. It normalizes the verb (kills the FORCE_EXIT/force_exit/CLOSE_ALL,
+# pause/PAUSE_ENTRIES case chaos), assigns correlation_id + idempotency_key
+# (dedupes retries/double-clicks/reaper re-fires via the active-idempotency
+# UNIQUE index from init 48), persists at lifecycle_state='queued' (status
+# 'pending' kept as a back-compat mirror), audits, and NOTIFYs. The legacy
+# `_queue_command` / `enqueue_durable_command` now delegate to it so every
+# manager producer funnels through one code path.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# alias (any case) → canonical lowercase verb
+_CANONICAL_ALIASES = {
+    "FORCE_EXIT": "force_exit", "CLOSE_ALL": "force_exit", "CLOSE_POSITION": "force_exit",
+    "PAUSE_ENTRIES": "pause", "RESUME_ENTRIES": "resume",
+    "RESET_CIRCUIT_BREAKER": "reset_halt", "SET_RISK_STATE": "set_risk_state",
+    "RELOAD_CONFIG": "reload_config", "SET_PARAM": "set_param",
+    "BLACKLIST": "blacklist", "BLACKLIST_DELETE": "blacklist_delete",
+    "CANCEL_OPEN_ORDER": "cancel_order", "TRIGGER_CALIBRATION": "trigger_calibration",
+}
+CANONICAL_COMMANDS = frozenset({
+    "force_exit", "reduce_position", "resubmit_order", "cancel_order", "modify_stop",
+    "pause", "resume", "start", "stop", "reset_halt", "set_risk_state", "reload_config",
+    "set_param", "blacklist", "blacklist_delete", "reload_trade", "reconcile_now",
+    "recon_adopt", "recon_accept", "add_lock", "delete_lock", "trigger_calibration",
+    # kill_switch is primarily a bridge PG-NOTIFY flatten signal, but include it in
+    # the canonical vocabulary so a kill_switch row (if ever enqueued) normalizes
+    # to the lowercase verb the bridge claim expects.
+    "kill_switch",
+})
+# Commands that result in NT order submission (executed on the NT loop, tracked
+# by the CommandProjectionActor via order events). Non-order commands complete
+# on strategy ack.
+ORDER_COMMANDS = frozenset({
+    "force_exit", "reduce_position", "resubmit_order", "cancel_order", "modify_stop",
+})
+# The fine-grained lifecycle terminal set — used by the M-CL2 CommandProjectionActor
+# (single definition of "terminal"). NOTE: the active-idempotency index +
+# _lookup_active_command key off the `status` mirror ('done'/'failed'), NOT this
+# set, because consumers advance `status` today while lifecycle_state is only
+# advanced once projection lands (see init 48 comment).
+TERMINAL_LIFECYCLE_STATES = frozenset({
+    "completed", "failed", "cancelled", "rejected",
+    "nt_denied", "exchange_rejected", "timed_out",
+})
+
+
+def normalize_command(command: str) -> str:
+    """Map any producer's verb (any case / alias) to the canonical lowercase verb."""
+    raw = str(command or "").strip()
+    return _CANONICAL_ALIASES.get(raw.upper(), raw.lower())
+
+
+def compute_idempotency_key(sid: str, canonical: str, payload: dict, ts: float, window_s: int = 5) -> str:
+    """Stable dedupe key: same strategy+canonical-command+payload within a 5s window."""
+    blob = json.dumps(payload or {}, sort_keys=True, separators=(",", ":"))
+    bucket = int(ts // window_s)
+    return hashlib.sha256(f"{sid}|{canonical}|{blob}|{bucket}".encode()).hexdigest()
+
+
+def _extract_targets(payload: dict) -> tuple:
+    """Best-effort (symbol, order_id, position_id) from a command payload for UI/recon."""
+    p = payload or {}
+
+    def _s(v):
+        return str(v) if v is not None else None
+    sym = p.get("symbol") or p.get("target_symbol")
+    oid = p.get("order_id") or p.get("order_event_id") or p.get("target_order_id")
+    pid = (p.get("position_id") or p.get("nt_position_id") or p.get("target_position_id")
+           or p.get("trade_row_id") or p.get("tradeid") or p.get("trade_id"))
+    return _s(sym), _s(oid), _s(pid)
+
+
+def _lookup_active_command(db, idempotency_key: str):
+    """Return (id, correlation_id, lifecycle_state) of an ACTIVE command with this
+    idempotency key, or None. "Active" is keyed off the `status` mirror
+    ('done'/'failed' = terminal) — see init 48 + the active-idempotency UNIQUE
+    index — because consumers advance `status` today; lifecycle_state release
+    lands with the M-CL2 projection."""
+    return db.execute(
+        "SELECT id, correlation_id, lifecycle_state FROM nui_commands "
+        "WHERE idempotency_key=? AND status NOT IN ('done', 'failed') "
+        "ORDER BY id DESC LIMIT 1",
+        (idempotency_key,),
+    ).fetchone()
+
+
+def enqueue_command(
+    sid: str,
+    command: str,
+    payload: dict | None = None,
+    *,
+    source: str = "web_ui",
+    actor: str = "",
+    validate_strategy: bool = True,
+) -> dict:
+    """Canonical single ingress for ALL commands (Phase 15 M-CL1).
+
+    Returns ``{command_id, correlation_id, command, lifecycle_state, deduped}``.
+    Idempotent within a 5s window: an identical active command returns the
+    existing row (``deduped=True``) instead of creating a duplicate.
+    """
+    canonical = normalize_command(command)
+    payload = dict(payload or {})
     now = time.time()
+    idem = compute_idempotency_key(sid, canonical, payload, now)
+    corr = uuid.uuid4().hex
+    tgt_symbol, tgt_order, tgt_pos = _extract_targets(payload)
+    payload_json = json.dumps(payload)
+
     with get_db() as db:
-        row = db.execute("SELECT id FROM strategies WHERE id=?", (sid,)).fetchone()
-        if not row:
-            raise HTTPException(404, f"Strategy {sid} not found")
-        cursor = db.execute(
-            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status) VALUES (?,?,?,?,?)",
-            (sid, command, json.dumps(payload), now, "pending")
-        )
-        cmd_id = cursor.lastrowid
-        _write_audit_log(db, now, source, actor, sid, command, json.dumps(payload), "pending", command_id=cmd_id)
+        if validate_strategy:
+            if not db.execute("SELECT id FROM strategies WHERE id=?", (sid,)).fetchone():
+                raise HTTPException(404, f"Strategy {sid} not found")
+        # Fast-path dedupe (pre-check); the UNIQUE active-idempotency index is the
+        # race backstop below.
+        existing = _lookup_active_command(db, idem)
+        if existing:
+            return {"command_id": int(existing[0]), "correlation_id": existing[1],
+                    "command": canonical, "lifecycle_state": existing[2], "deduped": True}
+        try:
+            cursor = db.execute(
+                "INSERT INTO nui_commands "
+                "(strategy_id, command, payload, issued_at, status, lifecycle_state, "
+                " correlation_id, idempotency_key, target_symbol, target_order_id, target_position_id) "
+                "VALUES (?,?,?,?,'pending','queued',?,?,?,?,?)",
+                (sid, canonical, payload_json, now, corr, idem, tgt_symbol, tgt_order, tgt_pos),
+            )
+            cmd_id = int(cursor.lastrowid)
+        except Exception as exc:
+            # Only a unique-violation on the active-idempotency index means we lost
+            # the dedupe race → return the winner. ANY other error (e.g. a missing
+            # column on a not-yet-migrated DB, a CHECK violation) must propagate so
+            # it surfaces loudly rather than being masked as a benign dedupe.
+            is_idem_race = (
+                "uq_nui_commands_idempotency" in str(exc)
+                or exc.__class__.__name__ == "UniqueViolation"
+            )
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            if is_idem_race:
+                existing = _lookup_active_command(db, idem)
+                if existing:
+                    return {"command_id": int(existing[0]), "correlation_id": existing[1],
+                            "command": canonical, "lifecycle_state": existing[2], "deduped": True}
+            raise
+        _write_audit_log(db, now, source, actor, sid, canonical, payload_json, "queued", command_id=cmd_id)
         # A3.T5-γ: push delivery — consumers LISTEN on 'nui_cmd_pending' and
         # drain matching rows on receipt; safety polls remain as backup.
         db.execute("SELECT pg_notify('nui_cmd_pending', ?)", (sid,))
         db.commit()
-    return {"status": "pending", "command": command, "strategy": sid, "command_id": cmd_id}
+    return {"command_id": cmd_id, "correlation_id": corr, "command": canonical,
+            "lifecycle_state": "queued", "deduped": False}
+
+
+def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui", actor: str = "") -> dict:
+    """Legacy shim — delegates to the canonical enqueue_command (Phase 15 M-CL1).
+    Preserved return shape so existing router call sites keep working."""
+    r = enqueue_command(sid, command, payload, source=source, actor=actor)
+    return {"status": "pending", "command": r["command"], "strategy": sid,
+            "command_id": r["command_id"], "correlation_id": r["correlation_id"],
+            "deduped": r["deduped"]}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -143,83 +294,6 @@ _VALID_DURABLE_ACTIONS = frozenset({
     "TRIGGER_CALIBRATION",
     "RESET_CIRCUIT_BREAKER",
 })
-
-
-def _runtime_command_from_action(action_name: str, raw_payload: dict) -> tuple[str, dict]:
-    """Map durable-bus action → runtime command + payload (legacy SQLite
-    poller still uses the lowercase runtime command names)."""
-    payload_copy = dict(raw_payload or {})
-    mapping = {
-        "PAUSE_ENTRIES":         "pause",
-        "RESUME_ENTRIES":        "resume",
-        "CLOSE_ALL":             "force_exit",
-        "CLOSE_POSITION":        "force_exit",
-        "TRIGGER_CALIBRATION":   "trigger_calibration",
-        "RESET_CIRCUIT_BREAKER": "reset_halt",
-    }
-    cmd = mapping.get(action_name, str(action_name or "").lower())
-    if action_name == "CLOSE_ALL":
-        payload_copy.setdefault("tradeid", "all")
-    elif action_name == "CLOSE_POSITION":
-        payload_copy.setdefault(
-            "tradeid",
-            payload_copy.get("trade_row_id")
-            or payload_copy.get("tradeid")
-            or "all",
-        )
-    return cmd, payload_copy
-
-
-def _mirror_command_to_sqlite(
-    sid: str,
-    action_name: str,
-    raw_payload: dict,
-    *,
-    actor_sub: str,
-    issued_at: float,
-    durable_command_id: int | None,
-) -> dict:
-    """Mirror a durable PG command to the legacy SQLite nui_commands bus
-    so the existing runtime poller picks it up.  Returns
-    {local_command_id, command}.  Raises HTTPException 404 if the
-    strategy id isn't registered."""
-    runtime_command, runtime_payload = _runtime_command_from_action(action_name, raw_payload)
-    with get_db() as db:
-        exists = db.execute(
-            "SELECT 1 FROM strategies WHERE id=?",
-            (sid,),
-        ).fetchone()
-        if not exists:
-            raise HTTPException(status_code=404, detail=f"Strategy {sid} not found")
-        cursor = db.execute(
-            """
-            INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status)
-            VALUES (?, ?, ?, ?, 'pending')
-            """,
-            (sid, runtime_command, json.dumps(runtime_payload), issued_at),
-        )
-        local_cmd_id = int(cursor.lastrowid)
-        detail = (
-            f"runtime_mirror local_id={local_cmd_id}"
-            if durable_command_id is None
-            else f"runtime_mirror local_id={local_cmd_id} durable_id={durable_command_id}"
-        )
-        _write_audit_log(
-            db,
-            issued_at,
-            actor_sub,
-            "web_ui",
-            sid,
-            action_name,
-            json.dumps(raw_payload),
-            "pending",
-            detail=detail,
-            command_id=durable_command_id or local_cmd_id,
-        )
-        db.commit()
-    return {"local_command_id": local_cmd_id, "command": runtime_command}
-
-
 def enqueue_durable_command(
     sid: str,
     action: str,
@@ -228,144 +302,37 @@ def enqueue_durable_command(
     *,
     pg_conn=None,
 ) -> dict:
-    """Durable command bus producer → `nui_commands` (post-A3.T5).
+    """Durable command-bus producer — Phase 15 M-CL1 delegates to enqueue_command.
 
-    Validates ``action`` is in _VALID_DURABLE_ACTIONS, inserts a row with
-    status='pending' into PostgreSQL ``nui_commands`` (when ``pg_conn`` is
-    available — required for durability), mirrors the command into the
-    SQLite ``nui_commands`` legacy table for any non-bridge consumer
-    still polling it, and returns the standardised response shape.
-
-    Post-A3.T5 schema (per `postgres/init/27_manager_tables.sql` +
-    `postgres/init/36_nui_commands_status_check.sql`):
-
-        nui_commands(id BIGSERIAL, strategy_id TEXT NOT NULL,
-                     command TEXT NOT NULL, payload TEXT,
-                     issued_at DOUBLE PRECISION NOT NULL,
-                     acked_at DOUBLE PRECISION,
-                     completed_at DOUBLE PRECISION,
-                     status TEXT NOT NULL DEFAULT 'pending',
-                     lease_expires_ts DOUBLE PRECISION,
-                     lease_id TEXT,
-                     retry_count INTEGER NOT NULL DEFAULT 0,
-                     error_detail TEXT)
-
-    CHECK constraint (init 36) enforces status IN ('pending','processing',
-    'done','failed'). Field-name translation from the legacy `commands`
-    table this helper used to write:
-
-        action  → command
-        state   → status      (PENDING uppercase → pending lowercase)
-        payload(JSONB) → payload(TEXT — json.dumps required)
-        processed_ts → completed_at
-        result_msg   → error_detail
-
-    Args:
-        sid: strategy id (validated against the SQLite ``strategies``
-            table by the mirror step; PG insert is unconditional).
-        action: one of _VALID_DURABLE_ACTIONS — raises 400 otherwise.
-        payload: free-form dict associated with the action.
-        actor_sub: actor identifier for the audit log (typically
-            ``request_auth_payload.get("sub", "web_ui")``).
-        pg_conn: lifespan-managed PG pool manager (caller passes
-            ``_mgr._pg_conn`` so this helper stays free of late-binding
-            on the manager module).  When ``None``, falls back to the
-            SQLite-only path (non-durable; legacy bus).
-
-    Returns:
-        ``{command_id, state, durable, runtime_mirror}`` on durable path
-        or ``{state, durable, runtime_mirror}`` on fallback.  ``state``
-        is always the upper-case external API vocabulary ('PENDING' etc)
-        independent of the PG-canonical lowercase storage vocabulary.
-        Raises HTTPException on validation / mirror failure.
-
-    Migration history:
-        2026-05-30 — retargeted from legacy `commands` table to
-        `nui_commands` (PR_STACK_REVIEW_2026_05_28 finding #17 closure;
-        prereq for A3.T2.3). The `commands` table is DROPped by
-        A3.T5-δ (PR #23); this helper would have crashed post-merge
-        without the migration.
+    Validates ``action`` against ``_VALID_DURABLE_ACTIONS`` (preserved 400), then
+    funnels through the single canonical ingress (normalize verb + correlation_id
+    + idempotency_key + lifecycle_state='queued' + audit + NOTIFY). The CLOSE_ALL /
+    CLOSE_POSITION ``tradeid`` defaulting is preserved here so the runtime payload
+    is unchanged. ``pg_conn`` is accepted for signature back-compat and ignored
+    (get_db() is the PG connection post-cutover). Return shape preserved.
     """
     if action not in _VALID_DURABLE_ACTIONS:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid action '{action}'. Valid: {sorted(_VALID_DURABLE_ACTIONS)}",
         )
-
-    now = time.time()
-    payload_json = json.dumps(payload)
-
-    if pg_conn is not None:
-        try:
-            with pg_conn.connection() as _pg:
-                with _pg.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO nui_commands
-                            (strategy_id, command, payload, issued_at, status)
-                        VALUES (%s, %s, %s, %s, 'pending')
-                        RETURNING id
-                        """,
-                        (sid, action, payload_json, now),
-                    )
-                    cmd_id = cur.fetchone()[0]
-                _pg.commit()
-            try:
-                mirror = _mirror_command_to_sqlite(
-                    sid,
-                    action,
-                    payload,
-                    actor_sub=actor_sub,
-                    issued_at=now,
-                    durable_command_id=cmd_id,
-                )
-            except Exception as mirror_exc:
-                log.error(
-                    f"[CMD] Runtime mirror failed for durable command {cmd_id} "
-                    f"({sid}/{action}): {mirror_exc}",
-                )
-                try:
-                    with pg_conn.connection() as _pg:
-                        with _pg.cursor() as cur:
-                            cur.execute(
-                                """
-                                UPDATE nui_commands
-                                   SET status='failed',
-                                       completed_at=%s,
-                                       error_detail=%s
-                                 WHERE id=%s
-                                """,
-                                (time.time(), f"runtime_mirror_failed: {mirror_exc}", cmd_id),
-                            )
-                        _pg.commit()
-                except Exception as update_exc:
-                    log.error(
-                        f"[CMD] Failed to mark durable command {cmd_id} failed "
-                        f"after runtime mirror error: {update_exc}",
-                    )
-                raise HTTPException(status_code=500, detail="Command mirror failed")
-            return {
-                "command_id": cmd_id,
-                "state": "PENDING",
-                "durable": True,
-                "runtime_mirror": mirror,
-            }
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log.error(f"[CMD] PG command insert failed for {sid}/{action}: {exc}")
-            # Fall through to SQLite-only fallback
-
-    # SQLite fallback — not durable across PG failures
-    mirror = _mirror_command_to_sqlite(
-        sid,
-        action,
-        payload,
-        actor_sub=actor_sub,
-        issued_at=now,
-        durable_command_id=None,
-    )
-    return {"state": "PENDING", "durable": False, "runtime_mirror": mirror}
+    payload = dict(payload or {})
+    if action == "CLOSE_ALL":
+        payload.setdefault("tradeid", "all")
+    elif action == "CLOSE_POSITION":
+        payload.setdefault(
+            "tradeid",
+            payload.get("trade_row_id") or payload.get("tradeid") or "all",
+        )
+    r = enqueue_command(sid, action, payload, source="web_ui", actor=actor_sub)
+    return {
+        "command_id": r["command_id"],
+        "state": "PENDING",
+        "durable": True,
+        "correlation_id": r["correlation_id"],
+        "deduped": r["deduped"],
+        "runtime_mirror": {"local_command_id": r["command_id"], "command": r["command"]},
+    }
 
 
 def _write_audit_log(
@@ -393,6 +360,9 @@ def _run_command_reaper() -> None:
     """
     MAX_RETRIES = 3
     INTERVAL    = 120
+    # C1 backstop: fail rows stuck 'pending' (never claimed by any consumer)
+    # older than this. Must be >> fast-path latency + bridge 30s safety poll.
+    STALE_PENDING_SECS = 180
 
     log.info("[REAPER] Command reaper started")
     while True:
@@ -483,11 +453,52 @@ def _run_command_reaper() -> None:
                         failed_ids,
                     )
 
+                # C1 backstop (2026-06-16, forensics
+                # _forensics/2026-06-16/FINDING_force_exit_bridge_silent_noop_drift.md):
+                # a row stuck 'pending' beyond STALE_PENDING_SECS means NO
+                # consumer (strategy SDK poller down / strategy not running /
+                # bridge wedged) ever claimed it. The reaper otherwise only
+                # touches 'processing', so such a row — including a force_exit —
+                # would rot forever and the operator would see neither success
+                # nor failure. Fail it LOUDLY so the UI/audit log surface it.
+                # Threshold (180s) >> the fast nui_cmd_pending wake (<1s) and the
+                # 30s bridge safety poll, so a normal in-flight row is never
+                # false-failed.
+                stale_pending_ids = [
+                    int(r[0]) for r in db.execute(
+                        """SELECT id FROM nui_commands
+                           WHERE status='pending' AND issued_at < ?""",
+                        (now - STALE_PENDING_SECS,),
+                    ).fetchall()
+                ]
+                cur_stale = db.execute(
+                    """UPDATE nui_commands
+                       SET status='failed', completed_at=?,
+                           error_detail='no_consumer_claimed_timeout'
+                       WHERE status='pending' AND issued_at < ?""",
+                    (now, now - STALE_PENDING_SECS),
+                )
+                stale_n = cur_stale.rowcount or 0
+
+                if stale_pending_ids:
+                    qmarks_s = ",".join("?" * len(stale_pending_ids))
+                    db.execute(
+                        f"INSERT INTO nui_audit_log"
+                        f" (action, strategy_id, payload, result, actor, source, ts, orig_id, command_id)"
+                        f" SELECT 'audit_amendment', strategy_id,"
+                        f" '{{\"new_result\":\"failed\",\"reason\":\"no_consumer_claimed_timeout\"}}',"
+                        f" 'failed', 'system_reaper', 'system', EXTRACT(EPOCH FROM NOW()), id, command_id"
+                        f" FROM nui_audit_log"
+                        f" WHERE command_id IN ({qmarks_s})"
+                        f" AND (result IS NULL OR result != 'done')",
+                        stale_pending_ids,
+                    )
+
                 db.commit()
             with _reaper_metrics_lock:
                 _reaper_metrics["runs_total"]   += 1
                 _reaper_metrics["reset_total"]  += reset_n
-                _reaper_metrics["failed_total"] += failed_n
+                _reaper_metrics["failed_total"] += failed_n + stale_n
                 _reaper_metrics["last_error"]    = None
         except Exception as e:
             log.warning(f"[REAPER] Error: {e}")
