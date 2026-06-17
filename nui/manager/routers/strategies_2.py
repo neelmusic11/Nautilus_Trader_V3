@@ -87,6 +87,7 @@ from nui.manager.commands import (
     _queue_command,
     _strategy_capability_enabled,
     _write_audit_log,
+    enqueue_command,
     enqueue_durable_command,
 )
 
@@ -196,23 +197,43 @@ def kill_switch_atomic(_: dict = Depends(_require_authed_local), _csrf=Depends(r
     if PG fails mid-insert, transaction rolls back, HTTP 500 returned.
     """
     from nui.manager import manager as _mgr
-    now = time.time()
-    with _mgr.get_db() as db:  # auto-commits on clean exit
+    actor = _.get("sub", "web_ui")
+    with _mgr.get_db() as db:
         sids = [r["id"] for r in db.execute("SELECT id FROM strategies").fetchall() if r["id"]]
-        if not sids:
-            return {"halted": [], "count": 0, "warning": "no_strategies_registered"}
-        db.executemany(
-            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status) "
-            "VALUES (?,?,?,?,?)",
-            [(sid, "set_risk_state", json.dumps({"state": "HALTED"}), now, "pending")
-             for sid in sids],
-        )
-        _write_audit_log(
-            db, now, _.get("sub", "web_ui"), "web_ui", None, "kill_switch",
-            json.dumps({"strategies": sids, "count": len(sids)}), "success",
-        )
-    _mgr._broadcast_sse("kill_switch_ack", {"halted": sids, "count": len(sids)})
-    return {"halted": sids, "count": len(sids)}
+    if not sids:
+        return {"halted": [], "count": 0, "warning": "no_strategies_registered"}
+    # M-CL1c: route through the canonical lifecycle ingress (per-strategy
+    # normalization + idempotency + correlation_id + lifecycle_state + per-row
+    # audit) instead of the prior inline executemany bypass. An emergency halt is
+    # graceful-partial (halt every strategy we can; report any that failed) rather
+    # than all-or-nothing — better for a kill switch than rolling the whole fleet
+    # back because one row failed.
+    halted: list = []
+    failed: list = []
+    for sid in sids:
+        try:
+            enqueue_command(sid, "set_risk_state", {"state": "HALTED"}, source="web_ui", actor=actor)
+            halted.append(sid)
+        except Exception as exc:  # noqa: BLE001 — halt as many as possible; report the rest
+            _mgr.log.error(f"[kill_switch] enqueue HALTED failed for {sid}: {exc}")
+            failed.append(sid)
+    # Aggregate kill_switch audit row (the per-strategy set_risk_state rows are
+    # audited individually by enqueue_command).
+    try:
+        with _mgr.get_db() as db:
+            _write_audit_log(
+                db, time.time(), actor, "web_ui", None, "kill_switch",
+                json.dumps({"strategies": halted, "failed": failed, "count": len(halted)}),
+                "success" if not failed else "partial",
+            )
+            db.commit()
+    except Exception as exc:  # noqa: BLE001 — audit is best-effort; the halts already landed
+        _mgr.log.error(f"[kill_switch] aggregate audit write failed: {exc}")
+    _mgr._broadcast_sse("kill_switch_ack", {"halted": halted, "failed": failed, "count": len(halted)})
+    result = {"halted": halted, "count": len(halted)}
+    if failed:
+        result["failed"] = failed
+    return result
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -58,12 +58,17 @@ import json
 import logging
 import os
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
 import psycopg2
 import psycopg2.extras
+
+# Phase 15 M-CL1c — canonical command normalization + idempotency (vendored
+# mirror of nui/manager/commands.py; drift-gated by test_command_norm_vendor_sync).
+from command_norm import compute_idempotency_key, normalize_command
 
 log = logging.getLogger(__name__)
 
@@ -119,31 +124,39 @@ def write_command(
     rows are written in the same transaction so a relay crash post-INSERT
     leaves a consistent forensic trail.
     """
-    payload_json = json.dumps(payload or {})
+    # M-CL1c: normalize the verb (FORCE_EXIT→force_exit etc. — match what the
+    # consumers claim) + stamp correlation_id/idempotency_key + lifecycle_state so
+    # telegram-issued commands are full lifecycle citizens, not a parallel bypass.
+    payload = payload or {}
+    canonical = normalize_command(command)
+    payload_json = json.dumps(payload)
     now = time.time()
+    correlation_id = uuid.uuid4().hex
+    idem = compute_idempotency_key(strategy_id, canonical, payload, now)
     try:
         with _pg_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO nui_commands
-                      (strategy_id, command, payload, issued_at, status)
-                    VALUES (%s, %s, %s, %s, 'pending')
+                      (strategy_id, command, payload, issued_at, status,
+                       lifecycle_state, correlation_id, idempotency_key)
+                    VALUES (%s, %s, %s, %s, 'pending', 'queued', %s, %s)
                     RETURNING id
                     """,
-                    (strategy_id, command, payload_json, now),
+                    (strategy_id, canonical, payload_json, now, correlation_id, idem),
                 )
                 row = cur.fetchone()
                 row_id = int(row[0]) if row else None
 
                 _write_audit(
                     cur, ts=now, source=source, actor=actor,
-                    strategy_id=strategy_id, action=command,
-                    payload_json=payload_json, result="pending",
+                    strategy_id=strategy_id, action=canonical,
+                    payload_json=payload_json, result="queued",
                     detail=None, command_id=row_id,
                 )
                 _write_command_log(
-                    cur, strategy_id=strategy_id, command=command,
+                    cur, strategy_id=strategy_id, command=canonical,
                     params=payload_json, source=source, actor=actor,
                     state="sent", created_ts=now, sent_ts=now,
                     commands_row_id=row_id, error_msg=None,
