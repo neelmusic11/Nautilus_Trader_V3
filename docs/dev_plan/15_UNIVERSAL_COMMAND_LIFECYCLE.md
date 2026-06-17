@@ -3,7 +3,9 @@
 > **Status:** APPROVED 2026-06-16 — IMPLEMENTING (big-bang M-CL1..9, then live test). Decisions
 > locked in §8. Operator authorized freeze-break / system shutdown to go faster. Update this doc
 > after EACH step (operator-set process).
-> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (design §6a locked; 3a schema + 3b SDK tag-threading done; 3c–3h remain) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (design §6a; 3a schema + 3b SDK tags + 3c bridge claim/publish & revert done; 3d–3h remain) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+>
+> **⚠ M-CL3 NOT DEPLOYABLE until 3d + 3f land (audit C1/H1, 2026-06-17):** after 3c the bridge PUBLISHES `commands.exec.{sid}` but **no strategy subscribes yet (3d)** and there is **no processing-age reaper backstop yet (3f)** — so a force_exit would publish into the void and the row would sit `processing`. This is the expected incremental state (nothing pushed; LD-RD-1 blackout; old image live). **Do NOT Re-Arm/deploy the M-CL3 fleet image until 3d (strategy subscriber) AND 3f (reaper sweeps `processing AND lease_expires_ts IS NULL AND acked_at < now-N` → manual_action_required) are in.** 3c-local hardening applied: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
 >
 > **M-CL1 status (2026-06-16):**
 > - ✅ **1a schema** — `postgres/init/48_nui_commands_lifecycle.sql` (lifecycle_state + correlation_id/idempotency_key/failure-evidence cols; CHECK; active-idempotency UNIQUE index; lifecycle/correlation indexes; idempotent, replay-safe). EXPECTED_COUNT 44→45. Gates green: `test_init_file_count` + `test_schema_migrations_drift` (46 pass).
