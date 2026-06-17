@@ -1582,8 +1582,14 @@ class NautilusUIClient:
         limit_price: Optional[float] = None,
         fraction: float = 1.0,
         reduce_only: bool = True,
+        command_id: Optional[int] = None,
     ) -> bool:
         """Close (or partially close) an open position by operator trade reference.
+
+        ``command_id`` (Phase 15 M-CL3) — when set, the submitted close order is
+        tagged ``cmd:<command_id>`` so the CommandProjection correlates the
+        resulting order/fill/position events back to the originating command and
+        drives its lifecycle from REAL events (no optimistic submit-return).
 
         Looks up the trade in PG ``live_trades`` and submits a market or
         limit order in the opposite direction of ``live_trades.pos_dir``.
@@ -1615,6 +1621,7 @@ class NautilusUIClient:
             reduce_only=reduce_only,
             order_type=order_type,
             limit_price=limit_price,
+            command_id=command_id,
         )
         return True
 
@@ -1637,6 +1644,7 @@ class NautilusUIClient:
         *,
         order_type: str = "market",
         symbol: Optional[str] = None,
+        command_id: Optional[int] = None,
     ) -> int:
         """Close every open ``live_trades`` row owned by this strategy.
 
@@ -1676,7 +1684,7 @@ class NautilusUIClient:
                 )
                 continue
             try:
-                if self.close_position(nt_pos_id, order_type=order_type):
+                if self.close_position(nt_pos_id, order_type=order_type, command_id=command_id):
                     submitted += 1
             except Exception as exc:
                 self.log("ERROR", f"[CLOSE_ALL] {sym_norm} failed: {exc}")
@@ -1993,6 +2001,7 @@ class NautilusUIClient:
         reduce_only: bool,
         order_type: str = "market",
         limit_price: Optional[float] = None,
+        command_id: Optional[int] = None,
     ) -> None:
         """Build + submit a close from a live_trades PG row.
 
@@ -2070,6 +2079,13 @@ class NautilusUIClient:
             order_side=opposite_side,
             quantity=qty,
         )
+        # Phase 15 M-CL3: tag the close order with cmd:<command_id> so the
+        # CommandProjection correlates its order/fill/position events back to the
+        # originating force_exit command and drives the lifecycle from REAL events.
+        # NT OrderFactory.market/limit both accept `tags`; applied to both branches
+        # below via order_kwargs. Absent command_id → no tag (autonomous close).
+        if command_id is not None:
+            order_kwargs["tags"] = [f"cmd:{command_id}"]
 
         order_type_norm = str(order_type or "market").lower().strip()
         if order_type_norm == "limit":

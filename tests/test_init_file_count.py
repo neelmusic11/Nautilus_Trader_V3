@@ -67,7 +67,11 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # + failure-evidence columns on nui_commands; legacy 4-state `status` kept as a
 # back-compat mirror; idempotency UNIQUE partial index + lifecycle/correlation
 # indexes; idempotent ALTERs, replay-safe on fresh initdb + live).
-EXPECTED_COUNT = 45
+# 2026-06-17 (Phase 15 M-CL3): +1 → 46. Added 49_nui_commands_target_positions.sql
+# (target_position_ids TEXT[] for force_exit position-flat completion: the
+# CommandProjection's events.position.* path completes a force_exit only when all
+# its target positions are flat; additive idempotent ALTER, replay-safe).
+EXPECTED_COUNT = 46
 
 
 def test_init_file_count_matches_expected() -> None:
