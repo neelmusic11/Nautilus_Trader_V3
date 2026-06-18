@@ -1691,6 +1691,130 @@ class NautilusUIClient:
         self.log("INFO", f"[CLOSE_ALL] submitted={submitted} rows={len(rows)}")
         return submitted
 
+    # ── Phase 15 M-CL3: command-lifecycle interface ────────────────────────────
+    # Consumed by strategies/shared/command_lifecycle.py, invoked ON THE NT LOOP
+    # (via the strategy's commands.exec.{sid} subscription), NOT the SDK daemon
+    # thread. Submission therefore happens on the order-safe loop. Completion of a
+    # tagged-order command is owned by the CommandProjection — finalize_untracked_
+    # command is ONLY for commands that submit no order.
+
+    # lifecycle_state → legacy 4-state `status` mirror (must match command_projection
+    # / init 48 vocabulary). cancelled/timed_out/manual_action_required surface as
+    # 'failed' so a back-compat consumer treats a non-completion as not-done.
+    _LIFECYCLE_STATUS_MIRROR = {
+        "completed": "done",
+        "failed": "failed",
+        "manual_action_required": "failed",
+        "cancelled": "failed",
+        "timed_out": "failed",
+    }
+
+    @staticmethod
+    def _is_numeric_tradeid(v) -> bool:
+        if isinstance(v, bool):
+            return False
+        if isinstance(v, int):
+            return True
+        return isinstance(v, str) and v.strip().lstrip("-").isdigit()
+
+    def resolve_force_exit_targets(self, payload: dict) -> list:
+        """Return the nt_position_id(s) a force_exit targets; [] = already flat.
+
+        Raises ValueError on a malformed payload (missing tradeid, or a tradeid
+        that is neither 'all' nor an integer) so the caller fails the command
+        loudly rather than guessing. 'all' enumerates this strategy's open
+        live_trades (optionally symbol-filtered); a specific tradeid resolves the
+        one open trade (None → [] = already closed)."""
+        trade_id_or_all = payload.get("tradeid", payload.get("trade_row_id"))
+        symbol = payload.get("symbol")
+        if trade_id_or_all is None:
+            raise ValueError("force_exit payload missing both 'tradeid' and 'trade_row_id'")
+        if trade_id_or_all == "all":
+            sym_filter = self._normalize_symbol(symbol) if symbol else None
+            with self._lock:
+                conn = self._conn()
+                rows = conn.execute(
+                    "SELECT nt_position_id, symbol FROM live_trades "
+                    "WHERE strategy_id=? AND status='open'",
+                    (self.strategy_id,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                pid = str(r["nt_position_id"] or "").strip()
+                if not pid:
+                    continue
+                if sym_filter and self._normalize_symbol(str(r["symbol"] or "")) != sym_filter:
+                    continue
+                out.append(pid)
+            return out
+        if not self._is_numeric_tradeid(trade_id_or_all):
+            raise ValueError(
+                f"force_exit 'tradeid' is neither 'all' nor an integer: {trade_id_or_all!r}"
+            )
+        row = self._lookup_pg_open_trade(trade_id_or_all)
+        if row is None:
+            return []  # not an open trade (already flat / unknown ref)
+        pid = str(row.get("nt_position_id") or "").strip()
+        return [pid] if pid else []
+
+    def set_command_targets(self, command_id: int, target_position_ids: list) -> None:
+        """Persist nui_commands.target_position_ids (init 49). Raises on failure so
+        the caller fails the command instead of submitting an untrackable close."""
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                "UPDATE nui_commands SET target_position_ids=? WHERE id=?",
+                (list(target_position_ids), command_id),
+            )
+            conn.commit()
+
+    def submit_force_exit(self, payload: dict, command_id: int) -> int:
+        """Default (SDK-only) tagged force_exit submit, used when a strategy injects
+        no custom handler. Returns the number of close orders submitted. Each order
+        carries tags=[cmd:<command_id>]. Strategy-specific mechanics (e.g. hard-floor
+        -stop cancel) belong in the injected handler, not here."""
+        trade_id_or_all = payload.get("tradeid", payload.get("trade_row_id"))
+        symbol = payload.get("symbol")
+        order_type = str(payload.get("order_type", "market") or "market")
+        if trade_id_or_all == "all":
+            return int(self.close_all_positions(
+                order_type=order_type, symbol=symbol, command_id=command_id))
+        ok = self.close_position(
+            int(str(trade_id_or_all).strip()), order_type=order_type, command_id=command_id)
+        return 1 if ok else 0
+
+    def finalize_untracked_command(
+        self, command_id: int, *, lifecycle_state: str,
+        failure_stage: Optional[str] = None, error: Optional[str] = None,
+        next_action: Optional[str] = None, evidence: Optional[dict] = None,
+    ) -> None:
+        """Write a TERMINAL lifecycle for a command that submitted NO cmd-tagged
+        order (already-flat / malformed / unsupported / manual). For tagged-order
+        commands completion is owned by the CommandProjection — do NOT call this.
+        Raises on the UPDATE failing (caller wraps best-effort); the audit write is
+        fire-and-forget and runs OUTSIDE the lock (write_audit re-acquires it)."""
+        status = self._LIFECYCLE_STATUS_MIRROR.get(lifecycle_state, "failed")
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                "UPDATE nui_commands SET lifecycle_state=?, status=?, completed_at=?, "
+                "failure_stage=?, error_detail=COALESCE(?, error_detail), next_action=? "
+                "WHERE id=?",
+                (lifecycle_state, status, time.time(), failure_stage, error,
+                 next_action, command_id),
+            )
+            conn.commit()
+        self.write_audit(
+            source="strategy", action=f"lifecycle:{lifecycle_state}",
+            result=("success" if status == "done" else "failure"),
+            detail=(error or next_action), payload=evidence, command_id=command_id,
+        )
+
+    def audit_command_event(self, command_id, action: str, *, result: str, detail: str) -> None:
+        """Best-effort audit row (used when a command_id cannot be resolved)."""
+        self.write_audit(source="strategy", action=action, result=result,
+                         detail=detail, command_id=command_id)
+
     # ── Default V3 command handlers (used when set_actor_ref() is called) ──
 
     @staticmethod
