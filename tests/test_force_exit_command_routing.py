@@ -60,3 +60,30 @@ def test_stale_pending_threshold_exceeds_bridge_poll_interval():
     body = _func_body(COMMANDS, "def _run_command_reaper(")
     assert "STALE_PENDING_SECS = 180" in body
     assert "INTERVAL    = 120" in body or "INTERVAL = 120" in body
+
+
+# ── 3f backstop: no-consumer sweep for LEASE-FREE processing force_exit ──────
+# (behavioral coverage in NT-V3 tests/test_command_projection_pg.py::test_3f_*)
+
+def test_reaper_no_consumer_sweep_present():
+    src = COMMANDS.read_text(encoding="utf-8")
+    assert "def _sweep_no_consumer(" in src, (
+        "the 3f processing-age backstop must exist (force_exit is claimed "
+        "lease-free, so the lease sweeps never touch it)"
+    )
+    # Targets exactly the lease-free processing signature the bridge leaves behind.
+    assert "lease_expires_ts IS NULL" in src
+    assert "PROCESSING_NO_CONSUMER_SECS" in src
+    # Terminal outcome + operator-facing stage.
+    assert "manual_action_required" in src
+    assert "'no_consumer'" in src or "\"no_consumer\"" in src
+    # Runs in its OWN transaction so a missing init-49 column can't abort the
+    # lease/stale sweeps (a failed statement aborts the whole PG tx).
+    assert "_sweep_no_consumer(db2" in src
+
+
+def test_no_consumer_threshold_exceeds_inflight_close_window():
+    # Must exceed a legit in-flight close→fill→PositionClosed→projection cycle so
+    # a normal force_exit is never false-flagged (and >> the 120s reaper interval).
+    src = COMMANDS.read_text(encoding="utf-8")
+    assert "PROCESSING_NO_CONSUMER_SECS = 300" in src

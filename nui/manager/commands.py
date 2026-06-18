@@ -36,6 +36,7 @@ _reaper_metrics = {
     "runs_failed":    0,    # sweeps that raised
     "reset_total":    0,    # processing → pending rows updated cumulatively
     "failed_total":   0,    # processing → failed rows updated cumulatively
+    "manual_action_total": 0,  # 3f: lease-free processing → manual_action_required (no_consumer)
     "last_run_ts":    0.0,  # epoch seconds of last sweep start
     "last_error":     None, # repr of last sweep exception, if any
 }
@@ -351,6 +352,115 @@ def _write_audit_log(
         log.debug(f"[manager] nui_audit_log write failed: {exc}")
 
 
+# 3f backstop (M-CL3): a force_exit the bridge claimed LEASE-FREE (publishes
+# commands.exec.{sid}, lease_expires_ts NULL) but the projection never completed
+# → manual_action_required after this age. Must exceed a legit in-flight
+# close→fill→PositionClosed→projection cycle so a normal force_exit is never
+# false-flagged (a market force-close that hasn't flattened in 5 min is genuinely
+# stuck — no consumer, strategy down, or fills never arrived).
+PROCESSING_NO_CONSUMER_SECS = 300
+
+
+def _sweep_no_consumer(db, now: float) -> int:
+    """3f backstop sweep (extracted for behavioral testing).
+
+    force_exit is claimed LEASE-FREE by the bridge (it publishes
+    commands.exec.{sid} and leaves lease_expires_ts NULL), so the lease-based
+    reaper sweeps never touch it (a NULL lease is not ``< now``). When the
+    CommandProjection never completes such a row (no strategy subscriber /
+    strategy down / fills never arrived) it would rot ``processing`` forever and
+    the operator would see neither success nor failure. This moves every
+    lease-free ``processing`` row aged past ``PROCESSING_NO_CONSUMER_SECS`` to
+    ``manual_action_required`` (status mirror ``failed``) with
+    ``failure_stage='no_consumer'`` + still-open target evidence.
+
+    Still-open targets use the SAME proof-of-flat polarity as the projection: a
+    target is reported still-open unless live_trades confirms it
+    ``closed``/``reconciled_closed`` (so a ``closed_orphan`` / missing-row target
+    — possibly still live on the venue — is surfaced, never hidden).
+
+    ``db`` is a manager ``PGConnection`` (``?`` placeholders). Caller owns the
+    transaction (commit/rollback). Returns the number of rows transitioned.
+    """
+    stuck_rows = db.execute(
+        """SELECT id, strategy_id, target_position_ids, acked_at
+           FROM nui_commands
+           WHERE status='processing'
+             AND lease_expires_ts IS NULL
+             AND acked_at IS NOT NULL
+             AND acked_at < ?""",
+        (now - PROCESSING_NO_CONSUMER_SECS,),
+    ).fetchall()
+    manual_n = 0
+    for srow in stuck_rows:
+        cmd_id = int(srow[0])
+        s_sid = str(srow[1])
+        targets = list(srow[2]) if srow[2] else []
+        acked = float(srow[3]) if srow[3] is not None else now
+        still_open = targets
+        if targets:
+            proven = {
+                pr[0] for pr in db.execute(
+                    "SELECT nt_position_id FROM live_trades "
+                    "WHERE nt_position_id = ANY(?) "
+                    "AND status IN ('closed','reconciled_closed')",
+                    (targets,),
+                ).fetchall()
+            }
+            still_open = [t for t in targets if t not in proven]
+        if still_open:
+            next_action = (
+                f"No strategy consumed this command within "
+                f"{PROCESSING_NO_CONSUMER_SECS}s (the strategy may be down or "
+                f"restarting). {len(still_open)} target position(s) may still be "
+                f"open — verify on the venue and re-issue if the action is still "
+                f"required."
+            )
+        else:
+            next_action = (
+                f"No strategy consumed this command within "
+                f"{PROCESSING_NO_CONSUMER_SECS}s (the strategy may be down or "
+                f"restarting). Verify the strategy is running and re-issue if "
+                f"needed."
+            )
+        evidence = json.dumps({
+            "stage": "no_consumer",
+            "still_open_targets": still_open,
+            "age_s": round(now - acked, 1),
+        })
+        # Guard on status='processing' AND lease NULL so a row the projection just
+        # completed (status→done) between the SELECT and this UPDATE is left
+        # untouched (no clobber of a legitimate completion).
+        cur_manual = db.execute(
+            """UPDATE nui_commands
+               SET status='failed',
+                   lifecycle_state='manual_action_required',
+                   completed_at=?,
+                   failure_stage='no_consumer',
+                   error_detail='no_consumer_processing_timeout',
+                   next_action=?,
+                   venue_raw=COALESCE(venue_raw, ?::jsonb)
+               WHERE id=? AND status='processing'
+                 AND lease_expires_ts IS NULL""",
+            (now, next_action, evidence, cmd_id),
+        )
+        if (cur_manual.rowcount or 0) > 0:
+            manual_n += 1
+            audit_payload = json.dumps({
+                "new_result": "manual_action_required",
+                "reason": "no_consumer",
+                "still_open_targets": still_open,
+            })
+            db.execute(
+                "INSERT INTO nui_audit_log "
+                "(action, strategy_id, payload, result, actor, source, ts, orig_id, command_id) "
+                "VALUES ('audit_amendment', ?, ?, 'failed', 'system_reaper', 'system', "
+                "EXTRACT(EPOCH FROM NOW()), ?, ?)",
+                (s_sid, audit_payload, cmd_id, cmd_id),
+            )
+    return manual_n
+
+
 def _run_command_reaper() -> None:
     """
     Background thread: resets stale PROCESSING commands back to PENDING.
@@ -495,10 +605,37 @@ def _run_command_reaper() -> None:
                     )
 
                 db.commit()
+
+            # 3f backstop (M-CL3): force_exit is claimed LEASE-FREE by the bridge
+            # (publishes commands.exec.{sid}; lease_expires_ts NULL), so the
+            # lease-based sweeps above never touch it (a NULL lease is not
+            # `< now`). If the projection never completes it (no strategy
+            # subscriber / strategy down / fills never arrived) it rots
+            # 'processing' forever and the operator sees neither success nor
+            # failure. Move such rows to manual_action_required with
+            # stage=no_consumer + still-open target evidence (PROVEN-flat polarity,
+            # matching the projection: a target NOT confirmed closed/reconciled_closed
+            # is reported still-open). Runs in its OWN transaction so a DB without
+            # init 49 (target_position_ids) — possible during the rollout window —
+            # raises here and is logged, WITHOUT aborting the shared transaction of
+            # the lease/stale sweeps above (a failed statement poisons the whole PG
+            # tx). manual_n stays 0 in that case.
+            manual_n = 0
+            try:
+                with get_db() as db2:
+                    manual_n = _sweep_no_consumer(db2, now)
+                    db2.commit()
+            except Exception as e3f:
+                log.warning(
+                    f"[REAPER] 3f no-consumer sweep skipped/failed "
+                    f"(is init 49 target_position_ids applied?): {e3f}"
+                )
+
             with _reaper_metrics_lock:
                 _reaper_metrics["runs_total"]   += 1
                 _reaper_metrics["reset_total"]  += reset_n
                 _reaper_metrics["failed_total"] += failed_n + stale_n
+                _reaper_metrics["manual_action_total"] += manual_n
                 _reaper_metrics["last_error"]    = None
         except Exception as e:
             log.warning(f"[REAPER] Error: {e}")

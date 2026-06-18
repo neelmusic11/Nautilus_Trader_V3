@@ -438,3 +438,89 @@ def test_position_reconciled_closed_other_target_completes(pg_conn):
     # R2 is the just-closed pid (flat by event); R1 reconciled_closed (proven flat).
     assert p.project_position_event(nt_position_id="PID-R2", event_type="PositionClosed") == [cid]
     assert _read(pg_conn, cid)["status"] == "done"
+
+
+# ── M-CL3 3f: processing-age (no-consumer) reaper backstop ──────────────────
+#
+# force_exit is claimed LEASE-FREE by the bridge (lease_expires_ts NULL); if the
+# projection never completes it the lease-based reaper sweeps never touch it. The
+# 3f sweep moves such aged rows to manual_action_required(no_consumer). These call
+# the REAL _sweep_no_consumer against the throwaway PG (raw conn wrapped in the
+# manager PGConnection) with a fixed `now` so the age is controlled.
+
+_NOW_3F = 2_000_000_000.0  # fixed epoch; seed acked_at relative to it
+
+
+def _load_reaper():
+    try:
+        from nui.manager.commands import _sweep_no_consumer, PROCESSING_NO_CONSUMER_SECS
+        from nui.manager.db import PGConnection
+    except Exception as exc:  # pragma: no cover - import-env guard
+        pytest.skip(f"manager reaper not importable: {exc}")
+    return _sweep_no_consumer, PROCESSING_NO_CONSUMER_SECS, PGConnection
+
+
+def _seed_processing_no_lease(conn, targets, *, acked_at, lease_expires_ts=None) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status, "
+            "lifecycle_state, target_position_ids, acked_at, lease_expires_ts) "
+            "VALUES ('PROJ-SID','force_exit','{}', %s, 'processing', 'claimed', %s, %s, %s) "
+            "RETURNING id",
+            (acked_at, list(targets) if targets else None, acked_at, lease_expires_ts),
+        )
+        return cur.fetchone()[0]
+
+
+def test_3f_stuck_lease_free_force_exit_goes_manual_action(pg_conn):
+    """A lease-free 'processing' force_exit aged past the threshold, with a target
+    that has no proven-flat row, → manual_action_required(no_consumer) + audit."""
+    sweep, threshold, PGConnection = _load_reaper()
+    cid = _seed_processing_no_lease(
+        pg_conn, ["PID-Z1-NOROW"], acked_at=_NOW_3F - (threshold + 100))
+    n = sweep(PGConnection(pg_conn), _NOW_3F)
+    assert n >= 1
+    r = _read(pg_conn, cid)
+    assert r["lifecycle_state"] == "manual_action_required"
+    assert r["status"] == "failed"
+    assert r["failure_stage"] == "no_consumer"
+    assert "still be open" in (r["next_action"] or "")
+    assert _audit_count(pg_conn, cid) >= 1
+
+
+def test_3f_recent_processing_not_swept(pg_conn):
+    """A lease-free 'processing' row younger than the threshold is left alone (a
+    legit in-flight close must not be false-flagged)."""
+    sweep, threshold, PGConnection = _load_reaper()
+    cid = _seed_processing_no_lease(
+        pg_conn, ["PID-Z2"], acked_at=_NOW_3F - 10)  # well under threshold
+    sweep(PGConnection(pg_conn), _NOW_3F)
+    assert _read(pg_conn, cid)["status"] == "processing"
+
+
+def test_3f_leased_processing_not_swept_by_no_consumer(pg_conn):
+    """A LEASED 'processing' row (lease_expires_ts set, not NULL) is the lease
+    reaper's domain — the 3f no-consumer sweep must NOT touch it even when old."""
+    sweep, threshold, PGConnection = _load_reaper()
+    cid = _seed_processing_no_lease(
+        pg_conn, ["PID-Z3"], acked_at=_NOW_3F - (threshold + 100),
+        lease_expires_ts=_NOW_3F + 60)  # still-valid lease
+    sweep(PGConnection(pg_conn), _NOW_3F)
+    assert _read(pg_conn, cid)["status"] == "processing"
+
+
+def test_3f_still_open_evidence_uses_proven_flat_polarity(pg_conn):
+    """Evidence reports only NOT-proven-flat targets: a 'closed' target is flat; a
+    'closed_orphan' target (venue may still be live) is reported still-open."""
+    import json as _json
+    sweep, threshold, PGConnection = _load_reaper()
+    cid = _seed_processing_no_lease(
+        pg_conn, ["PID-Y1", "PID-Y2"], acked_at=_NOW_3F - (threshold + 100))
+    _seed_live_trade(pg_conn, "PID-Y1", symbol="EVIDAUSDT", status="closed")
+    _seed_live_trade(pg_conn, "PID-Y2", symbol="EVIDBUSDT", status="closed_orphan")
+    sweep(PGConnection(pg_conn), _NOW_3F)
+    r = _read(pg_conn, cid)
+    assert r["lifecycle_state"] == "manual_action_required"
+    evidence = r["venue_raw"] if isinstance(r["venue_raw"], dict) else _json.loads(r["venue_raw"])
+    assert evidence["stage"] == "no_consumer"
+    assert evidence["still_open_targets"] == ["PID-Y2"]  # Y1 proven flat, Y2 orphan→still-open
