@@ -3,7 +3,7 @@
 > **Status:** APPROVED 2026-06-16 — IMPLEMENTING (big-bang M-CL1..9, then live test). Decisions
 > locked in §8. Operator authorized freeze-break / system shutdown to go faster. Update this doc
 > after EACH step (operator-set process).
-> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] + **3d-wiring ✅** [all 7 runnable strategies + template + stale tests rewritten; daemon force_exit path removed incl. SDK `_default_force_exit`; adversarial 2×2 round-1 done, fixes applied] done; remaining: 3e + 3f + 3g + 3h + 3i) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] + **3d-wiring ✅** [all 7 runnable strategies + template + stale tests rewritten; daemon force_exit path removed incl. SDK `_default_force_exit`] + **3e ✅** [projection position-flat completion: `project_position_event` + bridge `_on_position_event` hook; PROVEN-flat polarity (audit F1/F2 — closed_orphan/missing-row never false-complete); 62 NS + 17 NT-V3 gates] done; remaining: 3f + 3g + 3h + 3i) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
 >
 > **⚠ M-CL3 NOT DEPLOYABLE until 3d + 3e + 3f + 3i land systemwide (audit C1/H1, 2026-06-17):** after 3c the bridge PUBLISHES `commands.exec.{sid}` but **no strategy subscribes yet (3d)**, position-flat completion is not wired yet (3e), and there is **no processing-age reaper backstop yet (3f)** — so a force_exit would publish into the void and the row would sit `processing`. The runtime may be mixed because strategy/SDK code can be bind-mounted while the manager image and DB schema lag; treat "not pushed" as insufficient safety evidence. **Do NOT Re-Arm/deploy the M-CL3 fleet image until 3d (shared strategy subscriber), 3e (position-flat projection), 3f (reaper sweeps `processing AND lease_expires_ts IS NULL AND acked_at < now-N` → manual_action_required), and 3i (all current + future runnable strategies gated into the command lifecycle contract) are in.** 3c-local hardening applied: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
 >
@@ -378,7 +378,9 @@ per-strategy command buses.
 
 **Adversarial 2×2 (round 1, two independent lenses — runtime/concurrency + design/cross-repo):** topic-correlation + completion-ownership proven sound for all 7. Applied fixes: **C1** (CRIT — S6/S11 over-flatten: handler defaulted `tradeid→"all"` while the projection resolved a single `trade_row_id` target → now uses the same `payload.get("tradeid", payload.get("trade_row_id", "all"))` fallback), **H2** (install moved to end of the `_init_nui` try so a metadata-seed failure can't leave a live subscription bound to a nulled client), **M2** (guard test now spies `cancel_hard_floor_stop` ≠ called on malformed payload — the 2026-06-03 S4 invariant), **M4** (S5 `_run_pg6_bootstrap` docstring de-staled), **H3** (above). The full formal §1 2×2 over all of M-CL3 is **step 3h**.
 
-## 10. Deferred follow-ups (tracked — surfaced by the 3d-wiring audit)
+**M-CL3 3e — position-flat completion (2026-06-18):** added `CommandProjection.project_position_event(nt_position_id, event_type, ts)` (NS `command_projection.py`) wired into the bridge `_on_position_event` `PositionClosed` branch. A force_exit completes only when every one of its `target_position_ids` is flat; the just-closed pid is flat by virtue of the event (avoids the position-event-vs-live_trades-writer ordering race), and the OTHER targets must be **PROVEN flat** — a live_trades row with `status IN ('closed','reconciled_closed')`. Adversarial audit (1 lens) found **F1 CRIT + F2 HIGH**: the initial `status='open'`-only check had the wrong polarity — a `closed_orphan` target (NT lost track, venue may still be live) or a missing live_trades row was silently treated as flat → false completion with residual exposure. Fixed to proof-of-flat polarity (`_all_other_targets_proven_flat`); a not-proven-flat target defers to the 3f reaper (→ manual_action_required). Reuses the M-CL2 no-resurrection guard + `should_advance` (soft-terminal supersede). Gates: 62 NS pure-logic + 17 NT-V3 real-PG (incl. closed_orphan/missing-row/reconciled_closed cases). F5 (UPDATE+AUDIT not in one txn) is pre-existing in the order path too → see §10 DF-4.
+
+## 10. Deferred follow-ups (tracked — surfaced by the 3d-wiring + 3e audits)
 
 These are **pre-existing** hard-floor close-path live-safety gaps the audit surfaced; by operator
 decision (2026-06-18) they are deferred out of 3d-wiring scope (anti-drift §5.2 "log, don't patch"
@@ -401,6 +403,12 @@ changes before these land). **Address before M-CL3 deploy (fold into 3g/3h or a 
   `target_position_ids` to flatten and the un-submitted targets never do → row hangs `processing`
   (relies on the 3f reaper). Fix: in the lifecycle compare `submitted` vs `len(targets)` and finalize
   partial with evidence rather than handing a never-completable target set to the projection.
+- **DF-4 (LOW, pre-existing) — projection UPDATE+AUDIT not atomic.** Both `project_order_event`
+  and `project_position_event` write the `nui_commands` UPDATE and the `nui_audit_log` INSERT as two
+  separate statements on the autocommit connection; if the AUDIT INSERT fails the row is already
+  terminal but has no immutable audit record (the outer except swallows it). Pre-existing in the
+  order path (M-CL2), repeated in 3e. Fix: wrap the per-command UPDATE+AUDIT in one transaction (or
+  AUDIT-first). Address with the M-CL2/M-CL3 hardening, not a 3e-only change.
 - (Reminder, not new) Behavioral tests of the **S6/S11** `_handle_force_exit_command` require the
   strategy-container env (NT-core + `/app/sdk` on path) — same constraint as the existing
   `tests/migration/*_parity.py`; the C1 fix is covered by inspection + the shared-handler

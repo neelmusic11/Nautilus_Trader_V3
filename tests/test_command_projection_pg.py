@@ -321,3 +321,120 @@ def test_nt_denied_failure_stage(pg_conn):
     r = _read(pg_conn, cid)
     assert r["status"] == "failed"
     assert r["failure_stage"] == "nt_risk"
+
+
+# ── M-CL3 3e: position-flat completion (real init 49 target_position_ids + live_trades) ──
+
+def _seed_command_with_targets(conn, targets, *, lifecycle="submitted_to_exchange",
+                               status="processing") -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO nui_commands (strategy_id, command, payload, issued_at, status, "
+            "lifecycle_state, target_position_ids) "
+            "VALUES ('PROJ-SID','force_exit','{}', EXTRACT(EPOCH FROM now()), %s, %s, %s) "
+            "RETURNING id",
+            (status, lifecycle, list(targets)),
+        )
+        return cur.fetchone()[0]
+
+
+def _seed_live_trade(conn, nt_position_id, *, symbol="BTCUSDT", status="open"):
+    # uniq_live_trades_open is a partial unique index on (strategy_id, symbol,
+    # pos_dir) WHERE status='open' — distinct OPEN positions need distinct symbols.
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO live_trades (strategy_id, symbol, side, pos_dir, status, nt_position_id) "
+            "VALUES ('PROJ-SID',%s,'buy',1,%s,%s)",
+            (symbol, status, nt_position_id),
+        )
+
+
+def test_position_single_target_completes(pg_conn):
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-S1"])
+    _seed_live_trade(pg_conn, "PID-S1", symbol="SINGLEUSDT", status="open")
+    p = _proj(mod, pg_conn)
+    # The just-closed position is flat by virtue of the event (exclude_pid), so a
+    # single-target force_exit completes on its PositionClosed regardless of the
+    # live_trades writer timing.
+    done = p.project_position_event(nt_position_id="PID-S1", event_type="PositionClosed",
+                                    ts=1000.0)
+    assert done == [cid]
+    r = _read(pg_conn, cid)
+    assert r["lifecycle_state"] == "completed" and r["status"] == "done"
+    assert r["completed_at"] == 1000.0
+    assert _audit_count(pg_conn, cid) == 1
+
+
+def test_position_other_target_open_blocks_then_completes(pg_conn):
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-M1", "PID-M2"])
+    _seed_live_trade(pg_conn, "PID-M1", symbol="MULTAUSDT", status="open")
+    _seed_live_trade(pg_conn, "PID-M2", symbol="MULTBUSDT", status="open")
+    p = _proj(mod, pg_conn)
+    # M1 closes: the SDK writer flips M1's live_trades to closed, then PositionClosed
+    # (M1) fires. M2 is still open → must NOT complete (all targets must be flat).
+    with pg_conn.cursor() as cur:
+        cur.execute("UPDATE live_trades SET status='closed' WHERE nt_position_id='PID-M1'")
+    assert p.project_position_event(nt_position_id="PID-M1", event_type="PositionClosed") == []
+    assert _read(pg_conn, cid)["lifecycle_state"] == "submitted_to_exchange"
+    # M2 closes: writer flips M2 to closed, PositionClosed(M2) fires → M1 already
+    # closed + M2 flat by the event → all targets flat → completed.
+    with pg_conn.cursor() as cur:
+        cur.execute("UPDATE live_trades SET status='closed' WHERE nt_position_id='PID-M2'")
+    assert p.project_position_event(nt_position_id="PID-M2", event_type="PositionClosed") == [cid]
+    assert _read(pg_conn, cid)["status"] == "done"
+
+
+def test_position_non_closed_event_is_noop(pg_conn):
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-N1"])
+    p = _proj(mod, pg_conn)
+    assert p.project_position_event(nt_position_id="PID-N1", event_type="PositionChanged") == []
+    assert _read(pg_conn, cid)["lifecycle_state"] == "submitted_to_exchange"
+
+
+def test_position_does_not_complete_unrelated_command(pg_conn):
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-U1"])
+    p = _proj(mod, pg_conn)
+    # A different position closing must not touch this command.
+    assert p.project_position_event(nt_position_id="PID-OTHER", event_type="PositionClosed") == []
+    assert _read(pg_conn, cid)["lifecycle_state"] == "submitted_to_exchange"
+
+
+def test_position_closed_orphan_other_target_does_not_complete(pg_conn):
+    """Audit 3e F1 (CRITICAL): an OTHER target in 'closed_orphan' (NT lost track —
+    the venue position MAY still be live) is NOT proven flat → closing the first
+    target must NOT complete (no false success with residual exposure)."""
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-O1", "PID-O2"])
+    _seed_live_trade(pg_conn, "PID-O1", symbol="ORPHANAUSDT", status="closed")
+    _seed_live_trade(pg_conn, "PID-O2", symbol="ORPHANBUSDT", status="closed_orphan")
+    p = _proj(mod, pg_conn)
+    assert p.project_position_event(nt_position_id="PID-O1", event_type="PositionClosed") == []
+    assert _read(pg_conn, cid)["lifecycle_state"] == "submitted_to_exchange"
+
+
+def test_position_missing_row_other_target_does_not_complete(pg_conn):
+    """Audit 3e F2 (HIGH): an OTHER target with NO live_trades row (writer-gap) is
+    NOT proven flat → must NOT complete."""
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-G1", "PID-G2-NOROW"])
+    _seed_live_trade(pg_conn, "PID-G1", symbol="GAPUSDT", status="closed")
+    # PID-G2-NOROW intentionally has no live_trades row.
+    p = _proj(mod, pg_conn)
+    assert p.project_position_event(nt_position_id="PID-G1", event_type="PositionClosed") == []
+    assert _read(pg_conn, cid)["lifecycle_state"] == "submitted_to_exchange"
+
+
+def test_position_reconciled_closed_other_target_completes(pg_conn):
+    """A 'reconciled_closed' target IS venue-confirmed flat → counts toward
+    completion (the safe-but-not-over-strict side of the F1 fix)."""
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-R1", "PID-R2"])
+    _seed_live_trade(pg_conn, "PID-R1", symbol="RECONAUSDT", status="reconciled_closed")
+    p = _proj(mod, pg_conn)
+    # R2 is the just-closed pid (flat by event); R1 reconciled_closed (proven flat).
+    assert p.project_position_event(nt_position_id="PID-R2", event_type="PositionClosed") == [cid]
+    assert _read(pg_conn, cid)["status"] == "done"
