@@ -1514,12 +1514,14 @@ class NautilusUIClient:
         auto-register default handlers for V3 dashboard actions that need
         NT primitives (cache, order_factory, submit_order, close_position).
 
-        After this call, force_exit / reduce_position / resubmit_order are
-        wired to generic NT-API implementations unless the strategy already
-        registered a custom callback (setdefault preserves explicit
-        registrations). Strategies that need leg-aware or limit-priced
-        exits should call set_command_callback(...) BEFORE set_actor_ref()
-        so their custom logic wins, OR after to override.
+        After this call, reduce_position / resubmit_order are wired to generic
+        NT-API implementations unless the strategy already registered a custom
+        callback (setdefault preserves explicit registrations). force_exit is NOT
+        wired here (Phase 15 M-CL3) — it is delivered over the in-process msgbus
+        topic ``commands.exec.{sid}`` to the shared command-lifecycle subscriber,
+        not the daemon command-callback path. Strategies that need leg-aware or
+        limit-priced reduce/resubmit should call set_command_callback(...) BEFORE
+        set_actor_ref() so their custom logic wins, OR after to override.
 
         Capability flags (cap_force_exit_all, cap_reduce_position,
         cap_resubmit_order) are advertised so the dashboard enables the
@@ -1527,8 +1529,15 @@ class NautilusUIClient:
         """
         self._actor = actor
 
+        # Phase 15 M-CL3: force_exit is NO LONGER wired on the daemon command
+        # -callback path. The daemon excludes force_exit from its claim query
+        # (check_commands, ~line 1327), so a daemon callback would be dead, and a
+        # daemon close would submit UNTAGGED orders the CommandProjection can never
+        # complete. force_exit now flows bridge → in-process msgbus
+        # `commands.exec.{sid}` → the shared command-lifecycle subscriber
+        # (strategies/shared/command_lifecycle.py) → tagged close → projection
+        # completion. Only reduce_position / resubmit_order keep a daemon default.
         defaults = {
-            "force_exit":      self._default_force_exit,
             "resubmit_order":  self._default_resubmit_order,
         }
         if self._supports_managed_reduce_and_reconciliation():
@@ -1918,31 +1927,6 @@ class NautilusUIClient:
         # Fall back to a stable sort so repeated calls still return the same id.
         return sorted(candidates)[0]
 
-    def _resolve_open_positions(self, payload: dict) -> list:
-        """Pick open NT positions matching tradeid/symbol payload."""
-        actor = self._actor
-        if actor is None:
-            raise RuntimeError("set_actor_ref() not called — default handler unavailable")
-
-        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
-        raw_tid_lc = raw_tid.lower()
-        symbol = self._normalize_symbol(payload.get("symbol", ""))
-
-        positions = list(actor.cache.positions_open(strategy_id=actor.id))
-        if raw_tid_lc == "all" and not symbol:
-            return positions
-
-        matched = []
-        for pos in positions:
-            pos_id = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
-            pos_sym = self._normalize_symbol(str(pos.instrument_id))
-            if raw_tid_lc != "all" and pos_id == raw_tid:
-                matched.append(pos)
-                continue
-            if symbol and pos_sym == symbol:
-                matched.append(pos)
-        return matched
-
     def _lookup_pg_open_trade(self, trade_ref: str | int) -> Optional[dict]:
         """Fetch an open ``live_trades`` row by trade-row id or ``nt_position_id``.
 
@@ -1993,95 +1977,6 @@ class NautilusUIClient:
             "nt_position_id": row["nt_position_id"],
             "instrument_id": instrument_id,
         }
-
-    def _default_force_exit(self, payload: dict) -> None:
-        """Default ``force_exit`` callback — thin shim that translates the
-        dashboard payload into ``close_position`` / ``close_all_positions``
-        calls. All direction-routing logic lives in those public helpers
-        (PG ``live_trades.pos_dir`` is the truth source).
-
-        Payload (from the manager.py forceexit route):
-          * ``tradeid``      — ``"all"`` or a specific ``live_trades.id``
-                               (preferred) / ``nt_position_id``
-          * ``symbol``       — optional filter when ``tradeid="all"``
-          * ``ordertype``    — ``"market"`` or ``"limit"``
-          * ``price``        — limit price (required when ordertype=limit)
-
-        Strategies that want richer behaviour (per-leg limit pricing,
-        operator price resolution, audit hooks) register a custom
-        callback that calls ``self._nui_client.close_position(...)`` or
-        ``close_all_positions(...)`` directly. The central method
-        handles the spot/futures direction correctly so the strategy
-        code never needs to second-guess NT's position side.
-        """
-        actor = self._actor
-        if actor is None:
-            raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
-
-        raw_tid = str(
-            payload.get(
-                "trade_row_id",
-                payload.get("tradeid", payload.get("trade_id", "all")),
-            )
-        ).strip()
-        # WS-2.1 hardening (2026-05-01): _resolve_open_positions(payload)
-        # below reads payload["tradeid"] / "trade_row_id" / "trade_id". When
-        # the dashboard sent only one of those keys (e.g. "trade_row_id"),
-        # the resolver wouldn't see the canonical id we just resolved.
-        # Mirror raw_tid into "tradeid" so the cache fallback path is
-        # consistent with the PG-routed close attempt above.
-        if raw_tid and raw_tid.lower() != "all" and "tradeid" not in payload:
-            payload["tradeid"] = raw_tid
-        order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
-        try:
-            limit_price = (
-                float(payload["price"]) if payload.get("price") is not None
-                else float(payload["limit_price"]) if payload.get("limit_price") is not None
-                else None
-            )
-        except (TypeError, ValueError):
-            limit_price = None
-
-        if raw_tid.lower() == "all":
-            n = self.close_all_positions(
-                order_type=order_type,
-                symbol=payload.get("symbol"),
-            )
-            if n == 0:
-                self.log("WARN", "[CMD] force_exit all: no open positions to close")
-            return
-
-        # Specific tradeid: try PG-routed close (the central helper handles
-        # both spot and futures correctly via live_trades.pos_dir).
-        if self.close_position(
-            raw_tid,
-            order_type=order_type,
-            limit_price=limit_price,
-            reduce_only=False,
-        ):
-            return
-
-        # PG miss: fall back to NT cache iteration. Used when a strategy
-        # doesn't write to live_trades or a position is in NT but not
-        # yet persisted (rare). Direction comes from NT cache here, so
-        # this path can mis-route for spot — but it only triggers when
-        # PG has no record at all.
-        nt_targets = self._resolve_open_positions(payload)
-        if not nt_targets:
-            self.log("WARN", f"[CMD] force_exit: no matching positions payload={payload}")
-            return
-        submitted = 0
-        for pos in nt_targets:
-            try:
-                actor.close_position(pos)
-                submitted += 1
-            except Exception as exc:
-                self.log("ERROR", f"[CMD] force_exit NT-cache close({pos.id}) failed: {exc}")
-        self.log("INFO", f"[CMD] force_exit submitted={submitted}/{len(nt_targets)} (NT-cache fallback)")
-        if submitted == 0:
-            raise RuntimeError(
-                f"force_exit could not submit close for any of {len(nt_targets)} target(s)"
-            )
 
     @staticmethod
     def _resolve_reduce_fraction(payload: dict, total_qty: float) -> float:

@@ -3,7 +3,7 @@
 > **Status:** APPROVED 2026-06-16 — IMPLEMENTING (big-bang M-CL1..9, then live test). Decisions
 > locked in §8. Operator authorized freeze-break / system shutdown to go faster. Update this doc
 > after EACH step (operator-set process).
-> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] done; remaining: 3d-wiring(7 strategies+template+stale-test rewrite) + 3e + 3f + 3g + 3h + 3i) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] + **3d-wiring ✅** [all 7 runnable strategies + template + stale tests rewritten; daemon force_exit path removed incl. SDK `_default_force_exit`; adversarial 2×2 round-1 done, fixes applied] done; remaining: 3e + 3f + 3g + 3h + 3i) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
 >
 > **⚠ M-CL3 NOT DEPLOYABLE until 3d + 3e + 3f + 3i land systemwide (audit C1/H1, 2026-06-17):** after 3c the bridge PUBLISHES `commands.exec.{sid}` but **no strategy subscribes yet (3d)**, position-flat completion is not wired yet (3e), and there is **no processing-age reaper backstop yet (3f)** — so a force_exit would publish into the void and the row would sit `processing`. The runtime may be mixed because strategy/SDK code can be bind-mounted while the manager image and DB schema lag; treat "not pushed" as insufficient safety evidence. **Do NOT Re-Arm/deploy the M-CL3 fleet image until 3d (shared strategy subscriber), 3e (position-flat projection), 3f (reaper sweeps `processing AND lease_expires_ts IS NULL AND acked_at < now-N` → manual_action_required), and 3i (all current + future runnable strategies gated into the command lifecycle contract) are in.** 3c-local hardening applied: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
 >
@@ -364,3 +364,44 @@ per-strategy command buses.
    narrow force_exit fix (the narrow fix's bridge-executes code is reverted/folded into M-CL3).
 5. **Back-compat window**: keep `status` (4-state) mirror alongside `lifecycle_state` during
    rollout, or migrate consumers in lockstep?
+
+## 9. M-CL3 3d-wiring — completion record (2026-06-18)
+
+**Done (NS branch `phase-15-command-lifecycle`):**
+- **(a) shared seam** — `strategies/shared/nui_pg_wiring.py`: new `_build_force_exit_handler(strategy, *, on_cancel_floor, on_pre_close) -> Callable[[dict,int],int]` (cancel hard-floor for symbol → optional pre-close hook → `nui_client.submit_force_exit(payload, command_id)` returning the order count, tagged `cmd:<id>`). `register_force_exit_callback` now calls `install_command_lifecycle(strategy, nui_client=..., force_exit_handler=...)` instead of `set_command_callback("force_exit", …)`; `init_nui_and_pg` no longer registers any daemon force_exit callback. Deleted the obsolete `_build_force_exit_callback`. One edit wires **S2/S3/S4/S5/S8** (all call `register_force_exit_callback` from `on_start`).
+- **(b) inline group** — **S6** (`AdaptiveTrendV11_NT.py`) + **S11** (`Newstrategy4dcaCTL_NT.py`): `_handle_force_exit_command` adapted to `(payload, command_id=None) -> int` threading `command_id` into `close_*`; `_init_nui` installs the lifecycle (LAST in the try — audit H2) instead of `set_command_callback`. Added the null-client guard to **S6** (S11 already had it).
+- **(c) template** — `strategies/_template/MyStrategy_NT.py` `on_start` registers + `install_command_lifecycle` (default handler) so future strategies inherit the contract; decision-rule comment points hard-floor strategies at `register_force_exit_callback`.
+- **(d) stale tests** — rewrote `test_nui_pg_wiring.py` (daemon-callback tests → install + handler-delegation tests) and `test_force_exit_callback_guard.py` (targets `_build_force_exit_handler`); replaced `test_force_exit_bridge_execution.py` (reverted-design) with `test_force_exit_bridge_claim_publish.py`; updated `test_s11_force_exit_null_client_guard.py`; deleted orphan `test_force_exit_bridge_refusal*.pyc`.
+- **cross-repo (NT-V3 SDK, audit H3)** — removed the dead `force_exit` entry from `set_actor_ref`'s daemon defaults and deleted the now-orphaned `_default_force_exit` + `_resolve_open_positions` (the daemon excludes force_exit at its claim query, so they were unreachable and would submit UNTAGGED closes the projection can't complete). `cap_force_exit_all` metadata kept.
+
+**Gates:** 85 NS lifecycle/force_exit/wiring tests green; 36 targeted NT-V3 SDK/command tests green; no new regressions (NS broad suite strictly improved vs baseline; remaining NT-V3 failures are pre-existing no-docker-PG / cross-repo-path collection errors, confirmed identical without the change).
+
+**Adversarial 2×2 (round 1, two independent lenses — runtime/concurrency + design/cross-repo):** topic-correlation + completion-ownership proven sound for all 7. Applied fixes: **C1** (CRIT — S6/S11 over-flatten: handler defaulted `tradeid→"all"` while the projection resolved a single `trade_row_id` target → now uses the same `payload.get("tradeid", payload.get("trade_row_id", "all"))` fallback), **H2** (install moved to end of the `_init_nui` try so a metadata-seed failure can't leave a live subscription bound to a nulled client), **M2** (guard test now spies `cancel_hard_floor_stop` ≠ called on malformed payload — the 2026-06-03 S4 invariant), **M4** (S5 `_run_pg6_bootstrap` docstring de-staled), **H3** (above). The full formal §1 2×2 over all of M-CL3 is **step 3h**.
+
+## 10. Deferred follow-ups (tracked — surfaced by the 3d-wiring audit)
+
+These are **pre-existing** hard-floor close-path live-safety gaps the audit surfaced; by operator
+decision (2026-06-18) they are deferred out of 3d-wiring scope (anti-drift §5.2 "log, don't patch"
+items outside the current item; M-CL3 is not deployable until 3e/3f/3i anyway, so no live exposure
+changes before these land). **Address before M-CL3 deploy (fold into 3g/3h or a dedicated item):**
+
+- **DF-1 (CRIT-rated) — orphan hard-floor stops on close.** For a close-ALL (`tradeid="all"`, no
+  `symbol`) `_build_force_exit_handler` skips the per-symbol hard-floor cancel, and the **S6/S11**
+  custom handlers never cancel hard-floor stops at all (even single-symbol) — they call `close_*`
+  directly. After positions go flat the still-armed catastrophic hard-floor stop can fire a phantom
+  order. Fix: iterate `strategy._hard_floor_stops` and cancel each on close-all; add hard-floor
+  cancel to the S6/S11 handlers (or route them through the shared handler).
+- **DF-2 (HIGH) — cancel-before-submit ordering.** The handler cancels the hard-floor stop BEFORE
+  submitting the close. If the close submit fails (rejected / cache miss), the position is left with
+  neither a close nor its protective floor. Fix: submit-then-cancel, or re-arm/verify the floor on
+  submit failure; make `cancel_hard_floor_stop` atomic (don't pop tracking until the venue cancel is
+  accepted).
+- **DF-3 (MED) — partial-submit completion.** When a close-all submits k of N (`close_all_positions`
+  swallows per-symbol errors), the handler returns k>0 → the projection waits for ALL
+  `target_position_ids` to flatten and the un-submitted targets never do → row hangs `processing`
+  (relies on the 3f reaper). Fix: in the lifecycle compare `submitted` vs `len(targets)` and finalize
+  partial with evidence rather than handing a never-completable target set to the projection.
+- (Reminder, not new) Behavioral tests of the **S6/S11** `_handle_force_exit_command` require the
+  strategy-container env (NT-core + `/app/sdk` on path) — same constraint as the existing
+  `tests/migration/*_parity.py`; the C1 fix is covered by inspection + the shared-handler
+  `trade_row_id` test, with full coverage to land in the 3g behavioural e2e.
