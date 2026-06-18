@@ -3,9 +3,9 @@
 > **Status:** APPROVED 2026-06-16 — IMPLEMENTING (big-bang M-CL1..9, then live test). Decisions
 > locked in §8. Operator authorized freeze-break / system shutdown to go faster. Update this doc
 > after EACH step (operator-set process).
-> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (design §6a; 3a schema + 3b SDK tags + 3c bridge claim/publish & revert done; 3d–3h remain) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (design §6a; 3a schema + 3b SDK tags + 3c bridge claim/publish & revert done; 3d–3i remain) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
 >
-> **⚠ M-CL3 NOT DEPLOYABLE until 3d + 3f land (audit C1/H1, 2026-06-17):** after 3c the bridge PUBLISHES `commands.exec.{sid}` but **no strategy subscribes yet (3d)** and there is **no processing-age reaper backstop yet (3f)** — so a force_exit would publish into the void and the row would sit `processing`. This is the expected incremental state (nothing pushed; LD-RD-1 blackout; old image live). **Do NOT Re-Arm/deploy the M-CL3 fleet image until 3d (strategy subscriber) AND 3f (reaper sweeps `processing AND lease_expires_ts IS NULL AND acked_at < now-N` → manual_action_required) are in.** 3c-local hardening applied: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
+> **⚠ M-CL3 NOT DEPLOYABLE until 3d + 3e + 3f + 3i land systemwide (audit C1/H1, 2026-06-17):** after 3c the bridge PUBLISHES `commands.exec.{sid}` but **no strategy subscribes yet (3d)**, position-flat completion is not wired yet (3e), and there is **no processing-age reaper backstop yet (3f)** — so a force_exit would publish into the void and the row would sit `processing`. The runtime may be mixed because strategy/SDK code can be bind-mounted while the manager image and DB schema lag; treat "not pushed" as insufficient safety evidence. **Do NOT Re-Arm/deploy the M-CL3 fleet image until 3d (shared strategy subscriber), 3e (position-flat projection), 3f (reaper sweeps `processing AND lease_expires_ts IS NULL AND acked_at < now-N` → manual_action_required), and 3i (all current + future runnable strategies gated into the command lifecycle contract) are in.** 3c-local hardening applied: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
 >
 > **M-CL1 status (2026-06-16):**
 > - ✅ **1a schema** — `postgres/init/48_nui_commands_lifecycle.sql` (lifecycle_state + correlation_id/idempotency_key/failure-evidence cols; CHECK; active-idempotency UNIQUE index; lifecycle/correlation indexes; idempotent, replay-safe). EXPECTED_COUNT 44→45. Gates green: `test_init_file_count` + `test_schema_migrations_drift` (46 pass).
@@ -36,7 +36,9 @@ auditable lifecycle**, routed through NT/Nautilus core machinery wherever applic
 command is a structured object, persisted immediately, assigned `command_id` + `correlation_id`
 + `idempotency_key`, logged with full state transitions, shown in the UI with real execution
 status, and reported via Telegram at critical stages. **No command may bypass the lifecycle; no
-false success may ever be reported.** force_exit is the reference implementation.
+false success may ever be reported.** force_exit is the reference implementation, but the
+subscriber/executor/projection/reaper contract is **fleet-wide**: every current runnable strategy
+and every future strategy must be lifecycle-capable before it can be armed.
 
 ## 1. Audit synthesis (4 read-only audits, 2026-06-16 — full reports in session log)
 
@@ -113,6 +115,10 @@ validates it) and free-text **`tags`** on `OrderInitialized` (ideal `command_id`
 8. **Every transition is audited; every critical stage is observable** (SSE `command_status` +
    Telegram at rejected/failed/filled/manual-action). Bridge + projection write audit rows at
    parity with the SDK path.
+9. **Lifecycle capability is a strategy admission requirement.** A runnable strategy is not
+   deployable unless it installs the shared command subscriber, exposes a supported command
+   handler set, can tag all operator-triggered orders with `cmd:<command_id>`, and passes the
+   fleet compliance gate. Future templates must include this wiring by default.
 
 ## 3. Canonical command lifecycle (state machine)
 
@@ -132,7 +138,8 @@ requested ─▶ validated ─▶ queued ─▶ claimed ─▶ submitted_to_nt
                                         │             ├── filled/COMPLETED  ◀── OrderFilled(leaves==0)
                                         │             ├── cancelled ◀── OrderCanceled
                                         │             └── timed_out ◀── OrderExpired / inflight-timeout
-                                        └── (no consumer 180s) ─▶ FAILED(stage=no_consumer)  [reaper backstop]
+                                        └── (no consumer 180s) ─▶ FAILED or MANUAL_ACTION_REQUIRED(stage=no_consumer)
+                                            [reaper backstop; exposure-changing commands require manual-action evidence]
 manual_action_required ◀── reconciliation P0 (conflict/phantom) ; any non-terminal stuck vs venue truth
 ```
 
@@ -194,15 +201,17 @@ Reconciliation: NT built-in (startup+continuous) + a sweep that flips stuck non-
 1. Producer: web-UI `CLOSE_ALL`/`CLOSE_POSITION` + telegram `FORCE_EXIT` → normalized to
    `force_exit` via `enqueue_command` (one row, idempotency_key, correlation_id).
 2. Bridge claims (on-loop) → publishes `commands.exec.{sid}` with command_id + payload.
-3. Strategy `on_start` subscribes `commands.exec.{sid}`; handler calls
-   `close_position(...)`/`close_all_positions(...)` building orders with
-   `tags=[f"cmd:{command_id}"]` (+ pos_dir from PG live_trades, spot-correct). Fire-and-forget.
-4. CommandProjectionActor consumes `events.order.*`: `OrderSubmitted`→submitted_to_exchange,
+3. Strategy `on_start` installs the shared command lifecycle subscriber for
+   `commands.exec.{sid}`; handler calls `close_position(...)`/`close_all_positions(...)`
+   building orders with `tags=[f"cmd:{command_id}"]` (+ pos_dir from PG live_trades,
+   spot-correct). Fire-and-forget.
+4. Bridge-embedded `CommandProjection` consumes `events.order.*`: `OrderSubmitted`→submitted_to_exchange,
    `OrderRejected`→FAILED(stage=venue, reason, raw), `OrderFilled`→partially_filled/COMPLETED.
    DB/UI/Telegram updated from REAL events. On failure: full evidence (stage, code, raw,
    strategy/symbol/order/position, next action).
 5. Idempotency: a second force_exit for a position with a live in-flight `cmd:`-tagged close is a
-   no-op. Reaper backstop: no consumer in 180s → FAILED(stage=no_consumer).
+   no-op. Reaper backstop: no consumer / not-flat timeout → `manual_action_required`
+   with `stage=no_consumer` or `stage=not_flat_timeout` and still-open target evidence.
 6. Behavioural end-to-end tests: row→submitted→fill→COMPLETED; row→OrderRejected→FAILED+evidence;
    double-click→one effective close; restart mid-flight→projection recovers from NT events.
 
@@ -213,14 +222,118 @@ Reconciliation: NT built-in (startup+continuous) + a sweep that flips stuck non-
 **Design (restart-safe, DB-driven, projection-completed):**
 1. **Schema (init 49):** `nui_commands.target_position_ids TEXT[]` — the position(s) a force_exit targets. EXPECTED_COUNT 45→46.
 2. **Bridge — claim & publish (on the NT loop), no completion:** split force_exit out of the in-process execute path. On claiming a `force_exit` row: set `lifecycle_state='claimed'`, **publish `commands.exec.{sid}`** `{command_id, command:'force_exit', payload}`, and do **NOT** `_mark_command_done` (projection owns completion — the M-CL2 precedence rule). REVERT `_resolve_strategy_obj` + the broken force_exit branch. Case-safe claim (`lower(command)`; M-CL1 ingress already lowercases).
-3. **Strategy — subscribe & execute:** `on_start` subscribes `commands.exec.{self.id}`; handler routes `force_exit` → `_handle_force_exit_command(payload, command_id)`. It (a) resolves target positions (one tradeid, or all open), (b) writes `target_position_ids` to the command row, (c) submits closes via the SDK with `command_id` so each order carries `tags=[f"cmd:{command_id}"]`. Fire-and-forget; keeps the null-client fail-loud guard.
+3. **Strategy — subscribe & execute via shared fleet helper:** each runnable strategy calls the shared command lifecycle installer from `on_start`; the installer subscribes `commands.exec.{self.id}` exactly once and dispatches by canonical command. For `force_exit`, it routes to `_handle_force_exit_command(payload, command_id)` (or the shared default if the strategy has no custom handler). The handler (a) resolves target positions (one tradeid, or all open), (b) writes `target_position_ids` to the command row, (c) submits closes via the SDK with `command_id` so each order carries `tags=[f"cmd:{command_id}"]`. Fire-and-forget; keeps the null-client fail-loud guard. Per-strategy ad hoc subscriptions are forbidden except as thin wrappers around the shared helper.
 4. **SDK — tag threading:** `close_position`/`close_all_positions`/`_submit_close_via_pg` take `command_id` → set `tags=[f"cmd:{command_id}"]` on built orders.
 5. **Projection — completion (M-CL2 + new position path):** ORDER events drive intermediate states + FAILURE (a tagged close `OrderRejected`/`OrderDenied` → `failed`/evidence, next_action "position still open"). POSITION events (`events.position.*` `PositionClosed`) are the **completion authority**: on a target position closing, the projection checks `live_trades` for any still-open target of that command → when none remain, `completed`. Restart-safe (state is in `nui_commands`/`live_trades`, not memory).
 6. **Idempotency:** M-CL1 idempotency_key dedupes double-clicks; additionally a force_exit whose target already has a live in-flight `cmd:`-tagged close is a no-op.
 7. **Reaper backstop:** a force_exit `claimed` but not all-flat within N s (no consumer / strategy down / fills never arrive) → `manual_action_required` naming the still-open positions (extends M-CL1's stale-pending sweep).
 8. **Tests (behavioural):** single close_position → fill → PositionClosed → completed; close_all (N positions) → completed only when all flat; tagged-order OrderRejected → failed + evidence + "position still open"; double-click → one effective close; reaper backstop → manual_action_required.
+9. **Fleet gate:** every runnable strategy module selected by `strategies/run.py`, active strategy config, or live compose/service definition must install the shared command lifecycle helper. Archived/frozen copies are excluded only if a test records the exclusion reason and proves they are not loadable as live services. The strategy template must include the helper so future strategies inherit the contract.
 
-**Implementation sub-steps:** 3a init 49 schema · 3b SDK tag threading · 3c bridge claim/publish split + revert broken code · 3d strategy subscribe+execute+target_position_ids · 3e projection position path + completion · 3f reaper backstop · 3g behavioural tests · 3h 2×2.
+**Implementation sub-steps:** 3a init 49 schema · 3b SDK tag threading · 3c bridge claim/publish split + revert broken code · 3d shared strategy subscribe+execute+target_position_ids · 3e projection position path + completion · 3f reaper backstop · 3g behavioural tests · 3h 2×2 · 3i fleet-wide current/future strategy compliance gate.
+
+### 6a-disc. M-CL3 3d/3i discovery (2026-06-18) — authoritative runnable set + topic-id finding
+
+**Runnable strategy set (authoritative — from `strategies/run.py` one-config-per-process + the `strategies.d/*.yml` glob in `scripts/fleet-restart.sh:205`, NOT filename grep):** **7** — S6 `AdaptiveTrendV11_NTStrategy`, S11 `Newstrategy4dcaCTL_NTStrategy`, S2 `ZvwapStrategy_NT`, S3 `MacheteV8b_NT`, S4 `RalliV1_NTStrategy`, S5 `ElliotV5HO_30m_NTStrategy`, S8 `ElliotV5HO_NT`. **Excluded (evidence = suffix off the glob):** S1 `s1-vd.yml.disabled`, S1V12 `s1-vd-v12-bidir.yml.shelved`, S7 `s7-visiondonchand.yml.shelved` (VisionDonchian family, operator-shelved), `_TEMPLATE_DO_NOT_RUN.yml.example`, and the `strategy_league/*` duplicates (run.py's per-dir `sys.path` insert makes the co-located copy win).
+
+**🔑 CRITICAL TOPIC-ID FINDING:** the bridge publishes `commands.exec.{self._strategy_id}` where `self._strategy_id = config.strategy_id = cfg["nui"]["strategy_id"]` (run.py:1787) — the **NUI strategy id**, NOT the NT `StrategyId`. So the installer MUST subscribe to `commands.exec.{nui_client.strategy_id}` (the SDK client carries the same NUI id). Subscribing with NT `self.id` would silently drop every command. (This is the "strategy id mismatch" the §6b validation must guard.)
+
+**Two wiring patterns to unify (single seam = the installer):** shared-helper group **S2/S3/S4/S5/S8** route force_exit via `nui_pg_wiring._build_force_exit_callback` (no custom handler) — natural install point inside `init_nui_and_pg`/`register_force_exit_callback`; inline group **S6/S11** own `_init_nui()` + a custom `_handle_force_exit_command` (S11 has the null-client raise guard, **S6 does NOT**) — install point inside their `_init_nui()`. In all 7, `self.id` + `self._nui_client` are ready within `on_start`.
+
+**Stale tests to rewrite (3g):** `strategies/shared/tests/test_force_exit_bridge_execution.py` (asserts the reverted bridge-EXECUTES design — now FAILING), `tests/test_s11_force_exit_null_client_guard.py` (stale docstring premise; assertions still pass), orphan `.pyc` `test_force_exit_bridge_refusal` (delete). Keep `tests/test_force_exit_callback_guard.py`.
+
+### 6b. Systemwide strategy lifecycle contract — REQUIRED before M-CL3 deploy
+
+This is the canonical contract for **all current and future runnable strategies**, not only
+S11/ns4dca. Implement it once in shared code, then wire strategies into it. Do not copy/paste
+per-strategy command buses.
+
+**Files the implementation agent must plan to touch:**
+- Create or extend: `Nautilus_Strategies/strategies/shared/command_lifecycle.py` — shared
+  installer/dispatcher for `commands.exec.{sid}`; idempotent subscription; payload validation;
+  command_id extraction; fail-loud audit on malformed command messages.
+- Modify: `Nautilus_Strategies/strategies/shared/nui_pg_wiring.py` — if reused for default
+  force_exit execution, add `command_id` threading and `target_position_ids` persistence; remove
+  any old direct-SDK polling assumptions for force_exit.
+- Modify: active strategy files under `Nautilus_Strategies/strategies/S*/**/*_NT.py`,
+  `Nautilus_Strategies/strategies/demo_strategy/*_NT.py`, and any strategy loaded by
+  `strategies/run.py` or live compose/service config — call the shared installer in `on_start`
+  after the strategy id and `_nui_client` are initialized.
+- Modify: `Nautilus_Strategies/strategies/_template/MyStrategy_NT.py` — include the shared
+  installer so future strategies cannot start without lifecycle wiring.
+- Create/modify tests: `Nautilus_Strategies/tests/test_command_lifecycle_fleet_gate.py` and
+  shared tests under `Nautilus_Strategies/strategies/shared/tests/` — prove every runnable
+  strategy has lifecycle wiring and that archived/frozen exclusions are explicit.
+
+**Shared helper requirements:**
+- [ ] Subscribe exactly once per strategy instance to `commands.exec.{strategy_id}`; repeated
+      `on_start`/restart must not double-register callbacks or double-submit closes.
+- [ ] Reject malformed messages without order submission: missing `command_id`, non-integer
+      `command_id`, command string not canonical lowercase, invalid JSON payload, or strategy id
+      mismatch. Persist failure evidence; do not silently return.
+- [ ] Dispatch only canonical commands. Unknown commands become `failed(stage=unsupported_command)`
+      or `manual_action_required` with evidence; they must not be ignored.
+- [ ] For `force_exit`, compute the target position set before submit. If already flat, complete
+      as `completed` with evidence `already_flat=true` and no order submission.
+- [ ] Persist `target_position_ids` before submitting any close order. If the DB write fails,
+      fail the command and do not submit an untrackable close.
+- [ ] Submit every operator-triggered close with `command_id`; verify the SDK/order builder emits
+      `tags=[f"cmd:{command_id}"]`. No tagged command may be completed by submit-return.
+- [ ] Preserve strategy-specific close mechanics only behind a shared interface. A custom strategy
+      handler may choose quantities/symbol mapping, but it must return the same evidence shape and
+      must pass `command_id` into all order submissions.
+- [ ] Emit lifecycle/audit evidence for handler exceptions, null `_nui_client`, no open position,
+      partial target resolution, and unsupported instrument/account mode.
+
+**Fleet admission gate:**
+- [ ] Enumerate runnable strategies from live service definitions and `strategies/run.py`; do not
+      rely on filename grep alone.
+- [ ] For each runnable strategy, assert either:
+      `install_command_lifecycle(self, ...)` is called from `on_start`, or the strategy subclasses
+      a shared base/mixin that installs it.
+- [ ] Fail CI if a new runnable strategy lacks the installer or if the template omits it.
+- [ ] Fail CI if any current strategy still registers `force_exit` through the SDK daemon command
+      callback path as the primary execution path.
+- [ ] Fail CI if any operator-triggered close path can call `close_position`/`close_all_positions`
+      without accepting and forwarding `command_id`.
+
+### 6c. Edge-case matrix — MUST be tested before 3h
+
+| Edge case | Required outcome | Why |
+|---|---|---|
+| No strategy subscriber / strategy down | Reaper moves `processing` + `lease_expires_ts IS NULL` to `manual_action_required` with `stage=no_consumer` | Prevents permanent processing rows after bridge claim |
+| Subscriber receives malformed payload | No order submission; command failed/manual-action with evidence | Prevents uncorrelated closes |
+| Strategy restarts after claim before submit | Either one execution after resubscribe or reaper manual-action; never double-submit | Covers NT/container restart windows |
+| Strategy restarts after submit before fills | Projection recovers from DB + NT events; no legacy done write | Completion must be event-sourced |
+| DB schema 48/49 missing | Startup/preflight blocks deploy before command execution | Avoids partial live mixed-runtime failures |
+| Already-flat target | Complete with evidence, no order submission | Makes idempotent retries safe |
+| Partial close target / specific trade id missing | Failed/manual-action naming missing target; no broad all-position close unless explicitly requested | Avoids over-flattening |
+| Multiple open positions | `completed` only after every `target_position_id` is flat | Prevents false success on first close |
+| One of N close orders rejected | Command failed/manual-action with still-open target list | Operator sees residual exposure |
+| Partial fill then cancel/expire | Non-terminal or manual-action unless position is flat; a later full fill may supersede soft terminal per M-CL2 rule | Handles IOC/venue races |
+| Duplicate force_exit/double-click | Active idempotency returns existing command or no-ops per target with in-flight tagged close | Prevents duplicate closes |
+| Mixed uppercase/legacy command text | Normalized at ingress; consumers accept only canonical lowercase after M-CL1 | Ends case chaos |
+| Reduce/close command issued off SDK daemon | Must be migrated to on-loop shared path in M-CL4 before claimed universal support | Avoids thread-unsafe order submission |
+| Kill switch cancels orders but positions remain | Not considered force_exit success; M-CL5 must define cancel-only vs flatten semantics | Avoids confusing cancel with flatten |
+| Archived/frozen strategy discovered | Exclude only with explicit non-runnable proof, otherwise wire it | Prevents hidden live bypasses |
+| New future strategy added | Template + fleet gate fails until lifecycle installer present | Keeps solution permanent |
+
+### 6d. Implementation guardrails for Claude Code
+
+- Do not reintroduce `cache.strategy()`, `_resolve_strategy_obj`, or bridge-direct calls into
+  strategy private methods.
+- Do not mark `force_exit` done from bridge claim, strategy handler return, SDK submit return, or
+  manager reaper when orders are tagged with `cmd:<id>`.
+- Do not solve S11 only. M-CL3 is blocked until the shared helper and fleet gate cover every
+  runnable strategy and the strategy template.
+- Do not add a second independent command bus. The only execution topic is
+  `commands.exec.{strategy_id}` and the only completion authority for tagged order commands is
+  projection/reconciliation.
+- Do not leave stale tests asserting the superseded bridge-direct-sync design. Rewrite them to
+  assert claim/publish, strategy subscription, tagged submit, position-flat completion, and reaper
+  backstop.
+- Stop and report if live service discovery cannot prove the full runnable strategy set. Guessing
+  from filenames is not an acceptable fleet gate.
 
 ## 7. Phased plan (each phase: 8-step loop + §1 2×2 + human checkpoint; DoD = runtime artifact)
 
@@ -228,8 +341,8 @@ Reconciliation: NT built-in (startup+continuous) + a sweep that flips stuck non-
 |---|---|---|
 | **M-CL0** | This audit + design + plan + operator checkpoint | this doc signed off |
 | **M-CL1** | Schema migration + canonical vocabulary + single `enqueue_command` ingress; funnel manager+telegram through it; kill R8 inline / non-durable split / dead `commands` table | migration applied on throwaway initdb; producer dedupe + normalization tests green; one-writer gate |
-| **M-CL2** | `CommandProjectionActor` (subscribe events.order.*/position.*, correlate by tag, drive lifecycle from real events) + audit-per-transition | synthetic-event tests: every NT event → correct state; false-success test (submit→reject ⇒ FAILED not COMPLETED) |
-| **M-CL3** | **force_exit reference** (bridge→msgbus→strategy submit w/ cmd tag; projection-tracked; idempotency; reaper backstop). Remove `cache.strategy` + the broken resolver | behavioural e2e on a live/sandbox position: row→fill→COMPLETED; reject→FAILED+evidence |
+| **M-CL2** | Bridge-embedded `CommandProjection` for order events (correlate by tag, drive lifecycle from real events) + audit-per-transition | synthetic-event tests: every NT order event → correct state; false-success test (submit→reject ⇒ FAILED not COMPLETED) |
+| **M-CL3** | **force_exit systemwide reference + fleet contract** (bridge→msgbus→shared strategy subscriber→tagged submit; projection-tracked; idempotency; reaper backstop; all current/future runnable strategies gated). Remove `cache.strategy` + the broken resolver | behavioural e2e on a live/sandbox position: row→fill→COMPLETED; reject→FAILED+evidence; fleet gate proves every runnable strategy installs lifecycle wiring |
 | **M-CL4** | Refactor remaining ORDER commands (reduce_position, resubmit_order, cancel_order, modify_stop) onto the same on-loop path; move off SDK daemon thread | per-command e2e tests; off-loop submit eliminated |
 | **M-CL5** | Non-order commands (pause/resume/stop/set_risk_state/reload_config/calibration/locks) unified vocabulary + lifecycle | ack-based completion tests |
 | **M-CL6** | UI: repoint status endpoint to `nui_commands`; frontend shows real lifecycle + failure evidence | UI shows queued→…→completed/failed with evidence (Playwright capture) |
