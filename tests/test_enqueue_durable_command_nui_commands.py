@@ -96,71 +96,76 @@ def test_zero_legacy_commands_table_writes(helper_src: str) -> None:
 # -- Gate 2: INSERT target + column set + status vocab ----------------------
 
 def test_insert_targets_nui_commands_with_expected_columns(helper_ast: ast.Module) -> None:
-    func = _find_function(helper_ast, "enqueue_durable_command")
+    # Phase 15 M-CL1: the INSERT lives in the canonical enqueue_command ingress
+    # (enqueue_durable_command now delegates to it).
+    func = _find_function(helper_ast, "enqueue_command")
     sql_strings = _extract_sql_strings(func)
     insert_sql = next(
         (s for s in sql_strings if "INSERT INTO nui_commands" in s),
         None,
     )
     assert insert_sql is not None, (
-        "enqueue_durable_command must execute INSERT INTO nui_commands"
+        "enqueue_command must execute INSERT INTO nui_commands"
     )
     normalized = " ".join(insert_sql.split())
-    # Column list and value vocabulary
+    # Legacy columns
     assert "strategy_id" in normalized
     assert "command" in normalized
     assert "payload" in normalized
     assert "issued_at" in normalized
     assert "status" in normalized
     assert "'pending'" in normalized, (
-        "INSERT must use post-init-36 lowercase status 'pending'; uppercase "
-        "'PENDING' would violate the CHECK constraint"
+        "INSERT must keep lowercase status 'pending' (back-compat mirror); "
+        "uppercase 'PENDING' would violate chk_nui_commands_status_valid"
     )
-    # Negative — the legacy `action` and `state` columns must be gone
+    # New universal-lifecycle columns (init 48)
+    assert "lifecycle_state" in normalized and "'queued'" in normalized, (
+        "INSERT must seed lifecycle_state='queued'"
+    )
+    assert "correlation_id" in normalized
+    assert "idempotency_key" in normalized
+    # Negative — legacy `action`/`state` columns must be gone
     assert "action" not in normalized.lower().split(), (
         "INSERT must use `command` not legacy `action` column"
     )
 
 
-# -- Gate 3: failure-path UPDATE targets nui_commands ----------------------
+# -- Gate 3: canonical ingress dedupes via the idempotency key (M-CL1) -------
 
-def test_failure_path_updates_nui_commands_with_post_a3t5_columns(helper_ast: ast.Module) -> None:
-    func = _find_function(helper_ast, "enqueue_durable_command")
-    sql_strings = _extract_sql_strings(func)
-    update_sql = next(
-        (s for s in sql_strings if "UPDATE nui_commands" in s),
-        None,
+def test_enqueue_command_dedupes_via_idempotency_key(helper_ast: ast.Module, helper_src: str) -> None:
+    # The Phase 15 ingress replaces the old SQLite-mirror failure path with
+    # idempotency dedupe: an identical active command returns the existing row
+    # rather than duplicating. (The legacy mirror UPDATE-to-failed path is gone.)
+    func = _find_function(helper_ast, "enqueue_command")
+    func_src = ast.get_source_segment(helper_src, func) or ""
+    assert "idempotency_key" in func_src, "enqueue_command must compute/use an idempotency key"
+    assert "_lookup_active_command" in func_src, (
+        "enqueue_command must pre-check for an active duplicate before insert"
     )
-    assert update_sql is not None, (
-        "enqueue_durable_command failure path must execute UPDATE nui_commands"
+    assert '"deduped": True' in func_src, (
+        "enqueue_command must return deduped=True when an identical active command exists"
     )
-    normalized = " ".join(update_sql.split())
-    # Post-A3.T5 vocabulary
-    assert "status='failed'" in normalized, (
-        "UPDATE must use lowercase status='failed' per init-36 CHECK"
-    )
-    assert "completed_at" in normalized, (
-        "UPDATE must use `completed_at` (nui_commands) not legacy `processed_ts` (commands)"
-    )
-    assert "error_detail" in normalized, (
-        "UPDATE must use `error_detail` (nui_commands) not legacy `result_msg` (commands)"
-    )
-    # Negative — legacy columns must be gone
-    assert "processed_ts" not in normalized
-    assert "result_msg" not in normalized
+    # The active-duplicate lookup keys off the `status` mirror ('done'/'failed' =
+    # terminal) so a completed/failed command releases the key for re-issue —
+    # consumers advance status today (lifecycle_state release lands with M-CL2).
+    assert ("status NOT IN ('done', 'failed')" in helper_src
+            or "status NOT IN ('done','failed')" in helper_src)
 
 
-# -- Gate 4: docstring documents finding-#17 migration ----------------------
+# -- Gate 4: enqueue_durable_command delegates to the canonical ingress ------
 
-def test_docstring_documents_finding_17_migration(helper_ast: ast.Module) -> None:
+def test_durable_command_delegates_to_enqueue_command(helper_ast: ast.Module, helper_src: str) -> None:
     func = _find_function(helper_ast, "enqueue_durable_command")
     docstring = ast.get_docstring(func) or ""
-    assert "finding #17" in docstring.lower() or "finding 17" in docstring.lower() or "pr_stack_review" in docstring.lower(), (
-        f"docstring must document the finding-#17 migration history. Current:\n{docstring[:500]}"
+    assert "enqueue_command" in docstring.lower() or "m-cl1" in docstring.lower(), (
+        f"docstring must document the M-CL1 delegation. Current:\n{docstring[:400]}"
     )
-    assert "nui_commands" in docstring, (
-        "docstring must explicitly name the new target table"
+    func_src = ast.get_source_segment(helper_src, func) or ""
+    assert "enqueue_command(" in func_src, (
+        "enqueue_durable_command must delegate to the canonical enqueue_command"
     )
+    # The _VALID_DURABLE_ACTIONS 400 guard must be preserved.
+    assert "_VALID_DURABLE_ACTIONS" in func_src
 
 
 # -- Gate 5: caller return-shape stability ----------------------------------
@@ -175,9 +180,13 @@ def test_return_shape_preserves_public_api_vocabulary(helper_src: str) -> None:
         "helper must return state='PENDING' (uppercase) for public API "
         "even though PG stores 'pending' (lowercase)"
     )
-    assert '"command_id": cmd_id' in helper_src
+    assert '"command_id":' in helper_src
     assert '"durable": True' in helper_src
-    assert '"durable": False' in helper_src
+    # M-CL1: durable bus is now always PG-durable (get_db() IS PostgreSQL after
+    # the cutover); the legacy SQLite-only `durable: False` fallback is gone.
+    # The canonical ingress adds correlation_id + deduped to the response.
+    assert '"correlation_id":' in helper_src
+    assert '"deduped":' in helper_src
 
 
 # -- Gate 6: json.dumps on payload --------------------------------------
