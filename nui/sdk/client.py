@@ -1300,21 +1300,31 @@ class NautilusUIClient:
                 # dispatch order. recon_adopt stays excluded — the bridge actor
                 # (with NT cache access) owns it.
                 #
-                # force_exit ARE claimed here: the SDK is the PRIMARY handler
-                # (force_exit via the fleet-registered set_command_callback; the
-                # kill-switch daemon's PAUSE_ENTRIES is written as a `pause` row,
-                # handled by the built-in _execute_standard_command). The bridge
-                # _poll_pending_nui_commands is the N-22 LISTEN-drop fallback for
-                # these; the CAS makes the two mutually exclusive so a safety
-                # command in nui_commands executes exactly once, not twice.
-                # (kill_switch's flatten-all is a SEPARATE PG-NOTIFY path in the
-                # bridge, not a nui_commands row, so it isn't part of this race.)
+                # CANONICAL FIX 2026-06-16 (forensics
+                # `_forensics/2026-06-16/FINDING_force_exit_bridge_silent_noop_drift.md`):
+                # force_exit is now BRIDGE-EXCLUSIVE, not SDK-claimed. Rationale:
+                # the NUIBridgeActor is the in-process, NT-event-loop, lifecycle-
+                # coupled component; it claims force_exit and executes it
+                # synchronously on the loop via cache.strategy(...).
+                # _handle_force_exit_command(). The SDK command poller is a
+                # foreign daemon thread (started only if register() succeeded) —
+                # the wrong place to submit orders (off-loop) and a single point
+                # of failure. By EXCLUDING force_exit here, the bridge is the sole
+                # claimer → no SDK-vs-bridge race, no silent no-op, and force_exit
+                # availability depends only on the node being alive.
+                #
+                # recon_adopt stays excluded — the bridge (with NT cache access)
+                # owns it. The remaining commands the SDK claims (pause/resume/
+                # set_risk_state/reload_config/…) are not order-submitting, so the
+                # daemon-thread executor is fine for them. The CAS (UPDATE …
+                # WHERE status='pending' … RETURNING) still guards reaper-requeue /
+                # restart-overlap double-claim within the SDK's own polling.
                 rows = conn.execute("""
                     UPDATE nui_commands
                        SET status='processing', acked_at=?, lease_expires_ts=?,
                            lease_id=substring(replace(gen_random_uuid()::text, '-', '') FROM 1 FOR 16)
                      WHERE strategy_id = ? AND status = 'pending'
-                       AND command NOT IN ('recon_adopt')
+                       AND command NOT IN ('recon_adopt', 'force_exit')
                     RETURNING id, command, payload, lease_id, issued_at
                 """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()
@@ -1504,12 +1514,14 @@ class NautilusUIClient:
         auto-register default handlers for V3 dashboard actions that need
         NT primitives (cache, order_factory, submit_order, close_position).
 
-        After this call, force_exit / reduce_position / resubmit_order are
-        wired to generic NT-API implementations unless the strategy already
-        registered a custom callback (setdefault preserves explicit
-        registrations). Strategies that need leg-aware or limit-priced
-        exits should call set_command_callback(...) BEFORE set_actor_ref()
-        so their custom logic wins, OR after to override.
+        After this call, reduce_position / resubmit_order are wired to generic
+        NT-API implementations unless the strategy already registered a custom
+        callback (setdefault preserves explicit registrations). force_exit is NOT
+        wired here (Phase 15 M-CL3) — it is delivered over the in-process msgbus
+        topic ``commands.exec.{sid}`` to the shared command-lifecycle subscriber,
+        not the daemon command-callback path. Strategies that need leg-aware or
+        limit-priced reduce/resubmit should call set_command_callback(...) BEFORE
+        set_actor_ref() so their custom logic wins, OR after to override.
 
         Capability flags (cap_force_exit_all, cap_reduce_position,
         cap_resubmit_order) are advertised so the dashboard enables the
@@ -1517,8 +1529,15 @@ class NautilusUIClient:
         """
         self._actor = actor
 
+        # Phase 15 M-CL3: force_exit is NO LONGER wired on the daemon command
+        # -callback path. The daemon excludes force_exit from its claim query
+        # (check_commands, ~line 1327), so a daemon callback would be dead, and a
+        # daemon close would submit UNTAGGED orders the CommandProjection can never
+        # complete. force_exit now flows bridge → in-process msgbus
+        # `commands.exec.{sid}` → the shared command-lifecycle subscriber
+        # (strategies/shared/command_lifecycle.py) → tagged close → projection
+        # completion. Only reduce_position / resubmit_order keep a daemon default.
         defaults = {
-            "force_exit":      self._default_force_exit,
             "resubmit_order":  self._default_resubmit_order,
         }
         if self._supports_managed_reduce_and_reconciliation():
@@ -1572,8 +1591,14 @@ class NautilusUIClient:
         limit_price: Optional[float] = None,
         fraction: float = 1.0,
         reduce_only: bool = True,
+        command_id: Optional[int] = None,
     ) -> bool:
         """Close (or partially close) an open position by operator trade reference.
+
+        ``command_id`` (Phase 15 M-CL3) — when set, the submitted close order is
+        tagged ``cmd:<command_id>`` so the CommandProjection correlates the
+        resulting order/fill/position events back to the originating command and
+        drives its lifecycle from REAL events (no optimistic submit-return).
 
         Looks up the trade in PG ``live_trades`` and submits a market or
         limit order in the opposite direction of ``live_trades.pos_dir``.
@@ -1605,6 +1630,7 @@ class NautilusUIClient:
             reduce_only=reduce_only,
             order_type=order_type,
             limit_price=limit_price,
+            command_id=command_id,
         )
         return True
 
@@ -1627,6 +1653,7 @@ class NautilusUIClient:
         *,
         order_type: str = "market",
         symbol: Optional[str] = None,
+        command_id: Optional[int] = None,
     ) -> int:
         """Close every open ``live_trades`` row owned by this strategy.
 
@@ -1666,12 +1693,168 @@ class NautilusUIClient:
                 )
                 continue
             try:
-                if self.close_position(nt_pos_id, order_type=order_type):
+                if self.close_position(nt_pos_id, order_type=order_type, command_id=command_id):
                     submitted += 1
             except Exception as exc:
                 self.log("ERROR", f"[CLOSE_ALL] {sym_norm} failed: {exc}")
         self.log("INFO", f"[CLOSE_ALL] submitted={submitted} rows={len(rows)}")
         return submitted
+
+    # ── Phase 15 M-CL3: command-lifecycle interface ────────────────────────────
+    # Consumed by strategies/shared/command_lifecycle.py, invoked ON THE NT LOOP
+    # (via the strategy's commands.exec.{sid} subscription), NOT the SDK daemon
+    # thread. Submission therefore happens on the order-safe loop. Completion of a
+    # tagged-order command is owned by the CommandProjection — finalize_untracked_
+    # command is ONLY for commands that submit no order.
+
+    # lifecycle_state → legacy 4-state `status` mirror (must match command_projection
+    # / init 48 vocabulary). cancelled/timed_out/manual_action_required surface as
+    # 'failed' so a back-compat consumer treats a non-completion as not-done.
+    _LIFECYCLE_STATUS_MIRROR = {
+        "completed": "done",
+        "failed": "failed",
+        "manual_action_required": "failed",
+        "cancelled": "failed",
+        "timed_out": "failed",
+    }
+
+    @staticmethod
+    def _is_numeric_tradeid(v) -> bool:
+        if isinstance(v, bool):
+            return False
+        if isinstance(v, int):
+            return True
+        return isinstance(v, str) and v.strip().lstrip("-").isdigit()
+
+    def resolve_force_exit_targets(self, payload: dict) -> list:
+        """Return the nt_position_id(s) a force_exit targets; [] = already flat.
+
+        Raises ValueError on a malformed payload (missing tradeid, or a tradeid
+        that is neither 'all' nor an integer) so the caller fails the command
+        loudly rather than guessing. 'all' enumerates this strategy's open
+        live_trades (optionally symbol-filtered); a specific tradeid resolves the
+        one open trade (None → [] = already closed)."""
+        trade_id_or_all = payload.get("tradeid", payload.get("trade_row_id"))
+        symbol = payload.get("symbol")
+        if trade_id_or_all is None:
+            raise ValueError("force_exit payload missing both 'tradeid' and 'trade_row_id'")
+        if trade_id_or_all == "all":
+            sym_filter = self._normalize_symbol(symbol) if symbol else None
+            with self._lock:
+                conn = self._conn()
+                rows = conn.execute(
+                    "SELECT nt_position_id, symbol FROM live_trades "
+                    "WHERE strategy_id=? AND status='open'",
+                    (self.strategy_id,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                pid = str(r["nt_position_id"] or "").strip()
+                if not pid:
+                    continue
+                if sym_filter and self._normalize_symbol(str(r["symbol"] or "")) != sym_filter:
+                    continue
+                out.append(pid)
+            return out
+        if not self._is_numeric_tradeid(trade_id_or_all):
+            raise ValueError(
+                f"force_exit 'tradeid' is neither 'all' nor an integer: {trade_id_or_all!r}"
+            )
+        row = self._lookup_pg_open_trade(trade_id_or_all)
+        if row is None:
+            return []  # not an open trade (already flat / unknown ref)
+        pid = str(row.get("nt_position_id") or "").strip()
+        return [pid] if pid else []
+
+    def set_command_targets(self, command_id: int, target_position_ids: list) -> None:
+        """Persist nui_commands.target_position_ids (init 49). Raises on failure so
+        the caller fails the command instead of submitting an untrackable close."""
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                "UPDATE nui_commands SET target_position_ids=? WHERE id=?",
+                (list(target_position_ids), command_id),
+            )
+            conn.commit()
+
+    def has_earlier_inflight_force_exit(self, command_id: int, targets: list) -> bool:
+        """A3 (§6a.6 idempotency): True iff an EARLIER (lower-id) non-terminal
+        force_exit command already targets one of ``targets`` — i.e. a live
+        in-flight operator close is already handling these positions. Two clicks
+        straddling the 5s enqueue-idempotency window create two command rows;
+        without this the second double-closes (over-closes on the reduce_only=False
+        spot/S6/S11 path). The ``id <`` tiebreaker is deliberate: of two concurrent
+        duplicates only the EARLIER proceeds (a symmetric `id <>` would let BOTH
+        defer and neither close). Best-effort — on any error returns False (submit
+        rather than wrongly skip a close)."""
+        if not targets:
+            return False
+        try:
+            with self._lock:
+                row = self._conn().execute(
+                    "SELECT 1 FROM nui_commands "
+                    "WHERE command='force_exit' AND id < ? "
+                    "  AND status NOT IN ('done','failed') "
+                    "  AND target_position_ids && ? "
+                    "LIMIT 1",
+                    (command_id, list(targets)),
+                ).fetchone()
+            return row is not None
+        except Exception as exc:  # noqa: BLE001 — guard must not break execution
+            self.log("WARN", f"[CMD] has_earlier_inflight_force_exit check failed: {exc}")
+            return False
+
+    def submit_force_exit(self, payload: dict, command_id: int) -> int:
+        """Default (SDK-only) tagged force_exit submit, used when a strategy injects
+        no custom handler. Returns the number of close orders submitted. Each order
+        carries tags=[cmd:<command_id>]. Strategy-specific mechanics (e.g. hard-floor
+        -stop cancel) belong in the injected handler, not here."""
+        trade_id_or_all = payload.get("tradeid", payload.get("trade_row_id"))
+        symbol = payload.get("symbol")
+        order_type = str(payload.get("order_type", "market") or "market")
+        if trade_id_or_all == "all":
+            return int(self.close_all_positions(
+                order_type=order_type, symbol=symbol, command_id=command_id))
+        ok = self.close_position(
+            int(str(trade_id_or_all).strip()), order_type=order_type, command_id=command_id)
+        return 1 if ok else 0
+
+    def finalize_untracked_command(
+        self, command_id: int, *, lifecycle_state: str,
+        failure_stage: Optional[str] = None, error: Optional[str] = None,
+        next_action: Optional[str] = None, evidence: Optional[dict] = None,
+    ) -> None:
+        """Write a TERMINAL lifecycle for a command that submitted NO cmd-tagged
+        order (already-flat / malformed / unsupported / manual). For tagged-order
+        commands completion is owned by the CommandProjection — do NOT call this.
+        Raises on the UPDATE failing (caller wraps best-effort); the audit write is
+        fire-and-forget and runs OUTSIDE the lock (write_audit re-acquires it).
+
+        A4 (audit 3h): the UPDATE is guarded `status NOT IN ('done','failed')` so a
+        late finalize cannot clobber a terminal another writer (the reaper's
+        manual_action_required, or the projection) already wrote — the only
+        nui_commands writer that previously had no no-clobber guard."""
+        status = self._LIFECYCLE_STATUS_MIRROR.get(lifecycle_state, "failed")
+        with self._lock:
+            conn = self._conn()
+            conn.execute(
+                "UPDATE nui_commands SET lifecycle_state=?, status=?, completed_at=?, "
+                "failure_stage=?, error_detail=COALESCE(?, error_detail), next_action=? "
+                "WHERE id=? AND status NOT IN ('done','failed')",
+                (lifecycle_state, status, time.time(), failure_stage, error,
+                 next_action, command_id),
+            )
+            conn.commit()
+        self.write_audit(
+            source="strategy", action=f"lifecycle:{lifecycle_state}",
+            result=("success" if status == "done" else "failure"),
+            detail=(error or next_action), payload=evidence, command_id=command_id,
+        )
+
+    def audit_command_event(self, command_id, action: str, *, result: str, detail: str) -> None:
+        """Best-effort audit row (used when a command_id cannot be resolved)."""
+        self.write_audit(source="strategy", action=action, result=result,
+                         detail=detail, command_id=command_id)
 
     # ── Default V3 command handlers (used when set_actor_ref() is called) ──
 
@@ -1776,31 +1959,6 @@ class NautilusUIClient:
         # Fall back to a stable sort so repeated calls still return the same id.
         return sorted(candidates)[0]
 
-    def _resolve_open_positions(self, payload: dict) -> list:
-        """Pick open NT positions matching tradeid/symbol payload."""
-        actor = self._actor
-        if actor is None:
-            raise RuntimeError("set_actor_ref() not called — default handler unavailable")
-
-        raw_tid = str(payload.get("tradeid", payload.get("trade_id", "all"))).strip()
-        raw_tid_lc = raw_tid.lower()
-        symbol = self._normalize_symbol(payload.get("symbol", ""))
-
-        positions = list(actor.cache.positions_open(strategy_id=actor.id))
-        if raw_tid_lc == "all" and not symbol:
-            return positions
-
-        matched = []
-        for pos in positions:
-            pos_id = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
-            pos_sym = self._normalize_symbol(str(pos.instrument_id))
-            if raw_tid_lc != "all" and pos_id == raw_tid:
-                matched.append(pos)
-                continue
-            if symbol and pos_sym == symbol:
-                matched.append(pos)
-        return matched
-
     def _lookup_pg_open_trade(self, trade_ref: str | int) -> Optional[dict]:
         """Fetch an open ``live_trades`` row by trade-row id or ``nt_position_id``.
 
@@ -1852,95 +2010,6 @@ class NautilusUIClient:
             "instrument_id": instrument_id,
         }
 
-    def _default_force_exit(self, payload: dict) -> None:
-        """Default ``force_exit`` callback — thin shim that translates the
-        dashboard payload into ``close_position`` / ``close_all_positions``
-        calls. All direction-routing logic lives in those public helpers
-        (PG ``live_trades.pos_dir`` is the truth source).
-
-        Payload (from the manager.py forceexit route):
-          * ``tradeid``      — ``"all"`` or a specific ``live_trades.id``
-                               (preferred) / ``nt_position_id``
-          * ``symbol``       — optional filter when ``tradeid="all"``
-          * ``ordertype``    — ``"market"`` or ``"limit"``
-          * ``price``        — limit price (required when ordertype=limit)
-
-        Strategies that want richer behaviour (per-leg limit pricing,
-        operator price resolution, audit hooks) register a custom
-        callback that calls ``self._nui_client.close_position(...)`` or
-        ``close_all_positions(...)`` directly. The central method
-        handles the spot/futures direction correctly so the strategy
-        code never needs to second-guess NT's position side.
-        """
-        actor = self._actor
-        if actor is None:
-            raise RuntimeError("set_actor_ref() not called — default force_exit unavailable")
-
-        raw_tid = str(
-            payload.get(
-                "trade_row_id",
-                payload.get("tradeid", payload.get("trade_id", "all")),
-            )
-        ).strip()
-        # WS-2.1 hardening (2026-05-01): _resolve_open_positions(payload)
-        # below reads payload["tradeid"] / "trade_row_id" / "trade_id". When
-        # the dashboard sent only one of those keys (e.g. "trade_row_id"),
-        # the resolver wouldn't see the canonical id we just resolved.
-        # Mirror raw_tid into "tradeid" so the cache fallback path is
-        # consistent with the PG-routed close attempt above.
-        if raw_tid and raw_tid.lower() != "all" and "tradeid" not in payload:
-            payload["tradeid"] = raw_tid
-        order_type = str(payload.get("ordertype") or payload.get("order_type") or "market")
-        try:
-            limit_price = (
-                float(payload["price"]) if payload.get("price") is not None
-                else float(payload["limit_price"]) if payload.get("limit_price") is not None
-                else None
-            )
-        except (TypeError, ValueError):
-            limit_price = None
-
-        if raw_tid.lower() == "all":
-            n = self.close_all_positions(
-                order_type=order_type,
-                symbol=payload.get("symbol"),
-            )
-            if n == 0:
-                self.log("WARN", "[CMD] force_exit all: no open positions to close")
-            return
-
-        # Specific tradeid: try PG-routed close (the central helper handles
-        # both spot and futures correctly via live_trades.pos_dir).
-        if self.close_position(
-            raw_tid,
-            order_type=order_type,
-            limit_price=limit_price,
-            reduce_only=False,
-        ):
-            return
-
-        # PG miss: fall back to NT cache iteration. Used when a strategy
-        # doesn't write to live_trades or a position is in NT but not
-        # yet persisted (rare). Direction comes from NT cache here, so
-        # this path can mis-route for spot — but it only triggers when
-        # PG has no record at all.
-        nt_targets = self._resolve_open_positions(payload)
-        if not nt_targets:
-            self.log("WARN", f"[CMD] force_exit: no matching positions payload={payload}")
-            return
-        submitted = 0
-        for pos in nt_targets:
-            try:
-                actor.close_position(pos)
-                submitted += 1
-            except Exception as exc:
-                self.log("ERROR", f"[CMD] force_exit NT-cache close({pos.id}) failed: {exc}")
-        self.log("INFO", f"[CMD] force_exit submitted={submitted}/{len(nt_targets)} (NT-cache fallback)")
-        if submitted == 0:
-            raise RuntimeError(
-                f"force_exit could not submit close for any of {len(nt_targets)} target(s)"
-            )
-
     @staticmethod
     def _resolve_reduce_fraction(payload: dict, total_qty: float) -> float:
         """Translate reduce_qty / reduce_pct / pct payload keys into a
@@ -1983,6 +2052,7 @@ class NautilusUIClient:
         reduce_only: bool,
         order_type: str = "market",
         limit_price: Optional[float] = None,
+        command_id: Optional[int] = None,
     ) -> None:
         """Build + submit a close from a live_trades PG row.
 
@@ -2060,6 +2130,13 @@ class NautilusUIClient:
             order_side=opposite_side,
             quantity=qty,
         )
+        # Phase 15 M-CL3: tag the close order with cmd:<command_id> so the
+        # CommandProjection correlates its order/fill/position events back to the
+        # originating force_exit command and drives the lifecycle from REAL events.
+        # NT OrderFactory.market/limit both accept `tags`; applied to both branches
+        # below via order_kwargs. Absent command_id → no tag (autonomous close).
+        if command_id is not None:
+            order_kwargs["tags"] = [f"cmd:{command_id}"]
 
         order_type_norm = str(order_type or "market").lower().strip()
         if order_type_norm == "limit":
