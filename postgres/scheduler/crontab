@@ -65,6 +65,16 @@ NUI_PORT=8095
 # full > 14 d or diff > 2 d — defense against silent backup-not-firing).
 0 4 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh backup-freshness /opt/nt-v3/scripts/backup-freshness-check.sh
 
+# SEC-007 audit-chain verification (daily 04:15 UTC, between freshness 04:00 and
+# the 04:30 weekly logrotate). Runs verify_audit_chain() on nui_audit_log and
+# alerts via Telegram on any tamper (ON by default — this job only fires on a
+# genuine anomaly, never a threshold/seeding condition, so there is no spam to
+# suppress; set AUDIT_CHAIN_VERIFY_TELEGRAM=0 to mute), then updates the
+# append-only external head anchor (tail-truncation / delete-and-refill /
+# re-chain detection). Closes the two deferred SEC-007 residual bullets —
+# tamper-evidence was latent (verify never run) and truncation was undetectable.
+15 4 * * * DOCKER_HOST=tcp://nt-v3-backup-socket-proxy:2375 /opt/scheduler-run.sh audit-chain-verify /opt/nt-v3/scripts/audit-chain-verify.sh
+
 # Weekly logrotate (Sunday 04:30 UTC, after weekly full + freshness check).
 # Runs as root since logrotate touches files owned by 1000:1000 and needs
 # rename privileges. logrotate.conf has `su 1000 1000` so the rotated
