@@ -89,7 +89,21 @@ PR2_RETROFIT_ALLOWLIST: frozenset[str] = frozenset()
 #           DailyPnLKillMixin, so the migration holds all four composed
 #           services: OrderLogService + PositionMetadataService + SLGateService +
 #           DailyPnLKillService.)
-MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11", "S5", "S1V12", "S4"})
+#   S3    — B-007 (7th deletion);        parity tests/migration/test_s3_machete_parity.py
+#           (MacheteV8b; LIKE S5/S4 it ACTIVELY used SLGateMixin + DailyPnLKillMixin
+#           (incl. _sl_observe_close), so the migration holds all four composed
+#           services. S3 never overrode _metadata_class() -> the
+#           PositionMetadataService uses the default BaseEntryMetadata.)
+#   S8    — B-007 (8th deletion);        parity tests/migration/test_s8_elliot_5m_parity.py
+#           (ElliotV5HO_NT, the 5m ElliotV5HO; LIKE S5/S4/S3 it ACTIVELY used
+#           SLGateMixin + DailyPnLKillMixin (incl. _sl_observe_close), so the
+#           migration holds all four composed services. Like S3 it never overrode
+#           _metadata_class() -> the PositionMetadataService uses the default
+#           BaseEntryMetadata. Carries the LD-RD-2 "fix + record" daily-kill
+#           threshold correction (config was DEAD in v1; v2 respects it; no change
+#           at the deployed 0.08). NOTE: the class name ElliotV5HO_NT is the
+#           SEPARATE Phase-E.5 commingled-id concern, intentionally LEFT UNCHANGED.)
+MIGRATED_TO_COMPOSITION: frozenset[str] = frozenset({"S6", "S1V1C", "S11", "S5", "S1V12", "S4", "S3", "S8"})
 
 _DEPRECATED_MIXINS = frozenset({
     "OrderLifecycleMixin", "PositionMetadataMixin",
