@@ -42,6 +42,10 @@ def _register_strategy_subcommands(strategy_subparsers: argparse._SubParsersActi
     from ntv3.strategy import list_strategies as strategy_list
     from ntv3.strategy import status_strategies as strategy_status
     from ntv3.strategy import logs_strategies as strategy_logs
+    from ntv3.strategy import restart_strategies as strategy_restart
+    from ntv3.strategy import pause_strategies as strategy_pause
+    from ntv3.strategy import resume_strategies as strategy_resume
+    from ntv3.strategy import forceexit_strategies as strategy_forceexit
 
     strategy_new.register_subparser(strategy_subparsers)
     strategy_validate.register_subparser(strategy_subparsers)
@@ -49,10 +53,18 @@ def _register_strategy_subcommands(strategy_subparsers: argparse._SubParsersActi
     strategy_gen_template.register_subparser(strategy_subparsers)
     # BP-001 (Phase B+) read-only lifecycle: `list` (inventory), `status`
     # (live Docker/runtime state), `logs` (host log tail). All read-only —
-    # no command execution, no mutation. Mutating verbs land in BP-002.
+    # no command execution, no mutation.
     strategy_list.register_subparser(strategy_subparsers)
     strategy_status.register_subparser(strategy_subparsers)
     strategy_logs.register_subparser(strategy_subparsers)
+    # BP-002 (Phase B+) mutating lifecycle: `restart` (Docker restart via the
+    # manager admin endpoint), `pause`/`resume` (entry pause via the Phase 15
+    # command bus), `force-exit` (live close orders, typed-confirmation gated).
+    # Each is a thin wrapper over an EXISTING manager endpoint.
+    strategy_restart.register_subparser(strategy_subparsers)
+    strategy_pause.register_subparser(strategy_subparsers)
+    strategy_resume.register_subparser(strategy_subparsers)
+    strategy_forceexit.register_subparser(strategy_subparsers)
 
 
 def build_parser() -> argparse.ArgumentParser:
