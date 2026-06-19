@@ -3,9 +3,9 @@
 > **Status:** APPROVED 2026-06-16 — IMPLEMENTING (big-bang M-CL1..9, then live test). Decisions
 > locked in §8. Operator authorized freeze-break / system shutdown to go faster. Update this doc
 > after EACH step (operator-set process).
-> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] + **3d-wiring ✅** [all 7 runnable strategies + template + stale tests rewritten; daemon force_exit path removed incl. SDK `_default_force_exit`] + **3e ✅** [projection position-flat completion: `project_position_event` + bridge `_on_position_event` hook; PROVEN-flat polarity (audit F1/F2 — closed_orphan/missing-row never false-complete)] + **3f ✅** [no-consumer reaper backstop: `_sweep_no_consumer` in manager `commands.py` — lease-free `processing` aged past 300s → `manual_action_required(no_consumer)` w/ still-open-target evidence; own-txn (tolerates missing init49); 4 real-PG + 2 structural gates] + **3i ✅** [fleet admission gate `test_command_lifecycle_fleet_gate.py`: enumerates the 7 runnable strategies from live launch config (overlays→`--config`→strategy_path), asserts each installs the lifecycle, none on daemon path, template + SDK-default-removed; 5 gates] done; remaining: 3g (e2e, needs system up) + 3h (full 2×2)) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
+> **Live progress:** M-CL1 ✅ · M-CL2 ✅ · M-CL3 ◐ (3a schema + 3b SDK tags + 3c bridge claim/publish&revert + 3d-core shared command_lifecycle.py [24 gates] + 3d-SDK-helpers [17 gates] + **3d-wiring ✅** [all 7 runnable strategies + template + stale tests rewritten; daemon force_exit path removed incl. SDK `_default_force_exit`] + **3e ✅** [projection position-flat completion: `project_position_event` + bridge `_on_position_event` hook; PROVEN-flat polarity (audit F1/F2 — closed_orphan/missing-row never false-complete)] + **3f ✅** [no-consumer reaper backstop: `_sweep_no_consumer` in manager `commands.py` — lease-free `processing` aged past 300s → `manual_action_required(no_consumer)` w/ still-open-target evidence; own-txn (tolerates missing init49); 4 real-PG + 2 structural gates] + **3i ✅** [fleet admission gate `test_command_lifecycle_fleet_gate.py`: enumerates the 7 runnable strategies from live launch config (overlays→`--config`→strategy_path), asserts each installs the lifecycle, none on daemon path, template + SDK-default-removed; AST-based] + **3h ✅** [full §1 2×2 capstone, 2 lenses × 2 rounds: Round-1 found A1 CRIT close-all false-complete + cluster A2/A3/A5/A6 + F1/A4/F2/F4/F5 → all FIXED; Round-2 clean of new CRIT/HIGH, both lenses cleared 3g live-readiness; MED/LOW residuals deferred §10] done; **remaining: 3g (live e2e on a real position — operator-authorized deploy)**) · M-CL4 ☐ · M-CL5 ☐ · M-CL6 ☐ · M-CL7 ☐ · M-CL8 ☐ · M-CL9 ☐
 >
-> **⚠ M-CL3 NOT DEPLOYABLE until 3h passes + 3g proves it live (updated 2026-06-18):** 3d (shared strategy subscriber on all 7 runnable + template), 3e (position-flat projection completion, PROVEN-flat polarity), 3f (no-consumer reaper backstop), and **3i (CI fleet-admission gate — every runnable strategy installs the lifecycle, no force_exit on the daemon path, template + SDK-default removed)** are all **DONE** — so a force_exit reaches a strategy, completes from real position-flat events, a stuck row is escalated, and a future un-wired strategy fails CI. **Still required before deploy: 3h** (full §1 2×2 over all of M-CL3 — the capstone) **then 3g** (behavioural e2e proof on a live position — operator authorized the bring-down/build/restart 2026-06-18; runs AFTER 3h). The runtime may be mixed because strategy/SDK code can be bind-mounted while the manager image and DB schema lag; init 48+49 reach live only via Re-Arm / `psql -f`; treat "not pushed" as insufficient safety evidence. 3c-local hardening: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
+> **⚠ M-CL3 NOT DEPLOYABLE until 3h passes + 3g proves it live (updated 2026-06-18):** 3d (shared strategy subscriber on all 7 runnable + template), 3e (position-flat projection completion, PROVEN-flat polarity), 3f (no-consumer reaper backstop), and **3i (CI fleet-admission gate — every runnable strategy installs the lifecycle, no force_exit on the daemon path, template + SDK-default removed)** are all **DONE** — so a force_exit reaches a strategy, completes from real position-flat events, a stuck row is escalated, and a future un-wired strategy fails CI. **3h DONE** (full §1 2×2 capstone — 2 lenses × 2 rounds; Round-1 found + fixed A1 CRITICAL close-all false-complete + the A2/A3/A5/A6 cluster + F1/A4/F2/F4/F5; Round-2 clean of new CRITICAL/HIGH, both lenses cleared 3g; MED/LOW residuals deferred §10). **The only remaining step is 3g** — the behavioural e2e on a LIVE position (operator authorized the bring-down/build/restart 2026-06-18): forensic capture → bring down → rebuild applying init 48+49 → sequential restart → drive a real Force-Exit and confirm row→fill→PositionClosed→completed (and reject→failed+evidence, double-click→one close, stuck→reaper manual_action). The runtime may be mixed because strategy/SDK code can be bind-mounted while the manager image and DB schema lag; init 48+49 reach live only via Re-Arm / `psql -f`; treat "not pushed" as insufficient safety evidence. 3c-local hardening: force_exit is claimed lease-free ATOMICALLY (audit M1/M2 — no two-commit window, no double-execute via reaper re-queue).
 >
 > **M-CL1 status (2026-06-16):**
 > - ✅ **1a schema** — `postgres/init/48_nui_commands_lifecycle.sql` (lifecycle_state + correlation_id/idempotency_key/failure-evidence cols; CHECK; active-idempotency UNIQUE index; lifecycle/correlation indexes; idempotent, replay-safe). EXPECTED_COUNT 44→45. Gates green: `test_init_file_count` + `test_schema_migrations_drift` (46 pass).
@@ -411,6 +411,30 @@ per-strategy command buses.
 - **F3 (MED, CI infra not code) — proven-flat polarity proof is docker-gated.** The closed_orphan/
   missing-row negative cases run only in the real-PG suite (skips on a docker-less runner). Fix is a CI
   Postgres service-container (infra), not application code — track in the CI config, not here.
+
+### 3h Round-2 residuals (re-audit of the fixes — all MEDIUM/LOW, all fail-SAFE, deferred)
+
+The 2×2 Round-2 (two independent lenses) found **no new CRITICAL/HIGH** and verified every Round-1
+fix correct; both cleared 3g live-readiness. The residuals below all degrade toward
+`manual_action_required`/`failed` (never a false success or silent open exposure):
+
+- **A3-resid (MED) — optimistic dedup-completes.** A deduplicated duplicate force_exit finalizes
+  `completed`; if the EARLIER sibling later fails, the duplicate shows false-green. NOT fix-introduced —
+  it mirrors the pre-existing enqueue 5s-idempotency semantics; the failing sibling shows RED and the
+  stuck original → 3f reaper. Optional follow-up: link the dedup'd command to the sibling's outcome.
+- **A1-resid (LOW, intended) — multi-target SPOT close-all.** If spot emits no `PositionClosed`, a
+  multi-target spot close-all sticks at `partially_filled` → 3f reaper → `manual_action_required`
+  (single-target keeps order-path completion for exactly this reason). Documented, money-safe.
+- **O1 (LOW) — multi-target completion ordering.** The last `PositionClosed` reads earlier targets'
+  `status='closed'` written by the PgTradeWriter on a different connection; NT's in-order synchronous
+  delivery orders this correctly, but if it ever slips, the command → reaper `manual_action_required`
+  instead of `completed` (safe false-negative).
+- **O2 (LOW) — multi-target one-of-N reduce_only reject.** If one target flattens autonomously and its
+  in-flight reduce_only close is venue-rejected, the FAILURE terminal fails the WHOLE command even
+  though that position's intent succeeded (same disposition as §6c "one of N rejected").
+- **A5-resid (LOW) — inline single-trade floor.** S6/S11 cancel floors on close-ALL but not on a
+  single-trade close (the wiring group does both); safe because floors are reduce_only. Optional unify.
+- **A4 (LOW) — finalize rowcount=0 unlogged.** A no-clobber skip is silent; optionally log for observability.
 
 ### Original 3d-wiring/3e deferral list (now mostly resolved above — kept for provenance)
 
