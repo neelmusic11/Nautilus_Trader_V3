@@ -87,3 +87,19 @@ def test_no_consumer_threshold_exceeds_inflight_close_window():
     # a normal force_exit is never false-flagged (and >> the 120s reaper interval).
     src = COMMANDS.read_text(encoding="utf-8")
     assert "PROCESSING_NO_CONSUMER_SECS = 300" in src
+
+
+# ── F2: the close order MUST carry the cmd:<id> tag (load-bearing correlation) ──
+# A full behavioural test needs nautilus_trader + a mocked order_factory/instrument
+# (impractical in this suite); this structural gate locks the single load-bearing
+# line so a regression that drops/changes the tag fails CI. If that tag is lost,
+# every force_exit becomes uncorrelatable and rots to manual_action_required.
+
+def test_close_order_builder_tags_cmd_id():
+    body = _func_body(CLIENT, "def _submit_close_via_pg(")
+    assert 'order_kwargs["tags"] = [f"cmd:{command_id}"]' in body, (
+        "the close order builder must tag the order cmd:<command_id> — the "
+        "load-bearing correlation link for the CommandProjection"
+    )
+    # Conditional on command_id so an autonomous (untagged) close carries no tag.
+    assert "if command_id is not None:" in body

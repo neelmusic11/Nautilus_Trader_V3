@@ -323,6 +323,61 @@ def test_nt_denied_failure_stage(pg_conn):
     assert r["failure_stage"] == "nt_risk"
 
 
+# ── M-CL3 3h A1: order path must not complete a MULTI-target (close-all) force_exit ──
+
+def test_order_path_multi_target_fill_demoted_then_position_completes(pg_conn):
+    """A1 (CRITICAL): a close-all force_exit (2 targets) must NOT complete when its
+    first tagged close fills — the order path demotes the fill to partially_filled;
+    only the position path completes once BOTH targets are flat."""
+    mod = _load_projection_module()
+    cid = _seed_command_with_targets(pg_conn, ["PID-A1", "PID-A2"])
+    p = _proj(mod, pg_conn)
+    # First close order fully fills → must NOT complete (demoted).
+    p.project_order_event(command_id=cid, client_order_id="O-A1",
+                          event_type="SUBMITTED", leaves_qty=None)
+    out = p.project_order_event(command_id=cid, client_order_id="O-A1",
+                                event_type="FILLED", leaves_qty=0)
+    assert out == "partially_filled"
+    r = _read(pg_conn, cid)
+    assert r["lifecycle_state"] == "partially_filled" and r["status"] == "processing"
+    # Now both positions flatten → position path completes.
+    _seed_live_trade(pg_conn, "PID-A1", symbol="A1MULTIUSDT", status="closed")
+    assert p.project_position_event(nt_position_id="PID-A2", event_type="PositionClosed") == [cid]
+    assert _read(pg_conn, cid)["status"] == "done"
+
+
+# ── M-CL3 3h A3: idempotency overlap query (init 49 target_position_ids && operator) ──
+
+def _has_earlier_inflight(conn, command_id, targets):
+    """Mirror of client.has_earlier_inflight_force_exit's SQL, proven against the
+    real schema (psycopg2 %s here; the SDK client uses its ?→%s wrapper)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM nui_commands WHERE command='force_exit' AND id < %s "
+            "AND status NOT IN ('done','failed') AND target_position_ids && %s LIMIT 1",
+            (command_id, list(targets)),
+        )
+        return cur.fetchone() is not None
+
+
+def test_a3_overlap_detects_earlier_active_force_exit(pg_conn):
+    earlier = _seed_command_with_targets(pg_conn, ["PID-DUP1", "PID-DUP2"], status="processing")
+    later = _seed_command_with_targets(pg_conn, ["PID-DUP2"], status="processing")
+    assert later > earlier
+    # the later command sees the earlier active one targeting PID-DUP2
+    assert _has_earlier_inflight(pg_conn, later, ["PID-DUP2"]) is True
+    # the earlier command does NOT defer to the later (id < tiebreaker)
+    assert _has_earlier_inflight(pg_conn, earlier, ["PID-DUP1", "PID-DUP2"]) is False
+
+
+def test_a3_overlap_ignores_terminal_and_nonoverlapping(pg_conn):
+    done = _seed_command_with_targets(pg_conn, ["PID-Q1"], lifecycle="completed", status="done")
+    other = _seed_command_with_targets(pg_conn, ["PID-Q2"], status="processing")
+    probe = _seed_command_with_targets(pg_conn, ["PID-Q1", "PID-Q3"], status="processing")
+    # PID-Q1's earlier command is terminal (done) → not in-flight; PID-Q3 has none.
+    assert _has_earlier_inflight(pg_conn, probe, ["PID-Q1", "PID-Q3"]) is False
+
+
 # ── M-CL3 3e: position-flat completion (real init 49 target_position_ids + live_trades) ──
 
 def _seed_command_with_targets(conn, targets, *, lifecycle="submitted_to_exchange",

@@ -37,6 +37,8 @@ _reaper_metrics = {
     "reset_total":    0,    # processing → pending rows updated cumulatively
     "failed_total":   0,    # processing → failed rows updated cumulatively
     "manual_action_total": 0,  # 3f: lease-free processing → manual_action_required (no_consumer)
+    "no_consumer_sweep_failed": 0,  # F5: 3f sweep raised (e.g. init 49 not applied)
+    "last_no_consumer_error": None, # F5: repr of last 3f sweep error
     "last_run_ts":    0.0,  # epoch seconds of last sweep start
     "last_error":     None, # repr of last sweep exception, if any
 }
@@ -621,11 +623,16 @@ def _run_command_reaper() -> None:
             # the lease/stale sweeps above (a failed statement poisons the whole PG
             # tx). manual_n stays 0 in that case.
             manual_n = 0
+            sweep_3f_error = None
             try:
                 with get_db() as db2:
                     manual_n = _sweep_no_consumer(db2, now)
                     db2.commit()
             except Exception as e3f:
+                # F5 (audit 3h): a persistently-unapplied init 49 would otherwise be
+                # log-only and invisible. Surface it as a metric so a stuck rollout
+                # (the backstop silently doing nothing) is observable, not buried.
+                sweep_3f_error = repr(e3f)
                 log.warning(
                     f"[REAPER] 3f no-consumer sweep skipped/failed "
                     f"(is init 49 target_position_ids applied?): {e3f}"
@@ -636,6 +643,9 @@ def _run_command_reaper() -> None:
                 _reaper_metrics["reset_total"]  += reset_n
                 _reaper_metrics["failed_total"] += failed_n + stale_n
                 _reaper_metrics["manual_action_total"] += manual_n
+                if sweep_3f_error is not None:
+                    _reaper_metrics["no_consumer_sweep_failed"] += 1
+                    _reaper_metrics["last_no_consumer_error"] = sweep_3f_error
                 _reaper_metrics["last_error"]    = None
         except Exception as e:
             log.warning(f"[REAPER] Error: {e}")

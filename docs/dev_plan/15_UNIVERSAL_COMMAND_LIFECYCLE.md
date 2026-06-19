@@ -305,7 +305,7 @@ per-strategy command buses.
 | Subscriber receives malformed payload | No order submission; command failed/manual-action with evidence | Prevents uncorrelated closes |
 | Strategy restarts after claim before submit | Either one execution after resubscribe or reaper manual-action; never double-submit | Covers NT/container restart windows |
 | Strategy restarts after submit before fills | Projection recovers from DB + NT events; no legacy done write | Completion must be event-sourced |
-| DB schema 48/49 missing | Startup/preflight blocks deploy before command execution | Avoids partial live mixed-runtime failures |
+| DB schema 48/49 missing | **Procedural Re-Arm/`psql -f` deploy gate** (init 48/49 are apply-gated, not a hard code preflight) + **graceful runtime degradation**: the projection logs `SCHEMA FAULT` loudly, the 3f reaper runs in its own txn and tolerates the missing column (F5 metric `no_consumer_sweep_failed`), `enqueue_command` 500s on the missing column. No crash, no silent partial-success. (Audit 3h F4: the prior "startup blocks deploy" wording overstated — there is no hard code preflight.) | Avoids partial live mixed-runtime failures |
 | Already-flat target | Complete with evidence, no order submission | Makes idempotent retries safe |
 | Partial close target / specific trade id missing | Failed/manual-action naming missing target; no broad all-position close unless explicitly requested | Avoids over-flattening |
 | Multiple open positions | `completed` only after every `target_position_id` is flat | Prevents false success on first close |
@@ -382,12 +382,40 @@ per-strategy command buses.
 
 **M-CL3 3f — no-consumer reaper backstop (2026-06-18):** extended the manager command reaper (`nui/manager/commands.py`) with `_sweep_no_consumer(db, now)`. force_exit is claimed LEASE-FREE by the bridge (`lease_expires_ts IS NULL`), so the existing lease-based sweeps (`lease_expires_ts < now`) never touch it — without this a force_exit the projection never completes (no subscriber / strategy down / fills never arrived) rots `processing` forever. The sweep moves lease-free `processing` rows aged past `PROCESSING_NO_CONSUMER_SECS=300` to `manual_action_required` (status mirror `failed`) with `failure_stage='no_consumer'` + still-open target evidence (same PROVEN-flat polarity as the projection — a `closed_orphan`/missing-row target is reported still-open, never hidden). Safety details: runs in its **own transaction** (a DB without init 49 raises here and is logged, but does NOT abort the lease/stale sweeps — a failed statement poisons the whole PG tx); the UPDATE is guarded `WHERE status='processing' AND lease_expires_ts IS NULL` so a row the projection just completed between SELECT and UPDATE is never clobbered; new `manual_action_total` reaper metric. Extracted to a module function so it is behaviorally testable. Gates: 4 real-PG behavioral (`test_command_projection_pg::test_3f_*` — stuck→manual, recent-not-swept, leased-not-swept, evidence-polarity) + 2 structural (`test_force_exit_command_routing`). **This closes the deploy-gate dependency the 3e audit elevated** (F1/F2 fix raises the stuck-rate; 3f is the backstop). Remaining before deploy: 3g (e2e proof) + 3h (full 2×2) + 3i (fleet gate).
 
-## 10. Deferred follow-ups (tracked — surfaced by the 3d-wiring + 3e audits)
+## 10. Deferred follow-ups (tracked — surfaced by the 3d-wiring + 3e + 3h audits)
 
-These are **pre-existing** hard-floor close-path live-safety gaps the audit surfaced; by operator
-decision (2026-06-18) they are deferred out of 3d-wiring scope (anti-drift §5.2 "log, don't patch"
-items outside the current item; M-CL3 is not deployable until 3e/3f/3i anyway, so no live exposure
-changes before these land). **Address before M-CL3 deploy (fold into 3g/3h or a dedicated item):**
+> **3h update (2026-06-18) — the close-all safety cluster is now FIXED, not deferred.** The capstone
+> 2×2 (3h) found the order-path-vs-position-path completion gap (A1 CRITICAL: close-all false-completes
+> on the first fill) plus the cluster A2/A3/A5/A6. By operator decision (2026-06-18) **all were fixed**:
+> **A1** order path no longer completes a multi-target force_exit (`command_projection._current` +
+> demotion); **A3** in-flight idempotency guard (`client.has_earlier_inflight_force_exit` +
+> lifecycle dedup); **A2** `reduce_only=True` on S6/S11 closes; **A5/DF-2** submit-then-cancel (floor
+> survives a submit failure); **A6/DF-1** close-all cancels every tracked floor (wiring handler + S6/S11).
+> **DF-3** (partial close-all submit) is covered by the 3f reaper → manual_action_required (a target
+> never proven flat). Robustness fixes: **A4** finalize no-clobber guard; **F1** fleet gate AST-based;
+> **F2** structural tag-emission gate; **F4** §6c reworded (above); **F5** reaper schema-fault metric.
+> The items below are what REMAINS open after 3h:
+
+- **A7 (LOW) — resolve/submit target-set skew (tolerated by design).** `resolve_force_exit_targets`
+  enumerates open positions at T1 and persists `target_position_ids`; `submit_force_exit`→`close_all_positions`
+  re-enumerates at T2. A position opened in (T1,T2) gets a tagged close but isn't a target (harmless);
+  one closed in (T1,T2) stays a target but isn't re-closed → the position path completes it (already flat)
+  or the 3f reaper escalates. Benign + downstream-handled; a "resolve once, submit exactly that set"
+  refactor is disproportionate risk for the benefit. Left as-is with this rationale.
+- **A8 / DF-4 (LOW, pre-existing) — projection UPDATE+AUDIT not atomic.** Recommended to KEEP deferred
+  despite "fix everything": the proper fix (a data-modifying CTE or autocommit-toggle wrapping the
+  per-command UPDATE+AUDIT) is a refactor of the well-tested M-CL2 `_apply`/`_audit` shared by the
+  order path; the risk of regressing the proven projection outweighs closing a LOW whose only impact is
+  a missing audit *copy* (the row is still correctly terminal; the AUDIT-insert failure is logged) on a
+  rare transient. Schedule as a dedicated, separately-audited change.
+- **F3 (MED, CI infra not code) — proven-flat polarity proof is docker-gated.** The closed_orphan/
+  missing-row negative cases run only in the real-PG suite (skips on a docker-less runner). Fix is a CI
+  Postgres service-container (infra), not application code — track in the CI config, not here.
+
+### Original 3d-wiring/3e deferral list (now mostly resolved above — kept for provenance)
+
+These were **pre-existing** hard-floor close-path live-safety gaps (anti-drift §5.2 "log, don't patch"
+out-of-scope items); **DF-1/DF-2 are now FIXED in 3h** (see the update box). Retained for history:
 
 - **DF-1 (CRIT-rated) — orphan hard-floor stops on close.** For a close-ALL (`tradeid="all"`, no
   `symbol`) `_build_force_exit_handler` skips the per-symbol hard-floor cancel, and the **S6/S11**

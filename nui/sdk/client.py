@@ -1777,6 +1777,33 @@ class NautilusUIClient:
             )
             conn.commit()
 
+    def has_earlier_inflight_force_exit(self, command_id: int, targets: list) -> bool:
+        """A3 (§6a.6 idempotency): True iff an EARLIER (lower-id) non-terminal
+        force_exit command already targets one of ``targets`` — i.e. a live
+        in-flight operator close is already handling these positions. Two clicks
+        straddling the 5s enqueue-idempotency window create two command rows;
+        without this the second double-closes (over-closes on the reduce_only=False
+        spot/S6/S11 path). The ``id <`` tiebreaker is deliberate: of two concurrent
+        duplicates only the EARLIER proceeds (a symmetric `id <>` would let BOTH
+        defer and neither close). Best-effort — on any error returns False (submit
+        rather than wrongly skip a close)."""
+        if not targets:
+            return False
+        try:
+            with self._lock:
+                row = self._conn().execute(
+                    "SELECT 1 FROM nui_commands "
+                    "WHERE command='force_exit' AND id < ? "
+                    "  AND status NOT IN ('done','failed') "
+                    "  AND target_position_ids && ? "
+                    "LIMIT 1",
+                    (command_id, list(targets)),
+                ).fetchone()
+            return row is not None
+        except Exception as exc:  # noqa: BLE001 — guard must not break execution
+            self.log("WARN", f"[CMD] has_earlier_inflight_force_exit check failed: {exc}")
+            return False
+
     def submit_force_exit(self, payload: dict, command_id: int) -> int:
         """Default (SDK-only) tagged force_exit submit, used when a strategy injects
         no custom handler. Returns the number of close orders submitted. Each order
@@ -1801,14 +1828,19 @@ class NautilusUIClient:
         order (already-flat / malformed / unsupported / manual). For tagged-order
         commands completion is owned by the CommandProjection — do NOT call this.
         Raises on the UPDATE failing (caller wraps best-effort); the audit write is
-        fire-and-forget and runs OUTSIDE the lock (write_audit re-acquires it)."""
+        fire-and-forget and runs OUTSIDE the lock (write_audit re-acquires it).
+
+        A4 (audit 3h): the UPDATE is guarded `status NOT IN ('done','failed')` so a
+        late finalize cannot clobber a terminal another writer (the reaper's
+        manual_action_required, or the projection) already wrote — the only
+        nui_commands writer that previously had no no-clobber guard."""
         status = self._LIFECYCLE_STATUS_MIRROR.get(lifecycle_state, "failed")
         with self._lock:
             conn = self._conn()
             conn.execute(
                 "UPDATE nui_commands SET lifecycle_state=?, status=?, completed_at=?, "
                 "failure_stage=?, error_detail=COALESCE(?, error_detail), next_action=? "
-                "WHERE id=?",
+                "WHERE id=? AND status NOT IN ('done','failed')",
                 (lifecycle_state, status, time.time(), failure_stage, error,
                  next_action, command_id),
             )
