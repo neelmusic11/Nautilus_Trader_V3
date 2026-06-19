@@ -104,6 +104,15 @@ Per `08_phase_b_endpoint_analysis.md §6` B+.1: extends `ntv3 strategy` from B's
 
 Per `08_phase_b_endpoint_analysis.md §6` B+.2: thin convenience modules wrapping Phase B's composed services. Strategy class shrinks from ~1,500-2,000 LoC to ~700-900 LoC on refactored strategies. **Not a new SDK — opt-in helpers only.**
 
+> **BP-003 implementation note (2026-06-20 — evidence-driven reshape, operator-ratified).** The three specced helpers below (`lifecycle` / `gates` / `risk`) were measured against the actual repeated code in the 6 composed-service migrations (S3/S4/S5/S6/S8/S11). Result, per the §6 kill criterion (reject any helper that doesn't net-delete):
+> - **`gates` (`gate_chain`) — REJECTED.** The G2/REG-V11/G-VWAP family is already centralized in `sl_gate_mixin._sl_entry_blocked`; `shared/gates.py`'s `GateStack` was dead code (0 importers). Core G1/G9/RC1 is bespoke per-strategy. Net deletion ≈ 0. **The real "gates" win was deleting the 506-line dead `gates.py`** (done).
+> - **`lifecycle` — REJECTED (as specced).** The Phase-15 install is already a one-liner; the NUI bootstrap has two incompatible paths (S3/4/5/8 vs S6/11). Wrapping a one-call helper net-deletes nothing.
+> - **`risk` (standalone) — folded.** The SL-gate/daily-kill shims are trivial one-line forwarders on only 4/6 strategies.
+>
+> The actual net-deletion payload is a **service-binding forwarder mixin** set in `strategies/shared/services/forwarders.py`: `PositionMetadataForwarder` (24-member metadata surface, all 6), `OrderEventLogForwarder` (12 uniformly-thin order-event handlers, all 6), `RiskGateForwarder` (SL-gate + daily-kill, the 4-subset). These relocate the per-strategy copy-pasted shim blocks (~370–420 LoC across the 6) into shared mixins that forward to the composed services — bindings, NOT behaviour mixins (opposite of the deprecated v1 mixins BP-004 fences off).
+>
+> **PoC (DONE 2026-06-20):** S5 + S11 converted, LD-22 parity green (`test_s5_elliot_parity` / `test_s11_ns4dca_parity`), 37 new forwarder unit tests, MRO gate updated in lockstep (NS `test_mixin_mro.py` + `MIXIN_ORDER.md`), `gates.py` deleted, authoring guide → v2.1. 2×2 clean (R1 two delegated lenses + R2: zero CRITICAL/HIGH). **Kill-criterion (F1, operator-ratified waiver):** BP-003 net deletion is measured ACROSS the in-flight fleet conversion — the PoC PR establishes + parity-proves the abstraction and deletes S5/S11's shims + the 506-line dead `gates.py`; the **rollout follow-up** (S3/S4/S6/S8 onto the forwarders + the `demo_strategy` scaffold-template migration, which must land before BP-004) realizes the remaining ~640 LoC deletion. Projected full-BP-003 tally: ~+331 (forwarders module) vs ~−1200 shim lines across all 6 + −506 dead gates.py.
+
 - **Files touched:**
   - `nautilus_sdk/helpers/lifecycle.py` (new) — wraps `LifecycleService` from Phase B; exposes `on_start`, `on_stop`, `on_dispose` decorators.
   - `nautilus_sdk/helpers/gates.py` (new) — wraps gate composition (G1/G7/G9/REG-V11/G-VWAP family); exposes `gate_chain(*gates)` for declarative composition.
