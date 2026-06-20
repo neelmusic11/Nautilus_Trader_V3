@@ -26,6 +26,9 @@ class _FakeResult:
     def fetchall(self):
         return self._rows
 
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
 
 class _FakeConn:
     def __init__(self, select_rows=None):
@@ -53,6 +56,38 @@ def _client(select_rows=None):
     return c
 
 
+class _RaisingThenOkConn:
+    """3GB-R2-H1 harness: the FIRST execute (the open-trade lookup) raises a
+    transient DB error; later executes (the status-agnostic existence check)
+    succeed and return ``second_rows``. Models 'lookup timed out but the trade is
+    genuinely open' — the fail-open scenario the H1 fix must prevent."""
+
+    def __init__(self, second_rows):
+        self.calls = []
+        self.rolled_back = 0
+        self._second_rows = second_rows
+
+    def execute(self, sql, params=()):
+        self.calls.append((sql, params))
+        if len(self.calls) == 1:
+            raise RuntimeError("statement timeout")
+        return _FakeResult(self._second_rows)
+
+    def rollback(self):
+        self.rolled_back += 1
+
+    def commit(self):
+        pass
+
+
+def _client_conn(conn):
+    c = NautilusUIClient.__new__(NautilusUIClient)
+    c.strategy_id = "PROJ"
+    c._lock = threading.Lock()
+    c._conn = lambda: conn
+    return c
+
+
 # ── resolve_force_exit_targets ──────────────────────────────────────────────
 def test_resolve_all_returns_open_position_ids():
     c = _client(select_rows=[
@@ -73,14 +108,89 @@ def test_resolve_all_symbol_filter():
 
 def test_resolve_specific_tradeid(monkeypatch):
     c = _client()
-    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t: {"nt_position_id": "P-9"})
+    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t, **kw: {"nt_position_id": "P-9"})
     assert c.resolve_force_exit_targets({"tradeid": 9}) == ["P-9"]
 
 
-def test_resolve_specific_not_open_returns_empty(monkeypatch):
+def test_resolve_specific_open_but_unmanaged_raises(monkeypatch):
+    """3GB-M2: an OPEN row with no nt_position_id cannot be closed automatically
+    → must raise (→ caller manual_action_required), NOT report a false 'already
+    flat' on a genuinely open position."""
     c = _client()
-    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t: None)   # already flat / unknown
+    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t, **kw: {"nt_position_id": ""})
+    with pytest.raises(RuntimeError, match="no tracked position id"):
+        c.resolve_force_exit_targets({"tradeid": 9})
+
+
+def test_resolve_specific_already_closed_returns_empty(monkeypatch):
+    """3G-B: ref matched a row but it's already CLOSED → legitimately already
+    flat → [] (caller completes as a no-op)."""
+    c = _client()
+    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t, **kw: None)        # no OPEN row
+    monkeypatch.setattr(c, "_pg_trade_exists_any_status", lambda t: True)  # but a closed row exists
     assert c.resolve_force_exit_targets({"tradeid": 9}) == []
+
+
+def test_resolve_specific_unresolvable_ref_raises(monkeypatch):
+    """3G-B core: ref matched NO row at all (e.g. the venue trade id, not the
+    trade row id) → MUST raise (loud failure), NEVER a false 'already flat' on a
+    destructive close."""
+    c = _client()
+    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t, **kw: None)         # no OPEN row
+    monkeypatch.setattr(c, "_pg_trade_exists_any_status", lambda t: False)  # AND no closed row
+    with pytest.raises(ValueError, match="did not match"):
+        c.resolve_force_exit_targets({"tradeid": 45506556})
+
+
+def test_resolve_specific_db_error_propagates_not_flat(monkeypatch):
+    """3G-B fail-closed: a DB error during the existence check must propagate
+    (caller → manual_action_required), NOT be swallowed into a false 'already
+    flat' success."""
+    c = _client()
+    monkeypatch.setattr(c, "_lookup_pg_open_trade", lambda t, **kw: None)
+
+    def _boom(_t):
+        raise RuntimeError("pg down")
+    monkeypatch.setattr(c, "_pg_trade_exists_any_status", _boom)
+    with pytest.raises(RuntimeError):
+        c.resolve_force_exit_targets({"tradeid": 9})
+
+
+def test_resolve_open_lookup_db_error_fails_closed_not_false_flat():
+    """3GB-R2-H1 regression: the open-trade lookup hits a transient DB error
+    while the trade is genuinely OPEN. Must PROPAGATE (→ caller
+    manual_action_required), NOT swallow-to-None and then — because the
+    status-agnostic existence check succeeds — report a false 'already flat' on a
+    destructive close. Also confirms the aborted txn is rolled back (3GB-M1).
+
+    On the pre-H1 code (no raise_on_error) this returns [] (false already_flat)
+    and the test fails — that is the regression this locks in."""
+    conn = _RaisingThenOkConn(second_rows=[{"exists": 1}])  # existence check WOULD find the open row
+    c = _client_conn(conn)
+    with pytest.raises(RuntimeError):
+        c.resolve_force_exit_targets({"tradeid": 9})
+    assert conn.rolled_back >= 1
+
+
+def test_pg_trade_exists_any_status_by_id():
+    c = _client(select_rows=[{"exists": 1}])  # SELECT 1 → one row
+    assert c._pg_trade_exists_any_status(9) is True
+    sql, params = c._fake.calls[-1]
+    assert "live_trades" in sql and "id = ?" in sql and "status" not in sql.lower()
+    assert params == ("PROJ", 9)
+
+
+def test_pg_trade_exists_any_status_no_row():
+    c = _client(select_rows=[])  # no row
+    assert c._pg_trade_exists_any_status(45506556) is False
+
+
+def test_pg_trade_exists_any_status_by_nt_position_id():
+    c = _client(select_rows=[{"exists": 1}])
+    assert c._pg_trade_exists_any_status("S8-ELLIOT-LAUSDT-PERP-1-LONG") is True
+    sql, params = c._fake.calls[-1]
+    assert "nt_position_id = ?" in sql
+    assert params == ("PROJ", "S8-ELLIOT-LAUSDT-PERP-1-LONG")
 
 
 @pytest.mark.parametrize("payload", [
