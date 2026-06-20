@@ -18,6 +18,8 @@ from collections.abc import Awaitable
 from collections.abc import Callable
 from decimal import Decimal
 
+import msgspec
+
 from nautilus_trader.adapters.binance.common.constants import BINANCE_FUTURES_ALGO_ORDER_TYPES
 from nautilus_trader.adapters.binance.common.constants import BINANCE_MAX_CALLBACK_RATE
 from nautilus_trader.adapters.binance.common.constants import BINANCE_MIN_CALLBACK_RATE
@@ -604,17 +606,36 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             binance_trades: list[BinanceUserTrade] = []
 
             for symbol in active_symbols:
-                response = await self._http_account.query_user_trades(
-                    symbol=symbol,
-                    start_time=(
-                        secs_to_millis(command.start.timestamp())
-                        if command.start is not None
-                        else None
-                    ),
-                    end_time=(
-                        secs_to_millis(command.end.timestamp()) if command.end is not None else None
-                    ),
-                )
+                try:
+                    response = await self._http_account.query_user_trades(
+                        symbol=symbol,
+                        start_time=(
+                            secs_to_millis(command.start.timestamp())
+                            if command.start is not None
+                            else None
+                        ),
+                        end_time=(
+                            secs_to_millis(command.end.timestamp())
+                            if command.end is not None
+                            else None
+                        ),
+                    )
+                except msgspec.DecodeError as e:
+                    # NT-V3 resilience patch: a single symbol's user-trades query can
+                    # return a malformed/empty body (observed on Binance testnet, which
+                    # may reply with an empty payload that decodes to a null byte ->
+                    # `DecodeError(JSON is malformed: invalid character (byte 0))`).
+                    # Without this guard the DecodeError propagates out of the per-symbol
+                    # loop, through the asyncio.gather in generate_mass_status, and aborts
+                    # execution-state reconciliation for the ENTIRE node ("Execution state
+                    # could not be reconciled") so on_start never runs. One bad symbol must
+                    # not nuke the whole reconciliation: skip this symbol's fills and carry
+                    # on. Positions are still reconciled from the position-status reports.
+                    self._log.warning(
+                        f"Skipping fill reports for {symbol}: malformed user-trades "
+                        f"response ({e}); continuing reconciliation for remaining symbols",
+                    )
+                    continue
                 binance_trades.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate FillReport: {e.message}", e)

@@ -18,6 +18,7 @@ import json
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
+import msgspec
 import pytest
 
 from nautilus_trader.adapters.binance.common.constants import BINANCE_VENUE
@@ -40,6 +41,7 @@ from nautilus_trader.data.engine import DataEngine
 from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import CancelOrder
+from nautilus_trader.execution.messages import GenerateFillReports
 from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
@@ -180,6 +182,87 @@ class TestBinanceFuturesExecutionClient:
         assert report.instrument_id == ETHUSDT_PERP_BINANCE.id
         assert report.position_side == PositionSide.FLAT
         assert report.quantity == ETHUSDT_PERP_BINANCE.make_qty("0")
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_skips_symbol_with_malformed_user_trades_response(
+        self,
+        mocker,
+    ):
+        # NT-V3 regression (Binance testnet recon DecodeError): a malformed/empty
+        # user-trades response for ONE symbol must not abort fill-report generation
+        # for the whole node. Pre-fix, the msgspec.DecodeError raised by the per-symbol
+        # query propagated through the asyncio.gather in generate_mass_status and broke
+        # execution-state reconciliation ("Execution state could not be reconciled"),
+        # so on_start never ran. The good symbol's query must still be attempted.
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT", "BTCUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+
+        async def _query(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                raise msgspec.DecodeError("JSON is malformed: invalid character (byte 0)")
+            return []
+
+        self.exec_client._http_account.query_user_trades = AsyncMock(side_effect=_query)
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        # Did not raise; the bad symbol was skipped and both symbols were attempted.
+        assert reports == []
+        assert self.exec_client._http_account.query_user_trades.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_all_symbols_malformed_returns_empty_without_raising(
+        self,
+        mocker,
+    ):
+        # Worst case: every symbol's user-trades query returns a malformed body.
+        # The node must still complete reconciliation with an empty fill set rather
+        # than aborting (positions are reconciled from the position-status reports).
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT", "BTCUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+
+        self.exec_client._http_account.query_user_trades = AsyncMock(
+            side_effect=msgspec.DecodeError("JSON is malformed: invalid character (byte 0)"),
+        )
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert self.exec_client._http_account.query_user_trades.await_count == 2
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
