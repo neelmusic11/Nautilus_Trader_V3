@@ -472,12 +472,22 @@ def fetch_trade(strategy_id: str, trade_id: int) -> dict | None:
 def fetch_trade_by_nt_position_id(strategy_id: str, nt_position_id: str) -> dict | None:
     """Look up a single live_trades row by NT position id string.
 
-    Used by manager.reduce_position when callers pass an NT-side
+    Used by manager.reduce_position / force_exit when callers pass an NT-side
     PositionId (e.g. "ATV11-DOGE-1-LONG") rather than the integer PK.
     Returns the same column projection as fetch_trade.
+
+    3G-A H1: ``nt_position_id`` is NOT unique per strategy — the partial unique
+    index only covers ``status='open'``, and init-38 de-duplication leaves older
+    ``reconciled_closed`` rows that KEEP their original ``nt_position_id``. So a
+    plain ``rows[0]`` could return a CLOSED duplicate while an OPEN row exists,
+    making a force_exit resolve the wrong PK and silently no-op on a live
+    position. Prefer the OPEN row, then the newest id — matching the SDK writer's
+    ``ORDER BY id DESC LIMIT 1`` disambiguation (pg_trade_writer).
     """
     rows = _query(
-        f"SELECT {_PG_COLS} FROM live_trades WHERE strategy_id=%s AND nt_position_id=%s",
+        f"SELECT {_PG_COLS} FROM live_trades "
+        "WHERE strategy_id=%s AND nt_position_id=%s "
+        "ORDER BY (status='open') DESC, id DESC LIMIT 1",
         (strategy_id, nt_position_id),
     )
     return _pg_row_to_sqlite_shape(rows[0]) if rows else None
