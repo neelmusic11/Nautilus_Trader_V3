@@ -122,9 +122,15 @@ def test_halt_flat_sets_reducing_then_closes_all(harness):
     assert "next_step" in result
 
 
-def test_halt_flat_reducing_precedes_close_per_strategy(harness):
-    """Race-safety: for each strategy the REDUCING set_risk_state must be enqueued
-    before that strategy's CLOSE_ALL (so the reduce-only close is never denied)."""
+def test_halt_flat_enqueues_reducing_before_close_per_strategy(harness):
+    """The endpoint ENQUEUES REDUCING before that strategy's CLOSE_ALL. NOTE: this
+    asserts manager-side *enqueue* order, NOT cross-process *consumption* order — the
+    set_risk_state and CLOSE_ALL are drained by two different consumers (SDK daemon vs
+    lifecycle bridge) with no ordering guarantee. The actual race (a close submitted
+    before REDUCING lands on an already-HALTED strategy) is closed separately by the
+    force_exit handler calling ensure_reducible_for_force_exit() on the same consumer
+    thread right before the submit — see tests/test_sdk_ensure_reducible_for_force_exit.py
+    and strategies/shared/tests/test_force_exit_ensure_reducible.py."""
     _call({"mode": "halt_flat"})
     for sid in harness["sids"]:
         order = [c[0] for c in harness["calls"] if c[1] == sid]
