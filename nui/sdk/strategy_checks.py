@@ -1,4 +1,4 @@
-"""nui.sdk.strategy_checks — the 6 strategy authoring checks, as reusable functions.
+"""nui.sdk.strategy_checks — the 5 strategy authoring checks, as reusable functions.
 
 Single source of truth for the LD-18 strategy authoring/validation checks
 (canonical plan §5.1.2, B.1.T2.b). Both the NT-V3 CI gates
@@ -6,23 +6,23 @@ Single source of truth for the LD-18 strategy authoring/validation checks
 these functions, so the operator gets the same feedback locally that CI gives
 at merge time.
 
-The 6 checks (canonical plan §5.1.2):
+The 5 checks (canonical plan §5.1.2; BP-004 retired the former check #5
+"mixin signature snapshot" when the v1 mixins were retired to /retired):
 
 ==  ============================  ============  =====================================================
 #   Check                         Scope         What it asserts
 ==  ============================  ============  =====================================================
 1   gate uniformity               alias-scoped  every canonical gate toggle is present in the YAML
 2   strategy_id derivation        alias-scoped  strategy_id agrees across the 4 in-tree sources
-3   MRO snapshot                  alias-scoped  strategy matches the canonical 4-mixin chain
+3   MRO snapshot                  alias-scoped  strategy is a composed-service migration (no v1 mixin)
 4   forbid_unknown_fields         alias-scoped  the Config sets ``forbid_unknown_fields=True``
-5   mixin signature snapshot      fleet-wide    shared-mixin signatures match the committed snapshot
-6   DSN-loader uniqueness         fleet-wide    every PG service provisions the DSN uniformly
+5   DSN-loader uniqueness         fleet-wide    every PG service provisions the DSN uniformly
 ==  ============================  ============  =====================================================
 
-Checks 5 and 6 are **fleet-wide invariants** — they validate shared
-infrastructure, not one strategy. ``ntv3 strategy validate <alias>`` runs them
-too, but labels them as fleet-wide in its output so the operator understands a
-failure there is not specific to the strategy being authored.
+Check 5 is a **fleet-wide invariant** — it validates shared infrastructure, not
+one strategy. ``ntv3 strategy validate <alias>`` runs it too, but labels it as
+fleet-wide in its output so the operator understands a failure there is not
+specific to the strategy being authored.
 
 Design notes
 ============
@@ -36,12 +36,12 @@ Design notes
   shared-mixin class set, the DSN provisioning targets) live here so the gate
   and the CLI never drift apart.
 
-Citation: canonical plan §5.1.2 (B1.T2 — the 6 LD-18-aligned checks).
+Citation: canonical plan §5.1.2 (B1.T2 — the LD-18-aligned checks; BP-004 took
+the count from 6 → 5 by retiring the mixin-signature check).
 """
 from __future__ import annotations
 
 import importlib
-import inspect
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -117,26 +117,19 @@ CANONICAL_GATE_TOGGLES: frozenset[str] = frozenset({
     "gvwap_width_enabled",
 })
 
-# Canonical 4-mixin MRO chain per strategies/shared/MIXIN_ORDER.md.
+# Canonical (now-retired) 4-mixin MRO chain. check_canonical_mro still uses
+# these NAMES (as strings) to detect a strategy that has NOT migrated off the
+# v1 mixins — but the mixin modules themselves were retired to /retired in
+# BP-004, so the snapshot machinery that imported them (SHARED_MIXIN_CLASSES /
+# build_mixin_snapshot / check_mixin_signatures) was removed. The migrated
+# fleet uses composed services; their surface is exercised by each strategy's
+# own tests, not a shared-mixin signature snapshot.
 CANONICAL_MRO_TAIL: tuple[str, ...] = (
     "OrderLifecycleMixin",
     "PositionMetadataMixin",
     "SLGateMixin",
     "DailyPnLKillMixin",
     "Strategy",
-)
-
-# The 4 shared mixin classes whose public signatures are snapshot-frozen.
-SHARED_MIXIN_CLASSES: tuple[str, ...] = (
-    "strategies.shared.sl_gate_mixin:SLGateMixin",
-    "strategies.shared.position_metadata_mixin:PositionMetadataMixin",
-    "strategies.shared.order_lifecycle_mixin:OrderLifecycleMixin",
-    "strategies.shared.daily_pnl_kill_mixin:DailyPnLKillMixin",
-)
-
-# Documented public-by-convention method prefixes on the shared mixins.
-_MIXIN_CONTRACT_PREFIXES: tuple[str, ...] = (
-    "_sl_", "_pnl_", "_olm_", "_pmm_", "_daily_pnl_kill_",
 )
 
 # PG-touching ops services that must each provision a DSN. (service, env var,
@@ -315,87 +308,17 @@ def extract_dataclass_strategy_id(
 
 
 # --------------------------------------------------------------------------- #
-# Mixin-signature snapshot helpers (shared by check #5)                        #
+# (BP-004) The mixin-signature snapshot helpers (is_contract_method /          #
+# signature_str / build_mixin_snapshot / diff_mixin_snapshots) and check #5    #
+# (check_mixin_signatures) were REMOVED when the v1 mixins were retired to      #
+# /retired. They imported the mixin classes to snapshot their call surface;    #
+# with the mixins gone there is nothing to snapshot. The migrated fleet's      #
+# composed-service surface is exercised by each strategy's own tests.          #
 # --------------------------------------------------------------------------- #
 
 
-def is_contract_method(name: str) -> bool:
-    """True if ``name`` is part of the shared-mixin public contract surface.
-
-    Includes any non-underscore method plus the documented ``_sl_`` / ``_pnl_``
-    / ``_olm_`` / ``_pmm_`` / ``_daily_pnl_kill_`` prefixes (these are called by
-    name from strategies). Excludes dunders and plain one-underscore privates.
-    """
-    if name.startswith("__") and name.endswith("__"):
-        return False
-    if not name.startswith("_"):
-        return True
-    return any(name.startswith(p) for p in _MIXIN_CONTRACT_PREFIXES)
-
-
-def signature_str(method: object) -> str:
-    """Stable string form of a method signature, e.g.
-    ``(self, high: float, low: float) -> None``.
-    """
-    try:
-        sig = inspect.signature(method)  # type: ignore[arg-type]
-    except (ValueError, TypeError) as e:
-        return f"<unintrospectable: {type(e).__name__}: {e}>"
-    return str(sig)
-
-
-def build_mixin_snapshot(ns_repo: Path = NS_REPO_DEFAULT) -> dict[str, dict[str, str]]:
-    """Build the current shared-mixin signature snapshot.
-
-    Shape: ``{ "<module>:<Class>": { "<method>": "<signature>", ... }, ... }``.
-    Only methods defined on the mixin itself (not inherited) and only contract
-    methods (per :func:`is_contract_method`) are captured.
-    """
-    out: dict[str, dict[str, str]] = {}
-    for spec in SHARED_MIXIN_CLASSES:
-        cls = import_class(spec, ns_repo)
-        members: dict[str, str] = {}
-        for name in sorted(vars(cls)):
-            if not is_contract_method(name):
-                continue
-            attr = getattr(cls, name)
-            if not callable(attr):
-                continue
-            members[name] = signature_str(attr)
-        out[spec] = members
-    return out
-
-
-def diff_mixin_snapshots(
-    current: dict[str, dict[str, str]], snapshot: dict[str, dict[str, str]]
-) -> list[str]:
-    """Return a human-readable list of ADDED / REMOVED / CHANGED signature
-    lines between ``current`` and ``snapshot`` (empty when they agree).
-    """
-    diff_lines: list[str] = []
-    for cls_spec in sorted(set(current) | set(snapshot)):
-        cur_methods = current.get(cls_spec, {})
-        snap_methods = snapshot.get(cls_spec, {})
-        for m in sorted(set(cur_methods) | set(snap_methods)):
-            cur_sig = cur_methods.get(m)
-            snap_sig = snap_methods.get(m)
-            if cur_sig == snap_sig:
-                continue
-            if snap_sig is None:
-                diff_lines.append(f"  ADDED    {cls_spec}::{m}{cur_sig}")
-            elif cur_sig is None:
-                diff_lines.append(f"  REMOVED  {cls_spec}::{m}{snap_sig}")
-            else:
-                diff_lines.append(
-                    f"  CHANGED  {cls_spec}::{m}\n"
-                    f"    snapshot: {snap_sig}\n"
-                    f"    current : {cur_sig}"
-                )
-    return diff_lines
-
-
 # --------------------------------------------------------------------------- #
-# The 6 checks                                                                 #
+# The 5 checks                                                                 #
 # --------------------------------------------------------------------------- #
 
 
@@ -516,17 +439,21 @@ def check_canonical_mro(strategy_cls: type) -> CheckResult:
         )
 
     if actual == CANONICAL_MRO_TAIL:
+        # Legacy path: a strategy still on the literal v1 4-mixin chain. BP-004
+        # retired those mixins, so a live strategy can no longer import them and
+        # this branch is effectively unreachable — kept only so an old/external
+        # tree validates with a clear message rather than a crash.
         return CheckResult(name, "alias", True,
-                           "matches the canonical 4-mixin chain")
+                           "matches the (retired) canonical 4-mixin chain")
     return CheckResult(
         name, "alias", False,
-        f"{strategy_cls.__name__}: MRO drift from canonical chain",
+        f"{strategy_cls.__name__}: not a composed-service strategy",
         (
-            f"  expected: {list(CANONICAL_MRO_TAIL)}",
-            f"  actual:   {list(actual)}",
-            "See strategies/shared/MIXIN_ORDER.md for the canonical order. If a "
-            "new mixin was added intentionally, update MIXIN_ORDER.md AND "
-            "CANONICAL_MRO_TAIL in nui/sdk/strategy_checks.py in the same PR.",
+            f"  actual MRO tail: {list(actual)}",
+            "Post-BP-004 every strategy must be a composed-service migration: "
+            "inherit the forwarder mixins (strategies/shared/services/forwarders.py) "
+            "and declare `_NTV3_COMPOSED_SERVICES`. The v1 mixin chain was retired "
+            "to /retired — see docs/STRATEGY_AUTHORING_GUIDE.md §6.",
         ),
     )
 
@@ -553,47 +480,6 @@ def check_forbid_unknown_fields(config_cls: type) -> CheckResult:
             "(alongside `frozen=True`), per AUD-035 / W1.T1. A typo or stale "
             "YAML key would otherwise be silently dropped instead of failing "
             "boot loudly with the offending key named.",
-        ),
-    )
-
-
-def check_mixin_signatures(
-    snapshot: dict[str, dict[str, str]],
-    ns_repo: Path = NS_REPO_DEFAULT,
-) -> CheckResult:
-    """Check #5 (fleet-wide) — shared-mixin signatures match the committed snapshot.
-
-    ``snapshot`` is the committed ground truth (load it from
-    ``tests/snapshots/mixin_signatures.json``). An empty snapshot is treated as
-    a failure here (the CLI/gate should surface "no committed snapshot"); the
-    bootstrap-write path stays in the test, not in this pure check.
-    """
-    name = "mixin signature snapshot"
-    if not snapshot:
-        return CheckResult(
-            name, "fleet", False,
-            "no committed shared-mixin signature snapshot found",
-            (
-                "Bootstrap it once via the CI gate "
-                "(tests/test_shared_mixin_signatures.py) and commit the JSON.",
-            ),
-        )
-    current = build_mixin_snapshot(ns_repo)
-    diff_lines = diff_mixin_snapshots(current, snapshot)
-    if not diff_lines:
-        return CheckResult(name, "fleet", True,
-                           f"all {len(SHARED_MIXIN_CLASSES)} shared mixins match the snapshot")
-    return CheckResult(
-        name, "fleet", False,
-        "shared-mixin signature drift detected",
-        tuple(diff_lines)
-        + (
-            "Strategies call these methods by name; renaming or changing a "
-            "signature is a breaking change. If intentional, regenerate the "
-            "snapshot in the same PR that updates the call sites:",
-            "  UPDATE_MIXIN_SIGNATURE_SNAPSHOT=1 python3 -m pytest "
-            "tests/test_shared_mixin_signatures.py",
-            "Otherwise, revert the change.",
         ),
     )
 

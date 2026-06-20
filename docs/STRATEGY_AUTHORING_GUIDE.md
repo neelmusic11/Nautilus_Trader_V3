@@ -170,12 +170,41 @@ class MyAlphaStrategy(
 ```
 
 Rules of the road:
-- The forwarders are **bindings, not behaviour** — they forward to the services, which own the logic. They are the opposite of the deprecated `*_mixin.py` (which BP-004 fences off). The MRO check #3 only forbids the four *deprecated* mixin names, so the forwarders pass.
+- The forwarders are **bindings, not behaviour** — they forward to the services, which own the logic. They are the opposite of the v1 `*_mixin.py` (which BP-004 **retired** — see §6.1). The MRO check #3 only forbids the four retired mixin names, so the forwarders pass.
 - Put the forwarders **before** `Strategy` in the bases. `OrderEventLogForwarder` chains `super().on_order_*`, so the NT base handler still runs.
 - `OrderEventLogForwarder` provides the **12 uniformly-thin** handlers (9 informational + 3 denial-class). It deliberately omits `filled`/`rejected`/`canceled`/`expired` — write those yourself if you hand-handle them (extra logic), or add your own thin `log + super()` shim if you just want the log line. Never let the forwarder AND your override both log the same event (double-log).
 - Omit `RiskGateForwarder` if your strategy doesn't construct `SLGateService` + `DailyPnLKillService` (S6/S11 don't).
 
-> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is now on the **composed-service + forwarder model** above — a freshly-scaffolded strategy inherits the three forwarder mixins and constructs the four services out of the box. The parity-fixture mirror (`tests/migration/_demo_parity_strategy.py`) is migrated too, with a v1-vs-v2 LD-22 gate (`test_demo_forwarder_parity.py`, byte-identical). The deprecated v1 `*_mixin.py` modules remain only as the frozen reference for not-yet-migrated code, and are fenced off by BP-004.
+> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is now on the **composed-service + forwarder model** above — a freshly-scaffolded strategy inherits the three forwarder mixins and constructs the four services out of the box. The parity-fixture mirror (`tests/migration/_demo_parity_strategy.py`) stays live (it backs the demo determinism + harness-failure tests). The v1-vs-v2 LD-22 demo gate and its v1 frozen reference were retired to `NT-V3/retired/` along with the rest of the v1 subsystem (see §6.1).
+
+### 6.1 The v1 mixins are RETIRED — `NT004` blocks new imports (BP-004)
+
+The four v1 mixin modules — `sl_gate_mixin`, `position_metadata_mixin`,
+`order_lifecycle_mixin`, `daily_pnl_kill_mixin` — have been **retired**, not
+merely deprecated. They (plus the 9 frozen v1 parity oracles, the shelved
+S2/S7 strategies, the dead S11 futures duplicate, and the v1-behaviour tests)
+were moved to **`Nautilus_Strategies/retired/`** and **`NT-V3/retired/`** as
+frozen legacy reference. They are off the live import path and off CI. The
+one-time LD-22 parity proof that every migration was byte-faithful is captured
+in `Nautilus_Strategies/retired/FINAL_PARITY_PASS_2026-06-20.txt`.
+
+The CI lint **`NT004`** (`tools/ruff_rules/nt004_no_v1_imports.py`, gated by
+`tests/test_nt004_no_v1_imports.py`) fails the build on any new
+`from strategies.shared.{sl_gate_mixin,position_metadata_mixin,order_lifecycle_mixin,daily_pnl_kill_mixin} import …`.
+New/migrated code uses the composed services + forwarders:
+
+| Retired v1 mixin | v2 replacement |
+|---|---|
+| `SLGateMixin` | `strategies.shared.services.sl_gate_service.SLGateService` (via `RiskGateForwarder`) |
+| `DailyPnLKillMixin` | `strategies.shared.services.daily_pnl_kill_service.DailyPnLKillService` (via `RiskGateForwarder`) |
+| `OrderLifecycleMixin` | `strategies.shared.services.order_log_service.OrderLogService` (via `OrderEventLogForwarder`) |
+| `PositionMetadataMixin` | `strategies.shared.services.position_metadata_service.PositionMetadataService` (via `PositionMetadataForwarder`) |
+
+The `BaseEntryMetadata` dataclass (historically in `position_metadata_mixin`)
+moved to the non-deprecated `strategies.shared.entry_metadata`. As part of the
+retirement, `ntv3 strategy validate` dropped its old check #5 (mixin-signature
+snapshot) — there are no shared mixins left to snapshot — so it now runs **5**
+checks, not 6.
 
 ---
 
