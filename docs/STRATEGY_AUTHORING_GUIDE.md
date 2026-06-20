@@ -1,6 +1,8 @@
 # Strategy Authoring Guide
 
-**Version:** v2 (Phase B) · **Audience:** anyone adding or changing a strategy in the NT-V3 fleet · **Last updated:** 2026-06-08
+**Version:** v2.1 (Phase B+) · **Audience:** anyone adding or changing a strategy in the NT-V3 fleet · **Last updated:** 2026-06-20
+
+> **v2.1 update (BP-003, 2026-06-20).** §6 and §7 are rewritten for the **composed-service + forwarder** model that the B-007 migrations and BP-003 shipped — the four-mixin chain is no longer the authoring target for migrated/new strategies. See §6.
 
 > **What changed from the old way (v1 → v2).** In Phase A, adding a strategy was a four-step manual ritual — `cp` a folder, hand-edit the YAML, hand-write a Compose overlay, `docker compose up`. Every step could fail silently: a typo'd YAML key was simply ignored, a missing overlay meant the container never started, a wrong strategy-id meant two strategies fought over the same database rows. Phase B replaces three of those four steps with the `ntv3` CLI and makes every remaining step **loud-fail**: a mistake stops you at authoring time with a plain-English message, not three days later in production.
 >
@@ -129,28 +131,63 @@ The override block is the YAML's `strategy:` key for most strategies, or `config
 
 ---
 
-## 6. The shared mixin chain (current state in Phase B)
+## 6. Composed services + forwarder mixins (the v2.1 model)
 
-Every fleet strategy composes four shared mixins, in this exact order, ending in NautilusTrader's `Strategy`:
+The four-mixin chain is **deprecated**. Every migrated fleet strategy (B-006 S6; B-007 S1V1C/S11/S5/S1V12/S4/S3/S8) now holds its cross-cutting behaviour by **composition** — four small services constructed in the strategy, not inherited:
 
+| Service (`strategies/shared/services/`) | replaces mixin | what it does |
+|---|---|---|
+| `OrderLogService` | `OrderLifecycleMixin` | structured per-order-event logging |
+| `PositionMetadataService` | `PositionMetadataMixin` | NT-native metadata keyed by `PositionId` |
+| `SLGateService` | `SLGateMixin` | the stop-loss gate stack (G2/REG-V11/…) |
+| `DailyPnLKillService` | `DailyPnLKillMixin` | daily −X% drawdown kill arithmetic |
+
+The strategy constructs the services it needs (the `EntryMetadata` class is strategy-specific, so construction is strategy-local) and declares the migration marker `_NTV3_COMPOSED_SERVICES`.
+
+**The forwarder mixins (BP-003).** Fleet-wide shared code (`fill_handlers.py` / `entry_finalize.py`) and NT's order dispatch call methods on the strategy `self` (`register_pending_entry`, `on_order_submitted`, …). So a migrated strategy still exposes those names — but instead of re-typing the ~40-line delegating-shim block in every strategy, it **inherits the shims** from `strategies/shared/services/forwarders.py`:
+
+```python
+from strategies.shared.services import (
+    OrderEventLogForwarder, PositionMetadataForwarder, RiskGateForwarder,
+    OrderLogService, PositionMetadataService, SLGateService, DailyPnLKillService,
+)
+
+class MyAlphaStrategy(
+    PositionMetadataForwarder,   # 24-member metadata surface → self._pos_meta
+    OrderEventLogForwarder,      # 12 thin order-event handlers → self._order_log
+    RiskGateForwarder,           # SL-gate + daily-kill surface (omit if unused)
+    Strategy,
+):
+    _NTV3_COMPOSED_SERVICES = ("OrderLogService", "PositionMetadataService",
+                               "SLGateService", "DailyPnLKillService")
+
+    def __init__(self, config):
+        super().__init__(config)
+        self._pos_meta = PositionMetadataService(self, MyEntryMetadata)
+        self._sl_gate = SLGateService(strategy=self, cfg=config)        # if used
+        self._daily_kill = DailyPnLKillService(threshold=config.daily_kill_threshold)
+        self._order_log = OrderLogService(strategy_id="")              # re-init in on_start
 ```
-OrderLifecycleMixin → PositionMetadataMixin → SLGateMixin → DailyPnLKillMixin → Strategy
-```
 
-These provide, respectively: order-lifecycle bookkeeping, position metadata persistence, the stop-loss gate, and the daily-PnL kill switch. The MRO-snapshot check (§4, check 3) enforces this order; the mixin-signature check (check 5) freezes their public contracts.
+Rules of the road:
+- The forwarders are **bindings, not behaviour** — they forward to the services, which own the logic. They are the opposite of the deprecated `*_mixin.py` (which BP-004 fences off). The MRO check #3 only forbids the four *deprecated* mixin names, so the forwarders pass.
+- Put the forwarders **before** `Strategy` in the bases. `OrderEventLogForwarder` chains `super().on_order_*`, so the NT base handler still runs.
+- `OrderEventLogForwarder` provides the **12 uniformly-thin** handlers (9 informational + 3 denial-class). It deliberately omits `filled`/`rejected`/`canceled`/`expired` — write those yourself if you hand-handle them (extra logic), or add your own thin `log + super()` shim if you just want the log line. Never let the forwarder AND your override both log the same event (double-log).
+- Omit `RiskGateForwarder` if your strategy doesn't construct `SLGateService` + `DailyPnLKillService` (S6/S11 don't).
 
-> **Forward note.** Phase B.2 replaces this mixin chain with explicit **composed services** (the "0-mixin" model). That migration is gated behind the B.1 mini-acceptance gate and is **not** part of v2. Until B.2 ships, the four-mixin chain above is the current, enforced reality — author against it. When B.2 lands, this section is rewritten for v2.1.
+> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is **still on the deprecated four-mixin chain** — its migration to the forwarder model is a tracked BP-003 follow-up (it must land before BP-004 deprecates the mixins). Until then, a freshly-scaffolded strategy starts on the mixins; convert it to the model above using S5 (`ElliotV5HO_30m_NT.py`) as the worked reference.
 
 ---
 
-## 7. Migrating an existing strategy (Phase B.2 preview)
+## 7. Migrating an existing strategy (the composed-service ceremony)
 
-Migrating a live strategy to the v2 model is a separate, ceremonial process (the B.2 work), summarised here so authors know it exists:
+Migrating a live strategy off the mixins to composed services + forwarders is a ceremonial process (`NT-V3/CLAUDE.md` §4), summarised so authors know it exists:
 
-1. Branch `migrate/<alias>` in `Nautilus_Strategies`.
-2. Generate the migration diff, manually review it, and `validate`.
-3. **Run the parity harness** (`tests/migration/`): the old and new versions of the strategy run against ~30 days of historical data, and every gate decision, entry, exit, and PnL number must match within 1 basis point. If parity fails, the migration does not merge.
-4. Deploy as a `-v2` container on the demo account, soak for one day comparing old vs new, then cut over once equivalence is proven. A `--legacy-on` flag flips back to the old code path instantly if something goes wrong.
+1. Branch `b007-<alias>-composed-service` in `Nautilus_Strategies`. Freeze the pre-migration class verbatim as `_<alias>_v1_frozen.py`.
+2. Replace the mixin inheritance with the forwarder mixins + service construction (§6). Delete the mixin path **in the same PR** (net deletion — rule 4).
+3. **Run the parity harness** (`tests/migration/test_<alias>_parity.py`): the v1-frozen (mixin) and v2 (composed) versions run against historical data, and every gate decision, entry, exit, and PnL number must match (LD-22, ≤1 bp). If parity fails, the migration does not merge.
+4. Update the MRO gate in lockstep (rule 10): `EXPECTED_MROS` in NS `strategies/shared/tests/test_mixin_mro.py` and the `MIGRATED_TO_COMPOSITION` set in NT-V3 `tests/test_mixin_mro_canonical.py`.
+5. Deploy via the bind-mount + sequential restart, confirm `[cmd-lifecycle] installed` + no-deadlock, soak, then sign off.
 
 The parity harness is the non-negotiable gate. Authoring a brand-new strategy (§2) does not need it; *migrating an existing one* does.
 
