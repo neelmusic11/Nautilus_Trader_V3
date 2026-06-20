@@ -175,7 +175,7 @@ Rules of the road:
 - `OrderEventLogForwarder` provides the **12 uniformly-thin** handlers (9 informational + 3 denial-class). It deliberately omits `filled`/`rejected`/`canceled`/`expired` — write those yourself if you hand-handle them (extra logic), or add your own thin `log + super()` shim if you just want the log line. Never let the forwarder AND your override both log the same event (double-log).
 - Omit `RiskGateForwarder` if your strategy doesn't construct `SLGateService` + `DailyPnLKillService` (S6/S11 don't).
 
-> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is **still on the deprecated four-mixin chain** — its migration to the forwarder model is a tracked BP-003 follow-up (it must land before BP-004 deprecates the mixins). Until then, a freshly-scaffolded strategy starts on the mixins; convert it to the model above using S5 (`ElliotV5HO_30m_NT.py`) as the worked reference.
+> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is now on the **composed-service + forwarder model** above — a freshly-scaffolded strategy inherits the three forwarder mixins and constructs the four services out of the box. The parity-fixture mirror (`tests/migration/_demo_parity_strategy.py`) is migrated too, with a v1-vs-v2 LD-22 gate (`test_demo_forwarder_parity.py`, byte-identical). The deprecated v1 `*_mixin.py` modules remain only as the frozen reference for not-yet-migrated code, and are fenced off by BP-004.
 
 ---
 
