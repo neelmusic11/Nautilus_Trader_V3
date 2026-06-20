@@ -51,16 +51,15 @@ if str(NS_REPO) not in sys.path:
 from strategies.shared.validate_yamls import import_from_file  # type: ignore  # noqa: E402
 
 # (module relative path under NS_REPO, class name).
-# 10 strategy Configs + 1 dormant S11 Futures variant + 1 shared
-# NUIBridgeConfig + 1 demo template Config = 13 total. Matches NS-side test
-# exactly.
+# 8 live strategy Configs + 1 shared NUIBridgeConfig + 1 demo template Config
+# = 10 total. (BP-004 retired S2/ZvwapStrategy, S7/VisionDonchianChand, and the
+# dormant S11 Futures variant to Nautilus_Strategies/retired/.) Matches the
+# NS-side mirror exactly.
 COVERAGE_TARGETS: list[tuple[str, str]] = [
     ("strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",
      "VisionDonchianV1C_NTConfig"),
     ("strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py",
      "VisionDonchianV1_2_NTConfig"),
-    ("strategies/S2/S2_ZvwapStrategy_Binance/ZvwapStrategy_NT.py",
-     "ZvwapStrategyConfig"),
     ("strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",
      "MacheteV8bConfig"),
     ("strategies/S4/S4_RalliV1_Binance/core/config.py",
@@ -69,14 +68,10 @@ COVERAGE_TARGETS: list[tuple[str, str]] = [
      "ElliotV5HO_30m_NTConfig"),
     ("strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",
      "AdaptiveTrendV11_NTConfig"),
-    ("strategies/S7/S7_VisionDonchianChand_Binance/VisionDonchianChand_NT.py",
-     "VisionDonchianV1_2_Chand_NTConfig"),
     ("strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",
      "ElliotV5HOConfig"),
     ("strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",
      "Newstrategy4dcaCTL_NTConfig"),
-    ("strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT_Futures.py",
-     "Newstrategy4dcaCTL_NTFuturesConfig"),
     ("strategies/shared/nui_bridge_actor.py",
      "NUIBridgeConfig"),
     # The demo template Config — the seed `ntv3 strategy new` copies. It must
@@ -107,13 +102,13 @@ def test_config_class_sets_forbid_unknown_fields(mod_rel: str, class_name: str) 
 
 
 def test_coverage_target_count_matches_fleet_inventory() -> None:
-    """Sanity: 10 live strategies + 1 dormant S11 Futures + 1 shared
-    NUIBridgeConfig + 1 demo template = 13. If a new Config is added (a new
-    strategy, or a new shared component), this test prompts the developer to
-    add it to COVERAGE_TARGETS in the same PR.
+    """Sanity: 8 live strategies + 1 shared NUIBridgeConfig + 1 demo template
+    = 10 (BP-004 retired S2/S7 + the dormant S11 Futures variant). If a new
+    Config is added (a new strategy, or a new shared component), this test
+    prompts the developer to add it to COVERAGE_TARGETS in the same PR.
     """
-    assert len(COVERAGE_TARGETS) == 13, (
-        f"Expected 13 coverage targets; have {len(COVERAGE_TARGETS)}. "
+    assert len(COVERAGE_TARGETS) == 10, (
+        f"Expected 10 coverage targets; have {len(COVERAGE_TARGETS)}. "
         f"If a new Config was added, append it to COVERAGE_TARGETS in this "
         f"file AND in the NS-side mirror at "
         f"Nautilus_Strategies/tests/test_forbid_unknown_fields_coverage.py."

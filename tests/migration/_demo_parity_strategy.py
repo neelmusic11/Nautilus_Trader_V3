@@ -42,10 +42,11 @@ from nautilus_trader.model.data import Bar
 from nautilus_trader.trading.strategy import Strategy
 
 # BP-003: composed services + service-binding forwarder mixins (the v2 model).
-# Mirrors the live DemoStrategy_NT.py template. The v1 4-mixin reference is frozen
-# in _demo_parity_strategy_v1_frozen.py; test_demo_forwarder_parity.py asserts
-# LD-22 trade-equality between the two.
-from shared.position_metadata_mixin import BaseEntryMetadata
+# Mirrors the live DemoStrategy_NT.py template. This v2 fixture stays live and
+# backs test_demo_strategy_parity.py (self-determinism) + the parity-harness
+# failure-mode tests. (BP-004: the v1-vs-v2 demo gate test_demo_forwarder_parity
+# + its v1 4-mixin frozen reference were retired to NT-V3/retired/.)
+from shared.entry_metadata import BaseEntryMetadata  # BP-004: non-deprecated home
 from shared.services import (
     DailyPnLKillService,
     OrderEventLogForwarder,
