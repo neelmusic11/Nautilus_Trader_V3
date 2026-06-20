@@ -243,7 +243,29 @@ def force_exit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], bod
         trade_row_id = int(trade_id)
         trade_row = _mgr.pg_trades.fetch_trade(sid, trade_row_id)
     except (TypeError, ValueError):
+        # 3G-A: a non-integer tradeid is the NT position id string (the dashboard
+        # sends it when the live_trades PK isn't on the position object). Resolve
+        # it to the integer PK here, in the endpoint, so the downstream lifecycle
+        # resolver — which requires a numeric ref (it rejects non-numeric tradeids
+        # as malformed, 3G-B) — can target it, and pick up the symbol from the row.
         trade_row_id = None
+        nt_pid = str(trade_id or "").strip()
+        if nt_pid:
+            trade_row = _mgr.pg_trades.fetch_trade_by_nt_position_id(sid, nt_pid)
+            if trade_row and trade_row.get("id") is not None:
+                trade_row_id = int(trade_row["id"])
+    # 3G-A: a per-position close must carry a numeric reference downstream. After
+    # the resolution above, trade_row_id is None ONLY when the tradeid was a
+    # non-integer that did not resolve to a live trade. Reject clearly here rather
+    # than enqueue a close the lifecycle resolver would refuse as malformed (3G-B)
+    # — and rather than the older, less specific "missing symbol" 422.
+    if trade_row_id is None:
+        _audit_reject("per-position force_exit rejected: unresolvable position reference")
+        raise HTTPException(
+            404,
+            "That position could not be found — refresh the page and retry, or "
+            "close it on the exchange.",
+        )
     if (
         trade_row
         and trade_row_id is not None
@@ -270,11 +292,13 @@ def force_exit(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], bod
 
     cmd_payload = {
         "symbol": symbol,
-        "tradeid": trade_id,
+        # 3G-A: forward the resolved integer PK (never the raw nt_position_id
+        # string) so the lifecycle resolver gets a numeric ref. After the guard
+        # above, trade_row_id is always a valid PK here.
+        "tradeid": trade_row_id,
         "ordertype": ordertype or "market",
     }
-    if trade_row_id is not None:
-        cmd_payload["trade_row_id"] = trade_row_id
+    cmd_payload["trade_row_id"] = trade_row_id
     if price is not None:
         cmd_payload["price"] = price
     if amount is not None:
