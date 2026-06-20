@@ -145,6 +145,17 @@ A paused strategy **stays paused across a restart** (Phase E.2, on `main`). Both
 
 > Note: a few strategies (S1/S6/S7/S11) also carry a separate *capability* pause flag (`cap_pause_entries`) with its own in-strategy restore logic — distinct from the `paused` state above. After any restart, it's good practice to confirm a strategy's pause state from the dashboard rather than assume.
 
+### 5.1 Kill switch — Halt vs Halt + Flat (M-CL5)
+
+The fleet kill switch has two modes (chosen in the arm dialog, or "Flat now" on the kill banner):
+
+- **Halt** — sets every strategy's RiskEngine to **HALTED** (all new orders denied). Open positions **stay open**, protected by their working stops. Use this to immediately stop all trading without realizing positions.
+- **Halt + Flat** — **market-closes every open position** and blocks new entries. Because a *HALTED* RiskEngine denies *all* order submissions — including the reduce-only close — Halt + Flat first sets each strategy to **REDUCING** (blocks new entries, but allows reduce-only closes) and then issues a fleet-wide **CLOSE_ALL** through the force_exit lifecycle.
+  - **End state is REDUCING, not HALTED.** New entries are blocked and positions are closing; once every strategy is confirmed **flat**, issue a plain **Halt** to move them to HALTED. The dashboard toast and the endpoint response (`next_step`) remind you of this.
+  - A close that cannot execute (e.g. a venue rejection) does **not** report false success — the force_exit command is flagged `manual_action_required`; verify on the venue and re-issue if needed.
+
+> Before M-CL5 the kill-switch endpoint ignored the mode, so "Halt + Flat" silently behaved as plain Halt and **never closed positions**. If you are on an older deploy, do not rely on the kill switch to flatten — close positions explicitly.
+
 ---
 
 ## 6. Rollback
