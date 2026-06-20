@@ -376,7 +376,11 @@ class TestBinanceFuturesExecutionClient:
 
         mass_status = await self.exec_client.generate_mass_status()
 
+        # A mass status is still produced (pre-fix this returned None), and the failed
+        # order-status generator is coalesced to an empty set rather than aborting recon.
         assert mass_status is not None
+        assert mass_status.order_reports == {}
+        assert mass_status.fill_reports == {}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
