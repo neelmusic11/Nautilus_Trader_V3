@@ -542,10 +542,26 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                     # randomly missing when these are specified. We filter on the Nautilus side below.
                     # Explicitly setting limit to the max lookback of 1000, in the future we should
                     # add pagination.
-                    response = await self._http_account.query_all_orders(
-                        symbol=active_symbol,
-                        limit=1_000,
-                    )
+                    try:
+                        response = await self._http_account.query_all_orders(
+                            symbol=active_symbol,
+                            limit=1_000,
+                        )
+                    except msgspec.DecodeError as e:
+                        # NT-V3 resilience patch (mirrors generate_fill_reports): a single
+                        # symbol's allOrders query can return a malformed/empty body (Binance
+                        # testnet returns an empty payload that decodes to a null byte ->
+                        # DecodeError). This generator shares the startup reconciliation
+                        # asyncio.gather with generate_fill_reports, so an unguarded DecodeError
+                        # here aborts execution-state reconciliation for the ENTIRE node just the
+                        # same. Skip this symbol's orders and carry on for the remaining symbols;
+                        # the startup gather (generate_mass_status) is also hardened to tolerate a
+                        # whole-generator failure, and continuous reconciliation re-checks orders.
+                        self._log.warning(
+                            f"Skipping order reports for {active_symbol}: malformed allOrders "
+                            f"response ({e}); continuing reconciliation for remaining symbols",
+                        )
+                        continue
                     binance_orders.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate OrderStatusReport: {e.message}", e)

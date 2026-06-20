@@ -24,6 +24,8 @@ import pytest
 from nautilus_trader.adapters.binance.common.constants import BINANCE_VENUE
 from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
+from nautilus_trader.adapters.binance.common.enums import BinanceOrderSide
+from nautilus_trader.adapters.binance.common.schemas.account import BinanceUserTrade
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.futures.execution import BinanceFuturesExecutionClient
 from nautilus_trader.adapters.binance.futures.providers import BinanceFuturesInstrumentProvider
@@ -263,6 +265,118 @@ class TestBinanceFuturesExecutionClient:
 
         assert reports == []
         assert self.exec_client._http_account.query_user_trades.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_preserves_good_symbol_when_sibling_malformed(
+        self,
+        mocker,
+    ):
+        # The per-symbol skip must be surgical: a malformed response for ONE symbol must not
+        # discard a VALID fill for another. Proves the fix drops only the bad symbol rather
+        # than the whole fill set on any DecodeError.
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT", "BTCUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+
+        good_trade = BinanceUserTrade(
+            commission="0.0005",
+            commissionAsset="USDT",
+            price="2500.00",
+            qty="0.100",
+            symbol="ETHUSDT",
+            id=111,
+            orderId=222,
+            time=1_700_000_000_000,
+            buyer=True,
+            maker=False,
+            side=BinanceOrderSide.BUY,
+            positionSide="LONG",
+        )
+
+        async def _query(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                return [good_trade]
+            raise msgspec.DecodeError("JSON is malformed: invalid character (byte 0)")
+
+        self.exec_client._http_account.query_user_trades = AsyncMock(side_effect=_query)
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1
+        assert reports[0].instrument_id == ETHUSDT_PERP_BINANCE.id
+        assert str(reports[0].trade_id) == "111"
+
+    @pytest.mark.asyncio
+    async def test_generate_order_status_reports_skips_symbol_with_malformed_response(
+        self,
+        mocker,
+    ):
+        # F1: the order-status generator shares the startup reconciliation asyncio.gather with
+        # the fill generator, so an unguarded DecodeError on one symbol's allOrders query aborts
+        # the whole node identically. It must skip the bad symbol and continue for the rest.
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({"ETHUSDT", "BTCUSDT"}, [])),
+        )
+
+        async def _query(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                raise msgspec.DecodeError("JSON is malformed: invalid character (byte 0)")
+            return []
+
+        self.exec_client._http_account.query_all_orders = AsyncMock(side_effect=_query)
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        # Did not raise; the bad symbol was skipped and both symbols were attempted.
+        assert reports == []
+        assert self.exec_client._http_account.query_all_orders.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_tolerates_one_failed_report_generator(
+        self,
+    ):
+        # F3: startup reconciliation must not abort the whole node when a single report
+        # generator raises (e.g. a DecodeError on a malformed venue response). Pre-fix, the
+        # startup asyncio.gather had no return_exceptions=True, so any one generator raising
+        # made generate_mass_status return None -> "Execution state could not be reconciled".
+        # The failed report type must be coalesced to empty and a mass status still produced.
+        self.exec_client.generate_order_status_reports = AsyncMock(
+            side_effect=msgspec.DecodeError("JSON is malformed: invalid character (byte 0)"),
+        )
+        self.exec_client.generate_fill_reports = AsyncMock(return_value=[])
+        self.exec_client.generate_position_status_reports = AsyncMock(return_value=[])
+
+        mass_status = await self.exec_client.generate_mass_status()
+
+        assert mass_status is not None
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
