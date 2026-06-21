@@ -52,6 +52,7 @@ def _client(select_rows=None):
     fake = _FakeConn(select_rows=select_rows)
     c._conn = lambda: fake
     c._fake = fake
+    c._actor = None  # universal-fix cache resolution: no actor → stored id kept
     c.write_audit = lambda **kw: c.__dict__.setdefault("_audits", []).append(kw)
     return c
 
@@ -85,23 +86,27 @@ def _client_conn(conn):
     c.strategy_id = "PROJ"
     c._lock = threading.Lock()
     c._conn = lambda: conn
+    c._actor = None  # universal-fix cache resolution: no actor → stored id kept
     return c
 
 
 # ── resolve_force_exit_targets ──────────────────────────────────────────────
 def test_resolve_all_returns_open_position_ids():
+    # No actor on this client → the universal-fix cache resolution is a no-op and
+    # the stored ids pass through unchanged (the cache-authoritative behaviour has
+    # its own behavioural suite in test_sdk_force_exit_cache_authoritative.py).
     c = _client(select_rows=[
-        {"nt_position_id": "P-1", "symbol": "BTCUSDT"},
-        {"nt_position_id": "P-2", "symbol": "ETHUSDT"},
-        {"nt_position_id": "", "symbol": "XRPUSDT"},     # unmanaged → skipped
+        {"nt_position_id": "P-1", "symbol": "BTCUSDT", "pos_dir": 1},
+        {"nt_position_id": "P-2", "symbol": "ETHUSDT", "pos_dir": 1},
+        {"nt_position_id": "", "symbol": "XRPUSDT", "pos_dir": 1},   # unmanaged → skipped
     ])
     assert c.resolve_force_exit_targets({"tradeid": "all"}) == ["P-1", "P-2"]
 
 
 def test_resolve_all_symbol_filter():
     c = _client(select_rows=[
-        {"nt_position_id": "P-1", "symbol": "BTCUSDT"},
-        {"nt_position_id": "P-2", "symbol": "ETHUSDT"},
+        {"nt_position_id": "P-1", "symbol": "BTCUSDT", "pos_dir": 1},
+        {"nt_position_id": "P-2", "symbol": "ETHUSDT", "pos_dir": -1},
     ])
     assert c.resolve_force_exit_targets({"tradeid": "all", "symbol": "ETHUSDT"}) == ["P-2"]
 
