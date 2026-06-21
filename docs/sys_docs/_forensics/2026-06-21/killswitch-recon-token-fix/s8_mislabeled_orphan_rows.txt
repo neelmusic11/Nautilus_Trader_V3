@@ -1,0 +1,16 @@
+ id |        nt_position_id         | status |     recon_status      | pnl_usdt |            exit_ts            
+----+-------------------------------+--------+-----------------------+----------+-------------------------------
+  2 | S8-ELLIOT-LAUSDT-PERP-1-LONG  | closed | cross_strategy_orphan | -0.22148 | 2026-06-20 10:33:12.282557+00
+  3 | S8-ELLIOT-BCHUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-20 22:07:21.407093+00
+  4 | S8-ELLIOT-ZROUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+  5 | S8-ELLIOT-ONTUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+  6 | S8-ELLIOT-CHZUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+  7 | S8-ELLIOT-XVGUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 07:37:21.406576+00
+  8 | S8-ELLIOT-TUSDT-PERP-1-LONG   | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+  9 | S8-ELLIOT-C98USDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+ 11 | S8-ELLIOT-MEUSDT-PERP-1-LONG  | closed | cross_strategy_orphan |          | 2026-06-21 06:17:21.402811+00
+ 13 | S8-ELLIOT-SUSDT-PERP-1-LONG   | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+ 17 | S8-ELLIOT-BTRUSDT-PERP-3-LONG | closed | cross_strategy_orphan |          | 2026-06-21 10:41:34.234362+00
+ 24 | S8-ELLIOT-ZROUSDT-PERP-1-LONG | closed | cross_strategy_orphan |          | 2026-06-21 15:25:05.130578+00
+(12 rows)
+

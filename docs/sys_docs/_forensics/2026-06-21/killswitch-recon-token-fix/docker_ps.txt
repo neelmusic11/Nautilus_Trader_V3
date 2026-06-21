@@ -1,0 +1,2 @@
+nt-v3-telegram-relay	nt-v3-telegram-relay:latest	Up 2 hours (healthy)
+nt-v3-s8-elliotv5ho-5m	nt-v3-nautilus-runner:latest	Up 5 hours (healthy)
