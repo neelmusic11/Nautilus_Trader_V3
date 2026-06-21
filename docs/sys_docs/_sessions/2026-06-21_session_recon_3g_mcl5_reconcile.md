@@ -286,6 +286,46 @@ a stored position id:
 - **Re-prove note:** after this fix + redeploy, force_exit works on BOTH new and re-adopted
   positions. Until then, a re-prove only passes on a fresh post-restart open.
 
+### 4.2e UNIVERSAL force_exit namespace fix — IMPLEMENTED + 2×2-CLEAN + PR'd (2026-06-21)
+
+The §4.2d spec is now built. **Cross-repo atomic PRs OPEN (not yet merged): NT-V3 #91
+(`fix/universal-forceexit-cache-id`) + NS #56 (`fix/universal-forceexit-cache-id-ns`).** Work done in
+temp worktrees off `origin/main` (`/tmp/ntv3-fe`, `/tmp/ns-fe`).
+
+**Implementation (NT-V3 SDK-only logic; NS = test-only):**
+- `nui/sdk/client.py` `_resolve_live_cache_position_id(instrument_id, closing_side, stored_id)` — FUTURES
+  (`-PERP`) only: returns the OPEN cache position id for `strategy_id=actor.id` whose instrument + side
+  match the close (`SELL`→LONG, `BUY`→SHORT). SPOT keeps `stored_id`. Falls back to `stored_id` on
+  no-actor / NT-import-fail / not-reconciled / 0-or-ambiguous match; an in-session open where the stored
+  id is STILL in the cache short-circuits to it (exact-match no-op). Adapter
+  `_resolve_target_cache_position_id(instrument_id, pos_dir, stored_id)` translates `pos_dir` (1=LONG/-1=
+  SHORT) → closing side.
+- Wired at the TWO SDK touchpoints both close paths route through: **`_submit_close_via_pg`** (resolve
+  right before `actor.submit_order(order, position_id=…)`) + **`resolve_force_exit_targets`** single +
+  `'all'` (the `'all'` SELECT now carries `pos_dir`; resolves the instrument via
+  `_resolve_cached_instrument_id(symbol)` per row). Targets are now the cache ids so they match the
+  PositionClosed event id in `command_projection.project_position_event` AND the 3G-D protective cancel's
+  `cache.position_id(coid)`. **3G-B disambiguation preserved** (matched-closed→[], no-row→ValueError,
+  open-no-pid→RuntimeError, DB-error→propagate).
+- **Touchpoint 4 (NS `hard_floor.resolve_force_exit_target_position_ids`) = confirmed UNNECESSARY:** it is
+  a pure delegate to `nui_client.resolve_force_exit_targets`, and the wiring force_exit handler submits via
+  `submit_force_exit`→`close_position`→`_submit_close_via_pg` — so both SDK fixes propagate to NS with no
+  logic change. The NS PR adds only a **contract test** locking the delegation (CLAUDE.md §5 rule 10).
+- Tests: 13 new behavioural gates `tests/test_sdk_force_exit_cache_authoritative.py` (futures→cache id,
+  spot→stored id, in-session no-op, no/ambiguous-match fallback, side mapping, opposite-side ignored,
+  no-actor, single+all+spot resolve, submit-under-cache-id) + 2 adapted lifecycle-helper tests + the NS
+  contract test. All force_exit/lifecycle suites green.
+
+**§1 2×2 — both rounds MERGE-READY, 0 CRIT / 0 HIGH.** R1 + R2 delegated adversarial (independent
+agents). R2 distrusted R1 and traced the submit↔target↔projection↔3G-D chain through the REAL
+`nui_bridge_actor.py:1424` (PositionClosed carries the venue id) + `command_projection.py:403/510` (exact
+`= ANY(target_position_ids)` match) code → proved **X==Y** (close submits under, targets hold, projection
+completes against the SAME venue PositionId). LOW residuals: F2 pre-existing multi-instrument
+(BTCUSDT/BTCUSDC, spot/perp) ambiguity in `_resolve_cached_instrument_id` — non-divergent (submit + target
+call it identically); R2-2/R2-3 fail-preserving (close-all-instrument-absent and pre-re-tag windows fall
+back to the stored id → denied/skipped close → manual_action, never a false-completion). The human
+checkpoint dispositioned all LOWs defer/accept; operator approved commit+push+PRs + walk-through redeploy.
+
 ### 4.3 Remaining
 - **NS catch-up:** resolve the S8/S3/S4 strategy conflicts with operator input on the intent of the
   uncommitted strategy work (was it deliberate live tuning? does it supersede / get superseded by main's
