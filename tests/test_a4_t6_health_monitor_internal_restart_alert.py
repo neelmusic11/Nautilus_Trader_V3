@@ -169,7 +169,115 @@ def test_regex_requires_supervisor_prefix(hm):
 
 def test_severity_boundary_matches_supervisor_self_exit_threshold():
     src = HM_PATH.read_text()
-    # The supervisor self-exits at m>=3. The alert severity should ladder
-    # from HIGH (m=1 or 2 — operator can still investigate live container)
-    # to CRITICAL (m>=3 — container is about to self-exit).
+    # The supervisor self-exits at m>=3. The alert severity ladders from HIGH
+    # (m=2 — the first genuine re-entry, operator can still investigate the
+    # live container) to CRITICAL (m>=3 — container is about to self-exit).
     assert 'severity = "CRITICAL" if max_m >= 3 else "HIGH"' in src
+
+
+# -- Gate 9: ALERT THRESHOLD — within_60s=1 (clean boot) must NOT alert ------
+# This is the behavioural gate the original suite lacked, which let the
+# false-positive ship: the supervisor logs within_60s=1 on EVERY clean single
+# boot, so alerting at >=1 fired "RX-6 internal restart storm" on every planned
+# restart (e.g. fleet-restart.sh). The threshold is >=2 (the first real re-entry).
+
+class _FakeContainer:
+    def __init__(self, name, log_text):
+        self.name = name
+        self._log_text = log_text
+
+    def logs(self, since=None, tail=None):
+        return self._log_text.encode("utf-8")
+
+
+class _FakeContainers:
+    def __init__(self, containers):
+        self._c = containers
+
+    def list(self, all=False, filters=None):
+        return self._c
+
+
+class _FakeClient:
+    def __init__(self, containers):
+        self.containers = _FakeContainers(containers)
+
+
+def _drive(hm, monkeypatch, within_60s_value):
+    """Run check_strategy_internal_restarts against one container whose logs
+    carry the given within_60s value; return the list of (severity, msg) sent."""
+    sent = []
+    monkeypatch.setattr(
+        hm, "send_telegram",
+        lambda msg, severity=None: sent.append((severity, msg)),
+    )
+    hm._internal_restart_last_alert.clear()  # defeat per-alias cooldown across tests
+    line = (
+        f"2026-06-21 10:14:41 INFO [supervisor] strategy=s6_at_v11_ho_binance_nt "
+        f"on_start_attempt={within_60s_value} within_60s={within_60s_value}"
+    )
+    client = _FakeClient([_FakeContainer("nt-v3-at-v11-ho", line)])
+    hm.check_strategy_internal_restarts(client)
+    return sent
+
+
+def test_clean_single_boot_does_not_alert(hm, monkeypatch):
+    # within_60s=1 is the normal value EVERY clean boot logs → NO alert.
+    assert _drive(hm, monkeypatch, 1) == []
+
+
+def test_first_reentry_alerts_high(hm, monkeypatch):
+    # within_60s=2 is the first genuine re-entry → HIGH alert.
+    sent = _drive(hm, monkeypatch, 2)
+    assert len(sent) == 1
+    assert sent[0][0] == "HIGH"
+    assert "strategy=s6_at_v11_ho_binance_nt" in sent[0][1]
+
+
+def test_storm_alerts_critical(hm, monkeypatch):
+    # within_60s=3 is the self-exit storm → CRITICAL alert.
+    sent = _drive(hm, monkeypatch, 3)
+    assert len(sent) == 1
+    assert sent[0][0] == "CRITICAL"
+
+
+# -- Gate 10: F6 — cooldown must NOT swallow a HIGH→CRITICAL escalation -------
+def _drive_seq(hm, monkeypatch, values):
+    """Run the scan once per within_60s value WITHOUT clearing the cooldown
+    state between calls (so the per-alias cooldown is exercised). Returns the
+    list of (severity, msg) sent across all calls."""
+    sent = []
+    monkeypatch.setattr(
+        hm, "send_telegram",
+        lambda msg, severity=None: sent.append((severity, msg)),
+    )
+    hm._internal_restart_last_alert.clear()
+    for v in values:
+        line = (
+            f"2026-06-21 10:14:41 INFO [supervisor] strategy=s6_at_v11_ho_binance_nt "
+            f"on_start_attempt={v} within_60s={v}"
+        )
+        client = _FakeClient([_FakeContainer("nt-v3-at-v11-ho", line)])
+        hm.check_strategy_internal_restarts(client)
+    return sent
+
+
+def test_high_then_critical_escalation_breaks_cooldown(hm, monkeypatch):
+    # HIGH (within_60s=2) then CRITICAL (within_60s=3) within the cooldown:
+    # both must fire — the operator must learn it escalated to the self-exit storm.
+    sent = _drive_seq(hm, monkeypatch, [2, 3])
+    assert [s for s, _ in sent] == ["HIGH", "CRITICAL"], sent
+
+
+def test_repeated_high_is_suppressed_within_cooldown(hm, monkeypatch):
+    # HIGH then HIGH within cooldown → only the first fires (no escalation,
+    # cooldown holds — no alert spam).
+    sent = _drive_seq(hm, monkeypatch, [2, 2])
+    assert [s for s, _ in sent] == ["HIGH"], sent
+
+
+def test_repeated_critical_is_suppressed_within_cooldown(hm, monkeypatch):
+    # CRITICAL then CRITICAL within cooldown → only the first fires (already
+    # CRITICAL, nothing to escalate to).
+    sent = _drive_seq(hm, monkeypatch, [3, 3])
+    assert [s for s, _ in sent] == ["CRITICAL"], sent

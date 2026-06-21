@@ -360,6 +360,7 @@ def _import_daemon(monkeypatch=None):
 _QUERIES_SPEC = [
     "_trades_available",
     "get_pnl_today",
+    "get_realized_pnl_today_usdt",
     "find_consec_loss_breaches",
     "get_nui_capital_state",
     "get_nui_equity_with_peak",
@@ -374,6 +375,7 @@ def _make_queries_fake() -> MagicMock:
     fake = MagicMock(spec=_QUERIES_SPEC)
     fake._trades_available = MagicMock(return_value=True)
     fake.get_pnl_today = MagicMock(return_value={})
+    fake.get_realized_pnl_today_usdt = MagicMock(return_value={})
     fake.find_consec_loss_breaches = MagicMock(return_value=([], []))
     fake.get_nui_capital_state = MagicMock(return_value={})
     fake.get_nui_equity_with_peak = MagicMock(return_value={})
@@ -405,15 +407,21 @@ def test_check_thresholds_daily_loss_breach_returns_reason(monkeypatch):
     # `_check_thresholds`. Returning a value worse than
     # DAILY_LOSS_THRESHOLD (default -0.05) MUST trip the check.
     fake_queries = MagicMock()
-    fake_queries.get_pnl_today = MagicMock(
-        return_value={"s2_zvwap_binance_nt": -0.20},
+    # Corrected metric (2026-06-21): -200 USDT / 1000 equity = -0.20 breach.
+    fake_queries.get_realized_pnl_today_usdt = MagicMock(
+        return_value={"s2_zvwap_binance_nt": (-200.0, 5, 5)},
     )
     # V3 PG-native consec-loss helper returns no breaches; daily-loss
     # is the lever under test (and returns before consec-losses
     # iterates anyway, but the stub guards against an auto-MagicMock
     # iterator).
     fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
-    fake_queries.get_nui_capital_state = MagicMock(return_value={})
+    fake_queries.get_nui_capital_state = MagicMock(return_value={
+        "s2_zvwap_binance_nt": {
+            "equity": 1000.0, "peak": 1000.0,
+            "initial_equity": 1000.0, "peak_seeded_at": 0.0,
+        },
+    })
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
 
     reason = daemon._check_thresholds()
@@ -472,11 +480,16 @@ def test_check_thresholds_returns_string_type_for_breach(monkeypatch):
     daemon = _import_daemon(monkeypatch)
 
     fake_queries = MagicMock()
-    fake_queries.get_pnl_today = MagicMock(
-        return_value={"s4_ralli_v1_binance_nt": -0.99},  # extreme breach
+    fake_queries.get_realized_pnl_today_usdt = MagicMock(
+        return_value={"s4_ralli_v1_binance_nt": (-990.0, 5, 5)},  # -99% breach
     )
     fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
-    fake_queries.get_nui_capital_state = MagicMock(return_value={})
+    fake_queries.get_nui_capital_state = MagicMock(return_value={
+        "s4_ralli_v1_binance_nt": {
+            "equity": 1000.0, "peak": 1000.0,
+            "initial_equity": 1000.0, "peak_seeded_at": 0.0,
+        },
+    })
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
 
     reason = daemon._check_thresholds()
@@ -1103,8 +1116,8 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
     recorded_writes: list[tuple[str, dict | None]] = []
     recorded_events: list[tuple[str, dict]] = []
 
-    def _record_write(command, payload=None, *, strategy_ids=None):
-        recorded_writes.append((command, payload))
+    def _record_write(command, payload=None, *, strategy_ids=None, ensure_reducible=False):
+        recorded_writes.append((command, payload, ensure_reducible))
         # Mimic the real writer's return shape: count of strategies the
         # command was enqueued for.
         return 10
@@ -1136,11 +1149,13 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
     #    canonical payload. Order matters; the pause must precede the
     #    close so a strategy cannot open a new position in the window.
     assert recorded_writes == [
-        ("PAUSE_ENTRIES", None),
-        ("FORCE_EXIT", {"tradeid": "all"}),
+        ("PAUSE_ENTRIES", None, False),
+        ("FORCE_EXIT", {"tradeid": "all"}, True),
     ], (
-        f"daemon fan-out must enqueue PAUSE_ENTRIES then FORCE_EXIT "
-        f'with {{"tradeid": "all"}}; got {recorded_writes!r}'
+        f"daemon fan-out must enqueue PAUSE_ENTRIES then FORCE_EXIT with "
+        f'{{"tradeid": "all"}} + ensure_reducible=True (Bug 2: route the close '
+        f"through the Phase-15 lifecycle with a reduce-permitting state); "
+        f"got {recorded_writes!r}"
     )
 
     # 2. Cooldown clock must be set so the daemon's next-poll skip is
@@ -1347,7 +1362,7 @@ def test_check_thresholds_pnl_today_failure_logs_with_traceback(
     _isolate_thresholds(monkeypatch, daemon)
 
     fake_queries = _make_queries_fake()
-    fake_queries.get_pnl_today = MagicMock(
+    fake_queries.get_realized_pnl_today_usdt = MagicMock(
         side_effect=RuntimeError("simulated pnl-read failure"),
     )
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
@@ -1375,54 +1390,49 @@ def test_check_thresholds_pnl_today_failure_logs_with_traceback(
 
 
 def test_daily_loss_breach_short_circuits_before_drawdown_setup_runs(monkeypatch):
-    """R1 audit A1 follow-up — this test was originally named
-    ``..._capital_state_failure_does_not_kill_daily_loss`` and was
-    framed as a per-branch isolation lock. The R1 audit (A1) caught
-    that as tautological: the daily-loss breach returns BEFORE the
-    drawdown branch's data source is consulted, so the capital-state
-    side_effect is never reached and the per-branch wrap is not
-    exercised. The test still locks a real invariant — the branch
-    ordering means daily-loss remains authoritative even when drawdown's
-    data source is about to fail — so it stays under an honest name.
-
-    Lock: the daily-loss short-circuit MUST return before
-    ``get_nui_capital_state`` is consulted. The ``side_effect`` exists
-    only as a tripwire to fail loudly if a future refactor reorders
-    the branches.
+    """Ordering lock (updated 2026-06-21). The OLD form asserted daily-loss
+    returns before ``get_nui_capital_state`` is ever consulted — obsolete now
+    that the corrected daily-loss metric legitimately divides realized pnl_usdt
+    by ``initial_equity`` (it reads capital-state too). The REAL invariant that
+    still matters: daily-loss is evaluated FIRST, so a strategy that breaches
+    BOTH daily-loss AND drawdown returns a ``daily_loss`` reason (not a drawdown
+    one) — proving the daily-loss branch short-circuits before the drawdown
+    per-strategy evaluation.
     """
     daemon = _import_daemon(monkeypatch)
     _isolate_thresholds(monkeypatch, daemon)
 
     fake_queries = _make_queries_fake()
-    fake_queries.get_pnl_today = MagicMock(return_value={
-        "s2_zvwap_binance_nt": -0.99,
+    # -990 USDT / 1000 equity = -0.99 daily-loss breach. The SAME capital-state
+    # also describes a drawdown breach (equity 10 far below peak 1000) — if the
+    # branches were reordered, the reason would say "max_drawdown". It must say
+    # daily_loss, proving daily-loss wins.
+    fake_queries.get_realized_pnl_today_usdt = MagicMock(return_value={
+        "s2_zvwap_binance_nt": (-990.0, 5, 5),
     })
-    # R2-H follow-up — the side_effect's only role is to fail loudly
-    # IF a future branch reorder consults capital-state when it
-    # shouldn't. The `assert called is False` below is the actual
-    # ordering lock; the RuntimeError is caught by the per-branch wrap
-    # added in this PR and its message text never reaches an
-    # assertion. A short tripwire signal is enough.
-    fake_queries.get_nui_capital_state = MagicMock(
-        side_effect=RuntimeError("tripwire: drawdown branch consulted unexpectedly"),
-    )
+    fake_queries.get_nui_capital_state = MagicMock(return_value={
+        "s2_zvwap_binance_nt": {
+            "equity": 10.0, "peak": 1000.0,
+            "initial_equity": 1000.0, "peak_seeded_at": 0.0,
+        },
+    })
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
 
     reason = daemon._check_thresholds()
 
     assert reason is not None
-    assert "daily_loss" in reason.lower()
+    assert "daily_loss" in reason.lower(), (
+        f"daily-loss must be evaluated before drawdown; got {reason!r}"
+    )
     assert "s2_zvwap_binance_nt" in reason
-    # R1 audit A1 — lock the ordering invariant. The daily-loss
-    # short-circuit MUST return before drawdown's data source is
-    # consulted. Without this assertion the test is silently relying
-    # on the outer-except swallow rather than the early-return
-    # semantic.
-    assert fake_queries.get_nui_capital_state.called is False, (
-        "daily-loss breach must short-circuit before drawdown's "
-        "`get_nui_capital_state` is consulted. If this assertion "
-        "fires, a future refactor reordered the branches and the "
-        "early-return contract is broken."
+    # The daily-loss branch now legitimately reads capital-state for the
+    # equity baseline; it must NOT have been forced to fall through to the
+    # drawdown evaluation (which would have returned a max_drawdown reason for
+    # this equity=10/peak=1000 state). The daily_loss reason above proves the
+    # short-circuit held.
+    assert "drawdown" not in reason.lower(), (
+        f"daily-loss must short-circuit before the drawdown evaluation; "
+        f"got {reason!r}"
     )
 
 
@@ -1963,4 +1973,83 @@ def test_v2_ast_check_against_current_daemon_source():
         f"{refs!r}. Use V3 PG-native helpers "
         f"(`find_consec_loss_breaches`, etc.) instead. See NT-V3 #45 "
         f"+ TF-F2."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Bug 2 (2026-06-21): autonomous close routes through the Phase-15 lifecycle
+# with ensure_reducible so a paused/HALTED strategy accepts the reduce-only close
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_daemon_force_exit_passes_ensure_reducible(monkeypatch):
+    """Source lock: the autonomous FORCE_EXIT fan-out must set
+    ensure_reducible=True so the strategy's force_exit lifecycle moves a
+    paused/HALTED strategy to REDUCING before the reduce-only close (M-CL5).
+    Without it the close is denied and the kill switch never flattens."""
+    import re
+    src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
+    assert re.search(
+        r'write_command_all_strategies\(\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}\s*,'
+        r'\s*ensure_reducible\s*=\s*True',
+        src,
+    ), "autonomous FORCE_EXIT fan-out must pass ensure_reducible=True"
+
+
+class _CaptureCursor:
+    def __init__(self, store):
+        self.store = store
+    def execute(self, sql, params=()):
+        if "INSERT INTO nui_commands" in sql:
+            # params: (strategy_id, canonical, payload_json, now, corr, idem)
+            self.store["payload_json"] = params[2]
+            self.store["command"] = params[1]
+        self.store.setdefault("_last", sql)
+    def fetchone(self):
+        return (123,)
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+class _CaptureConn:
+    def __init__(self, store): self.store = store
+    def cursor(self): return _CaptureCursor(self.store)
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def _patch_writer(monkeypatch, store):
+    for mod_name in ("commands_writer", "dsn", "command_norm"):
+        monkeypatch.delitem(sys.modules, mod_name, raising=False)
+    cw = importlib.import_module("commands_writer")
+    import contextlib
+    @contextlib.contextmanager
+    def _fake_conn():
+        yield _CaptureConn(store)
+    monkeypatch.setattr(cw, "_pg_conn", _fake_conn)
+    monkeypatch.setattr(cw, "_write_audit", lambda *a, **k: None)
+    monkeypatch.setattr(cw, "_write_command_log", lambda *a, **k: None)
+    return cw
+
+
+def test_write_command_sets_ensure_reducible_when_trusted(monkeypatch):
+    import json
+    store = {}
+    cw = _patch_writer(monkeypatch, store)
+    cw.write_command("s8", "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True)
+    payload = json.loads(store["payload_json"])
+    assert payload.get("ensure_reducible") is True
+    assert store["command"] == "force_exit"  # normalized
+
+
+def test_write_command_strips_forged_ensure_reducible(monkeypatch):
+    """A regular command (ensure_reducible kwarg defaults False) must STRIP any
+    caller-supplied payload flag — a telegram command must never un-HALT a
+    strategy (R3-F1 trust model)."""
+    import json
+    store = {}
+    cw = _patch_writer(monkeypatch, store)
+    cw.write_command("s8", "FORCE_EXIT", {"tradeid": "all", "ensure_reducible": True})
+    payload = json.loads(store["payload_json"])
+    assert "ensure_reducible" not in payload, (
+        "forged ensure_reducible must be stripped when the trusted kwarg is False"
     )
