@@ -253,6 +253,39 @@ architecture docs + tests, S2/S7 docs → `retired/`. Worktree for the port: `/t
 - **Both live checkouts now caught up to main:** NT-V3 `b007` `7574925` (0 behind) + NS
   `phase-15` `29e2f06` (0 behind). RECONCILE COMPLETE.
 
+### 4.2d UNIVERSAL force_exit namespace fix — spec (NT-core compat audit, 2026-06-21)
+
+NT-core audit (agent) verdict: the reconciled fleet is **NT-core-compatible + safe to redeploy**
+(no API drift, clean boot, HEDGING+claims config correct, nautilus_core consistent). BUT the
+redeploy does **not** fully fix 3g force_exit: NT-core re-adopts positions under the **venue**
+PositionId across a restart (in-memory cache, no persistence; `external_order_claims` re-tags
+`strategy_id` not `position_id`), while `live_trades.nt_position_id` keeps the original
+strategy-namespace id → force_exit (which trusts the stored id) is denied ("reduce only would
+increase position"). **Right after any restart EVERY open position is in this broken state.**
+The S8 hedging-pid port fixes only NEW in-session opens. This is a **systemwide** gap (every
+futures strategy, current + future), to be fixed **universally** (operator directive 2026-06-21).
+
+**Universal fix = make force_exit CACHE-AUTHORITATIVE** (the NT cache is the live truth for
+position ids; `live_trades.nt_position_id` is only the *open-time* id and can go stale on
+re-adoption). Implement a shared SDK helper and use it everywhere a force_exit/reduce keys off
+a stored position id:
+- **`nui/sdk/client.py` `_resolve_live_cache_position_id(instrument_id, closing_side, stored_id)`**
+  — for FUTURES (`-PERP`), return the open cache position id for `strategy_id=actor.id` +
+  `instrument_id` whose `side` matches the close (`SELL`→LONG, `BUY`→SHORT); else fall back to
+  `stored_id`. SPOT always keeps `stored_id` (NT cache mis-models spot side — entry SELLs read
+  SHORT; see the existing `is_spot` guard).
+- Apply at **`_submit_close_via_pg:2286`** (the single shared close-submit both `close_position`
+  and `close_all_positions` route through) so the close submits under the LIVE id.
+- Apply in **`resolve_force_exit_targets`** (SDK) + **`hard_floor_stop.resolve_force_exit_target_position_ids`**
+  (NS) so `nui_commands.target_position_ids`, the 3G-D protective-order cancel
+  (`cache.position_id(coid)` match), and the projection-completion (position-flat event carries
+  the cache id) all align on the live cache id.
+- Cross-repo atomic (NT-V3 SDK + NS hard_floor). Full §1 2×2. Behavioural test: a close whose
+  `live_trades.nt_position_id` differs from the cache id submits under the cache id (futures) and
+  keeps the stored id (spot).
+- **Re-prove note:** after this fix + redeploy, force_exit works on BOTH new and re-adopted
+  positions. Until then, a re-prove only passes on a fresh post-restart open.
+
 ### 4.3 Remaining
 - **NS catch-up:** resolve the S8/S3/S4 strategy conflicts with operator input on the intent of the
   uncommitted strategy work (was it deliberate live tuning? does it supersede / get superseded by main's
