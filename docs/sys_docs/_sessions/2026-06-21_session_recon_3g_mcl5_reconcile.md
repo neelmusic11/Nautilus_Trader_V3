@@ -182,11 +182,31 @@ chose: **triage / preserve first, then catch up.**
 - These commits change **no runtime behaviour** — they only record the working tree the bind-mounts
   already serve. The uncommitted-work data-loss risk is now eliminated.
 
-### 4.2 Remaining (catch-up)
-- Merge `origin/main` into each preserved live branch (catch up the 27/24 commits), resolve conflicts
-  (expected in `nui_bridge_actor.py`, `dev_plan/15`, manager files — both sides changed), verify, push.
-- Then rebuild the manager image (3G-A + M-CL5) + redeploy, and run the clean re-prove of 3G-A/B/C/D +
-  the kill-switch flatten against true-main.
+### 4.2 Step done — catch-up merge (merge origin/main into the preserved branches)
+- **NT-V3 `b007-s8-elliot-5m-parity` — ✅ CAUGHT UP.** `git merge origin/main` had a **single** conflict
+  (`dev_plan/15`: the progress banner + §11, where both the live §11 edit and main's M-CL5 update
+  touched it) → resolved to main's authoritative version (M-CL5 ✅, 3g RESOLUTION). Everything else
+  auto-merged (admin.py/notifications/reports live work preserved; recon + M-CL5 from main). Merged
+  manager + SDK files `py_compile` clean. Merge commit **`203a98e`** → pushed. **b007 = 0 behind main,
+  3 ahead** (snapshot + doc + merge). The live NT-V3 checkout now contains main + all live work.
+- **NS `phase-15-command-lifecycle` — ⛔ CATCH-UP BLOCKED (operator-informed resolution needed).**
+  `git merge origin/main` produced **5 conflicts**, including **large content conflicts in live strategy
+  code** that cannot be safely auto-resolved:
+  - `S8/ElliotV5HO_5m_NT.py` — 6 hunks incl. **108- and 81-line** live blocks overlapping main's changes.
+  - `S3/MacheteV8b_NT.py` — 5 hunks incl. **105- and 81-line** live blocks overlapping main's changes.
+  - `S4/strategy_config.yaml` — 1 small hunk.
+  - `S2`/`S7` `*_ARCHITECTURE.md` — file-location conflicts (main **retired** S2/S7 → `retired/…`).
+  - The 100+ line strategy-logic hunks need *operator knowledge of what the uncommitted S8/S3 work was
+    for* (a wrong resolution breaks live trading), so the merge was **aborted** — NS restored to the
+    clean snapshot `9a1540b` (24 behind main, 1 ahead, pushed). **No data lost; nothing broken.**
+
+### 4.3 Remaining
+- **NS catch-up:** resolve the S8/S3/S4 strategy conflicts with operator input on the intent of the
+  uncommitted strategy work (was it deliberate live tuning? does it supersede / get superseded by main's
+  changes?), move the S2/S7 architecture docs to `retired/`, then merge + push.
+- **Redeploy:** once both checkouts are on main+work, rebuild the manager image (3G-A + M-CL5) + the
+  runner image, sequential fleet redeploy, then the clean re-prove of 3G-A/B/C/D + the kill-switch
+  flatten against true-main.
 
 ---
 
