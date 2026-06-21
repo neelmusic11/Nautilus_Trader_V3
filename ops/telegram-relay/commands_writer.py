@@ -114,6 +114,8 @@ def write_command(
     payload:     dict | None = None,
     source:      str = "telegram",
     actor:       str = "",
+    *,
+    ensure_reducible: bool = False,
     **_legacy,                           # tolerate V2 callers passing nui_db=
 ) -> int | None:
     """
@@ -123,11 +125,23 @@ def write_command(
     Returns the new row id on success, None on failure. Audit log + command_log
     rows are written in the same transaction so a relay crash post-INSERT
     leaves a consistent forensic trail.
+
+    ``ensure_reducible`` (2026-06-21, Bug 2) — INTERNAL trusted contract,
+    identical to the manager's ``enqueue_durable_command`` kwarg: when True, sets
+    ``payload['ensure_reducible']`` so the strategy's force_exit lifecycle moves a
+    HALTED/paused strategy to REDUCING before submitting the reduce-only close
+    (M-CL5). Set ONLY by the autonomous kill-switch fan-out — a regular telegram
+    command must NEVER un-HALT a strategy, so any caller-supplied value is
+    STRIPPED first and the flag is re-set iff this trusted kwarg asked (mirrors
+    the manager-side R3-F1 hardening).
     """
     # M-CL1c: normalize the verb (FORCE_EXIT→force_exit etc. — match what the
     # consumers claim) + stamp correlation_id/idempotency_key + lifecycle_state so
     # telegram-issued commands are full lifecycle citizens, not a parallel bypass.
-    payload = payload or {}
+    payload = dict(payload or {})
+    payload.pop("ensure_reducible", None)   # strip any forged value (R3-F1)
+    if ensure_reducible:
+        payload["ensure_reducible"] = True
     canonical = normalize_command(command)
     payload_json = json.dumps(payload)
     now = time.time()
@@ -191,16 +205,22 @@ def write_command_all_strategies(
     command:      str,
     payload:      dict | None = None,
     strategy_ids: list[str] | None = None,
+    *,
+    ensure_reducible: bool = False,
     **_legacy,
 ) -> int:
     """
     Issue the same command to every given strategy_id (or every registered
     strategy if None). Returns the number of rows successfully written.
+
+    ``ensure_reducible`` is forwarded to ``write_command`` (the autonomous
+    kill-switch close-all uses it so a paused/HALTED strategy still accepts the
+    reduce-only close — see ``write_command``).
     """
     targets = strategy_ids if strategy_ids is not None else _get_all_strategy_ids()
     count = 0
     for sid in targets:
-        if write_command(sid, command, payload) is not None:
+        if write_command(sid, command, payload, ensure_reducible=ensure_reducible) is not None:
             count += 1
     return count
 

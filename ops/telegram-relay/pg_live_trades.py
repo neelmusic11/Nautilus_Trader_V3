@@ -228,6 +228,52 @@ def get_pnl_today_for(strategy_id: str) -> float:
     return round(total, 6)
 
 
+def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
+    """Per-strategy REALIZED ``pnl_usdt`` for the current UTC day + data-quality
+    counts, for the CORRECTED daily-loss kill-switch metric.
+
+    Returns ``{strategy_id: (total_pnl_usdt, n_non_null, n_total)}``:
+      * ``total_pnl_usdt`` — SUM of non-NULL ``pnl_usdt`` over today's closed
+        trades (absolute USDT). The daemon divides this by the strategy's
+        ``initial_equity`` to get a true portfolio-loss fraction.
+      * ``n_non_null`` / ``n_total`` — non-NULL vs total closed rows today, so
+        the daemon can apply the SAME >50%-NULL data-quality skip the
+        consec-loss check uses (NULL ``pnl_usdt`` rows are reconciliation /
+        cache-projection artifacts that don't represent real P&L).
+
+    Why this exists (2026-06-21 incident): the legacy daily-loss metric
+    (``get_pnl_today_all``) summed PER-TRADE fractional returns
+    ``Σ(pnl_usdt / (entry_price*qty))``, which is path-dependent on trade COUNT
+    and stake sizing — not a portfolio loss. After a restart, many small / recon
+    closes summed to a spurious ``-5.61%`` (real loss ``-0.05%``) and false-fired
+    the −5% breaker every cooldown. ``get_pnl_today_all`` is retained unchanged
+    for the bot's PnL DISPLAY callers; only the kill-switch DECISION uses this
+    corrected helper. ``SUM`` ignores NULLs in PG, so ``total_pnl_usdt`` already
+    excludes recon-artifact rows; ``COUNT(pnl_usdt)`` counts only non-NULL.
+    """
+    rows = _query(
+        "SELECT strategy_id, "
+        "COUNT(*) AS n_total, "
+        "COUNT(pnl_usdt) AS n_non_null, "
+        "COALESCE(SUM(pnl_usdt), 0.0) AS total_pnl_usdt "
+        "FROM live_trades "
+        "WHERE status='closed' "
+        "AND exit_ts >= date_trunc('day', now() at time zone 'utc') "
+        "GROUP BY strategy_id"
+    )
+    out: dict[str, tuple[float, int, int]] = {}
+    for r in rows:
+        sid = r.get("strategy_id")
+        if not sid:
+            continue
+        out[sid] = (
+            float(r.get("total_pnl_usdt") or 0.0),
+            int(r.get("n_non_null") or 0),
+            int(r.get("n_total") or 0),
+        )
+    return out
+
+
 def get_recent_closed_for(strategy_id: str, limit: int = 3) -> list[dict]:
     """Most-recent closed trades for one strategy."""
     rows = _query(

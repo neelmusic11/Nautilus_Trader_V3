@@ -138,6 +138,24 @@ def test_get_pnl_today_all_threshold_trips_on_real_crisis():
     )
 
 
+def test_get_realized_pnl_today_usdt_all_returns_usdt_and_dq_counts():
+    """The corrected daily-loss source returns absolute USDT + data-quality
+    counts per strategy (NOT per-trade fractions). PG SUM ignores NULLs and
+    COUNT(pnl_usdt) counts only non-NULL, so the daemon can apply equity
+    division + the >50%-NULL guard."""
+    import pg_live_trades
+
+    # Simulates the GROUP BY aggregate rows PG returns.
+    rows = [
+        {"strategy_id": "s8", "n_total": 15, "n_non_null": 6, "total_pnl_usdt": -2.77},
+        {"strategy_id": "x",  "n_total": 5,  "n_non_null": 5, "total_pnl_usdt": -300.0},
+    ]
+    with _mock_query(rows):
+        result = pg_live_trades.get_realized_pnl_today_usdt_all()
+    assert result["s8"] == (-2.77, 6, 15)
+    assert result["x"] == (-300.0, 5, 5)
+
+
 def test_get_pnl_today_for_single_strategy_returns_fraction():
     import pg_live_trades
 
@@ -165,16 +183,12 @@ def test_get_pnl_today_all_zero_stake_handled():
 # ── 2. Daemon-level — fractional input must NOT trip threshold ─────────────
 
 
-def test_kill_switch_does_not_trip_on_minus_1pct_day(monkeypatch):
-    """End-to-end: drive a -1% fractional daily PnL through the daemon's
-    queries layer and assert the daemon does NOT issue a kill.
-
-    This catches the 2026-06-04 incident as a behavioural regression: if
-    a future refactor reintroduces the percent-points scaling on
-    ``get_pnl_today_all``, the daemon's threshold check (``-1.0 < -0.05``)
-    will trip again and this test will fail."""
-    # Import the daemon with module-cache isolation per the existing
-    # test_kill_switch_daemon_force_exit_payload.py pattern.
+def _make_daemon(monkeypatch, *, pnl_usdt_map, capital):
+    """Import the daemon with module-cache isolation and stub its queries layer
+    for the CORRECTED daily-loss metric (2026-06-21). ``pnl_usdt_map`` is
+    ``{sid: (total_pnl_usdt, n_non_null, n_total)}`` (the new
+    get_realized_pnl_today_usdt contract); ``capital`` is
+    ``{sid: {"initial_equity": E, "equity": .., "peak": .., "peak_seeded_at": ..}}``."""
     for mod_name in ("queries", "kill_switch_daemon", "commands_writer", "dsn"):
         monkeypatch.delitem(sys.modules, mod_name, raising=False)
     daemon = importlib.import_module("kill_switch_daemon")
@@ -182,18 +196,15 @@ def test_kill_switch_does_not_trip_on_minus_1pct_day(monkeypatch):
     fake_queries = MagicMock(spec=[
         "_trades_available",
         "get_pnl_today",
+        "get_realized_pnl_today_usdt",
         "find_consec_loss_breaches",
         "get_nui_capital_state",
         "get_nui_equity_with_peak",
     ])
     fake_queries._trades_available = MagicMock(return_value=True)
-    # -1% fractional daily loss for a real strategy — should NOT trip the
-    # -5% (-0.05 fractional) threshold.
-    fake_queries.get_pnl_today = MagicMock(
-        return_value={"s4_ralli_v1_binance_nt": -0.01},
-    )
+    fake_queries.get_realized_pnl_today_usdt = MagicMock(return_value=pnl_usdt_map)
     fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
-    fake_queries.get_nui_capital_state = MagicMock(return_value={})
+    fake_queries.get_nui_capital_state = MagicMock(return_value=capital)
     fake_queries.get_nui_equity_with_peak = MagicMock(return_value={})
 
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
@@ -202,50 +213,85 @@ def test_kill_switch_does_not_trip_on_minus_1pct_day(monkeypatch):
     monkeypatch.setattr(daemon, "CONSEC_LOSSES", 5, raising=True)
     monkeypatch.setattr(daemon, "SEED_GRACE_S", 600, raising=True)
     monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT", 0.10, raising=True)
+    return daemon
 
-    reason = daemon._check_thresholds()
-    assert reason is None, (
-        f"Daemon must not trip on a -1% fractional daily loss against a "
-        f"-5% threshold; got reason={reason!r}. If reason mentions "
-        f"'daily_loss', the units regressed (incident 2026-06-04)."
+
+_EQ = {"equity": 5000.0, "peak": 5000.0, "initial_equity": 5000.0, "peak_seeded_at": None}
+
+
+def test_kill_switch_does_not_trip_on_minus_1pct_day(monkeypatch):
+    """-1% portfolio loss (−50 USDT / 5000 equity) must NOT trip the −5%
+    threshold. Corrected metric: realized pnl_usdt / initial_equity."""
+    daemon = _make_daemon(
+        monkeypatch,
+        pnl_usdt_map={"s4_ralli_v1_binance_nt": (-50.0, 5, 5)},
+        capital={"s4_ralli_v1_binance_nt": dict(_EQ)},
     )
+    reason = daemon._check_thresholds()
+    assert reason is None, f"-1% portfolio loss must not trip; got {reason!r}"
 
 
 def test_kill_switch_trips_on_minus_6pct_day(monkeypatch):
-    """The same code path must still trip when daily PnL genuinely
-    breaches the threshold."""
-    for mod_name in ("queries", "kill_switch_daemon", "commands_writer", "dsn"):
-        monkeypatch.delitem(sys.modules, mod_name, raising=False)
-    daemon = importlib.import_module("kill_switch_daemon")
-
-    fake_queries = MagicMock(spec=[
-        "_trades_available",
-        "get_pnl_today",
-        "find_consec_loss_breaches",
-        "get_nui_capital_state",
-        "get_nui_equity_with_peak",
-    ])
-    fake_queries._trades_available = MagicMock(return_value=True)
-    fake_queries.get_pnl_today = MagicMock(
-        return_value={"s4_ralli_v1_binance_nt": -0.06},
+    """-6% portfolio loss (−300 USDT / 5000 equity) MUST trip the −5% threshold."""
+    daemon = _make_daemon(
+        monkeypatch,
+        pnl_usdt_map={"s4_ralli_v1_binance_nt": (-300.0, 5, 5)},
+        capital={"s4_ralli_v1_binance_nt": dict(_EQ)},
     )
-    fake_queries.find_consec_loss_breaches = MagicMock(return_value=([], []))
-    fake_queries.get_nui_capital_state = MagicMock(return_value={})
-    fake_queries.get_nui_equity_with_peak = MagicMock(return_value={})
-
-    monkeypatch.setitem(sys.modules, "queries", fake_queries)
-    monkeypatch.setattr(daemon, "DAILY_LOSS_THRESHOLD", -0.05, raising=True)
-    monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
-    monkeypatch.setattr(daemon, "CONSEC_LOSSES", 5, raising=True)
-    monkeypatch.setattr(daemon, "SEED_GRACE_S", 600, raising=True)
-    monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT", 0.10, raising=True)
-
     reason = daemon._check_thresholds()
-    assert reason is not None, (
-        "Daemon must trip on a -6% fractional daily loss against a -5% threshold"
-    )
-    assert "daily_loss" in reason, reason
+    assert reason is not None and "daily_loss" in reason, reason
     assert "s4_ralli_v1_binance_nt" in reason, reason
+
+
+def test_daily_loss_no_false_trip_on_recon_artifacts(monkeypatch):
+    """THE 2026-06-21 INCIDENT, locked as a regression. After a restart S8 had
+    15 closed rows today, 9 with NULL pnl (recon artifacts), real realized loss
+    −2.77 USDT on ~5000 equity (−0.055%). The OLD metric Σ(pnl/stake) read
+    −5.61% and false-fired the −5% breaker hourly. The corrected metric +
+    NULL-guard must NOT trip."""
+    daemon = _make_daemon(
+        monkeypatch,
+        # 6 of 15 rows non-NULL → NOT majority-NULL (passes the guard); real loss
+        # −2.77 USDT / 5000 = −0.055% — nowhere near −5%.
+        pnl_usdt_map={"s8_elliotv5ho_5m_binance_nt": (-2.77, 6, 15)},
+        capital={"s8_elliotv5ho_5m_binance_nt": dict(_EQ)},
+    )
+    reason = daemon._check_thresholds()
+    assert reason is None, (
+        f"The 2026-06-21 recon-artifact day (real −0.055%) must NOT trip the "
+        f"−5% breaker; got {reason!r}. If this fires, the per-trade-fraction "
+        f"metric regressed."
+    )
+
+
+def test_daily_loss_skips_when_mostly_null_pnl(monkeypatch):
+    """Data-quality guard (mirrors consec-loss): a strategy whose today's closes
+    are >50% NULL pnl_usdt is SKIPPED, even if the few non-NULL rows look bad —
+    too sparse to trust (recon closes)."""
+    daemon = _make_daemon(
+        monkeypatch,
+        # 1 of 10 non-NULL, and that one is a big loss — but 90% NULL → skip,
+        # don't trip on sparse/recon data.
+        pnl_usdt_map={"s8_elliotv5ho_5m_binance_nt": (-400.0, 1, 10)},
+        capital={"s8_elliotv5ho_5m_binance_nt": dict(_EQ)},
+    )
+    reason = daemon._check_thresholds()
+    assert reason is None, f"Mostly-NULL day must be skipped, not tripped; got {reason!r}"
+
+
+def test_daily_loss_skips_when_no_equity_baseline(monkeypatch):
+    """No initial_equity baseline (post-reconcile / unseeded) → SKIP rather than
+    divide by a bad denominator (fail-safe, same posture as drawdown's unseeded
+    skip)."""
+    daemon = _make_daemon(
+        monkeypatch,
+        pnl_usdt_map={"s8_elliotv5ho_5m_binance_nt": (-400.0, 5, 5)},
+        capital={"s8_elliotv5ho_5m_binance_nt":
+                 {"equity": 5000.0, "peak": 5000.0,
+                  "initial_equity": None, "peak_seeded_at": None}},
+    )
+    reason = daemon._check_thresholds()
+    assert reason is None, f"No equity baseline must skip daily-loss; got {reason!r}"
 
 
 # ── 3. AST regression — no `* 100.0` multiplier next to pnl_usdt / stake ──

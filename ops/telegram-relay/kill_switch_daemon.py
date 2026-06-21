@@ -204,8 +204,16 @@ async def _fire_kill_switch(
         # `"missing tradeid"` refusals on every strategy that uses the
         # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
         # incident report. The canonical form is now the only form.
+        # Bug 2 fix (2026-06-21): route the autonomous close through the SAME
+        # canonical force_exit lifecycle the dashboard uses (write_command
+        # normalizes FORCE_EXIT→force_exit + stamps lifecycle_state/NOTIFY so the
+        # strategy's Phase-15 bridge picks it up and actually closes — the old
+        # path left the close un-executed). `ensure_reducible=True` moves a
+        # paused/HALTED strategy to REDUCING first so the reduce-only close is
+        # not denied (M-CL5). This is the trusted autonomous-safety call site —
+        # the only place that may set the flag.
         force_exit = cw.write_command_all_strategies(
-            "FORCE_EXIT", {"tradeid": "all"},
+            "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True,
         )
         return pause, force_exit
 
@@ -301,8 +309,16 @@ def _check_thresholds() -> str | None:
         # frequency today is ~zero; keep the wrap as defense-in-depth
         # so a future regression surfaces here instead of recreating
         # NT-V3 #45's invisibility class.
+        # Corrected metric (2026-06-21 incident fix). The daily loss is a TRUE
+        # portfolio loss: today's realized pnl_usdt / initial_equity — NOT the
+        # old Σ(pnl_usdt/stake) per-trade-fraction sum, which is path-dependent
+        # on trade count + stake sizing and false-fired the −5% breaker on many
+        # small / reconciliation closes after a restart (real loss was −0.05%,
+        # the metric read −5.61%, and it re-fired every cooldown). Plus the
+        # same >50%-NULL data-quality guard the consec-loss check already uses
+        # (NULL pnl_usdt = recon / cache-projection rows that aren't real P&L).
         try:
-            pnl_today = q.get_pnl_today()
+            pnl_today_usdt = q.get_realized_pnl_today_usdt()
         except Exception:
             log.exception(
                 "[kill_switch] Daily-loss check pnl-read raised; daily-loss "
@@ -310,10 +326,51 @@ def _check_thresholds() -> str | None:
                 "run. Investigate the traceback for the underlying cause "
                 "(typically a PG-read failure)."
             )
-            pnl_today = {}
-        for sid, pnl in pnl_today.items():
-            if pnl < DAILY_LOSS_THRESHOLD:
-                return f"daily_loss {pnl:.2%} < {DAILY_LOSS_THRESHOLD:.0%} (strategy: {sid})"
+            pnl_today_usdt = {}
+        # initial_equity baseline — independent capital-state read so a failure
+        # here isolates to the daily-loss branch (per-branch isolation, matching
+        # the drawdown branch below).
+        dl_cap: dict = {}
+        if pnl_today_usdt:
+            try:
+                dl_cap = q.get_nui_capital_state()
+            except Exception:
+                log.exception(
+                    "[kill_switch] Daily-loss check capital-state read raised; "
+                    "daily-loss branch SKIPPED this cycle (no equity baseline). "
+                    "Consec-loss and drawdown still run."
+                )
+                dl_cap = {}
+        for sid, (total_usdt, n_non_null, n_total) in pnl_today_usdt.items():
+            # Data-quality guard: skip a strategy whose today's closes are mostly
+            # NULL pnl_usdt (recon artifacts) — too sparse to trust, exactly as
+            # the consec-loss check does. Fail-safe = do NOT trip on bad data.
+            if n_total > 0 and n_non_null * 2 < n_total:
+                log.warning(
+                    "[kill_switch] %s: daily-loss check SKIPPED this cycle — "
+                    "%s of %s closed rows today have NULL pnl_usdt (likely "
+                    "reconciliation closes that don't represent real P&L). The "
+                    "kill-switch cannot evaluate daily loss for this strategy "
+                    "until the close path writes PnL.",
+                    sid, n_total - n_non_null, n_total,
+                )
+                continue
+            if n_non_null == 0:
+                continue  # nothing real closed today
+            initial = (dl_cap.get(sid) or {}).get("initial_equity")
+            if not initial or float(initial) <= 0:
+                # No trustworthy equity baseline (post-reconcile / unseeded) →
+                # skip rather than divide by a bad denominator. Drawdown's
+                # peak-unseeded skip uses the same fail-safe posture.
+                log.warning(
+                    "[kill_switch] %s: daily-loss check SKIPPED this cycle — no "
+                    "initial_equity baseline to compute a portfolio loss %%.",
+                    sid,
+                )
+                continue
+            frac = float(total_usdt) / float(initial)
+            if frac < DAILY_LOSS_THRESHOLD:
+                return f"daily_loss {frac:.2%} < {DAILY_LOSS_THRESHOLD:.0%} (strategy: {sid})"
 
         # ── 2. Consecutive losses ──────────────────────────────────────────────
         # V3 PG-native (closes NT-V3 #45). The previous V2 SQLite-era
