@@ -1102,7 +1102,7 @@ This section specifies acceptance criteria for each concern, where the implement
   - KPI-B > 5 firing families → on-call page.
   - KPI-C > 25% remediation ratio → weekly-digest alert (not on-call).
   - KPI-D > 7d time-to-first-stable-trade → weekly-digest alert.
-  - `strategy_internal_restarts_total` non-zero in any 1h window → on-call page (per RX-6).
+  - `on_start` re-entry (`within_60s ≥ 2`) in a 60s window → on-call page (per RX-6; a clean single boot logs `=1` and does not page).
   - `sidecar_active_clients == 0` for > 60s → on-call page (sidecar SPOF).
 - **Implementation lands in:** Sidecar metrics inside §4.5.2 A4.T2 acceptance; CLI metrics inside §5.1.2 B1.T2 acceptance; CI-gate metrics ride on existing A1.T4..T7; alerting rules ship with `OPS_RUNBOOK_v2.md` (§10.6.4 / A4.T7).
 - **Residual budget:** ~0.5 dev-day inside A4.T2 (sidecar metrics + Grafana panel scaffold) + ~0.5 dev-day inside B1.T2 (CLI metrics). Embedded.
@@ -1182,7 +1182,7 @@ Top risks per phase + cross-cutting. Each with mitigation. Cross-references the 
 | RX-3 | **Mock/prod divergence in CI** (testcontainers vs live PG) | LOW | Per LD-33, real PG via `testcontainers-python` for all integration tests; no mocks for DB-touching code. |
 | RX-4 | **Repo-sync drift between NT-V3 + Nautilus_Strategies** (`feedback_keep_repos_synced.md`) | MED | Per `feedback_strategies_separate_repo.md` — edit in source + rsync + commit in both repos; CI test asserts cross-repo agreement (already part of LD-18 (b) strategy_id 5-source). |
 | RX-5 | **CLI/sidecar security posture undefined** (IMP-2) | MED | §11 IMP-2 specifies: CLI auth model (Argon2 + per-action role); sidecar TLS + mutual cert auth; on-call runbook v2 updated before each new component reaches production; host capacity baseline established pre-Phase-A. |
-| **RX-6** | **In-container supervisor masks crash loops from Docker** (IMP-4 / `00_journey_today.md §1 NB`) | HIGH | A4.T6 wraps `Strategy.on_start` to exit container after 3 failures in 60s + increment `strategy_internal_restarts_total{strategy=...}` Prometheus counter. Health-monitor alerts on counter non-zero in any 1h window. |
+| **RX-6** | **In-container supervisor masks crash loops from Docker** (IMP-4 / `00_journey_today.md §1 NB`) | HIGH | A4.T6 wraps `Strategy.on_start` to exit container after 3 failures in 60s + increment `strategy_internal_restarts_total{strategy=...}` Prometheus counter. Health-monitor alerts on a genuine re-entry (`within_60s ≥ 2`; a clean single boot logs `=1` and does NOT alert — refined 2026-06-21 from the original `≥1` threshold, which false-paged on every planned restart). |
 
 ### 11.5 Things NOT to do (per `01_complexity_inventory.md §5.C` "ESSENTIAL items most often mistaken for accidental")
 
