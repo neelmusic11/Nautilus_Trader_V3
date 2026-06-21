@@ -1,0 +1,8 @@
+apply_pg_cluster_config.sh
+fleet-restart.sh
+init-db.sh
+migrate-pgbackrest-role-least-privilege.sql
+migrate-v2-data.sh
+rearm-carried-table-column-diff.sh
+rearm-infra.sh
+sync_schema_migrations_checksums.sh

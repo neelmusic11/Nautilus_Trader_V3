@@ -1,0 +1,2 @@
+2|force_exit|done|completed|{S8-ELLIOT-LAUSDT-PERP-1-LONG}|1781951359.1539593
+1|force_exit|done|completed||1781951162.1762497

@@ -1,0 +1,2 @@
+229:[1m2026-06-07T19:21:16.845959880Z[0m [92m[INFO] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: 9SZl...5G2a[0m
+6792:[1m2026-06-08T02:28:45.142321807Z[0m [1;31m[ERROR] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m

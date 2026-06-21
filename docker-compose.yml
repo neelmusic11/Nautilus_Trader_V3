@@ -239,6 +239,11 @@ services:
       #    a host bind-mount.
       context: .
       dockerfile: nui/manager/Dockerfile
+      args:
+        NTV3_BUILD_COMMIT: ${NTV3_BUILD_COMMIT:-unknown}
+        NTV3_BUILD_BRANCH: ${NTV3_BUILD_BRANCH:-unknown}
+        NTV3_BUILD_DATE: ${NTV3_BUILD_DATE:-unknown}
+        NTV3_BUILD_SOURCE: ${NTV3_BUILD_SOURCE:-local}
     image: nt-v3-manager:latest
     container_name: nt-v3-manager
     restart: unless-stopped

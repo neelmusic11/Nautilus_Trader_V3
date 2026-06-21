@@ -1,0 +1,2 @@
+230:RuntimeError(Request userDataStream.start failed: Invalid account.)
+246:[1m2026-06-09T03:50:48.449154283Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m

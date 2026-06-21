@@ -25,6 +25,17 @@ RUN npm run build
 
 # ── Stage 2: Python runtime ──────────────────────────────────────────────────
 FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS base
+ARG NTV3_BUILD_COMMIT=unknown
+ARG NTV3_BUILD_BRANCH=unknown
+ARG NTV3_BUILD_DATE=unknown
+ARG NTV3_BUILD_SOURCE=local
+
+LABEL org.opencontainers.image.title="nt-v3-manager" \
+      org.opencontainers.image.description="NT-V3 manager dashboard and API" \
+      org.opencontainers.image.revision="${NTV3_BUILD_COMMIT}" \
+      org.opencontainers.image.created="${NTV3_BUILD_DATE}" \
+      org.opencontainers.image.source="${NTV3_BUILD_SOURCE}" \
+      ntv3.build.branch="${NTV3_BUILD_BRANCH}"
 
 WORKDIR /app
 
@@ -78,6 +89,11 @@ ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV ALEMBIC_CONFIG_PATH=/app/alembic/alembic.ini
+ENV NTV3_COMPONENT=manager
+ENV NTV3_IMAGE=nt-v3-manager:latest
+ENV NTV3_BUILD_COMMIT=${NTV3_BUILD_COMMIT}
+ENV NTV3_BUILD_BRANCH=${NTV3_BUILD_BRANCH}
+ENV NTV3_BUILD_DATE=${NTV3_BUILD_DATE}
 
 EXPOSE 8095
 

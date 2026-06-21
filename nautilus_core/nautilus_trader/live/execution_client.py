@@ -487,15 +487,38 @@ class LiveExecutionClient(ExecutionClient):
         )
 
         try:
+            # NT-V3 resilience patch: gather with return_exceptions=True so that a single
+            # report generator failing (e.g. a malformed/empty venue response that raises on
+            # decode -- observed as DecodeError on Binance testnet) does NOT abort startup
+            # reconciliation for the whole node. Previously any one generator raising returned
+            # None here -> "Execution state could not be reconciled" -> on_start never ran. The
+            # continuous reconciliation loop already gathers with return_exceptions=True; this
+            # brings startup reconciliation in line with it. A failed generator is coalesced to
+            # an empty report set and logged loudly; the remaining report types still reconcile.
             reports = await asyncio.gather(
                 self.generate_order_status_reports(order_status_command),
                 self.generate_fill_reports(fill_reports_command),
                 self.generate_position_status_reports(position_status_command),
+                return_exceptions=True,
             )
 
-            mass_status.add_order_reports(reports=reports[0])
-            mass_status.add_fill_reports(reports=reports[1])
-            mass_status.add_position_reports(reports=reports[2])
+            report_kinds = ("order status", "fill", "position status")
+            coalesced: list = []
+            for kind, result in zip(report_kinds, reports, strict=True):
+                if isinstance(result, BaseException):
+                    if isinstance(result, asyncio.CancelledError):
+                        raise result  # Preserve cancellation semantics
+                    self._log.error(
+                        f"Could not generate {kind} reports during reconciliation: "
+                        f"{result!r}; continuing with an empty {kind} report set",
+                    )
+                    coalesced.append([])
+                else:
+                    coalesced.append(result)
+
+            mass_status.add_order_reports(reports=coalesced[0])
+            mass_status.add_fill_reports(reports=coalesced[1])
+            mass_status.add_position_reports(reports=coalesced[2])
 
             self.reconciliation_active = False
 

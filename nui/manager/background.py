@@ -160,10 +160,15 @@ def _reap_stale_pg_commands() -> None:
 def _start_background_threads() -> None:
     from nui.manager import manager as _mgr
     try:
-        from notifications import start_notification_dispatcher
-        start_notification_dispatcher()
+        from .notifications import start_notification_dispatcher
     except ImportError:
-        log.warning("notifications.py not found — Telegram/Discord alerts disabled")
+        try:
+            from notifications import start_notification_dispatcher  # type: ignore
+        except ImportError:
+            log.warning("notifications.py not found — Telegram/Discord alerts disabled")
+            start_notification_dispatcher = None
+    if start_notification_dispatcher is not None:
+        start_notification_dispatcher()
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
     threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
     threading.Thread(target=_mgr._run_command_reaper,  daemon=True, name="cmd-reaper").start()

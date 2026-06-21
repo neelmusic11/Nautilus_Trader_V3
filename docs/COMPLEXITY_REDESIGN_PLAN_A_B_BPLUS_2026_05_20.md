@@ -1,5 +1,7 @@
 # NT-V3 Complexity Redesign Plan — A → B → B+ → D (Phase C Deferred)
 
+> **⛔ SUPERSEDED 2026-06-11 — this file is now a frozen forensic reference.** The canonical, self-contained development plan is **`docs/NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md`**, which carries this document verbatim as its PART 4 and layers the current discipline, blackout operating state (LD-RD-1), per-strategy baseline policy (LD-RD-2), Milestone 0/Re-Arm, and expanded scope (Track 1/2/3, `-1109` cap, Phase G) on top. Do NOT execute from this file; read it only for full phase detail and the LD ledger. On any conflict the canonical doc's active layer wins.
+
 **Date:** 2026-05-20 (original) · **2026-06-04 revision:** reclassified the B.0 safety-first-boot endeavour as **Phase D** (see banner below).
 **Author:** Integration of 11-round Q&A + verified audit + lifecycle complexity analysis + endpoint analysis + plan audit
 **Status:** AUTHORITATIVE. This is the canonical execution plan. Supersedes `COMPLEXITY_REDESIGN_PLAN_2026_05_20.md` (which committed to full A→B→C; deferred per `lifecycle_complexity_2026_05_20/08_phase_b_endpoint_analysis.md`).
@@ -20,6 +22,80 @@ Two structural changes to the original A → B → B+ plan, ratified by the oper
 2. **B.2 composition collapse no longer transitively gated on per-strategy safety-first-boot migrations.** The original LD-21 ordering was an authorial preference, not a correctness requirement. Composition mechanics are independent of safety-first-boot. B.2/B.3 ship against the current per-strategy boot path; the safety-first-boot retrofits apply later in Phase D.
 
 Sub-task naming preserves historical IDs (B.0, B.0.1, B.0.2.S*, etc.) for git-history continuity; the WORK belongs to Phase D from 2026-06-04 onward.
+
+---
+
+## 2026-06-06 plan update (READ FIRST) — Phase E added as parallel workstream
+
+One structural addition to the A → B → B+ → D plan, ratified by the operator on 2026-06-06:
+
+**Phase E — Chronic Zero-Trades Resolution.** New parallel workstream resolving a 4-layer root-cause stack discovered during P7-K session 4 (2026-06-06): 6 of 10 fleet strategies (S6 ATV11, S1V1C, S1V1_2, S2 ZVWAP, S7 VisionDonchand, S8 Elliot 5m) have never produced a live trade since first deployment. Investigation revealed not a single bug but the 4-layer stack of PG `candles` history depth (~6 months vs strategy filters requiring 12 months), in-memory `_paused` flag from kill_switch_daemon with no persistence, fleet-wide Binance `-1003` rate-limit on shared IP, and per-strategy gates (S8 G1 BTC-bull, S6 calibration thresholds, etc.).
+
+Phase E is sequenced as a **parallel workstream** — independent of A/B/B+/D and of Tracks 1 (P7-*) + 2 (per-strategy adversarial audits). No gating dependencies in either direction. See §7.6 below for the sub-phase breakdown + memory `project_phase_e_chronic_zero_trades.md` for the canonical Phase E doc.
+
+Updated phase view: A (signed off) → B (in flight) → B+ (gated on B) → D (gated on B+); Phase E + Track 1 + Track 2 all parallel.
+
+---
+
+## 2026-06-08 GitHub audit reconciliation (READ FIRST)
+
+Audit scope: this file is `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`. On the current branch ancestry it was added by commit `8dcbae92e2f9273dcd1253f62818c4dbcdbe8f7e` (`feat: Phase A.1+A.2 redesign closure + ops hardening (25 commits, 223 files) (#5)`, 2026-05-30 22:07:22 +0400). The user-provided discovery command with `--follow` and multiple pathspecs fails because Git requires exactly one pathspec for `--follow`; this audit used the same intent by resolving the exact file path first and then following that path.
+
+Full post-creation diff artifacts were generated for all 37 local commits in `8dcbae92..HEAD` under `/tmp/complexity_full_diffs/<commit>.diff` and `/tmp/complexity_full_diffs/<commit>.stat` (27,999 total diff lines). After a 2026-06-09 `git fetch --prune origin`, GitHub `origin/main` contains 36 of those commits through `072d846`; `77408b0` is single-parent local branch evidence only and is not on any refreshed remote-tracking branch. The companion audit log is `docs/COMPLEXITY_AUDIT_LOG.md`.
+
+Re-audit notes from 2026-06-09:
+
+- `git rev-list --count --merges 8dcbae92..HEAD` returns `0`; every audited NT-V3 commit is single-parent. PR numbers in commit subjects are GitHub PR references, not merge commits.
+- Three hashes mentioned in original plan prose are external to this NT-V3 repository and cannot be verified from this repo alone: `298b8cf`, `4197a30`, and `9bea785`.
+- Automated `file:line` validation found the new audit evidence resolves, while some original forward-looking plan citations are now stale by implementation or sample-only by design (for example old `nui/manager/manager.py:2852` and sample `strategies/S12/...` paths). Those stale original citations are not used as DONE evidence in this audit table.
+
+Status rules used below:
+
+- `[DONE]` means committed code or committed documentation evidence exists. Uncommitted working-tree edits do not count as done.
+- `[PARTIAL]` means some committed evidence exists but the exact plan item is incomplete, superseded, operator-gated, or partly only in the working tree.
+- `[REMAINING]` means no committed implementation evidence was found in the audited range/current committed code.
+- `[EXTERNAL]` means the change shipped in parallel to the complexity redesign and is documented by another design/audit/runbook file. These changes are listed in §19.
+
+| Item | Audit status |
+|---|---|
+| W1.T1 `forbid_unknown_fields=True` | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_forbid_unknown_fields_coverage.py:95` validates fleet coverage; `tests/test_forbid_unknown_fields_coverage.py:109` requires the live gate. |
+| W1.T2 setup-host-dirs autodiscovery + chown | `[PARTIAL — commits: 7610f8f, local-only 77408b0]` Strategy-overlay autodiscovery is committed in `7610f8f` via `scripts/setup-host-dirs.sh:76` and `scripts/setup-host-dirs.sh:82`. The data-updater crash-loop mitigation has committed best-effort logging in local-only `77408b0` via `ops/binance-data-updater/scripts/binance_data_refresh_loop.sh:36` and `ops/binance-data-updater/scripts/binance_data_refresh_loop.sh:49`, but the host-dir provisioning fix is still working-tree-only at `scripts/setup-host-dirs.sh:58` and `tests/test_setup_host_dirs.py:17`; under the audit rules it remains partial until committed and pushed/merged. |
+| W1.T3 telegram-relay metadata reroute | `[DONE — commit: 8dcbae92]` Evidence: metadata/schema reroute gates are represented by `tests/test_telegram_strategy_config_nonsparse.py` and migration evidence in `postgres/init/39_aud009_backfill_strategy_config_metadata.sql`; Phase A digest records the item as part of Phase A closeout. |
+| A1.T4 strategy_id agreement gate | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_w_strategy_id_agreement.py:55` and `tests/test_w_strategy_id_agreement.py:62` enforce agreement. |
+| A1.T5 GATE_REGISTRY uniformity gate | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_w_gate_registry_uniformity.py:71`, `tests/test_w_gate_registry_uniformity.py:80`, and `tests/test_w_gate_registry_uniformity.py:94` enforce the registry/YAML relationship. |
+| A1.T6 mixin MRO + signature snapshot gate | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_mixin_mro_canonical.py:83`, `tests/test_mixin_mro_canonical.py:125`, `tests/test_shared_mixin_signatures.py:74`, and `tests/test_shared_mixin_signatures.py:107`. |
+| A1.T7 `forbid_unknown_fields` CI gate | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_forbid_unknown_fields_coverage.py:95` and `tests/test_forbid_unknown_fields_coverage.py:109`. |
+| A1.T8 KPI instrumentation | `[DONE — commit: 8dcbae92 + b41102b]` Evidence: KPI scripts live under `scripts/kpi/`; KPI-D baseline digest shipped in `b41102b` and is documented at `docs/digests/digest_2026_05_30.md`. |
+| A2.T1 orphan tree deletion | `[DONE — commit: 8dcbae92]` Evidence: `tests/test_no_orphan_imports.py:57` and `tests/test_no_orphan_imports.py:84` enforce no orphan imports. |
+| A2.T2 canonical DSN resolver | `[DONE — commit: 8dcbae92]` Evidence: `nui/sdk/dsn.py:56`, `nui/sdk/dsn.py:67`, `nui/sdk/dsn.py:95`, `tests/test_dsn_resolver.py:80`, and `tests/test_dsn_resolver_drift.py:39`. |
+| A2.T3 Alembic + ledger | `[PARTIAL — commit: 8dcbae92]` Evidence: `nui/manager/db.py:237` implements the boot assertion and `tests/test_schema_migrations_drift.py:67` gates drift. Gap: later PostgreSQL audit finds migration 36 missing a ledger row at `postgres/audits/PG_AUDIT_01_2026-06-07.md:271`, so the original ledger goal is not fully closed. |
+| A3.T1 manager carve into routers | `[DONE — commits: 5ab35fe, 39c1fc4, 27849d2, e4aaa42]` Evidence: router includes in `nui/manager/manager.py:655`, `nui/manager/manager.py:665`, `nui/manager/manager.py:675`, `nui/manager/manager.py:685`, `nui/manager/manager.py:700`, `nui/manager/manager.py:711`, and `nui/manager/manager.py:723`; router tests at `tests/test_a3_t1_7_chunks_2_5_router_carves.py:108` and `tests/test_a3_t1_7_chunks_2_5_router_carves.py:171`. |
+| A3.T2 single-writer enforcement | `[PARTIAL — commits: 4d768be, e8dc535, 5ce51ff]` Evidence: operator allowlist is locked by `tests/test_a3_t2_3_operator_marker_lock.py:53` and `tests/test_a3_t2_3_operator_marker_lock.py:102`; durable commands now target `nui_commands` via `nui/manager/commands.py:231` and `nui/manager/commands.py:304`, with regression coverage at `tests/test_enqueue_durable_command_nui_commands.py:98`. Gap: broader Phase B/Phase F audits still identify `nui_commands` concurrency/index/retention work, so this is not a full final-state single-writer closure. |
+| A3.T3 silent ImportError lint sweep | `[PARTIAL — commit: 8dcbae92, prior evidence: 76d700f/253eb42/340d1f7]` Evidence: committed gate at `tests/test_no_silent_import_error.py:1`, `tests/test_no_silent_import_error.py:56`, and `tests/test_no_silent_import_error.py:74`. Gap: the gate explicitly does not enforce the plan's `<=5` target at `tests/test_no_silent_import_error.py:13`, so the lint gate is done but the reduction target remains unverified. |
+| A3.T4 dead `force_exit` handler removal + architecture rewrite | `[DONE — prior commit: 327c1f3, current evidence committed by 8dcbae92]` Evidence: command-flow architecture was rewritten before this file's creation and is preserved by the Phase A digest at `docs/digests/digest_2026_06_01_phase_A_done.md:84`. |
+| A4.T1 V2 dashboard deletion | `[DONE — commit: 8dcbae92]` Evidence: V2-removal gate is present at `tests/test_a4_t1_v2_dashboard_removed.py:74`; no `/v2` route is present in the current committed router surface. |
+| A4.T2 instrument-provider sidecar | `[DONE — commits: fdafc36, 8a03a17, 90446d8]` Evidence: compose service at `docker-compose.yml:569`; sidecar server/client at `ops/instrument_provider/server.py:145` and `ops/instrument_provider/client.py:55`; acceptance/audit remediation tests at `tests/test_a4_t2_instrument_provider_sidecar.py:166`, `tests/test_a6_sidecar_mtls.py:159`, and `tests/test_a6_audit_remediation.py:41`; design doc at `docs/A6_SIDECAR_INTEGRATION_2026_05_31.md:14`. |
+| A4.T3 `op_id UNIQUE` on `nui_commands` | `[REMAINING]` Evidence of non-completion: `postgres/init/27_manager_tables.sql:60` defines `nui_commands` without `op_id`; `postgres/init/36_nui_commands_status_check.sql:1` adds only a status CHECK; `docs/OPS_RUNBOOK_v2.md:355` still says "When A4.T3 ships". |
+| A4.T4 overlay-glob helper extraction | `[DONE — commit: 7610f8f]` Evidence: `scripts/setup-host-dirs.sh:76` sources `collect_overlay_names`; `tests/test_a4_t4_overlay_helper.py:73` covers the helper contract. |
+| A4.T5 strategy-keyed lifecycle endpoints | `[PARTIAL — commit: 4d768be]` Evidence: operator endpoint closure is documented at `docs/A3_T2_3_OPERATOR_ENDPOINTS_CLOSURE_2026_05_30.md:9` and tested at `tests/test_a3_t2_3_operator_marker_lock.py:1`. Gap: full CLI lifecycle replacement remains B+.1. |
+| A4.T6 in-container supervisor wrapper | `[PARTIAL — commit: 8dcbae92, external NS evidence referenced]` Evidence: health-monitor alerting coverage exists at `tests/test_a4_t6_health_monitor_internal_restart_alert.py:1` and `ops/health-monitor/health_monitor.py:603`; Phase A digest marks smoke as operator-gated at `docs/digests/digest_2026_06_01_phase_A_done.md:46`. |
+| A4.T7 `OPS_RUNBOOK_v2.md` | `[DONE — commit: 8dcbae92]` Evidence: `docs/OPS_RUNBOOK_v2.md:1`, `docs/OPS_RUNBOOK_v2.md:285`, and tests in `tests/test_a4_t7_ops_runbook_v2.py:37`. |
+| Phase A acceptance | `[PARTIAL — commit: c825413]` Evidence: Phase A digest draft exists at `docs/digests/digest_2026_06_01_phase_A_done.md:1` and scorecard at `docs/digests/digest_2026_06_01_phase_A_done.md:32`; gap: operator sign-off is still shown as pending at `docs/digests/digest_2026_06_01_phase_A_done.md:45`. |
+| B1.T1 Settings singleton | `[DONE — commit: 3f87eb8]` Evidence: `nui/sdk/settings.py:96`, `nui/sdk/settings.py:307`, `tests/test_sdk_settings.py:1`, and `docs/PHASE_B_README.md:56`. |
+| B1.T2 `ntv3` CLI MVP | `[DONE — commits: 46ed7b4, 2960392, e702344]` Evidence: scaffold in `ntv3/strategy/new.py:53`; validate in `ntv3/strategy/validate.py:85`; deploy in `ntv3/strategy/deploy.py:110`; tests at `tests/test_ntv3_cli.py:81`, `tests/test_ntv3_cli_validate.py:17`, and `tests/test_ntv3_cli_deploy.py:84`. |
+| B1.T3 YAML generation from dataclass | `[DONE — commits: e8227c1, 39c11c0]` Evidence: `nui/sdk/yaml_from_dataclass.py:28`, `nui/sdk/config_superset.py:311`, `ntv3/strategy/gen_template.py:48`, `tests/test_yaml_from_dataclass.py:888`, `tests/test_ntv3_cli_gen_template.py:129`, and design at `docs/CANONICAL_CONFIG_SUPERSET_DESIGN.md:1`. |
+| B1.T4 parity scaffold | `[DONE — commit: ef6b5b7]` Evidence: `tests/migration/_parity_harness.py:1`, `tests/migration/_parity_harness.py:155`, `tests/migration/test_demo_strategy_parity.py:51`, and `tests/migration/README.md:1`. |
+| B1.T5 author/operator guides v2 | `[DONE — commit: 977fc61]` Evidence: `docs/STRATEGY_AUTHORING_GUIDE.md:1`, `docs/STRATEGY_AUTHORING_GUIDE.md:95`, `docs/OPERATOR_GUIDE.md:1`, and `docs/OPERATOR_GUIDE.md:41`. |
+| Phase B.2 migrate first 5 strategies | `[REMAINING]` No committed post-creation strategy migration PRs were found in the audited range. |
+| Phase B.3 migrate remaining 5 strategies | `[REMAINING]` No committed post-creation strategy migration PRs were found in the audited range. |
+| Phase B acceptance | `[PARTIAL]` B.1 is committed; B.2/B.3 and final sign-off remain open. |
+| B+.1 CLI lifecycle | `[REMAINING]` No committed `ntv3 strategy restart/pause/resume/logs/force-exit/status` lifecycle implementation was found. |
+| B+.2 SDK helpers | `[REMAINING]` No committed `nautilus_sdk/helpers/*` implementation was found. |
+| B+.3 v1 API deprecation warnings | `[REMAINING]` No committed `NT004` rule or v1 deprecation-warning tests were found. |
+| B+.4 `ntv3 dev` simulated market | `[REMAINING]` No committed `ntv3/cli/dev.py` or `ntv3/dev/*` implementation was found. |
+| Phase D safety-first boot | `[PARTIAL — commits: 7c1fb0b, 1a28586]` Evidence: design memo at `docs/B0_SAFETY_FIRST_BOOT_DESIGN.md:1`, static tests at `tests/test_b0_safety_first_boot.py:1`, and reclassification in `1a28586`; implementation/migration remains deferred per §7. |
+| Phase E chronic zero-trades | `[PARTIAL — commit: 3f81fda]` Evidence: E.2 pause persistence is committed in `nui/sdk/client.py:490`, `nui/sdk/client.py:716`, and `tests/test_sdk_pause_persistence.py:113`. E.1/E.3/E.4/E.5 remain open. |
+| Phase F PostgreSQL hardening | `[REMAINING]` Evidence: audit exists at `postgres/audits/PG_AUDIT_01_2026-06-07.md:1`, but F.1-F.8 implementation commits were not found in the audited range. |
 
 ---
 
@@ -246,8 +322,9 @@ LD-43's three P0s remain time-locked to Week 1. The LD-36 retroactive sweep move
 
 - **Files touched:** `scripts/setup-host-dirs.sh` (rewrite lines 68-71 to glob `strategies.d/*.yml`, mirroring `start.sh:60-63`); `tests/test_log_dirs_match_strategies.py` (new).
 - **One-shot backfill:** `sudo chown -R "$MGR_UID:$MGR_GID" logs/s{2,3,4,5,7,8}*` to remediate the 6 currently-`root:root` dirs (FM-05 firing now; `00_journey_today.md §1.1` step d).
+- **2026-06-08 follow-up (FM-14 live recurrence):** `nt-v3-binance-data-updater` hit 1,283 Docker restarts because `/app/logs` was bind-mounted from `logs/binance-data-updater`, owned by UID 65534, while the container runs as UID 1000 with `read_only: true`. `_log()` uses `tee`; `tee` failed with `Permission denied`, and `set -euo pipefail` turned the logging failure into process exit code 1. W1.T2 scope therefore includes explicit platform-service log dirs that are not discoverable from `strategies.d/*.yml`: add `_create_owned ./logs/binance-data-updater "$MGR_UID" "$MGR_GID" 755` to `scripts/setup-host-dirs.sh`, add `tests/test_setup_host_dirs.py`, and document the ownership contract in `docs/sys_docs/ARCHITECTURE.md` marketdata bootstrap section.
 - **Citation:** `AUDIT_NT-V3_2026_05_20_VERIFIED.md:377-381` (AUD-037 CRITICAL VERIFIED MANIFESTS NOW; `logs/s2-zvwap-strategy/` empty after 4 days); `AUDIT_NT-V3_2026_05_20_TODO_VERIFIED.md:34-37`.
-- **Acceptance assertion:** `stat -c '%U:%G' logs/*` shows `$MGR_UID:$MGR_GID` for every overlay alias. `tests/test_log_dirs_match_strategies.py` fails if the YAML set diverges from the on-disk dir set. After 60s of strategy uptime, every overlay alias has a non-empty `strategy.log`.
+- **Acceptance assertion:** `stat -c '%U:%G' logs/*` shows `$MGR_UID:$MGR_GID` for every overlay alias and for explicit UID-1000 platform log dirs such as `logs/binance-data-updater`. `tests/test_log_dirs_match_strategies.py` fails if the YAML set diverges from the on-disk dir set. `tests/test_setup_host_dirs.py` fails if the updater log dir drops out of host-dir provisioning. After 60s of strategy uptime, every overlay alias has a non-empty `strategy.log`; after updater restart, `docker inspect nt-v3-binance-data-updater` must show `Restarting=false` and `Health.Status=healthy`.
 - **Rollback note (LD-31):** If the new glob discovers a stray `_TEMPLATE.yml.example` and mis-creates a directory, the one-line revert restores the hardcoded 4-tuple; the chown backfill is idempotent.
 - **Doc update (LD-37):** `DEPLOYMENT.md` "Host setup" section in same PR.
 
@@ -770,6 +847,95 @@ Cancel/pivot gate at week 3 of D: if D.0 has not shipped + cleared adversarial a
 ### 7.5 Phase D forensic record
 
 The original B.0 design memo (`docs/B0_SAFETY_FIRST_BOOT_DESIGN.md`) remains authoritative for the 4-phase state machine, NT-core lifecycle hook map, and the per-strategy 4-edit pattern. The 2026-06-02 NS PR #18 → NS PR #20 deadlock incident is the reference case for the 2×2 audit discipline in `NT-V3/CLAUDE.md §1`. The 5 named fixes above are drawn from the post-mortem 19-finding adversarial audit captured in the 2026-06-02 session memory.
+
+---
+
+### 7.6 Phase E — Chronic Zero-Trades Resolution (NEW 2026-06-06, parallel workstream)
+
+> Phase E is a separate parallel workstream, not a sub-phase of Phase D. The §7.6 numbering reflects insertion position in this doc, not parent-child relationship. The canonical Phase E doc is at memory `project_phase_e_chronic_zero_trades.md` — read that first for the detailed sub-phase breakdown, sequencing rationale, and per-strategy investigation references.
+
+**Source incident.** P7-K session 4 (2026-06-06) discovered that 6 of 10 fleet strategies have never produced a live trade. Background-agent investigation surfaced a 4-layer root-cause stack:
+
+- **H1 PG candles depth ≪ filter thresholds.** PG `candles` table has only ~6 months of history (oldest 2025-12-01). S1V1C / S1V1_2 `min_history_months: 12` filter drops 548/548 candidates. S6 ATV11 calibration produces `longs=0 shorts=0` due to insufficient per-symbol prior bars. Affects S6, S1V1C, S1V1_2.
+- **H2 In-memory `_paused` flag with no persistence.** `nui/sdk/client.py:75` declares `_paused: bool = field(default=False, init=False)`. kill_switch_daemon fired 70 PAUSE_ENTRIES between 2026-06-03 and 2026-06-04 with zero RESUME_ENTRIES. Strategies that haven't restarted since (S6, S1V1C, S1V1_2, S2, S7, S8) remain paused; ones that have restarted (S4, NS4DCA) reset to unpaused on init. Affects all 6 silent strategies.
+- **H3 Binance `-1003` rate limit on shared egress IP 92.96.40.138.** S3 wedged at `_connect`; S5/S8 reconciliation broken. Chronic per prior memory notes. Affects S3, S5, S8.
+- **H4 Per-strategy gates.** S8 G1 BTC-bull (currently BEAR, gap=-10.09% vs SMA200) blocks long entries; S6 calibration `passes_liquidity_filter` thresholds; S5 startup_bars=400 warmup; S7 phantom-position noise. Plus a separate finding: `ElliotV5HO_NT-000` has 17 NT-core FILLED orders but ZERO `live_trades` rows — silent bridge/writer gap.
+
+**Sub-phases (5, all parallel-shippable):**
+
+| Sub-phase | Scope | Estimated effort | Dependencies |
+|---|---|---|---|
+| **E.1** PG candles backfill OR strategy filter relax | One-shot 12-month backfill via Binance REST + verify updater continues forward (E.1.a); OR yaml relax `min_history_months: 12 → 6` for S1V1C/S1V1_2 (E.1.b); OR hybrid (E.1.c) | 1-2 days | Independent |
+| **E.2** PAUSE/RESUME persistence | PG-backed or Redis-backed `is_paused` state. Read on `__init__`, write on PAUSE/RESUME. Default-deny vs default-allow operator decision | ~1 day | Independent |
+| **E.3** -1003 IP-cluster partitioning | Per-strategy API key rotation OR proxy-pool OR Binance limit-lift request OR strategy API-rate-reduction | 1-2 weeks (operator-side venue/network) | Independent |
+| **E.4** Per-strategy gate validation | Audit S6 calibration thresholds, S8 G1 BTC-bull, S5 warmup, S7 phantom-position noise against backtest expectations | 1 week | Partially gated on E.1 |
+| **E.5** ElliotV5HO_NT-000 commingled + live_trades writer gap | (a) Per-instance NT-core strategy_id override for S5/S8 (currently auto-mints same `ElliotV5HO_NT-000` from class name). (b) Trace why S8's 17 NT-core fills don't reach `record_open` | ~2 days | Independent |
+
+**Recommended kickoff:** E.2 first (cheapest unblocker) → E.1.b in parallel (relax filters as quick win + behavioural-change disclosure) → E.5.b investigation (writer-gap bug) → E.4 + E.3 + E.1.a longer-term.
+
+**Standing rules** (per [[feedback-feature-fix-methodology]] + `NT-V3/CLAUDE.md §1`):
+
+- Apply the 5-step pre-code analysis loop per sub-phase AND per finding within each sub-phase
+- 2×2 audit discipline + human checkpoint + 3-cycle cap on every Phase E PR
+- Behavioural tests, not AST-only
+- Operator-facing log style: plain English
+
+**Updated workstream view (2026-06-07):**
+
+| Track | Scope | Status | Parallel with? |
+|---|---|---|---|
+| A | Phase A engineering | SIGNED-OFF (v0.A) | — |
+| B | Phase B remainder (B.1.T2.b/c, T3.b/c, T5) | IN FLIGHT | D, E, F, Track 1, Track 2 |
+| B+ | Phase B+ items | GATED on B close | (gated) |
+| D | Safety-first-boot per-strategy migrations | GATED on B+ signoff | (gated) |
+| Track 1 (P7-*) | P7-K S1V1C/S1V1_2/S7 remaining; P7-I follow-ups | ~75% done | B, E, F |
+| Track 2 | Per-strategy adversarial audits (9 strategies remaining) | NOT STARTED | B, E, F |
+| E | Chronic zero-trades stack (E.1-E.5) | E.2 merged | All above |
+| **F (NEW 2026-06-07)** | PostgreSQL hardening (F.1-F.8) — 13 CRIT / 32 HIGH from PG_AUDIT_01 | This section | All above |
+
+---
+
+### 7.7 Phase F — PostgreSQL Hardening (NEW 2026-06-07, parallel workstream)
+
+> Phase F is a separate parallel workstream, not a sub-phase of any other Phase. The §7.7 numbering reflects insertion position in this document. The canonical audit is at `postgres/audits/PG_AUDIT_01_2026-06-07.md` (86KB, 95 confirmed findings, 64 subagents) — read that first for full finding bodies with file:line and exact fix SQL.
+
+**Source incident.** 2026-06-07 production investigation: PostgreSQL CPU was at constant 90%+ saturation. Root-cause tracing revealed the `portfolio_stats` DISTINCT ON query as the immediate trigger, but a full adversarial audit of all NT-V3 PostgreSQL patterns surfaced 13 CRITICAL and 32 HIGH additional findings spanning performance, trading correctness, concurrency, schema design, retention, and security.
+
+**Disk exhaustion ETA: ~39 days from 2026-06-07 at current write rate.** F.1 and F.2 are time-critical.
+
+**Sub-phases (8, all parallel-shippable unless noted):**
+
+| Sub-phase | Scope | Priority | Estimated effort | Dependencies |
+|---|---|---|---|---|
+| **F.1** | `portfolio_stats` upsert + retention + covering indexes | CRITICAL — disk bomb | 1 day | Independent |
+| **F.2** | Safety-critical data: `pnl_usdt` NULL fix + `risk_state_persistence_enabled: true` for all 10 fleet YAMLs | CRITICAL — kill-switch defeated | <1 day | Independent |
+| **F.3** | Concurrency/TOCTOU: `pg_healer` single-transaction fix, `nui_bridge_actor` atomic recon-adopt lease claim, `client.py` non-atomic SELECT→UPDATE | CRITICAL — latent position corruption | 1-2 days | Independent |
+| **F.4** | Schema drift: `reports.py:229` `opened_at` → `entry_ts`, migration 36 ledger INSERT, `test_init_file_count.py` EXPECTED_COUNT fix | CRITICAL — broken endpoint + broken CI | <1 day | Independent |
+| **F.5** | Index remediation fleet: `nui_commands` partial index on status, `equity_snapshots` composite index, `candles` (instrument_id, timeframe, ts DESC), `funding_rates` (symbol, ts DESC), `live_trades` (strategy_id, entry_ts DESC) | HIGH — constant CPU/IO | 1 day | Independent; apply CONCURRENTLY |
+| **F.6** | Retention policy sweep: `strategy_events` cron job, `nui_commands` DELETE done rows, `equity_snapshots` retention, `notification_events`/`nui_audit_log`/`nui_strategy_events`/`component_state_log` | HIGH — unbounded table growth | 1-2 days | Independent |
+| **F.7** | Security hardening: Row-Level Security on `live_trades`, restrict `pg_notify ACCOUNT_STATE` payload, reduce `strategy_user` privilege scope, scrub raw exception leakage from API responses, fix audit log hash chain to cover `id` column | HIGH — cross-strategy data exposure | 2-3 days | Operator decision required on RLS rollout strategy |
+| **F.8** | Long-term schema hardening: `DOUBLE PRECISION → NUMERIC` for financial columns, FK constraints on `strategy_id` across 15+ tables, CHECK constraints on `live_trades.status`, unique constraint on `funding_adjustments(position_id, ts_event)`, connection pool replacing per-call TCP opens | MEDIUM — structural correctness | 3-5 days | Schema changes require migration files |
+
+**Recommended kickoff sequence:**
+
+1. **F.2 immediately** — no schema change, no migration. Two actions: add `risk_state_persistence_enabled: true` to each of the 10 fleet strategy YAML configs; add `pnl_abs=pnl` to every `log_trade_close()` call site that omits it (NS4DCA lines 1147-1154 + 1459-1466; audit remaining strategies fleet-wide). Both changes have zero blast radius and directly restore kill-switch correctness.
+2. **F.1 next** — disk exhaustion in ~39 days. Three-part fix: add covering CONCURRENTLY indexes, convert `_insert_portfolio_stats_batch()` from plain INSERT to upsert (requires a new unique index migration `40_portfolio_stats_covering_indexes.sql`), and revisit the 2026-04-30 "NEVER" retention override.
+3. **F.4** — broken endpoint fix is a 1-line change to `reports.py:229` + a 3-line append to migration 36. No risk.
+4. **F.5** — index suite, all CONCURRENTLY, zero downtime. Eliminates the constant seq scan CPU load across 6 tables.
+5. **F.3** — latent TOCTOU bugs; safe to fix now before `pg_healer` is activated.
+6. **F.6** — retention cron jobs; the tables are growing but not yet critical (unlike F.1).
+7. **F.7** — security hardening; important but requires operator decision on RLS scope.
+8. **F.8** — long-term structural work; ship as a background PR series.
+
+**Standing rules** (same as all phases, per CLAUDE.md §1):
+
+- 2×2 audit discipline + human checkpoint + 3-cycle cap on every Phase F PR
+- Behavioural tests, not AST-only
+- For F.1/F.5 (index migrations): apply via `CREATE INDEX CONCURRENTLY` — never block the live `live_trades` or `portfolio_stats` write path
+- For F.2 (YAML config changes): restart each strategy container sequentially per `feedback_fleet_startup_throttle.md` — fleet restart sequential, never parallel
+- For F.8 (schema changes): every `ALTER TABLE` ships as a numbered migration in `postgres/init/` with a matching rollback in `postgres/rollback/`; apply the same `schema_migrations` ledger INSERT pattern that migration 36 was missing
+
+**Full finding bodies** (file:line + SQL + verification evidence for all 95 confirmed findings): `postgres/audits/PG_AUDIT_01_2026-06-07.md`
 
 ---
 
@@ -1563,7 +1729,7 @@ Resolves to `/home/neelesh/NT-V3/docs/lifecycle_complexity_2026_05_20/02_failure
 - **FM-11** Mixin signature breakage — covered by AUD-047 + LD-18 (d).
 - **FM-12** Migration drift — covered by AUD-021 + AUD-023 + LD-17.
 - **FM-13** Manager monolith blast radius — covered by AUD-002 + LD-5 (no v2 manager in this plan; addressed structurally by carve, not rewrite).
-- **FM-14** Read-only container + log-dir mismatch — covered by LD-43 W1.T2.
+- **FM-14** Read-only container + log-dir mismatch — covered by LD-43 W1.T2, including both strategy overlay log dirs and explicit platform service log dirs such as `logs/binance-data-updater` (2026-06-08 recurrence: data-updater restart loop from UID 65534 bind-mount ownership).
 - **FM-15** live_trades multi-writer fan-in — covered by AUD-019 + LD-6 + LD-11.
 - **FM-16** Silent `except ImportError` mask — covered by AUD-048 + LD-6 documented-exception pattern.
 - **FM-17** Audit-driven false-positive churn — meta; covered by `feedback_multi_round_audits.md` + per-PR template.
@@ -1628,6 +1794,110 @@ Phase C — Greenfield above strategy class — is **deferred indefinitely** per
 4. Proposes a fresh execution plan for user sign-off.
 
 The full Phase C delivery (single-file `strategy.yaml` + `signal.py`; pure-Python async-first SDK; v2 bridge + v2 manager; CLI as fully primary surface; <1h time-to-first-stable-trade) remains technically feasible from any future state of the codebase. The cost (~80 dev-days; ~17–22 calendar weeks at shared FTE) and the risk (RC-1 "big rewrite trap" per `05_redesign_option_C_greenfield.md §9`) are both real and have not changed; what changes is whether the strategic priorities justify them.
+
+---
+
+## 19. Undocumented Changes (Discovered in Audit)
+
+These are commits in `8dcbae92..HEAD` that happened in parallel to the complexity redesign. Some are now documented by their own design/audit/runbook files; they were not all explicit line items in the original A/B/B+ plan.
+
+1. `[EXTERNAL — commit: f689de7]` `/debug/msgbus` was fixed to acquire a pooled DB connection before querying message-bus state. Document section: NONE in this plan. Evidence: diff artifact `/tmp/complexity_full_diffs/f689de7d9b978b1b0a2f0db6e34adb476d1a21a0.diff`.
+2. `[EXTERNAL — commit: b41102b]` KPI-D first-stable-trade baseline snapshot was added as a weekly digest artifact. Documented in `docs/digests/digest_2026_05_30.md`. Evidence: diff artifact `/tmp/complexity_full_diffs/b41102b7261319c55676266f6ff4ece872a251c5.diff`.
+3. `[EXTERNAL — commit: 2de7fc7]` Fleet-slot runner messages were rewritten into operator-readable language. Documented in Phase A digest as NT-V3 PR #40 at `docs/digests/digest_2026_06_01_phase_A_done.md:131`. Evidence: `runner/wait_fleet_slot.py:58` and `runner/wait_fleet_slot.py:243`.
+4. `[EXTERNAL — commits: dc65495, 5a6bedd]` Redis memory alert thresholds were raised and the S4/S5 memory root cause was documented. Documented in `docs/REDIS_MEMORY_AUDIT_2026_05_31.md:1`, `docs/REDIS_MEMORY_AUDIT_2026_05_31.md:34`, and `docs/REDIS_MEMORY_AUDIT_2026_05_31.md:105`; runtime evidence in `ops/health-monitor/health_monitor.py:131` and compose env at `docker-compose.yml:667`.
+5. `[EXTERNAL — commit: f5bca7a]` Migration-suite CI was unblocked by instrument-provider whitelist/doc README link updates. Document section: A4.T2 supporting hardening, not a standalone task. Evidence: diff artifact `/tmp/complexity_full_diffs/f5bca7a3f8b76375d78203eaee2ea41df7fe183f.diff`.
+6. `[EXTERNAL — commit: 19e8383]` Telegram relay `FORCE_EXIT` canonical payload handling and operator-readable error strings were fixed. Document section: NONE in this plan; operationally related to command-bus safety. Evidence: `tests/test_kill_switch_daemon_force_exit_payload.py:1` and formatter/schema evidence in `ops/telegram-relay/event_schema.py:160`.
+7. `[EXTERNAL — commits: fc760e7, 25fef92, 1bdd534]` Kill-switch daemon PG-native consecutive-loss logic, per-branch isolation, AST evasion hardening, and PnL-unit false-fire fix landed outside the complexity plan. Evidence: `ops/telegram-relay/kill_switch_daemon.py:160`, `ops/telegram-relay/pg_live_trades.py:197`, and `tests/test_kill_switch_pnl_units.py:257`.
+8. `[EXTERNAL — commit: 4637300]` Telegram relay `TRADE_EXIT` formatter was widened to accept NT-native and legacy payload shapes. Evidence: `ops/telegram-relay/formatter.py:371`, `ops/telegram-relay/formatter.py:411`, and `tests/test_trade_exit_schema_fix.py:289`.
+9. `[EXTERNAL — commit: 57b6d89]` `pg_trade_writer` symbol normalization was moved to the SDK boundary. Evidence: `nui/sdk/pg_trade_writer.py:69`, `nui/sdk/pg_trade_writer.py:221`, and `tests/test_pg_trade_writer.py:284`.
+10. `[EXTERNAL — commit: 072d846]` Demo coverage was tightened by adding `DemoStrategyConfig` to the forbid gate and repointing the deploy rollback test. Evidence: `tests/test_forbid_unknown_fields_coverage.py:95` and diff artifact `/tmp/complexity_full_diffs/072d84613b57e518d0685e39de030810d305773d.diff`.
+11. `[EXTERNAL — local-only commit: 77408b0]` Data-updater logging was made best-effort so a host log bind-mount permission failure no longer kills the process. This is now reconciled into W1.T2/FM-14, but it was not in the original 2026-05-20 plan and is not on refreshed `origin/main` as of 2026-06-09. Evidence: `ops/binance-data-updater/scripts/binance_data_refresh_loop.sh:36`, `ops/binance-data-updater/scripts/binance_data_refresh_loop.sh:49`, and working-tree follow-up at `scripts/setup-host-dirs.sh:58`.
+12. `[EXTERNAL — commit: 3f81fda]` NautilusUIClient pause-state persistence landed as Phase E.2, a new parallel workstream after the original plan. Evidence: `nui/sdk/client.py:490`, `nui/sdk/client.py:716`, and `tests/test_sdk_pause_persistence.py:113`.
+13. `[EXTERNAL — uncommitted documentation]` Phase F PostgreSQL hardening was added to this file from `postgres/audits/PG_AUDIT_01_2026-06-07.md`; the audit is present in the working tree but not committed in the audited range. Evidence: `postgres/audits/PG_AUDIT_01_2026-06-07.md:1` and this file §7.7.
+
+## 20. Active Development Roadmap (Corrected 2026-06-10)
+
+This section replaces the older consolidated remaining-work list. The correction is evidence-based and is supported by the roadmap audit at `docs/sys_docs/_audit/NT_V3_REDESIGN_ACTIVE_ROADMAP_AUDIT_2026_06_10.md`.
+
+Current ruling:
+
+- Phase B remains the correct simplification direction, but B.1 is **not accepted** while CLI validation/deploy tests are red and direct strategy validation fails on shared-mixin signature drift.
+- Phase B.2/B.3 migrations are blocked until the P0 runtime and validation gates below are green.
+- Phase B+ remains gated behind at least one proven composed-service strategy migration. Mutating lifecycle CLI verbs are blocked until command claiming is atomic/idempotent.
+- Phase E remains active, but its remaining work must be converted into per-strategy, evidence-backed runtime fixes.
+- Phase F is promoted ahead of B migrations where it protects live correctness, database health, and migration trust.
+- No active NT-V3 Phase G plan was found. The only Phase G evidence found is stale/foreign lifecycle history, not a current NT-V3 roadmap phase. Do not schedule Phase G work unless a new signed plan defines it.
+- Phase C remains deferred per §8 unless its trigger conditions fire and a fresh audit approves reopening.
+
+### 20.1 P0 Runtime and Validation Blockers
+
+| ID | Phase | Corrected TODO | Evidence | Definition of Done |
+|---|---|---|---|---|
+| RC-001 | Pre-B | Fix instrument-provider false-negative healthcheck. | `docker-compose.yml:587-618`; runtime healthcheck fails with `curl: not found` while `/health` returns 200. | Docker health and `/health` endpoint agree for one full health interval. |
+| RC-002 / F-004 | F.4 | Repair migration 36 ledger drift and init-count test drift. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:269-288`; failing `test_schema_migrations_drift.py` and `test_init_file_count.py`. | Migration drift and init-count tests pass; live/fresh ledger policy is documented. |
+| RC-003 | B.1 | Fix `ntv3 strategy validate` signature snapshot drift. | `tests/test_ntv3_cli_validate.py` / `tests/test_ntv3_cli_deploy.py` red; direct `ntv3 strategy validate s2-zvwap-strategy` fails after NS commit `15ccbb2`. | CLI validate/deploy tests pass and all fleet aliases validate. |
+| RC-004 | Pre-B | Root-cause S4 RalliV1 reconciliation and missing health file before any S4 migration. | S4 logs show execution reconciliation failure, malformed JSON, `cached_qty=0`, `venue_qty=578`; `RalliV1_NT.py:75-80`. | S4 health, DB position, NT state, and venue state agree during soak. |
+| RC-005 | Pre-B | Define and implement structured strategy health states instead of health-file-only assertions. | S2/S3/S4/S7/S8 Docker health failures; S4 TradingNode running while `/tmp/ralliv1_5m_health` is missing. | Health distinguishes process, NT node, bridge, last-bar, and execution-state failure. |
+| RC-006 | Pre-B | Ship data-updater host-dir provisioning fix. | `scripts/setup-host-dirs.sh:58`, `tests/test_setup_host_dirs.py:17`, `docs/sys_docs/ARCHITECTURE.md:648`. | Data-updater starts with writable log directory and test coverage is committed. |
+
+### 20.2 Phase B Completion Tasks
+
+| ID | Priority | Corrected TODO | Dependencies | Definition of Done |
+|---|---|---|---|---|
+| B-001 | P1 | Reclassify B.1 as incomplete until CLI, parity, Settings, generated-config, and guide evidence is green. | RC-003 | This document no longer states B.1 is done without evidence. |
+| B-002 | P1 | Make `nui/sdk/settings.py` load-bearing for new Phase B code paths first; do not broad-rewrite legacy strategy config reads yet. | B-001 | One explicit new path reads Settings with tests and no duplicate env default. |
+| B-003 | P1 | Extend validation to detect no-op/unwired config fields before migrations. | RC-003, E-004 | Fleet validation reports no misleading active config keys. |
+| B-004 | P1 | Produce a demo parity-harness run artifact before B.2 starts. | Historical data and CLI gate | Old/new demo strategy parity evidence is recorded. |
+| B-005 | P1 | Correct strategy-author/operator docs after B.1 gates are true. | B-001 through B-004 | Docs match actual runtime and do not overstate completion. |
+| B-006 | P1 | Migrate S6 first to composed services only after RC/B.1 gates pass. | RC-001 through RC-005, B-001 through B-004 | S6 v2 validates, passes 30-day parity, soaks one day beside v1, and has `--legacy-on` rollback. |
+| B-007 | P1 | Re-sequence remaining B.2/B.3 migrations based on current health, Phase E, and Phase F blockers. | B-006, E/F blockers | No strategy migrates with unresolved P0 runtime or safety issue. |
+
+### 20.3 Phase B+ Completion Tasks
+
+| ID | Priority | Corrected TODO | Dependencies | Definition of Done |
+|---|---|---|---|---|
+| BP-001 | P1 | Split lifecycle CLI into read-only commands first (`status`, `logs`) and mutating commands later. | RC-003 | Read-only CLI output matches manager/Docker/runtime status. |
+| BP-002 | P1 | Block `pause`, `resume`, `restart`, and `force-exit` until `nui_commands` claiming is atomic and idempotent. | F-003 | Duplicate consumer/retry tests prove each mutating command executes once. |
+| BP-003 | P2 | Derive SDK helpers only after the first composed-service migration exposes repeated code worth extracting. | B-006 | Helpers remove more strategy code than they add and are covered by tests. |
+| BP-004 | P2 | Add v1 deprecation warnings and `NT004` only after a v2 path exists. | B-006, BP-003 | New code cannot import old mixin APIs; existing live code still runs with warnings. |
+| BP-005 | P3 | Defer `ntv3 dev` until CLI baseline and first migration are stable. | B-006, BP-001 | Local dev workflow has a separate smoke test and does not block runtime work. |
+
+### 20.4 Phase E Completion Tasks
+
+| ID | Priority | Corrected TODO | Evidence | Definition of Done |
+|---|---|---|---|---|
+| E-001 | P1 | Decide and implement the S1/S6 history fix: 12-month backfill, filter relax, or hybrid with behavioural disclosure. | `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md:857`, `:866`; S1 YAML `min_history_months: 12`. | Candidate filtering/calibration has an expected, tested outcome. |
+| E-002 | P1 | Validate E.2 pause persistence across restart, not only by unit test. | Commit `3f81fda`; `nui/sdk/client.py:490`, `nui/sdk/client.py:716`. | Pause state survives restart in a demo/runtime validation. |
+| E-003 | P1 | Separate instrument-provider health repair from the Binance `-1003` operator/network plan. | `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md:859`, `:868`; RC-001 evidence. | Real `-1003` evidence remains after healthcheck false-negative is removed, or the item is closed. |
+| E-004 | P1 | Build a per-strategy gate truth table mapping code gate, config key, active/no-op status, and expected backtest state. | Strategy YAML no-op/unwired gates in S1/S5/S6/S7/S8/S11. | No strategy can be silent due to an undocumented gate. |
+| E-005 | P1 | Trace S5/S8 Elliot fill-to-`live_trades` writer gap and strategy-id collision risk. | Phase E finding at `docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md:860`, `:870`. | NT fill produces the expected `live_trades` row and PnL/UI visibility. |
+
+### 20.5 Phase F Completion Tasks
+
+| ID | Priority | Corrected TODO | Evidence | Definition of Done |
+|---|---|---|---|---|
+| F-001 | P0 | Fix `portfolio_stats` upsert/index/retention. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:65-110`. | Row growth is bounded and dashboard/risk queries use indexes instead of full scans. |
+| F-002 | P0 | Fix NULL `pnl_usdt` close rows and enable risk-state persistence across all fleet configs. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:17-18`; `ns4dca_ctl_nt_config.yaml:288`. | Closed trades carry kill-switch PnL data and halt/HWM state survives restart. |
+| F-003 | P0 | Make command claiming atomic and idempotent before B+ mutating CLI. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:383-395`; old `op_id UNIQUE` TODO. | Duplicate consumers/retries cannot double-execute a command. |
+| F-004 | P0 | Fix reports endpoint schema drift and migration CI drift. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:21`, `:265`, `:269-288`. | `/reports/positions` returns 200 and migration tests pass. |
+| F-005 | P1 | Add missing concurrent indexes for `nui_commands`, `equity_snapshots`, `candles`, `funding_rates`, and `live_trades`. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:292-361`, `:365-379`, `:985-999`. | Target query plans use the intended indexes. |
+| F-006 | P1 | Add retention for commands, events, equity snapshots, notifications, audit, strategy events, and component state logs. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:39-42`, `:292-313`. | Aged rows are pruned by tested jobs. |
+| F-007 | P2 | Stage DB security hardening: RLS, privileges, sensitive NOTIFY payloads, API exception leakage, audit hash chain. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:52-57`. | Cross-strategy data exposure is removed without breaking live writes. |
+| F-008 | P2 | Split long-term schema hardening into small migrations: financial NUMERIC, FKs, CHECKs, unique constraints, pooling. | `postgres/audits/PG_AUDIT_01_2026-06-07.md:45-49`. | Each migration has tests and rollback. |
+
+### 20.6 Phase G Status
+
+| ID | Priority | Corrected TODO | Evidence | Definition of Done |
+|---|---|---|---|---|
+| G-001 | P3 | Mark Phase G as missing/stale, not active NT-V3 work. Do not schedule Phase G tasks without a new signed plan. | Active phases A/B/B+/D and cancelled C are documented at `docs/PHASE_B_README.md:9-18`; no active Phase G source was found. | Roadmap has no phantom Phase G tasks. |
+
+### 20.7 Cross-Cutting Complexity Rules
+
+1. Do not add SDK helpers, managers, adapters, or generic abstractions unless they remove more concrete code than they add.
+2. Do not migrate a strategy while its health, reconciliation, PnL, config, or command path has a P0 blocker.
+3. Do not treat a documented fix as complete unless it is present in code, wired into the runtime path, and validated by tests or runtime evidence.
+4. Do not use B+ polish work to paper over B migration or Phase F correctness failures.
+5. Keep Phase D deferred until B+ signoff unless a new signed decision changes the order.
 
 ---
 

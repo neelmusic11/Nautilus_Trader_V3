@@ -225,6 +225,18 @@ def _silenced_event_types(conn) -> set:
 
 _MAX_RETRIES   = 3
 _RETRY_BACKOFF = 60
+_STALE_STRATEGY_UP_SECS = 900
+
+
+def _is_stale_startup_event(event_type: str, created_at: float, now: float) -> bool:
+    """Return True when an old startup notification should be skipped.
+
+    `strategy_up` is an instantaneous boot signal. If the dispatcher was down,
+    replaying accumulated rows hours later is misleading and noisy; current
+    rows still send normally. Other event types are not suppressed here because
+    errors, commands, and risk events are operator-relevant even when delayed.
+    """
+    return event_type == "strategy_up" and now - float(created_at or 0) > _STALE_STRATEGY_UP_SECS
 
 
 # ── Dispatch loop ─────────────────────────────────────────────────────────────
@@ -278,7 +290,7 @@ def _dispatch_loop():
                 )
 
                 rows = conn.execute("""
-                    SELECT id, strategy_id, event_type, payload,
+                    SELECT id, strategy_id, event_type, payload, created_at,
                            COALESCE(retry_count, 0) AS retry_count
                     FROM notification_events
                     WHERE status = 'pending'
@@ -294,9 +306,17 @@ def _dispatch_loop():
                     eid        = row["id"]
                     event_type = row["event_type"]
                     payload    = json.loads(row["payload"] or "{}")
+                    created_at = row["created_at"]
                     rc         = row["retry_count"]
 
                     if event_type in silenced:
+                        conn.execute(
+                            "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
+                            (now, eid),
+                        )
+                        continue
+
+                    if _is_stale_startup_event(event_type, created_at, now):
                         conn.execute(
                             "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
                             (now, eid),

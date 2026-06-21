@@ -104,8 +104,16 @@ from nui.manager.commands import (
     _reaper_metrics_lock,
     _reaper_metrics,
 )
+from nui.manager.build_info import collect_build_info
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+
+def _dt_epoch_seconds(value) -> float:
+    """Return epoch seconds for PG timestamp values or numeric epoch fallbacks."""
+    if hasattr(value, "timestamp"):
+        return float(value.timestamp())
+    return float(value)
 
 
 def _require_authed_local(
@@ -153,6 +161,12 @@ def admin_health(_=Depends(_require_authed_local)):
         "ok": overall_ok,
         "subsystems": subsystems,
     }
+
+
+@router.get("/build_info")
+def admin_build_info(_=Depends(_require_authed_local)):
+    """Return image build provenance baked into this manager container."""
+    return collect_build_info()
 
 
 # INT-013B — PG pool diagnostics
@@ -859,37 +873,60 @@ def admin_datafeeds(_=Depends(_require_authed_local)):
                     try:
                         cur.execute("SELECT COUNT(*), MAX(ts) FROM candles")
                         count, latest = cur.fetchone()
-                        age_s = (now - latest.timestamp()) if latest else None
+                        latest_ts = _dt_epoch_seconds(latest) if latest else None
+                        age_s = (now - latest_ts) if latest_ts is not None else None
                         feeds.append({
                             "feed":        "PG candles (OHLCV)",
-                            "lastFetchMs": int(latest.timestamp() * 1000) if latest else 0,
+                            "lastFetchMs": int(latest_ts * 1000) if latest_ts is not None else 0,
                             "interval":    "varies",
                             "rows":        int(count or 0),
                             "status":      "fresh" if (age_s is not None and age_s < 21600) else "stale",
                             "ageS":        int(age_s or 0),
                         })
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        try:
+                            pg_conn.rollback()
+                        except Exception:
+                            pass
+                        _mgr.log.debug(f"[datafeeds] candles probe failed: {exc}")
+                        feeds.append({
+                            "feed":        "PG candles (OHLCV)",
+                            "lastFetchMs": 0,
+                            "interval":    "varies",
+                            "rows":        0,
+                            "status":      "error",
+                            "ageS":        0,
+                            "error":       str(exc)[:200],
+                        })
                     try:
-                        cur.execute("SELECT COUNT(*), MAX(timestamp) FROM funding_rates")
+                        cur.execute("SELECT COUNT(*), MAX(ts) FROM funding_rates")
                         count, latest = cur.fetchone()
-                        if latest:
-                            if hasattr(latest, "timestamp"):
-                                latest_ts = latest.timestamp()
-                            else:
-                                latest_ts = float(latest)
-                            age_s = now - latest_ts
-                            # 8h cadence — alert if older than 10h (one missed cycle)
-                            feeds.append({
-                                "feed":        "PG funding_rates",
-                                "lastFetchMs": int(latest_ts * 1000),
-                                "interval":    "8h",
-                                "rows":        int(count or 0),
-                                "status":      "fresh" if age_s < 36000 else "stale",
-                                "ageS":        int(age_s),
-                            })
-                    except Exception:
-                        pass
+                        latest_ts = _dt_epoch_seconds(latest) if latest else None
+                        age_s = (now - latest_ts) if latest_ts is not None else None
+                        # 8h cadence — alert if older than 10h (one missed cycle).
+                        feeds.append({
+                            "feed":        "PG funding_rates",
+                            "lastFetchMs": int(latest_ts * 1000) if latest_ts is not None else 0,
+                            "interval":    "8h",
+                            "rows":        int(count or 0),
+                            "status":      "fresh" if (age_s is not None and age_s < 36000) else "stale",
+                            "ageS":        int(age_s or 0),
+                        })
+                    except Exception as exc:
+                        try:
+                            pg_conn.rollback()
+                        except Exception:
+                            pass
+                        _mgr.log.debug(f"[datafeeds] funding_rates probe failed: {exc}")
+                        feeds.append({
+                            "feed":        "PG funding_rates",
+                            "lastFetchMs": 0,
+                            "interval":    "8h",
+                            "rows":        0,
+                            "status":      "error",
+                            "ageS":        0,
+                            "error":       str(exc)[:200],
+                        })
         except Exception as exc:
             _mgr.log.debug(f"[datafeeds] PG error: {exc}")
 
@@ -944,9 +981,9 @@ def admin_pg_subs(_=Depends(_require_authed_local)):
     if _mgr._pg_conn is None:
         return {"subscribers": out, "count": 0, "_reason": "pg_not_configured"}
     tables = [
-        ("live_trades_writer",  "live_trades",  "updated_at"),
+        ("live_trades_writer",  "live_trades",  "last_price_ts"),
         ("order_events_writer", "order_events", "created_at"),
-        ("fills_writer",        "fills",        "created_at"),
+        ("fills_writer",        "fills",        "fill_ts"),
     ]
     try:
         with _mgr._pg_conn.connection() as pg_conn:
@@ -966,9 +1003,14 @@ def admin_pg_subs(_=Depends(_require_authed_local)):
                             "rows_per_min": int(count or 0),
                         })
                     except Exception as e:
+                        try:
+                            pg_conn.rollback()
+                        except Exception:
+                            pass
                         _mgr.log.debug(f"[pg_subs] {tbl}: {e}")
                         out.append({"name": name, "state": "error",
-                                    "last_write_s": 9999, "rows_per_min": 0})
+                                    "last_write_s": 9999, "rows_per_min": 0,
+                                    "error": str(e)[:200]})
     except Exception as exc:
         _mgr.log.debug(f"[pg_subs] connection error: {exc}")
     return {"subscribers": out, "count": len(out)}

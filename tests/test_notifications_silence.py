@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from nui.manager.notifications import _silenced_event_types
+from nui.manager.notifications import _is_stale_startup_event, _silenced_event_types
 
 
 class _Result:
@@ -109,3 +109,50 @@ def test_none_key_row_is_skipped_not_crashing():
     """A None key short-circuits the guard and is dropped, not crashed on."""
     out = _silenced_event_types(_FakeConn(rows=[{"key": None}, {"key": "notify_OK"}]))
     assert out == {"OK"}
+
+
+def test_background_start_uses_package_notification_dispatcher(monkeypatch):
+    """Manager package startup must start the real notification dispatcher.
+
+    Pending strategy_up rows are produced by the SDK into notification_events.
+    If background.py uses a bare `from notifications import ...` in package
+    mode, the import is skipped and those rows remain pending forever.
+    """
+    from nui.manager import background
+    from nui.manager import manager as mgr
+    from nui.manager import notifications
+
+    started: list[str] = []
+    spawned_threads: list[str] = []
+
+    monkeypatch.setattr(
+        notifications,
+        "start_notification_dispatcher",
+        lambda: started.append("notification-dispatcher"),
+    )
+    monkeypatch.setattr(mgr, "_UPNL_STREAM_ENABLED", False)
+
+    class _NoopThread:
+        def __init__(self, *args, **kwargs):
+            spawned_threads.append(kwargs.get("name", ""))
+
+        def start(self):
+            return None
+
+    monkeypatch.setattr(background.threading, "Thread", _NoopThread)
+
+    background._start_background_threads()
+
+    assert started == ["notification-dispatcher"]
+    assert {"hb-monitor", "db-broadcaster", "cmd-reaper", "pg-cmd-reaper"} <= set(spawned_threads)
+
+
+def test_stale_strategy_up_rows_are_skipped_not_dispatched():
+    now = 1_000_000.0
+    assert _is_stale_startup_event("strategy_up", now - 901, now) is True
+    assert _is_stale_startup_event("strategy_up", now - 900, now) is False
+
+
+def test_stale_guard_only_applies_to_strategy_up():
+    now = 1_000_000.0
+    assert _is_stale_startup_event("error", now - 3600, now) is False

@@ -1,0 +1,5 @@
+ id |      strategy_id       | symbol | qty |   qty_num    | status |           entry_ts           |       nt_position_id       | venue_order_id | trade_id | pnl_usdt 
+----+------------------------+--------+-----+--------------+--------+------------------------------+----------------------------+----------------+----------+----------
+ 61 | s4_ralli_v1_binance_nt | H      | 578 | 578.00000000 | open   | 2026-06-09 12:24:52.63034+00 | S4-RALLI-HUSDT-PERP-8-LONG |                |          |         
+(1 row)
+

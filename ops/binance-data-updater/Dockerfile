@@ -26,9 +26,9 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # ── Health: refresh loop writes /tmp/data_updater_health each cycle ───────────
-# OHLCV runs 4×/day (01:30, 06:30, 12:30, 18:30 UTC). Health stamps written after
-# every sub-step. Max gap between stamps = 5h (01:30→06:30). TTL=21600s (6h)
-# catches any stalled intraday run within 1h of the next expected stamp.
+# 1h/5m candles run hourly; funding runs every 8h. Health stamps are written
+# after every sub-step. Max gap between health stamps is under 2h during normal operation,
+# so TTL=21600s (6h) leaves restart grace while still catching a wedged updater.
 HEALTHCHECK --interval=30m --start-period=5m --timeout=10s \
     CMD python3 -c "import time,pathlib; f=pathlib.Path('/tmp/data_updater_health'); \
     assert (time.time()-float(f.read_text().strip()))<21600" || exit 1

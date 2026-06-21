@@ -1,12 +1,10 @@
 # Operator Guide
 
-**Version:** v2 (Phase B) · **Audience:** whoever runs the live NT-V3 fleet · **Last updated:** 2026-06-08
+**Version:** v2.1 (Phase B+) · **Audience:** whoever runs the live NT-V3 fleet · **Last updated:** 2026-06-19
 
-> **What changed from the old way (v1 → v2).** Phase A removed the things that used to bite operators at 3 AM: the V2 rollback path is gone, the orphan-process tree is gone, and database migrations run through a proper Alembic ledger. Phase B adds the `ntv3` CLI for the create / validate / deploy half of strategy lifecycle, while the dashboard remains primary for ongoing observation and for the lifecycle actions (restart, pause, resume, force-exit) that move to the CLI later, in Phase B+.
+> **What changed from the old way (v1 → v2).** Phase A removed the things that used to bite operators at 3 AM: the V2 rollback path is gone, the orphan-process tree is gone, and database migrations run through a proper Alembic ledger. Phase B added the `ntv3` CLI for the create / validate / deploy half of strategy lifecycle.
 >
-> This guide describes the system **as it ships at the end of Phase B**. The full lifecycle CLI (`ntv3 strategy restart/pause/resume/logs/force-exit/status`) is Phase B+ and is **not** covered here — it gets a v2.1 revision when it lands.
-
-> **Status (2026-06-08).** This guide documents the **Phase B end-state** of the `ntv3` strategy CLI, assembled from NT-V3 PRs **#58** (`validate`), **#59** (`deploy`), and **#60** (`gen-template`). On a checkout that doesn't yet have all three merged, `validate`/`deploy` are stubs (exit 3) and `gen-template` is not yet a verb. This guide is intended to merge **after** #58/#59/#60 land on `main`.
+> **v2.1 (Phase B+ / BP-002).** The CLI now also covers the **mutating lifecycle** verbs — `ntv3 strategy restart / pause / resume / force-exit` (read-only `list / status / logs` shipped in BP-001). Each is a thin wrapper around an existing manager endpoint; the dashboard remains available for the same actions. See **§5a**.
 
 ---
 
@@ -27,12 +25,12 @@ The dividing line in Phase B: **CLI for create/validate/deploy; dashboard for ev
 ## 2. Day-to-day: where to look
 
 | You want to… | Use |
-|---|---|
+| --- | --- |
 | See which strategies are running and healthy | Dashboard |
 | See open positions, recent trades, PnL | Dashboard |
 | Validate a strategy before deploying it | `ntv3 strategy validate <overlay-stem>` |
 | Deploy a new or changed strategy (demo) | `ntv3 strategy deploy <alias>` (§3) |
-| Restart / pause / resume / force-exit a live strategy | Dashboard (CLI verbs arrive in B+) |
+| Restart / pause / resume / force-exit a live strategy | `ntv3 strategy {restart,pause,resume,force-exit} <alias>` (§5a) or Dashboard |
 | Restart containers safely after a config change | `bash scripts/fleet-restart.sh …` (§4) |
 | Diagnose a component that is misbehaving | OPS Runbook (`docs/OPS_RUNBOOK_v2.md`) |
 
@@ -49,7 +47,7 @@ python3 -m ntv3 strategy deploy <alias> --restart  # also run the rate-aware fle
 
 What it does, in order:
 
-1. **Refuses `--env live`.** Live deployment requires the production-operator role, which ships in Phase B+. In Phase B, deploy is demo only.
+1. **Refuses `--env live`.** Live deployment is gated to a later phase; the production-operator role does not exist yet (see §5a for the interim control on the mutating verbs). In Phase B, deploy is demo only.
 2. **Locates the strategy's config** — explicit `--config` wins; otherwise it is derived from the alias/slot. A `--config` path must live inside the strategies repo (a path-containment check blocks `../` escapes).
 3. **Writes the Compose overlay** `strategies.d/<name>.yml` and the strategy's log directory. The overlay/service name defaults to `<slot>-<alias-with-hyphens>`; override with `--name`. If the overlay already exists it refuses unless you pass `--force`.
 4. **Re-runs `validate` as a gate.** If validation fails, deploy rolls the overlay back and stops — *unless* `--force` is given, in which case it keeps the overlay and warns. This is what stops a CI-rejected strategy from reaching a container.
@@ -89,6 +87,56 @@ Run `bash scripts/fleet-restart.sh --help` for the full flag list.
 
 ---
 
+## 5a. Mutating lifecycle from the CLI (Phase B+ / BP-002)
+
+The `ntv3 strategy` CLI now has the mutating lifecycle verbs. Each is a thin
+wrapper over an existing manager endpoint — reverting any one verb's PR does not
+touch the manager — and they go through the same Phase 15 command bus the
+dashboard uses. The dashboard remains available for all of them.
+
+**Connecting to the manager.** Unlike the read-only `list`/`status`/`logs`
+verbs (which read local files + `docker inspect`), the mutating verbs talk to
+the manager over HTTP and authenticate:
+
+| Setting | Source |
+| --- | --- |
+| Manager URL | `--manager-url`, else `$NTV3_MANAGER_URL`, else `http://localhost:8000` |
+| Auth token | `--token`, else `$NTV3_TOKEN` (a manager access token, sent as a Bearer token) |
+
+Prefer `$NTV3_TOKEN` over `--token` so the token doesn't appear in your shell
+history / `ps`.
+
+| Action | Command | Endpoint |
+| --- | --- | --- |
+| Restart a strategy's container | `ntv3 strategy restart <alias>` | Docker restart via the manager admin API |
+| Pause new entries | `ntv3 strategy pause <alias>` | command bus (`pause`) |
+| Resume new entries | `ntv3 strategy resume <alias>` | command bus (`resume`) |
+| Close **all** open positions | `ntv3 strategy force-exit <alias> --all` | command bus (`CLOSE_ALL`) |
+| Close one position by trade id | `ntv3 strategy force-exit <alias> --tradeid <N> [--symbol SYM]` | command bus (`CLOSE_POSITION`) |
+
+Exit codes: `0` success · `1` you can fix it (bad alias, missing/!valid token,
+manager rejected it) · `2` system problem (manager unreachable / 5xx).
+
+**force-exit is live money.** It submits real close orders, so it asks you to
+confirm before sending anything:
+
+- `--all` requires you to type **`CLOSE-ALL`** (not the alias) — a deliberate,
+  scope-encoding confirmation so a close-all can't be confirmed by reflex.
+- `--tradeid <N>` requires you to type the **alias**.
+- `--yes` skips the prompt for scripted use. With no terminal and no `--yes`,
+  the verb refuses rather than send unconfirmed.
+- `--tradeid` must be a positive integer trade-row id; to close everything use
+  `--all` (you cannot pass `--tradeid all`).
+
+A successful force-exit prints `ENQUEUED` with a command id. That means the
+close was **queued onto the command bus, not yet executed** — submission to the
+venue is asynchronous and can still be denied or rejected. Confirm the position
+actually closed with `ntv3 strategy status` or the dashboard; do not assume
+`ENQUEUED` means flat. (There is not yet a manager-side `production_operator`
+role for force-exit; the typed confirmation is the interim control.)
+
+---
+
 ## 5. Safety state and the kill switch
 
 Safety-critical state — pause/halt/kill-switch/risk-state — is **persisted** and **fails closed**. If the database is unreachable, a safety read returns the *safer* value (e.g. "paused") and logs an error, rather than falling through to a convenient default that would let a strategy trade when it should not.
@@ -120,7 +168,7 @@ The **OPS Runbook** (`docs/OPS_RUNBOOK_v2.md`) is the triage reference — one p
 ## 8. Quick reference
 
 | Action | Command |
-|---|---|
+| --- | --- |
 | Validate a strategy | `ntv3 strategy validate <overlay-stem>` (e.g. `s99-my-alpha`) |
 | Prepare a deploy (no restart) | `ntv3 strategy deploy <alias>` |
 | Deploy and bring the container up | `ntv3 strategy deploy <alias> --restart` |

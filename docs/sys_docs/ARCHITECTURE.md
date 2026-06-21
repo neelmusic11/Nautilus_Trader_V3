@@ -245,28 +245,34 @@ routers/trades.py  → enqueue_durable_command(...)
   │  INSERT INTO nui_commands (PG durable) + SQLite mirror (manager-local)
   │  rollback on mirror failure (single-writer invariant)
   ▼
+  │  + PG NOTIFY 'nui_cmd_pending' (payload=sid)
+  ▼
 PostgreSQL `nui_commands` table  (status='pending')
   │
-  ├─► bridge `_poll_pending_nui_commands` (30 s timer)
-  │     atomically claims row via UPDATE...RETURNING
-  │     dispatches via `_handle_pg_command` → cancels orders / emits ACK
+  ├─► force_exit → BRIDGE-EXCLUSIVE (canonical 2026-06-16)
+  │     NUIBridgeActor woken by LISTEN nui_cmd_pending (<100 ms) or its 30 s
+  │     safety poll → atomically claims the row (UPDATE...RETURNING) →
+  │     `_handle_pg_command('force_exit')` resolves the strategy via
+  │     `cache.strategy(sid)` and calls `_handle_force_exit_command(payload)`
+  │     SYNCHRONOUSLY on the node loop (order-safe) → marks the row
+  │     done / FAILED from the result (loud on failure). The SDK poller
+  │     EXCLUDES force_exit from its claim, so there is exactly one executor.
+  │     (close routing: central PG-routed `close_position`, see §3.2.1)
   │
-  └─► SDK `NautilusUIClient` poller in strategy process
-        invokes the strategy's `_handle_force_exit_command` callback
-        which calls `client.close_position(...)` (central PG-routed close;
-        see §3.2.1)
+  └─► kill_switch → bridge `_handle_pg_command('kill_switch')` cancels open
+        orders + emits KILL_SWITCH_ACK. (recon_adopt → bridge recon poll.)
   │
   ▼
-`_pg_notify("FORCE_EXIT_ACK" / "KILL_SWITCH_ACK", …)`
-  │
-upnl_stream → SSE "command_result" event
-  ▼
-Browser toast notification
+Fill events → NT Core → PG projection → upnl_stream → SSE → browser toast
+  │  (a stuck 'pending' row with no live consumer is failed by the manager
+  │   reaper after 180 s — 'no_consumer_claimed_timeout' — never silent)
 ```
 
-The bridge and the SDK callback poll the same table independently —
-`UPDATE...RETURNING` ensures at-most-once dispatch even with both pollers
-active.
+force_exit is **bridge-exclusive**: the in-process, NT-event-loop,
+lifecycle-coupled NUIBridgeActor is the single claimer AND executor. The prior
+design — bridge ACK'd while the SDK daemon thread executed — created a silent
+no-op race (forensics `_forensics/2026-06-16/FINDING_force_exit_bridge_silent_noop_drift.md`).
+There is no `LISTEN force_exit` (no producer ever emitted that channel).
 
 **Route B — in-process MessageBus** (`set_risk_state`, `modify_param`, and
 other low-stakes commands that do not need durability). Routed via NT
@@ -274,9 +280,9 @@ MessageBus to `nui_bridge_actor._on_nui_command(msg)`, which dispatches
 in-process and publishes the response on
 `responses.nui_bridge.{strategy_id}`.
 
-Round-trip latency on localhost: typically **< 50 ms** for Route B; up to
-30 s for Route A (bounded by the bridge poll cadence; the SDK callback
-typically picks the row up sooner).
+Round-trip latency on localhost: typically **< 100 ms** for both routes —
+Route A force_exit/kill_switch are woken by `LISTEN nui_cmd_pending`; the 30 s
+bridge poll is only the backstop when LISTEN has dropped.
 
 ### 3.2.1 Position close / reduce flow (3.1.x SDK central API)
 
@@ -649,6 +655,11 @@ days to 2+ years. Three pieces collaborate to seed and keep them fresh:
 2. **`binance_data_refresh_loop.sh`** — hourly cron that fires 1h/5m
    candle fetches at HH:10/HH:15 and the 6h/1d/funding fetches at their
    respective boundary cadences. Idempotent (`ON CONFLICT DO NOTHING`).
+   The container runs non-root with `read_only: true`; its host log
+   bind-mount (`./logs/binance-data-updater`) must be provisioned by
+   `scripts/setup-host-dirs.sh` as UID 1000. This is part of the
+   LD-43/W1.T2/FM-14 hardening from the A→B→B+ plan: logging must not
+   depend on Docker auto-created bind-mount ownership.
 3. **`scan_marketdata_gaps.py`** — daily 04:30 UTC safety-net job that
    scans every marketdata table for missed time slots (LAG window-function
    detection, not the obvious cross-join generate_series, which would
@@ -897,6 +908,29 @@ secrets/
 
 Secrets are never baked into images. The manager reads them at startup from
 `/run/secrets/` (Docker) or `secrets/` (bare-metal fallback).
+
+---
+
+### 4.5 DORMANT path — `funding_adjustments` / `PositionAdjusted` (⚠ not wired in the vendored NT core)
+
+> **Status (verified 2026-06-19): inert. Built on an NT-core contract that does not hold in the vendored `nautilus_core`. Documented here so a future implementer knows the gap and the path to make it real. See memory `project_funding_adjustments_dormant_path_2026_06_19.md`.**
+
+**Intent (why it exists).** The Alignment sprint (`AL-P1-SCHEMA-002` table + `AL-P1-POSADJ-001` capture; commit `5b8bd49`) added the `funding_adjustments` table + the `NUIBridgeActor` `PositionAdjusted` handler to enable **per-position PnL decomposition** — splitting realized PnL into price-movement vs **funding fees** (perps, 8-hourly) vs commission, with an app-computed `cumulative_pnl`. Consumer: the manager report endpoint at `nui/manager/routers/risk.py` (`AL-P1-POSADJ-001: Funding payment history for PnL decomposition`).
+
+**Why it is dormant.** The design assumed NT core *generates and publishes* `PositionAdjusted(FUNDING)` on `events.position.{strategy_id}`. In the vendored core it does neither:
+- `PositionAdjusted` is **generated only** in `Position.apply()` ([model/position.pyx:598](../../nautilus_core/nautilus_trader/model/position.pyx#L598)), gated to **spot** `CurrencyPair` with **base-currency commission** (`is_spot_currency and commission.currency == base_currency`). There is **no FUNDING generator** anywhere (the `PositionAdjustmentType.FUNDING=2` enum and the Binance `FUNDING_FEE` enum exist but are never used to build an event).
+- It is **never published to the message bus**: `apply_adjustment` ([position.pyx:635](../../nautilus_core/nautilus_trader/model/position.pyx#L635)) only *stores* it on the `Position` object's adjustment history; the execution engine publishes only `PositionOpened/Changed/Closed` and never imports `PositionAdjusted`. So the bridge's `isinstance(event, PositionAdjusted)` branch never fires → `funding_adjustments` receives zero rows.
+
+**Consequences.**
+- For the live **futures** fleet, `PositionAdjusted` is doubly inert (spot-only generation + never published). Funding-fee PnL is **not** decomposed into this ledger.
+- The **spot** commission adjustment's *position-quantity correction* (decrement base-asset qty by the base-currency fee — the "phantom base-asset dust" accounting fix) DOES still work, because it runs in-process via `Position.apply()`, not via the bus. Only the **DB ledger row** is missing. This is NOT an exchange-side dust sweep; futures residual-flatten ("dust after close") is handled by the close-all / reduce-only / orphan-close + Phase 15 force-exit path, not by `PositionAdjusted`.
+
+**To make it real (future implementation).** Pick a source that actually carries funding/commission and write it into `funding_adjustments`:
+1. **Binance income stream (recommended for perps):** consume the futures `FUNDING_FEE` income events (REST `/fapi/v1/income` or the user-data stream) in the bridge/adapter and write funding rows directly — this is the authoritative venue source for perp funding, independent of NT's `PositionAdjusted`.
+2. **Generate + publish `PositionAdjusted(FUNDING)` in NT core / the Binance adapter** (closer to the original design): emit the event from the adapter's funding handler and publish it on `events.position.*` so the existing bridge handler lights up. Larger, touches vendored core.
+3. **Spot commission ledger:** if spot is traded and the ledger is wanted, publish the existing spot `PositionAdjusted(COMMISSION)` (already generated) so the bridge can persist it.
+
+Whichever path: the writer + `init/44` idempotency key (`position_id, ts_event, adjustment_type, event_id`) are already hardened (SCH-010) and ready to receive rows. Also correct the stale bridge comment claiming the engine publishes `PositionAdjusted` ("verified in execution/engine.pyx:869" — that line is only the topic-name helper).
 
 ---
 

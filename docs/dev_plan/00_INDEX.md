@@ -1,3 +1,10 @@
+> # ⛔ RETIRED / SUPERSEDED — 2026-06-19
+> **This dashboard is stale (last truthful as of 2026-06-12, pre-Phase-15) and is RETIRED as the status source of truth.** It still shows LD-RD-1 full blackout / fleet DOWN and M5 ⛔ blocked — both false as of 2026-06-19.
+> **Current verified state + remaining backlog now live in the single retained master:** memory `project_pending_items_priority_2026_06_15.md` (re-audited 2026-06-19 against origin/main + live docker + the DB ledger).
+> Reality as of 2026-06-19: platform M0–M4 + DB Plan13/14 + Re-Arm DONE+live; **M5 (B-006 S6) + most of M6 composed-service migrations MERGED** (S6/S1V1C/S11/S5/S1V12/S4, #42–47); **Phase 15 force_exit lifecycle + SEC-007 MERGED + DEPLOYED** (NT-V3 #81 / NS #48); **5 strategies LIVE & healthy** (S6/S11/S4/S5/S8). The per-phase files (`03_*`…`15_*`) remain valid as phase specs; only this dashboard's status table is retired.
+>
+> *(historical content below, frozen)*
+
 # NT-V3 Development Plan — Phase-Split Index & Status Dashboard (2026-06-11)
 
 > **This directory is the per-phase working split of the canonical plan** `../NT_V3_CANONICAL_DEVELOPMENT_PLAN_2026_06_11.md` (3,014-line assembled master, itself carrying the two superseded source plans as PART 3/PART 4). The split lets each phase be developed and checked individually without losing context. **Nothing here paraphrases the master — each phase file carries the relevant master content verbatim by line range, under an authored execution header.**

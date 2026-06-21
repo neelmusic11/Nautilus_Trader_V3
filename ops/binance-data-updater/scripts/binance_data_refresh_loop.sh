@@ -20,7 +20,7 @@
 # Daily-once / less-frequent (gated by hour-of-day inside the loop):
 #   00:05  CMC market caps        (optional if no key)
 #   00:30  CoinGecko market caps  (optional if no key)
-#   01:00  Funding rates          (Binance)
+#   00:00 / 08:00 / 16:00  Funding rates          (Binance 8h cadence)
 #   01:45  1d futures candles     (BTC regime SMA200 + ATR rank)
 #   00:30 / 06:30 / 12:30 / 18:30  6h futures candles
 #
@@ -163,9 +163,9 @@ while true; do
   H=$(date -u +%-H)
   H_FMT=$(date -u +%H)
 
-  # ── H:00 — Funding rates (only at 01:00) ────────────────────────────────
-  if [ "$H" -eq 1 ]; then
-    _run_critical "Funding rates" scripts/fetch_data.py funding --venue binance --all
+  # ── H:00 — Funding rates (at 00:00, 08:00, 16:00 UTC) ───────────────────
+  if [ "$H" -eq 0 ] || [ "$H" -eq 8 ] || [ "$H" -eq 16 ]; then
+    _run_critical "Funding rates (${H_FMT}:00)" scripts/fetch_data.py funding --venue binance --all
     _stamp_health
   fi
 
@@ -226,7 +226,7 @@ while true; do
 
   # ── H:30 — Daily backfill safety net (only at 04:30) ────────────────────
   # Once-per-24h gap scan + targeted re-fetch. Runs at 04:30 UTC: after the
-  # morning rush (funding 01:00, 1h 02:10, 5m 02:15, 1d 02:45, 6h fires),
+  # morning rush (funding 00:00, 1h 02:10, 5m 02:15, 1d 02:45, 6h fires),
   # before US trading session warmup. Defends against:
   #   - container restart inside a critical fire window (e.g. 6h candles
   #     missing today's 00:30 fire because container restarted at 01:16)

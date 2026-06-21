@@ -1,0 +1,9 @@
+228:[1m2026-06-07T19:17:19.099286200Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: 9SZl...5G2a[0m
+6019:[1m2026-06-08T02:28:45.209664518Z[0m [1;31m[ERROR] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m
+19716:[1m2026-06-09T19:55:37.670232345Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: X9N6...qXTE[0m
+19765:[1m2026-06-09T19:58:29.798606109Z[0m [INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Stopped user data stream[0m
+20018:[1m2026-06-09T19:58:39.245142834Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: sTlE...bUfZ[0m
+20077:[1m2026-06-09T23:41:41.727234743Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: sTlE...bUfZ[0m
+20089:[1m2026-06-10T00:31:45.838051869Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: sTlE...bUfZ[0m
+20100:[1m2026-06-10T01:24:31.641876410Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: sTlE...bUfZ[0m
+20117:[1m2026-06-10T03:13:42.007651646Z[0m [92m[INFO] S4-RALLI-V1-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: sTlE...bUfZ[0m

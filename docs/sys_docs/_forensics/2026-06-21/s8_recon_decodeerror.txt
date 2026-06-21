@@ -1,0 +1,40 @@
+4230:[1m2026-06-20T14:19:40.853360133Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Cannot reconcile execution state
+4231-DecodeError(JSON is malformed: invalid character (byte 0))
+4232-Traceback (most recent call last):
+4233-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/live/execution_client.py", line 490, in generate_mass_status
+4234-    reports = await asyncio.gather(
+4235-              ^^^^^^^^^^^^^^^^^^^^^
+4236-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/execution.py", line 607, in generate_fill_reports
+4237-    response = await self._http_account.query_user_trades(
+4238-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4239-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/http/account.py", line 765, in query_user_trades
+4240-    return await self._endpoint_user_trades._get(
+4241-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4242-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/http/account.py", line 506, in _get
+4243-    return self._get_resp_decoder.decode(raw)
+4244-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+--
+4621:[1m2026-06-20T15:34:42.241581911Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Cannot reconcile execution state
+4622-DecodeError(JSON is malformed: invalid character (byte 0))
+4623-Traceback (most recent call last):
+4624-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/live/execution_client.py", line 490, in generate_mass_status
+4625-    reports = await asyncio.gather(
+4626-              ^^^^^^^^^^^^^^^^^^^^^
+4627-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/execution.py", line 607, in generate_fill_reports
+4628-    response = await self._http_account.query_user_trades(
+4629-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4630-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/http/account.py", line 765, in query_user_trades
+4631-    return await self._endpoint_user_trades._get(
+4632-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4633-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/http/account.py", line 506, in _get
+4634-    return self._get_resp_decoder.decode(raw)
+4635-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+--
+5011:[1m2026-06-20T15:48:11.354255726Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Cannot reconcile execution state
+5012-[1m2026-06-20T15:48:11.354347077Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.TradingNode: RUNNING[0m
+5013-DecodeError(JSON is malformed: invalid character (byte 0))
+5014-Traceback (most recent call last):
+5015-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/live/execution_client.py", line 490, in generate_mass_status
+5016-    reports = await asyncio.gather(
+5017-              ^^^^^^^^^^^^^^^^^^^^^
+5018-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/adapters/binance/execution.py", line 607, in generate_fill_reports

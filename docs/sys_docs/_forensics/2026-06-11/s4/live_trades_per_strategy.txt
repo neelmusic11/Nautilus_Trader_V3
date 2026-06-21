@@ -1,0 +1,7 @@
+      strategy_id       |      status       | n  | pnl_null |            latest             
+------------------------+-------------------+----+----------+-------------------------------
+ ns4dca_ctl_binance_nt  | open              |  4 |        4 | 2026-06-10 16:35:14.874447+00
+ s4_ralli_v1_binance_nt | open              |  1 |        1 | 2026-06-09 12:24:52.63034+00
+ s4_ralli_v1_binance_nt | reconciled_closed | 80 |        0 | 2026-06-09 19:40:03.214+00
+(3 rows)
+
