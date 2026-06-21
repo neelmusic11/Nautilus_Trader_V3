@@ -68,12 +68,16 @@ def test_denylist_holds_exactly_the_two_verified_nonfill_statuses():
     )
 
 
-def test_exclusion_fragment_is_a_coalesced_not_in_predicate():
+def test_exclusion_fragment_is_null_conditional():
     frag = pg_live_trades._EXCLUDE_NON_PNL_RECON_SQL
-    # COALESCE so NULL recon_status (normal fill closes) are KEPT, not excluded.
+    # NULL-conditional: a cleanup-status row is excluded ONLY when pnl_usdt IS
+    # NULL. COALESCE keeps NULL recon_status (fill closes); the `AND pnl_usdt IS
+    # NULL` keeps any cleanup row that carries a real pnl (never hide a real
+    # loss). This exact shape is the R1-audit safety fix — do not relax it to an
+    # unconditional `NOT IN`.
     assert frag == (
-        "COALESCE(recon_status, '') NOT IN "
-        "('cross_strategy_orphan', 'cache_says_closed')"
+        "NOT (COALESCE(recon_status, '') IN "
+        "('cross_strategy_orphan', 'cache_says_closed') AND pnl_usdt IS NULL)"
     )
 
 
@@ -110,16 +114,19 @@ def _pg_available() -> bool:
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
-# Incident row-shape in a TEMP TABLE: 7 non-fill cleanup closes (NULL pnl, the
-# foreign-position orphans + a cache-flat own close) made MOST RECENT (recon
-# fires at restart = newest exit_ts), plus 4 real P&L closes underneath. The
-# cleanup rows are 7/11 = 64% of closes -> they WOULD trip the >50%-NULL skip in
-# both breakers if counted. The exclusion drops the denominator to the 4 real
-# closes (0% NULL) and surfaces the real consec-loss window.
+# Incident row-shape in a TEMP TABLE: 7 NULL-pnl cleanup closes (orphans +
+# cache-flat own close) made MOST RECENT (recon fires at restart = newest
+# exit_ts), 1 cleanup-status row that carries a REAL pnl (the live S8 −0.22 — a
+# realized close a later recon cycle relabelled cross_strategy_orphan), and 4
+# real P&L closes underneath. The 7 NULL cleanup rows are 7/12 = 58% of closes ->
+# they WOULD trip the >50%-NULL skip if counted.
 #
-# {frag} is the IMPORTED production predicate, so weakening the denylist breaks
-# this test. The date filter (daily-loss "today") is orthogonal and unchanged;
-# we test the exclusion predicate's effect on the denominator/ranking directly.
+# The fix must do BOTH: exclude the 7 NULL cleanup rows (restore coverage) AND
+# KEEP the −0.22 cleanup-with-pnl row (never hide a real loss — the R1 audit
+# safety property). {frag} is the IMPORTED production predicate, so relaxing it to
+# an unconditional NOT IN (which would drop the −0.22) breaks this test. The date
+# filter (daily-loss "today") is orthogonal and unchanged; we test the exclusion
+# predicate's effect on the denominator/ranking directly.
 def _behaviour_sql(frag: str) -> str:
     return f"""
 BEGIN;
@@ -132,20 +139,22 @@ CREATE TEMP TABLE lt_test (
     exit_ts      TIMESTAMPTZ
 ) ON COMMIT DROP;
 INSERT INTO lt_test (strategy_id, status, recon_status, pnl_usdt, exit_ts) VALUES
-    -- 5 cross_strategy_orphan (foreign positions, NULL pnl) — newest
+    -- 5 cross_strategy_orphan, NULL pnl — newest (restart recon artifacts)
     ('s8', 'closed', 'cross_strategy_orphan', NULL, now() - interval '1 min'),
     ('s8', 'closed', 'cross_strategy_orphan', NULL, now() - interval '2 min'),
     ('s8', 'closed', 'cross_strategy_orphan', NULL, now() - interval '3 min'),
     ('s8', 'closed', 'cross_strategy_orphan', NULL, now() - interval '4 min'),
     ('s8', 'closed', 'cross_strategy_orphan', NULL, now() - interval '5 min'),
-    -- 2 cache_says_closed (own position, cache-flat, no fill, NULL pnl)
+    -- 2 cache_says_closed, NULL pnl (own position, cache-flat, no fill)
     ('s8', 'closed', 'cache_says_closed',     NULL, now() - interval '6 min'),
     ('s8', 'closed', 'cache_says_closed',     NULL, now() - interval '7 min'),
-    -- 4 REAL closes underneath (fill = NULL recon_status, event_closed = writeback)
-    ('s8', 'closed', NULL,                   -0.75, now() - interval '8 min'),
-    ('s8', 'closed', NULL,                    0.05, now() - interval '9 min'),
-    ('s8', 'closed', 'event_closed',         -3.00, now() - interval '10 min'),
-    ('s8', 'closed', 'event_closed',         -1.55, now() - interval '11 min');
+    -- 1 cross_strategy_orphan that DOES carry a real loss (must be KEPT)
+    ('s8', 'closed', 'cross_strategy_orphan', -0.22, now() - interval '8 min'),
+    -- 4 REAL closes (fill = NULL recon_status, event_closed = writeback)
+    ('s8', 'closed', NULL,                   -0.75, now() - interval '9 min'),
+    ('s8', 'closed', NULL,                    0.05, now() - interval '10 min'),
+    ('s8', 'closed', 'event_closed',         -3.00, now() - interval '11 min'),
+    ('s8', 'closed', 'event_closed',         -1.55, now() - interval '12 min');
 
 -- daily-loss aggregation shape (no date filter; exclusion is the variable)
 SELECT 'DL_BEFORE=' || COUNT(*) || ',' || COUNT(pnl_usdt) || ',' ||
@@ -184,22 +193,26 @@ def test_exclusion_restores_breaker_coverage_against_real_postgres():
     out = r.stdout
 
     # ── daily-loss ────────────────────────────────────────────────────────
-    # BEFORE: 11 closed / 4 non-NULL -> 64% NULL -> daemon's n_non_null*2 < n_total
-    #         (8 < 11) is TRUE -> SKIP (the bug).
-    assert "DL_BEFORE=11,4,-5.25" in out, out
-    null_ratio_before = (11 - 4) / 11
+    # BEFORE: 12 closed / 5 non-NULL -> 58% NULL -> daemon's n_non_null*2 < n_total
+    #         (10 < 12) is TRUE -> SKIP (the bug).
+    assert "DL_BEFORE=12,5,-5.47" in out, out
+    null_ratio_before = (12 - 5) / 12
     assert null_ratio_before > 0.5  # would trip the >50% skip
-    # AFTER: cleanup rows gone -> 4 closed / 4 non-NULL -> 0% NULL -> EVALUATED.
-    #        The real-loss SUM is unchanged (cleanup rows were NULL = 0 in SUM).
-    assert "DL_AFTER=4,4,-5.25" in out, out
-    null_ratio_after = (4 - 4) / 4
+    # AFTER: only the 7 NULL-pnl cleanup rows are dropped -> 5 closed / 5 non-NULL
+    #        -> 0% NULL -> EVALUATED. The −0.22 cleanup-with-pnl row is KEPT, so
+    #        n_total is 5 (not 4) and SUM still includes it (−5.47): the safety
+    #        property — a mislabelled real loss is never hidden.
+    assert "DL_AFTER=5,5,-5.47" in out, out
+    null_ratio_after = (5 - 5) / 5
     assert null_ratio_after == 0.0  # n_non_null*2 < n_total is False -> no skip
 
     # ── consec-loss (top-3 newest) ────────────────────────────────────────
-    # BEFORE: the 3 newest are cross_strategy_orphan (NULL) -> 0 non-NULL ->
+    # BEFORE: the 3 newest are NULL-pnl cross_strategy_orphan -> 0 non-NULL ->
     #         100% NULL -> SKIP; the orphans also crowd out the real window.
     assert "CL_BEFORE=3,0,null" in out, out
-    # AFTER: the 3 newest REAL closes surface: {-0.75, +0.05, -3.00} ->
-    #        BOOL_AND(<0) = FALSE (the +0.05 breaks the streak) -> NO false
-    #        breach, and 0% NULL -> evaluated (not skipped).
+    # AFTER: the NULL cleanup rows drop out; the newest kept rows are
+    #        {−0.22 (kept cleanup-with-pnl), −0.75, +0.05} -> BOOL_AND(<0) = FALSE
+    #        (the +0.05 breaks the streak) -> NO false breach, 0% NULL -> evaluated.
+    #        The −0.22 ranking in surfaces proves the kept cleanup-with-pnl row
+    #        participates in the consec window too.
     assert "CL_AFTER=3,3,false" in out, out
