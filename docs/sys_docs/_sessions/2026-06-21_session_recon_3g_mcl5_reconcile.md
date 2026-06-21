@@ -233,6 +233,26 @@ catch-up merge resolves `.py` cleanly to the new main (no behavioural loss), kee
 architecture docs + tests, S2/S7 docs → `retired/`. Worktree for the port: `/tmp/ns-port` (off
 `origin/main acd1db9`).
 
+### 4.2c S8 port DONE + NS catch-up COMPLETE (2026-06-21)
+- **S8 port merged: NS PR #55** (`c64eef3`). Ported the two live forward fixes onto main's
+  BP-003 S8 (hedging-pid in `_open_position` + PG-primary preload incl. `_marketdata_dsn`).
+  Full §1 2×2: **R1 found CRITICAL C1** — the port brought the `_marketdata_dsn()` calls but
+  not the method def → `on_start` crash (the source-inspection contract tests passed against
+  the broken code) → fixed by porting the method; R2 verified C1 complete + the whole port
+  clean vs NT-core → merge-ready. Dispositions: H1 fail-loud preload KEPT (faithful-to-live),
+  M1 `_entry_sequence` no-restart-recovery DEFERRED (faithful-to-live; follow-up = S6
+  `recover_max_position_id_seq` pattern), N2-3 add a behavioral on_start test (follow-up).
+- **S3/S4 needed NO port** — cross-checked: main already carries their forward fixes (S4
+  hedging-pid + PG-preload present on both; S3 not hedge-mode; S4 `_open_position` identical
+  live==main; no S3 config divergence). The live-only S3/S4 lines were ENTIRELY the superseded
+  explicit-mixin shims (`_sl_*`/`_daily_pnl_kill_*`/metadata shims) that BP-003 forwarder
+  mixins replace → take-main, no forward fix lost.
+- **NS catch-up merged: `phase-15` `29e2f06`, 0 behind main, 2 ahead** (snapshot + merge). All
+  strategy `.py` → main; new architecture docs (S3/S4/S8) + tests kept; S2/S7 docs → `retired/`;
+  S8 config `db_path:""` (PG-primary). py_compile clean. Pushed.
+- **Both live checkouts now caught up to main:** NT-V3 `b007` `7574925` (0 behind) + NS
+  `phase-15` `29e2f06` (0 behind). RECONCILE COMPLETE.
+
 ### 4.3 Remaining
 - **NS catch-up:** resolve the S8/S3/S4 strategy conflicts with operator input on the intent of the
   uncommitted strategy work (was it deliberate live tuning? does it supersede / get superseded by main's
