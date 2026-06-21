@@ -1755,8 +1755,11 @@ class NautilusUIClient:
             sym_filter = self._normalize_symbol(symbol) if symbol else None
             with self._lock:
                 conn = self._conn()
+                # pos_dir is selected so the universal-fix cache resolution below
+                # knows the closing side per row (the single-tradeid path gets it
+                # from _lookup_pg_open_trade).
                 rows = conn.execute(
-                    "SELECT nt_position_id, symbol FROM live_trades "
+                    "SELECT nt_position_id, symbol, pos_dir FROM live_trades "
                     "WHERE strategy_id=? AND status='open'",
                     (self.strategy_id,),
                 ).fetchall()
@@ -1765,9 +1768,18 @@ class NautilusUIClient:
                 pid = str(r["nt_position_id"] or "").strip()
                 if not pid:
                     continue
-                if sym_filter and self._normalize_symbol(str(r["symbol"] or "")) != sym_filter:
+                sym = str(r["symbol"] or "")
+                if sym_filter and self._normalize_symbol(sym) != sym_filter:
                     continue
-                out.append(pid)
+                # Universal force_exit fix (2026-06-21): resolve the LIVE cache id
+                # per row so close-all's target set also matches the projection /
+                # 3G-D cancel after a restart re-adoption. instrument_id comes from
+                # the cache (by symbol); spot / unresolved fall back to the stored
+                # id inside the helper.
+                instrument_id = self._resolve_cached_instrument_id(sym)
+                out.append(
+                    self._resolve_target_cache_position_id(instrument_id, r["pos_dir"], pid)
+                )
             return out
         if not self._is_numeric_tradeid(trade_id_or_all):
             raise ValueError(
@@ -1814,7 +1826,13 @@ class NautilusUIClient:
                 f"with no tracked position id — it cannot be closed automatically. "
                 f"Close the position manually on the exchange."
             )
-        return [pid]
+        # Universal force_exit fix (2026-06-21): return the LIVE cache id (not the
+        # stored open-time id) for futures so target_position_ids match the
+        # PositionClosed event's id in the projection AND the 3G-D protective
+        # cancel's cache.position_id(coid). Spot / not-yet-reconciled fall back to
+        # the stored id inside the helper.
+        return [self._resolve_target_cache_position_id(
+            row.get("instrument_id"), row.get("pos_dir"), pid)]
 
     def set_command_targets(self, command_id: int, target_position_ids: list) -> None:
         """Persist nui_commands.target_position_ids (init 49). Raises on failure so
@@ -2122,6 +2140,118 @@ class NautilusUIClient:
                 raise
         return row is not None
 
+    def _resolve_live_cache_position_id(
+        self, instrument_id: Any, closing_side: Any, stored_id: str
+    ) -> str:
+        """Cache-authoritative position id for a FUTURES close.
+
+        Why this exists (the universal 3g force_exit fix, 2026-06-21). The NT
+        cache is in-memory with no ``cache.database`` persistence, so on a
+        restart NT-core REBUILDS positions from venue PositionStatusReports and
+        re-adopts each one under the **venue** PositionId
+        (``BCHUSDT-PERP.BINANCE-LONG``). ``external_order_claims`` re-tags the
+        position's ``strategy_id`` but NOT its ``position_id``. Meanwhile
+        ``live_trades.nt_position_id`` still holds the ORIGINAL open-time
+        strategy-namespace id (``S8-ELLIOT-BCHUSDT-PERP-1-LONG``) — every NS
+        write is INSERT / ``WHERE nt_position_id=`` / COALESCE-fill-when-empty,
+        never an overwrite of a stale-but-non-empty id. force_exit (which trusts
+        the stored id) then targets a position the cache no longer has → the
+        RiskEngine denies the reduce-only close with "Reduce only order would
+        increase position". Right after ANY restart EVERY open futures position
+        is in this broken state.
+
+        The NT cache is the live truth for position ids, so resolve the OPEN
+        cache position for this strategy whose instrument + side match the close
+        and return THAT id. ``closing_side`` is the order side that CLOSES the
+        position: ``SELL`` closes a ``LONG``, ``BUY`` closes a ``SHORT``.
+
+        FUTURES (``-PERP``) only. SPOT always keeps ``stored_id`` — NT's cache
+        mis-models spot positions (entry SELLs read ``SHORT``), the exact reason
+        the close path drops ``reduce_only`` on spot. Falls back to ``stored_id``
+        whenever the cache cannot unambiguously resolve a matching open position
+        (no actor, NT import failure, not-yet-reconciled, or 0/ambiguous match)
+        — preserving every existing fail-mode (a real bug surfaces as before
+        rather than being masked by a wrong cache pick).
+        """
+        stored = str(stored_id or "")
+        iid_text = str(instrument_id or "").upper()
+        if "-PERP" not in iid_text:
+            return stored  # spot: the stored (PG) id is authoritative
+        actor = self._actor
+        if actor is None:
+            return stored
+        try:
+            from nautilus_trader.model.enums import OrderSide, PositionSide
+        except ImportError:
+            return stored
+        want_side = (
+            PositionSide.LONG if closing_side == OrderSide.SELL else PositionSide.SHORT
+        )
+        try:
+            positions = list(actor.cache.positions_open(strategy_id=actor.id))
+        except Exception as exc:  # noqa: BLE001 — never break a close on a cache hiccup
+            self.log("WARN", f"[CLOSE] cache positions_open lookup failed: {exc}")
+            return stored
+
+        matches: list[str] = []
+        for pos in positions:
+            try:
+                pid = str(pos.id.value if hasattr(pos.id, "value") else pos.id)
+                # If the stored id is STILL a live cache position (the normal
+                # in-session open), it is unambiguously correct — use it as-is
+                # and skip the instrument+side heuristic entirely.
+                if pid == stored:
+                    return stored
+                if str(pos.instrument_id).upper() != iid_text:
+                    continue
+                if pos.side != want_side:
+                    continue
+                matches.append(pid)
+            except Exception:  # noqa: BLE001 — a malformed cache entry must not abort
+                continue
+
+        if len(matches) == 1:
+            resolved = matches[0]
+            if resolved != stored:
+                self.log(
+                    "INFO",
+                    f"[CLOSE] cache-authoritative position id for {iid_text} "
+                    f"{want_side}: stored={stored or '∅'} → cache={resolved} "
+                    "(re-adopted position — closing under the live cache id)",
+                )
+            return resolved
+        # 0 matches (not yet reconciled) OR >1 same-side matches (cannot
+        # disambiguate without the stored id, which the cache lacks) → fall back
+        # to the stored id and let the existing fail-modes apply.
+        if len(matches) > 1:
+            self.log(
+                "WARN",
+                f"[CLOSE] {len(matches)} open {want_side} cache positions on "
+                f"{iid_text} and stored id {stored or '∅'} not among them — "
+                "cannot disambiguate; closing under the stored id",
+            )
+        return stored
+
+    def _resolve_target_cache_position_id(
+        self, instrument_id: Any, pos_dir: Any, stored_id: str
+    ) -> str:
+        """``resolve_force_exit_targets`` adapter: translate a live_trades
+        ``pos_dir`` (1=LONG, -1=SHORT) into the order side that CLOSES it
+        (LONG→SELL, SHORT→BUY) and resolve the live cache position id via
+        ``_resolve_live_cache_position_id``. Falls back to ``stored_id`` on any
+        NT import problem so target resolution never raises here (the caller's
+        3G-B disambiguation has already run)."""
+        try:
+            from nautilus_trader.model.enums import OrderSide
+        except ImportError:
+            return str(stored_id or "")
+        try:
+            is_long = int(pos_dir if pos_dir is not None else 1) == 1
+        except (TypeError, ValueError):
+            is_long = True
+        closing_side = OrderSide.SELL if is_long else OrderSide.BUY
+        return self._resolve_live_cache_position_id(instrument_id, closing_side, stored_id)
+
     @staticmethod
     def _resolve_reduce_fraction(payload: dict, total_qty: float) -> float:
         """Translate reduce_qty / reduce_pct / pct payload keys into a
@@ -2282,6 +2412,18 @@ class NautilusUIClient:
                 "close_position: PG-routed close requires nt_position_id so NT "
                 "does not model the close as a new opposite-side spot position"
             )
+
+        # Universal force_exit fix (2026-06-21): on futures the stored
+        # nt_position_id can be a stale OPEN-time strategy-namespace id after a
+        # restart re-adopted the position under the venue PositionId. Submit
+        # under the LIVE cache id so the RiskEngine's reduce-only check sees the
+        # real open position (else "would increase position" → DENIED). Spot
+        # keeps the stored id (cache mis-models spot side). Falls back to the
+        # stored id when the cache can't resolve a match — no behaviour change
+        # on the in-session-open / not-yet-reconciled paths.
+        managed_position_id = self._resolve_live_cache_position_id(
+            instrument_id, opposite_side, managed_position_id
+        )
 
         actor.submit_order(order, position_id=PositionId(managed_position_id))
         self.log(
