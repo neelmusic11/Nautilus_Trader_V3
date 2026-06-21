@@ -3016,3 +3016,41 @@ class NautilusUIClient:
         if new_state == target:
             return True, f"risk state already {new_state}"
         return False, f"failed to set risk state to {target} (current={new_state})"
+
+    def ensure_reducible_for_force_exit(self) -> None:
+        """Make sure the RiskEngine will not DENY a force_exit close.
+
+        A HALTED RiskEngine denies EVERY order submission — including the reduce-only
+        force_exit close (``nautilus_trader/risk/engine.pyx`` ``_execution_gateway``).
+        Before a force_exit submits its tagged close, move a HALTED strategy to
+        REDUCING (blocks new entries but allows reduce-only closes). This runs on the
+        SAME consumer thread that submits the close (``command_lifecycle``'s
+        ``_execute_force_exit`` dispatch), so the state change is ordered *before* the
+        submit — which:
+
+          * eliminates the kill-switch ``halt_flat`` cross-consumer race (the manager
+            enqueues ``set_risk_state REDUCING`` and ``CLOSE_ALL`` to two different
+            consumers — the SDK daemon and the lifecycle bridge — with no ordering, so
+            an already-HALTED strategy could otherwise submit the close before REDUCING
+            lands and have it denied), and
+          * lets an operator force_exit flatten an already-halted strategy at all
+            (previously the close was silently denied under HALTED).
+
+        The strategy is left in REDUCING (entries still blocked); the operator issues a
+        plain Halt to return it to HALTED if desired. Best-effort: never raises.
+        """
+        try:
+            imported = self._import_circuit_breaker()
+            if imported is None:
+                self.log("WARN", "[force_exit] cannot ensure reducible state — circuit_breaker not importable")
+                return
+            get_trading_state_str, _halt, reduce_trading, _resume = imported
+            current = str(get_trading_state_str() or "").upper()
+            if current == "HALTED":
+                reduce_trading(reason="force_exit close requires a reducible (non-HALTED) state")
+                self.log(
+                    "INFO",
+                    "[force_exit] strategy was HALTED — moved to REDUCING so the reduce-only close is not denied",
+                )
+        except Exception as exc:  # noqa: BLE001 — never break the close path
+            self.log("WARN", f"[force_exit] ensure-reducible-state failed: {exc}")

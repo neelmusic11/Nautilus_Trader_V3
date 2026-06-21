@@ -304,6 +304,7 @@ def enqueue_durable_command(
     actor_sub: str = "web_ui",
     *,
     pg_conn=None,
+    ensure_reducible: bool = False,
 ) -> dict:
     """Durable command-bus producer — Phase 15 M-CL1 delegates to enqueue_command.
 
@@ -320,6 +321,15 @@ def enqueue_durable_command(
             detail=f"Invalid action '{action}'. Valid: {sorted(_VALID_DURABLE_ACTIONS)}",
         )
     payload = dict(payload or {})
+    # `ensure_reducible` is an INTERNAL kill-switch contract (it lets a force_exit
+    # un-HALT the strategy before its close). It MUST be set only via this kwarg —
+    # never accepted from a caller-supplied payload — so a generic command ingress
+    # (e.g. POST /strategies/{sid}/commands, which forwards raw payload) cannot use it
+    # to un-HALT a strategy halted by the autonomous breaker (R3-F1). Strip any
+    # externally-provided value, then set it iff the trusted kwarg asked for it.
+    payload.pop("ensure_reducible", None)
+    if ensure_reducible:
+        payload["ensure_reducible"] = True
     if action == "CLOSE_ALL":
         payload.setdefault("tradeid", "all")
     elif action == "CLOSE_POSITION":

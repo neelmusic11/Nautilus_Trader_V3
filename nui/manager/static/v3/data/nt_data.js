@@ -1129,7 +1129,18 @@ window.NTStore = {
       }).then(function (r) { return r.json(); })
         .then(function (d) {
           var n = (d && d.halted_count) || "?";
-          _toast("Kill switch armed", n + " strategies → HALTED", "neg");
+          if (d && d.mode === "halt_flat") {
+            // M-CL5: halt_flat sets REDUCING + market-closes all open positions
+            // (a HALTED RiskEngine would deny the close). Strategies end in
+            // REDUCING; the operator issues a plain Halt afterward to reach
+            // HALTED once every strategy is flat.
+            _toast("Kill switch — flattening",
+              n + " strategies → REDUCING; closing all open positions. " +
+              (d.next_step || "Issue Halt once every strategy is flat to fully HALT."),
+              "neg", 12000);
+          } else {
+            _toast("Kill switch armed", n + " strategies → HALTED", "neg");
+          }
           fetchAllData();
         })
         .catch(function (e) {

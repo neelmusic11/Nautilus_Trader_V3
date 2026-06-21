@@ -72,7 +72,7 @@ from typing import Annotated, Optional
 
 import psycopg2.extras
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Path as FPath, Query
+from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Path as FPath, Query
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, RootModel
 
@@ -190,49 +190,124 @@ def set_risk_state_cmd(body: dict, _=Depends(_require_authed_local), _csrf=Depen
 
 
 @router.post("/kill-switch")
-def kill_switch_atomic(_: dict = Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
-    """Fleet-wide atomic halt — 1 connection, 1 commit, O(1) at any fleet size.
+def kill_switch_atomic(
+    body: dict = Body(default=None),
+    _: dict = Depends(_require_authed_local),
+    _csrf=Depends(require_csrf_token),
+):
+    """Fleet-wide atomic kill switch — O(1) at any fleet size, graceful-partial.
 
-    Reads strategy list from DB (not stale client-side array). All-or-nothing:
-    if PG fails mid-insert, transaction rolls back, HTTP 500 returned.
+    Mode (request body ``{"mode": ...}``, default ``"halt"``):
+
+      * ``halt``      — set every strategy to **HALTED** (block all trading;
+                        open positions stay, protected by their working stops).
+                        No flatten. (Backward-compatible default — a body-less
+                        POST behaves exactly as before.)
+      * ``halt_flat`` — **M-CL5.** Set every strategy to **REDUCING** then enqueue
+                        **CLOSE_ALL** per strategy to market-close all open positions
+                        via the force_exit lifecycle. REDUCING (not HALTED) is
+                        deliberate: a HALTED RiskEngine DENIES every order submission
+                        incl. the reduce-only close (``engine.pyx`` ``_execution_gateway``),
+                        so the close must run under REDUCING (blocks new entries,
+                        allows reduce-only). Ends in REDUCING; once every strategy is
+                        flat the operator issues a plain Halt to reach HALTED (see
+                        ``next_step`` in the response).
+
+    Prior to M-CL5 the endpoint took no body, so the frontend ``mode="halt_flat"``
+    ("Flat now") was silently dropped and the kill switch NEVER flattened positions.
+
+    Reads the strategy list from the DB (not a stale client array). Graceful-partial:
+    block/flatten as many strategies as possible and report any that failed — better
+    for a kill switch than rolling the whole fleet back because one row failed.
     """
     from nui.manager import manager as _mgr
     actor = _.get("sub", "web_ui")
+    mode = str((body or {}).get("mode", "halt") or "halt").strip().lower()
+    if mode not in ("halt", "halt_flat"):
+        mode = "halt"  # fail-safe: an unknown mode NEVER flattens
+    flat = mode == "halt_flat"
+    # halt_flat blocks new entries via REDUCING so the reduce-only closes are allowed;
+    # plain halt uses HALTED (denies everything; positions stay protected by stops).
+    entry_state = "REDUCING" if flat else "HALTED"
+
     with _mgr.get_db() as db:
         sids = [r["id"] for r in db.execute("SELECT id FROM strategies").fetchall() if r["id"]]
     if not sids:
-        return {"halted": [], "count": 0, "warning": "no_strategies_registered"}
-    # M-CL1c: route through the canonical lifecycle ingress (per-strategy
-    # normalization + idempotency + correlation_id + lifecycle_state + per-row
-    # audit) instead of the prior inline executemany bypass. An emergency halt is
-    # graceful-partial (halt every strategy we can; report any that failed) rather
-    # than all-or-nothing — better for a kill switch than rolling the whole fleet
-    # back because one row failed.
-    halted: list = []
-    failed: list = []
+        return {"mode": mode, "halted": [], "halted_count": 0, "count": 0,
+                "warning": "no_strategies_registered"}
+
+    halted: list = []          # entry-block (REDUCING for halt_flat, HALTED for halt) landed
+    failed: list = []          # entry-block enqueue failed
+    flattened: list = []       # CLOSE_ALL enqueued (halt_flat only)
+    flatten_failed: list = []  # CLOSE_ALL enqueue failed (halt_flat only)
     for sid in sids:
+        # Phase 1 — block new entries.
         try:
-            enqueue_command(sid, "set_risk_state", {"state": "HALTED"}, source="web_ui", actor=actor)
+            enqueue_command(sid, "set_risk_state", {"state": entry_state}, source="web_ui", actor=actor)
             halted.append(sid)
-        except Exception as exc:  # noqa: BLE001 — halt as many as possible; report the rest
-            _mgr.log.error(f"[kill_switch] enqueue HALTED failed for {sid}: {exc}")
+        except Exception as exc:  # noqa: BLE001 — block as many as possible; report the rest
+            _mgr.log.error(f"[kill_switch] enqueue {entry_state} failed for {sid}: {exc}")
             failed.append(sid)
-    # Aggregate kill_switch audit row (the per-strategy set_risk_state rows are
-    # audited individually by enqueue_command).
+            continue  # do NOT flatten a strategy whose entries we couldn't even block
+        # Phase 2 — flatten (halt_flat only). CLOSE_ALL → force_exit lifecycle
+        # (reduce-only market closes), allowed under REDUCING. `ensure_reducible`
+        # tells the force_exit dispatch to move a still-HALTED strategy to REDUCING on
+        # the submitting thread right before the close (closes the cross-consumer race
+        # vs the Phase-1 set_risk_state above). This flag is ONLY set on the
+        # kill-switch path — a regular operator force_exit must NEVER un-HALT a strategy
+        # (e.g. one halted by the autonomous drawdown breaker); its close stays denied
+        # under HALTED as before.
+        if flat:
+            try:
+                enqueue_durable_command(
+                    sid, "CLOSE_ALL", {"ordertype": "market"},
+                    actor_sub=actor, ensure_reducible=True,
+                )
+                flattened.append(sid)
+            except Exception as exc:  # noqa: BLE001
+                _mgr.log.error(f"[kill_switch] enqueue CLOSE_ALL failed for {sid}: {exc}")
+                flatten_failed.append(sid)
+
+    # Aggregate kill_switch audit row (the per-strategy set_risk_state / CLOSE_ALL
+    # rows are audited individually by the ingress).
+    audit_result = "success" if not (failed or flatten_failed) else "partial"
     try:
         with _mgr.get_db() as db:
             _write_audit_log(
                 db, time.time(), actor, "web_ui", None, "kill_switch",
-                json.dumps({"strategies": halted, "failed": failed, "count": len(halted)}),
-                "success" if not failed else "partial",
+                json.dumps({
+                    "mode": mode, "entry_state": entry_state,
+                    "blocked": halted, "block_failed": failed,
+                    "flattened": flattened, "flatten_failed": flatten_failed,
+                    "count": len(halted),
+                }),
+                audit_result,
             )
             db.commit()
-    except Exception as exc:  # noqa: BLE001 — audit is best-effort; the halts already landed
+    except Exception as exc:  # noqa: BLE001 — audit is best-effort; the commands already landed
         _mgr.log.error(f"[kill_switch] aggregate audit write failed: {exc}")
-    _mgr._broadcast_sse("kill_switch_ack", {"halted": halted, "failed": failed, "count": len(halted)})
-    result = {"halted": halted, "count": len(halted)}
+    _mgr._broadcast_sse("kill_switch_ack", {
+        "mode": mode, "halted": halted, "failed": failed,
+        "flattened": flattened, "flatten_failed": flatten_failed, "count": len(halted),
+    })
+
+    result = {
+        "mode": mode,
+        "halted": halted,
+        "halted_count": len(halted),
+        "count": len(halted),  # back-compat
+    }
     if failed:
         result["failed"] = failed
+    if flat:
+        result["entry_state"] = "REDUCING"
+        result["flattened"] = flattened
+        if flatten_failed:
+            result["flatten_failed"] = flatten_failed
+        result["next_step"] = (
+            "Positions are market-closing and new entries are blocked (REDUCING). "
+            "Once every strategy is flat, issue Halt to move them to HALTED."
+        )
     return result
 
 
