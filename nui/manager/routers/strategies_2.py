@@ -250,10 +250,19 @@ def kill_switch_atomic(
             failed.append(sid)
             continue  # do NOT flatten a strategy whose entries we couldn't even block
         # Phase 2 — flatten (halt_flat only). CLOSE_ALL → force_exit lifecycle
-        # (reduce-only market closes), allowed under REDUCING.
+        # (reduce-only market closes), allowed under REDUCING. `ensure_reducible`
+        # tells the force_exit dispatch to move a still-HALTED strategy to REDUCING on
+        # the submitting thread right before the close (closes the cross-consumer race
+        # vs the Phase-1 set_risk_state above). This flag is ONLY set on the
+        # kill-switch path — a regular operator force_exit must NEVER un-HALT a strategy
+        # (e.g. one halted by the autonomous drawdown breaker); its close stays denied
+        # under HALTED as before.
         if flat:
             try:
-                enqueue_durable_command(sid, "CLOSE_ALL", {"ordertype": "market"}, actor_sub=actor)
+                enqueue_durable_command(
+                    sid, "CLOSE_ALL", {"ordertype": "market"},
+                    actor_sub=actor, ensure_reducible=True,
+                )
                 flattened.append(sid)
             except Exception as exc:  # noqa: BLE001
                 _mgr.log.error(f"[kill_switch] enqueue CLOSE_ALL failed for {sid}: {exc}")

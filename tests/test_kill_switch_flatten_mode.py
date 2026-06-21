@@ -66,8 +66,9 @@ def harness(monkeypatch):
         calls.append(("set_risk_state", sid, dict(payload or {})))
         return {"command_id": len(calls)}
 
-    def fake_enqueue_durable(sid, action, payload, actor_sub="web_ui", *, pg_conn=None):
-        calls.append(("close", sid, action, dict(payload or {})))
+    def fake_enqueue_durable(sid, action, payload, actor_sub="web_ui", *, pg_conn=None,
+                             ensure_reducible=False):
+        calls.append(("close", sid, action, dict(payload or {}), ensure_reducible))
         return {"command_id": len(calls)}
 
     monkeypatch.setattr(strategies_2, "enqueue_command", fake_enqueue_command)
@@ -113,9 +114,16 @@ def test_halt_flat_sets_reducing_then_closes_all(harness):
     # Every strategy set to REDUCING (NOT HALTED — a HALTED engine denies the close).
     assert {c[1] for c in set_states} == set(harness["sids"])
     assert all(c[2]["state"] == "REDUCING" for c in set_states)
-    # Every strategy gets a CLOSE_ALL.
+    # Every strategy gets a CLOSE_ALL with the ensure_reducible KWARG (not a payload
+    # key) so the force_exit dispatch un-HALTs ONLY on the kill-switch path, and a
+    # generic command ingress can't forge the flag via raw payload (R3-F1).
     assert {c[1] for c in closes} == set(harness["sids"])
-    assert all(c[2] == "CLOSE_ALL" and c[3].get("ordertype") == "market" for c in closes)
+    assert all(
+        c[2] == "CLOSE_ALL"
+        and c[3].get("ordertype") == "market"
+        and c[4] is True  # the ensure_reducible kwarg
+        for c in closes
+    )
     assert result["mode"] == "halt_flat"
     assert result["entry_state"] == "REDUCING"
     assert set(result["flattened"]) == set(harness["sids"])
