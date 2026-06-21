@@ -74,4 +74,5 @@ jobs:
             tests/test_l_release_pipeline.py \
             tests/test_e_ops_scripts.py \
             tests/test_h_schema_rollbacks.py \
-            tests/test_i_installer_and_docs.py
+            tests/test_i_installer_and_docs.py \
+            tests/test_nt004_no_v1_imports.py

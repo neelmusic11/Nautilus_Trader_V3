@@ -1,8 +1,9 @@
 """Purpose-built minimal Strategy for the parity-harness self-parity test.
 
-Per locked decision D-extra (project_b1_t4_handover.md): uses the canonical
-4-mixin chain so the harness exercises the mixin init order + MRO contract
-of every real fleet strategy, but stubs all production-side surfaces
+BP-003: this is now the v2 (composed-service + forwarder) shape, mirroring the
+live DemoStrategy_NT.py template, so the harness exercises the forwarder MRO +
+composed-service contract of every real fleet strategy. It stubs all
+production-side surfaces
 (PG/NUI/force-exit callback/BTC-1h subscription/bnb-burn preflight/
 b0_* boot-phase machinery/SQLite preload) so the strategy can run entirely
 under a ``BacktestEngine`` with no external dependencies.
@@ -18,13 +19,13 @@ The stub alpha (``_entry_signal`` / ``_exit_signal``) never emits orders
 (locked decision D4), so entry/exit traces are empty for the self-parity
 run — that is the legitimate baseline the harness must handle cleanly.
 
-Mixin MRO (DO NOT reorder — matches DemoStrategy_NT.py canonical chain):
+Forwarder MRO (DO NOT reorder — matches DemoStrategy_NT.py):
 
-  OrderLifecycleMixin   - 16-event super()-chain logger
-  PositionMetadataMixin - NT-native metadata keyed by PositionId
-  SLGateMixin           - G2/S13/S14/REG-V11/G9-LIQ/VSCORE/GAMMA/G-VWAP
-  DailyPnLKillMixin     - daily -X% drawdown arithmetic
-  Strategy              - NT base class
+  PositionMetadataForwarder - metadata surface → self._pos_meta
+  OrderEventLogForwarder    - 11 thin order-event handlers → self._order_log
+  RiskGateForwarder         - SL-gate + daily-PnL-kill → self._sl_gate / self._daily_kill
+  Strategy                  - NT base class
+  (the behaviour lives in the four composed services built in __init__/on_start)
 
 Cross-repo import: ``shared.*`` resolves via ``tests/conftest.py`` extending
 ``sys.path`` with the Nautilus_Strategies strategies directory.
@@ -40,10 +41,21 @@ from nautilus_trader.config import StrategyConfig
 from nautilus_trader.model.data import Bar
 from nautilus_trader.trading.strategy import Strategy
 
-from shared.daily_pnl_kill_mixin import DailyPnLKillMixin
-from shared.order_lifecycle_mixin import OrderLifecycleMixin
-from shared.position_metadata_mixin import PositionMetadataMixin
-from shared.sl_gate_mixin import SLGateMixin
+# BP-003: composed services + service-binding forwarder mixins (the v2 model).
+# Mirrors the live DemoStrategy_NT.py template. This v2 fixture stays live and
+# backs test_demo_strategy_parity.py (self-determinism) + the parity-harness
+# failure-mode tests. (BP-004: the v1-vs-v2 demo gate test_demo_forwarder_parity
+# + its v1 4-mixin frozen reference were retired to NT-V3/retired/.)
+from shared.entry_metadata import BaseEntryMetadata  # BP-004: non-deprecated home
+from shared.services import (
+    DailyPnLKillService,
+    OrderEventLogForwarder,
+    OrderLogService,
+    PositionMetadataForwarder,
+    PositionMetadataService,
+    RiskGateForwarder,
+    SLGateService,
+)
 
 
 def _bars_per_day(timeframe: str) -> int:
@@ -132,24 +144,38 @@ class _SymState:
 
 
 class DemoParityStrategy(
-    OrderLifecycleMixin,
-    PositionMetadataMixin,
-    SLGateMixin,
-    DailyPnLKillMixin,
+    PositionMetadataForwarder,
+    OrderEventLogForwarder,
+    RiskGateForwarder,
     Strategy,
 ):
-    """Minimal Strategy for the parity-harness self-parity test."""
+    """Minimal Strategy for the parity-harness self-parity test (BP-003 v2:
+    composed services + forwarder mixins; mirrors DemoStrategy_NT.py)."""
+
+    _NTV3_COMPOSED_SERVICES: tuple[str, ...] = (
+        "OrderLogService",
+        "PositionMetadataService",
+        "SLGateService",
+        "DailyPnLKillService",
+    )
 
     def __init__(self, config: DemoParityStrategyConfig) -> None:
         super().__init__(config)
         self.cfg = config
+
+        # BP-003: the four composed services (replace the v1 4-mixin chain). The
+        # forwarder mixins above expose the method surface delegating to these.
+        self._pos_meta = PositionMetadataService(self, BaseEntryMetadata)
+        self._sl_gate = SLGateService(strategy=self, cfg=config)
+        self._daily_kill = DailyPnLKillService(threshold=config.daily_kill_threshold)
+        self._order_log = OrderLogService(strategy_id="")
 
         # Per-symbol state — pre-allocated so on_bar can fail-loud if it
         # sees a symbol that wasn't in the configured universe (a sign the
         # test catalog and strategy config drifted apart).
         self._st: dict[str, _SymState] = {sym: _SymState() for sym in config.universe}
 
-        # SLGateMixin auto-detects this attribute name in _sl_gates_init().
+        # SLGateService auto-detects this attribute name in _sl_gates_init().
         self._btc_sma_buf: deque = deque(maxlen=config.btc_sma_bars)
         self._btc_sma: Optional[float] = None
 
@@ -157,7 +183,7 @@ class DemoParityStrategy(
         # the stub alpha never enqueues anything.
         self._signal_queue: dict[int, list[dict]] = {}
 
-        # SLGateMixin reads this at top of each gate check (F-A14 anchor).
+        # SLGateService reads this at top of each gate check (F-A14 anchor).
         self._sl_current_bar_ts_ns: int = 0
 
         # Harness-readable traces — populated by on_bar. Tuples are
@@ -174,9 +200,11 @@ class DemoParityStrategy(
     def on_start(self) -> None:
         super().on_start()
 
-        # Mixin init in canonical order.
-        self._init_order_lifecycle()
-        self._init_metadata_mixin()
+        # BP-003 composed-service init: rebuild OrderLogService with the real id
+        # (PositionMetadataService/SLGateService/DailyPnLKillService were built in
+        # __init__); reset the daily-PnL-kill baseline (runtime call via the
+        # RiskGateForwarder surface).
+        self._order_log = OrderLogService(strategy_id=str(self.id))
         self._daily_pnl_kill_reset_baseline(self.cfg.initial_equity)
 
         # Skipped production-side wiring (documented in module docstring):
@@ -205,7 +233,7 @@ class DemoParityStrategy(
     # ── Bar routing ────────────────────────────────────────────────────────
 
     def on_bar(self, bar: Bar) -> None:
-        # F-A14 anchor — SLGateMixin reads this at the top of each gate
+        # F-A14 anchor — SLGateService reads this at the top of each gate
         # check. This is the CURRENT bar ts_event (not the previous bar's);
         # the SL gates evaluate the bar that just arrived.
         self._sl_current_bar_ts_ns = bar.ts_event

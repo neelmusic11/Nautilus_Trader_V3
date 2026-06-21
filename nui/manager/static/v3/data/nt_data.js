@@ -1103,10 +1103,14 @@ window.NTStore = {
     reloadConfig:  function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reload_config", {method: "POST"}).then(_afterCmd(sid, "reload")); },
     resetHalt:     function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/reset_halt",    {method: "POST"}).then(_afterCmd(sid, "reset halt")); },
 
-    forceExit: function (sid, tradeId, orderType) {
+    forceExit: function (sid, tradeId, orderType, symbol) {
       // Backend uses Freqtrade-compatible field names (no underscore):
       // tradeid (int|"all"), ordertype. See manager.py:1058-1061.
+      // 3G-A: forward the symbol when closing a single leg so the endpoint can
+      // resolve/validate the position even when tradeId is the nt_position_id
+      // string (the live_trades PK wasn't on the position object).
       var payload = {tradeid: tradeId || "all", ordertype: orderType || "market"};
+      if (symbol) payload.symbol = symbol;
       return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/forceexit", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -1125,7 +1129,18 @@ window.NTStore = {
       }).then(function (r) { return r.json(); })
         .then(function (d) {
           var n = (d && d.halted_count) || "?";
-          _toast("Kill switch armed", n + " strategies → HALTED", "neg");
+          if (d && d.mode === "halt_flat") {
+            // M-CL5: halt_flat sets REDUCING + market-closes all open positions
+            // (a HALTED RiskEngine would deny the close). Strategies end in
+            // REDUCING; the operator issues a plain Halt afterward to reach
+            // HALTED once every strategy is flat.
+            _toast("Kill switch — flattening",
+              n + " strategies → REDUCING; closing all open positions. " +
+              (d.next_step || "Issue Halt once every strategy is flat to fully HALT."),
+              "neg", 12000);
+          } else {
+            _toast("Kill switch armed", n + " strategies → HALTED", "neg");
+          }
           fetchAllData();
         })
         .catch(function (e) {

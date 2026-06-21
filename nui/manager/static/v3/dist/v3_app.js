@@ -2408,7 +2408,9 @@ function _dispatchAction(action) {
       if (!action._tradeId) {
         NTBus.toast("Force-exit leg", "Missing position ID — falling back to Emergency close", "warn");
       }
-      return NTBus.forceExit(sid, tradeId, "market");
+      // 3G-A: pass the leg symbol so the endpoint can resolve the position even
+      // when tradeId is the nt_position_id string (PK absent on the object).
+      return NTBus.forceExit(sid, tradeId, "market", action._symbol);
     }
 
     // ── Force-exit (whole strategy) — DP-04: always market ───────────────

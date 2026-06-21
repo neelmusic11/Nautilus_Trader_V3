@@ -1731,9 +1731,22 @@ class NautilusUIClient:
 
         Raises ValueError on a malformed payload (missing tradeid, or a tradeid
         that is neither 'all' nor an integer) so the caller fails the command
-        loudly rather than guessing. 'all' enumerates this strategy's open
-        live_trades (optionally symbol-filtered); a specific tradeid resolves the
-        one open trade (None → [] = already closed)."""
+        loudly rather than guessing. 'all' enumerates this strategy's open trades
+        (optionally symbol-filtered).
+
+        For a specific tradeid the outcome is four-way (3G-B/3GB-M2). Only a
+        genuinely-closed trade is ever reported flat; the destructive path never
+        false-succeeds:
+          * matched an OPEN, managed trade → [nt_position_id];
+          * matched no open row but the trade EXISTS in another status (already
+            closed) → [] (the caller completes as an already-flat no-op);
+          * matched NO row at all (an unresolvable ref — e.g. the venue trade id)
+            → raises ValueError (caller → failed/malformed; operator re-issues
+            with the right id);
+          * matched an OPEN row with no tracked position id (cannot be closed
+            automatically) → raises RuntimeError (caller → manual_action_required).
+        A DB error at any step propagates (caller → manual_action_required) —
+        fail-closed, never a false 'already flat'."""
         trade_id_or_all = payload.get("tradeid", payload.get("trade_row_id"))
         symbol = payload.get("symbol")
         if trade_id_or_all is None:
@@ -1760,11 +1773,48 @@ class NautilusUIClient:
             raise ValueError(
                 f"force_exit 'tradeid' is neither 'all' nor an integer: {trade_id_or_all!r}"
             )
-        row = self._lookup_pg_open_trade(trade_id_or_all)
+        # raise_on_error=True (3GB-R2-H1): a DB error here must NOT be swallowed
+        # to None — that would be mistaken for "no open row" and reported as a
+        # false "already flat" on a genuinely-open trade. It propagates instead
+        # → caller manual_action_required (fail-closed).
+        row = self._lookup_pg_open_trade(trade_id_or_all, raise_on_error=True)
         if row is None:
-            return []  # not an open trade (already flat / unknown ref)
+            # 3G-B: a None from _lookup_pg_open_trade means "no OPEN row" — which
+            # conflates two very different cases on a DESTRUCTIVE close:
+            #   (a) the trade matched a row but it is already closed → genuinely
+            #       already flat; completing the command as a no-op is correct.
+            #   (b) the reference matched NO row at all (a wrong id — e.g. the
+            #       venue trade id 45506556 instead of the dashboard trade id) →
+            #       reporting "already flat, nothing to close" silently swallows
+            #       the operator's close. This MUST fail loudly, never succeed.
+            # Disambiguate with a status-agnostic existence check. A DB error
+            # propagates (NOT caught here) so the caller records
+            # manual_action_required rather than a false "already flat".
+            if self._pg_trade_exists_any_status(trade_id_or_all):
+                _log.info(
+                    f"[force_exit] tradeid {trade_id_or_all} matched an "
+                    f"already-closed trade — nothing to close"
+                )
+                return []
+            raise ValueError(
+                f"force_exit 'tradeid' {trade_id_or_all!r} did not match any open "
+                f"or closed trade for this strategy — the close was NOT run. Use "
+                f"the trade row id shown in the dashboard (not the exchange trade "
+                f"id) and re-issue."
+            )
         pid = str(row.get("nt_position_id") or "").strip()
-        return [pid] if pid else []
+        if not pid:
+            # 3GB-M2: an OPEN trade with no tracked position id cannot be closed
+            # automatically (the lifecycle has nothing to target). Reporting it as
+            # "already flat" would silently swallow a close of a genuinely-open
+            # position — the exact fault class 3G-B addresses. Fail loudly →
+            # manual_action_required (a non-ValueError routes there in the caller).
+            raise RuntimeError(
+                f"force_exit matched an open trade (tradeid {trade_id_or_all}) "
+                f"with no tracked position id — it cannot be closed automatically. "
+                f"Close the position manually on the exchange."
+            )
+        return [pid]
 
     def set_command_targets(self, command_id: int, target_position_ids: list) -> None:
         """Persist nui_commands.target_position_ids (init 49). Raises on failure so
@@ -1959,7 +2009,7 @@ class NautilusUIClient:
         # Fall back to a stable sort so repeated calls still return the same id.
         return sorted(candidates)[0]
 
-    def _lookup_pg_open_trade(self, trade_ref: str | int) -> Optional[dict]:
+    def _lookup_pg_open_trade(self, trade_ref: str | int, *, raise_on_error: bool = False) -> Optional[dict]:
         """Fetch an open ``live_trades`` row by trade-row id or ``nt_position_id``.
 
         Returned shape: {trade_id, symbol, venue, qty, pos_dir, instrument_id}
@@ -1969,6 +2019,16 @@ class NautilusUIClient:
 
         Used by default reduce/force-exit handlers to resolve spot positions
         that don't appear in NT's cache (NT only tracks futures positions).
+
+        ``raise_on_error`` (3GB-R2-H1): by default a DB error is swallowed to
+        ``None`` (back-compat for callers that treat None as "no open trade").
+        That is UNSAFE for ``resolve_force_exit_targets`` — a swallowed lookup
+        error on a genuinely-OPEN trade would look like "no open row" and, after
+        the status-agnostic existence check finds the (open) row, be reported as
+        a false "already flat" on a destructive close. The resolver passes
+        ``raise_on_error=True`` so a lookup error PROPAGATES (→ caller
+        manual_action_required, fail-closed) and ``None`` then unambiguously
+        means "no open row."
         """
         raw_ref = str(trade_ref or "").strip()
         if not raw_ref:
@@ -1993,6 +2053,16 @@ class NautilusUIClient:
                     ).fetchone()
         except Exception as exc:
             _log.warning(f"[SDK] live_trades lookup failed for {raw_ref}: {exc}")
+            # 3GB-M1: clear the aborted transaction so the thread-local conn is
+            # not left poisoned (the very next query — e.g. the 3G-B existence
+            # check, or the next poll — would otherwise raise InFailedSqlTransaction).
+            try:
+                self._conn().rollback()
+            except Exception:
+                pass
+            if raise_on_error:
+                raise  # 3GB-R2-H1: resolver must fail-closed, not treat a DB
+                       # error as "no open row" → false "already flat".
             return None
         if not row:
             return None
@@ -2009,6 +2079,48 @@ class NautilusUIClient:
             "nt_position_id": row["nt_position_id"],
             "instrument_id": instrument_id,
         }
+
+    def _pg_trade_exists_any_status(self, trade_ref: str | int) -> bool:
+        """Return True iff a ``live_trades`` row for THIS strategy matches
+        ``trade_ref`` (by id or ``nt_position_id``) in ANY status — open OR
+        closed.
+
+        Used by ``resolve_force_exit_targets`` (3G-B) to tell a genuinely
+        already-closed trade (→ force_exit completes as an already-flat no-op)
+        apart from an unresolvable reference (→ force_exit must fail loudly,
+        never report "already flat" on a destructive close).
+
+        Deliberately does NOT swallow DB errors: a failure propagates so the
+        caller records ``manual_action_required`` (system uncertain) rather than
+        a false "already flat" — fail-closed for a destructive operation.
+        """
+        raw_ref = str(trade_ref or "").strip()
+        if not raw_ref:
+            return False
+        trade_row_id = self._coerce_trade_row_id(raw_ref)
+        with self._lock:
+            conn = self._conn()
+            try:
+                if trade_row_id is not None:
+                    row = conn.execute(
+                        "SELECT 1 FROM live_trades WHERE strategy_id = ? AND id = ? LIMIT 1",
+                        (self.strategy_id, trade_row_id),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT 1 FROM live_trades WHERE strategy_id = ? AND nt_position_id = ? LIMIT 1",
+                        (self.strategy_id, raw_ref),
+                    ).fetchone()
+            except Exception:
+                # Clear the aborted txn before propagating (3GB-M1). We still
+                # re-raise: the caller records manual_action_required rather than
+                # a false "already flat" (fail-closed for a destructive op).
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+        return row is not None
 
     @staticmethod
     def _resolve_reduce_fraction(payload: dict, total_qty: float) -> float:
@@ -2904,3 +3016,41 @@ class NautilusUIClient:
         if new_state == target:
             return True, f"risk state already {new_state}"
         return False, f"failed to set risk state to {target} (current={new_state})"
+
+    def ensure_reducible_for_force_exit(self) -> None:
+        """Make sure the RiskEngine will not DENY a force_exit close.
+
+        A HALTED RiskEngine denies EVERY order submission — including the reduce-only
+        force_exit close (``nautilus_trader/risk/engine.pyx`` ``_execution_gateway``).
+        Before a force_exit submits its tagged close, move a HALTED strategy to
+        REDUCING (blocks new entries but allows reduce-only closes). This runs on the
+        SAME consumer thread that submits the close (``command_lifecycle``'s
+        ``_execute_force_exit`` dispatch), so the state change is ordered *before* the
+        submit — which:
+
+          * eliminates the kill-switch ``halt_flat`` cross-consumer race (the manager
+            enqueues ``set_risk_state REDUCING`` and ``CLOSE_ALL`` to two different
+            consumers — the SDK daemon and the lifecycle bridge — with no ordering, so
+            an already-HALTED strategy could otherwise submit the close before REDUCING
+            lands and have it denied), and
+          * lets an operator force_exit flatten an already-halted strategy at all
+            (previously the close was silently denied under HALTED).
+
+        The strategy is left in REDUCING (entries still blocked); the operator issues a
+        plain Halt to return it to HALTED if desired. Best-effort: never raises.
+        """
+        try:
+            imported = self._import_circuit_breaker()
+            if imported is None:
+                self.log("WARN", "[force_exit] cannot ensure reducible state — circuit_breaker not importable")
+                return
+            get_trading_state_str, _halt, reduce_trading, _resume = imported
+            current = str(get_trading_state_str() or "").upper()
+            if current == "HALTED":
+                reduce_trading(reason="force_exit close requires a reducible (non-HALTED) state")
+                self.log(
+                    "INFO",
+                    "[force_exit] strategy was HALTED — moved to REDUCING so the reduce-only close is not denied",
+                )
+        except Exception as exc:  # noqa: BLE001 — never break the close path
+            self.log("WARN", f"[force_exit] ensure-reducible-state failed: {exc}")
