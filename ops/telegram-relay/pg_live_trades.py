@@ -41,6 +41,48 @@ log = logging.getLogger(__name__)
 _conn_lock = threading.Lock()
 _conn = None
 
+# recon_status values the NS bridge (strategies/shared/nui_bridge_actor.py) writes
+# for closes that are reconciliation BOOKKEEPING, not realized fills. These set
+# ``status='closed'`` but intentionally never write ``pnl_usdt`` — no fill / no
+# cost basis exists to compute a realized P&L from:
+#   * ``cross_strategy_orphan`` — the position belonged to a DIFFERENT strategy on
+#     the shared venue account; it was never this strategy's trade, so it has no
+#     P&L for this strategy by definition. (bridge: ``cross_strategy_orphan`` close)
+#   * ``cache_says_closed`` — this strategy's own row whose NT cache counterpart
+#     went flat with no captured closing fill (a real position, but no realized
+#     PnL was recorded). (bridge: ``cache_says_closed`` close)
+#
+# The kill-switch must NOT count these as "real closes with missing P&L data":
+# doing so inflates the NULL-pnl denominator and trips the >50%-NULL data-quality
+# skip, which leaves the strategy's GENUINE closes un-evaluated. This is the
+# 2026-06-21 S8 incident: 11 of 20 closed rows were ``cross_strategy_orphan``
+# (55% NULL) → BOTH the daily-loss and consec-loss breakers skipped S8 every
+# cycle, backstopped only by the −15% drawdown breaker.
+#
+# Real P&L closes are kept and remain subject to the data-quality guard: a fill
+# close (``recon_status IS NULL``) or the authoritative event-driven writeback
+# (``recon_status='event_closed'``) both carry ``pnl_usdt``. Bridge closes that
+# set ``status='reconciled_closed'`` (ghost / duplicate / ownership_pruned) are
+# already excluded by the queries' ``status='closed'`` filter.
+#
+# DELIBERATELY TIGHT (denylist, not allowlist): a missed cleanup status only
+# degrades to the existing fail-safe (skip + operator WARN), whereas an
+# over-broad list risks excluding a REAL losing close and blinding the breaker —
+# the dangerous direction for a safety mechanism. If the bridge adds another
+# ``status='closed'`` non-fill writer, extend this set (cross-repo coupling:
+# the writers are enumerated in nui_bridge_actor's reconciliation block).
+_NON_PNL_RECON_CLOSE_STATUSES: tuple[str, ...] = (
+    "cross_strategy_orphan",
+    "cache_says_closed",
+)
+
+# Trusted-literal SQL fragment (constants above are hard-coded, never user input)
+# excluding the non-P&L reconciliation-cleanup closes from a ``live_trades`` scan.
+# COALESCE so rows with a NULL recon_status (normal fill closes) are KEPT.
+_EXCLUDE_NON_PNL_RECON_SQL: str = "COALESCE(recon_status, '') NOT IN (" + ", ".join(
+    "'" + _s + "'" for _s in _NON_PNL_RECON_CLOSE_STATUSES
+) + ")"
+
 
 def _read_dsn() -> str | None:
     """Resolve PG DSN via canonical resolver (AUD-025). Returns None on miss
@@ -259,6 +301,12 @@ def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
         "FROM live_trades "
         "WHERE status='closed' "
         "AND exit_ts >= date_trunc('day', now() at time zone 'utc') "
+        # Exclude reconciliation-cleanup closes (cross_strategy_orphan /
+        # cache_says_closed) — they carry no P&L by construction and would
+        # otherwise inflate the NULL-pnl denominator and trip the daemon's
+        # >50%-NULL daily-loss skip (2026-06-21 S8 incident). See
+        # _NON_PNL_RECON_CLOSE_STATUSES.
+        "AND " + _EXCLUDE_NON_PNL_RECON_SQL + " "
         "GROUP BY strategy_id"
     )
     out: dict[str, tuple[float, int, int]] = {}
@@ -470,6 +518,13 @@ def find_consec_loss_breaches(n_required: int) -> tuple[
             FROM live_trades
             WHERE status   = 'closed'
               AND exit_ts  IS NOT NULL
+              -- Exclude reconciliation-cleanup closes (cross_strategy_orphan /
+              -- cache_says_closed): they carry no P&L and must not enter the
+              -- ranked window — otherwise a freshly-recon'd orphan (exit_ts=now)
+              -- ranks ahead of real closes AND inflates the NULL denominator,
+              -- tripping the >50%-NULL consec-loss skip. See
+              -- _NON_PNL_RECON_CLOSE_STATUSES.
+              AND """ + _EXCLUDE_NON_PNL_RECON_SQL + """
         )
         SELECT
             strategy_id,
