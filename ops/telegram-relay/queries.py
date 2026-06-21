@@ -546,6 +546,20 @@ def get_pnl_today(**_legacy) -> dict[str, float]:
     return {}
 
 
+def get_realized_pnl_today_usdt(**_legacy) -> dict[str, tuple[float, int, int]]:
+    """Corrected daily-loss source for the kill-switch DECISION: per-strategy
+    ``(total_pnl_usdt, n_non_null, n_total)`` for today's closed trades. See
+    ``pg_live_trades.get_realized_pnl_today_usdt_all`` — replaces the path-
+    dependent per-trade-fraction metric (which false-fired the −5% breaker on
+    recon artifacts, 2026-06-21). The bot's display callers keep ``get_pnl_today``."""
+    if _trades_available():
+        try:
+            return pg_live_trades.get_realized_pnl_today_usdt_all()
+        except Exception as exc:
+            log.warning(f"[queries] PG realized_pnl_today failed: {exc}")
+    return {}
+
+
 def get_pnl_ndays(n: int, **_legacy) -> dict[str, dict[str, float]]:
     if _trades_available():
         try:

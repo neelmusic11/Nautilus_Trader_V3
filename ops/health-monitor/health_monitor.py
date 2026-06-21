@@ -376,8 +376,8 @@ def _scan_supervisor_lines_for_max_within_60s(
 
 def check_strategy_internal_restarts(client: docker.DockerClient) -> None:
     """A4.T6 (RX-6): scan each strategy container's recent stdout for the
-    supervisor wrapper's structured log line and alert when any non-zero
-    within_60s counter is seen.
+    supervisor wrapper's structured log line and alert on a genuine on_start
+    re-entry (``within_60s >= 2``).
 
     NautilusTrader's TradingNode can re-invoke ``Strategy.on_start`` inside
     a single container life on recoverable framework errors. The supervisor
@@ -386,7 +386,13 @@ def check_strategy_internal_restarts(client: docker.DockerClient) -> None:
     within_60s=<m>`` to stdout, and the wrapper itself ``os._exit(2)``s
     after the 3rd attempt in a 60s window. This check runs BEFORE the
     self-exit so an operator can investigate the strategy code while the
-    container is still alive at attempt #1 or #2.
+    container is still alive at attempt #2.
+
+    Alert threshold = ``within_60s >= 2``. Every CLEAN single boot logs
+    ``within_60s=1`` (the first and only ``on_start`` attempt in the window),
+    so alerting at ``>= 1`` cried wolf on EVERY restart — including a planned
+    ``fleet-restart.sh`` — which trains operators to ignore the signal. Only
+    a count of 2+ is an actual re-entry; ``>= 3`` is the self-exit storm.
 
     Cadence: every ~5 min via main loop counter. Per-strategy cooldown
     suppresses repeats inside the same window.
@@ -414,17 +420,30 @@ def check_strategy_internal_restarts(client: docker.DockerClient) -> None:
 
         max_by_alias = _scan_supervisor_lines_for_max_within_60s(logs)
         for alias, max_m in max_by_alias.items():
-            if max_m < 1:
-                continue
-            last_alert = _internal_restart_last_alert.get(alias, 0.0)
-            if now_s - last_alert < _INTERNAL_RESTART_COOLDOWN_SECS:
+            # within_60s=1 is the baseline EVERY clean boot logs (one on_start
+            # attempt in the window) → not a storm. Alert only on a real
+            # re-entry (>=2); the supervisor self-exits at >=3 (CRITICAL).
+            if max_m < 2:
                 continue
             severity = "CRITICAL" if max_m >= 3 else "HIGH"
+            # Cooldown suppresses repeats within the window — EXCEPT a HIGH→CRITICAL
+            # escalation (F6). The first re-entry alerts HIGH (max_m=2); if it then
+            # climbs to the self-exit storm (max_m>=3) within the same cooldown, a
+            # severity-blind cooldown would swallow the CRITICAL upgrade and the
+            # operator would never learn it escalated. Always let a CRITICAL through
+            # when the prior alert for this alias was not already CRITICAL.
+            last = _internal_restart_last_alert.get(alias)
+            if last is not None:
+                last_ts, last_sev = last
+                in_cooldown = now_s - last_ts < _INTERNAL_RESTART_COOLDOWN_SECS
+                escalating = severity == "CRITICAL" and last_sev != "CRITICAL"
+                if in_cooldown and not escalating:
+                    continue
             send_telegram(
                 f"<b>RX-6 internal restart storm — strategy={alias}</b>\n"
                 f"container: <b>{name}</b>\n"
                 f"on_start re-entries in 60s window: <b>{max_m}</b> "
-                f"(threshold: 1 alert, 3 self-exit)\n"
+                f"(threshold: 2 alert, 3 self-exit)\n"
                 f"This is a hidden retry storm inside NautilusTrader's "
                 f"TradingNode — docker RestartCount stays at 0 while the "
                 f"strategy code repeatedly fails its boot path.\n"
@@ -432,7 +451,7 @@ def check_strategy_internal_restarts(client: docker.DockerClient) -> None:
                 f"grep '\\[supervisor\\]'</code>",
                 severity=severity,
             )
-            _internal_restart_last_alert[alias] = now_s
+            _internal_restart_last_alert[alias] = (now_s, severity)
             log.info(
                 "[supervisor.scan] alerted: alias=%s container=%s within_60s=%d",
                 alias,

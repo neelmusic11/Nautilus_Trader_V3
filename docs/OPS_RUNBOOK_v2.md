@@ -24,7 +24,7 @@
 | `KPI-B > 5 firing families` | page | check `scripts/kpi/kpi_b_fm_firing.py` output; identify firing FM-## | [KPI-B](#alert-kpi-b-5-firing-families) |
 | `KPI-C > 25% remediation ratio` | weekly | review previous week's pages; assess root-cause coverage | [KPI-C](#alert-kpi-c-25-remediation-ratio) |
 | `KPI-D > 7d time-to-first-stable-trade` | weekly | review last new-strategy add commit history | [KPI-D](#alert-kpi-d-7d-time-to-first-stable-trade) |
-| `strategy_internal_restarts_total` non-zero in 1h | page (RX-6) | `docker logs nt-v3-<strategy> --since 1h \| grep '\[supervisor\]'` | [RX-6](#alert-rx-6-supervisor-counter-non-zero) |
+| `on_start` re-entry (`within_60s` ≥ 2) | page (RX-6) | `docker logs nt-v3-<strategy> --since 1h \| grep '\[supervisor\]'` | [RX-6](#alert-rx-6-supervisor-counter-non-zero) |
 | `sidecar_active_clients == 0` for > 60s | page (SPOF) | check sidecar container health; engage fallback | [sidecar SPOF](#alert-sidecar-spof-no-active-clients) |
 | `ntv3 CLI auth lockout` (Phase B) | none (operator-initiated) | local Argon2 password reset path | [CLI auth](#alert-ntv3-cli-auth-lockout) |
 | `CI gate flake` | none (developer) | identify which gate; ack window 24h | [CI gate flake](#alert-ci-gate-flake) |
@@ -288,11 +288,11 @@ The 4 KPIs (canonical §8) are computed weekly by scripts in `scripts/kpi/` (cur
 
 **Substrate note:** per canonical §9.6.3 the alert source is a Prometheus counter (`strategy_internal_restarts_total{strategy=...}`). This fleet has no Prometheus stack; the A4.T6 implementation substitutes a structured log line + `health-monitor` log scan (per [A8_SPEC_REINTERPRETATION_2026_05_30.md](A8_SPEC_REINTERPRETATION_2026_05_30.md)). The alert symptom is the same.
 
-**What it means:** a strategy container's internal `on_start` retry loop fired at least once within the last 60s window. `docker inspect <name>.RestartCount` may still be 0 — the supervisor wrapper detects the inner retry storm BEFORE docker can. After 3 attempts in 60s the container `os._exit(2)`s and the docker RestartCount finally bumps.
+**What it means:** a strategy container's internal `on_start` *re-entered* (≥2 attempts) within a 60s window. `docker inspect <name>.RestartCount` may still be 0 — the supervisor wrapper detects the inner retry storm BEFORE docker can. After 3 attempts in 60s the container `os._exit(2)`s and the docker RestartCount finally bumps. NOTE: a single clean boot logs `within_60s=1` and does **not** alert (the threshold is ≥2) — so a planned restart / `fleet-restart.sh` will not page you. If you see this alert, the strategy genuinely re-entered its boot path.
 
 **Symptoms:**
 - Telegram alert: `RX-6 internal restart storm — strategy=<sid>`
-- Severity HIGH at attempts 1-2; CRITICAL at attempt ≥3 (about to self-exit)
+- Severity HIGH at 2 (first genuine re-entry); CRITICAL at ≥3 (about to self-exit)
 
 **First triage actions:**
 
