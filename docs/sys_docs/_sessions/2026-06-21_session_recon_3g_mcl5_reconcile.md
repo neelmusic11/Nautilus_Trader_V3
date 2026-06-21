@@ -200,6 +200,39 @@ chose: **triage / preserve first, then catch up.**
     for* (a wrong resolution breaks live trading), so the merge was **aborted** — NS restored to the
     clean snapshot `9a1540b` (24 behind main, 1 ahead, pushed). **No data lost; nothing broken.**
 
+### 4.2b NS strategy reconcile = a TWO-WAY MERGE (cross-checked 2026-06-21) — port-spec
+
+The "uncommitted live strategy work" is NOT just a superseded migration subset. Cross-check verdict:
+- **Mixin architecture (S8/S3/S4): main is latest** — BP-003 forwarder-mixins + BP-004 + audit fixes
+  (2026-06-20). The live `.py` is the *pre-BP-003 explicit-shims* form (those shims are superseded —
+  DROP them; main provides the surfaces via `strategies/shared/services/forwarders.py`).
+- **BUT the live work carries REAL forward fixes main never received** (proven: the kept live test
+  `test_pg_preload_contract.py` FAILS against main). These must be **ported onto main's BP-003 `.py`**
+  as proper PRs (operator decision 2026-06-21), then the live checkout catches up cleanly.
+
+**S8 port-spec (forward fixes to apply onto `origin/main` S8 `ElliotV5HO_5m_NT.py`):**
+1. **Hedging position id** — `_open_position` must `build_hedging_position_id(prefix, …, PositionSide.LONG)`
+   and `submit_order(order, position_id=pid)` (import `build_hedging_position_id`). Main currently does
+   `submit_order(order)` (no pid) → opens under the **venue** namespace; the strategy namespace
+   (`S8-ELLIOT-…`) is what `live_trades.nt_position_id` carries and what force_exit targets — **this is
+   almost certainly the same namespace mismatch that blocked the 3g force_exit re-prove.** HIGH priority.
+2. **PG-primary preload restructure** — adopt `preload_indicators_from_pg` ("PG marketdata DSN required
+   for live preload" / "preload complete from PG") as the live/paper path; demote SQLite to
+   point-in-time only (`_load_first_bar_ts_from_sqlite`, gated on `preload_end_ts_ns and db_path`).
+   Main still uses the old `if self.cfg.db_path: self._preload_from_db()` path.
+3. **Config** — `db_path: ""` + `pg_marketdata_dsn: ""` (already auto-kept from live in the merge).
+- **Validation oracle:** `strategies/S8/…/tests/test_pg_preload_contract.py` (kept; currently 3 fail vs
+  main) must PASS once the fixes are ported. `test_gates.py` (S4) already passes vs main.
+
+**S3/S4 port-spec:** still need their own forward-fix inventory (same method: live-vs-main behavioral
+diff, classify superseded-shim vs forward-fix). S3 has no `build_hedging_position_id` (not hedge-mode).
+
+**Resolution recipe (per strategy):** worktree off `origin/main` → start from main's `.py` (BP-003) →
+re-apply the forward fixes above → kept tests green → §1 2×2 → PR to main. THEN the NS `phase-15`
+catch-up merge resolves `.py` cleanly to the new main (no behavioural loss), keeping the new
+architecture docs + tests, S2/S7 docs → `retired/`. Worktree for the port: `/tmp/ns-port` (off
+`origin/main acd1db9`).
+
 ### 4.3 Remaining
 - **NS catch-up:** resolve the S8/S3/S4 strategy conflicts with operator input on the intent of the
   uncommitted strategy work (was it deliberate live tuning? does it supersede / get superseded by main's
