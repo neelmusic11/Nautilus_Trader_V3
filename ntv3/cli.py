@@ -98,6 +98,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _register_strategy_subcommands(strategy_subparsers)
 
+    # `dev` area (BP-005 / LD-B+4) — run a strategy locally against a synthetic
+    # feed with hot-reload. Single top-level verb (`ntv3 dev <strategy>`), no
+    # sub-verbs. Imported lazily so a broken dev module can't crash the CLI.
+    from ntv3.dev import command as dev_command
+    dev_command.register_subparser(subparsers)
+
     return parser
 
 
