@@ -2,8 +2,15 @@
 
 Runs a strategy locally against the synthetic ``stub_feed`` and, by default,
 watches the strategy source file: edit the signal logic, save, and the runner
-re-imports the module and replays the same synthetic stream. Purely local —
-no role, no live fleet, no network (IMP-2). ``--once`` disables the watch.
+re-imports the module and replays the same synthetic stream. The shipped
+``s99-demo`` is offline-native (no role, no live fleet, no network — IMP-2).
+``--once`` disables the watch.
+
+The runner itself only feeds synthetic data; it never connects anywhere. But
+``--strategy-path`` will run ANY strategy, and a production strategy's
+``on_start`` may itself open Postgres/NUI/network connections — so the
+"no network" guarantee holds for OFFLINE-SAFE strategies (like s99-demo), not
+for whatever you point ``--strategy-path`` at.
 
 Exit codes: 0 ok · 1 user error (bad alias / args) · 2 system error.
 
@@ -86,15 +93,15 @@ def run(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
+    if args.once:
+        return _run_once_reporting(rc)
+
+    # Only the watch path needs the source file resolved (L2: --once skips it).
     try:
         watch_path = _strategy_source_path(rc, ns_repo)
     except runner.DevRunError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-
-    if args.once:
-        return _run_once_reporting(rc)
-
     return _watch_loop(rc, watch_path)
 
 
@@ -116,12 +123,29 @@ def _run_once_reporting(rc: runner.DevRunConfig) -> int:
         f"{summary['positions_closed']} closed / {summary['positions_open']} open "
         f"position(s).",
     )
+    # A4: a runtime error inside on_bar is caught + logged by the NT engine (an
+    # "[ERROR] Error on handling Bar" line above) and the run still "completes"
+    # with no trades. Flag the likely cause so an edit bug isn't read as "no
+    # signal" — the traceback is in the streamed log above.
+    if summary["positions_total"] == 0:
+        print(
+            "[dev] note: 0 positions opened. If you just edited the strategy, "
+            "scan the log above for [ERROR] lines — a raised exception in a "
+            "handler is logged (not fatal) and suppresses trading.",
+            file=sys.stderr,
+        )
     return 0
 
 
 def _watch_loop(rc: runner.DevRunConfig, watch_path: Path) -> int:
     print(
         f"[dev] watching {watch_path} — edit + save to replay, Ctrl-C to stop.",
+    )
+    # A5: only the strategy + its config module hot-reload. Edits to shared deps
+    # (strategies.shared.*) stay cached — re-run `ntv3 dev` to pick those up.
+    print(
+        "[dev] note: hot-reload re-imports only the strategy + config module; "
+        "edits to shared modules need a fresh `ntv3 dev` run.",
     )
     last_mtime = _safe_mtime(watch_path)
     _run_once_reporting(rc)

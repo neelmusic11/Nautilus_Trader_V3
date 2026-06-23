@@ -10,6 +10,7 @@ Console output is the engine's own ``LoggingConfig`` at INFO: the strategy's
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +28,10 @@ class StrategySpec:
     strategy_path: str   # "module.path:StrategyClass"
     config_path: str     # "module.path:ConfigClass"
 
+
+# NT's Rust logging core panics (SIGABRT) on an unknown level when
+# bypass_logging is off; the runner pre-validates --log-level against this set.
+_VALID_LOG_LEVELS = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR"}
 
 # Built-in dev aliases. Arbitrary offline-safe strategies can be run with
 # explicit --strategy-path / --config-path instead.
@@ -125,6 +130,15 @@ def build_run_config(
         raise DevRunError(str(exc)) from exc
     if n_bars <= 0:
         raise DevRunError(f"--bars must be positive, got {n_bars}")
+    # Validate log_level HERE: an invalid level handed to the NT Rust logging
+    # core (bypass_logging=False) is a `panic!` → SIGABRT (exit 134), which is
+    # NOT a catchable Python exception and would kill the watch loop. Reject it
+    # up front with a clean message.
+    if log_level.upper() not in _VALID_LOG_LEVELS:
+        raise DevRunError(
+            f"Invalid --log-level {log_level!r}. "
+            f"Choose one of: {', '.join(sorted(_VALID_LOG_LEVELS))} (case-insensitive)."
+        )
     return DevRunConfig(
         spec=spec,
         symbols=cfg_symbols,
@@ -162,58 +176,73 @@ def run_once(rc: DevRunConfig) -> dict:
     nt_tf = _timeframe_to_nt(rc.timeframe)
     step_ns = stub_feed.timeframe_step_ns(rc.timeframe)
 
+    # NOTE (deliberate duplication): the venue/instrument/engine wiring below
+    # mirrors research/strategy_league/scripts/sl_backtest_run.py
+    # (run_backtest_engine). It is NOT shared because that runner is parquet/
+    # catalog-driven and lives in a different repo subtree; extracting a common
+    # offline factory is out of BP-005 scope. The fields that MUST stay in step
+    # (OMS=HEDGING, MARGIN/USDT, the CryptoPerpetual margins/fees in stub_feed)
+    # are pinned by tests so drift fails loudly.
     engine = BacktestEngine(
         config=BacktestEngineConfig(
             logging=LoggingConfig(log_level=rc.log_level, bypass_logging=False),
         )
     )
-    engine.add_venue(
-        venue=Venue(rc.venue),
-        oms_type=OmsType.HEDGING,
-        account_type=AccountType.MARGIN,
-        base_currency=USDT,
-        starting_balances=[Money(rc.initial_equity, USDT)],
-        default_leverage=Decimal("1"),
-    )
-
-    n_bars_total = 0
-    for idx, canon in enumerate(rc.symbols):
-        instrument = stub_feed.make_instrument(canon, venue=rc.venue)
-        engine.add_instrument(instrument)
-        bar_type = BarType.from_str(
-            f"{canon}USDT-PERP.{rc.venue}-{nt_tf}-LAST-EXTERNAL"
+    try:
+        engine.add_venue(
+            venue=Venue(rc.venue),
+            oms_type=OmsType.HEDGING,
+            account_type=AccountType.MARGIN,
+            base_currency=USDT,
+            starting_balances=[Money(rc.initial_equity, USDT)],
+            default_leverage=Decimal("1"),
         )
-        # De-correlate symbols with a per-symbol phase offset so they don't all
-        # trade on the same bar.
-        bars = stub_feed.make_bars(
-            bar_type,
-            n_bars=rc.n_bars,
-            price_precision=instrument.price_precision,
-            size_precision=instrument.size_precision,
-            step_ns=step_ns,
-            phase=idx * 0.7,
+
+        n_bars_total = 0
+        n_syms = len(rc.symbols)
+        for idx, canon in enumerate(rc.symbols):
+            instrument = stub_feed.make_instrument(canon, venue=rc.venue)
+            engine.add_instrument(instrument)
+            bar_type = BarType.from_str(
+                f"{canon}USDT-PERP.{rc.venue}-{nt_tf}-LAST-EXTERNAL"
+            )
+            # De-correlate symbols with a non-wrapping phase offset so they don't
+            # all trade on the same bar. Evenly spaced over a full period and
+            # bounded by π, so even many symbols stay distinct (a plain idx*k
+            # wraps mod 2π and re-aligns the ~9th symbol with the 1st).
+            phase = (math.pi * idx / n_syms) if n_syms > 1 else 0.0
+            bars = stub_feed.make_bars(
+                bar_type,
+                n_bars=rc.n_bars,
+                price_precision=instrument.price_precision,
+                size_precision=instrument.size_precision,
+                step_ns=step_ns,
+                phase=phase,
+            )
+            engine.add_data(bars)
+            n_bars_total += len(bars)
+
+        importable_cfg = ImportableStrategyConfig(
+            strategy_path=rc.spec.strategy_path,
+            config_path=rc.spec.config_path,
+            config={"universe": tuple(rc.symbols), "timeframe": rc.timeframe},
         )
-        engine.add_data(bars)
-        n_bars_total += len(bars)
+        engine.add_strategy(StrategyFactory.create(importable_cfg))
 
-    importable_cfg = ImportableStrategyConfig(
-        strategy_path=rc.spec.strategy_path,
-        config_path=rc.spec.config_path,
-        config={"universe": tuple(rc.symbols), "timeframe": rc.timeframe},
-    )
-    engine.add_strategy(StrategyFactory.create(importable_cfg))
+        engine.run()
 
-    engine.run()
-
-    summary = {
-        "symbols": list(rc.symbols),
-        "bars": n_bars_total,
-        "positions_total": engine.cache.positions_total_count(),
-        "positions_closed": engine.cache.positions_closed_count(),
-        "positions_open": engine.cache.positions_open_count(),
-    }
-    engine.dispose()
-    return summary
+        return {
+            "symbols": list(rc.symbols),
+            "bars": n_bars_total,
+            "positions_total": engine.cache.positions_total_count(),
+            "positions_closed": engine.cache.positions_closed_count(),
+            "positions_open": engine.cache.positions_open_count(),
+        }
+    finally:
+        # Always release the native engine (Rust kernel/clock/cache), even if a
+        # broken strategy edit raises mid-build/run — otherwise the watch loop
+        # leaks one engine per failed replay.
+        engine.dispose()
 
 
 # --------------------------------------------------------------------------- #

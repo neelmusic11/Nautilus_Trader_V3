@@ -98,16 +98,21 @@ _DUMMY_SRC = textwrap.dedent(
         def __init__(self, config):
             super().__init__(config)
             self.cfg = config
-            self._n = 0
+            self._n = {}  # per-symbol bar count
         def on_start(self):
             super().on_start()
-            self.subscribe_bars(BarType.from_str(
-                f"BTCUSDT-PERP.{self.cfg.venue}-5-MINUTE-LAST-EXTERNAL"))
+            for canon in self.cfg.universe:
+                self.subscribe_bars(BarType.from_str(
+                    f"{canon}USDT-PERP.{self.cfg.venue}-5-MINUTE-LAST-EXTERNAL"))
             self.log.info(f"[DUMMY] start marker={MARKER}")
         def on_bar(self, bar):
-            self._n += 1
             inst_id = bar.bar_type.instrument_id
-            if self._n == 5 and not self.cache.positions_open(instrument_id=inst_id):
+            sym = inst_id.symbol.value
+            self._n[sym] = self._n.get(sym, 0) + 1
+            # Behaviour is gated on MARKER so a hot-reload edit is observable
+            # through the real run_once path: ALPHA trades, BETA does not. Opens
+            # once per symbol (at that symbol's 5th bar).
+            if MARKER == "ALPHA" and self._n[sym] == 5 and not self.cache.positions_open(instrument_id=inst_id):
                 inst = self.cache.instrument(inst_id)
                 qty = inst.make_qty(1000.0 / float(bar.close))
                 self.submit_order(self.order_factory.market(
@@ -200,6 +205,10 @@ def test_run_once_multi_symbol(dummy_repo):
     )
     summary = runner.run_once(rc)
     assert summary["bars"] == 40  # 20 per symbol
+    assert summary["symbols"] == ["BTC", "ETH"]
+    # M5: prove BOTH symbols actually traded (the dummy opens 1 per symbol),
+    # not just that bar counts summed — catches a dropped/mis-routed 2nd symbol.
+    assert summary["positions_total"] == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -221,25 +230,28 @@ def test_strategy_source_path_resolves(dummy_repo):
     assert path == repo / "devdummy" / "strat.py"
 
 
-def test_hot_reload_purge_picks_up_edits(dummy_repo):
-    """The purge → re-import mechanism that hot-reload relies on: editing the
-    source file and purging sys.modules makes the next run see the new code."""
+def test_hot_reload_changes_behaviour_through_run_once(dummy_repo):
+    """End-to-end hot-reload: editing the source + purging makes the NEXT real
+    run_once (via ImportableStrategyConfig/StrategyFactory) observe the new
+    behaviour — not just a re-import. ALPHA opens a position; BETA does not."""
     repo, spec = dummy_repo
     rc = runner.build_run_config(
         alias=None, strategy_path=spec.strategy_path, config_path=spec.config_path,
-        n_bars=10, ns_repo=repo,
+        n_bars=10, ns_repo=repo, log_level="ERROR",
     )
     src = repo / "devdummy" / "strat.py"
 
-    runner._import_or_raise(spec.strategy_path, repo)
-    assert sys.modules["devdummy.strat"].MARKER == "ALPHA"
+    # Run 1 (ALPHA): opens a position.
+    dev_command._purge_strategy_modules(rc)
+    before = runner.run_once(rc)
+    assert before["positions_total"] >= 1
 
+    # Edit the watched file to flip behaviour, purge, run again.
     src.write_text(_DUMMY_SRC.replace('MARKER = "ALPHA"', 'MARKER = "BETA"'))
     dev_command._purge_strategy_modules(rc)
     assert "devdummy.strat" not in sys.modules
-
-    runner._import_or_raise(spec.strategy_path, repo)
-    assert sys.modules["devdummy.strat"].MARKER == "BETA"
+    after = runner.run_once(rc)
+    assert after["positions_total"] == 0, "hot-reload did not pick up the edit"
 
 
 def test_safe_mtime_missing_returns_none(tmp_path):
@@ -276,7 +288,28 @@ def test_cli_dev_unknown_alias_exit_1(capsys, tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# 3. opt-in end-to-end: the shipped s99-demo (cross-repo; skip in bare CI)
+# 2e. log-level validation (H1: an invalid level crashes the Rust core/SIGABRT)
+# --------------------------------------------------------------------------- #
+def test_invalid_log_level_raises_devrunerror(dummy_repo):
+    repo, spec = dummy_repo
+    with pytest.raises(runner.DevRunError):
+        runner.build_run_config(
+            alias=None, strategy_path=spec.strategy_path, config_path=spec.config_path,
+            ns_repo=repo, log_level="banana",
+        )
+
+
+def test_valid_log_level_is_case_insensitive(dummy_repo):
+    repo, spec = dummy_repo
+    rc = runner.build_run_config(
+        alias=None, strategy_path=spec.strategy_path, config_path=spec.config_path,
+        ns_repo=repo, log_level="warn",
+    )
+    assert rc.log_level == "warn"
+
+
+# --------------------------------------------------------------------------- #
+# 3. cross-repo contract + end-to-end for the shipped s99-demo
 # --------------------------------------------------------------------------- #
 def _ns_repo_with_s99() -> Path | None:
     candidates = []
@@ -288,6 +321,22 @@ def _ns_repo_with_s99() -> Path | None:
         if (c / "strategies" / "s99_demo" / "S99Demo_NT.py").exists():
             return c
     return None
+
+
+def test_dev_aliases_contract_resolve():
+    """§5 rule-10 cross-repo gate: every DEV_ALIASES entry must resolve to real
+    classes in the NS checkout. FAILS LOUDLY if a strategy is renamed/moved
+    (the silent-skip footgun the audit flagged). xfails — visibly, not silently
+    — only when no NS checkout is present (bare CI)."""
+    ns = _ns_repo_with_s99()
+    if ns is None:
+        pytest.xfail("NS checkout with s99-demo absent — cross-repo contract unverified")
+    from nui.sdk.strategy_checks import import_class
+    for alias, spec in runner.DEV_ALIASES.items():
+        strat_cls = import_class(spec.strategy_path, ns)
+        cfg_cls = import_class(spec.config_path, ns)
+        assert isinstance(strat_cls, type), f"{alias}: strategy_path not a class"
+        assert isinstance(cfg_cls, type), f"{alias}: config_path not a class"
 
 
 @pytest.mark.skipif(_ns_repo_with_s99() is None, reason="s99-demo not present in NS checkout")
