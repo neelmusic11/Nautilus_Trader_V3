@@ -1,12 +1,14 @@
 # Strategy Authoring Guide
 
-**Version:** v2.1 (Phase B+) · **Audience:** anyone adding or changing a strategy in the NT-V3 fleet · **Last updated:** 2026-06-20
+**Version:** v2.1 (Phase B+) · **Audience:** anyone adding or changing a strategy in the NT-V3 fleet · **Last updated:** 2026-06-23
 
 > **v2.1 update (BP-003, 2026-06-20).** §6 and §7 are rewritten for the **composed-service + forwarder** model that the B-007 migrations and BP-003 shipped — the four-mixin chain is no longer the authoring target for migrated/new strategies. See §6.
+>
+> **v2.1 update (BP-005, 2026-06-23).** §10 adds the local hot-reload dev loop — `ntv3 dev <strategy>` runs a strategy offline against a synthetic feed and replays on every save. See §10.
 
 > **What changed from the old way (v1 → v2).** In Phase A, adding a strategy was a four-step manual ritual — `cp` a folder, hand-edit the YAML, hand-write a Compose overlay, `docker compose up`. Every step could fail silently: a typo'd YAML key was simply ignored, a missing overlay meant the container never started, a wrong strategy-id meant two strategies fought over the same database rows. Phase B replaces three of those four steps with the `ntv3` CLI and makes every remaining step **loud-fail**: a mistake stops you at authoring time with a plain-English message, not three days later in production.
 >
-> This guide describes the system **as it ships at the end of Phase B**. The composition collapse that removes the mixin chain (Phase B.2) and the local hot-reload dev loop (Phase B+) are **not** covered here — they get their own guide revisions (v2.1) when they land.
+> This guide describes the system **as it ships at the end of Phase B+**. The composition-collapse model (BP-003, mixin chain → composed services) is in §6; the local hot-reload dev loop (BP-005, `ntv3 dev`) is in §10.
 
 > **Status (2026-06-08).** This guide documents the **Phase B end-state** of the `ntv3` strategy CLI, assembled from NT-V3 PRs **#58** (`validate`), **#59** (`deploy`), and **#60** (`gen-template`). On a checkout that doesn't yet have all three merged, `validate`/`deploy` are stubs (exit 3) and `gen-template` is not yet a verb. This guide is intended to merge **after** #58/#59/#60 land on `main`.
 
@@ -239,7 +241,53 @@ Strategy changes ship under the project's **2×2 review discipline** (`NT-V3/CLA
 | Fail if the committed template is stale | `ntv3 strategy gen-template --check` |
 | Write the overlay, print the restart command | `ntv3 strategy deploy <alias>` |
 | Write the overlay and bring the container up | `ntv3 strategy deploy <alias> --restart` |
+| Iterate a signal locally with hot-reload | `ntv3 dev s99-demo` (see §10) |
+| Run one local replay and exit | `ntv3 dev s99-demo --once` |
 
 > Invoke the CLI as `python3 -m ntv3 …` (or `ntv3 …` once installed on PATH).
 
 **Related docs:** Operator Guide (`docs/OPERATOR_GUIDE.md`) for running the fleet · Phase B README (`docs/PHASE_B_README.md`) for the plain-English why · the canonical plan (`docs/COMPLEXITY_REDESIGN_PLAN_A_B_BPLUS_2026_05_20.md`) for the full spec · OPS Runbook (`docs/OPS_RUNBOOK_v2.md`) for component failure modes.
+
+---
+
+## 10. Iterate locally with `ntv3 dev` (Phase B+ BP-005)
+
+`ntv3 dev` runs a strategy on your laptop against a **synthetic in-memory market feed** and prints its **bar-by-bar gate decisions + entry/exit signals** to the console — then watches the strategy file and **replays on every save**. It never touches Postgres, the NUI/manager, the live fleet, or the network, and needs no role. It is the fast loop for iterating on signal logic before you ever deploy.
+
+### The worked example: `s99-demo`
+
+The fleet ships a tiny offline example, `s99-demo` (`strategies/s99_demo/S99Demo_NT.py` in `Nautilus_Strategies`). It is a 3-bar/8-bar SMA crossover with three inline demo gates (warmup, cooldown, max-open). Run it:
+
+```bash
+ntv3 dev s99-demo          # watch + hot-reload (Ctrl-C to stop)
+ntv3 dev s99-demo --once   # single replay, then exit
+```
+
+You'll see lines like:
+
+```
+[S99] dev-demo started — universe=['BTC'] tf=5m fast=3 slow=8 warmup=8 …
+[S99] BTC bar#8 close=107.87 fast=107.94 slow=105.34 ENTRY-SIGNAL gate=PASS
+[S99] OPEN  BTC @ 107.87 qty=30.886
+[S99] CLOSE BTC @ 104.20 reason=signal
+[dev] done — 120 bars over ['BTC']: 5 closed / 1 open position(s).
+```
+
+Now edit the signal block in `S99Demo_NT.py` (the methods under the `── SIGNAL (edit me) ──` banner — `_update_indicators` / `_entry_signal` / `_exit_reason`), save, and `ntv3 dev` re-imports the module and replays the **same** synthetic stream so the diff in behaviour is purely your edit (the feed is deterministic — no RNG).
+
+### Useful flags
+
+| Flag | Effect |
+|---|---|
+| `--once` | run one replay and exit (no watch) |
+| `--bars N` | synthetic bars per symbol (default 120) |
+| `--symbols BTC,ETH` | override the strategy's universe + feed |
+| `--timeframe 5m` | bar timeframe (`1m`/`5m`/`15m`/`1h`) |
+| `--log-level off` | silence the engine; show only your `[S99]`/`[dev]` lines |
+| `--strategy-path m:Cls --config-path m:Cfg` | run any **offline-safe** strategy (not just the built-in aliases) |
+| `--strategies-repo PATH` | point at your `Nautilus_Strategies` checkout (default `/home/neelesh/Nautilus_Strategies`, or `$NTV3_STRATEGIES_REPO`) |
+
+### Two things to know
+
+- **Hot-reload re-imports only the strategy + its config module.** If you edit a *shared* module (`strategies/shared/…`), start a fresh `ntv3 dev` run — the watcher won't pick those up.
+- **`s99-demo` is a playground, not a deployable strategy.** It deliberately omits the NUI/PG wiring, B.0 safety boot, and the SL-gate stack, and carries `DO-NOT-DEPLOY` identity fields. To author a *real* strategy, start from the production template (`strategies/demo_strategy/DemoStrategy_NT.py`) per §2 — and `ntv3 dev` only runs **offline-safe** strategies (a production strategy's `on_start` opens live connections, so it won't run under `dev`).
