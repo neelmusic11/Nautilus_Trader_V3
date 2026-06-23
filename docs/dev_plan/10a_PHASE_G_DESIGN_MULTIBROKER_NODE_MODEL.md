@@ -2,6 +2,13 @@
 
 **Status:** DESIGN — authored 2026-06-23, NT-core-cross-checked + live-API-verified. Companion to the signed [`10_PHASE_G.md`](10_PHASE_G.md) (§G), which it **extends** (G-LD-1 is now LOCKED here; see §6). Operator-directed scope expansion: Phase G grows from "WS-exclusive reconciliation" to "WS-primary reconciliation **+ node-per-account co-hosting + multi-broker venue abstraction**."
 
+> ⚠ **AUDITED 2026-06-23 — read [`10c_PHASE_G_AUDIT.md`](10c_PHASE_G_AUDIT.md) before implementing.** A 4-lens adversarial + NT-core audit found the engine assumptions sound but surfaced a **🔴 CRITICAL safety gap** and several understated claims. Headlines that modify this design:
+> - 🔴 **The "per-strategy capital isolation" model (§8 / capital decision above) is an accounting fiction over a SHARED cross-margin liquidation surface.** The live co-hosting candidates (S4/S5/S8/S11) set no margin type → inherit Binance **CROSS** margin → one strategy's drawdown can liquidate a sibling's positions; `SUM(initial_equity) ≤ balance` constrains neither leverage nor the shared maintenance-margin threshold; `margin_ratio_ok` is dead code. **G3 is BLOCKED until margin mode is forced ISOLATED + a real account-margin gate exists** (10c §1, §6).
+> - 🟠 The bridge is **single-strategy as-built** (co-hosting needs a multi-strategy bridge refactor — 10c H-1); the ownership-token filter is **unsafe on shared accounts** so co-hosting makes the 2026-06-21 mislabel class the *default*, not "reduced" (10c H-2, contra §3.3 below); same-class co-hosting **crashes** without explicit unique ids (H-3); `cache.*` calls default **cross-strategy-visible** (H-4).
+> - 🟠 G1's "demote REST" is **mis-sized**: NT 1.224 **discards the WS position payload** so positions still need REST `positionRisk` (H-5); the `-1003` root cause is **unverified** (recon may already be off/scoped live — H-6).
+> - 🟠 Multi-broker "no rework" claims are **false** (hardcoded `'BINANCE'` SQL writers + `-PERP`/`.BINANCE` checks; `venue_binance.py` is 100% Binance-shaped → G6 ~10–15d, Stage 2 ~4–6 wks; Bybit has **no listenKey constraint** so node-per-account is Binance-specific — 10c H-7).
+> - ⚠ **Live runs the `local` vendored-patched core, not the pristine wheel**; the SDK build-mode default (`vendor`) silently disables reconciliation off the start.sh path (10c §0).
+
 **Operator decisions locked (2026-06-23):**
 - **G-LD-1:** NO Binance subaccounts. Partition by **broker-account**; **≤4 strategies/Binance-account** (≤5/broker generally); **one user-data stream per account** via node co-hosting; optional per-account dedicated egress IP for `-1003` headroom.
 - **Node granularity:** **one NT node per broker-account**, co-hosting that account's ≤4 strategies.
