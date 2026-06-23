@@ -31,7 +31,9 @@ class StrategySpec:
 
 # NT's Rust logging core panics (SIGABRT) on an unknown level when
 # bypass_logging is off; the runner pre-validates --log-level against this set.
-_VALID_LOG_LEVELS = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR"}
+# This is NT's full accepted LogLevel vocabulary (both WARN and its WARNING
+# spelling, plus OFF to silence the engine for quiet hot-reload output).
+_VALID_LOG_LEVELS = {"OFF", "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR"}
 
 # Built-in dev aliases. Arbitrary offline-safe strategies can be run with
 # explicit --strategy-path / --config-path instead.

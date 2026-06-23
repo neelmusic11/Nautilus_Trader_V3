@@ -299,13 +299,16 @@ def test_invalid_log_level_raises_devrunerror(dummy_repo):
         )
 
 
-def test_valid_log_level_is_case_insensitive(dummy_repo):
+@pytest.mark.parametrize("level", ["warn", "INFO", "OFF", "WARNING", "error", "TRACE", "debug"])
+def test_valid_log_levels_accepted_case_insensitive(dummy_repo, level):
+    # Every level NT accepts must pass the guard (R2: OFF/WARNING were wrongly
+    # rejected by the first H1 fix). rc keeps the original casing for NT.
     repo, spec = dummy_repo
     rc = runner.build_run_config(
         alias=None, strategy_path=spec.strategy_path, config_path=spec.config_path,
-        ns_repo=repo, log_level="warn",
+        ns_repo=repo, log_level=level,
     )
-    assert rc.log_level == "warn"
+    assert rc.log_level == level
 
 
 # --------------------------------------------------------------------------- #
