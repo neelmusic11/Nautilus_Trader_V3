@@ -1,4 +1,4 @@
-# Phase G — Binance WebSocket-Exclusive Reconciliation  [SIGNED 2026-06-12 · G-LD-1 pending operator ratification]
+# Phase G — WebSocket-Primary Reconciliation + Node-per-Account Co-Hosting + Multi-Broker  [SIGNED 2026-06-12 · G-LD-1 LOCKED 2026-06-23 · target design in 10a]
 
 > Per-phase split of the canonical plan. Status SoT: `00_INDEX.md`. Governed by `CLAUDE.md` §1/§5/§6.
 
@@ -49,14 +49,16 @@ The fleet reconciles open orders/positions by **REST polling**. With ~10 strateg
 - **Cap arithmetic:** ≤8 concurrent futures userDataStreams per account (`-1109`); fleet REST weight per IP < 6000/min (`-1003`). The partitioning decision (G-LD-1) chooses how the ~10 strategies are distributed across accounts/IPs to satisfy both.
 - **Reject cooldown:** per-(symbol,strategy) suppression window after a venue reject, so a LOT_SIZE/min-notional/`-2019` reject does not re-fire every bar.
 
-### §G.4 — Proposed locked decision G-LD-1 (REQUIRES OPERATOR RATIFICATION)
+### §G.4 — G-LD-1 — LOCKED 2026-06-23 (operator-ratified)
 
-**Decision:** how to partition the fleet to stay under both caps. Options:
-- **(A) Dedicated egress IP(s)** — splits the `-1003` per-IP weight budget; does NOT relieve the `-1109` per-*account* stream cap.
-- **(B) Binance subaccount partitioning** — splits BOTH the `-1109` stream cap and (if each subaccount egresses on its own IP) the `-1003` weight; higher operational complexity (key management, capital allocation).
+> **SUPERSEDED.** The original A/B/C framing below assumed partitioning *within* one Binance account (dedicated-IP vs subaccount). Live-API research (2026-06-23) established that Binance Futures issues **one `listenKey` per account**, which reframes the fix. **G-LD-1 is now LOCKED** and the full target architecture is in the companion design [`10a_PHASE_G_DESIGN_MULTIBROKER_NODE_MODEL.md`](10a_PHASE_G_DESIGN_MULTIBROKER_NODE_MODEL.md).
+
+**LOCKED decision:** **No Binance subaccounts.** Partition by **broker-account**; **≤4 strategies/Binance-account** (≤5/broker); **one NT node + one user-data stream per account** (co-hosting that account's strategies); per-account dedicated egress IP is an **optional** `-1003` headroom sub-option. Capital: **per-strategy isolation** via `equity_snapshots` with a boot contract `SUM(initial_equity) ≤ account balance`. Rationale: `-1109` is fixed structurally by one-stream-per-account (node co-hosting), `-1003` by WS-primary reconciliation; broker-level partitioning gives stronger isolation than subaccounts (separate listenKeys/IP-budgets/order-limits, no shared parent-account ceiling). **Implementation remains hard-gated; Stage 1 starts only on operator go (see 10a §7).**
+
+**Original options (frozen, superseded):**
+- **(A) Dedicated egress IP(s)** — splits `-1003` per-IP weight; does NOT relieve the `-1109` per-*account* stream cap.
+- **(B) Binance subaccount partitioning** — splits both caps; shares the parent-account aggregate order ceiling; higher ops complexity.
 - **(C) Both** — subaccounts each on a dedicated IP (max headroom, max complexity).
-
-**Recommendation (pending ratification):** **(B) subaccount partitioning**, because `-1109` is an *account*-scoped cap that a dedicated IP alone cannot fix, and subaccounts also give per-strategy capital isolation that aids the Track-3 ghost work. Retiring V1 is a stopgap, not the architectural fix. **Do not start §G implementation until the operator locks G-LD-1.**
 
 ### §G.5 — Acceptance criteria (Done = runtime-evidence artifact, rule 1)
 1. Steady-state Binance REST request weight per IP measured **< 6000/min** under full-fleet load for ≥24h with **zero `-1003`** (artifact: rate-limit telemetry capture vs the `_forensics/2026-06-11/rate1003/` baseline).
