@@ -99,5 +99,8 @@ retire-or-rebuild. Maintenance-window: DB ledger 44/45/46 apply.
 Phase B+ acceptance (§6.6) is met (5 ✅ · 1 🟡 calendar-gated). On sign-off,
 cut `v0.B+` per LD-41 and proceed to Phase G at the next sprint boundary.
 
-- Reviewed by: ______________________  Date: __________
-- `v0.B+` cut: ☐    Notes:
+- Reviewed by: operator (neelmusic11) — approved 2026-06-23  Date: 2026-06-23
+- `v0.B+` cut: ☑ (2026-06-23)    Notes: BP-001..005 merged; KPI (B+-5) carried
+  as calendar-gated, identical to Phase B's B-5. Proceeding to Phase G.
+
+**Status update:** DRAFT → **SIGNED 2026-06-23.**

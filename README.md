@@ -226,6 +226,10 @@ These docs underpin the A→B→B+ redesign program. They are frozen forensic re
 | First weekly digest (Phase A baseline) | [docs/digest_2026_05_22.md](docs/digest_2026_05_22.md) |
 | KPI-D baseline digest | [docs/digests/digest_2026_05_30.md](docs/digests/digest_2026_05_30.md) |
 | Phase A sign-off digest (draft, awaiting operator signature) | [docs/digests/digest_2026_06_01_phase_A_done.md](docs/digests/digest_2026_06_01_phase_A_done.md) |
+| Phase B sign-off digest | [docs/digests/digest_2026_06_19_phase_B_done.md](docs/digests/digest_2026_06_19_phase_B_done.md) |
+| Phase B+ sign-off digest (BP-001..005) | [docs/digests/digest_2026_06_23_phase_bplus_done.md](docs/digests/digest_2026_06_23_phase_bplus_done.md) |
+| Phase 15 universal command lifecycle (force_exit) | [docs/dev_plan/15_UNIVERSAL_COMMAND_LIFECYCLE.md](docs/dev_plan/15_UNIVERSAL_COMMAND_LIFECYCLE.md) |
+| Kill-switch daily-loss + autonomous-close fix (2026-06-21) | [docs/dev_plan/KILLSWITCH_DAILY_LOSS_AND_AUTONOMOUS_CLOSE_FIX_2026_06_21.md](docs/dev_plan/KILLSWITCH_DAILY_LOSS_AND_AUTONOMOUS_CLOSE_FIX_2026_06_21.md) |
 | 2026-05-23 fleet handover | [docs/HANDOVER_2026_05_23.md](docs/HANDOVER_2026_05_23.md) |
 | 2026-05-20 dev kickoff handover | [docs/HANDOVER_DEV_KICKOFF_2026_05_20.md](docs/HANDOVER_DEV_KICKOFF_2026_05_20.md) |
 | Gate 1 (NT core) review report | [docs/GATE1_REPORT.md](docs/GATE1_REPORT.md) |
