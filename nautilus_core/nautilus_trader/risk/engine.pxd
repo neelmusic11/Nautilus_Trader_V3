@@ -106,6 +106,7 @@ cdef class RiskEngine(Component):
 
 # -- EGRESS ---------------------------------------------------------------------------------------
 
+    cdef bint _is_safety_command(self, TradingCommand command)
     cpdef void _execution_gateway(self, Instrument instrument, TradingCommand command)
     cpdef void _send_to_execution(self, TradingCommand command)
 
