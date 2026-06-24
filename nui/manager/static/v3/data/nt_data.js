@@ -408,6 +408,40 @@ window.NTStore = {
         showLoginOverlay("Session expired");
         throw new Error("Session expired");
       }
+      // I-5: a 403 from the CSRF double-submit check (the nautilus_csrf cookie
+      // expires with the 15-min access TTL while refresh only fired on 401, so
+      // EVERY state-changing call — force_exit, dismiss/skip, reduce, locks —
+      // bare-403'd "Invalid CSRF token" on a stale session). Treat a CSRF 403
+      // like a 401: refresh (re-mints the cookie) + replay ONCE. A non-CSRF 403
+      // (a real authz denial) falls through to the normal error path.
+      if (r.status === 403 && !opts._isRefreshAttempt && !opts._isRetry) {
+        return r.clone().text().then(function (t403) {
+          if (!/csrf/i.test(t403 || "")) {
+            // Non-CSRF 403 → surface the original detail (read the un-cloned body).
+            return r.text().then(function (t) {
+              var msg = "";
+              try { var j = JSON.parse(t || "{}"); msg = (j && (j.detail || j.message)) ? String(j.detail || j.message) : String(t || ""); }
+              catch (_e) { msg = String(t || ""); }
+              throw new Error(msg || ("HTTP 403 " + (r.statusText || "")));
+            });
+          }
+          return _refreshTokenOnce().then(function (ok) {
+            // I-5 (R1/M2): refresh FAILED → behave like the 401 path (login
+            // overlay), not a misleading "refreshed — retry" message.
+            if (!ok) { showLoginOverlay("Session expired"); throw new Error("Session expired"); }
+            var retryOpts = Object.assign({}, opts, {_isRetry: true});
+            if (_accessToken) {
+              retryOpts.headers = Object.assign({}, opts.headers || {}, {
+                "Authorization": "Bearer " + _accessToken,
+              });
+            }
+            return apiFetch(url, retryOpts).catch(function (err) {
+              try { err._wasReplay = true; } catch (_e) {}
+              throw err;
+            });
+          });
+        });
+      }
       if (!r.ok) {
         return r.text().then(function (t) {
           var msg = "";
@@ -1115,7 +1149,25 @@ window.NTStore = {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(payload),
-      }).then(_afterCmd(sid, "force exit"));
+      }).then(_afterCmd(sid, "force exit")).catch(function (err) {
+        // I-3 (R1/C1): the endpoint returns 200 "queued" on success; the close
+        // then completes ASYNC and the position vanishes — which previously
+        // surfaced as a scary "error" (the GRASS false-failure). BUT a force_exit
+        // reject is a pre-enqueue failure (nothing closed), and the per-position
+        // 404 ("could not be found — refresh the page and retry") can ALSO mean
+        // the targeting lookup MISSED a STILL-OPEN position (post-restart
+        // re-adoption under the venue PositionId). So NEVER claim "closed" — on
+        // exactly that 404, show a NEUTRAL verify prompt + refresh so the operator
+        // confirms via the live Positions list. Any OTHER error propagates.
+        var m = String((err && err.message) || err || "");
+        if (/could not be found.*refresh the page and retry/i.test(m)) {
+          _toast("force exit · " + _codeForStrategy(sid),
+                 "exit submitted — refresh Positions to confirm it closed", "warn");
+          fetchAllData();
+          return;  // neutral: makes no false success/failure claim
+        }
+        throw err;
+      });
     },
 
     // DP-14: atomic kill switch — single POST to /api/v1/kill-switch replaces
@@ -1491,6 +1543,8 @@ window.NTStore = {
                   leg:  e.leg || 1,
                   _strategyId: e.strat,
                   _event_type: e.event_type,
+                  _order_type: e.order_type,
+                  _is_safety: !!e.is_safety,  // I-4: denied protective STOP, not a failed entry
                 };
               });
           } else {

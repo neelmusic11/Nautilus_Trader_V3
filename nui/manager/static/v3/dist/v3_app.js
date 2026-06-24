@@ -551,7 +551,10 @@ function PortfolioPage({ setRoute, onAction }) {
     const grouped = {};
     const order = [];
     failedEntries.forEach((e) => {
-      const k = (e.strat || "?") + "|" + (e.sym || "?");
+      // I-4 (R1/M1): include the safety/entry class in the dedup key so a denied
+      // protective STOP and a denied ENTRY for the same (strat,sym) don't collapse
+      // into one row (which would mask one behind the other's badge/actions).
+      const k = (e.strat || "?") + "|" + (e.sym || "?") + "|" + (e._is_safety ? "S" : "E");
       if (!(k in grouped)) {
         grouped[k] = { ...e, _occurrences: 1 };
         order.push(k);
@@ -630,7 +633,7 @@ function PortfolioPage({ setRoute, onAction }) {
   React.createElement("td", { "data-label": "Side" }, /*#__PURE__*/React.createElement("span", { className: "chip " + (String(e.side || "").includes("sell") ? "neg" : "pos"), style: { fontSize: 10 } }, e.side || "—")), /*#__PURE__*/
   React.createElement("td", { "data-label": "Qty", className: "r mono" }, $fmt.qty(e.qty)), /*#__PURE__*/
   React.createElement("td", { "data-label": "Px", className: "r mono" }, $fmt.qty(e.px)), /*#__PURE__*/
-  React.createElement("td", { "data-label": "Error" }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: "var(--warn)", fontFamily: "var(--font-mono)" } }, e.err), /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 2 } }, e.hint)), /*#__PURE__*/
+  React.createElement("td", { "data-label": "Error" }, e._is_safety && /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, fontWeight: 700, color: "var(--neg)", marginBottom: 2 } }, "\u26A0 SAFETY ORDER \u2014 not an entry; re-arm stop or close position"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: "var(--warn)", fontFamily: "var(--font-mono)" } }, e.err), /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 2 } }, e.hint)), /*#__PURE__*/
   React.createElement("td", { "data-label": "Actions", className: "r" }, /*#__PURE__*/
   React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
 
@@ -639,8 +642,10 @@ function PortfolioPage({ setRoute, onAction }) {
 
 
   React.createElement("button", { className: "ibtn",
-    disabled: !e.side || e.side === "—" || !e.qty,
-    title: !e.side || e.side === "—" || !e.qty ?
+    disabled: e._is_safety || !e.side || e.side === "—" || !e.qty,
+    title: e._is_safety ?
+    "Denied protective STOP — not a failed entry. Re-arm the stop or close the position; Retry/Modify don't apply." :
+    !e.side || e.side === "—" || !e.qty ?
     "Original side/qty unavailable (RiskEngine denial). Use Modify… to set them." :
     "Resubmit the exact order",
     onClick: () => onAction({
@@ -653,7 +658,9 @@ function PortfolioPage({ setRoute, onAction }) {
       effects: ["Same " + e.side + " order: " + e.qty + " " + e.sym + " @ " + e.px, "Risk engine re-validates", "Audit entry written"],
       confirmLabel: "Retry order"
     }) }, "Retry"), /*#__PURE__*/
-  React.createElement("button", { className: "ibtn", title: "Retry with modified params", onClick: () => onAction({
+  React.createElement("button", { className: "ibtn", disabled: e._is_safety,
+    title: e._is_safety ? "Denied protective STOP — re-arm the stop or close the position instead." : "Retry with modified params",
+    onClick: () => onAction({
       title: "Retry with modifications",
       scope: e.strat + " · " + e.sym,
       severity: "med",
