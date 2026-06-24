@@ -1331,7 +1331,11 @@ class NautilusUIClient:
                        SET status='processing', acked_at=?, lease_expires_ts=?,
                            lease_id=substring(replace(gen_random_uuid()::text, '-', '') FROM 1 FOR 16)
                      WHERE strategy_id = ? AND status = 'pending'
-                       AND command NOT IN ('recon_adopt', 'force_exit')
+                       -- I-2 (2026-06-24): lower(command) so an un-normalized
+                       -- 'FORCE_EXIT'/'RECON_ADOPT' is still EXCLUDED here and the
+                       -- bridge stays the sole force_exit claimer (else the SDK
+                       -- grabs it and rejects with "no handler registered").
+                       AND lower(command) NOT IN ('recon_adopt', 'force_exit')
                     RETURNING id, command, payload, lease_id, issued_at
                 """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()
@@ -1868,7 +1872,7 @@ class NautilusUIClient:
             with self._lock:
                 row = self._conn().execute(
                     "SELECT 1 FROM nui_commands "
-                    "WHERE command='force_exit' AND id < ? "
+                    "WHERE lower(command)='force_exit' AND id < ? "  # I-2: case-insensitive dedup
                     "  AND status NOT IN ('done','failed') "
                     "  AND target_position_ids && ? "
                     "LIMIT 1",

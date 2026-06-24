@@ -71,7 +71,10 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # (target_position_ids TEXT[] for force_exit position-flat completion: the
 # CommandProjection's events.position.* path completes a force_exit only when all
 # its target positions are flat; additive idempotent ALTER, replay-safe).
-EXPECTED_COUNT = 46
+# Phase I (I-2): +1 for 50_nui_commands_command_lowercase_check.sql (structural
+# CHECK that command is lowercase — makes the case-insensitivity bug class
+# physically impossible on the write side).
+EXPECTED_COUNT = 47
 
 
 def test_init_file_count_matches_expected() -> None:
