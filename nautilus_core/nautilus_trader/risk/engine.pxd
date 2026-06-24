@@ -42,7 +42,10 @@ cdef class RiskEngine(Component):
     cdef readonly Cache _cache
     cdef readonly dict _max_notional_per_order
     cdef readonly Throttler _order_submit_throttler
+    cdef readonly Throttler _order_submit_safety_throttler
     cdef readonly Throttler _order_modify_throttler
+    cdef readonly bint _throttle_exempt_reduce_only
+    cdef readonly bint _safety_backlog_alerted
 
     cdef readonly TradingState trading_state
     """The current trading state for the engine.\n\n:returns: `TradingState`"""

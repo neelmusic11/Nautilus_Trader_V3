@@ -158,6 +158,34 @@ cdef class RiskEngine(Component):
             color=LogColor.BLUE,
         )
 
+        # Phase I (I-1b): a SECOND submit throttler in BUFFER mode (output_drop=None
+        # -> delay, never drop) for "safety"-tagged protective/exit orders, so a
+        # protective stop / force_exit / reduce-only close is NEVER dropped by the
+        # rate limiter (the naked-position incident). It is STILL rate-limited
+        # (buffers then drains) so a runaway cannot trigger Binance -1003. The name
+        # MUST be unique: the Throttler timer is "<name>|DEQUE" and _set_timer
+        # cancels by name, so a shared name would cancel the standard lane's
+        # drain/resume timer.
+        pieces = config.max_order_submit_safety_rate.split("/")
+        safety_rate_limit = int(pieces[0])
+        safety_rate_interval = pd.to_timedelta(pieces[1])
+        self._order_submit_safety_throttler = Throttler(
+            name="ORDER_SUBMIT_SAFETY_THROTTLER",
+            limit=safety_rate_limit,
+            interval=safety_rate_interval,
+            output_send=self._send_to_execution,
+            output_drop=None,  # BUFFER mode: delay, never drop
+            clock=clock,
+        )
+        self._throttle_exempt_reduce_only = config.throttle_exempt_reduce_only
+        self._safety_backlog_alerted = False
+        self._log.info(
+            f"Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): "
+            f"{safety_rate_limit}/{str(safety_rate_interval).replace('0 days ', '')}; "
+            f"throttle_exempt_reduce_only={self._throttle_exempt_reduce_only}",
+            color=LogColor.BLUE,
+        )
+
         pieces = config.max_order_modify_rate.split("/")
         order_modify_rate_limit = int(pieces[0])
         order_modify_rate_interval = pd.to_timedelta(pieces[1])
@@ -389,7 +417,9 @@ cdef class RiskEngine(Component):
         self.command_count = 0
         self.event_count = 0
         self._order_submit_throttler.reset()
+        self._order_submit_safety_throttler.reset()
         self._order_modify_throttler.reset()
+        self._safety_backlog_alerted = False
 
     cpdef void _dispose(self):
         pass
@@ -1112,6 +1142,30 @@ cdef class RiskEngine(Component):
 
 # -- EGRESS ---------------------------------------------------------------------------------------
 
+    cdef bint _is_safety_command(self, TradingCommand command):
+        # Phase I (I-1b): a command takes the never-drop buffering lane when any of
+        # its orders carries the "safety" tag (the discriminator stamped on
+        # hard_floor stops + every reduce-only close + SDK force_exit/close/reduce),
+        # or — when the operator knob is on — when the order is reduce_only (futures
+        # interim; the tag also covers spot stops which cannot be reduce_only).
+        cdef Order order
+        cdef list tags
+        if isinstance(command, SubmitOrder):
+            order = command.order
+            tags = order.tags
+            if tags is not None and "safety" in tags:
+                return True
+            if self._throttle_exempt_reduce_only and order.is_reduce_only:
+                return True
+        elif isinstance(command, SubmitOrderList):
+            for order in command.order_list.orders:
+                tags = order.tags
+                if tags is not None and "safety" in tags:
+                    return True
+                if self._throttle_exempt_reduce_only and order.is_reduce_only:
+                    return True
+        return False
+
     cpdef void _execution_gateway(self, Instrument instrument, TradingCommand command):
         # Check TradingState
         cdef Order order
@@ -1160,8 +1214,28 @@ cdef class RiskEngine(Component):
                         )
                         return  # Denied
 
-        # All checks passed: send to ORDER_RATE throttler
-        self._order_submit_throttler.send(command)
+        # All checks passed. Phase I (I-1b): route safety-tagged (or reduce-only
+        # when the knob is on) protective/exit orders to the never-drop buffering
+        # lane; everything else to the standard drop-mode rate throttle.
+        if self._is_safety_command(command):
+            # Buffer is unbounded by design (never-drop, LD-I-3); surface a runaway
+            # as a loud operator alert rather than dropping. Edge-triggered: fire
+            # ONCE when the backlog crosses 100, re-arm only after it fully drains
+            # (qsize==0) — avoids a per-send log flood under a sustained runaway.
+            if self._order_submit_safety_throttler.qsize > 100:
+                if not self._safety_backlog_alerted:
+                    self._safety_backlog_alerted = True
+                    self._log.error(
+                        f"Safety order-submit lane backlog "
+                        f"{self._order_submit_safety_throttler.qsize} (>100) — "
+                        f"protective/exit orders are queuing; investigate a possible "
+                        f"runaway (orders are buffered, never dropped).",
+                    )
+            elif self._safety_backlog_alerted and self._order_submit_safety_throttler.qsize == 0:
+                self._safety_backlog_alerted = False
+            self._order_submit_safety_throttler.send(command)
+        else:
+            self._order_submit_throttler.send(command)
 
     # Needs to be `cpdef` due being called from throttler
     cpdef void _send_to_execution(self, TradingCommand command):
