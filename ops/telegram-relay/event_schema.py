@@ -304,6 +304,7 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
     # ── Tier 1: order rejections (blocks trading) ────────────────────────────
     "MARGIN_INSUFFICIENT":        frozenset({"strategy_id", "code"}),
     "REDUCE_ONLY_REJECTED":       frozenset({"strategy_id", "code"}),
+    "ORDER_SUBMIT_RATE_DROPPED":  frozenset({"strategy_id", "code"}),
     "RISK_LIMIT_EXCEEDED":        frozenset({"strategy_id", "code"}),
     "MAX_OPEN_ORDERS":            frozenset({"strategy_id", "code"}),
     # ── Tier 2: operator-actionable ──────────────────────────────────────────

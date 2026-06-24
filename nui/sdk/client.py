@@ -49,6 +49,13 @@ except ImportError:
 
 _log = logging.getLogger("nautilus_ui.sdk")
 
+# Phase I (I-1, LD-I-4): cross-process safety-order tag. The STRING VALUE MUST
+# equal NS strategies/shared/hard_floor_stop.SAFETY_ORDER_TAG (and the future
+# NT-core risk/engine.pyx safety-lane check, I-1b). Pinned by
+# tests/test_phase_i_safety_tag_contract.py so a rename in one repo can't
+# silently disable the never-drop lane.
+SAFETY_ORDER_TAG = "safety"
+
 
 @dataclass
 class NautilusUIClient:
@@ -2377,8 +2384,15 @@ class NautilusUIClient:
         # originating force_exit command and drives the lifecycle from REAL events.
         # NT OrderFactory.market/limit both accept `tags`; applied to both branches
         # below via order_kwargs. Absent command_id → no tag (autonomous close).
+        # Phase I (I-1, LD-I-4): tag every close with the safety marker so the
+        # FUTURE RiskEngine never-drop lane (I-1b) / retry backstop (I-1a) will
+        # not let a force_exit / close_all / close_position close be
+        # throttle-dropped. Combined with the Phase-15 cmd:<id> correlation tag
+        # (order-independent membership; see command_projection.extract_command_id).
+        _close_tags = [SAFETY_ORDER_TAG]
         if command_id is not None:
-            order_kwargs["tags"] = [f"cmd:{command_id}"]
+            _close_tags.append(f"cmd:{command_id}")
+        order_kwargs["tags"] = _close_tags
 
         order_type_norm = str(order_type or "market").lower().strip()
         if order_type_norm == "limit":
@@ -2514,6 +2528,11 @@ class NautilusUIClient:
             instrument_id=target.instrument_id,
             order_side=opposite_side,
             quantity=qty,
+            # Phase I (I-1, LD-I-4 / M3=keep): a reduce is position-reducing
+            # (risk-down), so it is in the safety class and must not be
+            # throttle-dropped (operator decision 2026-06-24). Same cross-process
+            # tag as _submit_close_via_pg.
+            tags=[SAFETY_ORDER_TAG],
         )
         # Skip reduce_only on spot — RiskEngine denies with "Reduce only
         # order would increase position" when cache.side disagrees with
