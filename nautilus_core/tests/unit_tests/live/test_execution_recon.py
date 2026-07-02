@@ -24,6 +24,7 @@ from nautilus_trader.common.component import MessageBus
 from nautilus_trader.common.factories import OrderFactory
 from nautilus_trader.common.providers import InstrumentProvider
 from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
@@ -140,6 +141,103 @@ class TestLiveExecutionReconciliation:
 
         # Prepare components
         self.cache.add_instrument(AUDUSD_SIM)
+
+    # -- NT-V3 patch: on-demand per-instrument position report endpoint ----------------
+
+    async def _drain_loop(self, received: list, *, expected: int, tries: int = 20) -> None:
+        for _ in range(tries):
+            if len(received) >= expected:
+                return
+            await asyncio.sleep(0)
+
+    @pytest.mark.asyncio
+    async def test_generate_position_report_publishes_flat_report(self):
+        # A per-instrument FLAT(qty=0) report is published to reports.execution.{venue}.{symbol}
+        # so an in-process actor can confirm the venue is flat for that instrument.
+        flat = PositionStatusReport(
+            account_id=self.account_id,
+            instrument_id=AUDUSD_SIM.id,
+            position_side=PositionSide.FLAT,
+            quantity=Quantity.zero(),
+            report_id=UUID4(),
+            ts_last=0,
+            ts_init=0,
+        )
+        self.client.add_position_status_report(flat)
+        received: list = []
+        self.msgbus.subscribe(topic="reports.execution.*.*", handler=received.append)
+
+        self.msgbus.send(
+            endpoint="ExecEngine.generate_position_report",
+            msg=GeneratePositionStatusReports(
+                instrument_id=AUDUSD_SIM.id,
+                start=None,
+                end=None,
+                command_id=UUID4(),
+                ts_init=0,
+            ),
+        )
+        await self._drain_loop(received, expected=1)
+
+        assert len(received) == 1
+        assert received[0].instrument_id == AUDUSD_SIM.id
+        assert received[0].quantity == Quantity.zero()
+
+    @pytest.mark.asyncio
+    async def test_generate_position_report_resolves_sole_client_without_client_id(self):
+        # No explicit client_id; the venue on the instrument (SIM) resolves the sole client.
+        report = PositionStatusReport(
+            account_id=self.account_id,
+            instrument_id=AUDUSD_SIM.id,
+            position_side=PositionSide.LONG,
+            quantity=Quantity.from_int(1),
+            report_id=UUID4(),
+            ts_last=0,
+            ts_init=0,
+        )
+        self.client.add_position_status_report(report)
+        received: list = []
+        self.msgbus.subscribe(topic="reports.execution.*.*", handler=received.append)
+
+        self.msgbus.send(
+            endpoint="ExecEngine.generate_position_report",
+            msg=GeneratePositionStatusReports(
+                instrument_id=AUDUSD_SIM.id,
+                start=None,
+                end=None,
+                command_id=UUID4(),
+                ts_init=0,
+            ),
+        )
+        await self._drain_loop(received, expected=1)
+
+        assert len(received) == 1
+        assert received[0].instrument_id == AUDUSD_SIM.id
+
+    @pytest.mark.asyncio
+    async def test_generate_position_report_swallows_client_error_no_publish(self):
+        # On a venue error the client raises; the endpoint must publish nothing and not
+        # raise (a missing report is treated as UNKNOWN by the requester — never flat).
+        async def _boom(command):
+            raise RuntimeError("simulated -1003")
+
+        self.client.generate_position_status_reports = _boom
+        received: list = []
+        self.msgbus.subscribe(topic="reports.execution.*.*", handler=received.append)
+
+        self.msgbus.send(
+            endpoint="ExecEngine.generate_position_report",
+            msg=GeneratePositionStatusReports(
+                instrument_id=AUDUSD_SIM.id,
+                start=None,
+                end=None,
+                command_id=UUID4(),
+                ts_init=0,
+            ),
+        )
+        await self._drain_loop(received, expected=1, tries=10)
+
+        assert received == []
 
     @pytest.mark.asyncio
     async def test_reconcile_state_no_cached_with_rejected_order(self):
