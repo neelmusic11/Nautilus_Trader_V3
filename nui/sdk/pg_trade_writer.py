@@ -810,6 +810,7 @@ class PgTradeWriter:
         commission: Optional[float] = None,
         liquidity_side: Optional[str] = None,
         reconciliation: bool = False,
+        tags: Optional[list] = None,
     ) -> None:
         """INSERT a row into order_events. Silent no-op if not connected.
 
@@ -817,45 +818,77 @@ class PgTradeWriter:
         this method is provided for strategies that want direct PG writes from
         within the OrderLifecycleMixin without going through the actor pipeline
         (e.g. dry-run mode, integration tests, or actor-less deployments).
+
+        I-4 H1: ``tags`` is the NT order's tag list (e.g. ``["safety",
+        "hard_floor"]``); when non-empty it is written to ``order_events.tags``
+        so the Failed Entries panel can badge protective/exit orders. An empty
+        list is treated as absent (→ NULL), matching the bridge writer's
+        ``order.tags``-coercion so the two writers store identical values for the
+        same input. The tags column is referenced only when tags are present, so
+        the common ``tags`` unset call keeps working on the pre-migration schema;
+        and if the tags INSERT fails (e.g. the column is not applied yet) the
+        write is retried WITHOUT tags so the order-event row is never dropped.
         """
         if not self.connected:
             return
-        try:
+
+        base_params = (
+            event_type, trader_id, self._strategy_id, instrument_id,
+            client_order_id, venue_order_id, account_id,
+            side, order_type, quantity, price, trigger_price, reason,
+            last_qty, last_px, cum_qty, avg_px, commission,
+            liquidity_side, reconciliation, ts_event_ns, ts_init_ns,
+        )
+        want_tags = bool(tags)  # empty list / None → historical no-tags INSERT
+
+        def _do_insert(with_tags: bool) -> None:
+            cols_tail = ", tags" if with_tags else ""
+            vals_tail = ", %s" if with_tags else ""
+            params = base_params + (list(tags),) if with_tags else base_params
             with self._conn.cursor() as cur:
                 cur.execute(
-                    """
+                    f"""
                     INSERT INTO order_events (
                         event_type, trader_id, strategy_id, instrument_id,
                         client_order_id, venue_order_id, account_id,
                         side, order_type, quantity, price, trigger_price, reason,
                         last_qty, last_px, cum_qty, avg_px, commission,
-                        liquidity_side, reconciliation, ts_event, ts_init
+                        liquidity_side, reconciliation, ts_event, ts_init{cols_tail}
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s
+                        %s, %s, %s, %s{vals_tail}
                     )
                     """,
-                    (
-                        event_type, trader_id, self._strategy_id, instrument_id,
-                        client_order_id, venue_order_id, account_id,
-                        side, order_type, quantity, price, trigger_price, reason,
-                        last_qty, last_px, cum_qty, avg_px, commission,
-                        liquidity_side, reconciliation, ts_event_ns, ts_init_ns,
-                    ),
+                    params,
                 )
             self._conn.commit()
+
+        try:
+            _do_insert(want_tags)
         except Exception as exc:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            # I-4 H1: never drop the row on a tags-column failure — retry without
+            # tags (e.g. the apply-gated column is not present on this DB yet).
+            if want_tags:
+                try:
+                    _do_insert(False)
+                    return
+                except Exception as exc2:
+                    exc = exc2
+                    try:
+                        self._conn.rollback()
+                    except Exception:
+                        pass
             log.warning(
                 "[PG] log_order_event(%s, %s): %s | strategy_id=%s"
                 " error_code=ORDER_EVENT_INSERT_FAIL severity=WARNING",
                 event_type, client_order_id, exc, self._strategy_id,
             )
-            try:
-                self._conn.rollback()
-            except Exception:
-                pass
 
     # ── regime_log ────────────────────────────────────────────────────────────
 

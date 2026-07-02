@@ -74,7 +74,12 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # Phase I (I-2): +1 for 50_nui_commands_command_lowercase_check.sql (structural
 # CHECK that command is lowercase — makes the case-insensitivity bug class
 # physically impossible on the write side).
-EXPECTED_COUNT = 47
+# Phase I (I-4 H1): +1 → 48. Added 51_order_events_tags.sql (tags TEXT[] on
+# order_events so the Failed Entries panel can badge is_safety from the canonical
+# "safety" tag rather than the order_type='STOP*' proxy; catches denied MARKET
+# reduce-only protective closes). Additive idempotent ALTER, replay-safe on fresh
+# initdb + live; apply-gated, coupled with the NS bridge writer per §5 rule 10.
+EXPECTED_COUNT = 48
 
 
 def test_init_file_count_matches_expected() -> None:
