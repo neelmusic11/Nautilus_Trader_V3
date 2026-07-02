@@ -1,0 +1,10 @@
+ waiter |                   wq                    | blocker |    blocker_state    | blocker_xact_age |                      bq                       
+--------+-----------------------------------------+---------+---------------------+------------------+-----------------------------------------------
+ 751840 |                                        +|  653179 | idle in transaction | 00:03:01.532235  | NOTIFY nautilus_events, '{"type": "TRADE_TICK
+        |                     INSERT INTO quote_s |         |                     |                  | 
+ 751851 |                                        +|  653179 | idle in transaction | 00:03:01.532235  | NOTIFY nautilus_events, '{"type": "TRADE_TICK
+        |                     INSERT INTO quote_s |         |                     |                  | 
+ 751853 |                                        +|  653179 | idle in transaction | 00:03:01.532235  | NOTIFY nautilus_events, '{"type": "TRADE_TICK
+        |                     INSERT INTO quote_s |         |                     |                  | 
+(3 rows)
+

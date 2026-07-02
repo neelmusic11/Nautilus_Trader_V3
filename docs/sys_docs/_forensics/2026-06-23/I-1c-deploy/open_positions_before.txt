@@ -1,0 +1,12 @@
+         strategy_id         | symbol | status |   recon_status   |  qty  |          created_ts           
+-----------------------------+--------+--------+------------------+-------+-------------------------------
+ s8_elliotv5ho_5m_binance_nt | C98    | open   |                  |  2810 | 2026-06-22 05:05:00.367603+00
+ s8_elliotv5ho_5m_binance_nt | LA     | open   | cache_qty_synced | 531.6 | 2026-06-21 10:55:00.305015+00
+ s8_elliotv5ho_5m_binance_nt | MBOX   | open   |                  | 21266 | 2026-06-23 11:10:00.301207+00
+ s8_elliotv5ho_5m_binance_nt | MOVR   | open   |                  | 31.83 | 2026-06-23 08:35:00.344918+00
+ s8_elliotv5ho_5m_binance_nt | ONT    | open   |                  | 869.1 | 2026-06-22 04:35:00.301746+00
+ s8_elliotv5ho_5m_binance_nt | RESOLV | open   |                  |  1497 | 2026-06-23 11:55:00.326978+00
+ s8_elliotv5ho_5m_binance_nt | SAHARA | open   |                  |  3165 | 2026-06-22 05:05:00.725199+00
+ s8_elliotv5ho_5m_binance_nt | T      | open   |                  | 11044 | 2026-06-22 04:55:00.349417+00
+(8 rows)
+
