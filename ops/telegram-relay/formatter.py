@@ -821,6 +821,22 @@ def _fmt_reduce_only_rejected(d: dict) -> str:
     )
 
 
+def _fmt_order_submit_rate_dropped(d: dict) -> str:
+    # Phase I (I-1): a protective/exit ("safety") order was dropped LOCALLY by the
+    # RiskEngine order-submit throttle and never reached the venue → the position
+    # may be unprotected. Operator-actionable and safety-critical.
+    name = _name(d)
+    sym  = _esc(d.get("sym", ""))
+    sym_line = f"\nSymbol: <code>{sym}</code>" if sym else ""
+    return (
+        f"<b>{name} — SAFETY ORDER DROPPED</b>\n"
+        f"A protective/exit order was dropped locally by the order-submit rate "
+        f"limiter and never reached the exchange.{sym_line}\n\n"
+        f"⚠️ The position may be unprotected — check it and re-arm its stop or "
+        f"close it if needed."
+    )
+
+
 def _fmt_risk_limit_exceeded(d: dict) -> str:
     name = _name(d)
     sym  = _esc(d.get("sym", ""))
@@ -1100,6 +1116,7 @@ _FORMATTERS: dict[str, Any] = {
     # ── Tier 1: order rejections (blocks trading) ────────────────────────────
     "MARGIN_INSUFFICIENT":     _fmt_margin_insufficient,
     "REDUCE_ONLY_REJECTED":    _fmt_reduce_only_rejected,
+    "ORDER_SUBMIT_RATE_DROPPED": _fmt_order_submit_rate_dropped,
     "RISK_LIMIT_EXCEEDED":     _fmt_risk_limit_exceeded,
     "MAX_OPEN_ORDERS":         _fmt_max_open_orders,
     # ── Tier 2: operator-actionable ──────────────────────────────────────────

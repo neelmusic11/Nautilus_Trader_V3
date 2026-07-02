@@ -353,7 +353,7 @@ def _has_earlier_inflight(conn, command_id, targets):
     real schema (psycopg2 %s here; the SDK client uses its ?→%s wrapper)."""
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT 1 FROM nui_commands WHERE command='force_exit' AND id < %s "
+            "SELECT 1 FROM nui_commands WHERE lower(command)='force_exit' AND id < %s "  # I-2: mirror prod case-insensitive dedup
             "AND status NOT IN ('done','failed') AND target_position_ids && %s LIMIT 1",
             (command_id, list(targets)),
         )

@@ -46,6 +46,8 @@ _ZERO_COOLDOWN_EVENTS: frozenset[str] = frozenset({
     "MARGIN_INSUFFICIENT",
     "REDUCE_ONLY_REJECTED",
     "RISK_LIMIT_EXCEEDED",
+    # Phase I (I-1) — a dropped protective/exit order = potential naked position.
+    "ORDER_SUBMIT_RATE_DROPPED",
 })
 
 # NTI-074: Keys are UPPERCASE to match event_type convention.
@@ -63,6 +65,7 @@ _COOLDOWNS: dict[str, float] = {
     "MARGIN_INSUFFICIENT":    0.0,
     "REDUCE_ONLY_REJECTED":   0.0,
     "RISK_LIMIT_EXCEEDED":    0.0,
+    "ORDER_SUBMIT_RATE_DROPPED": 0.0,  # I-1: dropped safety order = potential naked position
     "MAX_OPEN_ORDERS":       60.0,   # can fire in bursts — 1 per min
     # ── Tier 2: operator-actionable ──────────────────────────────────────────
     "RATE_LIMIT_HIT":       300.0,   # 5 min — Binance resets quotas quickly
