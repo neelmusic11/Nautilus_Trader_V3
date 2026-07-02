@@ -360,6 +360,16 @@ def get_failed_entries(
             "leg":    1,
             "event_type": r.get("event_type"),
             "order_type": r.get("order_type"),
+            # I-4: a denied protective STOP (hard_floor) is a SAFETY order, NOT a
+            # failed ENTRY — it must surface as a "position may be unprotected"
+            # alert (re-arm/close), not a Retry/Modify-able entry. Classify by
+            # order_type (order_events has no tags column); STOP* covers the
+            # hard_floor stops (the SAHARA naked-position case).
+            # KNOWN GAP (I-4 H1): a denied MARKET reduce-only protective close
+            # (order_type='MARKET') is NOT caught here — it still renders as a
+            # normal entry. The canonical signal is the order tag ("safety"),
+            # absent from order_events; full fix threads the tag in (follow-up).
+            "is_safety": str(r.get("order_type") or "").upper().startswith("STOP"),
         })
     return {"entries": entries, "count": len(entries)}
 
