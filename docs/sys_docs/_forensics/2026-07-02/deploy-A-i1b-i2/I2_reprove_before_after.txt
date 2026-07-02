@@ -1,0 +1,6 @@
+ id |  command   | status | lifecycle_state |                 next_action                  
+----+------------+--------+-----------------+----------------------------------------------
+ 36 | FORCE_EXIT | failed | queued          | 
+ 51 | FORCE_EXIT | done   | completed       | No open position matched — nothing to close.
+(2 rows)
+

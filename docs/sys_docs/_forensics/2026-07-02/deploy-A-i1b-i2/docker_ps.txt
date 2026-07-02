@@ -1,0 +1,16 @@
+nt-v3-telegram-relay	Up 6 hours (healthy)	90dc1bee79ee
+nt-v3-health-monitor	Up 6 hours (healthy)	nt-v3-health-monitor:latest
+nt-v3-manager	Up 6 hours (healthy)	nt-v3-manager:latest
+nt-v3-ns4dca-ctl	Up 5 hours (healthy)	74e8028eb53b
+nt-v3-at-v11-ho	Up 5 hours (unhealthy)	74e8028eb53b
+nt-v3-s5-elliot-v5ho-30m	Up 4 hours (unhealthy)	74e8028eb53b
+nt-v3-s4-ralli-v1	Up 5 hours (unhealthy)	74e8028eb53b
+nt-v3-s3-machete-v8b	Up 5 hours (unhealthy)	74e8028eb53b
+nt-v3-s8-elliotv5ho-5m	Up 5 hours (unhealthy)	74e8028eb53b
+nt-v3-postgres	Up 6 hours (healthy)	nt-v3-postgres:16-pgbr
+nt-v3-binance-data-updater	Up 6 hours (healthy)	nt-v3-binance-data-updater:latest
+nt-v3-backup-scheduler	Up 6 hours (healthy)	nt-v3-backup-scheduler:latest
+nt-v3-instrument-provider	Up 6 hours (healthy)	nt-v3-instrument-provider:latest
+nt-v3-docker-socket-proxy	Up 6 hours (healthy)	tecnativa/docker-socket-proxy:0.3
+nt-v3-redis	Up 6 hours (healthy)	redis:7-alpine
+nt-v3-backup-socket-proxy	Up 6 hours (healthy)	tecnativa/docker-socket-proxy:0.3

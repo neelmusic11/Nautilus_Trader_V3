@@ -1,0 +1,10 @@
+    command    | status | count 
+---------------+--------+-------
+ FORCE_EXIT    | failed |    18
+ PAUSE_ENTRIES | done   |    18
+ force_exit    | done   |     4
+ force_exit    | failed |     2
+ reconcile_now | done   |     2
+ resume        | done   |     6
+(6 rows)
+

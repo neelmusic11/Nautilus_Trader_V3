@@ -1,0 +1,7 @@
+strategy_id,symbol,side,pos_dir,status,recon_status,nt_position_id,qty,entry_price
+s8_elliotv5ho_5m_binance_nt,BCH,buy,1,open,,S8-ELLIOT-BCHUSDT-PERP-1-LONG,0.209,191.06
+s8_elliotv5ho_5m_binance_nt,BEAT,buy,1,open,,S8-ELLIOT-BEATUSDT-PERP-6-LONG,18,2.23392
+s8_elliotv5ho_5m_binance_nt,C98,buy,1,open,,S8-ELLIOT-C98USDT-PERP-1-LONG,3020,0.01324
+s8_elliotv5ho_5m_binance_nt,ONT,buy,1,open,,S8-ELLIOT-ONTUSDT-PERP-1-LONG,913.4,0.04381
+s8_elliotv5ho_5m_binance_nt,RED,buy,1,open,,S8-ELLIOT-REDUSDT-PERP-1-LONG,398,0.1
+s8_elliotv5ho_5m_binance_nt,XVG,buy,1,open,,S8-ELLIOT-XVGUSDT-PERP-1-LONG,16473,0.002435
