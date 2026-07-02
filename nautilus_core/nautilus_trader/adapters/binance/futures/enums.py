@@ -58,6 +58,13 @@ class BinanceFuturesContractStatus(Enum):
 
     PENDING_TRADING = "PENDING_TRADING"
     TRADING = "TRADING"
+    # Binance returns TRADING_HALT for temporarily halted contracts. Absent
+    # here it made msgspec.convert of the whole /exchangeInfo payload raise
+    # (ValidationError at $.symbols[N].status), which — via the sidecar
+    # instrument provider — froze the futures fleet's _connect (Phase I,
+    # 2026-07-02). Adding the member lets the payload parse; halted symbols
+    # are simply carried with this status.
+    TRADING_HALT = "TRADING_HALT"
     PRE_DELIVERING = "PRE_DELIVERING"
     DELIVERING = "DELIVERING"
     DELIVERED = "DELIVERED"
