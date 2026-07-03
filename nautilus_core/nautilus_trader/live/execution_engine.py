@@ -258,6 +258,18 @@ class LiveExecutionEngine(ExecutionEngine):
             endpoint="ExecEngine.reconcile_execution_mass_status",
             handler=self.reconcile_execution_mass_status,
         )
+        # NT-V3 patch: on-demand per-instrument position report. Lets an in-process
+        # actor (the NUI bridge) obtain an AUTHORITATIVE, explicit per-instrument
+        # FLAT/OPEN report without the full-fleet reconciliation sweep (which fires a
+        # per-instrument REST call for every claim and risks a -1003 storm). The
+        # generated report is published to the existing `reports.execution.{venue}.
+        # {symbol}` topic the bridge already subscribes to. Publish-ONLY: it does NOT
+        # reconcile the report into engine state (an on-demand venue query must not
+        # mutate reconciliation state as a side effect).
+        self._msgbus.register(
+            endpoint="ExecEngine.generate_position_report",
+            handler=self.generate_position_report,
+        )
 
     @property
     def reconciliation(self) -> bool:
@@ -1786,6 +1798,56 @@ class LiveExecutionEngine(ExecutionEngine):
         """
         self._log.info(f"Received {command!r}", LogColor.BLUE)
         self._loop.create_task(self.reconcile_execution_state())
+
+    def generate_position_report(self, command: GeneratePositionStatusReports) -> None:
+        """
+        Handle an on-demand request to generate per-instrument position status reports
+        and publish them to ``reports.execution.{venue}.{symbol}``.
+
+        NT-V3 patch (orphan-close venue-flat verify). Unlike ``reconcile_execution_state``,
+        this generates reports for a SINGLE instrument (one venue query, ~5 weight) and
+        publishes them without reconciling into engine state — an in-process actor uses it
+        to obtain an authoritative, explicit ``FLAT(qty=0)`` (or OPEN) report for a specific
+        instrument. On a venue error the client returns no report (never a synthetic FLAT),
+        so a missing report is correctly treated as UNKNOWN by the requester.
+        """
+        self._log.debug(f"Received {command!r}")
+        self._loop.create_task(self._generate_and_publish_position_report(command))
+
+    async def _generate_and_publish_position_report(
+        self,
+        command: GeneratePositionStatusReports,
+    ) -> None:
+        client = self._resolve_report_client(command)
+        if client is None:
+            self._log.warning(
+                f"Cannot generate on-demand position report: no execution client for "
+                f"instrument_id={command.instrument_id}",
+            )
+            return
+        try:
+            reports = await client.generate_position_status_reports(command)
+        except Exception as e:
+            self._log.warning(f"On-demand position report generation failed: {e!r}")
+            return
+        for report in reports:
+            self._msgbus.publish(
+                topic=f"reports.execution.{report.instrument_id.venue}.{report.instrument_id.symbol}",
+                msg=report,
+            )
+
+    def _resolve_report_client(self, command: GeneratePositionStatusReports):
+        # Route by the instrument's venue, then fall back to the sole client (each live
+        # container runs a single execution client — see the §03 reconciliation invariant
+        # in `_check_positions_consistency`). `GeneratePositionStatusReports` carries no
+        # client_id, so venue routing is the primary path.
+        if command.instrument_id is not None:
+            for client in self._clients.values():
+                if client.venue == command.instrument_id.venue:
+                    return client
+        if len(self._clients) == 1:
+            return next(iter(self._clients.values()))
+        return None
 
     async def reconcile_execution_state(
         self,
