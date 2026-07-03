@@ -15,12 +15,9 @@ strategies.d/*.yml
 !strategies.d/*.yml.example
 
 # ── Local working / session docs (not part of the shipped manual) ────────────
-# These are scratch notes/checklists generated during a working session;
-# the canonical operator-facing docs are committed individually.
-docs/INTEGRATION_CHECKLIST.md
+# v2 hardening engagement (2026-07-03): SESSION_STATE/OPEN_QUESTIONS/INTEGRATION_CHECKLIST
+# are now mandated living docs and are committed (see docs/PHASE0_AUDIT_V2_2026_07_03.md).
 docs/NUI_INTEGRATION_MAP.md
-docs/OPEN_QUESTIONS.md
-docs/SESSION_STATE.md
 docs/MIGRATION_LEDGER.md
 relay_state/
 

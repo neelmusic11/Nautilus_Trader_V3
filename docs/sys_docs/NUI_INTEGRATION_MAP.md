@@ -1,4 +1,6 @@
 # NUI Integration Map
+> **⚠ DRIFT NOTICE (2026-07-03, Phase 0 audit v2):** this map is stale. Routes moved from `manager.py` `@app.*` decorators into `nui/manager/routers/*` (registered `manager.py:655-747`) and now number **119 across 12 routers**; cited line numbers below are dead. Missing newer surfaces: `/api/v1/kill-switch` (halt_flat, M-CL5), `/api/v1/admin/kill_switch/reset`, `/reports/failed-entries/dismiss`, `/dashboard/overview`, current orphan-endpoint shapes. The "36/36 REST, 38/38 SSE CONNECTED" claims are no longer verifiable at the cited locations. Current verified wiring: [`docs/PHASE0_AUDIT_V2_2026_07_03.md`](../PHASE0_AUDIT_V2_2026_07_03.md) §5.4–§5.6. A full rewrite is queued for the NUI phase (Phase 10) of the v2 engagement.
+
 
 Generated: 2026-04-25
 Last updated: 2026-04-25 (Step 1A + nt_data.js read complete; REST + SSE coverage verified)
