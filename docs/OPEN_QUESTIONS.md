@@ -43,3 +43,4 @@
 | Q25 | Is the 12–20% crash-window exposure (venue floor only, tight stops in-process) acceptable by design, or mirror tight stops on-venue? | §3 S2 |
 | Q26 | Wire modify_stop/cancel_order/reload_trade handlers (M-CL4) or remove the endpoints? | §6.1 |
 | Q27 | Schedule the post-Re-Arm DR restore drill (current backup restore path untested since architecture change) | §7·11 |
+| Q28 (U-P2-IDX-1) | `tests/test_pg_indexes_present.EXPECTED_INDEXES` has 5 STALE entries — `strategy_events_pkey`/`signal_events_pkey`/`reconciliation_events_pkey` (tables consolidated into `public.events` by Plan-14 S3) + `candles_pkey`/`funding_rates_pkey` (index names absent from live). Gate is skip-clean-in-CI (no DSN) AND would go red vs live. Prune stale + supply CI DSN (LD-33) in a dedicated P2 ticket, not T-P2-02a. | T-P2-02a impl (2026-07-04) |

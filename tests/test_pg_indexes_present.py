@@ -53,6 +53,7 @@ EXPECTED_INDEXES = {
     "metadata_pkey",
     "schema_migrations_pkey",                 # 00a_schema_migrations.sql (A2.T3)
     "alembic_version_pkc",                    # 02c_alembic_baseline_stamp.sql (A2.T3)
+    "uniq_funding_adj_position_ts_type",      # 44_funding_adjustments_unique.sql (T-P2-02a)
 }
 
 
