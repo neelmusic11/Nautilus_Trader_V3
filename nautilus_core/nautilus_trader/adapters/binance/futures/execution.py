@@ -25,10 +25,12 @@ from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
 from nautilus_trader.adapters.binance.common.enums import BinanceErrorCode
 from nautilus_trader.adapters.binance.common.enums import BinanceExecutionType
+from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEventType
+from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesMarginType
 from nautilus_trader.adapters.binance.futures.http.account import BinanceFuturesAccountHttpAPI
 from nautilus_trader.adapters.binance.futures.http.market import BinanceFuturesMarketHttpAPI
 from nautilus_trader.adapters.binance.futures.providers import BinanceFuturesInstrumentProvider
@@ -37,6 +39,7 @@ from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFutu
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesDualSidePosition
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesLeverage
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesPositionRisk
+from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesAccountUpdateMsg
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesAlgoUpdateMsg
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesOrderUpdateMsg
@@ -44,6 +47,7 @@ from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFutures
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesUserMsgData
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.http.error import BinanceError
+from nautilus_trader.adapters.binance.http.error import get_binance_error_code
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
@@ -57,6 +61,7 @@ from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import CancelOrder
 from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
+from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.reports import OrderStatusReport
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.model.enums import OrderType
@@ -168,6 +173,15 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
 
         self._leverages = config.futures_leverages
         self._margin_types = config.futures_margin_types
+        self._default_margin_type = config.futures_default_margin_type
+        # Cache of symbols known to already carry the desired margin type (avoids
+        # repeated REST calls on the hot submit path). Populated at connect and on
+        # first-touch. Values are the enum `.value` string (e.g. "ISOLATED"/"CROSSED").
+        self._symbol_margin_types: dict[str, str] = {}
+        # Symbols that could NOT be switched (open position/order → -4048, or a venue
+        # rejection). Never retried on the submit path; they stay on their current type
+        # until truly flat+orderless (operator-gated migration, G0-C).
+        self._margin_type_unable: set[str] = set()
 
         self._decoder_futures_user_msg = msgspec.json.Decoder(BinanceFuturesUserMsgData)
         self._decoder_futures_order_update = msgspec.json.Decoder(BinanceFuturesOrderUpdateMsg)
@@ -214,18 +228,14 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
                 res: BinanceFuturesLeverage = task.result()
                 self._log.info(f"Set default leverage {res.symbol} {res.leverage}X")
 
+        # Apply operator-pinned per-symbol margin overrides. Per-symbol, guarded, and
+        # tolerant: one symbol's failure (e.g. -4048 open position) MUST NOT abort the
+        # loop or account-state update (the previous unguarded TaskGroup re-raised an
+        # ExceptionGroup on the first -4048, freezing connect). These take precedence
+        # over `futures_default_margin_type`.
         if self._margin_types:
-            async with TaskGroup() as tg:
-                margin_tasks = [
-                    (
-                        tg.create_task(self._futures_http_account.set_margin_type(symbol, type_)),
-                        symbol,
-                        type_,
-                    )
-                    for symbol, type_ in self._margin_types.items()
-                ]
-            for _, symbol, type_ in margin_tasks:
-                self._log.info(f"Set {symbol} margin type to {type_.value}")
+            for symbol, type_ in self._margin_types.items():
+                await self._try_switch_margin_type(symbol, type_)
 
         # Initialize leverage for all symbols using symbolConfig endpoint
         # This ensures leverage is set correctly even for symbols without active positions
@@ -240,6 +250,149 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             except KeyError:
                 # Symbol not loaded in instrument provider, skip
                 continue
+
+        # Enforce the account-wide default margin type (G0-A). `symbolConfig` returns
+        # ONLY account-configured symbols, so this covers the currently-known universe;
+        # brand-new symbols are covered before their first entry by the `_submit_order`
+        # first-touch hook. Symbols with an open position cannot switch (-4048) and stay
+        # on their current type until flat (operator-gated migration, G0-C).
+        await self._enforce_default_margin_type(symbol_configs)
+
+    async def _enforce_default_margin_type(
+        self,
+        symbol_configs: list[BinanceFuturesSymbolConfig],
+    ) -> None:
+        desired = self._default_margin_type
+        if desired is None:
+            return
+        # Determine which symbols hold an open position (cannot switch → -4048). This call
+        # MUST NOT be allowed to abort account-state update / connect (a raise here would
+        # re-open the exact connect-freeze the guarded connect loop was written to close).
+        # On failure, skip default enforcement this connect; it retries on the next connect
+        # and via the submit-path first-touch.
+        try:
+            active_symbols: set[str] = await self._get_binance_active_position_symbols()
+        except Exception as e:
+            self._log.warning(
+                f"Could not query active positions for default margin enforcement ({e!r}); "
+                f"skipping this connect (retried on next connect / first order)",
+            )
+            return
+        # Operator-pinned per-symbol overrides take precedence over the account-wide default.
+        explicit_overrides = self._margin_types or {}
+        remaining_cross: list[str] = []
+        for config in symbol_configs:
+            symbol = config.symbol
+            if symbol in explicit_overrides:
+                continue  # already applied above; the default must not flip it
+            if config.marginType.upper() == desired.value:
+                self._symbol_margin_types[symbol] = desired.value
+                continue
+            if symbol in active_symbols:
+                # Open position → cannot switch now (-4048). Report for migration; do not
+                # cache as "unable" so it retries at the next connect once flat.
+                remaining_cross.append(symbol)
+                continue
+            await self._try_switch_margin_type(symbol, desired)
+            if symbol not in self._symbol_margin_types:
+                remaining_cross.append(symbol)
+        if remaining_cross:
+            self._log.warning(
+                f"{len(remaining_cross)} futures symbol(s) NOT on default margin type "
+                f"{desired.value} (open position/order or venue rejection); "
+                f"will migrate when flat: {sorted(remaining_cross)}",
+            )
+
+    async def _try_switch_margin_type(
+        self,
+        symbol: str,
+        desired: BinanceFuturesMarginType,
+        *,
+        cache_unable_on_error: bool = False,
+    ) -> None:
+        """
+        Best-effort switch of `symbol` to the `desired` margin type.
+
+        Fully guarded and bounded: never raises (except `CancelledError`, which is
+        re-raised so a cancelled task is not silently continued), and bounded by a 3s
+        timeout so a slow venue call cannot stall connect or the order-submit path.
+        Updates the margin-type caches so the result is not recomputed.
+
+        On error, `-4046` (already the desired type) is cached as done; `-4048` (open
+        position/resting order) is cached as "unable" so the hot submit path never
+        retries. Any other error is logged once; it is cached as "unable" only when
+        `cache_unable_on_error` is set (submit path — avoids per-submit retries per R1
+        H2), and left retryable otherwise (connect path — a transient blip should not
+        permanently disable a symbol for the process).
+        """
+        try:
+            await asyncio.wait_for(
+                self._futures_http_account.set_margin_type(symbol, desired),
+                timeout=3.0,
+            )
+            self._symbol_margin_types[symbol] = desired.value
+            self._log.info(f"Set {symbol} margin type to {desired.value}", LogColor.BLUE)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            code = get_binance_error_code(e) if isinstance(e, BinanceError) else None
+            if code == BinanceErrorCode.NO_NEED_TO_CHANGE_MARGIN_TYPE:
+                # -4046: already the desired type.
+                self._symbol_margin_types[symbol] = desired.value
+            elif code in (
+                BinanceErrorCode.THERE_EXISTS_QUANTITY,  # -4048: open position
+                BinanceErrorCode.THERE_EXISTS_OPEN_ORDERS,  # -4047: resting order (e.g. stop)
+            ):
+                # Symbol is not flat + orderless → cannot switch now. Both codes map to the
+                # same disposition: cache "unable" so the hot submit path never retries;
+                # the symbol migrates when truly flat + orderless (operator-gated, G0-C).
+                self._margin_type_unable.add(symbol)
+                self._log.info(
+                    f"Cannot set {symbol} margin type to {desired.value} now "
+                    f"(open position or resting order); leaving current type until flat",
+                )
+            else:
+                if cache_unable_on_error:
+                    self._margin_type_unable.add(symbol)
+                self._log.warning(
+                    f"Could not set {symbol} margin type to {desired.value}: {e!r}",
+                )
+
+    async def _submit_order(self, command: SubmitOrder) -> None:
+        # G0 first-touch: ensure the symbol carries the account-wide default margin type
+        # before its first entry. `symbolConfig` at connect only covers already-configured
+        # symbols, so this hook is the SOLE dynamic-universe coverage for brand-new symbols.
+        # Fully guarded: a margin-set failure NEVER prevents the order from being submitted
+        # (R1 C1 — a raised error would kill the submit task, silently losing the order).
+        await self._ensure_default_margin_type_before_submit(command.order)
+        await super()._submit_order(command)
+
+    async def _ensure_default_margin_type_before_submit(self, order: Order) -> None:
+        desired = self._default_margin_type
+        if desired is None:
+            return
+        # Normalize to the venue symbol (e.g. "ETHUSDT-PERP" → "ETHUSDT") so the cache key
+        # and REST call match the connect-time path (symbolConfig / positionRisk) and what
+        # Binance expects. Keying by the raw instrument symbol would miss every cache entry
+        # and send an invalid symbol to `/fapi/v1/marginType`.
+        symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
+        # Operator-pinned per-symbol override takes precedence over the account-wide default;
+        # it was applied at connect and the default must not flip it.
+        if self._margin_types and symbol in self._margin_types:
+            return
+        # Fast path (the common case after warmup): already known-correct or known-unable
+        # → zero added cost, no REST call.
+        if self._symbol_margin_types.get(symbol) == desired.value:
+            return
+        if symbol in self._margin_type_unable:
+            return
+        # Reduce-only (exit/stop) orders never trigger a switch: the symbol has a position,
+        # so a switch would -4048. Just proceed to submit.
+        if order.is_reduce_only:
+            return
+        # First-touch entry on an unknown/wrong symbol: one bounded, fully-guarded REST call
+        # (cached so it never repeats). `_try_switch_margin_type` never raises here.
+        await self._try_switch_margin_type(symbol, desired, cache_unable_on_error=True)
 
     async def _init_dual_side_position(self) -> None:
         binance_futures_dual_side_position: BinanceFuturesDualSidePosition = (

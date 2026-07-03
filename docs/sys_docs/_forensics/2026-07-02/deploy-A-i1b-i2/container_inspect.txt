@@ -1,0 +1,6 @@
+/nt-v3-s8-elliotv5ho-5m image=nt-v3-nautilus-runner:latest started=2026-07-02T04:20:00.896487768Z health=unhealthy
+/nt-v3-s3-machete-v8b image=nt-v3-nautilus-runner:latest started=2026-07-02T04:27:32.407321966Z health=unhealthy
+/nt-v3-s4-ralli-v1 image=nt-v3-nautilus-runner:latest started=2026-07-02T04:22:31.025560742Z health=unhealthy
+/nt-v3-s5-elliot-v5ho-30m image=nt-v3-nautilus-runner:latest started=2026-07-02T04:30:02.563451866Z health=unhealthy
+/nt-v3-at-v11-ho image=nt-v3-nautilus-runner:latest started=2026-07-02T04:17:30.837790889Z health=unhealthy
+/nt-v3-ns4dca-ctl image=nt-v3-nautilus-runner:latest started=2026-07-02T04:25:01.234999132Z health=healthy

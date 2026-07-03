@@ -1,0 +1,6 @@
+230:[1m2026-06-07T18:53:57.717026067Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m
+3094:[1m2026-06-08T15:46:29.024976892Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m
+4224:[1m2026-06-09T02:25:12.100613378Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m
+7864:[1m2026-06-10T03:05:12.490260411Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m
+10084:[1m2026-06-10T10:55:11.009496363Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m
+12196:[1m2026-06-10T16:35:12.230382611Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.BinanceUserDataWebSocketClient: Subscribed to user data stream: 0[0m

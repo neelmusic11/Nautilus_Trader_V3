@@ -1,0 +1,2 @@
+227:[1m2026-06-07T19:02:23.905611934Z[0m [92m[INFO] S1-VD-V12-BIDIR-BINANCE-NT.BinanceUserDataWebSocketClient: Started user data stream: 9SZl...5G2a[0m
+5623:[1m2026-06-08T02:28:45.391643632Z[0m [1;31m[ERROR] S1-VD-V12-BIDIR-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m

@@ -1,0 +1,56 @@
+================= nt-v3-s2-zvwap-strategy =================
+[1m2026-06-09T01:39:09.371628978Z[0m [INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Connecting...[0m
+[1m2026-06-09T01:39:09.371800552Z[0m [94m[INFO] S2-ZVWAP-BINANCE-NT.ExecEngine: Starting continuous reconciliation with intervals: inflight=2000ms, consistency=5.0s, position=Nones[0m
+[1m2026-06-09T01:39:09.371803919Z[0m [94m[INFO] S2-ZVWAP-BINANCE-NT.ExecEngine: Awaiting startup reconciliation completion before starting continuous checks[0m
+[1m2026-06-09T01:39:14.742676306Z[0m [92m[INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Binance API key authenticated[0m
+[1m2026-06-09T01:39:14.742698189Z[0m [INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: API key 7Kv3...ufIh has trading permissions[0m
+[1m2026-06-09T01:39:14.927881444Z[0m [92m[INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Account BINANCE-USDT_FUTURES-master registered in cache[0m
+[1m2026-06-09T01:39:15.108260544Z[0m [94m[INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Dual side position: True[0m
+[1m2026-06-09T01:39:15.285107204Z[0m [INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Binance server time 1780969155190 UNIX (ms)[0m
+[1m2026-06-09T01:39:15.285118025Z[0m [INFO] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Nautilus clock time 1780969155285 UNIX (ms)[0m
+[1m2026-06-09T01:39:16.421280794Z[0m [1;31m[ERROR] S2-ZVWAP-BINANCE-NT.ExecClient-BINANCE: Error on '_connect'
+RuntimeError(Request userDataStream.start failed: Invalid account.)
+[1m2026-06-09T03:31:45.588928777Z[0m [1;31m[ERROR] S2-ZVWAP-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m
+
+================= nt-v3-s3-machete-v8b =================
+[1m2026-06-09T01:46:16.007548328Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Connecting...[0m
+[1m2026-06-09T01:46:16.007842071Z[0m [94m[INFO] S3-MACHETE-V8B-BINANCE-NT.ExecEngine: Starting continuous reconciliation with intervals: inflight=2000ms, consistency=5.0s, position=Nones[0m
+[1m2026-06-09T01:46:16.007850658Z[0m [94m[INFO] S3-MACHETE-V8B-BINANCE-NT.ExecEngine: Awaiting startup reconciliation completion before starting continuous checks[0m
+[1m2026-06-09T01:46:19.218753081Z[0m [92m[INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Binance API key authenticated[0m
+[1m2026-06-09T01:46:19.218770278Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: API key 7Kv3...ufIh has trading permissions[0m
+[1m2026-06-09T01:46:19.407275780Z[0m [92m[INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Account BINANCE-USDT_FUTURES-master registered in cache[0m
+[1m2026-06-09T01:46:19.589938685Z[0m [94m[INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Dual side position: True[0m
+[1m2026-06-09T01:46:19.768240774Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Binance server time 1780969579668 UNIX (ms)[0m
+[1m2026-06-09T01:46:19.768251851Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Nautilus clock time 1780969579768 UNIX (ms)[0m
+[1m2026-06-09T01:46:20.893482531Z[0m [1;31m[ERROR] S3-MACHETE-V8B-BINANCE-NT.ExecClient-BINANCE: Error on '_connect'
+RuntimeError(Request userDataStream.start failed: Invalid account.)
+[1m2026-06-09T02:03:47.206328185Z[0m [1;31m[ERROR] S3-MACHETE-V8B-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m
+
+================= nt-v3-s7-visiondonchand =================
+[1m2026-06-09T01:53:06.327822370Z[0m [INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Connecting...[0m
+[1m2026-06-09T01:53:06.328136369Z[0m [94m[INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecEngine: Starting continuous reconciliation with intervals: inflight=2000ms, consistency=5.0s, position=Nones[0m
+[1m2026-06-09T01:53:06.328140478Z[0m [94m[INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecEngine: Awaiting startup reconciliation completion before starting continuous checks[0m
+[1m2026-06-09T01:53:11.187100474Z[0m [92m[INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Binance API key authenticated[0m
+[1m2026-06-09T01:53:11.187120189Z[0m [INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: API key 7Kv3...ufIh has trading permissions[0m
+[1m2026-06-09T01:53:11.404255452Z[0m [92m[INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Account BINANCE-USDT_FUTURES-master registered in cache[0m
+[1m2026-06-09T01:53:11.602507013Z[0m [94m[INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Dual side position: True[0m
+[1m2026-06-09T01:53:11.796145283Z[0m [INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Binance server time 1780969991683 UNIX (ms)[0m
+[1m2026-06-09T01:53:11.796150606Z[0m [INFO] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Nautilus clock time 1780969991796 UNIX (ms)[0m
+[1m2026-06-09T01:53:15.422592328Z[0m [1;31m[ERROR] S7-VISIONDONCHAND-BINANCE-NT.ExecClient-BINANCE: Error on '_connect'
+RuntimeError(Request userDataStream.start failed: Invalid account.)
+[1m2026-06-09T03:32:41.959443859Z[0m [1;31m[ERROR] S7-VISIONDONCHAND-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m
+
+================= nt-v3-s8-elliotv5ho-5m =================
+[1m2026-06-09T02:00:12.121203633Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Connecting...[0m
+[1m2026-06-09T02:00:12.121343883Z[0m [94m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecEngine: Starting continuous reconciliation with intervals: inflight=2000ms, consistency=5.0s, position=Nones[0m
+[1m2026-06-09T02:00:12.121347382Z[0m [94m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecEngine: Awaiting startup reconciliation completion before starting continuous checks[0m
+[1m2026-06-09T02:00:15.543386768Z[0m [92m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Binance API key authenticated[0m
+[1m2026-06-09T02:00:15.543407962Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: API key 7Kv3...ufIh has trading permissions[0m
+[1m2026-06-09T02:00:15.754922160Z[0m [92m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Account BINANCE-USDT_FUTURES-master registered in cache[0m
+[1m2026-06-09T02:00:15.945411259Z[0m [94m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Dual side position: True[0m
+[1m2026-06-09T02:00:16.146222186Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Binance server time 1780970416031 UNIX (ms)[0m
+[1m2026-06-09T02:00:16.146231931Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Nautilus clock time 1780970416146 UNIX (ms)[0m
+[1m2026-06-09T02:00:17.271709125Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.ExecClient-BINANCE: Error on '_connect'
+RuntimeError(Request userDataStream.start failed: Invalid account.)
+[1m2026-06-09T03:50:48.449154283Z[0m [1;31m[ERROR] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m
+

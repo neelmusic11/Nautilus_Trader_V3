@@ -229,17 +229,10 @@ def _build_positions_sql(
     return sql, params
 
 
-@router.get("/reports/positions")
-def get_positions_report(
-    strategy: Optional[str] = Query(default=None),
-    status: Optional[str] = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=5000),
-    _=Depends(_require_authed_local),
-):
-    """Position report from PG live_trades (AL-P2-RPT-001).
-
-    Equivalent to ReportProvider.generate_positions_report() from PG data.
-    """
+def _get_positions_report_impl(
+    strategy: Optional[str], status: Optional[str], limit: int
+) -> dict:
+    """Return live_trades positions for both canonical and compat routes."""
     from nui.manager import manager as _mgr
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
@@ -253,6 +246,35 @@ def get_positions_report(
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] positions query failed: {exc}")
         raise HTTPException(status_code=500, detail="Positions report failed")
+
+
+@router.get("/reports/positions")
+def get_positions_report(
+    strategy: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Position report from PG live_trades (AL-P2-RPT-001).
+
+    Equivalent to ReportProvider.generate_positions_report() from PG data.
+    """
+    return _get_positions_report_impl(strategy, status, limit)
+
+
+@router.get("/positions")
+def get_positions_report_compat(
+    strategy: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Compatibility alias for legacy callers of GET /api/v1/positions.
+
+    The canonical route is /api/v1/reports/positions; this alias delegates to
+    the same implementation so UI bundles and operator scripts cannot drift.
+    """
+    return _get_positions_report_impl(strategy, status, limit)
 
 
 @router.get("/reports/account")

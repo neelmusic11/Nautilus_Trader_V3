@@ -1,0 +1,6 @@
+2026-07-02T09:30:41.769445081Z [INFO] AT-V11-HO-BINANCE-NT.NUIBridgeActor: [NUIBridge] MessageBus heartbeat monitor disabled; command readiness uses commands.exec subscriber
+2026-07-02T09:30:41.776514850Z [INFO] AT-V11-HO-BINANCE-NT.NUIBridgeActor: [NUIBridge] adapter config published: account_type=futures, oms=HEDGING, rate=5.0/s
+2026-07-02T09:30:44.219214332Z [INFO] AT-V11-HO-BINANCE-NT.AdaptiveTrendV11_NTStrategy: [cmd-lifecycle] installed: subscribed commands.exec.at_v11_ho_binance_nt (NUI strategy id)
+2026-07-02T10:03:10.006019808Z [INFO] AT-V11-HO-BINANCE-NT.NUIBridgeActor: [NUIBridge] force_exit claimed id=51 → publishing commands.exec.at_v11_ho_binance_nt
+2026-07-02T10:03:10.017941360Z [INFO] AT-V11-HO-BINANCE-NT.AdaptiveTrendV11_NTStrategy: [cmd-lifecycle] force_exit command_id=51: already flat, nothing to close
+2026-07-02T10:03:10.027139874Z [INFO] AT-V11-HO-BINANCE-NT.NUIBridgeActor: [NUIBridge] published commands.exec.at_v11_ho_binance_nt command_id=51 command=force_exit

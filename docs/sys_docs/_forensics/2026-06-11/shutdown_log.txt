@@ -1,0 +1,25 @@
+M0 Step 0.5 — sequential strategy shutdown (platform services kept up)
+Operator go: 2026-06-11. Account reset planned at Re-Arm; open positions not reconciled.
+Stop order: nt-v3-ns4dca-ctl nt-v3-s4-ralli-v1 nt-v3-s2-zvwap-strategy nt-v3-s3-machete-v8b nt-v3-s7-visiondonchand nt-v3-s8-elliotv5ho-5m nt-v3-s5-elliot-v5ho-30m nt-v3-at-v11-ho nt-v3-s1-vd-v12-bidir
+============================================================
+[2026-06-10T21:15:28Z -> 2026-06-10T21:15:39Z] stop nt-v3-ns4dca-ctl -> status=exited (docker said: nt-v3-ns4dca-ctl)
+[2026-06-10T21:15:39Z -> 2026-06-10T21:15:40Z] stop nt-v3-s4-ralli-v1 -> status=exited (docker said: nt-v3-s4-ralli-v1)
+[2026-06-10T21:15:40Z -> 2026-06-10T21:15:41Z] stop nt-v3-s2-zvwap-strategy -> status=exited (docker said: nt-v3-s2-zvwap-strategy)
+[2026-06-10T21:15:41Z -> 2026-06-10T21:15:41Z] stop nt-v3-s3-machete-v8b -> status=exited (docker said: nt-v3-s3-machete-v8b)
+[2026-06-10T21:15:41Z -> 2026-06-10T21:15:42Z] stop nt-v3-s7-visiondonchand -> status=exited (docker said: nt-v3-s7-visiondonchand)
+[2026-06-10T21:15:42Z -> 2026-06-10T21:15:43Z] stop nt-v3-s8-elliotv5ho-5m -> status=exited (docker said: nt-v3-s8-elliotv5ho-5m)
+[2026-06-10T21:15:43Z -> 2026-06-10T21:15:56Z] stop nt-v3-s5-elliot-v5ho-30m -> status=exited (docker said: nt-v3-s5-elliot-v5ho-30m)
+[2026-06-10T21:15:56Z -> 2026-06-10T21:16:07Z] stop nt-v3-at-v11-ho -> status=exited (docker said: nt-v3-at-v11-ho)
+[2026-06-10T21:16:07Z -> 2026-06-10T21:16:18Z] stop nt-v3-s1-vd-v12-bidir -> status=exited (docker said: nt-v3-s1-vd-v12-bidir)
+============================================================
+nt-v3-backup-scheduler	Up 3 weeks (healthy)
+nt-v3-backup-socket-proxy	Up 3 weeks (healthy)
+nt-v3-binance-data-updater	Up 2 days (healthy)
+nt-v3-cdc-translator	Up 3 weeks (healthy)
+nt-v3-docker-socket-proxy	Up 3 weeks (healthy)
+nt-v3-health-monitor	Up 10 days (healthy)
+nt-v3-instrument-provider	Up 10 days (unhealthy)
+nt-v3-manager	Up 2 weeks (healthy)
+nt-v3-postgres	Up 3 weeks (healthy)
+nt-v3-redis	Up 3 weeks (healthy)
+nt-v3-telegram-relay	Up 25 hours (healthy)

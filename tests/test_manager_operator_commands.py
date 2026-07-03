@@ -2,6 +2,7 @@ from fastapi import HTTPException
 import pytest
 
 from nui.manager import manager
+from nui.manager.routers import trades
 
 
 def test_reduce_position_resolves_integer_trade_row_to_managed_payload(monkeypatch):
@@ -24,9 +25,9 @@ def test_reduce_position_resolves_integer_trade_row_to_managed_payload(monkeypat
         captured["payload"] = payload
         return {"ok": True}
 
-    monkeypatch.setattr(manager, "_queue_command", fake_queue_command)
+    monkeypatch.setattr(trades, "_queue_command", fake_queue_command)
 
-    result = manager.reduce_position(
+    result = trades.reduce_position(
         "at_v11_ho_binance_nt",
         "400",
         {"reduce_pct": 25.0},
@@ -60,7 +61,7 @@ def test_reduce_position_rejects_unmanaged_integer_trade_row(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as excinfo:
-        manager.reduce_position(
+        trades.reduce_position(
             "at_v11_ho_binance_nt",
             "400",
             {"reduce_pct": 25.0},
@@ -86,9 +87,9 @@ def test_resubmit_order_queues_normalized_symbol(monkeypatch):
         captured["payload"] = payload
         return {"ok": True}
 
-    monkeypatch.setattr(manager, "_queue_command", fake_queue_command)
+    monkeypatch.setattr(trades, "_queue_command", fake_queue_command)
 
-    result = manager.resubmit_order(
+    result = trades.resubmit_order(
         "at-v11-ho-binance-demo",
         {
             "symbol": "1000PEPEUSDT-PERP.BINANCE",

@@ -1,0 +1,2 @@
+229:RuntimeError(Request userDataStream.start failed: Invalid account.)
+245:[1m2026-06-09T03:32:41.959443859Z[0m [1;31m[ERROR] S7-VISIONDONCHAND-BINANCE-NT.BinanceUserDataWebSocketClient: Failed to re-authenticate after reconnect: Request userDataStream.start failed: Invalid account.. User data stream is NOT active, disconnecting[0m

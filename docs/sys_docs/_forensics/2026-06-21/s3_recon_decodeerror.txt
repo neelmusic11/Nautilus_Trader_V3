@@ -1,0 +1,7 @@
+5414:DecodeError(JSON is malformed: invalid character (byte 0))
+5415-Traceback (most recent call last):
+5416-  File "/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/live/execution_client.py", line 490, in generate_mass_status
+--
+5429:[1m2026-06-20T16:29:49.283804670Z[0m [1;31m[ERROR] S3-MACHETE-V8B-BINANCE-NT.TradingNode: Execution state could not be reconciled[0m
+5430-[1m2026-06-20T17:29:45.007662752Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.SidecarBackedFuturesInstrumentProvider: Initializing instruments...[0m
+5431-[1m2026-06-20T17:29:47.284977840Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.SidecarBackedFuturesInstrumentProvider: [sidecar-provider] using fee tier 0 (maker=0.000200, taker=0.000500) on attempt 1/4[0m

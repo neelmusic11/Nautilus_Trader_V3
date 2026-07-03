@@ -1,0 +1,5 @@
+      strategy_id      | symbol | pos_dir | status |     qty      |                  nt_position_id                   
+-----------------------+--------+---------+--------+--------------+---------------------------------------------------
+ ns4dca_ctl_binance_nt | RIF    |       1 | open   | 987.01199999 | RIFUSDT.BINANCE-Newstrategy4dcaCTL_NTStrategy-000
+(1 row)
+

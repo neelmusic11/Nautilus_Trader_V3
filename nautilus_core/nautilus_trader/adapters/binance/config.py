@@ -187,6 +187,11 @@ class BinanceExecClientConfig(LiveExecClientConfig, frozen=True):
         The initial leverage to be used for each symbol. It's applicable to futures only.
     futures_margin_types : dict[BinanceSymbol, BinanceFuturesMarginType], optional
         Margin type (isolated or cross) to be used for each symbol. It's applicable to futures only.
+    futures_default_margin_type : BinanceFuturesMarginType, optional
+        The account-wide default margin type enforced for every futures symbol. When set, every symbol
+        whose current margin type differs is switched to this type at connect (if flat) and before its
+        first entry (dynamic-universe coverage). Per-symbol ``futures_margin_types`` entries take
+        precedence. It's applicable to futures only. Defaults to ``None`` (no enforcement).
     log_rejected_due_post_only_as_warning : bool, default True
         If order rejected events where `due_post_only` is True should be logged as warnings.
 
@@ -219,4 +224,5 @@ class BinanceExecClientConfig(LiveExecClientConfig, frozen=True):
     retry_delay_max_ms: PositiveInt | None = None
     futures_leverages: dict[BinanceSymbol, PositiveInt] | None = None
     futures_margin_types: dict[BinanceSymbol, BinanceFuturesMarginType] | None = None
+    futures_default_margin_type: BinanceFuturesMarginType | None = None
     log_rejected_due_post_only_as_warning: bool = True

@@ -10,6 +10,12 @@ cd "$REPO_ROOT"
 GRN='\033[0;32m'; YEL='\033[0;33m'; RED='\033[0;31m'; BLU='\033[0;34m'; RST='\033[0m'
 log() { echo -e "${BLU}[start]${RST} $*"; }
 
+# ── Build provenance (baked into manager + runner images) ───────────────────
+export NTV3_BUILD_COMMIT="${NTV3_BUILD_COMMIT:-$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}"
+export NTV3_BUILD_BRANCH="${NTV3_BUILD_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)}"
+export NTV3_BUILD_DATE="${NTV3_BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+export NTV3_BUILD_SOURCE="${NTV3_BUILD_SOURCE:-local}"
+
 # ── Preflight (idempotent) ──────────────────────────────────────────────────
 log "Running preflight..."
 ./scripts/preflight.sh || { echo -e "${RED}preflight failed — fix above and retry${RST}"; exit 1; }
@@ -50,6 +56,10 @@ esac
 log "Building nt-v3-nautilus-runner image (mode=${NT_CORE_BUILD_MODE}, used by every strategy in strategies.d/)..."
 docker build \
   --build-arg NT_CORE_BUILD_MODE="${NT_CORE_BUILD_MODE}" \
+  --build-arg NTV3_BUILD_COMMIT="${NTV3_BUILD_COMMIT}" \
+  --build-arg NTV3_BUILD_BRANCH="${NTV3_BUILD_BRANCH}" \
+  --build-arg NTV3_BUILD_DATE="${NTV3_BUILD_DATE}" \
+  --build-arg NTV3_BUILD_SOURCE="${NTV3_BUILD_SOURCE}" \
   -t nt-v3-nautilus-runner:latest \
   -f runner/Dockerfile .
 

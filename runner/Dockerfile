@@ -90,11 +90,28 @@ RUN if [ "$NT_CORE_BUILD_MODE" = "local" ]; then \
 
 FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS runtime
 ARG NT_CORE_BUILD_MODE
+ARG NTV3_BUILD_COMMIT=unknown
+ARG NTV3_BUILD_BRANCH=unknown
+ARG NTV3_BUILD_DATE=unknown
+ARG NTV3_BUILD_SOURCE=local
+
+LABEL org.opencontainers.image.title="nt-v3-nautilus-runner" \
+      org.opencontainers.image.description="NT-V3 shared Nautilus strategy runtime" \
+      org.opencontainers.image.revision="${NTV3_BUILD_COMMIT}" \
+      org.opencontainers.image.created="${NTV3_BUILD_DATE}" \
+      org.opencontainers.image.source="${NTV3_BUILD_SOURCE}" \
+      ntv3.build.branch="${NTV3_BUILD_BRANCH}" \
+      ntv3.nt_core.build_mode="${NT_CORE_BUILD_MODE}"
 
 WORKDIR /app
 COPY --from=nt-core-builder /opt/ntv3-venv /opt/ntv3-venv
 
 ENV NTV3_NT_CORE_BUILD_MODE=${NT_CORE_BUILD_MODE}
+ENV NTV3_COMPONENT=runner
+ENV NTV3_IMAGE=nt-v3-nautilus-runner:latest
+ENV NTV3_BUILD_COMMIT=${NTV3_BUILD_COMMIT}
+ENV NTV3_BUILD_BRANCH=${NTV3_BUILD_BRANCH}
+ENV NTV3_BUILD_DATE=${NTV3_BUILD_DATE}
 ENV PATH=/opt/ntv3-venv/bin:${PATH}
 
 RUN useradd -m -u 1000 strategy \

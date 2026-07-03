@@ -1,0 +1,21 @@
+nt-v3-at-v11-ho	Up 3 days (healthy)	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-backup-scheduler	Up 3 weeks (healthy)	nt-v3-backup-scheduler:latest	3 weeks ago
+nt-v3-backup-socket-proxy	Up 3 weeks (healthy)	tecnativa/docker-socket-proxy:0.3	3 weeks ago
+nt-v3-binance-data-updater	Up 2 days (healthy)	nt-v3-binance-data-updater:latest	2 days ago
+nt-v3-cdc-translator	Up 3 weeks (healthy)	nt-v3-cdc-translator:latest	3 weeks ago
+nt-v3-docker-socket-proxy	Up 3 weeks (healthy)	tecnativa/docker-socket-proxy:0.3	3 weeks ago
+nt-v3-health-monitor	Up 10 days (healthy)	nt-v3-health-monitor:latest	10 days ago
+nt-v3-instrument-provider	Up 10 days (unhealthy)	nt-v3-instrument-provider:latest	10 days ago
+nt-v3-manager	Up 2 weeks (healthy)	d57bb2f57c29	2 weeks ago
+nt-v3-ns4dca-ctl	Up 5 hours (healthy)	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-postgres	Up 3 weeks (healthy)	nt-v3-postgres:16-pgbr	3 weeks ago
+nt-v3-redis	Up 3 weeks (healthy)	redis:7-alpine	3 weeks ago
+nt-v3-s1-vd	Exited (137) 3 days ago	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-s1-vd-v12-bidir	Up 3 days (healthy)	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-s2-zvwap-strategy	Up 43 hours (unhealthy)	nt-v3-nautilus-runner:latest	43 hours ago
+nt-v3-s3-machete-v8b	Up 43 hours (unhealthy)	nt-v3-nautilus-runner:latest	43 hours ago
+nt-v3-s4-ralli-v1	Up 25 hours (unhealthy)	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-s5-elliot-v5ho-30m	Up 3 days (healthy)	nt-v3-nautilus-runner:latest	3 days ago
+nt-v3-s7-visiondonchand	Up 43 hours (unhealthy)	nt-v3-nautilus-runner:latest	43 hours ago
+nt-v3-s8-elliotv5ho-5m	Up 43 hours (unhealthy)	nt-v3-nautilus-runner:latest	43 hours ago
+nt-v3-telegram-relay	Up 25 hours (healthy)	nt-v3-telegram-relay:latest	25 hours ago

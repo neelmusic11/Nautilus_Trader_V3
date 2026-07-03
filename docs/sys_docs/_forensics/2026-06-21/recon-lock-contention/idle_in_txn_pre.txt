@@ -1,0 +1,6 @@
+  pid   | client_addr |        state        |    xact_age     |                         q                          
+--------+-------------+---------------------+-----------------+----------------------------------------------------
+ 653179 | 172.26.0.16 | idle in transaction | 00:03:01.610792 | NOTIFY nautilus_events, '{"type": "TRADE_TICK", "i
+ 751781 | 172.26.0.8  | idle in transaction | 00:00:00.205207 | SELECT EXTRACT(EPOCH FROM MAX(ts)) * 1000 FROM can
+(2 rows)
+

@@ -67,6 +67,20 @@ def test_all_seven_endpoints_routed():
     assert not missing, f"Missing report endpoints in manager.app: {missing}"
 
 
+def test_positions_compat_endpoint_routed():
+    """GET /api/v1/positions is the legacy UI/operator entrypoint.
+
+    The canonical data source remains the reports router's live_trades
+    position query, but the top-level path must route to avoid a 404 when an
+    older browser bundle or operator script calls the historical endpoint.
+    """
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from nui.manager import manager as m
+    paths = {str(r.path) for r in m.app.routes if hasattr(r, "path")}
+    assert "/api/v1/positions" in paths
+
+
 # -- Gate 3: manager.py no longer defines @app handlers for reports ------
 
 def test_manager_no_longer_has_app_reports_handlers() -> None:

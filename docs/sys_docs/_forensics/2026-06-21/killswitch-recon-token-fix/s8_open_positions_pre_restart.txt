@@ -1,0 +1,15 @@
+ id |          nt_position_id          | status | recon_status |  qty  |      entry_price      |       upnl_usdt        
+----+----------------------------------+--------+--------------+-------+-----------------------+------------------------
+ 20 | S8-ELLIOT-BULLAUSDT-PERP-1-LONG  | open   | confirmed    |  5852 |  0.005575929752066115 |    -1.2051009090909088
+ 21 | S8-ELLIOT-LABUSDT-PERP-3-LONG    | open   | confirmed    |     3 |              14.88999 |     -5.546459999999994
+ 22 | S8-ELLIOT-LAUSDT-PERP-1-LONG     | open   | confirmed    | 534.5 |                0.0749 |   -0.08017499999999117
+ 25 | S8-ELLIOT-ONTUSDT-PERP-1-LONG    | open   | confirmed    |   865 |   0.04636624046242774 | -0.0053979999999947265
+ 26 | S8-ELLIOT-CHZUSDT-PERP-1-LONG    | open   | confirmed    |  1863 |               0.02128 |   -0.05588999999999772
+ 27 | S8-ELLIOT-TUSDT-PERP-1-LONG      | open   | confirmed    | 10835 |               0.00369 |   -0.10835000000000028
+ 28 | S8-ELLIOT-XVGUSDT-PERP-1-LONG    | open   | confirmed    | 14868 | 0.0026839999999999998 |     -1.397591999999992
+ 29 | S8-ELLIOT-C98USDT-PERP-1-LONG    | open   | confirmed    |  2814 |  0.014219999999999998 |     0.1266300000000046
+ 30 | S8-ELLIOT-SAHARAUSDT-PERP-1-LONG | open   | confirmed    |  3047 |               0.01313 |    0.21329000000000187
+ 31 | S8-ELLIOT-MEUSDT-PERP-1-LONG     | open   | confirmed    | 634.6 |                0.0631 |  -0.031730000000005316
+ 32 | S8-ELLIOT-BCHUSDT-PERP-1-LONG    | open   |              | 0.202 |                201.93 |    -0.6443799999999996
+(11 rows)
+
