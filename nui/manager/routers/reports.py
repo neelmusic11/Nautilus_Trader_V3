@@ -46,6 +46,75 @@ from nui.manager.auth import security, _SESSION_COOKIE
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
 
+# I-4 H1: the canonical protective-order signal is the NT order tag "safety",
+# stamped by the Nautilus_Strategies discriminator on every hard_floor stop,
+# reduce-only close, and SDK force_exit/close/reduce order. order_events.tags
+# carries it (postgres/init/51_order_events_tags.sql). That column is apply-gated,
+# so the reader probes for it once and degrades to the order_type='STOP*' proxy
+# on the pre-migration schema — the Failed Entries panel must never 500 just
+# because the column has not been applied yet (coordinated deploy, CLAUDE.md §5
+# rule 10: migration → fleet restart → manager rebuild).
+_SAFETY_ORDER_TAG = "safety"
+_order_events_has_tags_col: bool = False
+
+
+def _classify_is_safety(order_type, tags) -> bool:
+    """Whether a Failed-Entries row is a protective/exit (SAFETY) order rather
+    than a failed entry.
+
+    I-4 H1: the ground truth is the canonical "safety" order tag, stamped by the
+    Nautilus_Strategies discriminator on every hard_floor stop, reduce-only
+    close, and SDK force_exit/close/reduce order. This catches the denied MARKET
+    reduce-only protective close (the SAHARA case) that the order_type='STOP*'
+    proxy alone missed. The STOP* proxy is retained as a fallback so rows written
+    before the tag rollout (tags NULL/absent) still badge hard_floor stops.
+
+    The tag match is case-insensitive so a casing drift in the discriminator
+    (which emits lowercase ``"safety"`` today, hard_floor_stop.py:48) cannot
+    silently down-classify a protective order back to a retryable entry.
+    """
+    if tags and any(str(t).lower() == _SAFETY_ORDER_TAG for t in tags):
+        return True
+    return str(order_type or "").upper().startswith("STOP")
+
+
+def _order_events_tags_available(db) -> bool:
+    """True once ``order_events.tags`` exists in the live schema.
+
+    Cached-positive: probes cheaply while the column is absent (pre-migration)
+    and freezes ``True`` once it appears (the caller self-heals a later drop —
+    e.g. an operator rollback while the manager stays up — by resetting this flag
+    on a SELECT failure). A negative result is re-probed each call so the reader
+    self-heals the first request after the migration applies (no manager restart).
+
+    Schema-qualified to ``current_schema()`` so an ``order_events.tags`` in some
+    other schema on the same DB cannot false-positive the reader against the
+    real (public) table.
+    """
+    global _order_events_has_tags_col
+    if _order_events_has_tags_col:
+        return True
+    try:
+        row = db.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
+            "AND table_name = 'order_events' AND column_name = 'tags' LIMIT 1"
+        ).fetchone()
+    except Exception:
+        # The probe aborted the (non-autocommit) transaction; roll it back so the
+        # caller's subsequent SELECT runs cleanly on the pre-migration fallback
+        # path. The panel must never 500 because the probe hiccuped. Degrade to
+        # "column absent".
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return False
+    if row:
+        _order_events_has_tags_col = True
+    return _order_events_has_tags_col
+
+
 def _require_authed_local(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
@@ -311,23 +380,55 @@ def get_failed_entries(
     Sourced from PG ``order_events`` where event_type IN (REJECTED, DENIED).
     Shape aligns with the MOCK.failedEntries format the V3 UI expects.
     """
+    global _order_events_has_tags_col
     from nui.manager import manager as _mgr
     since_ns = int((datetime.now(timezone.utc) - timedelta(hours=hours)).timestamp() * 1e9)
+
+    # I-4 H1: select the order tags when the (apply-gated) column exists, else
+    # NULL::text[] so the panel keeps serving on the pre-migration schema. The
+    # {tags_col} fragment is a fixed literal (not user input), chosen by the probe.
+    def _select_sql(tags_col: str) -> str:
+        return f"""
+            SELECT id, event_type, strategy_id, instrument_id, client_order_id,
+                   side, order_type, quantity, avg_px, reason, ts_event, {tags_col}
+            FROM order_events
+            WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
+              AND ts_event >= ?
+              AND dismissed_at IS NULL
+            ORDER BY ts_event DESC
+            LIMIT ? OFFSET ?
+        """
+
     try:
         with _mgr.get_db() as db:
             # Item 40: dismissed_at column added by 30_order_events_dismissal.sql.
             # Operator-cleared rows drop out of the panel here, server-side, so
             # the queue stays clean across browser reloads + multiple operators.
-            rows = db.execute("""
-                SELECT id, event_type, strategy_id, instrument_id, client_order_id,
-                       side, order_type, quantity, avg_px, reason, ts_event
-                FROM order_events
-                WHERE event_type IN ('REJECTED','DENIED','CANCEL_REJECTED','MODIFY_REJECTED')
-                  AND ts_event >= ?
-                  AND dismissed_at IS NULL
-                ORDER BY ts_event DESC
-                LIMIT ? OFFSET ?
-            """, (since_ns, limit, offset)).fetchall()
+            used_tags = _order_events_tags_available(db)
+            try:
+                rows = db.execute(
+                    _select_sql("tags" if used_tags else "NULL::text[] AS tags"),
+                    (since_ns, limit, offset),
+                ).fetchall()
+            except Exception:
+                # I-4 H1 self-heal: the tags column vanished under us (e.g. an
+                # operator ran 51_order_events_tags.rollback.sql while the manager
+                # stayed up), so the cached-positive flag is now stale. Reset it,
+                # roll back the aborted txn, and retry once on the pre-migration
+                # fallback so the panel keeps serving instead of 500-ing until a
+                # manager restart. If we were NOT using the tags column, the error
+                # is unrelated — re-raise.
+                if not used_tags:
+                    raise
+                _order_events_has_tags_col = False
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                rows = db.execute(
+                    _select_sql("NULL::text[] AS tags"),
+                    (since_ns, limit, offset),
+                ).fetchall()
             # Item 29: order_events.strategy_id stores the NT actor name
             # (e.g. "Newstrategy4dcaCTL_NTStrategy-000"), but operator action
             # endpoints (RETRY/MODIFY → /orders/resubmit) are keyed by the
@@ -360,16 +461,12 @@ def get_failed_entries(
             "leg":    1,
             "event_type": r.get("event_type"),
             "order_type": r.get("order_type"),
-            # I-4: a denied protective STOP (hard_floor) is a SAFETY order, NOT a
-            # failed ENTRY — it must surface as a "position may be unprotected"
-            # alert (re-arm/close), not a Retry/Modify-able entry. Classify by
-            # order_type (order_events has no tags column); STOP* covers the
-            # hard_floor stops (the SAHARA naked-position case).
-            # KNOWN GAP (I-4 H1): a denied MARKET reduce-only protective close
-            # (order_type='MARKET') is NOT caught here — it still renders as a
-            # normal entry. The canonical signal is the order tag ("safety"),
-            # absent from order_events; full fix threads the tag in (follow-up).
-            "is_safety": str(r.get("order_type") or "").upper().startswith("STOP"),
+            # I-4 / I-4 H1: a denied protective order (hard_floor stop, reduce-only
+            # close, force_exit) is a SAFETY order, NOT a failed ENTRY — it must
+            # surface as a "position may be unprotected" alert, not a Retry/Modify-
+            # able entry. Classified by the canonical "safety" tag with a STOP*
+            # fallback (see _classify_is_safety).
+            "is_safety": _classify_is_safety(r.get("order_type"), r.get("tags")),
         })
     return {"entries": entries, "count": len(entries)}
 
