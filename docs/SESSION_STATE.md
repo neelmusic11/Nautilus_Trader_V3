@@ -1,6 +1,6 @@
 # SESSION_STATE — v2 Hardening Engagement (living doc)
 
-**Updated:** 2026-07-03 · **Engagement:** NT-V3 System Hardening, Auto-Healing & Live-Readiness Audit (v2)
+**Updated:** 2026-07-03 (rev 4: plans audited, FINAL ticketed plan) · **Engagement:** NT-V3 System Hardening, Auto-Healing & Live-Readiness Audit (v2)
 **Revived from `docs/_archive/SESSION_STATE.md`** as one of the four living docs mandated by the engagement.
 
 ## Where we are
