@@ -80,6 +80,16 @@ def test_cache_verified_open_stamp_is_not_excluded_from_breaker_scans():
     assert "cache_verified" not in pg_live_trades._EXCLUDE_NON_PNL_RECON_SQL
 
 
+def test_venue_present_open_stamp_is_not_excluded_from_breaker_scans():
+    # Layer 2 (venue_present) stamps HEALTHY OPEN rows that the venue was observed
+    # holding but that are invisible to the strategy-filtered cache (EXTERNAL-tagged).
+    # Same safety-critical invariant as cache_verified: open rows carry NULL pnl_usdt,
+    # so 'venue_present' must never enter the breaker exclusion — else a real closed
+    # loss mislabelled venue_present with NULL pnl could be hidden from the breaker.
+    assert "venue_present" not in pg_live_trades._NON_PNL_RECON_CLOSE_STATUSES
+    assert "venue_present" not in pg_live_trades._EXCLUDE_NON_PNL_RECON_SQL
+
+
 def test_exclusion_fragment_is_null_conditional():
     frag = pg_live_trades._EXCLUDE_NON_PNL_RECON_SQL
     # NULL-conditional: a cleanup-status row is excluded ONLY when pnl_usdt IS
