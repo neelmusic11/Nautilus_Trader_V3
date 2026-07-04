@@ -1,0 +1,3 @@
+=== runtime: where does sdk.dsn resolve from, inside a live strategy container? ===
+sdk.dsn source: /app/sdk/dsn.py
+exists strategies/shared/dsn.py in container?: False

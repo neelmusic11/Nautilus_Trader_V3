@@ -79,7 +79,11 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # "safety" tag rather than the order_type='STOP*' proxy; catches denied MARKET
 # reduce-only protective closes). Additive idempotent ALTER, replay-safe on fresh
 # initdb + live; apply-gated, coupled with the NS bridge writer per §5 rule 10.
-EXPECTED_COUNT = 48
+# T-P2-02b (2026-07-04): bumped 48 → 49. File 51_order_events_tags.sql was added
+# (comment above documents it) but EXPECTED_COUNT was not bumped in that commit,
+# leaving this gate AND test_initdb_replay red on main. 49 = the true sealed,
+# drift-green init set.
+EXPECTED_COUNT = 49
 
 
 def test_init_file_count_matches_expected() -> None:

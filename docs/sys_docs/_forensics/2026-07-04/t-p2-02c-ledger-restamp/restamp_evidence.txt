@@ -1,0 +1,14 @@
+=== BEFORE (must be exactly 1 row, checksum=manual-2026-06-20) ===
+             filename              |     checksum      
+-----------------------------------+-------------------
+ 50_strategy_instrument_claims.sql | manual-2026-06-20
+(1 row)
+
+=== guarded UPDATE (only fires if old value still manual-2026-06-20) ===
+UPDATE 1
+=== AFTER (must show new md5) ===
+             filename              |             checksum             
+-----------------------------------+----------------------------------
+ 50_strategy_instrument_claims.sql | f8afe3a33bd8e973ea2643067bde4089
+(1 row)
+

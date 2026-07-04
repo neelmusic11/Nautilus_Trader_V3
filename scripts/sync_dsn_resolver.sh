@@ -14,9 +14,14 @@
 # Drift detection: tests/test_dsn_resolver_drift.py asserts all 5 files
 # share the same SHA256. CI fails if any drift.
 #
-# The NS-side mirror at strategies/shared/dsn.py (in the Nautilus_Strategies
-# repo) is NOT touched by this script — it's a separate git repo. Syncing
-# the NS-side mirror is a manual + reviewed step at NS commit time.
+# Nautilus_Strategies (NS) has NO dsn.py mirror — by design. Strategy
+# containers import the single canonical resolver via the bind-mounted sdk
+# package: `from sdk.dsn import ...` resolves to /app/sdk/dsn.py at runtime
+# (confirmed live 2026-07-04:
+# docs/sys_docs/_forensics/2026-07-04/t-p1-04-dsn-mirror/u1_runtime_confirm.txt).
+# Do NOT hand-create strategies/shared/dsn.py in NS — a repo-local copy would
+# shadow /app/sdk on the container PYTHONPATH and reintroduce an un-CI'd
+# credential-drift surface. NS tests/test_no_dsn_mirror.py enforces its absence.
 
 set -euo pipefail
 
