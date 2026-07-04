@@ -304,7 +304,16 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
         "amount": float(qty) if qty is not None else None,
         "fee_pct": fee_pct,
         "nt_position_id": r.get("nt_position_id"),
-        "recon_status": r.get("recon_status") or "pending",
+        # Operator-facing label. A healthy open row that the bridge has
+        # verified against NT-cache truth this cycle carries 'cache_verified'
+        # (cache truth, NOT venue-confirmed — that is 'confirmed'); render it
+        # in plain English. NULL still means genuinely-unreconciled → "pending".
+        # All other reconciliation statuses pass through unchanged.
+        "recon_status": (
+            "reconciled (cache)"
+            if r.get("recon_status") == "cache_verified"
+            else (r.get("recon_status") or "pending")
+        ),
         "recon_ts": _iso(r.get("recon_ts")),
         "current_price": float(current_price) if current_price is not None else None,
         "last_price_ts": _iso(r.get("last_price_ts")),
