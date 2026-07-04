@@ -126,7 +126,53 @@ def _db_change_broadcaster() -> None:
         except Exception as e:
             log.error(f"DB broadcaster error: {e}")
             _initialized = False
+        # T-P1-03: self-heal the JTI revocation store so a Redis blip clears the
+        # fail-closed grace without a manager restart. Cheap no-op when healthy.
+        try:
+            _maybe_reconnect_revoke_store(_mgr)
+        except Exception as exc:
+            log.debug(f"[auth] revocation-store reconnect poll failed: {exc}")
         time.sleep(2)
+
+
+# T-P1-03: throttle the revocation-store reconnect so a sustained outage doesn't
+# ping every 2s poll cycle (R1 audit F6). monotonic ts of the last attempt.
+_revoke_reconnect_last: float = 0.0
+_REVOKE_RECONNECT_INTERVAL_S = 10.0
+
+
+def _maybe_reconnect_revoke_store(_mgr) -> None:
+    """Heal ``_mgr._redis_revoke`` when the store is disconnected or degraded.
+
+    Runs on the DB-broadcaster cadence (~2s) but throttles its actual reconnect
+    attempt to ~every 10s (F6). Healthy operation returns after two attribute
+    reads. A successful reconnect/ping feeds ``_revoke_store_healthy()`` so the
+    fail-closed window clears after a SUSTAINED recovery (R1 audit F1) even with
+    zero request traffic — it never force-clears on a single success.
+    """
+    global _revoke_reconnect_last
+    if not _mgr._REDIS_AVAILABLE:
+        return
+    if _mgr._redis_revoke is not None and _mgr._revoke_degraded_since is None:
+        return  # healthy — nothing to do
+    now = time.monotonic()
+    if (now - _revoke_reconnect_last) < _REVOKE_RECONNECT_INTERVAL_S:
+        return  # backoff — don't hammer the store while it's down
+    _revoke_reconnect_last = now
+    if _mgr._redis_revoke is None:
+        client = _mgr._connect_revoke_store()
+        if client is not None:
+            _mgr._redis_revoke = client
+            _mgr._revoke_store_healthy()  # first healthy tick toward sustained recovery
+            log.info("[auth] Redis revocation store reconnected — recovering (grace "
+                     "clears after a sustained healthy streak)")
+    else:
+        # Client present but window still degraded: ping to accrue a healthy tick.
+        try:
+            _mgr._redis_revoke.ping()
+            _mgr._revoke_store_healthy()
+        except Exception:
+            pass  # still down — request path / next poll handles it
 
 
 def _reap_stale_pg_commands() -> None:
