@@ -27,6 +27,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_strategy_instrument_claims_one_active_owner
     ON strategy_instrument_claims (instrument_id)
     WHERE active IS TRUE;
 
-INSERT INTO schema_migrations(filename, checksum)
-VALUES ('50_strategy_instrument_claims.sql', 'manual-2026-06-20')
-ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('50_strategy_instrument_claims.sql', 'f8afe3a33bd8e973ea2643067bde4089') ON CONFLICT DO NOTHING;
