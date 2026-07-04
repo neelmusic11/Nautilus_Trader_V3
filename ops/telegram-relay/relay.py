@@ -45,7 +45,7 @@ from chat_id_store import ChatIdStore
 from daily_summary import run_daily_summary_task
 from data_staleness_poller import run_data_staleness_poller
 from docker_listener import run_docker_listener, run_restart_poller
-from event_schema import check_required_keys
+from event_schema import check_required_keys, SAFETY_EVENT_TYPES
 from kill_switch_daemon import KillSwitchState, run_kill_switch_daemon
 from margin_poller import run_margin_poller
 from mute_state import MuteState
@@ -120,6 +120,14 @@ class Relay:
         except Exception:
             self._update_offset = 0
 
+        # T-P1-06: per-event-type cooldown for the malformed-safety-event
+        # quarantine side effects (durable row + operator alert). The forward
+        # BLOCK is unconditional; this only throttles the row/alert so a broken
+        # producer looping malformed safety events cannot flood Telegram or the
+        # events table (every occurrence is still logged).
+        self._quarantine_last: dict[tuple, float] = {}  # (event_type, missing-shape) -> last monotonic
+        self._QUARANTINE_COOLDOWN_S: float = 60.0
+
         # Mute state — checked in on_event before sending
         self._mute_state: MuteState = MuteState()
         # Kill switch shared state — referenced by BotHandler /resume
@@ -180,12 +188,25 @@ class Relay:
         Central event handler — called by pg_subscriber, docker_listener,
         restart_poller.
         """
+        # T-P1-06: control-integrity SAFETY events are validated against the RAW
+        # caller payload BEFORE normalization — the setdefault below injects
+        # strategy_id/ts, which would otherwise MASK a producer that omitted a
+        # required key (F3). A malformed safety event is REJECTED: a corrupted
+        # kill/margin alert on the fund-touching path must not be trusted to
+        # format/route correctly, so quarantine it + alert the operator instead
+        # of forwarding.
+        if event_type in SAFETY_EVENT_TYPES:
+            safety_missing = check_required_keys(event_type, data)
+            if safety_missing:
+                await self._quarantine_safety_event(event_type, dict(data), safety_missing)
+                return
+
         # NTI-070: normalize — copy dict (never mutate caller's), inject ts if absent
         data = {**data}
         data.setdefault("ts", time.time())
         data.setdefault("strategy_id", "system")
 
-        # Advisory schema check — never blocks delivery
+        # Advisory schema check for NON-safety events — warn-and-continue.
         missing = check_required_keys(event_type, data)
         if missing:
             log.warning(f"[relay] {event_type!r} missing required keys: {missing} | event_type={event_type} error_code=MISSING_EVENT_KEYS component=TelegramRelay severity=WARNING")
@@ -266,6 +287,87 @@ class Relay:
             )
         except Exception as exc:
             log.debug(f"[relay] auto_remediation error: {exc}")
+
+    # ── T-P1-06: malformed safety-event quarantine ─────────────────────────────
+
+    async def _quarantine_safety_event(self, event_type: str, data: dict, missing: list) -> None:
+        """Block a malformed control-integrity event and surface it to the operator.
+
+        Persists a durable quarantine row and sends ONE operator alert, both
+        rendered from the event_type + missing keys ALONE — never from the absent
+        fields — so a corrupted kill/margin event is surfaced, not silently
+        swallowed. The event is NOT formatted/forwarded.
+
+        The blocking PG write and Telegram send are offloaded to the executor
+        (R1 audit F1) so a slow/unreachable PG or Telegram cannot stall the shared
+        relay event loop. The durable row + alert are throttled per event_type
+        (F2) so a broken producer looping malformed events cannot flood; the
+        forward-BLOCK and the log line are unconditional (every occurrence recorded).
+        """
+        strategy_id = data.get("strategy_id") or "system"
+        missing = list(missing)
+        log.error(
+            f"[relay] QUARANTINED malformed safety event {event_type!r} "
+            f"(missing {sorted(missing)}) for {strategy_id!r} — NOT forwarded | "
+            f"event_type={event_type} error_code=SAFETY_EVENT_QUARANTINED "
+            f"component=TelegramRelay severity=ERROR"
+        )
+        # Cooldown key = (event_type, defect shape) so a genuinely DISTINCT malformed
+        # shape still surfaces once, while a producer looping the SAME malformed
+        # event is throttled (R2 audit N1).
+        now = time.monotonic()
+        cooldown_key = (event_type, tuple(sorted(missing)))
+        last = self._quarantine_last.get(cooldown_key, 0.0)
+        if (now - last) < self._QUARANTINE_COOLDOWN_S:
+            log.warning(f"[relay] quarantine row+alert for {event_type!r} missing "
+                        f"{sorted(missing)} throttled (< {self._QUARANTINE_COOLDOWN_S:.0f}s "
+                        "since last identical) — event still blocked")
+            return
+        self._quarantine_last[cooldown_key] = now
+
+        loop = asyncio.get_running_loop()
+        try:
+            import commands_writer as _cw
+            await loop.run_in_executor(
+                self._executor,
+                lambda: _cw.write_quarantined_event(
+                    event_type=event_type,
+                    strategy_id=strategy_id,
+                    payload=data,
+                    missing_keys=missing,
+                ),
+            )
+        except Exception as exc:
+            log.error(f"[relay] quarantine persistence raised unexpectedly: {exc}")
+        try:
+            await loop.run_in_executor(self._executor, self._send_quarantine_alert, event_type, missing)
+        except Exception as exc:
+            log.error(f"[relay] quarantine alert dispatch raised unexpectedly: {exc}")
+
+    def _send_quarantine_alert(self, event_type: str, missing) -> None:
+        """Operator alert for a quarantined safety event.
+
+        Rendered from event_type + missing keys ONLY (never the absent fields) and
+        it deliberately BYPASSES the mute/rate-limit gates — a malformed safety
+        event must always reach the operator. Best-effort on the Telegram side.
+        """
+        chat_id = self._store.load()
+        if not chat_id:
+            log.error("[relay] No chat_id registered — cannot alert operator to "
+                      f"quarantined safety event {event_type!r}")
+            return
+        text = (
+            "⚠️ MALFORMED SAFETY EVENT BLOCKED\n"
+            f"Type: {event_type}\n"
+            f"Missing required fields: {', '.join(sorted(missing))}\n"
+            "It was NOT forwarded because it could not be trusted to format "
+            "correctly. Check the producer that emitted it and the "
+            "quarantined_event rows in the events table."
+        )
+        try:
+            sender.send_message(self._token, chat_id, text)
+        except Exception as exc:
+            log.error(f"[relay] FAILED to send quarantine alert for {event_type!r}: {exc}")
 
     # ── Bot poll loop ──────────────────────────────────────────────────────────
 

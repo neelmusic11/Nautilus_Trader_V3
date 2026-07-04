@@ -317,6 +317,55 @@ _EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
 }
 
 
+# ── T-P1-06: control-integrity SAFETY events ─────────────────────────────────
+# A malformed event of one of these types (missing a required key) is QUARANTINED
+# by relay.on_event() — a durable `events` row + one operator alert — and is NOT
+# formatted/forwarded, because a corrupted kill/margin alert on the fund-touching
+# path could format or route incorrectly. Every other event type keeps the
+# warn-and-continue behaviour.
+#
+# Only types whose REAL producers were verified to ship all required keys FLAT
+# (top-level, not nested under an envelope) are enforced here:
+#   - KILL_SWITCH_TRIGGERED — kill_switch_daemon.py sends {strategy_id, reason,
+#     cooldown_s} directly to on_event().
+#   - MARGIN_CRITICAL — margin_poller.py sends {strategy_id, margin_pct, ...}
+#     directly to on_event().
+# CIRCUIT_BREAKER is DELIBERATELY EXCLUDED: its risk_state trigger
+# (postgres/init/15_event_triggers.sql:154-167) nests drawdown_pct under `data`
+# and legitimately omits a top-level drawdown_pct, so enforcing it would
+# quarantine EVERY real breaker alert — the exact false-positive the plan warns
+# about. New members require the same producer-payload verification.
+SAFETY_EVENT_TYPES: frozenset[str] = frozenset({
+    "KILL_SWITCH_TRIGGERED",
+    "MARGIN_CRITICAL",
+})
+
+
+def _assert_safety_types_enforceable(
+    safety: frozenset[str],
+    required_keys: dict[str, frozenset[str]],
+) -> None:
+    """Every SAFETY type MUST have a non-empty _EVENT_REQUIRED_KEYS entry.
+
+    If a safety type is absent from (or empty in) the required-keys map,
+    ``check_required_keys`` returns ``[]`` for it forever → reject-mode silently
+    never fires and the control-integrity guarantee is a no-op. Catch that at
+    import time (and via a direct test) rather than in production.
+    """
+    for event_type in safety:
+        keys = required_keys.get(event_type)
+        if not keys:
+            raise AssertionError(
+                f"SAFETY_EVENT_TYPES member {event_type!r} has no non-empty "
+                "_EVENT_REQUIRED_KEYS entry — reject-mode would silently no-op "
+                "(check_required_keys returns [] for unknown/empty types)."
+            )
+
+
+# Module-load assertion — the reject guarantee must be enforceable, not decorative.
+_assert_safety_types_enforceable(SAFETY_EVENT_TYPES, _EVENT_REQUIRED_KEYS)
+
+
 # ── Shape-discriminated event types ───────────────────────────────────────────
 # Some event types accept multiple alternate payload shapes (different
 # producers ship different field sets but all are valid). `check_required_keys`

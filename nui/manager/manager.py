@@ -177,24 +177,208 @@ except ImportError:
     _redis_lib = None
     _REDIS_AVAILABLE = False
 
-_redis_revoke: object = None   # redis.Redis, assigned in lifespan; None = fail-open
+_redis_revoke: object = None   # redis.Redis, assigned in lifespan; None = not connected
 _REVOKE_PREFIX = "nui:revoked:"
+
+# T-P1-03: fail-CLOSED-with-grace for the JTI revocation store.
+#
+# The revocation store (Redis DB 1) can go unreachable. Failing OPEN there — the
+# old behaviour — silently honours a token that was revoked while Redis was up
+# for its full JWT lifetime during the outage (logout → revoke, then Redis dies,
+# then the "logged-out" JWT keeps authorising). Failing HARD-CLOSED on the first
+# blip instead locks operators out of the dashboard on a transient hiccup.
+#
+# Compromise: once the store goes bad, allow authenticated requests only for a
+# bounded window measured in MONOTONIC-elapsed seconds from the FIRST failure of
+# the outage (monotonic, not wall clock, so an NTP/clock step cannot extend the
+# exposure). Past `_REVOKE_GRACE_SECONDS` → HTTP 503. A revoked token can survive
+# at most that many seconds of a store outage, not its whole JWT lifetime.
+#
+# CRITICAL correctness point (R1 audit F1): a single successful read must NOT
+# reset the outage clock. A flapping / failed-over-to-empty-replica store returns
+# fail,ok,fail,ok…; resetting on any ok would keep `elapsed` near zero forever and
+# honour a revoked token indefinitely — the exact threat this ticket closes. So
+# the window is cleared ONLY after a SUSTAINED healthy streak
+# (`_REVOKE_RECOVERY_SECONDS` of uninterrupted successes); any failure breaks the
+# streak. The outage `_revoke_degraded_since` is set once and never pushed back.
+# (Limitation: a STABLE failover to a replica that lost the revocation keys reads
+# as healthy and cannot be detected client-side — that is a Redis durability
+# concern, out of scope of an availability grace window.)
+#
+# The degraded state below is PROCESS-LOCAL. It is correct only because the app
+# runs single-process (workers==1, asserted at the __main__ entry point); a
+# future workers bump would give each worker its own streak and multiply the
+# effective exposure window, so that assertion must fail loudly if bumped.
+_REVOKE_GRACE_SECONDS = 60.0      # max monotonic-elapsed outage before fail-closed
+_REVOKE_RECOVERY_SECONDS = 30.0   # sustained healthy streak required to clear the window
+_revoke_lock = threading.Lock()
+_revoke_degraded_since: Optional[float] = None  # monotonic ts of first failure in current outage; None = healthy
+_revoke_healthy_since: Optional[float] = None   # monotonic ts the current uninterrupted healthy streak began; None = last op failed
+_revoke_degraded_alerted: bool = False          # one operator alert per outage
+_revoke_disabled_last_warn: float = 0.0         # throttle for the lib-absent CRITICAL
+
+
+def _connect_revoke_store():
+    """Build + ping a Redis revocation client, or return None if unavailable.
+
+    Shared by lifespan startup and the background reconnect poller so a Redis
+    blip self-heals without a manager restart.
+    """
+    if not _REDIS_AVAILABLE:
+        return None
+    try:
+        client = _redis_lib.Redis(
+            host=os.environ.get("REDIS_HOST", "nt-v3-redis"),
+            port=int(os.environ.get("REDIS_PORT", 6379)),
+            db=int(os.environ.get("REDIS_REVOKE_DB", 1)),
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
+        client.ping()
+        return client
+    except Exception as exc:
+        log.warning(f"[auth] Redis revocation store unavailable: {exc}")
+        return None
+
+
+def _warn_revocation_disabled() -> None:
+    """Throttled CRITICAL for the redis-library-absent posture (R1 audit F3).
+
+    ``redis>=4.6.0`` is a declared hard dependency (nui/manager/requirements.txt),
+    so a missing client library means a BROKEN IMAGE, not a runtime outage. That
+    is a deploy-time misconfiguration; failing CLOSED on it would brick the whole
+    dashboard with no self-heal path (the poller can't import a missing lib). Per
+    the standing rule "never let an availability dependency self-lock the fleet",
+    we fail OPEN here — but LOUDLY (throttled CRITICAL) so it cannot pass silently.
+    This is DISTINCT from store-down (lib present, Redis unreachable), which stays
+    fail-closed-with-grace below.
+    """
+    global _revoke_disabled_last_warn
+    now = time.monotonic()
+    if now - _revoke_disabled_last_warn >= 300:
+        _revoke_disabled_last_warn = now
+        log.critical(
+            "[auth] JTI revocation is DISABLED — the redis client library is not "
+            "installed in this image, so revoked / logged-out sessions are NOT "
+            "enforced. Rebuild the manager image with redis>=4.6.0."
+        )
+
+
+def _alert_revocation_degraded(reason: str) -> None:
+    """One-shot operator alert (audit row + SSE notice) when the revocation store
+    first goes unreachable. Best-effort — never raises into the request path."""
+    try:
+        _write_audit_log_standalone(
+            "auth_revocation_store_degraded",
+            actor="system",
+            detail=(f"JTI revocation store unreachable ({reason}); fail-closed grace "
+                    f"armed for {_REVOKE_GRACE_SECONDS:.0f}s before sessions are rejected."),
+        )
+    except Exception as exc:
+        log.debug(f"[auth] degradation audit write failed: {exc}")
+    try:
+        _broadcast_sse("system", {
+            "level": "error",
+            "component": "auth",
+            "message": ("Session revocation store is unreachable — logins remain valid for a "
+                        "short grace period, then the dashboard will require the store to be back."),
+        })
+    except Exception as exc:
+        log.debug(f"[auth] degradation SSE broadcast failed: {exc}")
+
+
+def _revoke_store_healthy() -> None:
+    """Record a successful revocation-store read.
+
+    Clears the fail-closed window ONLY after a SUSTAINED healthy streak
+    (``>= _REVOKE_RECOVERY_SECONDS`` of uninterrupted successes) — a single success
+    during a flapping outage must not reset the outage clock (R1 audit F1). Steady-
+    state healthy operation takes no lock (fast-path read; R1 audit F5).
+    """
+    global _revoke_degraded_since, _revoke_healthy_since, _revoke_degraded_alerted
+    if _revoke_degraded_since is None:
+        return  # not in an outage — nothing to track, hot path stays lock-free
+    now = time.monotonic()
+    recovered = False
+    with _revoke_lock:
+        if _revoke_degraded_since is None:
+            return
+        if _revoke_healthy_since is None:
+            _revoke_healthy_since = now  # streak starts now
+        elif (now - _revoke_healthy_since) >= _REVOKE_RECOVERY_SECONDS:
+            _revoke_degraded_since = None
+            _revoke_healthy_since = None
+            _revoke_degraded_alerted = False
+            recovered = True
+    if recovered:
+        log.warning(f"[auth] Revocation store healthy for {_REVOKE_RECOVERY_SECONDS:.0f}s — "
+                    "fail-closed grace cleared, revocation re-enforced")
+
+
+def _revoke_store_unavailable(reason: str) -> None:
+    """Record a revocation-store failure; raise 503 once the grace window is spent.
+
+    Returns normally (request allowed) while inside the grace window; raises
+    HTTPException(503) once monotonic-elapsed since the outage START exceeds
+    ``_REVOKE_GRACE_SECONDS``. The outage start is set ONCE and never pushed back;
+    any failure also breaks the healthy streak so a later success cannot clear the
+    window unless it is sustained. Arms a single operator alert per outage.
+    """
+    global _revoke_degraded_since, _revoke_healthy_since, _revoke_degraded_alerted
+    now = time.monotonic()
+    with _revoke_lock:
+        _revoke_healthy_since = None                 # any failure breaks the recovery streak
+        if _revoke_degraded_since is None:
+            _revoke_degraded_since = now             # outage start — set once, never extended
+        elapsed = now - _revoke_degraded_since
+        first_failure = not _revoke_degraded_alerted
+        if first_failure:
+            _revoke_degraded_alerted = True
+    if first_failure:
+        _alert_revocation_degraded(reason)  # outside the lock — best-effort I/O
+    if elapsed > _REVOKE_GRACE_SECONDS:
+        log.error(f"[auth] Revocation store unavailable for {elapsed:.0f}s "
+                  f"(> {_REVOKE_GRACE_SECONDS:.0f}s grace) — failing closed (503): {reason}")
+        raise HTTPException(status_code=503, detail="Authentication revocation store unavailable")
+    log.error(f"[auth] Revocation store unavailable ({reason}); within "
+              f"{_REVOKE_GRACE_SECONDS:.0f}s grace — allowing this request")
+
 
 def _require_authed(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
 ) -> dict:
-    """require_auth + JTI revocation check. Fail-open if Redis is unavailable."""
+    """require_auth + JTI revocation check, fail-CLOSED-with-grace (T-P1-03).
+
+    A revoked JTI is rejected (401) whenever the store is reachable. When the
+    store is unreachable (client errored, or ``None`` because Redis was down at
+    boot), requests are honoured only within a bounded grace window that clears
+    only on a sustained recovery, then fail closed (503) — a revoked token can no
+    longer be silently accepted for its full lifetime during a Redis outage. If
+    the redis LIBRARY is absent (broken image), revocation is disabled fail-open
+    with a loud throttled CRITICAL instead (see _warn_revocation_disabled).
+    """
     payload = require_auth(credentials=credentials, session_token=session_token)
     jti = payload.get("jti")
-    if jti and _redis_revoke is not None:
-        try:
-            if _redis_revoke.exists(f"{_REVOKE_PREFIX}{jti}"):
-                raise HTTPException(status_code=401, detail="Token revoked")
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log.warning(f"[auth] Redis revocation check failed (fail-open): {exc}")
+    if not jti:
+        return payload
+    if not _REDIS_AVAILABLE:
+        _warn_revocation_disabled()  # lib absent → fail-open-loud, distinct from store-down
+        return payload
+    revoke = _redis_revoke
+    if revoke is None:
+        # Redis unreachable at boot (lifespan left it None) — degrade, don't bypass.
+        _revoke_store_unavailable("revocation store not connected")
+        return payload
+    try:
+        revoked = bool(revoke.exists(f"{_REVOKE_PREFIX}{jti}"))
+    except Exception as exc:
+        _revoke_store_unavailable(str(exc))
+        return payload
+    _revoke_store_healthy()
+    if revoked:
+        raise HTTPException(status_code=401, detail="Token revoked")
     return payload
 
 
@@ -267,22 +451,15 @@ async def lifespan(app: FastAPI):
     sse_state.set_event_loop(asyncio.get_event_loop())
     init_db()
     _pg_conn = _init_pg_conn()
-    # DP-44: Redis revocation client — DB 1 (DB 0 is NT-core MsgBus)
-    if _REDIS_AVAILABLE:
-        try:
-            _redis_revoke = _redis_lib.Redis(
-                host=os.environ.get("REDIS_HOST", "nt-v3-redis"),
-                port=int(os.environ.get("REDIS_PORT", 6379)),
-                db=int(os.environ.get("REDIS_REVOKE_DB", 1)),
-                decode_responses=True,
-                socket_connect_timeout=2,
-                socket_timeout=2,
-            )
-            _redis_revoke.ping()
-            log.info("[auth] Redis revocation store connected (DB 1)")
-        except Exception as exc:
-            log.warning(f"[auth] Redis revocation store unavailable — fail-open: {exc}")
-            _redis_revoke = None
+    # DP-44 / T-P1-03: Redis revocation client — DB 1 (DB 0 is NT-core MsgBus).
+    # Down-at-boot no longer means silent fail-open: _require_authed degrades to
+    # fail-closed-with-grace and the background poller reconnects (see below).
+    _redis_revoke = _connect_revoke_store()
+    if _redis_revoke is not None:
+        log.info("[auth] Redis revocation store connected (DB 1)")
+    else:
+        log.warning("[auth] Redis revocation store not connected at boot — "
+                    "sessions run under fail-closed grace until it reconnects")
     # A2.T2 canonical DSN resolver: pg_marketdata_conn uses the "marketdata"
     # kind (resolves via /run/secrets/pg_marketdata_dsn or PG_MARKETDATA_DSN_FILE
     # env, per nui/manager/dsn.py _KIND_SECRETS + _KIND_ENV_FILES). The legacy
@@ -761,4 +938,15 @@ if __name__ == "__main__":
     # its own copies of lifespan-assigned state (Redis client, PG pool,
     # SSE queues), silently breaking auth-revocation and connection
     # accounting. Always use the package path.
-    uvicorn.run("nui.manager.manager:app", host=host, port=port, reload=False, workers=1, server_header=False)  # FIX-09
+    # T-P1-03: the JTI fail-closed grace state (_revoke_degraded_since) is
+    # PROCESS-LOCAL. It bounds the revoked-token exposure window correctly only
+    # under a single worker; N workers would each keep their own streak and
+    # multiply the effective window. Pin + assert it here so a future bump fails
+    # loudly rather than silently widening the security window.
+    _MANAGER_WORKERS = 1
+    assert _MANAGER_WORKERS == 1, (
+        "manager must run single-process — the T-P1-03 revocation fail-closed "
+        "grace state is process-local; see _require_authed"
+    )
+    uvicorn.run("nui.manager.manager:app", host=host, port=port, reload=False,
+                workers=_MANAGER_WORKERS, server_header=False)  # FIX-09

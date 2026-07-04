@@ -1,0 +1,228 @@
+# expected_grants.yaml — SANCTIONED PG least-privilege posture (T-P1-05 audit limb).
+#
+# RECONCILIATION gate (NOT an automatic live-drift detector): nothing re-runs the
+# capture in CI. tests/test_p1_least_privilege.py asserts the COMMITTED live
+# snapshot captured_grants.yaml matches this file's `roles:` block exactly — it
+# catches a human editing one without the other. To catch LIVE drift you must
+# re-run scripts/dump-pg-grants.sh and commit; do so after any grant change.
+#
+# The matrix is the actual {table -> [privileges]} SET per role (not aggregate
+# counts), so a same-count table swap cannot evade the gate (R1 audit A2).
+#
+# NOTE — this baseline documents the CURRENT (imperfect) live state, not the ideal
+# end-state. The over-privilege findings below are ACCEPTED-AND-TRACKED pending the
+# Wave 5 role-separation remediation (own drain-checked live window); they are NOT
+# fixed here. The audit limb of T-P1-05 is read-only capture + this reconciliation
+# gate; no live GRANT/REVOKE is performed by this ticket. All 7 non-system roles
+# are enumerated.
+
+roles:
+  backup_user:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
+    table_grants:
+      nui_audit_log: [SELECT]
+    role_settings: "statement_timeout=30min; lock_timeout=120s"
+  marketdata_reader:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: false}
+    table_grants:
+      ab_test_results: [SELECT]
+      alembic_version: [SELECT]
+      audit_log: [SELECT]
+      candles: [SELECT]
+      candles_5m: [SELECT]
+      cold_archive_log: [SELECT]
+      command_log: [SELECT]
+      commands: [SELECT]
+      dba_migration_log: [SELECT]
+      equity_snapshots: [SELECT]
+      events: [SELECT]
+      execution_quality: [SELECT]
+      fills: [SELECT]
+      funding_adjustments: [SELECT]
+      funding_rates: [SELECT]
+      initial_backfill_log: [SELECT]
+      instruments: [SELECT]
+      live_trades: [SELECT]
+      market_caps: [SELECT]
+      metadata: [SELECT]
+      notification_events: [SELECT]
+      nui_audit_log: [SELECT]
+      nui_commands: [SELECT]
+      nui_logs: [SELECT]
+      order_attempts: [SELECT]
+      order_book_snapshots: [SELECT]
+      order_events: [SELECT]
+      pair_locks: [SELECT]
+      portfolio_stats: [SELECT]
+      position_snapshots: [SELECT]
+      queue_fill_alerts: [SELECT]
+      quote_snapshots: [SELECT]
+      reconciliation_log: [SELECT]
+      relay_state: [SELECT]
+      risk_state: [SELECT]
+      schema_migrations: [SELECT]
+      strategies: [SELECT]
+      strategy_state: [SELECT]
+      v_audit_log: [SELECT]
+    role_settings: ""
+  marketdata_writer:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: false}
+    table_grants:
+      candles: [INSERT, SELECT]
+      candles_5m: [INSERT, SELECT]
+      funding_rates: [INSERT, SELECT]
+      instruments: [INSERT, SELECT]
+      market_caps: [INSERT, SELECT]
+    role_settings: ""
+  nt_trading_ops:
+    attributes: {superuser: true, createrole: true, createdb: true, replication: true, bypassrls: true, login: true}
+    table_grants:
+      ab_test_results: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      alembic_version: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      audit_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      candles: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      candles_5m: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      cold_archive_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      command_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      commands: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      dba_migration_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      equity_snapshots: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      events: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      execution_quality: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      fills: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      funding_adjustments: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      funding_rates: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      initial_backfill_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      instruments: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      live_trades: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      market_caps: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      metadata: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      notification_events: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      nui_audit_log: [INSERT, SELECT]
+      nui_commands: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      nui_logs: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      order_attempts: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      order_book_snapshots: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      order_events: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      pair_locks: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      portfolio_stats: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      position_snapshots: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      queue_fill_alerts: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      quote_snapshots: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      reconciliation_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      relay_state: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      risk_state: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      schema_migrations: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      strategies: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      strategy_state: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      v_audit_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+    role_settings: "statement_timeout=60s; lock_timeout=5s"
+  postgres:
+    attributes: {superuser: true, createrole: false, createdb: false, replication: true, bypassrls: false, login: true}
+    table_grants:
+      nui_audit_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+      strategy_instrument_claims: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
+    role_settings: ""
+  strategy_user:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
+    table_grants:
+      ab_test_results: [INSERT, SELECT, UPDATE]
+      alembic_version: [INSERT, SELECT, UPDATE]
+      audit_log: [INSERT, SELECT, UPDATE]
+      candles: [INSERT, SELECT, UPDATE]
+      candles_5m: [INSERT, SELECT, UPDATE]
+      cold_archive_log: [INSERT, SELECT, UPDATE]
+      command_log: [INSERT, SELECT, UPDATE]
+      commands: [INSERT, SELECT, UPDATE]
+      dba_migration_log: [INSERT, SELECT, UPDATE]
+      equity_snapshots: [INSERT, SELECT, UPDATE]
+      events: [INSERT, SELECT, UPDATE]
+      execution_quality: [INSERT, SELECT, UPDATE]
+      fills: [INSERT, SELECT, UPDATE]
+      funding_adjustments: [INSERT, SELECT, UPDATE]
+      funding_rates: [INSERT, SELECT, UPDATE]
+      initial_backfill_log: [INSERT, SELECT, UPDATE]
+      instruments: [INSERT, SELECT, UPDATE]
+      live_trades: [INSERT, SELECT, UPDATE]
+      market_caps: [INSERT, SELECT, UPDATE]
+      metadata: [INSERT, SELECT, UPDATE]
+      notification_events: [INSERT, SELECT, UPDATE]
+      nui_audit_log: [INSERT, SELECT]
+      nui_commands: [INSERT, SELECT, UPDATE]
+      nui_logs: [INSERT, SELECT]
+      order_attempts: [INSERT, SELECT, UPDATE]
+      order_book_snapshots: [INSERT, SELECT, UPDATE]
+      order_events: [INSERT, SELECT, UPDATE]
+      pair_locks: [INSERT, SELECT, UPDATE]
+      portfolio_stats: [INSERT, SELECT, UPDATE]
+      position_snapshots: [INSERT, SELECT, UPDATE]
+      queue_fill_alerts: [INSERT, SELECT, UPDATE]
+      quote_snapshots: [INSERT, SELECT, UPDATE]
+      reconciliation_log: [INSERT, SELECT, UPDATE]
+      relay_state: [INSERT, SELECT, UPDATE]
+      risk_state: [INSERT, SELECT, UPDATE]
+      schema_migrations: [INSERT, SELECT, UPDATE]
+      strategies: [INSERT, SELECT, UPDATE]
+      strategy_state: [INSERT, SELECT, UPDATE]
+      v_audit_log: [INSERT, SELECT, UPDATE]
+    role_settings: ""
+  trading_ops_writer:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: false}
+    table_grants:
+      ab_test_results: [INSERT, SELECT, UPDATE]
+      alembic_version: [INSERT, SELECT, UPDATE]
+      audit_log: [INSERT, SELECT]
+      candles: [INSERT, SELECT, UPDATE]
+      candles_5m: [INSERT, SELECT, UPDATE]
+      commands: [INSERT, SELECT, UPDATE]
+      execution_quality: [INSERT, SELECT, UPDATE]
+      fills: [INSERT, SELECT, UPDATE]
+      funding_rates: [INSERT, SELECT, UPDATE]
+      instruments: [INSERT, SELECT, UPDATE]
+      live_trades: [INSERT, SELECT, UPDATE]
+      market_caps: [INSERT, SELECT, UPDATE]
+      order_attempts: [INSERT, SELECT, UPDATE]
+      position_snapshots: [INSERT, SELECT, UPDATE]
+      reconciliation_log: [SELECT]
+      schema_migrations: [INSERT, SELECT, UPDATE]
+      strategy_state: [INSERT, SELECT, UPDATE]
+    role_settings: ""
+
+# ── Accepted-and-tracked findings (remediation = Wave 5, own live window) ────────
+# The test asserts each `role` named here still exists in the roles block, so a
+# finding cannot be silently dropped without also removing its subject.
+known_findings:
+  - id: TP105-F1
+    severity: HIGH
+    role: nt_trading_ops
+    finding: >-
+      nt_trading_ops — the role EVERY platform service's DSN connects as — is a
+      SUPERUSER (superuser+createrole+createdb+replication+bypassrls). Grant
+      tweaks are meaningless against a superuser; a compromised manager/relay/
+      health-monitor process has full-cluster authority.
+    remediation: >-
+      Role separation — repoint service DSNs onto the existing no-login scoped
+      roles (marketdata_reader/writer, trading_ops_writer) or purpose-built
+      scoped roles; strip superuser from the service role. Wave 5, drain-checked
+      coordinated-restart window (DSN secrets change per service).
+  - id: TP105-F2
+    severity: MEDIUM
+    role: strategy_user
+    finding: >-
+      strategy_user has NO per-role idle_in_transaction_session_timeout (closes
+      Q3): init 00_cluster_config.sql:57-63 intends 60s but the ALTER ROLE is
+      IF-EXISTS-guarded and strategy_user is created out-of-band AFTER init runs,
+      so the ALTER is skipped and the role falls back to the 5min cluster default.
+    remediation: >-
+      Re-apply the intended ALTER ROLE strategy_user SET timeouts after the role
+      is created, or create strategy_user within init before the guarded block.
+      Wave 5 live window.
+  - id: TP105-F3
+    severity: LOW
+    role: trading_ops_writer
+    finding: >-
+      Scoped no-login writer roles (trading_ops_writer, marketdata_reader/writer)
+      already exist with sensible narrow grants but are UNUSED — no service DSN
+      resolves to them today (all connect as superuser nt_trading_ops).
+    remediation: >-
+      Covered by TP105-F1 role separation (repoint services onto these roles).

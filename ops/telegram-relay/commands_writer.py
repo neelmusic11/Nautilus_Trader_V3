@@ -327,6 +327,47 @@ def _write_command_log(
         log.debug(f"[cmd_writer] command_log write failed: {exc}")
 
 
+# ── T-P1-06: durable quarantine of malformed SAFETY-class events ────────────
+
+def write_quarantined_event(
+    *,
+    event_type:  str,
+    strategy_id: str | None,
+    payload:     dict,
+    missing_keys: list[str],
+) -> None:
+    """Durably record a malformed safety-class event in the unified ``events``
+    table (category ``quarantined_event``) so it survives a relay restart.
+
+    Best-effort: on a PG failure this logs at ERROR and returns without raising
+    — the quarantine DECISION (don't forward + alert the operator) is enforced by
+    the caller regardless of whether the durable row lands. ``category`` is NOT a
+    NOTIFY category (see notify_event()), so this write does not re-enter the
+    relay.
+    """
+    body = {
+        "missing_keys": sorted(missing_keys),
+        # Stringify defensively — a malformed event may carry non-JSON values.
+        "event": {k: str(v) for k, v in payload.items() if k != "raw"},
+    }
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO events (category, type, strategy_id, severity, payload)
+                    VALUES ('quarantined_event', %s, %s, 'error', %s)
+                    """,
+                    (event_type, strategy_id or None, json.dumps(body)),
+                )
+    except Exception as exc:
+        log.error(
+            "[cmd_writer] FAILED to persist quarantined safety event "
+            f"{event_type!r} (missing={sorted(missing_keys)}): {exc}. The event "
+            "was still blocked from forwarding and the operator was alerted."
+        )
+
+
 # ── Telegram getUpdates offset persistence (NTI-073: replay protection) ─────
 
 def read_update_offset(**_legacy) -> int:
