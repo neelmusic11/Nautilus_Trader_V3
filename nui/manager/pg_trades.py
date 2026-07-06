@@ -222,14 +222,20 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     elif direction == "sell":
         direction = "short"
 
-    entry_price = r.get("entry_price")
-    if not entry_price:
-        entry_price = r.get("entry_price_num")
+    # T-P2-03: prefer the NUMERIC(20,8) companion; fall back to the float column
+    # (self-guarding over rows not yet backfilled/dual-written). Coerce to float AT
+    # selection: a Decimal companion on one column + a float fallback on a sibling
+    # would otherwise collide downstream (stake_amount = qty * entry_price) →
+    # TypeError out of fetch_*_trades (R1 audit HIGH). The JSON boundary casts to
+    # float anyway, so no precision is lost that display would have kept.
+    entry_price = _as_float(r.get("entry_price_num"))
+    if entry_price is None:
+        entry_price = _as_float(r.get("entry_price"))
     entry_price = entry_price or 0.0
     exit_price = r.get("exit_price")
-    qty = r.get("qty")
+    qty = _as_float(r.get("qty_num"))
     if qty is None:
-        qty = r.get("qty_num")
+        qty = _as_float(r.get("qty"))
     qty = qty or 0.0
     pnl_abs = r.get("pnl_usdt")
     fee_usdt = r.get("fee_usdt") or 0.0

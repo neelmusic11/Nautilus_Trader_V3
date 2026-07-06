@@ -101,6 +101,8 @@ _CLOSE_SET = """
         venue_order_id_close = %s,
         trade_id_close       = %s,
         closing_order_id     = %s,
+        exit_price_num       = %s,
+        pnl_usdt_num         = %s,
         status               = 'closed'
 """
 
@@ -282,9 +284,11 @@ class PgTradeWriter:
                          entry_price, qty, entry_ts, entry_ts_ns, status,
                          nt_position_id, direction, entry_tag, stake_amount,
                          reason, fee_pct, venue_order_id, trade_id,
-                         opening_order_id)
+                         opening_order_id,
+                         entry_price_num, qty_num, stake_amount_num)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open',
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s)
                     ON CONFLICT (strategy_id, symbol, pos_dir)
                         WHERE status = 'open'
                     DO NOTHING
@@ -297,6 +301,9 @@ class PgTradeWriter:
                         nt_position_id,
                         direction, entry_tag, stake_amount, reason, fee_pct,
                         venue_order_id, trade_id, opening_order_id,
+                        # T-P2-03: NUMERIC(20,8) companions — same values, PG
+                        # assignment-casts float→numeric(20,8) on insert.
+                        entry_price, qty, stake_amount,
                     ),
                 )
                 row = cur.fetchone()
@@ -493,6 +500,8 @@ class PgTradeWriter:
                     exit_price, exit_ts, exit_time_ns, pnl_pct, pnl_abs,
                     hold_bars, hold_hours, exit_reason,
                     venue_order_id_close, trade_id_close, closing_order_id,
+                    # T-P2-03: NUMERIC(20,8) companions (exit_price_num, pnl_usdt_num)
+                    exit_price, pnl_abs,
                 )
                 if nt_position_id:
                     cur.execute(
@@ -585,14 +594,17 @@ class PgTradeWriter:
                     cur.execute(
                         """
                         UPDATE live_trades
-                           SET current_price = %s,
-                               upnl_usdt     = %s,
-                               last_price_ts = %s
+                           SET current_price     = %s,
+                               upnl_usdt         = %s,
+                               current_price_num = %s,
+                               upnl_usdt_num     = %s,
+                               last_price_ts     = %s
                          WHERE strategy_id    = %s
                            AND nt_position_id = %s
                            AND status         = 'open'
                         """,
-                        (current_price, upnl_usdt, now_ts,
+                        # T-P2-03: current_price/upnl_usdt _num companions (float→numeric).
+                        (current_price, upnl_usdt, current_price, upnl_usdt, now_ts,
                          self._strategy_id, nt_pid),
                     )
                     if cur.rowcount > 0:
@@ -616,17 +628,20 @@ class PgTradeWriter:
                     cur.execute(
                         """
                         UPDATE live_trades
-                           SET nt_position_id = %s,
-                               current_price  = %s,
-                               upnl_usdt      = %s,
-                               last_price_ts  = %s
+                           SET nt_position_id    = %s,
+                               current_price     = %s,
+                               upnl_usdt         = %s,
+                               current_price_num = %s,
+                               upnl_usdt_num     = %s,
+                               last_price_ts     = %s
                          WHERE strategy_id    = %s
                            AND symbol         = %s
                            AND pos_dir        = %s
                            AND status         = 'open'
                            AND nt_position_id IS NULL
                         """,
-                        (nt_pid, current_price, upnl_usdt, now_ts,
+                        # T-P2-03: current_price/upnl_usdt _num companions.
+                        (nt_pid, current_price, upnl_usdt, current_price, upnl_usdt, now_ts,
                          self._strategy_id, logical_symbol, pos_dir),
                     )
             self._conn.commit()

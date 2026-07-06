@@ -304,7 +304,11 @@ def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
         "SELECT strategy_id, "
         "COUNT(*) AS n_total, "
         "COUNT(pnl_usdt) AS n_non_null, "
-        "COALESCE(SUM(pnl_usdt), 0.0) AS total_pnl_usdt "
+        # T-P2-03: aggregate the NUMERIC(20,8) companion so the kill-switch
+        # daily-loss decision sum is exact; COALESCE(pnl_usdt_num, pnl_usdt::numeric)
+        # self-guards rows the writer/backfill hasn't populated yet. Cast to float
+        # only at the decision boundary below (float(total_pnl_usdt)).
+        "COALESCE(SUM(COALESCE(pnl_usdt_num, pnl_usdt::numeric)), 0.0) AS total_pnl_usdt "
         "FROM live_trades "
         "WHERE status='closed' "
         "AND exit_ts >= date_trunc('day', now() at time zone 'utc') "
