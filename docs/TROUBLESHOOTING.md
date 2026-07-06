@@ -301,6 +301,20 @@ Fix:
     # If still stuck after 60 s: restart the strategy container.
 ```
 
+### `-1109` / `-1125` "invalid listen key" — many strategies on ONE Binance account
+
+```
+Cause:  Binance issues ONE user-data listenKey per ACCOUNT. Multiple strategies
+        sharing one account's API key contend for one stream (key churn →
+        -1125 INVALID_LISTEN_KEY; -1109 = BAD_ACCOUNT / "Invalid account").
+Now:    Bounded on the current fleet — one strategy per container, on demo.
+Later:  For scale / real capital isolation, run ONE Binance sub-account per
+        strategy (own key → own listenKey → isolated margin surface; ZERO NT
+        code change). Full evidence-backed design (Binance/Bybit/Coinbase) is
+        PARKED at:  docs/SUBACCOUNT_ISOLATION_REFERENCE.md
+        NOTE: sub-accounts are LIVE-ONLY (demo lacks /sapi/*) → gated on demo→live.
+```
+
 ---
 
 ## 5. Data and display issues
