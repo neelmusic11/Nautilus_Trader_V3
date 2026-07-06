@@ -959,3 +959,82 @@ def test_units_bug_logs_once(caplog):
         f"expected exactly 1 units-bug WARN log, got {len(warn_records)}"
     )
     formatter._LOGGED_ONCE.discard("fmt_trade_exit_pnl_out_of_range")
+
+
+# ── Group 16 — Consolidated bridge exit (2026-07-06 trade-notify dedup) ───
+#
+# After the dedup, the NS bridge is the SINGLE TRADE_EXIT producer. Its
+# payload is NT-native (realized_return + duration_ns) ENRICHED with the
+# display fields the retired PG trigger used to supply (direction +
+# entry/exit price + reason), carried under the CANONICAL strategy_id
+# (matches strategies.id) rather than the NT-core StrategyId form that
+# rendered as a raw id. These tests lock that the single message stays as
+# rich as the old trigger message and names resolve correctly.
+
+
+def _enriched_bridge_exit_payload(**overrides) -> dict:
+    base = {
+        "strategy_id":     "s8_elliotv5ho_5m_binance_nt",  # canonical form
+        "instrument_id":   "CHZUSDT-PERP.BINANCE",
+        "position_id":     "P-S8-001",
+        "direction":       "short",
+        "entry_price":     0.0821,
+        "exit_price":      0.0798,
+        "reason":          "stop",
+        "realized_pnl":    "-2.30 USDT",
+        "realized_return": -0.028,                # -2.80%
+        "duration_ns":     5_400_000_000_000,     # 1h 30m
+        "mode":            "live",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_enriched_bridge_exit_renders_direction_price_reason():
+    """The consolidated exit message carries direction, entry/exit price,
+    reason, signed PnL and human-readable hold — nothing lost vs the old
+    dual-producer message."""
+    import formatter
+    msg = formatter._fmt_trade_exit(_enriched_bridge_exit_payload())
+    assert "SHORT" in msg, msg
+    assert "<code>CHZUSDT-PERP</code>" in msg, msg
+    assert "Entry: 0.0821" in msg, msg
+    assert "Exit: 0.0798" in msg, msg
+    assert "Reason: stop" in msg, msg
+    assert "-2.80%" in msg, msg
+    assert "Held: 1h 30m" in msg, msg
+    assert msg.startswith("[FAIL]"), msg
+
+
+def test_enriched_bridge_exit_carries_canonical_strategy_id():
+    """The consolidated exit uses the canonical strategy_id (matches
+    strategies.id → resolve_name), never the NT-core StrategyId form
+    (e.g. ElliotV5HO_NT-000) that fell back to a raw id on Telegram.
+    Without the NUI DB the resolver echoes the id itself, so the contract
+    locked here is *which id form is carried*."""
+    import formatter
+    msg = formatter._fmt_trade_exit(_enriched_bridge_exit_payload())
+    assert "s8_elliotv5ho_5m_binance_nt" in msg, msg
+    assert "ElliotV5HO_NT-000" not in msg, msg
+
+
+def test_enriched_bridge_exit_omits_reason_when_generic_suppressed():
+    """The bridge suppresses the generic 'Position closed' fallback before
+    emitting, so a payload without a meaningful reason renders no Reason
+    line (mirrors the old trigger, which omitted empty reasons)."""
+    import formatter
+    p = _enriched_bridge_exit_payload(reason=None)
+    msg = formatter._fmt_trade_exit(p)
+    assert "Reason:" not in msg, msg
+
+
+def test_enriched_bridge_exit_null_pnl_still_neutral():
+    """NS4DCA-style NULL realized_return keeps the neutral icon + unknown
+    label even with the enriched display fields present."""
+    import formatter
+    p = _enriched_bridge_exit_payload(realized_return=None, realized_pnl=None)
+    msg = formatter._fmt_trade_exit(p)
+    assert "PnL: <b>unknown</b>" in msg, msg
+    assert "[EXIT]" in msg.splitlines()[0], msg
+    # Display fields still render — only the PnL is unknown.
+    assert "Entry: 0.0821" in msg, msg

@@ -529,7 +529,13 @@ def _fmt_trade_exit(d: dict) -> str:
     else:
         price_part = ""
 
-    reason = _esc(d.get("reason", ""))
+    # `or ""` (matching _fmt_instrument_alert / _fmt_reconciliation_alert):
+    # a producer may send an explicit reason=None (key present, value null).
+    # The old PG trigger always coalesced to '', so this never surfaced; the
+    # consolidated bridge exit sends None when there is no meaningful reason.
+    # Without the guard, None would render the misleading "Reason: None" line
+    # — the same no-default discipline the rest of this formatter enforces.
+    reason = _esc(d.get("reason") or "")
     reason_part = f"   Reason: {reason}" if reason else ""
 
     # Icon: neutral when PnL unknown; sign-driven otherwise.

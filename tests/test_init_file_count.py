@@ -83,7 +83,14 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # (comment above documents it) but EXPECTED_COUNT was not bumped in that commit,
 # leaving this gate AND test_initdb_replay red on main. 49 = the true sealed,
 # drift-green init set.
-EXPECTED_COUNT = 49
+# 2026-07-06 (Telegram trade-notify dedup): +1 → 50. Added
+# 52_drop_trade_notify_triggers.sql (retires the duplicate live_trades
+# TRADE_ENTRY/TRADE_EXIT triggers so the NS bridge is the single notification
+# producer — 4 Telegram messages/trade → 2; idempotent DROP, replay-safe on fresh
+# initdb. Numbered 52 because 50/51 are already taken on main by the two 50_*
+# files + 51_order_events_tags.sql). Apply is operator-gated (sequence after the
+# NS bridge deploy).
+EXPECTED_COUNT = 50
 
 
 def test_init_file_count_matches_expected() -> None:
