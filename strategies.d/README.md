@@ -10,9 +10,33 @@ that you, the operator, plug in here.
 ## Directory contract
 
 - `*.yml` files in this directory **are gitignored** by default — they're operator-specific.
+- `ns4dca-ctl.yml` is the one committed exception: it ships the maintained
+  S11 ns4dca overlay and expects `STRATEGIES_DIR` to point at a clone of
+  `https://github.com/neelmusic11/Nautilus_Strategies`.
 - This `README.md` is committed.
 - An empty `_TEMPLATE_DO_NOT_RUN.yml.example` may be added as a copy-paste starter
   (see [examples/strategies/](../examples/strategies/) once Section S3 lands).
+
+## Shipped ns4dca CTL overlay
+
+The repository includes `strategies.d/ns4dca-ctl.yml` so a fresh machine can run
+the maintained S11 spot strategy without recreating the compose overlay by hand.
+
+Minimum setup:
+
+```bash
+git clone https://github.com/neelmusic11/Nautilus_Trader_V3.git NT-V3
+git clone https://github.com/neelmusic11/Nautilus_Strategies.git Nautilus_Strategies
+cd NT-V3
+./scripts/init-secrets.sh
+printf 'STRATEGIES_DIR=%s\n' "$(cd ../Nautilus_Strategies/strategies && pwd)" >> .env
+./scripts/install-from-release.sh
+```
+
+The overlay mounts `pg_marketdata_dsn` and sets
+`PG_MARKETDATA_DSN_FILE=/run/secrets/pg_marketdata_dsn`, which lets S11 load the
+data-updater's historical BTC and pair candles on every restart. Keep custom
+strategy overlays in separate ignored `strategies.d/*.yml` files.
 
 ## Adding a new strategy — minimum viable overlay
 

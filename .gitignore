@@ -13,6 +13,7 @@ secrets/.pgpass*
 # operator overlays are not.
 strategies.d/*.yml
 !strategies.d/*.yml.example
+!strategies.d/ns4dca-ctl.yml
 
 # ── Local working / session docs (not part of the shipped manual) ────────────
 # v2 hardening engagement (2026-07-03): SESSION_STATE/OPEN_QUESTIONS/INTEGRATION_CHECKLIST

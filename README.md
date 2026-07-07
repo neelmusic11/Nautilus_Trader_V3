@@ -132,6 +132,21 @@ echo 'STRATEGIES_DIR=/abs/path/to/your/strategies' >> .env
 The platform/strategy contract, sample overlay, and lifecycle commands are
 in [strategies.d/README.md](strategies.d/README.md).
 
+### Running the shipped ns4dca CTL overlay
+
+This repo also ships the maintained `strategies.d/ns4dca-ctl.yml` overlay for
+the S11 ns4dca spot strategy. To use it on a fresh machine, clone the strategy
+repo next to this one and set `STRATEGIES_DIR` to its `strategies/` directory:
+
+```bash
+git clone https://github.com/neelmusic11/Nautilus_Strategies.git Nautilus_Strategies
+echo "STRATEGIES_DIR=$(pwd)/../Nautilus_Strategies/strategies" >> .env
+./scripts/start.sh
+```
+
+The first data-updater boot seeds historical candles automatically. S11 will
+load BTC 1h, pair 1h, and 5m warmup data from the marketdata DSN at restart.
+
 ## Requirements
 
 | Requirement | Minimum |
