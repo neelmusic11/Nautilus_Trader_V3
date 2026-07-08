@@ -46,6 +46,7 @@ def test_check_commands_claims_atomically_with_returning():
     body = _check_commands_body()
     assert "UPDATE nui_commands" in body
     assert "status = 'pending'" in body or "status='pending'" in body
+    assert "lifecycle_state='claimed'" in body
     assert "RETURNING" in body, "check_commands must claim via UPDATE ... RETURNING"
 
 

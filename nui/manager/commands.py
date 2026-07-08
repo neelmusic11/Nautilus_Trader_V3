@@ -553,7 +553,10 @@ def _run_command_reaper() -> None:
                 # Mark permanently failed after max retries
                 cur_failed = db.execute(
                     """UPDATE nui_commands
-                       SET status='failed', completed_at=?, error_detail='max_retries_exceeded'
+                       SET status='failed',
+                           lifecycle_state='failed',
+                           completed_at=?,
+                           error_detail='max_retries_exceeded'
                        WHERE status='processing'
                          AND lease_expires_ts < ?
                          AND retry_count >= ?""",
@@ -595,7 +598,9 @@ def _run_command_reaper() -> None:
                 ]
                 cur_stale = db.execute(
                     """UPDATE nui_commands
-                       SET status='failed', completed_at=?,
+                       SET status='failed',
+                           lifecycle_state='failed',
+                           completed_at=?,
                            error_detail='no_consumer_claimed_timeout'
                        WHERE status='pending' AND issued_at < ?""",
                     (now, now - STALE_PENDING_SECS),

@@ -36,7 +36,7 @@ from typing import Optional
 
 import psycopg2.extras
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 
 from nui.manager._http_errors import http_error
@@ -131,10 +131,10 @@ def _require_authed_local(
     return _impl(credentials=credentials, session_token=session_token)
 
 
-def _require_csrf_token_local() -> None:
+def _require_csrf_token_local(request: Request) -> None:
     """Late-bound CSRF Depends wrapper — same pattern as _require_authed_local."""
     from nui.manager.manager import require_csrf_token
-    return require_csrf_token()
+    return require_csrf_token(request)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ Gates:
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 import sys
 import types
@@ -111,6 +112,20 @@ def test_router_uses_late_binding_pattern() -> None:
                 f"circular import. Move the import inside the handler function "
                 f"body via `from nui.manager import manager as _mgr`."
             )
+
+
+def test_failed_entries_dismiss_csrf_dependency_accepts_request() -> None:
+    """FastAPI must be able to inject Request into the CSRF wrapper.
+
+    A no-arg wrapper causes POST /reports/failed-entries/dismiss to 500 with
+    `require_csrf_token() missing 1 required positional argument: 'request'`.
+    """
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from nui.manager.routers import reports
+
+    sig = inspect.signature(reports._require_csrf_token_local)
+    assert "request" in sig.parameters
 
 
 # -- Gate 5: router include wired in manager.py --------------------------

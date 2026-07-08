@@ -90,6 +90,23 @@ def _client_conn(conn):
     return c
 
 
+def test_complete_command_writes_terminal_lifecycle_state() -> None:
+    c = _client()
+
+    c.complete_command(7, success=True, lease_id="lease-1")
+    sql, params = c._fake.calls[0]
+    assert "lifecycle_state" in sql
+    assert params[0] == "done"
+    assert params[1] == "completed"
+
+    c = _client()
+    c.complete_command(8, success=False, error="boom")
+    sql, params = c._fake.calls[0]
+    assert "lifecycle_state" in sql
+    assert params[0] == "failed"
+    assert params[1] == "failed"
+
+
 # ── resolve_force_exit_targets ──────────────────────────────────────────────
 def test_resolve_all_returns_open_position_ids():
     # No actor on this client → the universal-fix cache resolution is a no-op and

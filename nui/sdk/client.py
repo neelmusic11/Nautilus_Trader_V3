@@ -1328,7 +1328,10 @@ class NautilusUIClient:
                 # restart-overlap double-claim within the SDK's own polling.
                 rows = conn.execute("""
                     UPDATE nui_commands
-                       SET status='processing', acked_at=?, lease_expires_ts=?,
+                       SET status='processing',
+                           lifecycle_state='claimed',
+                           acked_at=?,
+                           lease_expires_ts=?,
                            lease_id=substring(replace(gen_random_uuid()::text, '-', '') FROM 1 FOR 16)
                      WHERE strategy_id = ? AND status = 'pending'
                        -- I-2 (2026-06-24): lower(command) so an un-normalized
@@ -1381,14 +1384,15 @@ class NautilusUIClient:
         the manager reaper will reset expired leases back to PENDING.
         """
         status = "done" if success else "failed"
+        lifecycle_state = "completed" if success else "failed"
         try:
             with self._lock:
                 conn = self._conn()
                 if lease_id is not None:
                     cur = conn.execute(
-                        "UPDATE nui_commands SET status=?, completed_at=?, error_detail=? "
+                        "UPDATE nui_commands SET status=?, lifecycle_state=?, completed_at=?, error_detail=? "
                         "WHERE id=? AND lease_id=?",
-                        (status, time.time(), error or None, command_id, lease_id),
+                        (status, lifecycle_state, time.time(), error or None, command_id, lease_id),
                     )
                     if cur.rowcount == 0:
                         _log.warning(
@@ -1399,8 +1403,8 @@ class NautilusUIClient:
                         return
                 else:
                     conn.execute(
-                        "UPDATE nui_commands SET status=?, completed_at=?, error_detail=? WHERE id=?",
-                        (status, time.time(), error or None, command_id),
+                        "UPDATE nui_commands SET status=?, lifecycle_state=?, completed_at=?, error_detail=? WHERE id=?",
+                        (status, lifecycle_state, time.time(), error or None, command_id),
                     )
                 # Audit-log rows are historical records, NOT mutable state —
                 # cmd_received reflects "pending at receipt", web_ui reflects
