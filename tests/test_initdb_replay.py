@@ -238,3 +238,24 @@ def test_alembic_upgrades_to_head_on_fresh_initdb(fresh_initdb_container) -> Non
     assert version == head, (
         f"alembic_version is {version!r} after upgrade head, expected {head!r}."
     )
+
+    # T-P2-04 (behavioral column-type gate): after `alembic upgrade head` the five
+    # operational money columns must actually be numeric(20,8). This asserts the real
+    # post-migration schema (not the migration source text), closing the audit's H2 gap —
+    # the migration-content test is a substring check; THIS proves 004 does what it claims.
+    for tbl, col in (
+        ("risk_state", "peak_equity"),
+        ("strategies", "initial_equity"),
+        ("strategies", "equity_peak"),
+        ("equity_snapshots", "equity"),
+        ("equity_snapshots", "open_pnl"),
+    ):
+        typ = _psql(
+            name,
+            "SELECT data_type||'/'||numeric_precision||'/'||numeric_scale "
+            "FROM information_schema.columns "
+            f"WHERE table_name='{tbl}' AND column_name='{col}';",
+        )
+        assert typ == "numeric/20/8", (
+            f"{tbl}.{col} must be numeric(20,8) after migration 004 (T-P2-04); got {typ!r}"
+        )

@@ -23,10 +23,27 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import threading
 import time
 from collections import deque
+from decimal import Decimal
 from typing import AsyncGenerator, Optional
+
+
+def _sse_json_default(o):
+    """json.dumps default= for the SSE sinks. T-P2-04: after migration 004 the
+    equity_snapshots money columns are NUMERIC → psycopg2 returns Decimal, which stdlib
+    json.dumps cannot serialize (it would raise TypeError out of the live generator and
+    kill the client's entire event stream). Coerce Decimal→float here so every broadcast
+    payload is serializable regardless of its DB column types. A non-finite Decimal
+    (NaN/±Inf) becomes null rather than the non-standard `NaN`/`Infinity` JSON tokens that
+    strict EventSource clients reject (R2 L-1 hardening; not reachable in practice — NUMERIC
+    rejects Infinity and report_equity refuses non-finite writes — but belt-and-suspenders)."""
+    if isinstance(o, Decimal):
+        f = float(o)
+        return f if math.isfinite(f) else None
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 from fastapi import Request
 
@@ -161,7 +178,7 @@ async def sse_generator(
                     event_type = str(m.get("type") or "message")
                     data_obj = m.get("payload", m)
                     client_info["sent"] += 1
-                    yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
+                    yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj, default=_sse_json_default)}\n\n"
             except (ValueError, TypeError):
                 pass
 
@@ -194,7 +211,7 @@ async def sse_generator(
             event_type = str(msg.get("type") or "message")
             data_obj = msg.get("payload", msg)
             client_info["sent"] += 1
-            yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj)}\n\n"
+            yield f"id: {eid}\nevent: {event_type}\ndata: {json.dumps(data_obj, default=_sse_json_default)}\n\n"
     finally:
         with _sse_lock:
             _sse_queues[:] = [(c, b) for (c, b) in _sse_queues if c is not crit_q]
