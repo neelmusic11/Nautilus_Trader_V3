@@ -23,6 +23,7 @@ Minimal usage:
 # A3.T3: import-tolerance-allowlist:multi-topology-sdk — `.dsn`/`.order_sizing`/`.liveness` three-form fallbacks (13+ sites) per feedback_sdk_relative_import_topology.md
 
 import os
+import math
 import time
 import json
 import logging
@@ -1132,6 +1133,18 @@ class NautilusUIClient:
         captures via NT cache.realized_pnl) are NOT double-counted.
         """
         equity = float(equity) + self._pre_session_realized_pnl
+        # T-P2-04: equity + open_pnl are NUMERIC(20,8) post-migration 004, which REJECTS
+        # Infinity (and NaN is a meaningless equity/PnL). A non-finite value would raise
+        # `cannot convert infinity to numeric` on INSERT and fail the whole txn (the UPDATE
+        # rolls back with it → equity curve stalls → kill-switch reads stale equity). Fail
+        # closed: skip this snapshot with a loud warning rather than poison the write path.
+        if not (math.isfinite(equity) and math.isfinite(open_pnl)):
+            _log.warning(
+                "report_equity: non-finite equity=%r / open_pnl=%r for %s — snapshot "
+                "SKIPPED (would abort the NUMERIC INSERT). Investigate the equity/PnL calc.",
+                equity, open_pnl, self.strategy_id,
+            )
+            return
         now = time.time()
         now_ns = int(now * 1_000_000_000)
         with self._lock:
@@ -1148,12 +1161,15 @@ class NautilusUIClient:
             #
             # PG-COMPAT 2026-04-26: previous SQL used SQLite's row-wise
             # MAX(a, b) and floated the equity arg directly — both wrong on
-            # Postgres. PG's MAX is aggregate-only (use GREATEST), and
-            # equity_peak is NUMERIC so a plain float param raised
-            # `function max(double precision, numeric) does not exist`. Result:
-            # every report_equity() call silently failed across all strategies,
-            # equity_snapshots got the INSERT but the UPDATE rolled back the
-            # whole txn — net zero rows in equity_snapshots and nui_logs.
+            # Postgres. PG's MAX is aggregate-only (use GREATEST). The explicit
+            # CAST(? AS NUMERIC) on both operands keeps GREATEST well-typed
+            # regardless of the column's storage type. (T-P2-04 / migration 004:
+            # equity_peak is now genuinely NUMERIC(20,8), not double precision;
+            # the CAST remains correct and harmless — no change required here.)
+            # Before the CAST, a plain float param raised
+            # `function max(double precision, numeric) does not exist`, so every
+            # report_equity() silently failed: equity_snapshots got the INSERT but
+            # the UPDATE rolled back the whole txn — net zero rows.
             conn.execute("""
                 UPDATE strategies
                    SET equity_peak    = GREATEST(COALESCE(equity_peak, CAST(? AS NUMERIC)), CAST(? AS NUMERIC)),

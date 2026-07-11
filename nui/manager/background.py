@@ -20,6 +20,7 @@ import json
 import logging
 import threading
 import time
+from decimal import Decimal
 
 log = logging.getLogger("nautilus_ui")
 
@@ -118,7 +119,14 @@ def _db_change_broadcaster() -> None:
                     (_last_equity_id,),
                 ).fetchall()
                 for e in new_equity:
-                    _mgr._broadcast_sse("equity_update", dict(e))
+                    # T-P2-04: equity_snapshots money columns (equity, open_pnl) are
+                    # NUMERIC post-migration 004 → psycopg2 returns Decimal. Launder to
+                    # float before broadcast so the SSE payload is JSON-serializable and
+                    # any in-memory consumer sees floats (the sse_state json.dumps also
+                    # has a Decimal default= as a second line of defence).
+                    row = {k: (float(v) if isinstance(v, Decimal) else v)
+                           for k, v in dict(e).items()}
+                    _mgr._broadcast_sse("equity_update", row)
                     _last_equity_id = e["id"]
 
                 _mgr._last_pg_poll_ok_ts = time.time()

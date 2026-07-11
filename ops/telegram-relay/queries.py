@@ -330,7 +330,12 @@ def get_nui_equity(**_legacy) -> dict[str, float]:
                     """
                 )
                 for r in cur.fetchall():
-                    out[r["strategy_id"]] = round(r["equity"] or 0.0, 2)
+                    # T-P2-04: equity is NUMERIC(20,8) post-migration 004 → psycopg2
+                    # returns Decimal. Launder to float at this read boundary so the
+                    # dict[str, float] contract holds and downstream ratio/threshold
+                    # arithmetic never hits Decimal - float.
+                    eq = r["equity"]
+                    out[r["strategy_id"]] = round(float(eq), 2) if eq is not None else 0.0
     except Exception as exc:
         log.debug(f"[queries] nui_equity error: {exc}")
     return out
@@ -366,7 +371,16 @@ def get_nui_equity_with_peak(**_legacy) -> dict[str, tuple[float, float | None]]
                     """
                 )
                 for r in cur.fetchall():
-                    out[r["id"]] = (round(r["equity"] or 0.0, 2), r["equity_peak"])
+                    # T-P2-04: equity + equity_peak are NUMERIC(20,8) post-migration 004
+                    # → Decimal from psycopg2. Launder both to float here so the
+                    # kill-switch drawdown daemon (the consumer) never mixes Decimal with
+                    # the float thresholds it compares against.
+                    eq = r["equity"]
+                    pk = r["equity_peak"]
+                    out[r["id"]] = (
+                        round(float(eq), 2) if eq is not None else 0.0,
+                        float(pk) if pk is not None else None,
+                    )
     except Exception as exc:
         log.debug(f"[queries] nui_equity_with_peak error: {exc}")
     return out
@@ -392,10 +406,21 @@ def get_nui_capital_state(**_legacy) -> dict[str, dict]:
                     """
                 )
                 for r in cur.fetchall():
+                    # T-P2-04: equity / equity_peak / initial_equity are NUMERIC(20,8)
+                    # post-migration 004 → Decimal from psycopg2. Launder all three to
+                    # float at this boundary. The kill-switch drawdown daemon
+                    # (kill_switch_daemon.py:493-568) computes (equity - peak)/peak,
+                    # (equity - initial)/initial, peak/initial against float thresholds —
+                    # a raw Decimal here would raise Decimal - float on the first cycle
+                    # after the column flips. Drawdown is a ratio/threshold, not a summed
+                    # money value, so a float boundary is the correct (and existing) design.
+                    eq = r["equity"]
+                    pk = r["equity_peak"]
+                    ie = r["initial_equity"]
                     out[r["id"]] = {
-                        "equity":         round(r["equity"] or 0.0, 2),
-                        "peak":           r["equity_peak"],
-                        "initial_equity": r["initial_equity"],
+                        "equity":         round(float(eq), 2) if eq is not None else 0.0,
+                        "peak":           float(pk) if pk is not None else None,
+                        "initial_equity": float(ie) if ie is not None else None,
                         "peak_seeded_at": r["peak_seeded_at"],
                     }
     except Exception as exc:
