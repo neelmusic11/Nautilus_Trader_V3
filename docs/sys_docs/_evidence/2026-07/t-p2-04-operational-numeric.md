@@ -78,3 +78,33 @@ Deploy ordering (code+schema atomic, mirrors 003):
 
 Rollback is symmetric: `alembic downgrade` only with the numeric-aware relay code reverted in
 the same window.
+
+## LIVE APPLY — DONE 2026-07-11 (~05:48Z migration, fleet healthy ~06:13Z)
+
+Merged to main (NT-V3 #119 `6da809a`, NS #83 `65504d0`). Rolled both bind-mount checkouts to
+merged main; rebuilt `nt-v3-manager:latest` + `nt-v3-telegram-relay:latest` (004 baked into
+manager; fixed queries.py/kill_switch baked into relay), rollback-tagged `:pre-t-p2-04-rollback`.
+
+Window: forensic BEFORE (5 cols all `double precision`, alembic 003, equity_snapshots 47,144
+rows) → stopped 6 runners + relay + manager → drain-check (0 non-idle, 0 idle-in-tx) → **C2
+pre-ALTER NaN/Inf rescan = 0 on all 5 cols** → `alembic upgrade head` (003→004) via one-off
+manager container → confirm `alembic_version=004_operational_money_numeric` → recreate manager
+(boot-gate PASS: `[alembic] DB head matches expected: 004_operational_money_numeric`, healthz
+200) + relay → rate-aware sequential runner restart.
+
+VERIFIED:
+- All 5 columns `numeric(20,8)` live (information_schema).
+- **NUMERIC writer path live** — 5 strategies wrote new `equity_snapshots` rows post-migration,
+  all clean NUMERIC (e.g. s5 999.44694954, s8 394.54598143); C2 finite-guard blocked none.
+- `strategies.equity_peak`/`initial_equity` NUMERIC; the GREATEST `CAST(? AS NUMERIC)` writer
+  (client.py:1157) works against the now-genuinely-NUMERIC column (all 6 rows clean).
+- **C1 verified: manager Decimal-serialize errors = 0** over 25 min (SSE broadcasting NUMERIC
+  equity_update rows without crash).
+- **Kill-switch: relay Decimal/type errors = 0** over full uptime (drawdown/daily-loss read
+  equity/peak/initial via the laundered queries.py boundary).
+- All 8 containers healthy (6 runners + relay + manager); dashboard healthz 200.
+- The 2 fleet-restart "TIMEOUT" flags (s4, s3) were health-poll timeouts during the internal
+  startup-throttle queue / heavy S3 preload — both reached healthy; NOT NUMERIC-related.
+
+Rollback net preserved: `nt-v3-{manager,telegram-relay}:pre-t-p2-04-rollback` +
+`alembic downgrade` (symmetric). Follow-up: T-P2-05 rebases its migration to 005 (004 taken).
