@@ -1,0 +1,26 @@
+=== row counts (verify-before-destroy: expect 0/0) ===
+queue_fill_alerts|0
+order_book_snapshots|0
+=== live alembic head (expect 005) ===
+005_timestamp_convention
+=== both tables present (to_regclass) ===
+queue_fill_alerts|order_book_snapshots
+=== grants for both tables (baseline reconcile reference) ===
+order_book_snapshots|marketdata_reader|SELECT
+order_book_snapshots|nt_trading_ops|DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+order_book_snapshots|strategy_user|INSERT,SELECT,UPDATE
+queue_fill_alerts|marketdata_reader|SELECT
+queue_fill_alerts|nt_trading_ops|DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+queue_fill_alerts|strategy_user|INSERT,SELECT,UPDATE
+=== pg_depend external refs (expect only owned pkey/seq/index) ===
+order_book_snapshots|a|
+order_book_snapshots|a|
+queue_fill_alerts|a|
+queue_fill_alerts|a|
+queue_fill_alerts|a|
+queue_fill_alerts|a|queue_fill_alerts_id_seq
+queue_fill_alerts|a|idx_queue_fill_alerts_queue
+queue_fill_alerts|a|idx_queue_fill_alerts_queue
+=== AFTER upgrade ===
+head: 007_drop_order_book_snapshots
+queue_fill_alerts/order_book_snapshots: |
