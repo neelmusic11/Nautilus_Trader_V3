@@ -347,3 +347,22 @@ def test_p2_05_no_float_epoch_timestamp_columns(fresh_initdb_container) -> None:
         "unexpected float-epoch timestamp columns remain after migration 005 "
         f"(not in the documented carve-out allowlist): {sorted(leftover)}"
     )
+
+
+# ── T-P2-11 table-removal gate (queue_fill_alerts → events) ───────────────────
+# After `alembic upgrade head`, the queue_fill_alerts table must be GONE — its
+# sole writer (NS _insert_queue_fill_alert) was repointed to
+# events(category='queue_fill_alert') and migration 006 drops the table. Runs on
+# the same fresh-initdb+alembic DB as the T-P2-13 gate. RED until 006 lands.
+def test_p2_11_queue_fill_alerts_dropped(fresh_initdb_container) -> None:
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-11 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+    assert _psql(name, "SELECT to_regclass('public.queue_fill_alerts');") == "", (
+        "queue_fill_alerts must be DROPPED by migration 006 (T-P2-11); its writer "
+        "now routes to events(category='queue_fill_alert')."
+    )
