@@ -59,6 +59,7 @@ import logging
 import os
 import time
 import uuid
+from datetime import datetime, timezone  # T-P2-05: timestamptz (issued_at + created_at/sent_at)
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -145,6 +146,9 @@ def write_command(
     canonical = normalize_command(command)
     payload_json = json.dumps(payload)
     now = time.time()
+    # T-P2-05: separate tz-dt for the issued_at timestamptz bind ONLY; float `now`
+    # stays for the idempotency-key bucket, nui_audit_log.ts + command_log writes.
+    now_dt = datetime.now(timezone.utc)
     correlation_id = uuid.uuid4().hex
     idem = compute_idempotency_key(strategy_id, canonical, payload, now)
     try:
@@ -158,7 +162,8 @@ def write_command(
                     VALUES (%s, %s, %s, %s, 'pending', 'queued', %s, %s)
                     RETURNING id
                     """,
-                    (strategy_id, canonical, payload_json, now, correlation_id, idem),
+                    # T-P2-05: timestamptz (issued_at) — now_dt bind; float now for idem/audit/cmd_log
+                    (strategy_id, canonical, payload_json, now_dt, correlation_id, idem),
                 )
                 row = cur.fetchone()
                 row_id = int(row[0]) if row else None
@@ -427,7 +432,7 @@ def write_notification_log(
     if error_msg:
         body["error_msg"] = error_msg
     payload_json = json.dumps(body)
-    now = time.time()
+    now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (created_at + sent_at)
     sent = now if state in ("sent", "failed") else None
     try:
         with _pg_conn() as conn:

@@ -20,6 +20,7 @@ import time
 import json
 import threading
 import logging
+from datetime import datetime, timezone, timedelta  # T-P2-05: timestamptz (sent_at writes + backoff cutoff)
 import urllib.request
 import urllib.parse
 
@@ -279,14 +280,23 @@ def _dispatch_loop():
                     _ensure_retry_column(conn)
                     _schema_ready = True
                 now = time.time()
+                # T-P2-05: now_dt is the tz-aware bind for the sent_at timestamptz
+                # WRITES and the backoff cutoff below; float `now` still drives
+                # _is_stale_startup_event's float math (created_at is laundered to
+                # float per-row at read, see below).
+                now_dt = datetime.now(timezone.utc)
 
+                # T-P2-05: sent_at is timestamptz post-migration 005 — the old
+                # `? - sent_at >= backoff` (float epoch − timestamptz) raises
+                # `double precision - timestamptz`. Compare sent_at against the
+                # tz-aware backoff cutoff (now - backoff) instead; equivalent logic.
                 conn.execute(
                     """UPDATE notification_events
                        SET status='pending'
                        WHERE status='failed'
                          AND (retry_count IS NULL OR retry_count < ?)
-                         AND (sent_at IS NULL OR ? - sent_at >= ?)""",
-                    (_MAX_RETRIES, now, _RETRY_BACKOFF),
+                         AND (sent_at IS NULL OR sent_at <= ?)""",
+                    (_MAX_RETRIES, now_dt - timedelta(seconds=_RETRY_BACKOFF)),
                 )
 
                 rows = conn.execute("""
@@ -306,20 +316,25 @@ def _dispatch_loop():
                     eid        = row["id"]
                     event_type = row["event_type"]
                     payload    = json.loads(row["payload"] or "{}")
+                    # T-P2-05: created_at is timestamptz post-migration 005 →
+                    # datetime; launder to float epoch for _is_stale_startup_event's
+                    # `now - float(created_at)` staleness math.
                     created_at = row["created_at"]
+                    if hasattr(created_at, "timestamp"):
+                        created_at = created_at.timestamp()
                     rc         = row["retry_count"]
 
                     if event_type in silenced:
                         conn.execute(
                             "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
-                            (now, eid),
+                            (now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                         )
                         continue
 
                     if _is_stale_startup_event(event_type, created_at, now):
                         conn.execute(
                             "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
-                            (now, eid),
+                            (now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                         )
                         continue
 
@@ -337,12 +352,12 @@ def _dispatch_loop():
                             conn.execute(
                                 "UPDATE notification_events "
                                 "SET status='failed', retry_count=?, sent_at=? WHERE id=?",
-                                (0, now, eid),
+                                (0, now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                             )
                         else:
                             conn.execute(
                                 "UPDATE notification_events SET status='skipped', sent_at=? WHERE id=?",
-                                (now, eid),
+                                (now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                             )
                         continue
 
@@ -354,7 +369,7 @@ def _dispatch_loop():
                         if delivered:
                             conn.execute(
                                 "UPDATE notification_events SET status='sent', sent_at=? WHERE id=?",
-                                (now, eid),
+                                (now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                             )
                         else:
                             log.warning(
@@ -364,14 +379,14 @@ def _dispatch_loop():
                             conn.execute(
                                 "UPDATE notification_events "
                                 "SET status='failed', retry_count=?, sent_at=? WHERE id=?",
-                                (rc + 1, now, eid),
+                                (rc + 1, now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                             )
                     except Exception as exc:
                         log.error(f"Failed to dispatch event {eid} (attempt {rc+1}/{_MAX_RETRIES}): {exc}")
                         conn.execute(
                             "UPDATE notification_events "
                             "SET status='failed', retry_count=?, sent_at=? WHERE id=?",
-                            (rc + 1, now, eid),
+                            (rc + 1, now_dt, eid),  # T-P2-05: timestamptz (sent_at)
                         )
 
                 conn.commit()

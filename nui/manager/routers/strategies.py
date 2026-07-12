@@ -98,6 +98,17 @@ router = APIRouter(prefix="/api/v1", tags=["strategies"])
 
 _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
 
+
+def _log_row(r) -> dict:
+    """T-P2-05: nui_logs.ts is timestamptz post-migration 005 → datetime; launder to
+    float epoch seconds so the v3 log panel's numeric ts handling (nt_data.js
+    _normalizeLogRow) keeps working over the /logs JSON."""
+    d = dict(r)
+    ts = d.get("ts")
+    if hasattr(ts, "timestamp"):
+        d["ts"] = ts.timestamp()
+    return d
+
 EQUITY_RANGE_MAP = {
     "1D": ("hour",  "NOW() - INTERVAL '1 day'"),
     "1W": ("day",   "NOW() - INTERVAL '7 days'"),
@@ -418,7 +429,10 @@ def get_equity(
         # Fallback to SQLite raw path when PG unavailable
         with _mgr.get_db() as db:
             rows = db.execute(
-                "SELECT ts, equity FROM equity_snapshots WHERE strategy_id=? ORDER BY ts DESC LIMIT ?",
+                # T-P2-05: equity_snapshots.ts (float-epoch) dropped by migration 005;
+                # derive the endpoint's seconds-epoch contract from ts_ns (BIGINT ns).
+                "SELECT ts_ns / 1000000000.0 AS ts, equity FROM equity_snapshots "
+                "WHERE strategy_id=? ORDER BY ts_ns DESC LIMIT ?",
                 (sid, limit)
             ).fetchall()
         return {"snapshots": list(reversed([{"ts": r["ts"], "equity": r["equity"]} for r in rows]))}
@@ -428,16 +442,18 @@ def get_equity(
         # Whitelist trunc to prevent SQL injection if EQUITY_RANGE_MAP is ever extended.
         if trunc not in {"hour", "day", "week", "month"}:
             raise HTTPException(500, "Invalid trunc value in EQUITY_RANGE_MAP")
+        # T-P2-05: equity_snapshots.ts dropped by migration 005 — derive the
+        # float-epoch instant from ts_ns (BIGINT ns) via ts_ns / 1e9.
         sql = f"""
             SELECT
               EXTRACT(EPOCH FROM
-                DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts_ns / 1000000000.0) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
               ) AS ts,
               AVG(equity) AS equity
             FROM equity_snapshots
             WHERE strategy_id = %s
-              AND TO_TIMESTAMP(ts) AT TIME ZONE 'UTC' > {cutoff}
-            GROUP BY DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+              AND TO_TIMESTAMP(ts_ns / 1000000000.0) AT TIME ZONE 'UTC' > {cutoff}
+            GROUP BY DATE_TRUNC('{trunc}', TO_TIMESTAMP(ts_ns / 1000000000.0) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
             ORDER BY 1 ASC
         """
         with _mgr._pg_conn.connection() as conn:
@@ -446,15 +462,16 @@ def get_equity(
                 rows = cur.fetchall()
         return {"snapshots": [{"ts": float(r[0]), "equity": float(r[1])} for r in rows if r[0] is not None]}
     elif range == "All":
+        # T-P2-05: ts dropped by migration 005 — derive instant from ts_ns / 1e9.
         sql = """
             SELECT
               EXTRACT(EPOCH FROM
-                DATE_TRUNC('day', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                DATE_TRUNC('day', TO_TIMESTAMP(ts_ns / 1000000000.0) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
               ) AS ts,
               AVG(equity) AS equity
             FROM equity_snapshots
             WHERE strategy_id = %s
-            GROUP BY DATE_TRUNC('day', TO_TIMESTAMP(ts) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+            GROUP BY DATE_TRUNC('day', TO_TIMESTAMP(ts_ns / 1000000000.0) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
             ORDER BY 1 ASC
         """
         with _mgr._pg_conn.connection() as conn:
@@ -467,7 +484,9 @@ def get_equity(
         with _mgr._pg_conn.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT ts, equity FROM equity_snapshots WHERE strategy_id = %s ORDER BY ts DESC LIMIT %s",
+                    # T-P2-05: ts dropped by migration 005 — seconds-epoch from ts_ns.
+                    "SELECT ts_ns / 1000000000.0 AS ts, equity FROM equity_snapshots "
+                    "WHERE strategy_id = %s ORDER BY ts_ns DESC LIMIT %s",
                     (sid, limit),
                 )
                 rows = cur.fetchall()
@@ -502,8 +521,9 @@ def get_balance(sid: str = Depends(_check_strategy_exists_local)):
     from nui.manager import manager as _mgr
     with _mgr.get_db() as db:
         snap = db.execute(
-            "SELECT equity, open_pnl, drawdown_pct, open_positions, ts "
-            "FROM equity_snapshots WHERE strategy_id=? ORDER BY ts DESC LIMIT 1",
+            # T-P2-05: ts dropped by migration 005 — seconds-epoch last_updated from ts_ns.
+            "SELECT equity, open_pnl, drawdown_pct, open_positions, ts_ns / 1000000000.0 AS ts "
+            "FROM equity_snapshots WHERE strategy_id=? ORDER BY ts_ns DESC LIMIT 1",
             (sid,)
         ).fetchone()
         s = db.execute("SELECT status, mode FROM strategies WHERE id=?", (sid,)).fetchone()
@@ -536,8 +556,9 @@ def get_comparison(_=Depends(_require_authed_local)):
             wins = summary.get("wins", 0)
             avg_pnl = (sum(pnls) / len(pnls)) if pnls else 0.0
             snap = db.execute(
+                # T-P2-05: ts dropped by migration 005 — order by ts_ns (BIGINT ns).
                 "SELECT equity, drawdown_pct FROM equity_snapshots "
-                "WHERE strategy_id=? ORDER BY ts DESC LIMIT 1", (sid,)
+                "WHERE strategy_id=? ORDER BY ts_ns DESC LIMIT 1", (sid,)
             ).fetchone()
 
             # NUI-01: annualized Sharpe from monthly returns * sqrt(12)
@@ -609,7 +630,15 @@ def get_metadata(sid: str = Depends(_check_strategy_exists_local)):
         rows = db.execute(
             "SELECT key, value, updated_at FROM metadata WHERE strategy_id=?", (sid,)
         ).fetchall()
-    return {r["key"]: {"value": r["value"], "updated_at": r["updated_at"]} for r in rows}
+    # T-P2-05: metadata.updated_at is timestamptz post-migration 005 → datetime;
+    # launder to float epoch to preserve the pre-migration numeric JSON contract.
+    return {
+        r["key"]: {
+            "value": r["value"],
+            "updated_at": r["updated_at"].timestamp() if hasattr(r["updated_at"], "timestamp") else r["updated_at"],
+        }
+        for r in rows
+    }
 
 
 @router.get("/strategies/{sid}/metadata_schema")
@@ -676,7 +705,7 @@ def get_logs_combined(
     params.extend([limit, offset])
     with _mgr.get_db() as db:
         rows = db.execute(sql, params).fetchall()
-    return {"logs": [dict(r) for r in rows], "log_count": len(rows)}
+    return {"logs": [_log_row(r) for r in rows], "log_count": len(rows)}
 
 
 @router.get("/strategies/{sid}/logs")
@@ -698,7 +727,7 @@ def get_logs(
     params.extend([limit, offset])
     with _mgr.get_db() as db:
         rows = db.execute(sql, params).fetchall()
-    return {"logs": list(reversed([dict(r) for r in rows])), "log_count": len(rows)}
+    return {"logs": list(reversed([_log_row(r) for r in rows])), "log_count": len(rows)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

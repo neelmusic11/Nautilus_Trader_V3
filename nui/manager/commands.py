@@ -18,6 +18,7 @@ import hashlib
 import uuid
 import threading
 import logging
+from datetime import datetime, timezone, timedelta  # T-P2-05: timestamptz binds/age math
 
 from fastapi import HTTPException
 
@@ -61,17 +62,20 @@ def _query_command_status_breakdown() -> dict:
             ).fetchall()
             for status, n in rows:
                 counts[str(status)] = int(n)
-            now = time.time()
+            # T-P2-05: timestamptz — MIN(issued_at)/MIN(acked_at)/issued_at now return
+            # datetime (psycopg2); use tz-aware now_dt for datetime age math + the
+            # lease_expires_ts comparison bind. now_dt - <dt> yields a timedelta.
+            now_dt = datetime.now(timezone.utc)
             row = db.execute(
                 "SELECT MIN(issued_at) FROM nui_commands WHERE status='pending'"
             ).fetchone()
             if row and row[0] is not None:
-                oldest_pending_age_s = max(0.0, now - float(row[0]))
+                oldest_pending_age_s = max(0.0, (now_dt - row[0]).total_seconds())
             row = db.execute(
                 "SELECT MIN(acked_at) FROM nui_commands WHERE status='processing'"
             ).fetchone()
             if row and row[0] is not None:
-                oldest_processing_age_s = max(0.0, now - float(row[0]))
+                oldest_processing_age_s = max(0.0, (now_dt - row[0]).total_seconds())
             # DP-30: commands stuck in PROCESSING > 120s with retries remaining
             stuck_rows = db.execute(
                 """SELECT id, strategy_id, command, issued_at, retry_count
@@ -81,14 +85,15 @@ def _query_command_status_breakdown() -> dict:
                      AND retry_count < 3
                    ORDER BY issued_at ASC
                    LIMIT 20""",
-                (now,),
+                (now_dt,),  # T-P2-05: timestamptz (lease_expires_ts < now)
             ).fetchall()
             for r in stuck_rows:
                 stuck_commands.append({
                     "id":          r[0],
                     "strategy_id": r[1],
                     "command":     r[2],
-                    "age_s":       round(max(0.0, now - float(r[3] or now)), 1),
+                    # T-P2-05: timestamptz — issued_at is datetime; timedelta age
+                    "age_s":       round(max(0.0, (now_dt - (r[3] or now_dt)).total_seconds()), 1),
                     "retry_count": r[4],
                 })
     except Exception as e:
@@ -208,6 +213,9 @@ def enqueue_command(
     canonical = normalize_command(command)
     payload = dict(payload or {})
     now = time.time()
+    # T-P2-05: separate tz-dt for the issued_at timestamptz bind ONLY; float `now`
+    # is still used for the idempotency-key window bucket + nui_audit_log.ts write.
+    now_dt = datetime.now(timezone.utc)
     idem = compute_idempotency_key(sid, canonical, payload, now)
     corr = uuid.uuid4().hex
     tgt_symbol, tgt_order, tgt_pos = _extract_targets(payload)
@@ -229,7 +237,8 @@ def enqueue_command(
                 "(strategy_id, command, payload, issued_at, status, lifecycle_state, "
                 " correlation_id, idempotency_key, target_symbol, target_order_id, target_position_id) "
                 "VALUES (?,?,?,?,'pending','queued',?,?,?,?,?)",
-                (sid, canonical, payload_json, now, corr, idem, tgt_symbol, tgt_order, tgt_pos),
+                # T-P2-05: timestamptz (issued_at) — now_dt bind; float now stays for idem/audit
+                (sid, canonical, payload_json, now_dt, corr, idem, tgt_symbol, tgt_order, tgt_pos),
             )
             cmd_id = int(cursor.lastrowid)
         except Exception as exc:
@@ -394,6 +403,9 @@ def _sweep_no_consumer(db, now: float) -> int:
     ``db`` is a manager ``PGConnection`` (``?`` placeholders). Caller owns the
     transaction (commit/rollback). Returns the number of rows transitioned.
     """
+    # T-P2-05: timestamptz — acked_at/completed_at are now datetime; derive a
+    # tz-aware now_dt from the float `now` param for the comparison bind + age math.
+    now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
     stuck_rows = db.execute(
         """SELECT id, strategy_id, target_position_ids, acked_at
            FROM nui_commands
@@ -401,14 +413,15 @@ def _sweep_no_consumer(db, now: float) -> int:
              AND lease_expires_ts IS NULL
              AND acked_at IS NOT NULL
              AND acked_at < ?""",
-        (now - PROCESSING_NO_CONSUMER_SECS,),
+        (now_dt - timedelta(seconds=PROCESSING_NO_CONSUMER_SECS),),  # T-P2-05: timestamptz (acked_at <)
     ).fetchall()
     manual_n = 0
     for srow in stuck_rows:
         cmd_id = int(srow[0])
         s_sid = str(srow[1])
         targets = list(srow[2]) if srow[2] else []
-        acked = float(srow[3]) if srow[3] is not None else now
+        # T-P2-05: acked_at is datetime (psycopg2), not float
+        acked = srow[3] if srow[3] is not None else now_dt
         still_open = targets
         if targets:
             proven = {
@@ -438,7 +451,7 @@ def _sweep_no_consumer(db, now: float) -> int:
         evidence = json.dumps({
             "stage": "no_consumer",
             "still_open_targets": still_open,
-            "age_s": round(now - acked, 1),
+            "age_s": round((now_dt - acked).total_seconds(), 1),  # T-P2-05: datetime age
         })
         # Guard on status='processing' AND lease NULL so a row the projection just
         # completed (status→done) between the SELECT and this UPDATE is left
@@ -454,7 +467,7 @@ def _sweep_no_consumer(db, now: float) -> int:
                    venue_raw=COALESCE(venue_raw, ?::jsonb)
                WHERE id=? AND status='processing'
                  AND lease_expires_ts IS NULL""",
-            (now, next_action, evidence, cmd_id),
+            (now_dt, next_action, evidence, cmd_id),  # T-P2-05: timestamptz (completed_at)
         )
         if (cur_manual.rowcount or 0) > 0:
             manual_n += 1
@@ -490,6 +503,10 @@ def _run_command_reaper() -> None:
     while True:
         time.sleep(INTERVAL)
         now = time.time()
+        # T-P2-05: tz-dt for all timestamptz binds below (lease_expires_ts/issued_at
+        # comparisons + completed_at writes); float `now` stays for last_run_ts metric
+        # and is passed to _sweep_no_consumer (which derives its own now_dt).
+        now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
         with _reaper_metrics_lock:
             _reaper_metrics["last_run_ts"] = now
         try:
@@ -503,7 +520,7 @@ def _run_command_reaper() -> None:
                            WHERE status='processing'
                              AND lease_expires_ts < ?
                              AND retry_count < ?""",
-                        (now, MAX_RETRIES),
+                        (now_dt, MAX_RETRIES),  # T-P2-05: timestamptz (lease_expires_ts <)
                     ).fetchall()
                 ]
                 reset_ids = [rid for rid, _sid in reset_rows]
@@ -514,7 +531,7 @@ def _run_command_reaper() -> None:
                            WHERE status='processing'
                              AND lease_expires_ts < ?
                              AND retry_count >= ?""",
-                        (now, MAX_RETRIES),
+                        (now_dt, MAX_RETRIES),  # T-P2-05: timestamptz (lease_expires_ts <)
                     ).fetchall()
                 ]
 
@@ -526,7 +543,7 @@ def _run_command_reaper() -> None:
                        WHERE status='processing'
                          AND lease_expires_ts < ?
                          AND retry_count < ?""",
-                    (now, MAX_RETRIES)
+                    (now_dt, MAX_RETRIES)  # T-P2-05: timestamptz (lease_expires_ts <)
                 )
                 reset_n = cur_reset.rowcount or 0
 
@@ -560,7 +577,7 @@ def _run_command_reaper() -> None:
                        WHERE status='processing'
                          AND lease_expires_ts < ?
                          AND retry_count >= ?""",
-                    (now, now, MAX_RETRIES)
+                    (now_dt, now_dt, MAX_RETRIES)  # T-P2-05: timestamptz (completed_at + lease_expires_ts <)
                 )
                 failed_n = cur_failed.rowcount or 0
 
@@ -593,7 +610,7 @@ def _run_command_reaper() -> None:
                     int(r[0]) for r in db.execute(
                         """SELECT id FROM nui_commands
                            WHERE status='pending' AND issued_at < ?""",
-                        (now - STALE_PENDING_SECS,),
+                        (now_dt - timedelta(seconds=STALE_PENDING_SECS),),  # T-P2-05: timestamptz (issued_at <)
                     ).fetchall()
                 ]
                 cur_stale = db.execute(
@@ -603,7 +620,8 @@ def _run_command_reaper() -> None:
                            completed_at=?,
                            error_detail='no_consumer_claimed_timeout'
                        WHERE status='pending' AND issued_at < ?""",
-                    (now, now - STALE_PENDING_SECS),
+                    # T-P2-05: timestamptz (completed_at + issued_at <)
+                    (now_dt, now_dt - timedelta(seconds=STALE_PENDING_SECS)),
                 )
                 stale_n = cur_stale.rowcount or 0
 

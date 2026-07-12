@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timezone  # T-P2-05: timestamptz (pair_locks.created_at + metadata.updated_at)
 from typing import Annotated, Optional
 
 import psycopg2.extras
@@ -354,7 +355,8 @@ def add_lock(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], body:
         db.execute(
             "INSERT INTO pair_locks (strategy_id, pair, locked_until, reason, side, created_at) "
             "VALUES (?,?,?,?,?,?)",
-            (sid, pair, body.until, body.reason, body.side, time.time())
+            # T-P2-05: timestamptz (pair_locks.created_at); locked_until stays as-is
+            (sid, pair, body.until, body.reason, body.side, datetime.now(timezone.utc))
         )
         db.commit()
     _queue_command(sid, "add_lock", {"pair": pair, "until": body.until,
@@ -411,7 +413,8 @@ def set_notification_config(body: NotificationConfigRequest, _=Depends(_require_
             db.execute(
                 "INSERT INTO metadata (strategy_id, key, value, updated_at) VALUES ('__system__',?,?,?) "
                 "ON CONFLICT(strategy_id, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-                (f"notify_{event_type}", str(enabled).lower(), time.time())
+                # T-P2-05: timestamptz (metadata.updated_at)
+                (f"notify_{event_type}", str(enabled).lower(), datetime.now(timezone.utc))
             )
         db.commit()
     return {"status": "updated", "config": body.root}
@@ -449,13 +452,18 @@ def get_notification_feed(
             payload = json.loads(r["payload"]) if r["payload"] else {}
         except Exception:
             payload = {"raw": r["payload"]}
+        # T-P2-05: notification_events.created_at/sent_at are timestamptz
+        # post-migration 005 → datetime; launder to float epoch seconds to keep the
+        # numeric JSON contract the v3 UI notif feed expects (nt_data.js _num()).
+        _ca = r["created_at"]
+        _sa = r["sent_at"]
         result.append({
             "id":          r["id"],
             "strategy_id": r["strategy_id"],
             "event_type":  r["event_type"],
             "payload":     payload,
-            "created_at":  r["created_at"],
-            "sent_at":     r["sent_at"],
+            "created_at":  _ca.timestamp() if hasattr(_ca, "timestamp") else _ca,
+            "sent_at":     _sa.timestamp() if hasattr(_sa, "timestamp") else _sa,
             "status":      r["status"],
         })
     return result

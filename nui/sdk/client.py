@@ -29,7 +29,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta  # T-P2-05: timedelta for lease_expires_ts
 from dataclasses import dataclass, field
 from typing import Optional, Any, Callable
 
@@ -441,7 +441,7 @@ class NautilusUIClient:
             (existing peak untouched).
         """
         cfg_initial = float(self.initial_equity) if self.initial_equity is not None else None
-        now = time.time()
+        now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (registered_at + last_heartbeat)
         with self._lock:
             conn = self._conn()
             config_changed = self._reconcile_equity_peak(conn, cfg_initial)
@@ -633,7 +633,8 @@ class NautilusUIClient:
         """
         self._exec(
             "UPDATE strategies SET status=?, last_heartbeat=? WHERE id=?",
-            (status, time.time(), self.strategy_id)
+            # T-P2-05: timestamptz (last_heartbeat)
+            (status, datetime.now(timezone.utc), self.strategy_id)
         )
         self._maybe_report_account_state()
 
@@ -644,7 +645,8 @@ class NautilusUIClient:
         """
         self._exec(
             "UPDATE strategies SET last_data_ts=? WHERE id=?",
-            (self._coerce_unix_ts(ts), self.strategy_id)
+            # T-P2-05: timestamptz (last_data_ts) — coerce caller epoch → tz-aware dt
+            (datetime.fromtimestamp(self._coerce_unix_ts(ts), tz=timezone.utc), self.strategy_id)
         )
 
     def poll(
@@ -883,7 +885,8 @@ class NautilusUIClient:
             conn = self._conn()
             conn.execute(
                 "INSERT INTO nui_logs (strategy_id, ts, level, message) VALUES (?,?,?,?)",
-                (self.strategy_id, time.time(), level.upper(), message)
+                # T-P2-05: timestamptz (nui_logs.ts)
+                (self.strategy_id, datetime.now(timezone.utc), level.upper(), message)
             )
             self._log_write_count += 1
             if self._log_write_count % 100 == 0:
@@ -1149,11 +1152,16 @@ class NautilusUIClient:
         now_ns = int(now * 1_000_000_000)
         with self._lock:
             conn = self._conn()
+            # T-P2-05: equity_snapshots.ts (float-epoch) is DROPPED by migration 005;
+            # ts_ns (BIGINT ns-epoch) is the sole time column. Writing the old `ts`
+            # column would raise `column "ts" ... does not exist` post-migration and
+            # abort the whole txn (the exact net-zero-rows failure the comment below
+            # describes). Write ts_ns only.
             conn.execute("""
                 INSERT INTO equity_snapshots
-                    (strategy_id, ts, ts_ns, equity, open_pnl, drawdown_pct, open_positions)
-                VALUES (?,?,?,?,?,?,?)
-            """, (self.strategy_id, now, now_ns, equity, open_pnl, drawdown_pct, open_positions))
+                    (strategy_id, ts_ns, equity, open_pnl, drawdown_pct, open_positions)
+                VALUES (?,?,?,?,?,?)
+            """, (self.strategy_id, now_ns, equity, open_pnl, drawdown_pct, open_positions))
             # Atomically update high-water mark on strategies row.
             # If equity_peak is NULL (first boot or post-reconcile reset), this
             # call seeds the peak and stamps peak_seeded_at so the kill switch
@@ -1170,12 +1178,14 @@ class NautilusUIClient:
             # `function max(double precision, numeric) does not exist`, so every
             # report_equity() silently failed: equity_snapshots got the INSERT but
             # the UPDATE rolled back the whole txn — net zero rows.
+            # T-P2-05: timestamptz (peak_seeded_at) — the bind below is a tz-aware
+            # datetime; the float `now`/`now_ns` above still feed equity_snapshots.ts_ns.
             conn.execute("""
                 UPDATE strategies
                    SET equity_peak    = GREATEST(COALESCE(equity_peak, CAST(? AS NUMERIC)), CAST(? AS NUMERIC)),
                        peak_seeded_at = COALESCE(peak_seeded_at, ?)
                  WHERE id = ?
-            """, (equity, equity, now, self.strategy_id))
+            """, (equity, equity, datetime.now(timezone.utc), self.strategy_id))
             conn.commit()
 
     # ── Metadata ─────────────────────────────────────────────────────────────
@@ -1188,7 +1198,7 @@ class NautilusUIClient:
             ON CONFLICT(strategy_id, key) DO UPDATE SET
                 value      = excluded.value,
                 updated_at = excluded.updated_at
-        """, (self.strategy_id, key, str(value), time.time()))
+        """, (self.strategy_id, key, str(value), datetime.now(timezone.utc)))  # T-P2-05: timestamptz (metadata.updated_at)
 
     def report_account_state(
         self,
@@ -1220,7 +1230,7 @@ class NautilusUIClient:
                 if safe_key:
                     state[safe_key] = value
         # Write as individual metadata keys for granular query
-        now = time.time()
+        now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (metadata.updated_at)
         with self._lock:
             conn = self._conn()
             for key, value in state.items():
@@ -1260,7 +1270,8 @@ class NautilusUIClient:
                 value      = excluded.value,
                 updated_at = excluded.updated_at
             """,
-            (self.strategy_id, "_schema", __import__("json").dumps(schema), time.time()),
+            # T-P2-05: timestamptz (metadata.updated_at)
+            (self.strategy_id, "_schema", __import__("json").dumps(schema), datetime.now(timezone.utc)),
         )
 
     def set_config(self, config: dict):
@@ -1306,8 +1317,8 @@ class NautilusUIClient:
         with self._lock:
             conn = self._conn()
             try:
-                now = time.time()
-                lease_expires = now + 120
+                now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (acked_at)
+                lease_expires = now + timedelta(seconds=120)  # T-P2-05: timestamptz (lease_expires_ts = now + 120)
                 # F-003: ATOMIC CLAIM. Previously this did SELECT pending then a
                 # separate per-row UPDATE with no `status='pending'` guard — so a
                 # concurrent consumer (LISTEN-drain vs the 30s safety poll, the
@@ -1408,7 +1419,8 @@ class NautilusUIClient:
                     cur = conn.execute(
                         "UPDATE nui_commands SET status=?, lifecycle_state=?, completed_at=?, error_detail=? "
                         "WHERE id=? AND lease_id=?",
-                        (status, lifecycle_state, time.time(), error or None, command_id, lease_id),
+                        # T-P2-05: timestamptz (completed_at)
+                        (status, lifecycle_state, datetime.now(timezone.utc), error or None, command_id, lease_id),
                     )
                     if cur.rowcount == 0:
                         _log.warning(
@@ -1420,7 +1432,8 @@ class NautilusUIClient:
                 else:
                     conn.execute(
                         "UPDATE nui_commands SET status=?, lifecycle_state=?, completed_at=?, error_detail=? WHERE id=?",
-                        (status, lifecycle_state, time.time(), error or None, command_id),
+                        # T-P2-05: timestamptz (completed_at)
+                        (status, lifecycle_state, datetime.now(timezone.utc), error or None, command_id),
                     )
                 # Audit-log rows are historical records, NOT mutable state —
                 # cmd_received reflects "pending at receipt", web_ui reflects
@@ -1490,7 +1503,7 @@ class NautilusUIClient:
             self._exec("""
                 INSERT INTO notification_events (strategy_id, event_type, payload, created_at)
                 VALUES (?,?,?,?)
-            """, (self.strategy_id, event_type, json.dumps(payload), time.time()))
+            """, (self.strategy_id, event_type, json.dumps(payload), datetime.now(timezone.utc)))  # T-P2-05: timestamptz (notification_events.created_at)
         except Exception:  # noqa: BLE001 — notification queue insert is fire-and-forget; never raises into the strategy
             pass
 
@@ -1940,7 +1953,8 @@ class NautilusUIClient:
                 "UPDATE nui_commands SET lifecycle_state=?, status=?, completed_at=?, "
                 "failure_stage=?, error_detail=COALESCE(?, error_detail), next_action=? "
                 "WHERE id=? AND status NOT IN ('done','failed')",
-                (lifecycle_state, status, time.time(), failure_stage, error,
+                # T-P2-05: timestamptz (completed_at)
+                (lifecycle_state, status, datetime.now(timezone.utc), failure_stage, error,
                  next_action, command_id),
             )
             conn.commit()

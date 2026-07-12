@@ -75,7 +75,10 @@ def get_account_state(_=Depends(_require_authed_local)):
             result[sid][key] = json.loads(r["value"])
         except (json.JSONDecodeError, TypeError):
             result[sid][key] = r["value"]
-        result[sid]["_updated_at"] = r["updated_at"]
+        # T-P2-05: metadata.updated_at is timestamptz post-005 → datetime; launder to
+        # float epoch to preserve the pre-migration numeric JSON contract.
+        _ua = r["updated_at"]
+        result[sid]["_updated_at"] = _ua.timestamp() if hasattr(_ua, "timestamp") else _ua
     return {"strategies": result}
 
 

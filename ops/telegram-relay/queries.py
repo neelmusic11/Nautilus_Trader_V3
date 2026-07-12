@@ -250,6 +250,14 @@ def get_strategy_summary(strategy_id: str) -> dict | None:
                 )
                 row = cur.fetchone()
                 state = dict(row) if row else None
+                if state:
+                    # T-P2-05: last_heartbeat / last_data_ts are timestamptz
+                    # post-migration 005 → datetime; the `now - x` age math below
+                    # is float epoch. Launder at the read boundary.
+                    for _k in ("last_heartbeat", "last_data_ts"):
+                        _v = state.get(_k)
+                        if _v is not None and hasattr(_v, "timestamp"):
+                            state[_k] = _v.timestamp()
     except Exception as exc:
         log.debug(f"[queries] strategy_summary state error for {sid}: {exc}")
         return None
@@ -301,8 +309,14 @@ def get_strategy_states(**_legacy) -> list[dict]:
                 )
                 now = time.time()
                 for r in cur.fetchall():
-                    hb_age   = now - (r["last_heartbeat"] or 0)
-                    data_age = now - (r["last_data_ts"]   or 0)
+                    # T-P2-05: last_heartbeat / last_data_ts are timestamptz
+                    # post-migration 005 → datetime; launder to float epoch for age math.
+                    _hb = r["last_heartbeat"]
+                    _dt = r["last_data_ts"]
+                    _hb = _hb.timestamp() if hasattr(_hb, "timestamp") else (_hb or 0)
+                    _dt = _dt.timestamp() if hasattr(_dt, "timestamp") else (_dt or 0)
+                    hb_age   = now - _hb
+                    data_age = now - _dt
                     out.append({
                         "id":           r["id"],
                         "display_name": r["display_name"] or r["id"],
@@ -417,11 +431,23 @@ def get_nui_capital_state(**_legacy) -> dict[str, dict]:
                     eq = r["equity"]
                     pk = r["equity_peak"]
                     ie = r["initial_equity"]
+                    # T-P2-05: peak_seeded_at is timestamptz post-migration 005 →
+                    # psycopg2 returns a tz-aware datetime. The kill-switch drawdown
+                    # daemon (kill_switch_daemon.py:529 grace window) does float epoch
+                    # math `now - float(seeded_at)` with now=time.time(); a raw datetime
+                    # would raise TypeError OUTSIDE its try/except and crash the DD cycle
+                    # fleet-wide. Launder to float epoch SECONDS here at the boundary —
+                    # the same pattern used for the money columns above.
+                    sa = r["peak_seeded_at"]
                     out[r["id"]] = {
                         "equity":         round(float(eq), 2) if eq is not None else 0.0,
                         "peak":           float(pk) if pk is not None else None,
                         "initial_equity": float(ie) if ie is not None else None,
-                        "peak_seeded_at": r["peak_seeded_at"],
+                        # hasattr guard (mirror the sibling readers) so this SAFETY-path
+                        # launder tolerates BOTH the pre-ALTER float and post-ALTER
+                        # datetime — the code-first deploy window / a schema downgrade
+                        # must not AttributeError here and blank the kill-switch read.
+                        "peak_seeded_at": sa.timestamp() if hasattr(sa, "timestamp") else sa,
                     }
     except Exception as exc:
         log.debug(f"[queries] nui_capital_state error: {exc}")

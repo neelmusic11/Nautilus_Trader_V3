@@ -21,6 +21,7 @@ import logging
 import threading
 import time
 from decimal import Decimal
+from datetime import datetime, timezone  # T-P2-05: timestamptz (last_heartbeat age + created_at)
 
 log = logging.getLogger("nautilus_ui")
 
@@ -41,12 +42,14 @@ def _heartbeat_monitor() -> None:
                     "SELECT id, display_name, last_heartbeat, status, poll_interval_s "
                     "FROM strategies WHERE status != 'offline'"
                 ).fetchall()
-                now = time.time()
+                # T-P2-05: last_heartbeat is now timestamptz (datetime); use tz-aware
+                # now_dt and datetime subtraction (.total_seconds()) for the age.
+                now_dt = datetime.now(timezone.utc)
                 for s in strategies:
                     if not s["last_heartbeat"]:
                         continue
                     threshold = (s["poll_interval_s"] or 1800) * 2.5
-                    elapsed   = now - s["last_heartbeat"]
+                    elapsed   = (now_dt - s["last_heartbeat"]).total_seconds()
                     if elapsed > threshold:
                         db.execute("UPDATE strategies SET status='offline' WHERE id=?", (s["id"],))
                         db.execute(
@@ -54,7 +57,7 @@ def _heartbeat_monitor() -> None:
                             "VALUES (?,?,?,?)",
                             (s["id"], "strategy_down",
                              json.dumps({"strategy": s["display_name"], "minutes": int(elapsed / 60)}),
-                             time.time())
+                             datetime.now(timezone.utc))  # T-P2-05: timestamptz (notification_events.created_at)
                         )
                         # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
                         db.execute(
@@ -111,7 +114,16 @@ def _db_change_broadcaster() -> None:
                     (_last_log_id,),
                 ).fetchall()
                 for log_row in new_logs:
-                    _mgr._broadcast_sse("log", dict(log_row))
+                    # T-P2-05: nui_logs.ts is timestamptz post-migration 005 →
+                    # datetime; the SSE JSON encoder (_sse_json_default) only handles
+                    # Decimal and raises TypeError otherwise, which would kill the
+                    # whole event stream. Launder ts to float epoch seconds (also keeps
+                    # nt_data.js _normalizeLogRow's numeric branch working).
+                    _lr = dict(log_row)
+                    _ts = _lr.get("ts")
+                    if hasattr(_ts, "timestamp"):
+                        _lr["ts"] = _ts.timestamp()
+                    _mgr._broadcast_sse("log", _lr)
                     _last_log_id = log_row["id"]
 
                 new_equity = conn.execute(

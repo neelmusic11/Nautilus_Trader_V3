@@ -77,7 +77,14 @@ def dashboard_overview(_=Depends(_require_authed_local)):
             "pnl_today":      pnl_today,
             "pnl_30d":        pnl_30d,
             "pnl_30d_note":   "realized only — unrealized P&L of open positions not included",
-            "last_heartbeat": row["last_heartbeat"],
+            # T-P2-05: last_heartbeat is timestamptz post-migration 005 → datetime;
+            # launder to float epoch SECONDS to preserve the numeric JSON contract the
+            # v3 UI expects (nt_data.js does `last_heartbeat * 1000`).
+            "last_heartbeat": (
+                row["last_heartbeat"].timestamp()
+                if hasattr(row["last_heartbeat"], "timestamp")
+                else row["last_heartbeat"]
+            ),
         })
 
     return {"strategies": result}
