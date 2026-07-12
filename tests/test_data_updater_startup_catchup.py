@@ -1,0 +1,113 @@
+"""Behavioural gate for the updater's one-shot startup low-cadence catch-up.
+
+Bug context (2026-07-12): the binance-data-updater container was restarted at
+06:00 UTC. The main refresh loop sleeps to the top of the next hour (07:00) on
+startup, so the 06:30 6h-candle fire was skipped; because 6h candles only fire
+at 00:30/06:30/12:30/18:30 the 6h marketdata stayed frozen at the 18:00 bar and
+the health monitor fired hourly CRITICAL "PG marketdata stale" Telegram alerts
+until the next fire at 12:30.
+
+The fix adds a one-shot catch-up at startup that re-fetches the low-cadence
+sources (6h / 1d / funding) *before* the main loop, so a restart never opens a
+multi-hour gap. These tests DRIVE the actual shell script (not a substring grep)
+with a stubbed `python3` on PATH that records each invocation, and assert:
+
+  1. all three low-cadence fetches fire on startup, and
+  2. the catch-up is non-fatal — a failing fetch does not abort the remaining
+     fetches or crash the script (which would Docker-restart-loop the updater).
+"""
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+REFRESH_LOOP = (
+    REPO_ROOT / "ops" / "binance-data-updater" / "scripts" / "binance_data_refresh_loop.sh"
+)
+
+
+def _write_stub_python3(bin_dir: Path, argv_log: Path, fail_match: str = "") -> None:
+    """Create a fake `python3` that logs its argv and exits 0 (or 1 if its
+    argv contains `fail_match`, to simulate a transient fetch failure)."""
+    stub = bin_dir / "python3"
+    stub.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "$@" >> "{argv_log}"\n'
+        + (
+            f'case "$*" in *"{fail_match}"*) exit 1 ;; esac\n' if fail_match else ""
+        )
+        + "exit 0\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _run_startup(tmp_path: Path, fail_match: str = "") -> tuple[int, list[str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    argv_log = tmp_path / "argv.log"
+    argv_log.write_text("")
+    _write_stub_python3(bin_dir, argv_log, fail_match=fail_match)
+
+    # Marker-file test seam: the script exits after the startup path only when
+    # this file exists AND is non-empty, so a stray env var alone can never
+    # trigger the early exit in production.
+    marker = tmp_path / "catchup_only.marker"
+    marker.write_text("1")
+
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["DBV3_STARTUP_CATCHUP_ONLY_MARKER"] = str(marker)
+
+    proc = subprocess.run(
+        ["bash", str(REFRESH_LOOP)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=str(REFRESH_LOOP.parent.parent),  # /app-equivalent: `scripts/...` resolves
+    )
+    lines = [ln for ln in argv_log.read_text().splitlines() if ln.strip()]
+    return proc.returncode, lines
+
+
+def test_startup_catchup_fetches_low_cadence_sources(tmp_path):
+    rc, argv_lines = _run_startup(tmp_path)
+
+    assert rc == 0, "startup path must exit cleanly in catch-up-only test mode"
+
+    joined = "\n".join(argv_lines)
+    # The three low-cadence fetches a restart can skip for hours must all fire.
+    # The candle fetches MUST pass --catchup so the 10-min post-boundary settle
+    # grace is dropped — otherwise a restart within 10 min of a boundary (the
+    # 06:00 incident) no-ops and re-opens the gap. See _candles_up_to_date.
+    assert any("candles" in a and "-t 6h" in a and "--catchup" in a for a in argv_lines), (
+        f"6h catch-up fetch not invoked with --catchup; saw:\n{joined}"
+    )
+    assert any("candles" in a and "-t 1d" in a and "--catchup" in a for a in argv_lines), (
+        f"1d catch-up fetch not invoked with --catchup; saw:\n{joined}"
+    )
+    # Funding must fire, and must NOT carry --catchup (the funding subparser
+    # rejects it; cmd_funding's own grace handles the skipped-fire case).
+    assert any("funding" in a and "--catchup" not in a for a in argv_lines), (
+        f"funding catch-up fetch not invoked, or wrongly passed --catchup; saw:\n{joined}"
+    )
+
+
+def test_startup_catchup_is_non_fatal_and_continues_after_failure(tmp_path):
+    # Simulate the 6h fetch failing at boot (transient Binance blip). The script
+    # must NOT exit non-zero (that would crash-loop the container under Docker's
+    # restart policy) and must still attempt the remaining low-cadence fetches.
+    rc, argv_lines = _run_startup(tmp_path, fail_match="-t 6h")
+
+    assert rc == 0, "a failed catch-up fetch must not crash the updater"
+
+    joined = "\n".join(argv_lines)
+    assert any("-t 6h" in a for a in argv_lines), "6h fetch should have been attempted"
+    assert any("-t 1d" in a for a in argv_lines), (
+        f"1d fetch must still run after 6h failure; saw:\n{joined}"
+    )
+    assert any("funding" in a for a in argv_lines), (
+        f"funding fetch must still run after 6h failure; saw:\n{joined}"
+    )

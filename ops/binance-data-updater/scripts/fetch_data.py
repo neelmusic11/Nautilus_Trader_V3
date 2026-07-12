@@ -205,6 +205,36 @@ def _resolve_pairs(
 
 # ── Candles subcommand ──────────────────────────────────────���────────────────
 
+def _candles_up_to_date(last_ms: int, now_ms: int, tf_ms: int, catchup: bool) -> bool:
+    """Return True if the DB already holds the latest bar we need for a symbol.
+
+    `last_ms` is the open-timestamp of the newest bar in PG for this symbol.
+
+    Normal (scheduled) mode applies a 10-minute settle grace after each bar
+    close: within 10 min of a boundary we do NOT require the just-closed bar
+    yet (Binance may still be settling it, and the next scheduled fire will
+    pick it up minutes later). Every scheduled fire runs at least 10 min past
+    the *candle's* boundary for the low-cadence timeframes (1h at :10, 6h at
+    :30, 1d at :45), so the grace never bites them. (This grace is separate from
+    binance_fetcher._bar_is_final's few-second settle buffer, which guards the
+    insert against clock skew.)
+
+    Catch-up mode (`catchup=True`) drops that grace and requires the last fully
+    closed bar unconditionally. This is the whole point of the startup catch-up:
+    it exists precisely because a scheduled fire was skipped by a restart, so a
+    restart landing seconds after a boundary MUST still pull the just-closed bar
+    rather than treating the stale DB as up-to-date. Fetching it is safe —
+    binance_fetcher.fetch_candles already excludes the currently-forming bar.
+    """
+    last_closed_ms = (now_ms // tf_ms) * tf_ms - tf_ms
+    if not catchup:
+        boundary_grace_ms = 10 * 60 * 1000  # 10 min settle grace after bar close
+        ms_since_boundary = now_ms - (now_ms // tf_ms) * tf_ms
+        if ms_since_boundary < boundary_grace_ms:
+            last_closed_ms -= tf_ms
+    return last_ms >= last_closed_ms
+
+
 def cmd_candles(args) -> int:
     import binance_fetcher as bf
 
@@ -230,10 +260,11 @@ def cmd_candles(args) -> int:
 
     # Open-bar boundary: skip the currently forming bar
     tf_ms = bf.TF_MS.get(timeframe, 3600_000)
-    boundary_grace_ms = 10 * 60 * 1000  # 10 min grace after bar close
+    catchup = getattr(args, "catchup", False)
 
     _ts(f"START venue={venue} timeframe={timeframe} type={candle_type} "
-        f"symbols={len(pairs)} table={pg_table} days={bootstrap_days}")
+        f"symbols={len(pairs)} table={pg_table} days={bootstrap_days}"
+        f"{' catchup=1' if catchup else ''}")
 
     total_inserted = 0
     t0 = time.time()
@@ -242,12 +273,8 @@ def cmd_candles(args) -> int:
         last_ms = _pg_last_candle_ms(pg, db_sym, venue, timeframe, pg_table)
 
         if last_ms is not None:
-            # Check if already up to date
-            last_closed_ms = (now_ms // tf_ms) * tf_ms - tf_ms
-            ms_since_boundary = now_ms - (now_ms // tf_ms) * tf_ms
-            if ms_since_boundary < boundary_grace_ms:
-                last_closed_ms -= tf_ms
-            if last_ms >= last_closed_ms:
+            # Check if already up to date (catch-up mode drops the settle grace)
+            if _candles_up_to_date(last_ms, now_ms, tf_ms, catchup):
                 if i % 100 == 0:
                     log.debug("[%d/%d] %s — up to date", i, len(pairs), db_sym)
                 continue
@@ -422,6 +449,12 @@ def main() -> int:
                            help="Bootstrap backfill window for new symbols (default: 400)")
     p_candles.add_argument("--dry-run", action="store_true",
                            help="Show what would be fetched (not implemented yet)")
+    p_candles.add_argument("--catchup", action="store_true",
+                           help="Drop the 10-min post-boundary settle grace so the "
+                                "just-closed bar is fetched even seconds after its "
+                                "close. Used by the updater's startup catch-up to "
+                                "close gaps left by a restart that skipped a "
+                                "scheduled fire.")
     p_candles.set_defaults(func=cmd_candles)
 
     # ── funding ──

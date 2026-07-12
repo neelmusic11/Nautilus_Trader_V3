@@ -79,6 +79,41 @@ TF_MS: dict[str, int] = {
 MS_PER_NS = 1_000_000
 FUNDING_INTERVAL_MS = 8 * 3600 * 1000  # 8h
 
+# A candle bar is only accepted once its close is at least this far in the past.
+# See _bar_is_final for why.
+SETTLE_BUFFER_MS = 5_000  # 5s
+
+
+def _bar_is_final(ts_ms: int, tf_ms: int, now_ms: int) -> bool:
+    """True if the bar opening at `ts_ms` is fully closed AND settled.
+
+    Two exclusions, both needed:
+
+    1. The currently-forming bar, by the *local-clock* boundary
+       (`ts_ms >= floor(now/tf)*tf`).
+    2. Any bar whose close is within SETTLE_BUFFER_MS of `now_ms`.
+
+    (1) alone is not enough: it is computed from the container clock, so if that
+    clock runs ahead of Binance (or Binance is still settling the just-closed
+    bar) at a boundary, a still-forming bar can slip through (1) and then be
+    frozen forever by the candles `ON CONFLICT DO NOTHING` insert. The settle
+    buffer in (2) absorbs realistic NTP skew / finalization lag.
+
+    Scheduled fires run well past the close (1h at :10, 6h at :30, 1d at :45),
+    so the buffer never affects them. The lone exception is the hourly 5m fire
+    at :15, which lands on a 5m boundary: its just-closed bar defers one cycle —
+    immaterial to the health monitor's 4h freshness gate. This is also what
+    makes fetch_data.py --catchup (which drops the up-to-date grace) safe: a
+    restart seconds after a boundary fetches the just-closed bar once it settles
+    rather than inserting a partial one. (A restart landing inside the buffer
+    defers that bar to the next fire / the 04:30 daily backfill — never worse
+    than the pre-catch-up behaviour.)
+    """
+    current_bar_open_ms = (now_ms // tf_ms) * tf_ms
+    if ts_ms >= current_bar_open_ms:
+        return False
+    return (ts_ms + tf_ms) <= (now_ms - SETTLE_BUFFER_MS)
+
 
 # ── HTTP helper ──────────────────────────────────────────────────────────────
 
@@ -251,7 +286,6 @@ def fetch_binance_candles(
         raise ValueError(f"Unknown timeframe: {timeframe}")
 
     now_ms = int(time.time() * 1000)
-    current_bar_open_ms = (now_ms // tf_ms) * tf_ms
 
     all_candles: list[tuple[int, float, float, float, float, float]] = []
     cursor = since_ms
@@ -280,8 +314,9 @@ def fetch_binance_candles(
             # Skip bars at or before our start point
             if ts_ms < since_ms:
                 continue
-            # Skip the currently-open bar — data is incomplete
-            if ts_ms >= current_bar_open_ms:
+            # Skip the currently-open bar and any not-yet-settled bar (see
+            # _bar_is_final) — data may be incomplete / still forming under skew.
+            if not _bar_is_final(ts_ms, tf_ms, now_ms):
                 continue
             # Sanity: reject invalid prices
             if close_px <= 0 or open_px <= 0 or high_px <= 0 or low_px <= 0:
@@ -324,7 +359,6 @@ def fetch_bybit_candles(
         raise ValueError(f"Unknown timeframe: {timeframe}")
 
     now_ms = int(time.time() * 1000)
-    current_bar_open_ms = (now_ms // tf_ms) * tf_ms
 
     all_candles: list[tuple[int, float, float, float, float, float]] = []
     cursor = since_ms
@@ -355,7 +389,9 @@ def fetch_bybit_candles(
 
             if ts_ms < since_ms:
                 continue
-            if ts_ms >= current_bar_open_ms:
+            # Skip the currently-open bar and any not-yet-settled bar (see
+            # _bar_is_final) — data may be incomplete / still forming under skew.
+            if not _bar_is_final(ts_ms, tf_ms, now_ms):
                 continue
             if close_px <= 0 or open_px <= 0:
                 continue
