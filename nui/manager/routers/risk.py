@@ -100,7 +100,9 @@ def get_risk_status(_=Depends(_require_authed_local)):
         entry = {
             "strategy_id": sid,
             "trading_state": state,
-            "updated_at": r["updated_at"],
+            # T-P2-05: metadata.updated_at is timestamptz post-005 → datetime; launder
+            # to float epoch to preserve the pre-migration numeric JSON contract.
+            "updated_at": r["updated_at"].timestamp() if hasattr(r["updated_at"], "timestamp") else r["updated_at"],
         }
         if sid in dd_map:
             entry["drawdown_pct"] = dd_map[sid]["drawdown_pct"]

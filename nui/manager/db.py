@@ -352,13 +352,27 @@ def _fmt_ts(ts: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
+def _coerce_epoch(v):
+    """T-P2-05: strategies.last_heartbeat/last_data_ts/registered_at are timestamptz
+    post-migration 005 → psycopg2 returns a tz-aware datetime. This module's health
+    math (now - x), _fmt_ts (time.gmtime), and the numeric JSON contract the v3 UI
+    expects (nt_data.js does `x * 1000`) all require float epoch SECONDS. Launder at
+    the read boundary. Tolerates the pre-migration float (and any SQLite fixture) so
+    the same code is correct on both sides of the ALTER."""
+    if v is None:
+        return None
+    if hasattr(v, "timestamp"):  # datetime (timestamptz)
+        return v.timestamp()
+    return float(v)
+
+
 def _derive_strategy_health(row, now: float | None = None) -> dict:
     now = time.time() if now is None else float(now)
 
     raw_status = (_row_get(row, "status", "offline") or "offline").lower()
-    last_hb = _row_get(row, "last_heartbeat")
-    last_data_ts = _row_get(row, "last_data_ts")
-    registered_at = _row_get(row, "registered_at")
+    last_hb = _coerce_epoch(_row_get(row, "last_heartbeat"))
+    last_data_ts = _coerce_epoch(_row_get(row, "last_data_ts"))
+    registered_at = _coerce_epoch(_row_get(row, "registered_at"))
     poll_interval_s = int(_row_get(row, "poll_interval_s", 1800) or 1800)
     data_interval_s = int(_row_get(row, "data_interval_s", poll_interval_s) or poll_interval_s)
 
@@ -457,6 +471,14 @@ _STRATEGY_LOGIC_DEFAULTS = {
 
 def _decorate_strategy_row(row, now: float | None = None) -> dict:
     out = dict(row)
+    # T-P2-05: strategies.last_heartbeat/last_data_ts/registered_at/peak_seeded_at are
+    # timestamptz post-migration 005 → raw psycopg2 datetime. This row is emitted (via
+    # SELECT *) on /strategies, /strategies/{id} and /portfolio; the v3 dashboard does
+    # `x * 1000` on last_heartbeat/registered_at (nt_data.js). Launder to float epoch
+    # SECONDS to preserve that numeric JSON contract (the health copy below is separate).
+    for _tsk in ("last_heartbeat", "last_data_ts", "registered_at", "peak_seeded_at"):
+        if _tsk in out:
+            out[_tsk] = _coerce_epoch(out[_tsk])
     health = _derive_strategy_health(row, now=now)
     out.update({
         "health_state": health["display_status"],

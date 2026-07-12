@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone  # T-P2-05: timestamptz (metadata.updated_at)
 
 log = logging.getLogger("nautilus_ui")
 
@@ -44,7 +45,7 @@ def _seed_nui_metadata_baseline() -> None:
                     "INSERT INTO metadata (strategy_id, key, value, updated_at) "
                     "VALUES ('__system__', ?, ?, ?) "
                     "ON CONFLICT(strategy_id, key) DO NOTHING",
-                    (key, default, time.time()),
+                    (key, default, datetime.now(timezone.utc)),  # T-P2-05: timestamptz (metadata.updated_at)
                 )
             db.commit()
         log.info(f"[seed] nui_metadata baseline ensured ({len(baseline)} keys)")

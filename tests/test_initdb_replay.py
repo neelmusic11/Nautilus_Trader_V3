@@ -103,6 +103,34 @@ def _alembic_head() -> str:
     return heads.pop()
 
 
+def _require_manager_image() -> None:
+    if _docker("image", "inspect", MANAGER_IMAGE).returncode != 0:
+        pytest.skip(
+            f"manager image {MANAGER_IMAGE!r} not present — build it "
+            f"(docker compose build manager) to run the alembic gate"
+        )
+
+
+def _alembic_upgrade_head(name: str) -> subprocess.CompletedProcess:
+    """`alembic upgrade head` in a one-off manager container sharing the throwaway
+    PG's netns (mirrors rearm-infra.sh:294-301). Idempotent (no-op at head).
+
+    resolve_dsn("trading_ops") prefers *_DSN_FILE over the direct env var; blank the
+    file vars so a baked *_DSN_FILE in the manager image can't redirect alembic off
+    the throwaway PG (audit P2-13-F1). The netns is isolated to the throwaway and the
+    version_num read from that container is the definitive cross-DB guard."""
+    dsn = f"postgresql://nt_trading_ops:{_PG_PASSWORD}@127.0.0.1:5432/nt_trading"
+    return _docker(
+        "run", "--rm", "--network", f"container:{name}",
+        "-e", f"TRADING_OPS_DSN={dsn}",
+        "-e", "TRADING_OPS_DSN_FILE=",
+        "-e", "POSTGRES_DSN_FILE=",
+        "--entrypoint", "sh", MANAGER_IMAGE,
+        "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
+        timeout=120,
+    )
+
+
 @pytest.fixture(scope="module")
 def fresh_initdb_container():
     """Boot ONE throwaway PG from postgres/init/ on an empty data dir, verify it
@@ -203,28 +231,8 @@ def test_alembic_upgrades_to_head_on_fresh_initdb(fresh_initdb_container) -> Non
     shares the PG container's network namespace (PG reachable at 127.0.0.1:5432).
     """
     name = fresh_initdb_container
-    if _docker("image", "inspect", MANAGER_IMAGE).returncode != 0:
-        pytest.skip(
-            f"manager image {MANAGER_IMAGE!r} not present — build it "
-            f"(docker compose build manager) to run the alembic-on-fresh-initdb gate"
-        )
-
-    dsn = f"postgresql://nt_trading_ops:{_PG_PASSWORD}@127.0.0.1:5432/nt_trading"
-    # resolve_dsn("trading_ops") prefers *_DSN_FILE env over the direct env var;
-    # blank them so a baked *_DSN_FILE in the manager image can't redirect alembic
-    # off the throwaway PG (audit P2-13-F1). The netns is already isolated to the
-    # throwaway, and the version_num read below (from the throwaway container) is
-    # the definitive cross-DB guard: if alembic hit a different PG, the throwaway's
-    # alembic_version would be absent and the assertion would fail.
-    r = _docker(
-        "run", "--rm", "--network", f"container:{name}",
-        "-e", f"TRADING_OPS_DSN={dsn}",
-        "-e", "TRADING_OPS_DSN_FILE=",
-        "-e", "POSTGRES_DSN_FILE=",
-        "--entrypoint", "sh", MANAGER_IMAGE,
-        "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
-        timeout=120,
-    )
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
     assert r.returncode == 0, (
         "alembic upgrade head FAILED against the fresh initdb schema — a "
         "migration is incompatible with CI's build state (the divergence "
@@ -259,3 +267,83 @@ def test_alembic_upgrades_to_head_on_fresh_initdb(fresh_initdb_container) -> Non
         assert typ == "numeric/20/8", (
             f"{tbl}.{col} must be numeric(20,8) after migration 004 (T-P2-04); got {typ!r}"
         )
+
+
+# ── T-P2-05 timestamp-integrity gate (D-P2c: timestamptz + documented carve-outs) ──
+# After `alembic upgrade head`, the float-epoch (double precision, Unix-epoch-seconds
+# written by Python time.time()) application/log/command timestamp columns must be
+# timestamptz; equity_snapshots.ts must be DROPPED (redundant with its ts_ns); and NO
+# other float-epoch timestamp column may survive except the documented carve-outs. Runs
+# on the same fresh-initdb+alembic DB as the T-P2-13 gate — behavioral + CI-real, never
+# a silent skip when the images exist (feedback_skip_in_acceptance_gates_is_silent_failure).
+_P2_05_TIMESTAMPTZ_COLS = {
+    ("metadata", "updated_at"),
+    ("notification_events", "created_at"),
+    ("notification_events", "sent_at"),
+    ("nui_commands", "issued_at"),
+    ("nui_commands", "completed_at"),
+    ("nui_commands", "acked_at"),
+    ("nui_commands", "lease_expires_ts"),
+    ("nui_logs", "ts"),
+    ("pair_locks", "created_at"),
+    ("strategies", "last_heartbeat"),
+    ("strategies", "last_data_ts"),
+    ("strategies", "registered_at"),
+    ("strategies", "peak_seeded_at"),
+}
+# Stay double precision BY DESIGN (see alembic 005 docstring):
+#   nui_audit_log.ts — folded into the immutable audit-hash preimage (migration 47);
+#     v_audit_log is a view over it. command_log.* — table dropped in T-P2-09 (Wave 4).
+_P2_05_FLOAT_EPOCH_CARVEOUTS = {
+    "nui_audit_log.ts",
+    "v_audit_log.ts",
+    "v_audit_log.amended_at",
+    "command_log.created_ts",
+    "command_log.sent_ts",
+}
+
+
+def test_p2_05_no_float_epoch_timestamp_columns(fresh_initdb_container) -> None:
+    """T-P2-05: migration 005 converts the float-epoch app/log/command stamps to
+    timestamptz, drops the redundant equity_snapshots.ts, and leaves only the
+    documented float-epoch carve-outs. RED until 005 lands."""
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-05 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+
+    # 1) every converted column is timestamptz.
+    for tbl, col in sorted(_P2_05_TIMESTAMPTZ_COLS):
+        dt = _psql(
+            name,
+            "SELECT data_type FROM information_schema.columns WHERE "
+            f"table_schema='public' AND table_name='{tbl}' AND column_name='{col}';",
+        )
+        assert dt == "timestamp with time zone", (
+            f"{tbl}.{col} is {dt!r} after migration 005, expected timestamptz."
+        )
+
+    # 2) equity_snapshots.ts dropped (redundant with ts_ns).
+    assert _psql(
+        name,
+        "SELECT 1 FROM information_schema.columns WHERE table_schema='public' "
+        "AND table_name='equity_snapshots' AND column_name='ts';",
+    ) == "", "equity_snapshots.ts must be DROPPED by migration 005 (redundant with ts_ns)."
+
+    # 3) no OTHER float-epoch timestamp column survives except documented carve-outs.
+    rows = _psql(
+        name,
+        "SELECT table_name||'.'||column_name FROM information_schema.columns WHERE "
+        "table_schema='public' AND data_type='double precision' AND "
+        "column_name ~ '(_at$|_ts$|^ts$|heartbeat|expires|issued|completed|acked|registered|seeded)' "
+        "ORDER BY 1;",
+    )
+    found = {ln for ln in rows.splitlines() if ln}
+    leftover = found - _P2_05_FLOAT_EPOCH_CARVEOUTS
+    assert not leftover, (
+        "unexpected float-epoch timestamp columns remain after migration 005 "
+        f"(not in the documented carve-out allowlist): {sorted(leftover)}"
+    )

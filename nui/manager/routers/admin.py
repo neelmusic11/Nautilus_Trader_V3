@@ -59,6 +59,7 @@ import os
 import re
 import json
 import time
+from datetime import datetime, timezone  # T-P2-05: timestamptz (metadata.updated_at)
 import struct
 import tarfile
 import subprocess
@@ -443,8 +444,11 @@ def clear_stale_heartbeats(_=Depends(_require_authed_local), _csrf=Depends(requi
         rows = db.execute("SELECT id, poll_interval_s, last_heartbeat FROM strategies").fetchall()
         for r in rows:
             hb = r["last_heartbeat"]
+            # T-P2-05: last_heartbeat is timestamptz post-migration 005 → datetime;
+            # launder to float epoch for the float staleness math below.
+            hb = hb.timestamp() if hasattr(hb, "timestamp") else (float(hb) if hb is not None else None)
             poll = r["poll_interval_s"] or 1800
-            if hb and (now - float(hb)) > (cutoff_mult * poll):
+            if hb and (now - hb) > (cutoff_mult * poll):
                 db.execute(
                     "UPDATE strategies SET last_heartbeat=NULL, status='offline' WHERE id=?",
                     (r["id"],)
@@ -802,11 +806,15 @@ def admin_nui_metadata(_=Depends(_require_authed_local)):
                      "regime_classify_interval_h"}
     out = []
     for r in rows:
+        # T-P2-05: metadata.updated_at is timestamptz post-migration 005 → datetime;
+        # launder to float epoch seconds for the epoch-ms JSON contract.
+        _ua = r["updated_at"]
+        _ua = _ua.timestamp() if hasattr(_ua, "timestamp") else (_ua or 0)
         out.append({
             "k":        r["key"],
             "v":        r["value"],
             "scope":    "system" if r["strategy_id"] == "__system__" else r["strategy_id"],
-            "updated":  int((r["updated_at"] or 0) * 1000),
+            "updated":  int((_ua or 0) * 1000),
             "editable": r["key"] in editable_keys,
         })
     return {"metadata": out, "count": len(out)}
@@ -827,7 +835,7 @@ def set_nui_metadata(key: str, body: dict,
             "VALUES ('__system__', ?, ?, ?) "
             "ON CONFLICT(strategy_id, key) DO UPDATE "
             "SET value=excluded.value, updated_at=excluded.updated_at",
-            (key, value, time.time()),
+            (key, value, datetime.now(timezone.utc)),  # T-P2-05: timestamptz (metadata.updated_at)
         )
         db.commit()
     _mgr._audit_v3("set_nui_metadata", target=key, detail=value[:100], actor=_.get("sub", "web_ui"))
@@ -852,13 +860,16 @@ def admin_datafeeds(_=Depends(_require_authed_local)):
         ).fetchall()
     for r in rows:
         last = r["last_data_ts"]
+        # T-P2-05: last_data_ts is timestamptz post-migration 005 → datetime;
+        # launder to float epoch for the age math + the *1000 ms conversion below.
+        last = last.timestamp() if hasattr(last, "timestamp") else (float(last) if last is not None else None)
         if last:
-            age_s = max(0, now - float(last))
+            age_s = max(0, now - last)
             expected = r["data_interval_s"] or 1800
             status = "fresh" if age_s < expected * 2 else "stale"
             feeds.append({
                 "feed":      f"{r['id']} · market data",
-                "lastFetchMs": int(float(last) * 1000),
+                "lastFetchMs": int(last * 1000),
                 "interval":  f"{expected}s",
                 "rows":      0,
                 "status":    status,
