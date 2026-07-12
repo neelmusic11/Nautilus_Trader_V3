@@ -366,3 +366,22 @@ def test_p2_11_queue_fill_alerts_dropped(fresh_initdb_container) -> None:
         "queue_fill_alerts must be DROPPED by migration 006 (T-P2-11); its writer "
         "now routes to events(category='queue_fill_alert')."
     )
+
+
+# ── T-P2-10 table-removal gate (drop dead order_book_snapshots) ───────────────
+# After `alembic upgrade head`, order_book_snapshots must be GONE — its only writer
+# (NS on_order_book_deltas → _upsert_order_book_snapshot) was DEAD CODE (the actor
+# never subscribes to order-book deltas) and is removed; migration 007 drops the
+# table. Same fresh-initdb+alembic DB as the T-P2-13 gate. RED until 007 lands.
+def test_p2_10_order_book_snapshots_dropped(fresh_initdb_container) -> None:
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-10 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+    assert _psql(name, "SELECT to_regclass('public.order_book_snapshots');") == "", (
+        "order_book_snapshots must be DROPPED by migration 007 (T-P2-10); its writer "
+        "was dead code (no subscribe_order_book_deltas anywhere)."
+    )
