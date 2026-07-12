@@ -144,6 +144,64 @@ else
 fi
 _stamp_health
 
+# ── One-shot startup catch-up for low-cadence fetches ───────────────────────
+#
+# Bug fixed 2026-07-12: a restart that lands AFTER a low-cadence job's fire
+# minute but before the next top-of-hour makes the main loop sleep past that
+# job's window, leaving its data stale until the *next* scheduled fire — up to
+# 6h for 6h candles, 24h for 1d, 8h for funding. (Observed: a 06:00 UTC restart
+# skipped the 06:30 6h fire; 6h marketdata stayed frozen at the 18:00 bar and
+# the health monitor fired hourly CRITICAL "PG marketdata stale" Telegram
+# alerts until the 12:30 fire.) This one-shot re-fetches the low-cadence
+# sources once at startup so a restart never opens a multi-hour marketdata gap.
+#
+# Alerting vs correctness: only 6h staleness raises the CRITICAL alert (the
+# health monitor + staleness poller watch 6h/1h/5m, not 1d/funding). 1d and
+# funding are re-fetched here for DATA correctness — strategies read 1d for the
+# BTC regime SMA200/ATR rank and funding for carry cost — not because their
+# staleness is independently alerted. Keep all three; do not "optimize away"
+# the 1d/funding lines thinking only 6h matters.
+#
+# --catchup on the candle fetches drops fetch_data.py's 10-min post-boundary
+# settle grace. Without it, a restart within 10 min of a boundary (exactly the
+# 06:00 incident) treats the stale DB as "up to date" and re-opens the very gap
+# this block exists to close. Fetching the just-closed bar that early is safe:
+# binance_fetcher.fetch_candles still excludes the currently-forming bar.
+#
+# Only the low-cadence jobs are covered. 1h and 5m candles fire every hour and
+# recover on the very next fire, well inside the health monitor's 4h stale
+# threshold — so they need no catch-up, and skipping them keeps startup fast
+# and avoids extra Binance API load at boot.
+#
+# Best-effort by design: a transient Binance/API blip at boot must NOT crash
+# the updater into a Docker restart loop. Each fetch logs and continues on
+# failure; the next scheduled fire (and the 04:30 daily backfill) stay as the
+# backstop, so a failed catch-up leaves us no worse off than before this block
+# existed. fetch_data.py is idempotent (ON CONFLICT DO NOTHING), so re-fetching
+# the recent window when no gap exists is a cheap no-op.
+_log "--- STARTUP: low-cadence catch-up (6h / 1d / funding) ---"
+# Funding needs no --catchup: cmd_funding's own 7.5h "up to date" grace is
+# narrower than the 8h fire cadence, so a skipped funding fire is always past
+# grace (>=8h stale) by the next top-of-hour and re-fetches without help.
+_run_optional "Startup catch-up: 6h futures candles" scripts/fetch_data.py candles --venue binance -t 6h --all --catchup
+_run_optional "Startup catch-up: 1d futures candles" scripts/fetch_data.py candles --venue binance -t 1d --all --days 365 --catchup
+_run_optional "Startup catch-up: funding rates"      scripts/fetch_data.py funding --venue binance --all
+_stamp_health
+
+# Test seam (behavioural gate only): exit 0 after the startup path (initial-
+# backfill check + catch-up) instead of entering the infinite main loop. Gated
+# on a MARKER FILE that must be a regular, non-empty file. A stray env value in
+# production therefore cannot trigger the early exit (which under
+# `restart: unless-stopped` would silently crash-loop the updater and risk a
+# Binance -1003 ban). The behavioural test creates the marker in a temp dir; no
+# real deployment sets DBV3_STARTUP_CATCHUP_ONLY_MARKER, so the main loop below
+# runs normally.
+_catchup_only_marker="${DBV3_STARTUP_CATCHUP_ONLY_MARKER:-}"
+if [ -n "$_catchup_only_marker" ] && [ -f "$_catchup_only_marker" ] && [ -s "$_catchup_only_marker" ]; then
+  _log "Startup catch-up self-test marker present — exiting after catch-up (test mode)."
+  exit 0
+fi
+
 # ── Main loop — one iteration per hour ──────────────────────────────────────
 #
 # Each iteration starts by waiting for the top of the next hour, then fires
