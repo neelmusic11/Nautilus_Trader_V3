@@ -50,10 +50,8 @@ class _FakeCursor:
         elif "FROM order_events" in sql:
             assert "created_at" in sql
             self._next = (2, datetime(2026, 6, 19, 20, 1, tzinfo=timezone.utc))
-        elif "FROM fills" in sql:
-            assert "fill_ts" in sql
-            assert "created_at" not in sql
-            self._next = (3, datetime(2026, 6, 19, 20, 2, tzinfo=timezone.utc))
+        # T-P2-07: the `FROM fills` probe branch was removed — the fills_writer probe
+        # (and the fills table) were dropped with the dead 01/11 cluster.
         else:
             raise AssertionError(f"unexpected SQL: {sql}")
 
@@ -134,5 +132,6 @@ def test_admin_pg_subscribers_uses_real_columns_and_isolates_failed_probe(monkey
     rows = {row["name"]: row for row in result["subscribers"]}
     assert rows["live_trades_writer"]["state"] == "error"
     assert rows["order_events_writer"]["state"] == "running"
-    assert rows["fills_writer"]["state"] == "running"
+    # T-P2-07: fills_writer probe removed (fills table dropped — dead cluster).
+    assert "fills_writer" not in rows
     assert fake_mgr._pg_conn.conn.rollback_count >= 1

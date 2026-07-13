@@ -864,8 +864,9 @@ app.include_router(_system_router)
 # the list + per-strategy GETs, portfolio, status, profit/profit_all/
 # stats/performance/entries/exits/mix_tags/daily/weekly/monthly/equity/
 # count/balance, comparison, health/data_flow_health/metadata*/show_config,
-# /logs + /strategies/{sid}/logs, pnl_decomposition/regime_timeline/
-# execution_quality.  Mutating lifecycle endpoints (start/stop/pause/
+# /logs + /strategies/{sid}/logs, regime_timeline (T-P2-07: pnl_decomposition +
+# execution_quality removed — dead order_attempts/fills cluster).
+# Mutating lifecycle endpoints (start/stop/pause/
 # resume/reload_config/reset_halt/risk/locks/commands/notifications/
 # sysinfo) stay here for A3.T1.5b; trade-mutating endpoints stay for
 # A3.T1.6 (LAST — A3.T2 single-writer enforcement also touches them).
