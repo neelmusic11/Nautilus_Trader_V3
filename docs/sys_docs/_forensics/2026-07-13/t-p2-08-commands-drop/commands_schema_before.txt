@@ -1,0 +1,16 @@
+                                          Table "public.commands"
+      Column      |           Type           | Collation | Nullable |               Default                
+------------------+--------------------------+-----------+----------+--------------------------------------
+ id               | bigint                   |           | not null | nextval('commands_id_seq'::regclass)
+ strategy_id      | text                     |           | not null | 
+ action           | text                     |           | not null | 
+ payload          | jsonb                    |           |          | 
+ state            | text                     |           | not null | 'PENDING'::text
+ lease_expires_ts | timestamp with time zone |           |          | 
+ created_ts       | timestamp with time zone |           | not null | now()
+ processed_ts     | timestamp with time zone |           |          | 
+ result_msg       | text                     |           |          | 
+Indexes:
+    "commands_pkey" PRIMARY KEY, btree (id)
+    "idx_commands_pending" btree (strategy_id, state) WHERE state = 'PENDING'::text
+
