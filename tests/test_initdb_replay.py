@@ -293,13 +293,13 @@ _P2_05_TIMESTAMPTZ_COLS = {
 }
 # Stay double precision BY DESIGN (see alembic 005 docstring):
 #   nui_audit_log.ts — folded into the immutable audit-hash preimage (migration 47);
-#     v_audit_log is a view over it. command_log.* — table dropped in T-P2-09 (Wave 4).
+#     v_audit_log is a view over it. (command_log.created_ts/sent_ts carve-outs were
+#     removed with T-P2-09 — migration 008 drops the whole table, so those float
+#     columns no longer exist to be flagged.)
 _P2_05_FLOAT_EPOCH_CARVEOUTS = {
     "nui_audit_log.ts",
     "v_audit_log.ts",
     "v_audit_log.amended_at",
-    "command_log.created_ts",
-    "command_log.sent_ts",
 }
 
 
@@ -348,6 +348,15 @@ def test_p2_05_no_float_epoch_timestamp_columns(fresh_initdb_container) -> None:
         f"(not in the documented carve-out allowlist): {sorted(leftover)}"
     )
 
+    # T-P2-09 coupling (made explicit): command_log.created_ts/sent_ts were the
+    # only reason command_log appeared in the carve-out allowlist; they were removed
+    # BECAUSE migration 008 drops the whole table. Assert that here so the carve-out
+    # edit can't silently pass against a stale image where the table still exists.
+    assert _psql(name, "SELECT to_regclass('public.command_log');") == "", (
+        "command_log must be dropped by migration 008 (T-P2-09) at head — its "
+        "float carve-outs were removed from _P2_05_FLOAT_EPOCH_CARVEOUTS on that basis."
+    )
+
 
 # ── T-P2-11 table-removal gate (queue_fill_alerts → events) ───────────────────
 # After `alembic upgrade head`, the queue_fill_alerts table must be GONE — its
@@ -384,4 +393,25 @@ def test_p2_10_order_book_snapshots_dropped(fresh_initdb_container) -> None:
     assert _psql(name, "SELECT to_regclass('public.order_book_snapshots');") == "", (
         "order_book_snapshots must be DROPPED by migration 007 (T-P2-10); its writer "
         "was dead code (no subscribe_order_book_deltas anywhere)."
+    )
+
+
+# ── T-P2-09 table-removal gate (drop command_log) ─────────────────────────────
+# After `alembic upgrade head`, command_log must be GONE — its sole writer
+# (ops/telegram-relay/commands_writer.py _write_command_log) is removed: the "sent"
+# lifecycle row was redundant with the nui_commands row + nui_audit_log row written
+# in the same txn, and the best-effort "failed" row (only on a total nui_commands
+# INSERT failure) is retained in the relay log.warning. Migration 008 drops the
+# table. Same fresh-initdb+alembic DB as the T-P2-13 gate. RED until 008 lands.
+def test_p2_09_command_log_dropped(fresh_initdb_container) -> None:
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-09 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+    assert _psql(name, "SELECT to_regclass('public.command_log');") == "", (
+        "command_log must be DROPPED by migration 008 (T-P2-09); its writer was "
+        "removed (lifecycle covered by nui_commands + nui_audit_log)."
     )

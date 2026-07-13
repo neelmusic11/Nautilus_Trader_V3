@@ -2027,7 +2027,6 @@ def _patch_writer(monkeypatch, store):
         yield _CaptureConn(store)
     monkeypatch.setattr(cw, "_pg_conn", _fake_conn)
     monkeypatch.setattr(cw, "_write_audit", lambda *a, **k: None)
-    monkeypatch.setattr(cw, "_write_command_log", lambda *a, **k: None)
     return cw
 
 

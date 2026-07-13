@@ -65,8 +65,11 @@ def test_commands_writer_targets_v3_pg_tables():
     assert "INSERT INTO nui_commands" in src
     # Audit → nui_audit_log (V2-identical schema in V3)
     assert "INSERT INTO nui_audit_log" in src
-    # Lifecycle → command_log (added in 28_telegram_relay_tables.sql)
-    assert "INSERT INTO command_log" in src
+    # Lifecycle command_log was dropped in T-P2-09 (Wave 4) — the writer is removed;
+    # command lifecycle is fully covered by nui_commands + nui_audit_log. Guard both
+    # the INSERT and the helper so a reformatted/dynamic reintroduction is caught too.
+    assert "INSERT INTO command_log" not in src
+    assert "_write_command_log" not in src
     # Outbound deliveries → notification_events (V3 native)
     assert "INSERT INTO notification_events" in src
     # Telegram offset persistence → relay_state
