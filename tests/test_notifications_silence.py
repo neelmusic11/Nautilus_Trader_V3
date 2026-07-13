@@ -144,7 +144,11 @@ def test_background_start_uses_package_notification_dispatcher(monkeypatch):
     background._start_background_threads()
 
     assert started == ["notification-dispatcher"]
-    assert {"hb-monitor", "db-broadcaster", "cmd-reaper", "pg-cmd-reaper"} <= set(spawned_threads)
+    # T-P2-08: the legacy-`commands`-table "pg-cmd-reaper" thread was removed with
+    # its _reap_stale_pg_commands function; the durable-bus "cmd-reaper"
+    # (_run_command_reaper over nui_commands) remains.
+    assert {"hb-monitor", "db-broadcaster", "cmd-reaper"} <= set(spawned_threads)
+    assert "pg-cmd-reaper" not in spawned_threads
 
 
 def test_stale_strategy_up_rows_are_skipped_not_dispatched():
