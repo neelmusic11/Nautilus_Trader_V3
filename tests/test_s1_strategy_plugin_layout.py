@@ -7,6 +7,7 @@ Verifies:
   - strategies.d/README.md is committed (not gitignored)
   - strategies.d/*.yml are gitignored
 """
+import os
 from pathlib import Path
 import subprocess
 
@@ -102,7 +103,19 @@ def test_compose_config_validates_with_all_overlays():
     for overlay in sorted(STRAT_DIR.glob("*.yml")):
         args.extend(["-f", str(overlay)])
     args.extend(["config", "--quiet"])
-    result = subprocess.run(args, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=30)
+    # The overlays mount strategies via ${STRATEGIES_DIR}:/app/strategies:ro
+    # (enforced by test_overlay_uses_env_var_for_strategies_dir). The real deploy
+    # exports STRATEGIES_DIR; when it is unset (CI, fresh clone) compose resolves
+    # the bind spec to ":/app/strategies:ro" and `config` fails with
+    # "invalid spec: empty section between colons" — which is an env-not-set
+    # artifact, not an overlay defect. Provide a placeholder so the merge is
+    # validated for YAML/spec correctness (config does not require the path to
+    # exist). Respect a real STRATEGIES_DIR if the caller already set one.
+    env = {**os.environ}
+    env.setdefault("STRATEGIES_DIR", "/opt/nt-strategies")
+    result = subprocess.run(
+        args, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=30, env=env
+    )
     assert result.returncode == 0, (
         f"Merged compose invalid:\nSTDOUT: {result.stdout}\nSTDERR: {result.stderr}"
     )
