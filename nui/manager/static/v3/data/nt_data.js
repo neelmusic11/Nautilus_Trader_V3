@@ -1618,11 +1618,23 @@ window.NTStore = {
     window.NTStore.positions = positions;
     // Summary aggregates
     var aggEq = strategies.reduce(function (a, s) { return a + (s.equity || 0); }, 0);
-    var aggUnreal = strategies.reduce(function (a, s) { return a + (s.pnlUnrealised || 0); }, 0);
+    // Derive the header PnL aggregates from the per-strategy values (which the
+    // preserve-merge above carries across /portfolio ticks — pnlToday/pnl7d are
+    // in preservedKeys). Previously these were hard-coded to 0 here and only
+    // recomputed by the full fetchAllData loop after the per-strategy /profit
+    // fetches settle; every SSE portfolio-slice (_fetchPortfolioSlice ->
+    // _applyPortfolio -> _ntForceUpdate) therefore reset the header "PnL today"
+    // / "PnL 7d" KPIs to $0.00 until the next 30s full fetch healed them — the
+    // transient-zero flicker operators saw. Computing them from the already-
+    // merged per-strategy values keeps them stable across slice refreshes. The
+    // fetchAllData recompute (post-/profit) still runs and remains the source of
+    // truth once fresh per-strategy PnL lands. Same rationale as the Apr-27
+    // per-strategy preserve-merge above (which fixed the identical flicker for
+    // pnl7d/pnlMtd/sharpe but did not cover these summary aggregates).
     window.NTStore.summary = {
       aggEquity:    aggEq,
-      aggPnlToday:  0,
-      aggPnl7d:     0,
+      aggPnlToday:  strategies.reduce(function (a, s) { return a + (s.pnlToday || 0); }, 0),
+      aggPnl7d:     strategies.reduce(function (a, s) { return a + (s.pnl7d || 0); }, 0),
       aggOpenPos:   positions.length,
     };
   }
