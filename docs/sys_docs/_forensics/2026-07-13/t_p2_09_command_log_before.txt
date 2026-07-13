@@ -1,0 +1,19 @@
+=== T-P2-09 forensic BEFORE (2026-07-13) ===
+--- row count (expect 0) ---
+0
+--- present + live head (expect command_log | 007) ---
+command_log|007_drop_order_book_snapshots
+--- grants (3 role-blocks to reconcile) ---
+marketdata_reader|SELECT
+nt_trading_ops|DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+strategy_user|INSERT,SELECT,UPDATE
+--- pg_depend external (expect only owned seq/pkey/idx) ---
+command_log|a|
+command_log|a|
+command_log|a|
+command_log|a|
+command_log|a|command_log_id_seq
+command_log|a|idx_command_log_strategy
+command_log|a|idx_command_log_strategy
+command_log|a|idx_command_log_state
+command_log|a|idx_command_log_state
