@@ -374,6 +374,47 @@ def load_first_bar_per_symbol_s1(
         conn.close()
 
 
+def load_last_bar_per_symbol_s1(
+    dsn: str,
+    venue: str,
+    timeframe: str,
+) -> dict[str, int]:
+    """
+    Load the latest ts_ns per symbol for the universe freshness (recency)
+    filter.
+
+    A delisted symbol keeps its full history but stops receiving new bars, so
+    its MAX(ts) goes stale while its MIN(ts) (the RC1 history-depth filter)
+    still passes — recency is exactly the signal RC1 misses, which is how dead
+    symbols (e.g. TON, stale since 2026-06-23) leaked into the traded universe.
+
+    Only symbols with a bar in the last 30 days are returned; a symbol absent
+    from the result has no recent data at all and must be treated as stale by
+    the caller. Bounded to 30 days so the MAX(ts) scan stays cheap.
+
+    Returns {symbol: last_ts_ns}.
+    Mirror of load_first_bar_per_symbol_s1 (MAX instead of MIN).
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '60s'")
+            cur.execute(
+                """
+                SELECT symbol, MAX(ts) AS last_ts
+                FROM candles
+                WHERE venue = %s AND timeframe = %s
+                  AND ts >= (now() - interval '30 days')
+                GROUP BY symbol
+                """,
+                (venue.upper(), timeframe),
+            )
+            rows = cur.fetchall()
+        return {sym: _ts_to_ns(last_ts) for sym, last_ts in rows}
+    finally:
+        conn.close()
+
+
 def load_candles_s1_spot(
     dsn: str,
     db_path_unused: str,
@@ -441,6 +482,38 @@ def load_first_bar_per_symbol_s1_spot(
             )
             rows = cur.fetchall()
         return {sym: _ts_to_ns(first_ts) for sym, first_ts in rows}
+    finally:
+        conn.close()
+
+
+def load_last_bar_per_symbol_s1_spot(
+    dsn: str,
+    venue: str = "BINANCE",
+) -> dict[str, int]:
+    """
+    SPOT recency source from candles_5m — latest ts_ns per symbol for the
+    universe freshness filter (N-08 / S11 ns4dca path). Only symbols with a
+    5m bar in the last 30 days are returned; absence means stale/delisted.
+
+    Returns {symbol: last_ts_ns}.
+    Mirror of load_first_bar_per_symbol_s1_spot (MAX instead of MIN).
+    """
+    conn = _connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '60s'")
+            cur.execute(
+                """
+                SELECT symbol, MAX(ts) AS last_ts
+                FROM candles_5m
+                WHERE venue = %s
+                  AND ts >= (now() - interval '30 days')
+                GROUP BY symbol
+                """,
+                (venue.upper(),),
+            )
+            rows = cur.fetchall()
+        return {sym: _ts_to_ns(last_ts) for sym, last_ts in rows}
     finally:
         conn.close()
 
