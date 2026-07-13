@@ -439,20 +439,40 @@ def reconcile_trade_closed(
                 updated = cur.fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="No open row updated")
+                # T-P2-07: repointed from the legacy `audit_log` table (0 rows,
+                # being retired) to the canonical hash-chained `nui_audit_log`.
+                # Inline %s INSERT on THIS atomic PG txn/cursor (NOT the manager
+                # `_write_audit_log`, which uses `?` on a different SQLite conn).
+                # `ts` is epoch-float → use the column default (EXTRACT(epoch FROM
+                # now())), NOT NOW(); the row_hash/prev_hash chain is filled by the
+                # aaa_compute_audit_hash DB trigger → repoint is chain-safe.
+                #
+                # SAVEPOINT-isolated: unlike the trigger-free legacy `audit_log`,
+                # nui_audit_log's BEFORE-INSERT hash-chain trigger takes a fleet-wide
+                # advisory lock, so this INSERT can fail under contention. Without the
+                # savepoint a failure would POISON the transaction — the following
+                # commit() would silently become a ROLLBACK, discarding the close
+                # UPDATE while the endpoint still returned ok=True (trade left open).
+                # The savepoint keeps the audit write best-effort without ever
+                # jeopardising the operator's close.
+                cur.execute("SAVEPOINT reconcile_audit")
                 try:
                     cur.execute(
                         """
-                        INSERT INTO audit_log (ts, actor, action, resource, details)
-                        VALUES (NOW(), %s, %s, %s, %s)
+                        INSERT INTO nui_audit_log
+                            (source, actor, strategy_id, action, payload, result, detail)
+                        VALUES ('web_ui', 'web_ui', %s, %s, %s, 'success', %s)
                         """,
                         (
-                            "web_ui",
+                            sid,
                             "reconcile_trade_closed",
-                            f"live_trades:{trade_id}",
                             json.dumps(evidence),
+                            f"live_trades:{trade_id}",
                         ),
                     )
+                    cur.execute("RELEASE SAVEPOINT reconcile_audit")
                 except Exception as audit_exc:
+                    cur.execute("ROLLBACK TO SAVEPOINT reconcile_audit")
                     _mgr.log.warning(f"[RECONCILE] PG audit write failed for trade {trade_id}: {audit_exc}")
             pg_conn.commit()
         return {"ok": True, "trade": dict(updated), "evidence": evidence}

@@ -161,7 +161,8 @@
 
   }
 
-  // ===== Performance tab (merges Profit · Stats · PnL periods · Execution quality) =====
+  // ===== Performance tab (merges Profit · Stats · PnL periods) =====
+  // (T-P2-07: the Execution quality sub-panel was removed — endpoint + view dropped.)
   // Combined per the user direction: "combine where necessary".
   // Audit-FIX: paginated + searchable extended-stats block. The /stats
   // endpoint returns up to thousands of per-symbol stat names; rendering
@@ -243,13 +244,9 @@
     const winRate = winN / Math.max(1, daily.length);
     const avgWin = daily.filter((d) => d.v > 0).reduce((a, x) => a + x.v, 0) / Math.max(1, winN);
     const avgLoss = daily.filter((d) => d.v <= 0).reduce((a, x) => a + x.v, 0) / Math.max(1, lossN);
-    // INT-012: defensive — execQuality may be empty (endpoint /execution_quality
-    // returns 500 when the PG pool is exhausted). Without this guard the whole
-    // App used to blank because eq.slippageBps threw. Render "—" for missing fields.
-    const eq = NTStore.execQuality.find((e) => e.strat === s.code) || NTStore.execQuality[0] || {};
-    const _n = (v, d = 1) => Number.isFinite(+v) ? (+v).toFixed(d) : "—";
-    const _i = (v) => Number.isFinite(+v) ? Math.round(+v) : "—";
-    const slipColor = Number.isFinite(+eq.slippageBps) && +eq.slippageBps > 3 ? "var(--warn)" : "var(--text)";
+    // T-P2-07: the "Execution quality" panel + its execQuality helpers were removed.
+    // The /execution_quality endpoint + the execution_quality view over the dead
+    // order_attempts table were dropped (Q-P2i); the source had never carried data.
 
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
 
@@ -274,13 +271,7 @@
     React.createElement(PnlBars, { rows: aggregated, period: period }), /*#__PURE__*/
 
 
-    React.createElement("div", { className: "sect" }, "Execution quality \xB7 last 24h"), /*#__PURE__*/
-    React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg slippage"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: slipColor } }, _n(eq.slippageBps), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " bps")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 ", _n(eq.slippageP95Bps), " bps")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg fill latency"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _i(eq.fillLatMs), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " ms")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "p95 ", _i(eq.fillLatP95Ms), " ms")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Avg spread"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _n(eq.avgSpreadBps), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " bps")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "quote-to-quote")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Universe"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, _i(eq.symN), /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 12 } }, " sym")), /*#__PURE__*/React.createElement("div", { className: "h-s" }, Number.isFinite(+eq.rejections) ? eq.rejections : "—", " rejects / 24h"))
-    ), /*#__PURE__*/
+
 
 
 
@@ -293,20 +284,18 @@
     React.createElement("div", { className: "sect" }, "Peer comparison \xB7 all strategies"), /*#__PURE__*/
     React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
-    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Sharpe"), /*#__PURE__*/React.createElement("th", { className: "r" }, "MDD"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Calmar"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Slippage"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fill latency"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Rejects"))), /*#__PURE__*/
+
+
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Sharpe"), /*#__PURE__*/React.createElement("th", { className: "r" }, "MDD"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Calmar"))), /*#__PURE__*/
     React.createElement("tbody", null,
     NTStore.strategies.map((x) => {
-      const e = NTStore.execQuality.find((q) => q.strat === x.code);
       const hilite = x.code === s.code ? { background: "var(--bg-3)" } : {};
       return (/*#__PURE__*/
         React.createElement("tr", { key: x.id, style: hilite }, /*#__PURE__*/
         React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code, " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11, fontWeight: 400 } }, "\xB7 ", x.name)), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.sharpe.toFixed(2)), /*#__PURE__*/
         React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, x.mdd.toFixed(1), "%"), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, x.calmar.toFixed(2)), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e ? e.slippageBps.toFixed(1) : "—", " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, "bps")), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e ? e.fillLatMs : "—", " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, "ms")), /*#__PURE__*/
-        React.createElement("td", { className: "r mono" }, e ? e.rejections : "—")
+        React.createElement("td", { className: "r mono" }, x.calmar.toFixed(2))
         ));
 
     })

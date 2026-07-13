@@ -25,9 +25,9 @@ except ImportError:
     _PSYCOPG2_AVAILABLE = False
 
 try:
-    from .db import get_db, _compute_realized_pnl_from_fills  # type: ignore
+    from .db import get_db  # type: ignore
 except ImportError:
-    from db import get_db, _compute_realized_pnl_from_fills  # type: ignore
+    from db import get_db  # type: ignore
 
 log = logging.getLogger("nautilus_ui")
 
@@ -424,27 +424,15 @@ def _probe_pg(pg_conn) -> dict:
 
 
 def _fetch_realized_pnl_30d(pg_conn, strategy_id: str) -> float:
-    """Fetch 30-day realized PnL with long/short support.
+    """Fetch 30-day realized PnL from closed ``live_trades`` rows (long/short).
 
-    Primary source remains the fills table when populated. Some live spot
-    reconciliation exits currently close ``live_trades`` rows without paired
-    fill rows; for those, fall back to closed ``live_trades`` entry/exit math
-    so the UI does not show realized PnL as zero after a confirmed venue exit.
+    T-P2-07: the former primary source — the ``fills`` table — was dropped (dead:
+    0 rows, no live writer). It never carried data, so every call already fell
+    through to this ``live_trades`` entry/exit math; the fills branch is removed so
+    the query does not raise ``UndefinedTable`` after the drop. Mirrors
+    ``_fetch_realized_pnl_today`` (also live_trades-only).
     """
     with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute(
-            """
-            SELECT id, symbol, side, fill_price, fill_qty, fill_ts
-            FROM fills
-            WHERE strategy_id = %s
-              AND fill_ts > NOW() - INTERVAL '30 days'
-            ORDER BY symbol, fill_ts, id
-            """,
-            (strategy_id,),
-        )
-        fills_pnl = _compute_realized_pnl_from_fills(cur.fetchall())
-        if abs(fills_pnl) > 1e-12:
-            return fills_pnl
         cur.execute(
             """
             SELECT COALESCE(SUM(

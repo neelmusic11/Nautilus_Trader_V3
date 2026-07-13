@@ -126,19 +126,18 @@ def test_strategy_subtabs_wrapped():
 
 # -- Defensive reads in PerformanceTab -------------------------------------- #
 
-def test_perftab_eq_has_default_object():
-    """`eq` must default to {} (not undefined) when execQuality is empty."""
+def test_perftab_execquality_panel_removed():
+    """T-P2-07: the Execution quality panel was removed (endpoint + view dropped —
+    Q-P2i). PerformanceTab must NO LONGER read NTStore.execQuality at all; the old
+    INT-012 `eq = …execQuality.find(…) || {}` defensive lookup is gone with the panel.
+    (Supersedes test_perftab_eq_has_default_object — there is no longer an eq object
+    to default.)"""
     src = EXT_SRC.read_text()
-    assert "NTStore.execQuality.find" in src, "PerformanceTab still reads execQuality"
-    # The new code must end the eq line with `|| {}` so missing data is an empty
-    # object instead of undefined. We grep with a generous pattern.
-    line = next(
-        (l for l in src.splitlines() if "execQuality.find(e=>e.strat===s.code)" in l),
-        None,
-    )
-    assert line is not None, "expected the canonical eq lookup line"
-    assert line.rstrip().endswith("|| {};"), (
-        f"eq lookup must end with '|| {{}}' so missing data does not throw; got:\n{line!r}"
+    code_lines = [l for l in src.splitlines() if not l.lstrip().startswith("//")]
+    code = "\n".join(code_lines)
+    assert "NTStore.execQuality" not in code, (
+        "PerformanceTab still reads NTStore.execQuality — the T-P2-07 panel removal "
+        "is incomplete (endpoint /execution_quality was deleted, so any read is dead)."
     )
 
 

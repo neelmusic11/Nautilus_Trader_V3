@@ -24,7 +24,7 @@ import logging
 import statistics
 from contextlib import contextmanager
 from typing import Optional
-from collections import defaultdict, deque
+# (collections.defaultdict/deque import removed with _compute_realized_pnl_from_fills — T-P2-07)
 
 import psycopg2
 import psycopg2.extras
@@ -518,47 +518,6 @@ def _decorate_strategy_row(row, now: float | None = None) -> dict:
     out["logic_summary"] = logic_summary
     return out
 
-
-def _compute_realized_pnl_from_fills(fill_rows) -> float:
-    """
-    Compute realized PnL from FIFO-matched fills for both long and short trades.
-
-    The manager overview only needs a coarse 30-day realized PnL number. We do
-    the FIFO matching in Python so the sign handling is explicit for:
-    - long:  buy entry -> sell exit => (exit - entry) * qty
-    - short: sell entry -> buy exit  => (entry - exit) * qty
-    """
-    realized_pnl = 0.0
-    open_lots = defaultdict(deque)
-
-    for row in fill_rows:
-        symbol = row["symbol"]
-        side = str(row["side"]).lower()
-        if side not in {"buy", "sell"}:
-            continue
-
-        price = float(row["fill_price"] or 0.0)
-        qty_remaining = float(row["fill_qty"] or 0.0)
-        if qty_remaining <= 0:
-            continue
-
-        lots = open_lots[symbol]
-        while qty_remaining > 0 and lots and lots[0]["side"] != side:
-            entry = lots[0]
-            entry_price = float(entry["price"])
-            matched_qty = min(float(entry["qty"]), qty_remaining)
-
-            if entry["side"] == "buy":
-                realized_pnl += (price - entry_price) * matched_qty
-            else:
-                realized_pnl += (entry_price - price) * matched_qty
-
-            qty_remaining -= matched_qty
-            entry["qty"] = float(entry["qty"]) - matched_qty
-            if entry["qty"] <= 1e-12:
-                lots.popleft()
-
-        if qty_remaining > 0:
-            lots.append({"side": side, "price": price, "qty": qty_remaining})
-
-    return realized_pnl
+# T-P2-07: _compute_realized_pnl_from_fills was removed — its sole caller
+# (_fetch_realized_pnl_30d) was repointed to live_trades-only when the dead
+# `fills` table was dropped. The FIFO-fill math had no other consumer.
