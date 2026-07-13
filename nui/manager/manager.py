@@ -773,7 +773,6 @@ from .trade_utils import (  # noqa: E402
 from .background import (  # noqa: E402
     _heartbeat_monitor,
     _db_change_broadcaster,
-    _reap_stale_pg_commands,
     _start_background_threads,
 )
 from .helpers import (  # noqa: E402

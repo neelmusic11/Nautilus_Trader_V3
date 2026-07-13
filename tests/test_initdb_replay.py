@@ -415,3 +415,30 @@ def test_p2_09_command_log_dropped(fresh_initdb_container) -> None:
         "command_log must be DROPPED by migration 008 (T-P2-09); its writer was "
         "removed (lifecycle covered by nui_commands + nui_audit_log)."
     )
+
+
+# ── T-P2-08 table-removal gate (drop legacy commands) ─────────────────────────
+# After `alembic upgrade head`, the legacy `commands` table must be GONE. The
+# durable command bus is `nui_commands`; the legacy `commands` table (0 live rows,
+# no live writer) had exactly two readers, both handled in the T-P2-08 change:
+#   • nui/manager/background.py _reap_stale_pg_commands (UPDATE commands …) —
+#     DELETED with its thread registration (the active nui_commands lease reaper
+#     _run_command_reaper is a separate function, untouched).
+#   • nui/manager/routers/strategies_2.py list_commands
+#     (GET /strategies/{sid}/commands) — DELETED (dead route: 0-row table, no live
+#     UI consumer; command history is served by /admin/command_metrics +
+#     /commands/stuck over nui_commands).
+# Migration 009 drops the table. Same fresh-initdb+alembic DB as the T-P2-13 gate.
+# RED until 009 lands.
+def test_p2_08_commands_dropped(fresh_initdb_container) -> None:
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-08 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+    assert _psql(name, "SELECT to_regclass('public.commands');") == "", (
+        "legacy public.commands must be DROPPED by migration 009 (T-P2-08); its "
+        "readers were repointed to nui_commands / removed."
+    )

@@ -195,34 +195,6 @@ def _maybe_reconnect_revoke_store(_mgr) -> None:
             pass  # still down — request path / next poll handles it
 
 
-def _reap_stale_pg_commands() -> None:
-    """Expire PG commands stuck in PENDING state for >24h every hour."""
-    from nui.manager import manager as _mgr
-    while True:
-        time.sleep(3600)
-        try:
-            if _mgr._pg_conn is None:
-                continue
-            with _mgr._pg_conn.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE commands
-                        SET state = 'EXPIRED',
-                            processed_ts = NOW(),
-                            result_msg = 'auto-expired: PENDING > 24h'
-                        WHERE state = 'PENDING'
-                          AND created_ts < NOW() - INTERVAL '24 hours'
-                        """,
-                    )
-                    expired = cur.rowcount
-                conn.commit()
-            if expired:
-                log.info(f"[cmd-reaper-pg] expired {expired} stale PENDING commands")
-        except Exception as exc:
-            log.warning(f"[cmd-reaper-pg] error: {exc}")
-
-
 def _start_background_threads() -> None:
     from nui.manager import manager as _mgr
     try:
@@ -238,7 +210,6 @@ def _start_background_threads() -> None:
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
     threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
     threading.Thread(target=_mgr._run_command_reaper,  daemon=True, name="cmd-reaper").start()
-    threading.Thread(target=_reap_stale_pg_commands,   daemon=True, name="pg-cmd-reaper").start()
 
     if _mgr._UPNL_STREAM_ENABLED:
         threading.Thread(target=_mgr._upnl_pg_subscriber, args=(_mgr._broadcast_sse,), daemon=True, name="upnl-sub").start()

@@ -38,7 +38,7 @@ System info + Telegram notifications:
 
 Durable command bus (Sprint-6 PG-backed):
   POST /api/v1/strategies/{sid}/commands
-  GET  /api/v1/strategies/{sid}/commands
+  (T-P2-08: the GET history route was removed with the legacy `commands` table.)
 
 Why this is a separate router from strategies.py
 -------------------------------------------------
@@ -70,8 +70,6 @@ import json
 import time
 from datetime import datetime, timezone  # T-P2-05: timestamptz (pair_locks.created_at + metadata.updated_at)
 from typing import Annotated, Optional
-
-import psycopg2.extras
 
 from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Path as FPath, Query
 from fastapi.security import HTTPAuthorizationCredentials
@@ -507,41 +505,10 @@ def submit_command(
     )
 
 
-@router.get("/strategies/{sid}/commands")
-def list_commands(
-    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
-    limit: int = Query(20, ge=1, le=200),
-    _=Depends(_require_authed_local),
-):
-    """Recent command history with execution state from PostgreSQL."""
-    from nui.manager import manager as _mgr
-    if _mgr._pg_conn is None:
-        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
-
-    try:
-        with _mgr._pg_conn.connection() as pg_conn:
-            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    """
-                    SELECT id, action, payload, state, created_ts, processed_ts, result_msg
-                    FROM commands
-                    WHERE strategy_id = %s
-                    ORDER BY created_ts DESC
-                    LIMIT %s
-                    """,
-                    (sid, limit),
-                )
-                rows = cur.fetchall()
-    except Exception as exc:
-        _mgr.log.error(f"[CMD] list_commands query failed for {sid}: {exc}")
-        raise HTTPException(status_code=500, detail="Commands query failed")
-
-    result = []
-    for r in rows:
-        d = dict(r)
-        for ts_key in ("created_ts", "processed_ts"):
-            if d.get(ts_key) and hasattr(d[ts_key], "isoformat"):
-                d[ts_key] = d[ts_key].isoformat()
-        result.append(d)
-
-    return {"strategy_id": sid, "commands": result}
+# T-P2-08: the GET /strategies/{sid}/commands history route was DELETED. It read
+# the legacy `commands` table (0 rows, no writer — always returned an empty list),
+# had no live UI consumer (the v3 CommandsTab issues actions; the DP-30 panel reads
+# /admin/command_metrics over nui_commands), and is dropped in migration 009. The
+# durable command bus is nui_commands; command status/history is served by
+# /admin/command_metrics and /commands/stuck. Removing the dead route rather than
+# repointing it keeps zero auth-exposed, untested, zero-consumer surface.
