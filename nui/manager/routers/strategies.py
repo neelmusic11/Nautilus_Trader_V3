@@ -53,9 +53,8 @@ Logs:
   GET /api/v1/strategies/{sid}/logs
 
 Phase-7 analytics:
-  GET /api/v1/strategies/{sid}/pnl_decomposition
   GET /api/v1/strategies/{sid}/regime_timeline
-  GET /api/v1/strategies/{sid}/execution_quality
+  (T-P2-07: pnl_decomposition + execution_quality removed — dead order_attempts/fills cluster)
 
 Import topology (same pattern as routers/auth.py + admin.py + sse.py + system.py)
 ---------------------------------------------------------------------------------
@@ -81,10 +80,8 @@ import json as _json
 import statistics
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Annotated, Optional
-
-import psycopg2.extras
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Path as FPath, Query
 from fastapi.security import HTTPAuthorizationCredentials
@@ -734,35 +731,10 @@ def get_logs(
 # Phase-7 PostgreSQL-backed analytics
 # ─────────────────────────────────────────────────────────────────────────────
 
-@router.get("/strategies/{sid}/pnl_decomposition")
-def get_pnl_decomposition(
-    sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
-    days: int = Query(30, ge=1, le=365),
-    _=Depends(_require_authed_local),
-):
-    """
-    PnL attribution for the last `days` days: alpha, fee drag, slippage, funding.
-    funding_drag is always 0 until Phase 9 (ClickHouse microstructure).
-    The response includes funding_drag_partial=true — UI must label this field
-    "N/A — pending Phase 9".
-    """
-    from nui.manager import manager as _mgr
-    if _mgr._pg_conn is None:
-        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
-    try:
-        from pnl_decomposition import compute_pnl_decomposition, pnl_components_to_dict
-    except ImportError:  # OK: import-tolerance:optional-analytics-module — pnl_decomposition is a Phase-7 add-on; absent in older deployments
-        raise HTTPException(status_code=503, detail="pnl_decomposition module not available")
-
-    now  = datetime.now(timezone.utc)
-    start = now - timedelta(days=days)
-    try:
-        with _mgr._pg_conn.connection() as pg_conn:
-            result = compute_pnl_decomposition(pg_conn, sid, start, now)
-            return pnl_components_to_dict(result)
-    except Exception as exc:
-        _mgr.log.error(f"[PNL] compute_pnl_decomposition failed for {sid}: {exc}")
-        raise HTTPException(status_code=500, detail="PnL decomposition query failed")
+# T-P2-07 (Q-P2d): GET /strategies/{sid}/pnl_decomposition was DELETED. It JOINed
+# the dead `fills` → `order_attempts` cluster (both 0 rows, no writer — dropped by
+# alembic 010), had NO frontend consumer and no test. Its module
+# nui/manager/pnl_decomposition.py was deleted with it.
 
 
 @router.get("/strategies/{sid}/regime_timeline")
@@ -792,67 +764,9 @@ def get_regime_timeline_route(
         raise HTTPException(status_code=500, detail="Regime timeline query failed")
 
 
-@router.get("/strategies/{sid}/execution_quality")
-def get_execution_quality(
-    days: int = Query(30, ge=1, le=365),
-    sid: str = Depends(_check_strategy_exists_local),
-):
-    """
-    Execution quality metrics (slippage, latency, fee error) from PostgreSQL.
-    Summary uses fill-weighted avg_slippage_bp — not a simple row average.
-    """
-    from nui.manager import manager as _mgr
-    if _mgr._pg_conn is None:
-        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
-
-    try:
-        with _mgr._pg_conn.connection() as pg_conn:
-            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    """
-                    SELECT
-                        symbol,
-                        fill_date,
-                        avg_slippage_bp,
-                        std_slippage_bp,
-                        avg_latency_ms,
-                        avg_fee_error_bp,
-                        n_fills
-                    FROM execution_quality
-                    WHERE strategy_id = %s
-                      AND fill_date > NOW() - interval '1 day' * %s
-                    ORDER BY fill_date DESC, symbol
-                    """,
-                    (sid, days),
-                )
-                rows = [dict(r) for r in cur.fetchall()]
-    except Exception as exc:
-        _mgr.log.error(f"[EQ] execution_quality query failed for {sid}: {exc}")
-        raise HTTPException(status_code=500, detail="Execution quality query failed")
-
-    # Fill-weighted slippage: SUM(avg_bp × n_fills) / SUM(n_fills)
-    # A simple mean of avg_slippage_bp rows is WRONG — symbols with 1 fill would
-    # carry equal weight as symbols with 100 fills.
-    total_fills = sum(r.get("n_fills") or 0 for r in rows)
-    if total_fills > 0:
-        weighted_slippage = sum(
-            (r.get("avg_slippage_bp") or 0.0) * (r.get("n_fills") or 0)
-            for r in rows
-        ) / total_fills
-    else:
-        weighted_slippage = 0.0
-
-    # Serialise dates for JSON
-    for r in rows:
-        if hasattr(r.get("fill_date"), "isoformat"):
-            r["fill_date"] = r["fill_date"].isoformat()
-
-    return {
-        "strategy_id": sid,
-        "period_days": days,
-        "rows": rows,
-        "summary": {
-            "avg_slippage_bp": round(weighted_slippage, 4),
-            "total_fills":     total_fills,
-        },
-    }
+# T-P2-07 (Q-P2i): GET /strategies/{sid}/execution_quality was DELETED. It read the
+# `execution_quality` VIEW over the dead `order_attempts` table (0 rows, no writer —
+# view + table dropped by alembic 010). The KPI had never had data and the UI panel
+# already degraded to "—" (INT-012). A redefine over `order_events` was rejected
+# (it lacks signal_price/estimated_fee → cannot reproduce the slippage-vs-signal /
+# fee-error KPIs). The UI panel + NTStore.execQuality fetch were removed together.

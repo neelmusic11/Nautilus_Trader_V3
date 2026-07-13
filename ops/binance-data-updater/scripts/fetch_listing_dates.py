@@ -107,16 +107,17 @@ def main() -> int:
         log.info(f"[DRY-RUN] would upsert {len(rows)} instruments")
         return 0
 
-    # AUD-025: canonical resolver. fetch_listing_dates writes to the marketdata
-    # PG (instrument_listing_dates table).
-    from dsn import resolve_dsn_or_none
-    dsn = resolve_dsn_or_none("marketdata") or ""
-    if not dsn:
-        log.error("Marketdata DSN not configured — abort. "
-                  "Set PG_MARKETDATA_DSN_FILE (Docker secret) or PG_MARKETDATA_DSN.")
+    # PgMarketdataSync() resolves the canonical marketdata DSN itself (AUD-025,
+    # via pg_sync.read_dsn) and raises fail-closed on a missing/bad DSN — the
+    # same no-arg construction every sibling script uses. Passing `dsn` here was
+    # the bug: __init__ takes no positional args, so the weekly listing-date
+    # refresh crashed with "takes 1 positional argument but 2 were given" and
+    # instruments.listing_status was never populated.
+    try:
+        pg = PgMarketdataSync()
+    except Exception as exc:
+        log.error(f"Marketdata PG connection failed — abort: {exc}")
         return 1
-
-    pg = PgMarketdataSync(dsn)
     try:
         inserted = pg.upsert_instrument_listing_dates(rows)
         log.info(f"upserted {inserted} instruments rows")

@@ -442,3 +442,38 @@ def test_p2_08_commands_dropped(fresh_initdb_container) -> None:
         "legacy public.commands must be DROPPED by migration 009 (T-P2-08); its "
         "readers were repointed to nui_commands / removed."
     )
+
+
+# ── T-P2-07 dead-cluster-removal gate (drop order_attempts + fills + the
+#    execution_quality view) ────────────────────────────────────────────────
+# After `alembic upgrade head`, the dead 01/11 cluster must be GONE:
+#   • public.order_attempts — 0 live rows, no live writer (both repos + SDK swept);
+#     the anchor of the drop.
+#   • public.fills — 0 live rows, no live writer; FK order_attempt_id → order_attempts.
+#   • VIEW public.execution_quality — reads order_attempts; would be silently
+#     CASCADE-dropped by the table drop (dropped EXPLICITLY in migration 010).
+# Both readers were removed in the T-P2-07 change (operator decisions Q-P2i=drop /
+# Q-P2d=delete): GET /strategies/{sid}/execution_quality + its UI panel, and GET
+# /strategies/{sid}/pnl_decomposition + pnl_decomposition.py (its only reader).
+# Migration 010 drops all three. Same fresh-initdb+alembic DB as the T-P2-13 gate.
+# RED until 010 lands.
+def test_p2_07_order_attempts_cluster_dropped(fresh_initdb_container) -> None:
+    name = fresh_initdb_container
+    _require_manager_image()
+    r = _alembic_upgrade_head(name)
+    assert r.returncode == 0, (
+        "alembic upgrade head failed (needed to reach the T-P2-07 end state):\n"
+        f"--- stdout ---\n{r.stdout}\n--- stderr ---\n{r.stderr}"
+    )
+    assert _psql(name, "SELECT to_regclass('public.order_attempts');") == "", (
+        "public.order_attempts must be DROPPED by migration 010 (T-P2-07); it was "
+        "dead (0 rows, no writer)."
+    )
+    assert _psql(name, "SELECT to_regclass('public.fills');") == "", (
+        "public.fills must be DROPPED by migration 010 (T-P2-07); it was dead "
+        "(0 rows, no writer; its only reader /pnl_decomposition was deleted)."
+    )
+    assert _psql(name, "SELECT to_regclass('public.execution_quality');") == "", (
+        "the execution_quality VIEW must be DROPPED by migration 010 (T-P2-07); its "
+        "endpoint + UI panel were removed (Q-P2i=drop)."
+    )

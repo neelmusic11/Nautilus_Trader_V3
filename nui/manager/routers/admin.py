@@ -532,7 +532,7 @@ def archive_logs(
 
 @router.post("/pg/vacuum")
 def pg_vacuum(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
-    """Run VACUUM ANALYZE on hot tables (live_trades, order_events, fills).
+    """Run VACUUM ANALYZE on hot tables (live_trades, order_events).
 
     Autocommit required for VACUUM. Runs synchronously — typically completes
     in a few seconds for normal-sized tables.
@@ -540,7 +540,7 @@ def pg_vacuum(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
     from nui.manager import manager as _mgr
     if _mgr._pg_conn is None:
         raise HTTPException(503, "PostgreSQL not configured")
-    tables = ["live_trades", "order_events", "fills"]
+    tables = ["live_trades", "order_events"]  # T-P2-07: `fills` dropped (dead cluster)
     ran = []
     errs = []
     try:
@@ -983,7 +983,7 @@ def admin_sse_clients(_=Depends(_require_authed_local)):
 def admin_pg_subs(_=Depends(_require_authed_local)):
     """Report PG writer threads + rows/min for the data pipeline panel.
 
-    Computes from recent rows in live_trades / order_events / fills over the
+    Computes from recent rows in live_trades / order_events over the
     last 60 seconds. Cheap aggregate — acceptable for a 10s-poll dashboard.
     """
     from nui.manager import manager as _mgr
@@ -994,7 +994,8 @@ def admin_pg_subs(_=Depends(_require_authed_local)):
     tables = [
         ("live_trades_writer",  "live_trades",  "last_price_ts"),
         ("order_events_writer", "order_events", "created_at"),
-        ("fills_writer",        "fills",        "fill_ts"),
+        # T-P2-07: fills_writer probe removed — the `fills` table was dropped (dead
+        # cluster; it never had a writer, so this probe was always idle).
     ]
     try:
         with _mgr._pg_conn.connection() as pg_conn:

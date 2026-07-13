@@ -20,7 +20,7 @@
 //   riskEngine                     → /api/v1/risk-status + /api/v1/risk/rejections
 //                                  + /api/v1/risk/max-notionals + /api/v1/risk/rate-utilization
 //   fills, locks, equity,          → per-strategy endpoints
-//     pnlPeriods, execQuality,
+//     pnlPeriods,
 //     config
 //   notifFeed, alerts              → /api/v1/notifications/feed
 //   audit                          → /api/v1/audit
@@ -106,7 +106,7 @@ window.NTStore = {
 
   // ── Per-strategy analytics ────────────────────────────────────────────
   pnlPeriods:  {},
-  execQuality: [],
+  // T-P2-07: execQuality store retired (/execution_quality endpoint + view dropped).
   config:      [],
 
   // ── Operator controls ─────────────────────────────────────────────────
@@ -2137,31 +2137,10 @@ window.NTStore = {
           );
         });
 
-        // ── Execution quality (Performance tab) ────────────────────────
-        perStratJobs.push(
-          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/execution_quality?days=30")
-            .then(function (r) { return r.json(); })
-            .then(function (d) {
-              if (!d) return;
-              var summary = d.summary || {};
-              var code = _sidToCode[sid] || sid;
-              var entry = {
-                strat:          code,
-                symN:           _num(summary.n_symbols) || (d.rows || []).length,
-                slippageBps:    _num(summary.avg_slippage_bp) || 0,
-                slippageP95Bps: _num(summary.p95_slippage_bp) || 0,
-                fillLatMs:      _num(summary.avg_latency_ms) || 0,
-                fillLatP95Ms:   _num(summary.p95_latency_ms) || 0,
-                rejections:     _num(summary.n_rejections) || 0,
-                avgSpreadBps:   _num(summary.avg_spread_bp) || 0,
-              };
-              window.NTStore.execQuality = window.NTStore.execQuality || [];
-              // Replace existing row for this code, or append
-              var idx = window.NTStore.execQuality.findIndex(function (x) { return x.strat === code; });
-              if (idx >= 0) window.NTStore.execQuality[idx] = entry;
-              else window.NTStore.execQuality.push(entry);
-            }).catch(function () {})
-        );
+        // T-P2-07: the /execution_quality fetch was removed — the endpoint + the
+        // execution_quality view over the dead order_attempts table were dropped
+        // (Q-P2i). NTStore.execQuality is retired; the Performance-tab panel and the
+        // peer-comparison slippage/latency/rejects columns that read it were removed.
 
         // ── Metadata schema (INT-009: source of truth for runtime_safe / type / bounds) ──
         // Strategies declare their config schema at startup via
