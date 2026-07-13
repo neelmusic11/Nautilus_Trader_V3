@@ -4,8 +4,9 @@ commands_writer.py — Write operator commands to V3's PostgreSQL command queue.
 V2 → V3 conversion (B1 port): replaces the SQLite NUI database writes with
 direct psycopg2 access to V3's PG schema. The strategy-facing command queue
 is `nui_commands` (V2-compatible columns: command, status, issued_at REAL).
-Audit + lifecycle records land in `nui_audit_log` and `command_log` (added
-in postgres/init/28_telegram_relay_tables.sql).
+Audit + lifecycle records land in `nui_audit_log`; the authoritative command
+lifecycle is the `nui_commands` row itself (status / lifecycle_state). The
+separate `command_log` table was dropped in T-P2-09 (alembic 008) as redundant.
 
 Strategy `_command_poll_loop()` already polls `nui_commands` via the V3 SDK.
 This module is the relay-side writer; strategies pick up commands within one
@@ -123,9 +124,9 @@ def write_command(
     Insert one command row into V3's `nui_commands` queue. Strategies poll this
     table and execute pending commands within one poll interval.
 
-    Returns the new row id on success, None on failure. Audit log + command_log
-    rows are written in the same transaction so a relay crash post-INSERT
-    leaves a consistent forensic trail.
+    Returns the new row id on success, None on failure. The nui_commands row and
+    its nui_audit_log row are written in the same transaction so a relay crash
+    post-INSERT leaves a consistent forensic trail.
 
     ``ensure_reducible`` (2026-06-21, Bug 2) — INTERNAL trusted contract,
     identical to the manager's ``enqueue_durable_command`` kwarg: when True, sets
@@ -147,7 +148,7 @@ def write_command(
     payload_json = json.dumps(payload)
     now = time.time()
     # T-P2-05: separate tz-dt for the issued_at timestamptz bind ONLY; float `now`
-    # stays for the idempotency-key bucket, nui_audit_log.ts + command_log writes.
+    # stays for the idempotency-key bucket + the nui_audit_log.ts write.
     now_dt = datetime.now(timezone.utc)
     correlation_id = uuid.uuid4().hex
     idem = compute_idempotency_key(strategy_id, canonical, payload, now)
@@ -162,7 +163,7 @@ def write_command(
                     VALUES (%s, %s, %s, %s, 'pending', 'queued', %s, %s)
                     RETURNING id
                     """,
-                    # T-P2-05: timestamptz (issued_at) — now_dt bind; float now for idem/audit/cmd_log
+                    # T-P2-05: timestamptz (issued_at) — now_dt bind; float now for idem + audit
                     (strategy_id, canonical, payload_json, now_dt, correlation_id, idem),
                 )
                 row = cur.fetchone()
@@ -174,12 +175,6 @@ def write_command(
                     payload_json=payload_json, result="queued",
                     detail=None, command_id=row_id,
                 )
-                _write_command_log(
-                    cur, strategy_id=strategy_id, command=canonical,
-                    params=payload_json, source=source, actor=actor,
-                    state="sent", created_ts=now, sent_ts=now,
-                    commands_row_id=row_id, error_msg=None,
-                )
                 # A3.T5-γ: push delivery — wake the strategy bridge/SDK
                 # immediately. NOTIFY rides on the same connection's
                 # transaction so it is discarded on rollback.
@@ -190,19 +185,14 @@ def write_command(
         log.info(f"[cmd_writer] Issued {command!r} → {strategy_id!r} (id={row_id})")
         return row_id
     except Exception as exc:
-        log.warning(f"[cmd_writer] Failed to write command {command!r}: {exc}")
-        # Best-effort failure record on a separate connection
-        try:
-            with _pg_conn() as conn:
-                with conn.cursor() as cur:
-                    _write_command_log(
-                        cur, strategy_id=strategy_id, command=command,
-                        params=payload_json, source=source, actor=actor,
-                        state="failed", created_ts=now, sent_ts=None,
-                        commands_row_id=None, error_msg=str(exc)[:500],
-                    )
-        except Exception:
-            pass
+        # T-P2-09: the command_log "failed" breadcrumb was dropped with the table;
+        # this warning is the retained record for a total nui_commands-write failure
+        # — it carries strategy_id so a write_command_all_strategies fan-out failure
+        # still identifies which strategy's write failed.
+        log.warning(
+            f"[cmd_writer] Failed to write command {command!r} for "
+            f"{strategy_id!r}: {exc}"
+        )
         return None
 
 
@@ -299,37 +289,6 @@ def write_audit(
                 )
     except Exception as exc:
         log.debug(f"[cmd_writer] write_audit failed: {exc}")
-
-
-# ── command_log (NTI-062) — durable command lifecycle ────────────────────────
-
-def _write_command_log(
-    cur,
-    strategy_id:     str,
-    command:         str,
-    params:          str,
-    source:          str,
-    actor:           str,
-    state:           str,           # 'sent' | 'failed' | 'acked' | 'completed'
-    created_ts:      float,
-    sent_ts:         float | None = None,
-    commands_row_id: int | None = None,
-    error_msg:       str | None = None,
-) -> None:
-    """Insert a command_log row. Idempotent on the surface — never raises."""
-    try:
-        cur.execute(
-            """
-            INSERT INTO command_log
-              (strategy_id, command, params, source, actor, state,
-               created_ts, sent_ts, commands_row_id, error_msg)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (strategy_id or None, command, params, source, actor or None,
-             state, created_ts, sent_ts, commands_row_id, error_msg),
-        )
-    except Exception as exc:
-        log.debug(f"[cmd_writer] command_log write failed: {exc}")
 
 
 # ── T-P1-06: durable quarantine of malformed SAFETY-class events ────────────
