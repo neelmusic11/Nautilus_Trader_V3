@@ -67,6 +67,13 @@ secrets:
   # Strategy secrets — pg_strategy_dsn points to V3 postgres (same DB as manager)
   pg_strategy_dsn:
     file: ./secrets/pg_strategy_dsn.secret
+  # T-P1-05 role-separation scoped-role DSNs (created by
+  # scripts/provision-db-credentials.sh): reader=marketdata_reader,
+  # relay=relay_rw. Applied at the drain-checked window.
+  pg_reader_dsn:
+    file: ./secrets/pg_reader_dsn.secret
+  pg_relay_dsn:
+    file: ./secrets/pg_relay_dsn.secret
   # Binance API keys (Ed25519 PEM private key for Binance, HMAC string for legacy)
   # Demo for paper trading, live for production. Strategy compose templates pick
   # the right pair via BINANCE_MODE in .env (default: demo). Live files exist as
@@ -266,7 +273,10 @@ services:
       - nautilus_ui_password
       - nautilus_ui_secret
       - pg_dsn
-      - pg_marketdata_dsn
+      # T-P1-05: manager stays on nt_trading_ops admin (phased — deferred).
+      # Its marketdata slot points at pg_dsn (not the shared pg_marketdata_dsn,
+      # which the window repoints to the scoped marketdata_writer role) so the
+      # manager's DB access is unchanged by this pass.
       - telegram_bot_token
       - telegram_chat_id
       - trading_ops_dsn
@@ -276,7 +286,7 @@ services:
       NAUTILUS_UI_PASSWORD_FILE: /run/secrets/nautilus_ui_password
       NAUTILUS_UI_SECRET_FILE:   /run/secrets/nautilus_ui_secret
       POSTGRES_DSN_FILE:         /run/secrets/pg_dsn
-      PG_MARKETDATA_DSN_FILE:    /run/secrets/pg_marketdata_dsn
+      PG_MARKETDATA_DSN_FILE:    /run/secrets/pg_dsn
       TELEGRAM_TOKEN_FILE:       /run/secrets/telegram_bot_token
       TELEGRAM_CHAT_ID_FILE:     /run/secrets/telegram_chat_id
       TRADING_OPS_DSN_FILE:      /run/secrets/trading_ops_dsn
@@ -537,21 +547,24 @@ services:
     secrets:
       - telegram_bot_token
       - telegram_chat_id
-      - pg_dsn
+      # T-P1-05: relay writes as scoped role relay_rw; marketdata freshness
+      # reads as read-only marketdata_reader. pg_dsn (superuser) unmounted.
+      - pg_relay_dsn
+      - pg_reader_dsn
     environment:
       # Telegram credentials (file paths, not values — relay reads at startup)
       TELEGRAM_BOT_TOKEN_FILE:    /run/secrets/telegram_bot_token
       TELEGRAM_CHAT_ID_FILE:      /run/secrets/telegram_chat_id
       # PG DSN (single nt_trading DB serves trading_ops + nui state)
-      TRADING_OPS_DSN_FILE:       /run/secrets/pg_dsn
-      POSTGRES_DSN_FILE:          /run/secrets/pg_dsn
+      TRADING_OPS_DSN_FILE:       /run/secrets/pg_relay_dsn
+      POSTGRES_DSN_FILE:          /run/secrets/pg_relay_dsn
       # Item 51-D (2026-04-26): data_staleness_poller reads
       # PG_MARKETDATA_DSN_FILE for the candle-freshness queries. Without
       # it the poller logged "PG DSN missing (source=missing)" and fired
       # bogus STALE_DATA(age_hours=999) every cycle. nt_trading DB
-      # holds both trading_ops AND marketdata (single-DB layout), so
-      # point at pg_dsn.
-      PG_MARKETDATA_DSN_FILE:     /run/secrets/pg_dsn
+      # holds both trading_ops AND marketdata (single-DB layout). T-P1-05:
+      # freshness reads use the read-only marketdata_reader role.
+      PG_MARKETDATA_DSN_FILE:     /run/secrets/pg_reader_dsn
       # Docker API via Strict-mode proxy
       DOCKER_HOST:                "tcp://docker-socket-proxy:2375"
       # Persisted relay state (chat_id, etc.) — bind-mounted writable dir
@@ -670,7 +683,8 @@ services:
     secrets:
       - telegram_bot_token
       - telegram_chat_id
-      - pg_dsn
+      # T-P1-05: health-monitor is read-only → scoped marketdata_reader role.
+      - pg_reader_dsn
     environment:
       TELEGRAM_BOT_TOKEN:    /run/secrets/telegram_bot_token
       TELEGRAM_CHAT_ID:      /run/secrets/telegram_chat_id
@@ -678,7 +692,8 @@ services:
       # Talk to docker-socket-proxy; docker-py picks this up automatically.
       DOCKER_HOST:           "tcp://docker-socket-proxy:2375"
       # Direct PG connection (no exec). DSN file mounted as a secret.
-      POSTGRES_DSN_FILE:     /run/secrets/pg_dsn
+      # T-P1-05: read-only marketdata_reader (health-monitor only SELECTs).
+      POSTGRES_DSN_FILE:     /run/secrets/pg_reader_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
       HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
@@ -733,13 +748,14 @@ services:
       postgres:
         condition: service_healthy
     secrets:
-      - pg_dsn
+      # T-P1-05: data-updater writes market data → scoped marketdata_writer.
+      - pg_marketdata_dsn
       - cmc_api_key
       - cg_api_key
     environment:
-      # PG_MARKETDATA_DSN_FILE points to V3's pg_dsn (single nt_trading DB).
-      # pg_sync.py tries this first, then PG_STRATEGY_DSN_FILE, then POSTGRES_DSN_FILE.
-      PG_MARKETDATA_DSN_FILE: /run/secrets/pg_dsn
+      # PG_MARKETDATA_DSN_FILE → marketdata_writer's DSN. pg_sync.py resolves
+      # marketdata via resolve_dsn("marketdata"): Tier-1 /run/secrets/pg_marketdata_dsn.
+      PG_MARKETDATA_DSN_FILE: /run/secrets/pg_marketdata_dsn
     security_opt:
       - no-new-privileges:true
     cap_drop:

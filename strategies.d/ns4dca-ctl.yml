@@ -41,8 +41,9 @@ services:
       PYTHONUNBUFFERED:        "1"
       NAUTILUS_UI_STRATEGY_ID: ns4dca_ctl_binance_nt
       STRATEGY_MODE:           ${BINANCE_MODE:-demo}
-      POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
-      TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
+      # T-P1-05: connect as scoped strategy_user (both slots → pg_strategy_dsn).
+      POSTGRES_DSN_FILE:       /run/secrets/pg_strategy_dsn
+      TRADING_OPS_DSN_FILE:    /run/secrets/pg_strategy_dsn
       PG_MARKETDATA_DSN_FILE:  /run/secrets/pg_marketdata_dsn
       # WS-3 Option E (2026-05-03): NT-core's Rust-side RedisMessageBusDatabase
       # reads REDIS_HOST / REDIS_PORT at boot. The kernel dispatches
@@ -65,10 +66,9 @@ services:
         target: binance_api_key
       - source: binance_${BINANCE_MODE:-demo}_api_secret
         target: binance_api_secret
-      - source: pg_dsn
-        target: pg_strategy_dsn
-      - pg_dsn
-      - trading_ops_dsn
+      # T-P1-05: scoped strategy_user DSN only (pg_dsn superuser unmounted).
+      # pg_marketdata_dsn kept: ns4dca marketdata reads → marketdata_writer.
+      - pg_strategy_dsn
       - pg_marketdata_dsn
       - telegram_bot_token
     labels:
