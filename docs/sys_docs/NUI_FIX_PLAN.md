@@ -903,6 +903,13 @@ Depends on: INT-015.
 - After Waves 1–3 land, redo the 2026-05-09 Playwright pass and write `docs/NUI_REVIEW_2026-05-XX.md` confirming each finding is closed.
 - This is the last item; closes the review loop.
 
+### INT-035 · `Fix-Display` — EquityChart y-axis wrong/inaccurate for sub-dollar equity band (2026-07-14)
+
+- Status: ✅ done · Priority: **P2** · Effort: S
+- Symptom: post-reset fleet equity sits in a ~$1 band around the $400 stake. `EquityChart` (`v3_app.jsx`) used a raw `min..max` scale with `"$"+Math.round(v)` tick labels → five identical `$400` ticks (axis literally wrong), and flat curves pinned to the frame floor reading like a crash.
+- Fix: Heckbert "nice-number" (Graphics Gems, 1990) padded domain (8% headroom; symmetric ±0.25% band for flat series) + step-derived, magnitude-aware tick decimals in `fmtY` (no adjacent-tick label collision at $, k, or M scale) + `-$x` sign formatting + finite-subset domain guard. Gridline solid/dashed edge logic generalised from hardcoded `k===4` to `k===yTicks.length-1`.
+- Verified: isolated Playwright render harness over real `equity_snapshots` data (s8/at-v11/s3/ns4dca), before/after. Deployed via manager image rebuild.
+
 ---
 
 ## 6. Dependency graph
