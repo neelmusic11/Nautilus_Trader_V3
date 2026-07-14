@@ -1,0 +1,77 @@
+-- role-separation-grants.sql — T-P1-05 phased role-separation grant top-ups.
+--
+-- PURPOSE
+--   Grant the least-privilege deltas each scoped role needs so that the phased
+--   set of services can be repointed OFF the superuser `nt_trading_ops` onto
+--   their scoped role without loss of function. Coverage was established by a
+--   per-service DB-operation audit (2026-07-14, delegated) — see FIX_LOG_P2
+--   [T-P1-05] and docs/sys_docs/_evidence/2026-07/p1-05-pg-grants.md.
+--
+-- WHEN / HOW
+--   Applied at the drain-checked live window with:
+--       docker exec -i -u postgres nt-v3-postgres \
+--         psql -v ON_ERROR_STOP=1 nt_trading < scripts/role-separation-grants.sql
+--   Run it AFTER provision-db-credentials.sh --apply has set LOGIN + passwords,
+--   and BEFORE the services are repointed onto the roles. Idempotent + wrapped
+--   in a single transaction — safe to re-run; GRANT is a no-op if already held.
+--
+-- SCOPE (phased pass — low-risk services only)
+--   strategy_user     : 6 strategy runners
+--   marketdata_writer : binance-data-updater
+--   marketdata_reader : health-monitor  (no top-up needed — SELECT-only already
+--                       covers its 2-table read; listed here for completeness)
+--   relay_rw (NEW)    : telegram-relay
+--   NOT in this pass (stay on nt_trading_ops admin): manager, backup-scheduler.
+
+\set ON_ERROR_STOP on
+BEGIN;
+
+-- ── connect + schema usage (robustness) ──────────────────────────────────────
+-- The scoped roles connect today only via PUBLIC's implicit CONNECT + USAGE ON
+-- SCHEMA public. strategy_user has these explicitly (02_permissions.sql:25-26);
+-- grant them to the marketdata + relay roles too so a future REVOKE ... FROM
+-- PUBLIC hardening does not silently lock these services out (audit W4).
+GRANT CONNECT ON DATABASE nt_trading TO marketdata_reader, marketdata_writer;
+GRANT USAGE ON SCHEMA public TO marketdata_reader, marketdata_writer;
+
+-- ── strategy_user (6 runners) ────────────────────────────────────────────────
+-- Boot-time dynamic-universe claim read (run.py:718-781); SELECT-only.
+GRANT SELECT ON strategy_instrument_claims TO strategy_user;
+-- nui_logs ring-buffer trim fires every 100 log writes (client.py:892-902).
+GRANT DELETE ON nui_logs TO strategy_user;
+
+-- ── marketdata_writer (binance-data-updater) ─────────────────────────────────
+-- fetch_listing_dates upserts listing_date: ON CONFLICT DO UPDATE (pg_sync.py:289).
+GRANT UPDATE ON instruments TO marketdata_writer;
+-- initial_historical_backfill sentinel: SELECT every startup + INSERT/UPDATE on
+-- a fresh/empty deploy (initial_historical_backfill.py:190,212-248).
+GRANT SELECT, INSERT, UPDATE ON initial_backfill_log TO marketdata_writer;
+
+-- ── relay_rw (NEW — telegram-relay) ──────────────────────────────────────────
+-- Purpose-built least-privilege role: scoped reads + the 5 tables the relay
+-- writes. LOGIN + password are set by provision-db-credentials.sh (not here).
+DO $do$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'relay_rw') THEN
+    CREATE ROLE relay_rw NOLOGIN;
+  END IF;
+END
+$do$;
+GRANT CONNECT ON DATABASE nt_trading TO relay_rw;
+GRANT USAGE ON SCHEMA public TO relay_rw;
+-- Reads (exactly the 11 tables the relay SELECTs — pg_live_trades/queries/
+-- data_staleness_poller/bot_handler/commands_writer).
+GRANT SELECT ON
+  live_trades, equity_snapshots, strategies, metadata, candles, candles_5m,
+  market_caps, funding_rates, pair_locks, relay_state, nui_audit_log
+  TO relay_rw;
+-- Writes (commands_writer.py: nui_commands/nui_audit_log/events/
+-- notification_events INSERT; relay_state INSERT + UPDATE via ON CONFLICT).
+GRANT INSERT ON nui_commands, nui_audit_log, events, notification_events, relay_state TO relay_rw;
+GRANT UPDATE ON relay_state TO relay_rw;
+-- BIGSERIAL id sequences for the four INSERT tables (relay_state has a TEXT PK).
+GRANT USAGE ON SEQUENCE
+  nui_commands_id_seq, nui_audit_log_id_seq, notification_events_id_seq, events_id_seq
+  TO relay_rw;
+
+COMMIT;

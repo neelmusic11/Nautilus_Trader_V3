@@ -136,9 +136,11 @@ CANONICAL_MRO_TAIL: tuple[str, ...] = (
 # secret name) — see test_dsn_provisioning.py / AUD-025.
 DSN_PROVISIONING_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("manager",              "POSTGRES_DSN_FILE",      "pg_dsn"),
-    ("telegram-relay",       "TRADING_OPS_DSN_FILE",   "pg_dsn"),
-    ("health-monitor",       "POSTGRES_DSN_FILE",      "pg_dsn"),
-    ("binance-data-updater", "PG_MARKETDATA_DSN_FILE", "pg_dsn"),
+    # T-P1-05 role separation: services repointed off the superuser pg_dsn onto
+    # scoped-role DSNs (relay_rw / marketdata_reader / marketdata_writer).
+    ("telegram-relay",       "TRADING_OPS_DSN_FILE",   "pg_relay_dsn"),
+    ("health-monitor",       "POSTGRES_DSN_FILE",      "pg_reader_dsn"),
+    ("binance-data-updater", "PG_MARKETDATA_DSN_FILE", "pg_marketdata_dsn"),
 )
 
 # Container-side prefix used in overlay `command:` --config paths.

@@ -1,0 +1,71 @@
+"""T-P1-05 role-separation grants — static gate on scripts/role-separation-grants.sql.
+
+CI-safe (no live DB): asserts the window-applied grant script carries exactly the
+least-privilege top-ups the per-service coverage audit (2026-07-14) proved each
+scoped role needs, so a silent edit that drops a grant (→ a service loses a
+capability when repointed off the superuser) turns one assertion red.
+
+The live drift gate (test_p1_least_privilege.py, expected_grants.yaml) flips to
+the post-remediation baseline at the drain-checked window; this file guards the
+SQL that produces that state.
+"""
+from pathlib import Path
+import re
+
+SQL = (Path(__file__).resolve().parents[1] / "scripts" / "role-separation-grants.sql").read_text()
+
+
+def _norm(s: str) -> str:
+    # collapse whitespace/newlines so multi-line GRANT ... TO role matches
+    return re.sub(r"\s+", " ", s).lower()
+
+
+NSQL = _norm(SQL)
+
+
+def test_script_exists_and_is_transactional():
+    assert SQL.strip(), "role-separation-grants.sql is empty"
+    assert "begin;" in NSQL and "commit;" in NSQL, "grants must run in one transaction"
+
+
+def test_strategy_user_topups():
+    # boot-time dynamic-universe read + nui_logs ring-buffer trim (DELETE)
+    assert "grant select on strategy_instrument_claims to strategy_user" in NSQL
+    assert "grant delete on nui_logs to strategy_user" in NSQL
+
+
+def test_marketdata_writer_topups():
+    # instruments upsert (ON CONFLICT DO UPDATE) + backfill sentinel table
+    assert "grant update on instruments to marketdata_writer" in NSQL
+    assert "grant select, insert, update on initial_backfill_log to marketdata_writer" in NSQL
+
+
+def test_relay_rw_created_guarded():
+    # created NOLOGIN (LOGIN+password come from provision-db-credentials.sh)
+    assert "relay_rw" in NSQL
+    assert "create role relay_rw nologin" in NSQL
+    assert "if not exists (select 1 from pg_roles where rolname = 'relay_rw')" in NSQL
+
+
+def test_relay_rw_write_grants():
+    # the 5 tables the relay writes + the UPDATE for the relay_state upsert
+    for tbl in ("nui_commands", "nui_audit_log", "events", "notification_events", "relay_state"):
+        assert tbl in NSQL, f"relay_rw missing write table {tbl}"
+    assert "grant update on relay_state to relay_rw" in NSQL
+    # BIGSERIAL sequences for the four INSERT tables (relay_state has TEXT PK)
+    assert "grant usage on sequence" in NSQL
+    for seq in ("nui_commands_id_seq", "nui_audit_log_id_seq",
+                "notification_events_id_seq", "events_id_seq"):
+        assert seq in NSQL, f"relay_rw missing sequence grant {seq}"
+
+
+def test_relay_rw_read_grants_cover_the_eleven():
+    for tbl in ("live_trades", "equity_snapshots", "strategies", "metadata", "candles",
+                "candles_5m", "market_caps", "funding_rates", "pair_locks",
+                "relay_state", "nui_audit_log"):
+        assert tbl in NSQL, f"relay_rw missing read table {tbl}"
+
+
+def test_no_grant_to_admin_or_superuser_role():
+    # this script must never widen the admin role; only scoped roles appear as grantees
+    assert "to nt_trading_ops" not in NSQL, "grants must target scoped roles, not the admin role"
