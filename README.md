@@ -195,6 +195,7 @@ Docs are split into two folders by audience:
 | Topic | Document |
 |---|---|
 | Architecture, trust zones, reconciliation | [docs/sys_docs/ARCHITECTURE.md](docs/sys_docs/ARCHITECTURE.md) |
+| **Data-domain conformance register** (the five Mission data domains → live tables, type/retention invariants) | [docs/sys_docs/DATA_DOMAINS_P2.md](docs/sys_docs/DATA_DOMAINS_P2.md) |
 | Day-2 operator runbooks | [docs/sys_docs/OPERATIONS.md](docs/sys_docs/OPERATIONS.md) |
 | Docker / compose command reference | [docs/sys_docs/DOCKER_COMMANDS.md](docs/sys_docs/DOCKER_COMMANDS.md) |
 | **CDC translator on-call runbook** | [docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md](docs/sys_docs/CDC_TRANSLATOR_RUNBOOK.md) |
