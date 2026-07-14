@@ -165,6 +165,12 @@ telegram_alert() {
             -H 'Content-Type: application/json' \
             -d "$(jq -nc --arg m "[hot-tier-trim] $msg" '{message:$m}')" \
             >/dev/null 2>&1 || log "WARN: Telegram alert failed (relay down?) — orig msg: $msg"
+    else
+        # jq/curl missing => the alert channel is unusable. Never swallow this
+        # silently — a missing binary re-opens the exact "surfaces only in an
+        # unread log" gap U-OPS-alert exists to close (H1). Log it loudly so
+        # the un-sent alert is at least recoverable from the log.
+        log "WARN: cannot send Telegram alert (jq/curl missing) — orig msg: $msg"
     fi
 }
 
@@ -245,14 +251,65 @@ EOF
 fi
 
 # ─── DELETE + VACUUM ANALYZE ───────────────────────────────────────────
+# U-OPS-alert: this stage is FAIL-LOUD and CONTINUE-AND-AGGREGATE. Before
+# this fix a single table's VACUUM failure aborted the whole block under
+# `set -e` at the FIRST table, so nothing after it got trimmed/vacuumed AND
+# the operator was never told — the shm VACUUM failure ran 3+ nights
+# silently (errors went only to an unread log). Now every table is
+# attempted regardless of an earlier failure; each failure is collected,
+# and the run exits non-zero at the end so cron/monitoring notices.
+# A SINGLE aggregate Telegram alert fires at the end listing every
+# failed table (F2: one message even when the DB is down and all 12 ops
+# fail, instead of a 13-message storm that buries the root cause). A clean
+# run stays silent (exit 0, no alert).
+FAILURES=()
+
+record_failure() {
+    local what="$1" rc="$2"
+    FAILURES+=("$what (rc=$rc)")
+    log "ERROR: $what failed rc=$rc — continuing with remaining tables"
+}
+
 trim_table() {
     local label="$1" sql="$2"
     log "TRIM: $label"
     local rc=0
     $PSQL_EXEC -c "$sql" 2>&1 | tee -a "$LOG_FILE" || rc=$?
     if [ "$rc" -ne 0 ]; then
-        log "ERROR: $label trim failed rc=$rc"
-        return $rc
+        record_failure "trim $label" "$rc"
+    fi
+}
+
+# PARALLEL 0 disables parallel index-vacuum. The postgres container's
+# /dev/shm defaults to 64 MB (Docker default); a parallel maintenance
+# worker tries to mmap a ~64 MB DSM segment there and fails with
+# "could not resize shared memory segment ... No space left on device"
+# on the large multi-index tables. Serial vacuum needs no /dev/shm segment
+# and is fine for these tables, which the trim above has just emptied of
+# most rows. docker-compose also raises shm_size to 256m as defence-in-
+# depth; this flag makes the trim robust regardless of /dev/shm size.
+#
+# U-OPS-vacuum-timeout: nt_trading_ops carries statement_timeout=60s /
+# lock_timeout=5s (00_cluster_config.sql) — sane for APP queries, but
+# statement_timeout also applies to a maintenance VACUUM and would cancel a
+# legitimate long reclaim (candles is 3.78M rows) → a spurious fail-loud
+# alert. The VACUUM session sets statement_timeout=0 via PGOPTIONS (docker
+# env → picked up by the psql backend at connection). lock_timeout is NOT
+# zeroed — an unbounded wait would hang under scheduler-run.sh's `flock -n`
+# (no timeout backstop) and silently skip every future run; it is bounded to
+# 30s. The DELETE/preflight sessions keep the 60s app guard ($PSQL_EXEC).
+# A bash array preserves the space-bearing PGOPTIONS value under `set -u`.
+VACUUM_PSQL=(docker exec
+    -e "PGOPTIONS=-c statement_timeout=0 -c lock_timeout=30s"
+    -u postgres nt-v3-postgres
+    psql -U nt_trading_ops -d nt_trading -tA)
+
+vacuum_table() {
+    local label="$1"
+    local rc=0
+    "${VACUUM_PSQL[@]}" -c "VACUUM (PARALLEL 0, ANALYZE) $label;" >>"$LOG_FILE" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        record_failure "VACUUM $label" "$rc"
     fi
 }
 
@@ -265,24 +322,18 @@ trim_table "live_trades"        "DELETE FROM live_trades WHERE $LIVE_TRADES_PRED
 trim_table "reconciliation_log" "DELETE FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
 
 log "INFO: VACUUM ANALYZE on trimmed tables"
-# PARALLEL 0 disables parallel index-vacuum. The postgres container's
-# /dev/shm defaults to 64 MB (Docker default); a parallel maintenance
-# worker tries to mmap a ~64 MB DSM segment there and fails with
-# "could not resize shared memory segment ... No space left on device"
-# on the large multi-index tables (candles is first and has the most
-# index bytes). Under `set -e` that failure aborted the whole VACUUM
-# block at candles, so NO table got vacuumed nightly (candles included;
-# dead tuples unreclaimed, planner stats stale) from ~2026-07-11 on.
-# Serial vacuum needs no /dev/shm segment and is fine for these tables,
-# which the trim above has just emptied of most rows. docker-compose also
-# raises shm_size to 256m as defence-in-depth; this flag makes the trim
-# robust regardless of the container's /dev/shm size.
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) candles;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) candles_5m;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) funding_rates;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) order_events;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) live_trades;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) reconciliation_log;" >>"$LOG_FILE" 2>&1
+vacuum_table "candles"
+vacuum_table "candles_5m"
+vacuum_table "funding_rates"
+vacuum_table "order_events"
+vacuum_table "live_trades"
+vacuum_table "reconciliation_log"
+
+if [ "${#FAILURES[@]}" -gt 0 ]; then
+    log "==== hot-tier-trim --real end rc=1 — ${#FAILURES[@]} failure(s): ${FAILURES[*]} ===="
+    telegram_alert "hot-tier-trim --real finished with ${#FAILURES[@]} failure(s): ${FAILURES[*]}"
+    exit 1
+fi
 
 log "==== hot-tier-trim --real end rc=0 ===="
 exit 0
