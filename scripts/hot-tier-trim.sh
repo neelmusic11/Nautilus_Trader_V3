@@ -288,10 +288,26 @@ trim_table() {
 # and is fine for these tables, which the trim above has just emptied of
 # most rows. docker-compose also raises shm_size to 256m as defence-in-
 # depth; this flag makes the trim robust regardless of /dev/shm size.
+#
+# U-OPS-vacuum-timeout: nt_trading_ops carries statement_timeout=60s /
+# lock_timeout=5s (00_cluster_config.sql) — sane for APP queries, but
+# statement_timeout also applies to a maintenance VACUUM and would cancel a
+# legitimate long reclaim (candles is 3.78M rows) → a spurious fail-loud
+# alert. The VACUUM session sets statement_timeout=0 via PGOPTIONS (docker
+# env → picked up by the psql backend at connection). lock_timeout is NOT
+# zeroed — an unbounded wait would hang under scheduler-run.sh's `flock -n`
+# (no timeout backstop) and silently skip every future run; it is bounded to
+# 30s. The DELETE/preflight sessions keep the 60s app guard ($PSQL_EXEC).
+# A bash array preserves the space-bearing PGOPTIONS value under `set -u`.
+VACUUM_PSQL=(docker exec
+    -e "PGOPTIONS=-c statement_timeout=0 -c lock_timeout=30s"
+    -u postgres nt-v3-postgres
+    psql -U nt_trading_ops -d nt_trading -tA)
+
 vacuum_table() {
     local label="$1"
     local rc=0
-    $PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) $label;" >>"$LOG_FILE" 2>&1 || rc=$?
+    "${VACUUM_PSQL[@]}" -c "VACUUM (PARALLEL 0, ANALYZE) $label;" >>"$LOG_FILE" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         record_failure "VACUUM $label" "$rc"
     fi

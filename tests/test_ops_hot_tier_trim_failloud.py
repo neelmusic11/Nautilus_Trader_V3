@@ -74,6 +74,7 @@ def _run_trim(tmp_path: Path, fail_matches=()):
         if [ -z "$sql" ]; then sql="$(cat)"; fi   # preflight heredoc on stdin
 
         echo "OP: $sql" >> "{trim_log}"
+        echo "ARGV: $*" >> "{trim_log}"
 
         # §4f preflight CTE -> 0 under-archived partitions (empty output) so
         # the script proceeds to the DELETE/VACUUM stage under test.
@@ -206,3 +207,27 @@ def test_clean_run_is_silent_and_succeeds(tmp_path):
     assert not alerts.strip(), f"clean run fired a spurious alert: {alerts!r}"
     _assert_all_deletes_attempted(ops)
     _assert_all_vacuums_attempted(ops)
+
+
+# ── VACUUM runs with the maintenance timeout exemption (U-OPS-vacuum-timeout) ─
+def test_vacuum_uses_maintenance_timeout_exemption(tmp_path):
+    """The VACUUM session must set statement_timeout=0 (maintenance must not be
+    cancelled by nt_trading_ops' app statement_timeout=60s) with lock_timeout
+    BOUNDED (30s — an unbounded wait would hang under scheduler-run.sh's
+    `flock -n` and silently skip future runs). The DELETE/preflight sessions
+    keep the app guards (no PGOPTIONS)."""
+    _, ops, _ = _run_trim(tmp_path, [])
+    lines = ops.splitlines()
+    # Pair each captured op with its argv (emitted as consecutive OP:/ARGV: lines).
+    for i, ln in enumerate(lines):
+        if ln.startswith("OP: VACUUM (PARALLEL 0, ANALYZE)"):
+            argv = lines[i + 1]
+            assert argv.startswith("ARGV: ")
+            assert "PGOPTIONS=-c statement_timeout=0 -c lock_timeout=30s" in argv, (
+                f"VACUUM must carry the maintenance timeout exemption; argv={argv!r}"
+            )
+        if ln.startswith("OP: DELETE"):
+            argv = lines[i + 1]
+            assert "statement_timeout=0" not in argv, (
+                f"DELETE must keep the app statement_timeout guard (no PGOPTIONS); argv={argv!r}"
+            )
