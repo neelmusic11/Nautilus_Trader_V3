@@ -113,9 +113,31 @@ def test_rollback_drops_function_idempotently():
 
 
 def test_cron_wires_the_prune_job():
+    # U-OPS-oplog-vacuum: the prune + VACUUM reclaim now live in the
+    # operational-log-trim.sh wrapper (VACUUM cannot run inside the plpgsql
+    # function), so the crontab wires the SCRIPT under the job name and the
+    # SCRIPT owns the prune call + the reclaim.
     src = CRONTAB.read_text(encoding="utf-8")
-    assert "prune_operational_logs()" in src, "scheduler crontab must call the prune function"
-    assert "operational-log-trim" in src, "expected the scheduler-run job name"
+    # Assert an ACTIVE (non-comment) cron line that routes through
+    # scheduler-run.sh (flock + priv-drop + per-job log) → the wrapper script.
+    # Matching bare strings would also hit the comment block, so the job could
+    # be deleted/commented and the test still pass (false confidence).
+    active = [
+        ln for ln in src.splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+        and "/opt/scheduler-run.sh operational-log-trim" in ln
+        and "operational-log-trim.sh" in ln
+    ]
+    assert len(active) == 1, (
+        "expected exactly one ACTIVE cron line routing scheduler-run.sh "
+        f"operational-log-trim → operational-log-trim.sh; found {len(active)}"
+    )
+
+    script = (REPO / "scripts" / "operational-log-trim.sh").read_text(encoding="utf-8")
+    assert "prune_operational_logs()" in script, "wrapper must call the prune function"
+    assert "VACUUM (PARALLEL 0, ANALYZE)" in script, (
+        "wrapper must reclaim the pruned tables with an explicit serial VACUUM"
+    )
 
 
 # -- behavioural: real function prunes only eligible rows, keeps active ------
