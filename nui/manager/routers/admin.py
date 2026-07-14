@@ -549,7 +549,13 @@ def pg_vacuum(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token
             with pg_conn.cursor() as cur:
                 for t in tables:
                     try:
-                        cur.execute(f"VACUUM ANALYZE {t}")
+                        # PARALLEL 0 avoids parallel index-vacuum workers,
+                        # which mmap a ~64 MB DSM segment in the container's
+                        # 64 MB /dev/shm and fail with "could not resize
+                        # shared memory segment ... No space left on device"
+                        # on large multi-index tables. Same fix as
+                        # scripts/hot-tier-trim.sh; robust regardless of shm_size.
+                        cur.execute(f"VACUUM (PARALLEL 0, ANALYZE) {t}")
                         ran.append(t)
                     except Exception as e:
                         errs.append({"table": t, "error": sanitized("vacuum failed", e)})

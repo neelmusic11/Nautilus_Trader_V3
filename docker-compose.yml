@@ -156,6 +156,13 @@ services:
     image: nt-v3-postgres:16-pgbr
     container_name: nt-v3-postgres
     restart: unless-stopped
+    # Docker's default /dev/shm is 64 MB. Parallel maintenance workers
+    # (e.g. VACUUM's parallel index vacuum) mmap DSM segments there and
+    # fail with "could not resize shared memory segment ... No space left
+    # on device" on large multi-index tables. 256 MB is defence-in-depth
+    # for the hot-tier-trim VACUUM; the trim itself also passes PARALLEL 0.
+    # Takes effect on the next `docker compose up -d` recreate of postgres.
+    shm_size: 256m
     networks:
       - nautilus-net
     environment:
