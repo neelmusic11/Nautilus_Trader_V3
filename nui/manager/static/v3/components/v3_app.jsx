@@ -1415,21 +1415,60 @@ function EquityChart({values, ddValues, mode="line", w=820, h=240, startDate, ca
   if (!values || !values.length) return null;
   const padL = 58, padR = ddValues?52:14, padT = 12, padB = 28;
   const iw = w - padL - padR, ih = h - padT - padB;
-  const min = Math.min(...values), max = Math.max(...values);
-  const span = max - min || 1;
+  // ── Y domain: nice, padded, decimal-aware (INT-035) ───────────────────────
+  // Fleet equity curves live in a sub-dollar band around the ~$400 initial
+  // stake. A raw min..max scale with $-rounded tick labels renders five
+  // identical "$400" ticks (axis is uninformative + literally wrong) and pins
+  // flat/edge samples to the frame border. Build a padded "nice" domain and
+  // derive tick decimals from the step so the axis reads accurately at any span.
+  // Domain is computed over the finite subset so a stray NaN/Inf can't blank it.
+  const finite = values.filter(v => Number.isFinite(v));
+  if (!finite.length) return null;
+  const dataMin = Math.min(...finite), dataMax = Math.max(...finite);
+  const niceNum = (range, round) => {
+    if (!(range > 0)) return 1;
+    const exp = Math.floor(Math.log10(range));
+    const frac = range / Math.pow(10, exp);
+    const nf = round ? (frac < 1.5 ? 1 : frac < 3 ? 2 : frac < 7 ? 5 : 10)
+                     : (frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10);
+    return nf * Math.pow(10, exp);
+  };
+  let dMin = dataMin, dMax = dataMax;
+  const rawSpan = dataMax - dataMin;
+  if (rawSpan <= 1e-9) {
+    // Perfectly flat series — symmetric band so the line sits centred, not on
+    // an edge. ~0.25% of the level (≈±$1 at the $400 stake), floored at half a
+    // cent so tiny/zero balances still get a visible band.
+    const bandPad = Math.max(Math.abs(dataMin) * 0.0025, 0.005);
+    dMin -= bandPad; dMax += bandPad;
+  } else {
+    const pad = rawSpan * 0.08;   // 8% headroom top + bottom
+    dMin -= pad; dMax += pad;
+  }
+  const yStep = niceNum((dMax - dMin) / 4, true);
+  const min = Math.floor(dMin / yStep) * yStep;   // nice axis floor
+  const max = Math.ceil(dMax / yStep) * yStep;     // nice axis ceiling
+  const span = (max - min) || 1;
   const scaleY = v => padT + ih - ((v-min)/span) * ih;
   const scaleX = i => padL + (i/(values.length-1||1)) * iw;
   const linePath = values.map((v,i)=> (i===0?"M":"L")+scaleX(i)+" "+scaleY(v)).join(" ");
   const areaPath = linePath + " L "+scaleX(values.length-1)+" "+(padT+ih)+" L "+scaleX(0)+" "+(padT+ih)+" Z";
   const barW = Math.max(1, iw / values.length - 1);
 
-  // Y ticks — 5 evenly-spaced
-  const yTicks = [0,0.25,0.5,0.75,1].map(t => ({y: padT + ih - t*ih, v: min + span*t}));
+  // Y ticks — walk the nice domain in yStep increments.
+  const yTicks = [];
+  for (let v = min; v <= max + yStep*1e-6; v += yStep) yTicks.push({y: scaleY(v), v});
+  // Tick-label formatting. Decimals are derived from the step *at the label's
+  // own magnitude scale* ($, k, or M) so no two adjacent ticks ever collapse to
+  // the same string — the exact defect this fix exists to kill, at any balance.
+  // Negatives render as -$x (not $-x) so futures losses / zero-crossings read right.
+  const decFor = scale => Math.max(0, Math.min(6, Math.ceil(-Math.log10(yStep / scale))));
   const fmtY = v => {
-    const abs = Math.abs(v);
-    if (abs >= 1e6) return "$"+(v/1e6).toFixed(2)+"M";
-    if (abs >= 1e3) return "$"+(v/1e3).toFixed(1)+"k";
-    return "$"+Math.round(v);
+    const sign = v < 0 ? "-" : "";
+    const a = Math.abs(v);
+    if (a >= 1e6) return sign+"$"+(a/1e6).toFixed(Math.max(2, decFor(1e6)))+"M";
+    if (a >= 1e3) return sign+"$"+(a/1e3).toFixed(Math.max(1, decFor(1e3)))+"k";
+    return sign+"$"+a.toFixed(decFor(1));
   };
 
   // X ticks — dated
@@ -1465,12 +1504,14 @@ function EquityChart({values, ddValues, mode="line", w=820, h=240, startDate, ca
       <rect x={padL} y={padT} width={iw} height={ih} fill="none" stroke="var(--line)" strokeWidth="1"/>
 
       {/* Horizontal gridlines + Y labels (left) */}
-      {yTicks.map((t,k)=>(
+      {yTicks.map((t,k)=>{
+        const edge = k===0 || k===yTicks.length-1;   // first/last tick = frame border
+        return (
         <g key={k}>
-          <line x1={padL} x2={padL+iw} y1={t.y} y2={t.y} stroke="var(--line)" strokeWidth="0.5" strokeDasharray={k===0||k===4?"0":"2 3"} opacity={k===0||k===4?1:0.55}/>
+          <line x1={padL} x2={padL+iw} y1={t.y} y2={t.y} stroke="var(--line)" strokeWidth="0.5" strokeDasharray={edge?"0":"2 3"} opacity={edge?1:0.55}/>
           <text x={padL-8} y={t.y+3} textAnchor="end" style={{fontSize:10,fontFamily:"var(--font-mono)",fill:"var(--text-3)"}}>{fmtY(t.v)}</text>
         </g>
-      ))}
+      );})}
 
       {/* Y-axis title (left) */}
       <text x={padL-46} y={padT+ih/2} textAnchor="middle" transform={`rotate(-90 ${padL-46} ${padT+ih/2})`}
