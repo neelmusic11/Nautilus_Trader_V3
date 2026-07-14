@@ -265,12 +265,24 @@ trim_table "live_trades"        "DELETE FROM live_trades WHERE $LIVE_TRADES_PRED
 trim_table "reconciliation_log" "DELETE FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
 
 log "INFO: VACUUM ANALYZE on trimmed tables"
-$PSQL_EXEC -c "VACUUM ANALYZE candles;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE candles_5m;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE funding_rates;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE order_events;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE live_trades;" >>"$LOG_FILE" 2>&1
-$PSQL_EXEC -c "VACUUM ANALYZE reconciliation_log;" >>"$LOG_FILE" 2>&1
+# PARALLEL 0 disables parallel index-vacuum. The postgres container's
+# /dev/shm defaults to 64 MB (Docker default); a parallel maintenance
+# worker tries to mmap a ~64 MB DSM segment there and fails with
+# "could not resize shared memory segment ... No space left on device"
+# on the large multi-index tables (candles is first and has the most
+# index bytes). Under `set -e` that failure aborted the whole VACUUM
+# block at candles, so NO table got vacuumed nightly (candles included;
+# dead tuples unreclaimed, planner stats stale) from ~2026-07-11 on.
+# Serial vacuum needs no /dev/shm segment and is fine for these tables,
+# which the trim above has just emptied of most rows. docker-compose also
+# raises shm_size to 256m as defence-in-depth; this flag makes the trim
+# robust regardless of the container's /dev/shm size.
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) candles;" >>"$LOG_FILE" 2>&1
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) candles_5m;" >>"$LOG_FILE" 2>&1
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) funding_rates;" >>"$LOG_FILE" 2>&1
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) order_events;" >>"$LOG_FILE" 2>&1
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) live_trades;" >>"$LOG_FILE" 2>&1
+$PSQL_EXEC -c "VACUUM (PARALLEL 0, ANALYZE) reconciliation_log;" >>"$LOG_FILE" 2>&1
 
 log "==== hot-tier-trim --real end rc=0 ===="
 exit 0
