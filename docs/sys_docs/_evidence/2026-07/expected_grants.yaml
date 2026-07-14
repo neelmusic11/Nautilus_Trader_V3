@@ -23,7 +23,7 @@ roles:
       nui_audit_log: [SELECT]
     role_settings: "statement_timeout=30min; lock_timeout=120s"
   marketdata_reader:
-    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: false}
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
     table_grants:
       ab_test_results: [SELECT]
       alembic_version: [SELECT]
@@ -59,12 +59,13 @@ roles:
       v_audit_log: [SELECT]
     role_settings: ""
   marketdata_writer:
-    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: false}
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
     table_grants:
       candles: [INSERT, SELECT]
       candles_5m: [INSERT, SELECT]
       funding_rates: [INSERT, SELECT]
-      instruments: [INSERT, SELECT]
+      initial_backfill_log: [INSERT, SELECT, UPDATE]
+      instruments: [INSERT, SELECT, UPDATE]
       market_caps: [INSERT, SELECT]
     role_settings: ""
   nt_trading_ops:
@@ -109,6 +110,24 @@ roles:
       nui_audit_log: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
       strategy_instrument_claims: [DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE]
     role_settings: ""
+  relay_rw:
+    attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
+    table_grants:
+      candles: [SELECT]
+      candles_5m: [SELECT]
+      equity_snapshots: [SELECT]
+      events: [INSERT]
+      funding_rates: [SELECT]
+      live_trades: [SELECT]
+      market_caps: [SELECT]
+      metadata: [SELECT]
+      notification_events: [INSERT]
+      nui_audit_log: [INSERT, SELECT]
+      nui_commands: [INSERT]
+      pair_locks: [SELECT]
+      relay_state: [INSERT, SELECT, UPDATE]
+      strategies: [SELECT]
+    role_settings: ""
   strategy_user:
     attributes: {superuser: false, createrole: false, createdb: false, replication: false, bypassrls: false, login: true}
     table_grants:
@@ -131,7 +150,7 @@ roles:
       notification_events: [INSERT, SELECT, UPDATE]
       nui_audit_log: [INSERT, SELECT]
       nui_commands: [INSERT, SELECT, UPDATE]
-      nui_logs: [INSERT, SELECT]
+      nui_logs: [DELETE, INSERT, SELECT]
       order_events: [INSERT, SELECT, UPDATE]
       pair_locks: [INSERT, SELECT, UPDATE]
       portfolio_stats: [INSERT, SELECT, UPDATE]
@@ -142,6 +161,7 @@ roles:
       risk_state: [INSERT, SELECT, UPDATE]
       schema_migrations: [INSERT, SELECT, UPDATE]
       strategies: [INSERT, SELECT, UPDATE]
+      strategy_instrument_claims: [SELECT]
       strategy_state: [INSERT, SELECT, UPDATE]
       v_audit_log: [INSERT, SELECT, UPDATE]
     role_settings: ""
