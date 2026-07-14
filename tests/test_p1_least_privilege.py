@@ -7,7 +7,7 @@ into a committed file by scripts/dump-pg-grants.sh):
    docker-compose.yml service (all platform/data services) — Binance trading
    keys belong only in strategies.d/* overlays.
 2. Grant-matrix drift gate: the live snapshot `captured_grants.yaml` must match
-   the sanctioned baseline `expected_grants.yaml`, all 7 roles enumerated, and
+   the sanctioned baseline `expected_grants.yaml`, all 8 roles enumerated, and
    the accepted-and-tracked over-privilege findings (superuser nt_trading_ops,
    strategy_user timeout) must stay recorded until the Wave 5 remediation.
 
@@ -29,9 +29,13 @@ EVID = REPO / "docs" / "sys_docs" / "_evidence" / "2026-07"
 EXPECTED = EVID / "expected_grants.yaml"
 CAPTURED = EVID / "captured_grants.yaml"
 
-_SEVEN_ROLES = {
+# Post T-P1-05 role-separation window (2026-07-14): relay_rw added; the scoped
+# marketdata_reader/writer + relay_rw are now LOGIN roles that services connect
+# as. nt_trading_ops stays superuser but is now used ONLY by the deferred admin
+# services (manager, backup-scheduler).
+_EXPECTED_ROLES = {
     "nt_trading_ops", "postgres", "strategy_user", "trading_ops_writer",
-    "marketdata_reader", "marketdata_writer", "backup_user",
+    "marketdata_reader", "marketdata_writer", "backup_user", "relay_rw",
 }
 
 
@@ -100,11 +104,11 @@ def test_captured_matches_expected_grants():
     )
 
 
-def test_all_seven_roles_enumerated():
+def test_all_roles_enumerated():
     exp = _load(EXPECTED)["roles"]
-    assert set(exp) == _SEVEN_ROLES
+    assert set(exp) == _EXPECTED_ROLES
     cap = _load(CAPTURED)["roles"]
-    assert set(cap) == _SEVEN_ROLES
+    assert set(cap) == _EXPECTED_ROLES
 
 
 def test_grants_matrix_is_table_level_not_counts():
