@@ -194,6 +194,23 @@ The fifth source (PG row) is verified out-of-band by the audit
 (`AUDIT_NT-V3_2026_05_20_VERIFIED.md:362-370`) and will move into a
 testcontainers-based gate when LD-33 lands in Phase A.1.
 
+### 4.2 Client order ID namespace (deployment-gated)
+
+Every live/demo strategy must have a unique `order_id_tag` in its effective
+runner config before deployment. NT-core client order IDs use this namespace
+inside the generated format:
+
+```
+O-YYYYMMDD-HHMMSS-NT-<TAG>-<SEQ>
+```
+
+The 2026-07-15 hardening pass verified this for the six active deployed
+strategies: `AT`, `N4`, `S3`, `S4`, `S5`, and `S8`. The runner also derives
+tags for future `sNN_...` strategy ids from the leading slot token, but any new
+nonstandard strategy id must still be checked for a unique explicit or derived
+`order_id_tag` before deployment. Reject the deployment if the effective tag is
+missing, duplicated, or falls back to the legacy shared `000` namespace.
+
 ---
 
 ## 5. Wiring the strategy as an overlay
@@ -511,6 +528,11 @@ Before flipping a strategy to `BINANCE_MODE=live`:
 - [ ] Position-recovery tested — kill the container mid-trade, restart,
       confirm position is reconciled (the `strategies.shared.position_recovery`
       module handles this if you import it)
+- [ ] Effective `order_id_tag` is unique for the strategy and appears in the
+      runner boot metadata / PG strategy metadata. The active six deployed
+      strategies are verified as `AT`, `N4`, `S3`, `S4`, `S5`, and `S8`; future
+      `sNN_...` strategies may derive a tag automatically, but nonstandard ids
+      must be explicitly checked before deploy.
 - [ ] Off-host backup of the `${STRATEGIES_DIR}` repo is current (it's
       operator-owned — NT-V3 won't back it up)
 

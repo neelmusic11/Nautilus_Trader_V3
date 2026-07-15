@@ -183,6 +183,21 @@ Strategy containers are **not** defined in NT-V3's `docker-compose.yml`. They
 run independently (or in their own compose file) and connect to the same
 `postgres` and `redis` instances via the `nautilus-net` Docker network.
 
+### Strategy order identity
+
+The runner injects a strategy-scoped `order_id_tag` into each strategy config so
+NT-core generated client order IDs do not share a namespace across strategies.
+The effective format is `O-YYYYMMDD-HHMMSS-NT-<TAG>-<SEQ>`, where `<TAG>` is
+unique per strategy.
+
+This has been verified for the six active deployed strategies: `AT`, `N4`,
+`S3`, `S4`, `S5`, and `S8`. The runner also has derivation support for future
+`sNN_...` strategy ids by using the leading slot token. New nonstandard
+strategy ids still require a deployment-time check that their explicit or
+derived `order_id_tag` is present and unique; a missing/duplicate tag or legacy
+`000` namespace is a deploy blocker because it can cross-contaminate order,
+entry, exit, and journal attribution.
+
 ---
 
 ## 3. Data Flows
