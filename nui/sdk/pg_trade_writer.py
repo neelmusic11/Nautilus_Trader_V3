@@ -257,6 +257,28 @@ class PgTradeWriter:
                     )
                     row = cur.fetchone()
                     if row:
+                        if opening_order_id:
+                            cur.execute(
+                                """
+                                UPDATE live_trades
+                                   SET opening_order_id = COALESCE(
+                                           NULLIF(opening_order_id, ''),
+                                           %s
+                                       )
+                                 WHERE strategy_id = %s
+                                   AND nt_position_id = %s
+                                   AND status = 'open'
+                                   AND (
+                                       opening_order_id IS NULL
+                                       OR opening_order_id = ''
+                                   )
+                                """,
+                                (
+                                    opening_order_id,
+                                    self._strategy_id,
+                                    nt_position_id,
+                                ),
+                            )
                         self._conn.commit()
                         return row[0]
 

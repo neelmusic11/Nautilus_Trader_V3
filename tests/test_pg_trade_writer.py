@@ -140,6 +140,45 @@ def test_log_trade_open_reuses_existing_open_row_for_same_nt_position_id():
     assert select_params == ("at-v11-ho", "ATV11-BTC-1700000000123-LONG")
 
 
+def test_log_trade_open_backfills_opening_order_id_on_same_position_retry():
+    """Multi-fill retry: same nt_position_id row must retain opening coid.
+
+    S8 CHZ/XVG showed the failure mode in production: the row had aggregate
+    price/qty from later fill/position updates but an empty opening_order_id.
+    When log_trade_open finds an existing open row by nt_position_id and the
+    caller carries an opening_order_id, it must backfill that field before
+    returning the row id.
+    """
+    writer = PgTradeWriter(strategy_id="s8_elliotv5ho_5m_binance_nt", venue="BINANCE")
+    writer._conn = _CaptureConn(fetches=[(777,)])
+
+    pg_id = writer.log_trade_open(
+        nt_position_id="S8-ELLIOT-CHZUSDT-PERP-1-LONG",
+        opening_order_id="O-20260715-094500-NT-S8-3",
+        **_open_kwargs(symbol="CHZUSDT-PERP"),
+    )
+
+    assert pg_id == 777
+    backfill_updates = [
+        (sql, params) for sql, params in writer._conn.cursor_obj.calls
+        if "UPDATE live_trades" in sql
+        and "opening_order_id" in sql
+    ]
+    assert backfill_updates, (
+        "existing same-position row must backfill opening_order_id before "
+        "returning the id"
+    )
+    backfill_sql, backfill_params = backfill_updates[0]
+    assert "opening_order_id IS NULL" in backfill_sql
+    assert "status = 'open'" in backfill_sql
+    assert backfill_params == (
+        "O-20260715-094500-NT-S8-3",
+        "s8_elliotv5ho_5m_binance_nt",
+        "S8-ELLIOT-CHZUSDT-PERP-1-LONG",
+    )
+    assert writer._conn.rolled_back is False
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # P7-D-1 SDK-boundary symbol normalisation tests.
 #
