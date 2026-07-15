@@ -706,6 +706,7 @@ class BotHandler:
         states     = await loop.run_in_executor(None, _get_strategy_states)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
         pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
+        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
         equity_map = await loop.run_in_executor(None, _q.get_nui_equity)
         # NT-AUDIT-P1-002 — degraded-mode marker; best-effort, never blocks /status.
         try:
@@ -752,6 +753,7 @@ class BotHandler:
             m_badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl   = pnl_today.get(sid, 0.0)
+            upnl  = upnl_open.get(sid, 0.0)
             eq    = equity_map.get(sid, 0.0)
             paused = _is_paused(sid)
             paused_badge = "  <b>[PAUSED]</b>" if paused else ""
@@ -764,15 +766,18 @@ class BotHandler:
 
             lines.append(
                 f"{icon} <b>{name}</b>  {m_badge}{paused_badge}\n"
-                f"  Positions: {n_pos}  · PnL: {pnl_str}  · Equity: {eq_str}"
+                f"  Positions: {n_pos}  · Realized: {pnl_str}  · "
+                f"uPnL: {_fmt_usdt(upnl)}  · Equity: {eq_str}"
             )
 
         # Portfolio totals
         total_pnl = sum(pnl_today.values())
+        total_upnl = sum(upnl_open.values())
         total_pnl_str = f"{total_pnl:+.2%}" if total_pnl != 0 else "—"
         lines.append(
             f"\n<b>Portfolio</b>: {total_pos} positions ·  "
-            f"PnL: {total_pnl_str}  · Equity: ${total_equity:,.0f}"
+            f"Realized: {total_pnl_str}  · uPnL: {_fmt_usdt(total_upnl)}  "
+            f"· Equity: ${total_equity:,.0f}"
         )
         lines.append("\n<i>Use /details &lt;name&gt; for drill-down · /expert for containers</i>")
 
@@ -785,6 +790,7 @@ class BotHandler:
         strategies = await loop.run_in_executor(None, _q.get_all_strategies)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
         pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
+        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
         equity_map = await loop.run_in_executor(None, _q.get_nui_equity)
 
         if not strategies:
@@ -792,17 +798,18 @@ class BotHandler:
             return
 
         lines = ["<b>Status Table</b>\n<pre>"]
-        lines.append(f"{'Strategy':<24}{'Mode':<6}{'Pos':<5}{'PnL':>8}{'Equity':>10}")
-        lines.append("─" * 53)
+        lines.append(f"{'Strategy':<24}{'Mode':<6}{'Pos':<5}{'Real':>8}{'uPnL':>10}{'Equity':>10}")
+        lines.append("─" * 63)
         for s in strategies:
             sid  = s["id"]
             name = s["display_name"][:23]
             mode = s["mode"][:5]
             n    = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl  = pnl_today.get(sid, 0.0)
+            upnl = upnl_open.get(sid, 0.0)
             eq   = equity_map.get(sid, 0.0)
             lines.append(
-                f"{name:<24}{mode:<6}{n:<5}{pnl:>+8.2%}{eq:>9,.0f}$"
+                f"{name:<24}{mode:<6}{n:<5}{pnl:>+8.2%}{upnl:>+10.2f}{eq:>9,.0f}$"
             )
         lines.append("</pre>")
         self._send(chat_id, "\n".join(lines))
@@ -849,6 +856,7 @@ class BotHandler:
         eq      = summary["equity"]
         n_pos   = summary["n_positions"]
         pnl     = summary["pnl_today"]
+        upnl    = summary.get("unrealized_pnl", 0.0)
         regime  = _html.escape(str(summary["regime"]))
 
         # Status line
@@ -866,7 +874,8 @@ class BotHandler:
         lines = [
             f"<b>{name}</b>  {m_badge}\n",
             f"Status: {status_str}  · Regime: State {regime}",
-            f"Equity: <b>${eq:,.2f}</b> · PnL today: <b>{pnl:+.2%}</b>",
+            f"Equity: <b>${eq:,.2f}</b> · Realized today: <b>{pnl:+.2%}</b> "
+            f"· uPnL: <b>{_fmt_usdt(upnl)}</b>",
             f"Positions: {n_pos}{paused_str}",
         ]
 
@@ -876,9 +885,11 @@ class BotHandler:
             for p in summary["positions"]:
                 dir_icon = "LONG " if p["direction"] == "long" else "SHORT"
                 stop_str = f"  SL:{p['current_stop']:.4g}" if p.get("current_stop") else ""
+                upnl_str = f"  uPnL:{_fmt_usdt(p.get('unrealized_pnl') or 0.0)}"
                 lines.append(
                     f"  {dir_icon} <code>{_html.escape(p['symbol'])}</code>  "
-                    f"@ {p['entry_price']:.4g}  {p['bars_held']}bars{stop_str}"
+                    f"@ {p['entry_price']:.4g}  {p['bars_held']}bars"
+                    f"{upnl_str}{stop_str}"
                 )
 
         # Recent closed trades
@@ -902,6 +913,7 @@ class BotHandler:
         containers = await loop.run_in_executor(None, _get_containers)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
         pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
+        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
 
         if not containers:
             self._send(chat_id, "[WARN] No monitored containers found.")
@@ -922,12 +934,13 @@ class BotHandler:
             uptime = _fmt_uptime(c["uptime_h"])
             n_pos  = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl    = pnl_today.get(sid, 0.0)
+            upnl   = upnl_open.get(sid, 0.0)
             pnl_s  = f"{pnl:+.2%}" if pnl != 0 else "+0.00%"
 
             lines.append(
                 f"{icon} <b>{display}</b> <code>{cname}</code>\n"
                 f"  Status: {status}  Health: {health}  Up: {uptime}\n"
-                f"  Pos: {n_pos}  PnL: {pnl_s}  "
+                f"  Pos: {n_pos}  Realized: {pnl_s}  uPnL: {_fmt_usdt(upnl)}  "
                 f"CPU: {c['cpu_pct']:.1f}% Mem: {c['mem_mb']:.0f}/{c['mem_limit_mb']:.0f}MB  "
                 f"Restarts: {c['restart_count']}"
             )
@@ -961,7 +974,8 @@ class BotHandler:
                 lines.append(
                     f"  {dir_icon} <code>{_html.escape(p['symbol'])}</code>  "
                     f"@ {p['entry_price']:.4g}  "
-                    f"{p['bars_held']}bars ({p['held_h']:.0f}h){stop_str}"
+                    f"{p['bars_held']}bars ({p['held_h']:.0f}h)  "
+                    f"uPnL:{_fmt_usdt(p.get('unrealized_pnl') or 0.0)}{stop_str}"
                 )
         self._send(chat_id, "\n".join(lines))
 
@@ -2046,6 +2060,10 @@ def _get_pnl_today():
     import queries as _q
     return _q.get_pnl_today()
 
+def _get_unrealized_pnl_open():
+    import queries as _q
+    return _q.get_unrealized_pnl_open()
+
 def _get_pnl_ndays(n: int):
     import queries as _q
     return _q.get_pnl_ndays(n)
@@ -2100,6 +2118,13 @@ def _fmt_uptime(hours: float) -> str:
     if hours < 24:
         return f"{hours:.0f}h"
     return f"{hours/24:.0f}d {hours%24:.0f}h"
+
+def _fmt_usdt(value: float) -> str:
+    try:
+        v = float(value)
+    except Exception:
+        v = 0.0
+    return f"${v:+,.2f}"
 
 def _ascii_bar(pnl: float, width: int = 8) -> str:
     """Simple ASCII bar for daily PnL display."""

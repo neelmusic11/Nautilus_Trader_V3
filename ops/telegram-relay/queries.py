@@ -272,9 +272,13 @@ def get_strategy_summary(strategy_id: str) -> dict | None:
         try:
             positions = pg_live_trades.get_open_positions_for(sid)
             pnl_today = pg_live_trades.get_pnl_today_for(sid)
+            unrealized_pnl = pg_live_trades.get_unrealized_pnl_open_for(sid)
             recent    = pg_live_trades.get_recent_closed_for(sid, 3)
         except Exception as exc:
             log.warning(f"[queries] PG trade read failed for {sid}: {exc}")
+            unrealized_pnl = 0.0
+    else:
+        unrealized_pnl = 0.0
 
     return {
         "id":            sid,
@@ -287,6 +291,7 @@ def get_strategy_summary(strategy_id: str) -> dict | None:
         "positions":     positions,
         "n_positions":   len(positions),
         "pnl_today":     pnl_today,
+        "unrealized_pnl": unrealized_pnl,
         "regime":        state["regime"] or "?",
         "recent_trades": recent,
     }
@@ -594,6 +599,15 @@ def get_pnl_today(**_legacy) -> dict[str, float]:
             return pg_live_trades.get_pnl_today_all()
         except Exception as exc:
             log.warning(f"[queries] PG pnl_today failed: {exc}")
+    return {}
+
+
+def get_unrealized_pnl_open(**_legacy) -> dict[str, float]:
+    if _trades_available():
+        try:
+            return pg_live_trades.get_unrealized_pnl_open_all()
+        except Exception as exc:
+            log.warning(f"[queries] PG unrealized_pnl_open failed: {exc}")
     return {}
 
 

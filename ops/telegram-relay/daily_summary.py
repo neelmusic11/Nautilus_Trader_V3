@@ -65,6 +65,12 @@ def _build_daily_summary(relay) -> str:
     except Exception:
         pass
 
+    upnl_open = {}
+    try:
+        upnl_open = queries.get_unrealized_pnl_open()
+    except Exception:
+        pass
+
     equity_map = {}
     try:
         equity_map = queries.get_nui_equity()
@@ -93,8 +99,10 @@ def _build_daily_summary(relay) -> str:
             badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos_all if p["strategy_id"] == sid)
             pnl   = pnl_today.get(sid, 0.0)
+            upnl  = upnl_open.get(sid, 0.0)
             eq    = equity_map.get(sid, 0.0)
             pnl_str = f"{pnl:+.2%}" if pnl != 0 else "—"
+            upnl_str = f"${upnl:+,.2f}"
             eq_str  = f"${eq:,.0f}" if eq > 0 else "—"
 
             total_pos += n_pos
@@ -102,7 +110,8 @@ def _build_daily_summary(relay) -> str:
 
             lines.append(
                 f"  {badge} <b>{display}</b>\n"
-                f"     Pos: {n_pos}  · PnL: {pnl_str}  · Eq: {eq_str}"
+                f"     Pos: {n_pos}  · Realized: {pnl_str}  "
+                f"· uPnL: {upnl_str}  · Eq: {eq_str}"
             )
     else:
         # Fallback to container names if no strategies registered
@@ -122,10 +131,12 @@ def _build_daily_summary(relay) -> str:
 
     # Portfolio totals
     total_pnl = sum(pnl_today.values())
+    total_upnl = sum(upnl_open.values())
     total_pnl_str = f"{total_pnl:+.2%}" if total_pnl != 0 else "—"
     lines.append(
         f"\n<b>Portfolio</b>: {total_pos} positions ·  "
-        f"PnL: {total_pnl_str}  · Equity: ${total_equity:,.0f}"
+        f"Realized: {total_pnl_str}  · uPnL: ${total_upnl:+,.2f}  "
+        f"· Equity: ${total_equity:,.0f}"
     )
 
     # ── Data freshness ────────────────────────────────────────────────────────

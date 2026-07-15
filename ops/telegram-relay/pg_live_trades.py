@@ -180,10 +180,25 @@ def _direction(row: dict) -> str:
     return "short" if side in ("sell", "short") else "long"
 
 
+def _open_upnl(row: dict) -> float | None:
+    raw = row.get("upnl_usdt_num")
+    if raw is None:
+        raw = row.get("upnl_usdt")
+    if raw is None:
+        raw = row.get("unrealized_pnl")
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except Exception:
+        return None
+
+
 def get_open_positions_all() -> list[dict]:
     """All open positions across strategies, in queries.get_open_positions() shape."""
     rows = _query(
-        "SELECT strategy_id, symbol, pos_dir, side, entry_price, entry_ts, qty "
+        "SELECT strategy_id, symbol, pos_dir, side, entry_price, current_price, "
+        "       entry_ts, qty, upnl_usdt, upnl_usdt_num "
         "FROM live_trades WHERE status='open' ORDER BY strategy_id, entry_ts"
     )
     out = []
@@ -191,11 +206,15 @@ def get_open_positions_all() -> list[dict]:
     for r in rows:
         entry_ns = _ts_to_ns(r.get("entry_ts"))
         held_h = (now_ns - entry_ns) / 1e9 / 3600.0 if entry_ns else 0.0
+        upnl = _open_upnl(r)
         out.append({
             "strategy_id":  r.get("strategy_id"),
             "symbol":       r.get("symbol"),
             "direction":    _direction(r),
             "entry_price":  float(r.get("entry_price") or 0.0),
+            "current_price": float(r.get("current_price") or 0.0),
+            "unrealized_pnl": upnl,
+            "upnl_usdt":    upnl,
             "entry_dt":     _ns_to_utc(entry_ns),
             "bars_held":    0,
             "held_h":       round(held_h, 1),
@@ -208,7 +227,8 @@ def get_open_positions_all() -> list[dict]:
 def get_open_positions_for(strategy_id: str) -> list[dict]:
     """Open positions for one strategy, in get_strategy_summary positions shape."""
     rows = _query(
-        "SELECT symbol, pos_dir, side, entry_price, entry_ts, qty "
+        "SELECT symbol, pos_dir, side, entry_price, current_price, entry_ts, "
+        "       qty, upnl_usdt, upnl_usdt_num "
         "FROM live_trades WHERE strategy_id=%s AND status='open' ORDER BY entry_ts",
         (strategy_id,),
     )
@@ -217,11 +237,15 @@ def get_open_positions_for(strategy_id: str) -> list[dict]:
     for r in rows:
         entry_ns = _ts_to_ns(r.get("entry_ts"))
         held_h = (now_ns - entry_ns) / 1e9 / 3600.0 if entry_ns else 0.0
+        upnl = _open_upnl(r)
         out.append({
             "strategy_id":  strategy_id,
             "symbol":       r.get("symbol"),
             "direction":    _direction(r),
             "entry_price":  float(r.get("entry_price") or 0.0),
+            "current_price": float(r.get("current_price") or 0.0),
+            "unrealized_pnl": upnl,
+            "upnl_usdt":    upnl,
             "entry_dt":     _ns_to_utc(entry_ns),
             "bars_held":    0,
             "held_h":       round(held_h, 1),
@@ -229,6 +253,42 @@ def get_open_positions_for(strategy_id: str) -> list[dict]:
             "weight":       0.0,
         })
     return out
+
+
+def get_unrealized_pnl_open_all() -> dict[str, float]:
+    """Unrealized open-position PnL per strategy in absolute USDT.
+
+    This is the Telegram counterpart to NUI's open-position display:
+    NUI reads ``live_trades.upnl_usdt`` and projects it into open-row
+    ``pnl_abs``. Keep this helper on the same PG source so live status messages
+    do not confuse closed realized PnL with current open uPnL.
+    """
+    rows = _query(
+        "SELECT strategy_id, "
+        "       COALESCE(SUM(COALESCE(upnl_usdt_num, upnl_usdt::numeric)), 0.0) "
+        "       AS unrealized_pnl "
+        "FROM live_trades WHERE status='open' GROUP BY strategy_id"
+    )
+    out: dict[str, float] = {}
+    for r in rows:
+        sid = r.get("strategy_id")
+        if not sid:
+            continue
+        out[sid] = float(r.get("unrealized_pnl") or 0.0)
+    return out
+
+
+def get_unrealized_pnl_open_for(strategy_id: str) -> float:
+    """Single-strategy open uPnL in absolute USDT."""
+    rows = _query(
+        "SELECT COALESCE(SUM(COALESCE(upnl_usdt_num, upnl_usdt::numeric)), 0.0) "
+        "       AS unrealized_pnl "
+        "FROM live_trades WHERE strategy_id=%s AND status='open'",
+        (strategy_id,),
+    )
+    if not rows:
+        return 0.0
+    return float(rows[0].get("unrealized_pnl") or 0.0)
 
 
 def get_pnl_today_all() -> dict[str, float]:

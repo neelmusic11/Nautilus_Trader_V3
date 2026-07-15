@@ -180,6 +180,51 @@ def test_get_pnl_today_all_zero_stake_handled():
     assert result["X"] == 0.0, result
 
 
+def test_get_unrealized_pnl_open_all_sums_pg_upnl_by_strategy():
+    """Telegram live status must use the same open-row uPnL source as NUI.
+
+    NUI projects ``live_trades.upnl_usdt`` into open-position ``pnl_abs``.
+    Telegram status should therefore aggregate the same DB field for open
+    strategy status, not infer live PnL from closed-trade ``pnl_usdt``.
+    """
+    import pg_live_trades
+
+    rows = [
+        {"strategy_id": "s8", "unrealized_pnl": "2.25"},
+        {"strategy_id": "s3", "unrealized_pnl": -0.5},
+    ]
+    with _mock_query(rows):
+        result = pg_live_trades.get_unrealized_pnl_open_all()
+
+    assert result == {"s8": 2.25, "s3": -0.5}
+
+
+def test_get_open_positions_all_includes_unrealized_pnl_fields():
+    """Open-position rows returned to Telegram must carry per-row uPnL."""
+    import pg_live_trades
+
+    rows = [
+        {
+            "strategy_id": "s8",
+            "symbol": "CHZ",
+            "pos_dir": 1,
+            "side": "buy",
+            "entry_price": 0.016,
+            "current_price": 0.017,
+            "entry_ts": None,
+            "qty": 1000.0,
+            "upnl_usdt": 1.0,
+            "upnl_usdt_num": None,
+        },
+    ]
+    with _mock_query(rows):
+        positions = pg_live_trades.get_open_positions_all()
+
+    assert positions[0]["unrealized_pnl"] == 1.0
+    assert positions[0]["upnl_usdt"] == 1.0
+    assert positions[0]["current_price"] == 0.017
+
+
 # ── 2. Daemon-level — fractional input must NOT trip threshold ─────────────
 
 
