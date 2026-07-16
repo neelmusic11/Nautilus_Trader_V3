@@ -50,9 +50,9 @@ def _trade_qty(trade: dict) -> float:
 def _filter_live_truth_open_trades(open_trades: list[dict]) -> list[dict]:
     """Reduce stale/duplicate open rows for dashboard live-truth rendering.
 
-    - Drops rows stale beyond ``_LIVE_TRADE_STALE_S`` only when live price
-      telemetry exists. (Spot/cash external holdings may have no per-position
-      mark stream; keep those rows.)
+    - Drops stale rows only when they lack an NT ownership key. Stale mark-price
+      telemetry should degrade the row's freshness indicator, not hide an
+      authoritative open position from the dashboard.
     - Deduplicates to a single freshest row per (strategy_id, symbol, direction).
     """
     if not open_trades:
@@ -80,7 +80,7 @@ def _filter_live_truth_open_trades(open_trades: list[dict]) -> list[dict]:
         )
         age_s = (now_dt - ref_dt).total_seconds()
         has_nt_position = bool(str(trade.get("nt_position_id") or "").strip())
-        if age_s > _LIVE_TRADE_STALE_S and (has_live_price or not has_nt_position):
+        if age_s > _LIVE_TRADE_STALE_S and not has_nt_position:
             continue
         trade["_live_age_s"] = max(0.0, age_s)
         trade["_recon_ts"] = recon_dt.timestamp() if recon_dt is not None else -1.0
