@@ -172,14 +172,55 @@ class MyAlphaStrategy(
 ```
 
 Rules of the road:
-- The forwarders are **bindings, not behaviour** — they forward to the services, which own the logic. They are the opposite of the v1 `*_mixin.py` (which BP-004 **retired** — see §6.1). The MRO check #3 only forbids the four retired mixin names, so the forwarders pass.
+- The forwarders are **bindings, not behaviour** — they forward to the services, which own the logic. They are the opposite of the v1 `*_mixin.py` (which BP-004 **retired** — see §6.3). The MRO check #3 only forbids the four retired mixin names, so the forwarders pass.
 - Put the forwarders **before** `Strategy` in the bases. `OrderEventLogForwarder` chains `super().on_order_*`, so the NT base handler still runs.
 - `OrderEventLogForwarder` provides the **12 uniformly-thin** handlers (9 informational + 3 denial-class). It deliberately omits `filled`/`rejected`/`canceled`/`expired` — write those yourself if you hand-handle them (extra logic), or add your own thin `log + super()` shim if you just want the log line. Never let the forwarder AND your override both log the same event (double-log).
+- If a strategy file overrides enough order hooks that static lifecycle
+  preflight cannot see the forwarder's `on_order_cancel_rejected`, add a
+  thin local shim:
+
+  ```python
+  def on_order_cancel_rejected(self, event) -> None:
+      super().on_order_cancel_rejected(event)
+  ```
+
+  The forwarder still owns the log line; the shim only makes the required
+  NT lifecycle surface explicit in that strategy source file.
 - Omit `RiskGateForwarder` if your strategy doesn't construct `SLGateService` + `DailyPnLKillService` (S6/S11 don't).
 
-> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is now on the **composed-service + forwarder model** above — a freshly-scaffolded strategy inherits the three forwarder mixins and constructs the four services out of the box. The parity-fixture mirror (`tests/migration/_demo_parity_strategy.py`) stays live (it backs the demo determinism + harness-failure tests). The v1-vs-v2 LD-22 demo gate and its v1 frozen reference were retired to `NT-V3/retired/` along with the rest of the v1 subsystem (see §6.1).
+### 6.2 Strategy-native exit ownership
 
-### 6.1 The v1 mixins are RETIRED — `NT004` blocks new imports (BP-004)
+Signal-driven exits must be scoped to the strategy's own NT positions. On a
+shared futures account, never close by `instrument_id` alone because another
+strategy may have a cached position for the same symbol.
+
+Use:
+
+```python
+positions = self.cache.positions_open(
+    strategy_id=self.id,
+    instrument_id=inst_id,
+)
+for pos in positions:
+    order = self.order_factory.market(
+        instrument_id=inst_id,
+        order_side=OrderSide.SELL,
+        quantity=pos.quantity,
+        time_in_force=TimeInForce.IOC,
+        reduce_only=True,
+        tags=[SAFETY_ORDER_TAG],
+    )
+    self.submit_order(order, position_id=pos.id)
+```
+
+Do not fall back to all cache positions for an instrument unless an explicit
+operator reconciliation procedure has proven ownership. A reduce-only
+rejection should leave local state consumed and trigger reconciliation, not
+silently mark the position closed.
+
+> **Scaffold note (2026-06-20).** The `demo_strategy` template that `ntv3 strategy new` copies is now on the **composed-service + forwarder model** above — a freshly-scaffolded strategy inherits the three forwarder mixins and constructs the four services out of the box. The parity-fixture mirror (`tests/migration/_demo_parity_strategy.py`) stays live (it backs the demo determinism + harness-failure tests). The v1-vs-v2 LD-22 demo gate and its v1 frozen reference were retired to `NT-V3/retired/` along with the rest of the v1 subsystem (see §6.3).
+
+### 6.3 The v1 mixins are RETIRED — `NT004` blocks new imports (BP-004)
 
 The four v1 mixin modules — `sl_gate_mixin`, `position_metadata_mixin`,
 `order_lifecycle_mixin`, `daily_pnl_kill_mixin` — have been **retired**, not

@@ -135,6 +135,28 @@ actually closed with `ntv3 strategy status` or the dashboard; do not assume
 `ENQUEUED` means flat. (There is not yet a manager-side `production_operator`
 role for force-exit; the typed confirmation is the interim control.)
 
+### 5a.1 Reduce-only rejection triage
+
+For Binance futures, `-2022 ReduceOnly Order is rejected` is not a container
+exit and not proof that the strategy is flat. It means the venue rejected the
+close because the current venue position is not reducible by that order side,
+quantity, or position context.
+
+Use this sequence:
+
+1. Check the strategy logs for the rejected `client_order_id`, symbol,
+   quantity, and `position_id`.
+2. Check `live_trades` for the matching open row and `nt_position_id`.
+3. Check venue position truth for that exact symbol before changing PG.
+4. If venue is explicitly flat, reconcile the row through the approved
+   reconciliation path; do not hand-update rows without recording evidence.
+5. If venue is still open, re-issue the close only after confirming the
+   strategy-owned `nt_position_id` and quantity are correct.
+
+After deploying strategy exit-ownership fixes, restart affected strategy
+containers with the rate-aware restart script so stale in-memory NT cache is
+rebuilt from the fixed code path.
+
 ---
 
 ## 5. Safety state and the kill switch

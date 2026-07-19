@@ -397,6 +397,28 @@ The Apr 28 2026 ns4dca fix closed this gap in both layers:
     mutation so a phantom cache-side short cannot rewrite a managed spot
     LONG row before reconciliation runs.
 
+The same ownership rule applies to strategy-native futures exits. A
+strategy that closes from its own signal path must select NT cache
+positions with both `strategy_id=self.id` and the target `instrument_id`.
+An instrument-only lookup is unsafe on the shared futures account: it can
+return a foreign strategy's cached position for the same symbol, or a stale
+reconciled position, and then submit a `reduce_only=True` close against a
+position the venue cannot reduce in that strategy context. The expected
+close shape is:
+
+```python
+positions = self.cache.positions_open(
+    strategy_id=self.id,
+    instrument_id=inst_id,
+)
+```
+
+Every submitted close must still bind the selected NT `PositionId` via
+`submit_order(..., position_id=pos.id)`. A Binance `-2022 ReduceOnly Order
+is rejected` response means the local strategy/PG/NT-cache view and venue
+truth disagree; do not mark the PG row closed until venue truth explicitly
+confirms flat.
+
 Operational cleanup (Path A) is intentionally simple because the bad
 state lives in the in-memory NT cache inside the strategy container:
 recreate the strategy container after deploying the ownership fix so any
@@ -409,6 +431,13 @@ This keeps one execution path for retry / reduce / exit:
 2. PG `live_trades` remains the ownership source of truth.
 3. Reconciliation repairs NT cache when cache truth drifts from PG + venue
    truth.
+
+Mark-price stream teardown has one adapter-specific exception: Binance
+futures mark-price unsubscribe is intentionally suppressed in the bridge
+until the adapter implements that coroutine. The bridge keeps the
+instrument in its `_mark_subscribed` set so a later position open does not
+submit duplicate subscribe requests. Container restart is the teardown
+boundary for mark-price streams.
 
 There is now also a core-native Binance SPOT repair underneath that
 contract: NT's Binance spot execution client emits wallet-backed
