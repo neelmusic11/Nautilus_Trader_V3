@@ -1001,6 +1001,7 @@ def test_enriched_bridge_exit_renders_direction_price_reason():
     assert "Entry: 0.0821" in msg, msg
     assert "Exit: 0.0798" in msg, msg
     assert "Reason: stop" in msg, msg
+    assert "PnL: <b>-2.30 USDT</b>" in msg, msg
     assert "-2.80%" in msg, msg
     assert "Held: 1h 30m" in msg, msg
     assert msg.startswith("[FAIL]"), msg

@@ -705,8 +705,7 @@ class BotHandler:
         strategies = await loop.run_in_executor(None, _q.get_all_strategies)
         states     = await loop.run_in_executor(None, _get_strategy_states)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
-        pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
-        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
+        pnl_stmt   = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
         equity_map = await loop.run_in_executor(None, _q.get_nui_equity)
         # NT-AUDIT-P1-002 — degraded-mode marker; best-effort, never blocks /status.
         try:
@@ -752,8 +751,12 @@ class BotHandler:
 
             m_badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos if p["strategy_id"] == sid)
-            pnl   = pnl_today.get(sid, 0.0)
-            upnl  = upnl_open.get(sid, 0.0)
+            pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            realized = float(pnl_row.get("realized_pnl_usdt") or 0.0)
+            upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
+            net = float(pnl_row.get("known_net_pnl_usdt") or (realized + upnl))
+            unknown_open = int(pnl_row.get("open_unpriced_count") or 0)
+            unknown_closed = int(pnl_row.get("closed_unknown_count") or 0)
             eq    = equity_map.get(sid, 0.0)
             paused = _is_paused(sid)
             paused_badge = "  <b>[PAUSED]</b>" if paused else ""
@@ -761,23 +764,31 @@ class BotHandler:
             total_pos += n_pos
             total_equity += eq
 
-            pnl_str = f"{pnl:+.2%}" if pnl != 0 else "—"
             eq_str = f"${eq:,.0f}" if eq > 0 else "—"
+            gap = ""
+            if unknown_open or unknown_closed:
+                gap = f"  · Unknown: {unknown_open} open/{unknown_closed} closed"
 
             lines.append(
                 f"{icon} <b>{name}</b>  {m_badge}{paused_badge}\n"
-                f"  Positions: {n_pos}  · Realized: {pnl_str}  · "
-                f"uPnL: {_fmt_usdt(upnl)}  · Equity: {eq_str}"
+                f"  Positions: {n_pos}  · Realized: {_fmt_usdt(realized)}  · "
+                f"uPnL: {_fmt_usdt(upnl)}  · Known net: {_fmt_usdt(net)}  "
+                f"· Equity: {eq_str}{gap}"
             )
 
         # Portfolio totals
-        total_pnl = sum(pnl_today.values())
-        total_upnl = sum(upnl_open.values())
-        total_pnl_str = f"{total_pnl:+.2%}" if total_pnl != 0 else "—"
+        total_realized = sum(float(r.get("realized_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+        total_upnl = sum(float(r.get("open_upnl_usdt") or 0.0) for r in pnl_stmt.values())
+        total_net = sum(float(r.get("known_net_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+        total_unknown_open = sum(int(r.get("open_unpriced_count") or 0) for r in pnl_stmt.values())
+        total_unknown_closed = sum(int(r.get("closed_unknown_count") or 0) for r in pnl_stmt.values())
+        gap = ""
+        if total_unknown_open or total_unknown_closed:
+            gap = f" · Unknown: {total_unknown_open} open/{total_unknown_closed} closed"
         lines.append(
             f"\n<b>Portfolio</b>: {total_pos} positions ·  "
-            f"Realized: {total_pnl_str}  · uPnL: {_fmt_usdt(total_upnl)}  "
-            f"· Equity: ${total_equity:,.0f}"
+            f"Realized: {_fmt_usdt(total_realized)}  · uPnL: {_fmt_usdt(total_upnl)}  "
+            f"· Known net: {_fmt_usdt(total_net)}  · Equity: ${total_equity:,.0f}{gap}"
         )
         lines.append("\n<i>Use /details &lt;name&gt; for drill-down · /expert for containers</i>")
 
@@ -789,8 +800,7 @@ class BotHandler:
         loop = asyncio.get_running_loop()
         strategies = await loop.run_in_executor(None, _q.get_all_strategies)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
-        pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
-        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
+        pnl_stmt   = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
         equity_map = await loop.run_in_executor(None, _q.get_nui_equity)
 
         if not strategies:
@@ -798,18 +808,20 @@ class BotHandler:
             return
 
         lines = ["<b>Status Table</b>\n<pre>"]
-        lines.append(f"{'Strategy':<24}{'Mode':<6}{'Pos':<5}{'Real':>8}{'uPnL':>10}{'Equity':>10}")
-        lines.append("─" * 63)
+        lines.append(f"{'Strategy':<24}{'Mode':<6}{'Pos':<5}{'Real$':>10}{'uPnL$':>10}{'Net$':>10}{'Equity':>10}")
+        lines.append("─" * 75)
         for s in strategies:
             sid  = s["id"]
             name = s["display_name"][:23]
             mode = s["mode"][:5]
             n    = sum(1 for p in open_pos if p["strategy_id"] == sid)
-            pnl  = pnl_today.get(sid, 0.0)
-            upnl = upnl_open.get(sid, 0.0)
+            pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            pnl = float(pnl_row.get("realized_pnl_usdt") or 0.0)
+            upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
+            net = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
             eq   = equity_map.get(sid, 0.0)
             lines.append(
-                f"{name:<24}{mode:<6}{n:<5}{pnl:>+8.2%}{upnl:>+10.2f}{eq:>9,.0f}$"
+                f"{name:<24}{mode:<6}{n:<5}{pnl:>+10.2f}{upnl:>+10.2f}{net:>+10.2f}{eq:>9,.0f}$"
             )
         lines.append("</pre>")
         self._send(chat_id, "\n".join(lines))
@@ -855,8 +867,13 @@ class BotHandler:
         hb_age  = summary["hb_age_s"]
         eq      = summary["equity"]
         n_pos   = summary["n_positions"]
-        pnl     = summary["pnl_today"]
-        upnl    = summary.get("unrealized_pnl", 0.0)
+        pnl_stmt = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
+        pnl_row = _pnl_statement_row(pnl_stmt, sid)
+        realized = float(pnl_row.get("realized_pnl_usdt") or 0.0)
+        upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
+        net = float(pnl_row.get("known_net_pnl_usdt") or (realized + upnl))
+        unknown_open = int(pnl_row.get("open_unpriced_count") or 0)
+        unknown_closed = int(pnl_row.get("closed_unknown_count") or 0)
         regime  = _html.escape(str(summary["regime"]))
 
         # Status line
@@ -874,10 +891,12 @@ class BotHandler:
         lines = [
             f"<b>{name}</b>  {m_badge}\n",
             f"Status: {status_str}  · Regime: State {regime}",
-            f"Equity: <b>${eq:,.2f}</b> · Realized today: <b>{pnl:+.2%}</b> "
-            f"· uPnL: <b>{_fmt_usdt(upnl)}</b>",
+            f"Equity: <b>${eq:,.2f}</b> · Realized today: <b>{_fmt_usdt(realized)}</b> "
+            f"· uPnL: <b>{_fmt_usdt(upnl)}</b> · Known net: <b>{_fmt_usdt(net)}</b>",
             f"Positions: {n_pos}{paused_str}",
         ]
+        if unknown_open or unknown_closed:
+            lines.append(f"Unknown PnL: {unknown_open} open positions · {unknown_closed} closed rows")
 
         # Open positions
         if summary["positions"]:
@@ -912,8 +931,7 @@ class BotHandler:
         loop = asyncio.get_running_loop()
         containers = await loop.run_in_executor(None, _get_containers)
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
-        pnl_today  = await loop.run_in_executor(None, _get_pnl_today)
-        upnl_open  = await loop.run_in_executor(None, _get_unrealized_pnl_open)
+        pnl_stmt   = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
 
         if not containers:
             self._send(chat_id, "[WARN] No monitored containers found.")
@@ -933,14 +951,16 @@ class BotHandler:
                     else ("[WARN]" if status == "running" else "[OFF]"))
             uptime = _fmt_uptime(c["uptime_h"])
             n_pos  = sum(1 for p in open_pos if p["strategy_id"] == sid)
-            pnl    = pnl_today.get(sid, 0.0)
-            upnl   = upnl_open.get(sid, 0.0)
-            pnl_s  = f"{pnl:+.2%}" if pnl != 0 else "+0.00%"
+            pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            pnl = float(pnl_row.get("realized_pnl_usdt") or 0.0)
+            upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
+            net = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
 
             lines.append(
                 f"{icon} <b>{display}</b> <code>{cname}</code>\n"
                 f"  Status: {status}  Health: {health}  Up: {uptime}\n"
-                f"  Pos: {n_pos}  Realized: {pnl_s}  uPnL: {_fmt_usdt(upnl)}  "
+                f"  Pos: {n_pos}  Realized: {_fmt_usdt(pnl)}  "
+                f"uPnL: {_fmt_usdt(upnl)}  Net: {_fmt_usdt(net)}  "
                 f"CPU: {c['cpu_pct']:.1f}% Mem: {c['mem_mb']:.0f}/{c['mem_limit_mb']:.0f}MB  "
                 f"Restarts: {c['restart_count']}"
             )
@@ -999,26 +1019,12 @@ class BotHandler:
     async def _cmd_pnl(self, chat_id: str, n_days: int | None) -> None:
         import queries as _q
         loop = asyncio.get_running_loop()
-        if n_days is None or n_days <= 1:
-            pnl_map = await loop.run_in_executor(None, _get_pnl_today)
-            total   = sum(pnl_map.values())
-            lines   = ["<b>PnL — Today</b>\n"]
-            for sid, pnl in sorted(pnl_map.items()):
-                display = _html.escape(_q.resolve_name(sid))
-                lines.append(f"  {display}:  {pnl:+.4f}")
-            lines.append(f"\nTotal: <b>{total:+.4f}</b>")
-            self._send(chat_id, "\n".join(lines))
-        else:
-            pnl_map = await loop.run_in_executor(None, lambda: _get_pnl_ndays(n_days))
-            lines   = [f"<b>PnL — Last {n_days} days</b>\n"]
-            # Flatten: date → sum across strategies
-            all_dates: set[str] = set()
-            for day_map in pnl_map.values():
-                all_dates.update(day_map.keys())
-            for date in sorted(all_dates, reverse=True)[:n_days]:
-                day_total = sum(dm.get(date, 0.0) for dm in pnl_map.values())
-                lines.append(f"  {date}:  {day_total:+.4f}")
-            self._send(chat_id, "\n".join(lines))
+        days = max(1, int(n_days or 1))
+        statement = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(days))
+        self._send(
+            chat_id,
+            _build_pnl_statement_message(statement, n_days=days, resolve_name=_q.resolve_name),
+        )
 
     async def _cmd_logs(self, chat_id: str, n: int) -> None:
         import queries as _q
@@ -2125,6 +2131,93 @@ def _fmt_usdt(value: float) -> str:
     except Exception:
         v = 0.0
     return f"${v:+,.2f}"
+
+
+def _build_pnl_statement_message(
+    statement: dict[str, dict],
+    *,
+    n_days: int,
+    resolve_name,
+) -> str:
+    title = "Today" if int(n_days or 1) <= 1 else f"Last {int(n_days)} days"
+    lines = [f"<b>PnL — {title}</b>\n"]
+
+    total_realized = 0.0
+    total_upnl = 0.0
+    total_net = 0.0
+    total_open = 0
+    total_priced = 0
+    total_unpriced = 0
+    total_unknown_closed = 0
+
+    if not statement:
+        return "\n".join(lines + ["No PnL rows found."])
+
+    for sid, row in sorted(statement.items()):
+        display = _html.escape(str(resolve_name(sid)))
+        realized = float(row.get("realized_pnl_usdt") or 0.0)
+        upnl = float(row.get("open_upnl_usdt") or 0.0)
+        net = float(row.get("known_net_pnl_usdt") or (realized + upnl))
+        open_count = int(row.get("open_count") or 0)
+        priced = int(row.get("open_priced_count") or 0)
+        unpriced = int(row.get("open_unpriced_count") or 0)
+        unknown_closed = int(row.get("closed_unknown_count") or 0)
+
+        total_realized += realized
+        total_upnl += upnl
+        total_net += net
+        total_open += open_count
+        total_priced += priced
+        total_unpriced += unpriced
+        total_unknown_closed += unknown_closed
+
+        quality_bits = []
+        if open_count:
+            quality_bits.append(f"priced {priced}/{open_count}")
+        if unpriced:
+            quality_bits.append(f"unpriced open {unpriced}")
+        if unknown_closed:
+            quality_bits.append(f"unknown closed {unknown_closed}")
+        quality = " · " + " · ".join(quality_bits) if quality_bits else ""
+
+        lines.append(
+            f"  <b>{display}</b>\n"
+            f"    Realized: {_fmt_usdt(realized)}  · uPnL: {_fmt_usdt(upnl)}  "
+            f"· Known net: {_fmt_usdt(net)}{quality}"
+        )
+
+    portfolio_quality = []
+    if total_open:
+        portfolio_quality.append(f"priced {total_priced}/{total_open}")
+    if total_unpriced:
+        portfolio_quality.append(f"unpriced open {total_unpriced}")
+    if total_unknown_closed:
+        portfolio_quality.append(f"unknown closed {total_unknown_closed}")
+    quality = " · " + " · ".join(portfolio_quality) if portfolio_quality else ""
+
+    lines.append(
+        f"\n<b>Portfolio</b>\n"
+        f"  Realized: <b>{_fmt_usdt(total_realized)}</b>  · "
+        f"uPnL: <b>{_fmt_usdt(total_upnl)}</b>  · "
+        f"Known net: <b>{_fmt_usdt(total_net)}</b>{quality}"
+    )
+    if total_unpriced or total_unknown_closed:
+        lines.append("\n<i>Known net excludes positions or closes whose PnL is unknown.</i>")
+    return "\n".join(lines)
+
+
+def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
+    return statement.get(sid) or {
+        "realized_pnl_usdt": 0.0,
+        "open_upnl_usdt": 0.0,
+        "known_net_pnl_usdt": 0.0,
+        "closed_verified_count": 0,
+        "closed_unknown_count": 0,
+        "closed_total_count": 0,
+        "open_count": 0,
+        "open_priced_count": 0,
+        "open_unpriced_count": 0,
+    }
 
 def _ascii_bar(pnl: float, width: int = 8) -> str:
     """Simple ASCII bar for daily PnL display."""

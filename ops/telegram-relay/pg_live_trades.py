@@ -393,6 +393,116 @@ def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
     return out
 
 
+def _to_float(value) -> float:
+    try:
+        return float(value or 0.0)
+    except Exception:
+        return 0.0
+
+
+def _to_int(value) -> int:
+    try:
+        return int(value or 0)
+    except Exception:
+        return 0
+
+
+def _empty_pnl_statement_row() -> dict[str, float | int]:
+    return {
+        "realized_pnl_usdt": 0.0,
+        "open_upnl_usdt": 0.0,
+        "known_net_pnl_usdt": 0.0,
+        "closed_verified_count": 0,
+        "closed_unknown_count": 0,
+        "closed_total_count": 0,
+        "open_count": 0,
+        "open_priced_count": 0,
+        "open_unpriced_count": 0,
+    }
+
+
+def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
+    """Operator-facing PnL statement per strategy in absolute USDT.
+
+    This is the Telegram/NUI display counterpart to the kill-switch decision
+    helper above. It intentionally reports money values, not summed per-trade
+    fractional returns, and it keeps data-quality counts beside the numbers so
+    unknown PnL cannot be mistaken for zero.
+
+    ``realized_pnl_usdt`` sums verified non-NULL closed PnL over the requested
+    UTC window. ``open_upnl_usdt`` sums currently known open uPnL. ``known_net``
+    is only the known subtotal; callers must surface the unknown counts when
+    they are non-zero.
+    """
+    days_i = max(1, int(days or 1))
+    if days_i <= 1:
+        period_predicate = "exit_ts >= date_trunc('day', now() at time zone 'utc')"
+        params: tuple = ()
+    else:
+        period_predicate = "exit_ts >= now() - (%s || ' days')::interval"
+        params = (str(days_i),)
+
+    realized_rows = _query(
+        "SELECT strategy_id, "
+        "COUNT(*) AS closed_total_count, "
+        "COUNT(COALESCE(pnl_usdt_num, pnl_usdt::numeric)) AS closed_verified_count, "
+        "COUNT(*) FILTER (WHERE COALESCE(pnl_usdt_num, pnl_usdt::numeric) IS NULL) "
+        "  AS closed_unknown_count, "
+        "COALESCE(SUM(COALESCE(pnl_usdt_num, pnl_usdt::numeric)), 0.0) "
+        "  AS realized_pnl_usdt "
+        "FROM live_trades "
+        "WHERE status='closed' "
+        "AND " + period_predicate + " "
+        "GROUP BY strategy_id",
+        params,
+    )
+    open_rows = _query(
+        "SELECT strategy_id, "
+        "COUNT(*) AS open_count, "
+        "COUNT(*) FILTER ("
+        "  WHERE current_price IS NOT NULL "
+        "  AND COALESCE(upnl_usdt_num, upnl_usdt::numeric) IS NOT NULL"
+        ") AS open_priced_count, "
+        "COUNT(*) FILTER ("
+        "  WHERE current_price IS NULL "
+        "  OR COALESCE(upnl_usdt_num, upnl_usdt::numeric) IS NULL"
+        ") AS open_unpriced_count, "
+        "COALESCE(SUM(COALESCE(upnl_usdt_num, upnl_usdt::numeric)), 0.0) "
+        "  AS open_upnl_usdt "
+        "FROM live_trades "
+        "WHERE status='open' "
+        "GROUP BY strategy_id",
+    )
+
+    out: dict[str, dict[str, float | int]] = {}
+    for r in realized_rows:
+        sid = r.get("strategy_id")
+        if not sid:
+            continue
+        row = out.setdefault(sid, _empty_pnl_statement_row())
+        row["realized_pnl_usdt"] = _to_float(r.get("realized_pnl_usdt"))
+        row["closed_verified_count"] = _to_int(r.get("closed_verified_count"))
+        row["closed_unknown_count"] = _to_int(r.get("closed_unknown_count"))
+        row["closed_total_count"] = _to_int(r.get("closed_total_count"))
+
+    for r in open_rows:
+        sid = r.get("strategy_id")
+        if not sid:
+            continue
+        row = out.setdefault(sid, _empty_pnl_statement_row())
+        row["open_upnl_usdt"] = _to_float(r.get("open_upnl_usdt"))
+        row["open_count"] = _to_int(r.get("open_count"))
+        row["open_priced_count"] = _to_int(r.get("open_priced_count"))
+        row["open_unpriced_count"] = _to_int(r.get("open_unpriced_count"))
+
+    for row in out.values():
+        row["known_net_pnl_usdt"] = round(
+            _to_float(row.get("realized_pnl_usdt")) + _to_float(row.get("open_upnl_usdt")),
+            8,
+        )
+    return out
+
+
 def get_recent_closed_for(strategy_id: str, limit: int = 3) -> list[dict]:
     """Most-recent closed trades for one strategy."""
     rows = _query(
@@ -593,7 +703,7 @@ def find_consec_loss_breaches(n_required: int) -> tuple[
               -- (cross_strategy_orphan / cache_says_closed with no pnl): they
               -- must not enter the ranked window — otherwise a freshly-recon'd
               -- orphan (exit_ts=now) ranks ahead of real closes AND inflates the
-              -- NULL denominator, tripping the >50%-NULL consec-loss skip. A
+              -- NULL denominator, tripping the mostly-NULL consec-loss skip. A
               -- cleanup-status row WITH a real pnl is kept and ranked. See
               -- _NON_PNL_RECON_CLOSE_STATUSES.
               AND """ + _EXCLUDE_NON_PNL_RECON_SQL + """

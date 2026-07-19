@@ -59,9 +59,15 @@ def _build_daily_summary(relay) -> str:
     except Exception:
         pass
 
-    pnl_today = {}
+    pnl_stmt = {}
     try:
-        pnl_today = queries.get_pnl_today()
+        pnl_stmt = queries.get_pnl_statement(1)
+    except Exception:
+        pass
+
+    pnl_today_frac = {}
+    try:
+        pnl_today_frac = queries.get_pnl_today()
     except Exception:
         pass
 
@@ -98,20 +104,27 @@ def _build_daily_summary(relay) -> str:
 
             badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos_all if p["strategy_id"] == sid)
-            pnl   = pnl_today.get(sid, 0.0)
-            upnl  = upnl_open.get(sid, 0.0)
+            pnl_row = pnl_stmt.get(sid, {})
+            pnl   = float(pnl_row.get("realized_pnl_usdt") or 0.0)
+            upnl  = float(pnl_row.get("open_upnl_usdt") or upnl_open.get(sid, 0.0))
+            net   = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
+            unknown_open = int(pnl_row.get("open_unpriced_count") or 0)
+            unknown_closed = int(pnl_row.get("closed_unknown_count") or 0)
             eq    = equity_map.get(sid, 0.0)
-            pnl_str = f"{pnl:+.2%}" if pnl != 0 else "—"
             upnl_str = f"${upnl:+,.2f}"
+            net_str = f"${net:+,.2f}"
             eq_str  = f"${eq:,.0f}" if eq > 0 else "—"
+            gap = ""
+            if unknown_open or unknown_closed:
+                gap = f"  · Unknown: {unknown_open} open/{unknown_closed} closed"
 
             total_pos += n_pos
             total_equity += eq
 
             lines.append(
                 f"  {badge} <b>{display}</b>\n"
-                f"     Pos: {n_pos}  · Realized: {pnl_str}  "
-                f"· uPnL: {upnl_str}  · Eq: {eq_str}"
+                f"     Pos: {n_pos}  · Realized: ${pnl:+,.2f}  "
+                f"· uPnL: {upnl_str}  · Known net: {net_str}  · Eq: {eq_str}{gap}"
             )
     else:
         # Fallback to container names if no strategies registered
@@ -130,13 +143,18 @@ def _build_daily_summary(relay) -> str:
             lines.append("  No strategies or containers found.")
 
     # Portfolio totals
-    total_pnl = sum(pnl_today.values())
-    total_upnl = sum(upnl_open.values())
-    total_pnl_str = f"{total_pnl:+.2%}" if total_pnl != 0 else "—"
+    total_pnl = sum(float(r.get("realized_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+    total_upnl = sum(float(r.get("open_upnl_usdt") or 0.0) for r in pnl_stmt.values())
+    total_net = sum(float(r.get("known_net_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+    total_unknown_open = sum(int(r.get("open_unpriced_count") or 0) for r in pnl_stmt.values())
+    total_unknown_closed = sum(int(r.get("closed_unknown_count") or 0) for r in pnl_stmt.values())
+    gap = ""
+    if total_unknown_open or total_unknown_closed:
+        gap = f"  · Unknown: {total_unknown_open} open/{total_unknown_closed} closed"
     lines.append(
         f"\n<b>Portfolio</b>: {total_pos} positions ·  "
-        f"Realized: {total_pnl_str}  · uPnL: ${total_upnl:+,.2f}  "
-        f"· Equity: ${total_equity:,.0f}"
+        f"Realized: ${total_pnl:+,.2f}  · uPnL: ${total_upnl:+,.2f}  "
+        f"· Known net: ${total_net:+,.2f}  · Equity: ${total_equity:,.0f}{gap}"
     )
 
     # ── Data freshness ────────────────────────────────────────────────────────
@@ -175,7 +193,7 @@ def _build_daily_summary(relay) -> str:
     _pnl_warn = DAILY_LOSS_THRESHOLD   * 0.70
     for sid, (current_eq, peak) in equity_with_peak.items():
         display = _html.escape(_display.get(sid, sid))
-        pnl     = pnl_today.get(sid, 0.0)
+        pnl     = float(pnl_today_frac.get(sid, 0.0) or 0.0)
 
         # Drawdown
         if peak and peak > 0 and current_eq > 0:

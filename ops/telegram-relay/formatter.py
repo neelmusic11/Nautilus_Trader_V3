@@ -427,6 +427,16 @@ def _coerce_fractional_pnl(raw: Any) -> tuple[float, bool]:
     return (pnl, True)
 
 
+def _coerce_realized_pnl_text(raw: Any) -> str | None:
+    """Return escaped realized-PnL text when the producer sent a useful value."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.lower() in ("none", "nan"):
+        return None
+    return _esc(text)
+
+
 def _fmt_trade_exit(d: dict) -> str:
     """Format a TRADE_EXIT event for either of the two payload shapes.
 
@@ -544,7 +554,11 @@ def _fmt_trade_exit(d: dict) -> str:
         pnl_line = "PnL: <b>unknown</b>"
     else:
         icon = "[OK]" if pnl_pct >= 0 else "[FAIL]"
-        pnl_line = f"PnL: <b>{pnl_pct:+.2%}</b>"
+        realized_text = _coerce_realized_pnl_text(d.get("realized_pnl"))
+        if realized_text:
+            pnl_line = f"PnL: <b>{realized_text}</b> ({pnl_pct:+.2%})"
+        else:
+            pnl_line = f"PnL: <b>{pnl_pct:+.2%}</b>"
 
     # Join header tokens with double-space, dropping empty ones so the
     # line doesn't carry "  " padding around an omitted dir_label.

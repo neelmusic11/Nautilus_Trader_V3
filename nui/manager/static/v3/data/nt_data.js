@@ -724,7 +724,7 @@ window.NTStore = {
       var dir = _normDir(t.direction || t.trade_direction);
       var ltp = _firstNum(t.last_price, t.current_price);
       var pnl = _firstNum(t.unrealized_pnl, t.pnl_abs, t.profit_abs);
-      var pnlPct = 0;
+      var pnlPct = null;
       if (pnl != null && entry != null && qty != null && entry > 0 && qty > 0) {
         pnlPct = (pnl / (entry * qty)) * 100;
       }
@@ -746,8 +746,8 @@ window.NTStore = {
         dir:   dir,
         qty:   qty || 0,
         entry: entry || 0,
-        ltp:   ltp || 0,
-        pnl:   pnl || 0,
+        ltp:   ltp,
+        pnl:   pnl,
         pnlPct: pnlPct,
         // Items 38 + 53: pg_trades.fetch_open_trades enriches each row with
         // stop_price/atr (from metadata.{SYM}_{dir}_{sl,atr}) and
@@ -2416,7 +2416,8 @@ window.NTStore = {
             }
           });
         } else if (d.instrument_id) {
-          _apply(d.instrument_id, _num(d.mark_price) || 0);
+          var mark = _num(d.mark_price);
+          if (mark != null) _apply(d.instrument_id, mark);
         }
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}

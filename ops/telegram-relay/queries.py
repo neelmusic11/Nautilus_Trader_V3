@@ -625,6 +625,21 @@ def get_realized_pnl_today_usdt(**_legacy) -> dict[str, tuple[float, int, int]]:
     return {}
 
 
+def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
+    """Operator-facing strategy PnL statement in absolute USDT.
+
+    Unlike ``get_pnl_today`` this is not a summed fractional-return display.
+    It is the Telegram/NUI money statement boundary: verified realized USDT,
+    currently known open uPnL, known net, and data-quality counts.
+    """
+    if _trades_available():
+        try:
+            return pg_live_trades.get_pnl_statement_all(days=int(days or 1))
+        except Exception as exc:
+            log.warning(f"[queries] PG pnl_statement failed: {exc}")
+    return {}
+
+
 def get_pnl_ndays(n: int, **_legacy) -> dict[str, dict[str, float]]:
     if _trades_available():
         try:

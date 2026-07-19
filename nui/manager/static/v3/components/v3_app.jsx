@@ -1248,9 +1248,11 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
         <tbody>
           {positions.map((p,i)=>{
             const sign = p.dir==="long" ? 1 : -1;
-            const slDistPct = p.stop ? (sign * (p.ltp - p.stop) / p.ltp) * 100 : null;
-            const atrMult = p.stop ? (sign * (p.ltp - p.stop) / p.atr) : null;
-            const liqDistPct = p.liq ? (sign * (p.ltp - p.liq) / p.ltp) * 100 : null;
+            const ltpKnown = p.ltp != null && Number.isFinite(p.ltp);
+            const pnlKnown = p.pnl != null && Number.isFinite(p.pnl);
+            const slDistPct = p.stop && ltpKnown ? (sign * (p.ltp - p.stop) / p.ltp) * 100 : null;
+            const atrMult = p.stop && ltpKnown && p.atr ? (sign * (p.ltp - p.stop) / p.atr) : null;
+            const liqDistPct = p.liq && ltpKnown ? (sign * (p.ltp - p.liq) / p.ltp) * 100 : null;
             const reconMap = {
               confirmed: { cls: "pos",  label: "OK",   tip: "Confirmed — exchange state matches PG live_trades" },
               pending:   { cls: "warn", label: "PEND", tip: "Pending — reconciliation in progress" },
@@ -1280,26 +1282,28 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                   return <span className={"chip "+cls} title={tip}
                     style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
                 })()}
-                {$fmt.qty(p.ltp)}
+                {p.ltp == null ? <span className="dim">unknown</span> : $fmt.qty(p.ltp)}
               </td>
-              <td className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>
-                {$fmt.signedUsd(p.pnl)}
-                <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75}}>{$fmt.pct(p.pnlPct)}</div>
+              <td className="r mono" style={{color:pnlKnown ? (p.pnl>=0?"var(--pos)":"var(--neg)") : "var(--text-2)"}}>
+                {p.pnl == null ? <span className="dim">unknown</span> : $fmt.signedUsd(p.pnl)}
+                <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75}}>
+                  {p.pnl == null ? "mark missing" : $fmt.pct(p.pnlPct)}
+                </div>
               </td>
               <td className="r mono">
                 {p.stop ? <>
                   {p.stop}
                   <div style={{fontSize:10,fontFamily:"var(--font-mono)",opacity:.75,color: slDistPct<1 ? "var(--warn)" : "inherit"}}>
-                    {slDistPct>=0?"+":""}{slDistPct.toFixed(2)}%
+                    {slDistPct == null ? "—" : (slDistPct>=0?"+":"") + slDistPct.toFixed(2) + "%"}
                   </div>
                 </> : <span className="dim">—</span>}
               </td>
-              <td className="r mono dim" title={p.stop && p.atr ? `Stop is ${atrMult.toFixed(2)}× ATR from LTP` : "No stop · spot or SL managed externally"}>
+              <td className="r mono dim" title={p.stop && p.atr && atrMult != null ? `Stop is ${atrMult.toFixed(2)}× ATR from LTP` : "No stop · spot or SL managed externally"}>
                 {p.atr == null ? <span className="dim">—</span>
                   : p.atr < 0.01 ? p.atr.toFixed(4)
                   : p.atr < 1    ? p.atr.toFixed(3)
                   :                p.atr.toFixed(2)}
-                {p.stop && p.atr != null && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
+                {p.stop && p.atr != null && atrMult != null && <div style={{fontSize:10,opacity:.75}}>{atrMult.toFixed(1)}×</div>}
               </td>
               <td className="r mono">
                 {p.notional > 0 ? <>
@@ -1356,16 +1360,22 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                       preview:(v)=>{
                         const closeQty = +(p.qty * v/100).toPrecision(6);
                         const remainQty = +(p.qty - closeQty).toPrecision(6);
-                        const realised = +(p.pnl * v/100).toFixed(2);
-                        return `Close ${closeQty} ${p.sym} · remaining ${remainQty} ${p.sym} · realises ${$fmt.signedUsd(realised)} @ mark`;
+                        const pnlKnown = p.pnl != null && Number.isFinite(p.pnl);
+                        const realisedText = pnlKnown
+                          ? `realises ${$fmt.signedUsd(+((p.pnl * v) / 100).toFixed(2))} @ mark`
+                          : "realised PnL unknown until mark returns";
+                        return `Close ${closeQty} ${p.sym} · remaining ${remainQty} ${p.sym} · ${realisedText}`;
                       }
                     }],
                     effects:(vals)=>{
                       const v = vals.reducePct||25;
                       const closeQty = +(p.qty * v/100).toPrecision(6);
+                      const pnlKnown = p.pnl != null && Number.isFinite(p.pnl);
                       return [
                         "Reduce-only "+(p.dir==="long"?"SELL":"BUY")+" "+closeQty+" "+p.sym+" @ market",
-                        "Realises "+$fmt.signedUsd(+(p.pnl*v/100).toFixed(2))+" into live_trades",
+                        pnlKnown
+                          ? "Realises "+$fmt.signedUsd(+((p.pnl*v)/100).toFixed(2))+" into live_trades"
+                          : "Realised PnL unknown until mark returns",
                         v===100 ? "Position fully closed · stop order cancelled" : "Stop order size adjusted to new qty",
                       ];
                     },
@@ -1387,9 +1397,12 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
                     inputs:[],
                     effects:()=>{
                       const side = p.dir==="long"?"SELL":"BUY";
+                      const pnlKnown = p.pnl != null && Number.isFinite(p.pnl);
                       return [
                         "Market "+side+" "+p.qty+" "+p.sym,
-                        "Realised PnL settled (~"+$fmt.signedUsd(p.pnl)+" @ mark)",
+                        pnlKnown
+                          ? "Realised PnL settled (~"+$fmt.signedUsd(p.pnl)+" @ mark)"
+                          : "Realised PnL unknown until mark returns",
                         "Stop order cancelled",
                       ];
                     },

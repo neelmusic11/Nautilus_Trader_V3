@@ -156,6 +156,127 @@ def test_get_realized_pnl_today_usdt_all_returns_usdt_and_dq_counts():
     assert result["x"] == (-300.0, 5, 5)
 
 
+def test_parameterized_pg_sql_has_no_raw_percent_in_comments():
+    """psycopg2 scans the full SQL string for percent placeholders.
+
+    A raw percent sign inside a SQL comment caused tuple-index failures in the
+    live relay when the consecutive-loss query executed with two ``%s`` params.
+    """
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades.find_consec_loss_breaches)
+
+    assert ">50%-NULL" not in src
+
+
+def test_get_pnl_statement_all_returns_strategy_wise_known_net_and_quality_counts():
+    """Operator-facing Telegram PnL must be absolute USDT with quality counts.
+
+    This is intentionally separate from ``get_pnl_today_all``: that legacy helper
+    returns summed fractional trade returns. `/pnl` needs the money statement:
+    verified realized USDT + currently known open uPnL, plus explicit counts for
+    open rows whose mark/uPnL is unknown.
+    """
+    import pg_live_trades
+
+    realized_rows = [
+        {
+            "strategy_id": "s3",
+            "realized_pnl_usdt": "-9.50",
+            "closed_verified_count": 2,
+            "closed_unknown_count": 7,
+            "closed_total_count": 9,
+        },
+        {
+            "strategy_id": "s8",
+            "realized_pnl_usdt": "-3.25",
+            "closed_verified_count": 1,
+            "closed_unknown_count": 0,
+            "closed_total_count": 1,
+        },
+    ]
+    open_rows = [
+        {
+            "strategy_id": "s3",
+            "open_upnl_usdt": "-1.50",
+            "open_count": 8,
+            "open_priced_count": 1,
+            "open_unpriced_count": 7,
+        },
+        {
+            "strategy_id": "s5",
+            "open_upnl_usdt": "0.25",
+            "open_count": 1,
+            "open_priced_count": 1,
+            "open_unpriced_count": 0,
+        },
+    ]
+    with patch.object(pg_live_trades, "_query", side_effect=[realized_rows, open_rows]):
+        statement = pg_live_trades.get_pnl_statement_all(days=1)
+
+    assert statement["s3"] == {
+        "realized_pnl_usdt": -9.5,
+        "open_upnl_usdt": -1.5,
+        "known_net_pnl_usdt": -11.0,
+        "closed_verified_count": 2,
+        "closed_unknown_count": 7,
+        "closed_total_count": 9,
+        "open_count": 8,
+        "open_priced_count": 1,
+        "open_unpriced_count": 7,
+    }
+    assert statement["s5"]["realized_pnl_usdt"] == 0.0
+    assert statement["s5"]["known_net_pnl_usdt"] == 0.25
+    assert statement["s8"]["open_unpriced_count"] == 0
+
+
+def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
+    """The Telegram `/pnl` body must label values as USDT and surface gaps."""
+    import bot_handler
+
+    statement = {
+        "s3": {
+            "realized_pnl_usdt": 0.0,
+            "open_upnl_usdt": -1.6676,
+            "known_net_pnl_usdt": -1.6676,
+            "closed_verified_count": 0,
+            "closed_unknown_count": 9,
+            "closed_total_count": 9,
+            "open_count": 8,
+            "open_priced_count": 1,
+            "open_unpriced_count": 7,
+        },
+        "s5": {
+            "realized_pnl_usdt": 0.0,
+            "open_upnl_usdt": -0.0711,
+            "known_net_pnl_usdt": -0.0711,
+            "closed_verified_count": 0,
+            "closed_unknown_count": 0,
+            "closed_total_count": 0,
+            "open_count": 1,
+            "open_priced_count": 1,
+            "open_unpriced_count": 0,
+        },
+    }
+
+    msg = bot_handler._build_pnl_statement_message(
+        statement,
+        n_days=1,
+        resolve_name=lambda sid: {"s3": "S3 Machete", "s5": "S5 Elliot"}[sid],
+    )
+
+    assert "<b>PnL — Today</b>" in msg
+    assert "S3 Machete" in msg
+    assert "Realized: $+0.00" in msg
+    assert "uPnL: $-1.67" in msg
+    assert "Known net: $-1.67" in msg
+    assert "priced 1/8" in msg
+    assert "unknown closed 9" in msg
+    assert "<b>Portfolio</b>" in msg
+    assert "Known net: <b>$-1.74</b>" in msg
+
+
 def test_get_pnl_today_for_single_strategy_returns_fraction():
     import pg_live_trades
 

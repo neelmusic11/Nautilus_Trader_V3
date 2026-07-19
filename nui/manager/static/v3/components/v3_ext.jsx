@@ -1041,10 +1041,12 @@
                     return <span className={"chip "+cls} title={tip}
                       style={{display:"inline-block",width:6,height:6,borderRadius:"50%",marginRight:6,padding:0,verticalAlign:"middle"}}/>;
                   })()}
-                  {$fmt.qty(p.ltp)}
+                  {p.ltp == null ? <span className="dim">unknown</span> : $fmt.qty(p.ltp)}
                   <div className="dim" style={{fontSize:10}}>atr {p.atr!=null?$fmt.qty(p.atr):"—"}</div>
                 </td>
-                <td data-label="PnL · %" className="r mono" style={{color:p.pnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{$fmt.pct(p.pnlPct)}</span></td>
+                <td data-label="PnL · %" className="r mono" style={{color:p.pnl == null ? "var(--text-2)" : (p.pnl>=0?"var(--pos)":"var(--neg)")}}>
+                  {p.pnl == null ? <span className="dim">unknown</span> : $fmt.signedUsd(p.pnl)} <span className="dim" style={{fontSize:10}}>{p.pnl == null ? "mark missing" : $fmt.pct(p.pnlPct)}</span>
+                </td>
                 <td data-label="Capital · slice" className="r mono">
                   {p.notional > 0 ? <>
                     {/* Audit-FIX: adaptive-precision so sub-cent notionals

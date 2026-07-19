@@ -386,4 +386,11 @@ are populated, the relay container forwards:
 | `RISK_STATE_CHANGE` | Strategy circuit transitions ACTIVE↔HALTED↔REDUCING |
 | `HEARTBEAT_MISSING` | Strategy stops heartbeating past startup grace |
 
+Telegram `/pnl`, `/status`, `/details`, `/expert`, and daily summary output
+report realized PnL, open uPnL, and known net PnL in **USDT** from
+`live_trades`. Closed rows without `pnl_usdt` and open rows without a live mark
+are reported as unknown/unpriced, not as zero. Strategy lines and the portfolio
+line use the same calculation path so Telegram and NUI should agree on known
+strategy-wise and net figures.
+
 Relay troubleshooting: see [OPERATIONS.md §11](sys_docs/OPERATIONS.md#11-telegram-relay-alerting).

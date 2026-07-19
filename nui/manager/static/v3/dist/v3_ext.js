@@ -1041,10 +1041,12 @@
         return /*#__PURE__*/React.createElement("span", { className: "chip " + cls, title: tip,
           style: { display: "inline-block", width: 6, height: 6, borderRadius: "50%", marginRight: 6, padding: 0, verticalAlign: "middle" } });
       })(),
-      $fmt.qty(p.ltp), /*#__PURE__*/
+      p.ltp == null ? /*#__PURE__*/React.createElement("span", { className: "dim" }, "unknown") : $fmt.qty(p.ltp), /*#__PURE__*/
       React.createElement("div", { className: "dim", style: { fontSize: 10 } }, "atr ", p.atr != null ? $fmt.qty(p.atr) : "—")
       ), /*#__PURE__*/
-      React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, $fmt.pct(p.pnlPct))), /*#__PURE__*/
+      React.createElement("td", { "data-label": "PnL \xB7 %", className: "r mono", style: { color: p.pnl == null ? "var(--text-2)" : p.pnl >= 0 ? "var(--pos)" : "var(--neg)" } },
+      p.pnl == null ? /*#__PURE__*/React.createElement("span", { className: "dim" }, "unknown") : $fmt.signedUsd(p.pnl), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 10 } }, p.pnl == null ? "mark missing" : $fmt.pct(p.pnlPct))
+      ), /*#__PURE__*/
       React.createElement("td", { "data-label": "Capital \xB7 slice", className: "r mono" },
       p.notional > 0 ? /*#__PURE__*/React.createElement(React.Fragment, null,
 
