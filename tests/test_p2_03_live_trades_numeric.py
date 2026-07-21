@@ -121,11 +121,15 @@ def test_reader_prefers_numeric_companion():
     from nui.manager.pg_trades import _pg_row_to_sqlite_shape
     row = {
         "id": 1, "strategy_id": "S11", "symbol": "BTC", "direction": "long",
-        "status": "closed", "pos_dir": 1,
+        "status": "open", "pos_dir": 1,
         "entry_price": 999.0, "entry_price_num": Decimal("123.45000000"),
         "qty": 999.0, "qty_num": Decimal("2.00000000"),
-        "exit_price": None, "pnl_usdt": None, "fee_usdt": None,
-        "current_price": None, "upnl_usdt": None, "stake_amount": None,
+        "exit_price": None,
+        "pnl_usdt": 999.0, "pnl_usdt_num": Decimal("12.34000000"),
+        "fee_usdt": 999.0, "fee_usdt_num": Decimal("0.12000000"),
+        "current_price": 999.0, "current_price_num": Decimal("124.56000000"),
+        "upnl_usdt": 999.0, "upnl_usdt_num": Decimal("2.22000000"),
+        "stake_amount": None,
     }
     shaped = _pg_row_to_sqlite_shape(row)
     assert abs(shaped["entry_price"] - 123.45) < 1e-9, (
@@ -133,6 +137,9 @@ def test_reader_prefers_numeric_companion():
         f"{shaped['entry_price']}"
     )
     assert abs(shaped["amount"] - 2.0) < 1e-9, "reader must prefer qty_num over the float qty"
+    assert abs(shaped["current_price"] - 124.56) < 1e-9, "reader must prefer current_price_num"
+    assert abs(shaped["unrealized_pnl"] - 2.22) < 1e-9, "reader must prefer upnl_usdt_num"
+    assert abs(shaped["pnl_abs"] - 2.22) < 1e-9, "open pnl_abs must use numeric uPnL truth"
 
 
 # ── 5. kill-switch daily-loss aggregation is NUMERIC-primary ───────────────────

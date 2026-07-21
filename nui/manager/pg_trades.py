@@ -95,8 +95,8 @@ _PG_COLS = (
     "id, strategy_id, symbol, venue, side, pos_dir, "
     "entry_price, exit_price, qty, entry_ts, exit_ts, "
     "entry_ts_ns, exit_ts_ns, "
-    "pnl_usdt, fee_usdt, status, entry_carry_mult, regime_state, "
-    "current_price, upnl_usdt, last_price_ts, nt_position_id, "
+    "pnl_usdt, pnl_usdt_num, fee_usdt, fee_usdt_num, status, entry_carry_mult, regime_state, "
+    "current_price, current_price_num, upnl_usdt, upnl_usdt_num, last_price_ts, nt_position_id, "
     "pnl_pct, hold_bars, hold_hours, reason, entry_tag, "
     "stake_amount, fee_pct, direction, recon_status, recon_ts, "
     "entry_price_num, qty_num, "
@@ -237,11 +237,20 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     if qty is None:
         qty = _as_float(r.get("qty"))
     qty = qty or 0.0
-    pnl_abs = r.get("pnl_usdt")
-    fee_usdt = r.get("fee_usdt") or 0.0
+    pnl_abs = _as_float(r.get("pnl_usdt_num"))
+    if pnl_abs is None:
+        pnl_abs = _as_float(r.get("pnl_usdt"))
+    fee_usdt = _as_float(r.get("fee_usdt_num"))
+    if fee_usdt is None:
+        fee_usdt = _as_float(r.get("fee_usdt"))
+    fee_usdt = fee_usdt or 0.0
     status = (r.get("status") or "").lower()
-    upnl = r.get("upnl_usdt")
-    current_price = r.get("current_price")
+    upnl = _as_float(r.get("upnl_usdt_num"))
+    if upnl is None:
+        upnl = _as_float(r.get("upnl_usdt"))
+    current_price = _as_float(r.get("current_price_num"))
+    if current_price is None:
+        current_price = _as_float(r.get("current_price"))
 
     # W2-004: Use native stake_amount if available, else derive
     stake_amount = r.get("stake_amount")
