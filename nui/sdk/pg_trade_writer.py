@@ -685,9 +685,9 @@ class PgTradeWriter:
 
         Guarantees on matched rows:
           - ``direction`` / ``side`` / ``pos_dir`` are normalized
-          - ``entry_price`` is filled when missing/zero
-          - ``qty`` is filled when missing
-          - ``upnl_usdt`` is set when caller provides a value and DB is NULL
+          - ``entry_price`` / ``entry_price_num`` follow the current cache aggregate
+          - ``qty`` / ``qty_num`` follow the current cache aggregate
+          - ``upnl_usdt`` / ``upnl_usdt_num`` are refreshed when caller provides a value
 
         Matching strategy:
           1) by ``(strategy_id, nt_position_id, status='open')``
@@ -742,14 +742,17 @@ class PgTradeWriter:
                                    side      = COALESCE(NULLIF(side, ''), %s),
                                    pos_dir   = COALESCE(pos_dir, %s),
                                    entry_price = CASE
-                                       WHEN COALESCE(entry_price, 0) <= 0 AND %s > 0
-                                       THEN %s ELSE entry_price END,
+                                       WHEN %s > 0 THEN %s ELSE entry_price END,
+                                   entry_price_num = CASE
+                                       WHEN %s > 0 THEN %s ELSE entry_price_num END,
                                    qty = CASE
-                                       WHEN COALESCE(qty, 0) <= 0 AND %s > 0
-                                       THEN %s ELSE qty END,
+                                       WHEN %s > 0 THEN %s ELSE qty END,
+                                   qty_num = CASE
+                                       WHEN %s > 0 THEN %s ELSE qty_num END,
                                    upnl_usdt = CASE
-                                       WHEN upnl_usdt IS NULL AND %s IS NOT NULL
-                                       THEN %s ELSE upnl_usdt END,
+                                       WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt END,
+                                   upnl_usdt_num = CASE
+                                       WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt_num END,
                                    last_price_ts = %s
                              WHERE strategy_id    = %s
                                AND nt_position_id = %s
@@ -758,7 +761,10 @@ class PgTradeWriter:
                             (
                                 norm_dir, pg_side, pos_dir,
                                 ep, ep,
+                                ep, ep,
                                 q, q,
+                                q, q,
+                                upnl, upnl,
                                 upnl, upnl,
                                 now_ts,
                                 self._strategy_id, nt_pid,
@@ -789,14 +795,17 @@ class PgTradeWriter:
                                side      = COALESCE(NULLIF(side, ''), %s),
                                pos_dir   = COALESCE(pos_dir, %s),
                                entry_price = CASE
-                                   WHEN COALESCE(entry_price, 0) <= 0 AND %s > 0
-                                   THEN %s ELSE entry_price END,
+                                   WHEN %s > 0 THEN %s ELSE entry_price END,
+                               entry_price_num = CASE
+                                   WHEN %s > 0 THEN %s ELSE entry_price_num END,
                                qty = CASE
-                                   WHEN COALESCE(qty, 0) <= 0 AND %s > 0
-                                   THEN %s ELSE qty END,
+                                   WHEN %s > 0 THEN %s ELSE qty END,
+                               qty_num = CASE
+                                   WHEN %s > 0 THEN %s ELSE qty_num END,
                                upnl_usdt = CASE
-                                   WHEN upnl_usdt IS NULL AND %s IS NOT NULL
-                                   THEN %s ELSE upnl_usdt END,
+                                   WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt END,
+                               upnl_usdt_num = CASE
+                                   WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt_num END,
                                last_price_ts = %s
                          WHERE strategy_id    = %s
                            AND symbol         = %s
@@ -808,7 +817,10 @@ class PgTradeWriter:
                             nt_pid or None,
                             norm_dir, pg_side, pos_dir,
                             ep, ep,
+                            ep, ep,
                             q, q,
+                            q, q,
+                            upnl, upnl,
                             upnl, upnl,
                             now_ts,
                             self._strategy_id, sym, pos_dir,

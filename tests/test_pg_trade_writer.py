@@ -922,3 +922,74 @@ def test_ensure_open_row_completeness_normalises_symbol():
     assert select_calls[0][1] == "PEPE", (
         f"1000PEPEUSDT must normalise to 'PEPE'; got {select_calls[0]!r}"
     )
+
+
+def test_ensure_open_row_completeness_refreshes_aggregate_truth_fields():
+    """The cache completeness helper is used after live reconciliation; it must
+    refresh aggregate qty/entry/uPnL, not only fill blank columns."""
+
+    class _EnsureCursor:
+        def __init__(self):
+            self.calls = []
+            self.rowcount = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def execute(self, sql, params=()):
+            self.calls.append((sql, params))
+
+    class _EnsureConn:
+        def __init__(self):
+            self.closed = 0
+            self.cursor_obj = _EnsureCursor()
+            self.committed = False
+
+        def cursor(self):
+            return self.cursor_obj
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            pass
+
+    writer = PgTradeWriter(strategy_id="s5_elliot_v5ho_30m_binance_nt", venue="BINANCE")
+    writer._conn = _EnsureConn()
+
+    writer.ensure_open_row_completeness(
+        [(
+            "S5-E5HO30-1000XECUSDT-PERP-2-LONG",
+            "1000XECUSDT-PERP",
+            "long",
+            0.007623436573483474,
+            10628.0,
+            -2.37461404,
+        )],
+    )
+
+    sql, params = writer._conn.cursor_obj.calls[0]
+    sql_l = sql.lower()
+    assert "coalesce(entry_price, 0) <= 0" not in sql_l
+    assert "coalesce(qty, 0) <= 0" not in sql_l
+    assert "upnl_usdt is null" not in sql_l
+    assert "entry_price_num" in sql_l
+    assert "qty_num" in sql_l
+    assert "upnl_usdt_num" in sql_l
+    assert params[3:15] == (
+        0.007623436573483474,
+        0.007623436573483474,
+        0.007623436573483474,
+        0.007623436573483474,
+        10628.0,
+        10628.0,
+        10628.0,
+        10628.0,
+        -2.37461404,
+        -2.37461404,
+        -2.37461404,
+        -2.37461404,
+    )

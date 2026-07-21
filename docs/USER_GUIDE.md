@@ -393,4 +393,13 @@ are reported as unknown/unpriced, not as zero. Strategy lines and the portfolio
 line use the same calculation path so Telegram and NUI should agree on known
 strategy-wise and net figures.
 
+For futures strategies, open-position uPnL is only complete when every open row
+has a fresh mark and the DB aggregate `qty`/weighted `entry_price` has reconciled
+to the current Binance position. If the dashboard or Telegram shows `known net`,
+`priced N/M`, `unpriced open`, or `unknown mark missing`, treat the number as a
+priced subset, not full account PnL. Binance `REALIZED_PNL`, `COMMISSION`, and
+`FUNDING_FEE` income rows remain the exchange ledger for final settlement checks;
+`live_trades.pnl_usdt` is the strategy/NT realized trade ledger and may exclude
+funding unless it was separately captured.
+
 Relay troubleshooting: see [OPERATIONS.md §11](sys_docs/OPERATIONS.md#11-telegram-relay-alerting).

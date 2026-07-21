@@ -458,7 +458,8 @@ So the permanent stack for Binance SPOT is now:
 
 The same universal rule applies to the database boundary:
 
-> `live_trades.qty` is venue/reconciliation owned.
+> `live_trades.qty` and `live_trades.entry_price` are venue/reconciliation
+> owned aggregate-position fields.
 
 Heartbeat and mark-to-market refresh may update `current_price`,
 `upnl_usdt`, and `last_price_ts`, but they must not rewrite quantity.
@@ -469,6 +470,14 @@ corrupt NT cache state.
 This applies equally to bridge-level mark-price persistence. The bridge
 may persist mark/uPnL for UI/API freshness, but it must not synthesize,
 backfill, or "helpfully" preserve `qty` from cache snapshots.
+
+For admitted strategy-owned positions, the reconciliation projection may sync
+aggregate `qty` and weighted `entry_price` from the current NT cache/native
+position after add-on fills. This is a reconciliation write, not a mark-price
+heartbeat write. The invariant is that uPnL uses the same aggregate size and
+weighted entry that the live engine/venue position currently holds; a first-fill
+entry must not survive after a later same-direction add-on changes the weighted
+average.
 
 Apr 29 2026 hardening extends that same rule to the event boundary:
 
@@ -481,7 +490,8 @@ The bridge therefore no longer projects open-position size from
 2. The live execution engine reconciles those reports and publishes native
    `reports.execution.*` / `reports.execution.*.*` messages.
 3. `NUIBridgeActor` projects `live_trades.qty`, `direction`, `side`,
-   `pos_dir`, and `entry_price` from those native execution reports.
+   `pos_dir`, and `entry_price` from native execution reports and from the
+   admitted strategy-owned NT cache projection during reconciliation cycles.
 4. `PositionChanged` may still refresh non-authoritative fields such as
    `upnl_usdt`, but it does not own size.
 
