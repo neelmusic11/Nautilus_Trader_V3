@@ -470,6 +470,11 @@ corrupt NT cache state.
 This applies equally to bridge-level mark-price persistence. The bridge
 may persist mark/uPnL for UI/API freshness, but it must not synthesize,
 backfill, or "helpfully" preserve `qty` from cache snapshots.
+When the native Binance venue snapshot provides `mark_price` and
+`unrealized_pnl`, those exchange fields are persisted with the same
+reconciliation write as `qty` and `entry_price`. This makes the NUI,
+Telegram, and API open-PnL display prefer exchange-confirmed uPnL over
+local mark-derived uPnL for rows that map cleanly to a venue position.
 
 For admitted strategy-owned positions, the reconciliation projection may sync
 aggregate `qty` and weighted `entry_price` from the current NT cache/native
@@ -490,8 +495,9 @@ The bridge therefore no longer projects open-position size from
 2. The live execution engine reconciles those reports and publishes native
    `reports.execution.*` / `reports.execution.*.*` messages.
 3. `NUIBridgeActor` projects `live_trades.qty`, `direction`, `side`,
-   `pos_dir`, and `entry_price` from native execution reports and from the
-   admitted strategy-owned NT cache projection during reconciliation cycles.
+   `pos_dir`, `entry_price`, and venue-supplied `current_price`/`upnl_usdt`
+   from native execution reports and from the admitted strategy-owned NT cache
+   projection during reconciliation cycles.
 4. `PositionChanged` may still refresh non-authoritative fields such as
    `upnl_usdt`, but it does not own size.
 
