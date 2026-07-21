@@ -474,7 +474,10 @@ When the native Binance venue snapshot provides `mark_price` and
 `unrealized_pnl`, those exchange fields are persisted with the same
 reconciliation write as `qty` and `entry_price`. This makes the NUI,
 Telegram, and API open-PnL display prefer exchange-confirmed uPnL over
-local mark-derived uPnL for rows that map cleanly to a venue position.
+local mark-derived uPnL for rows that map cleanly to a venue position. The
+periodic REST venue-PnL refresh is additionally guarded by matching DB
+`qty` and `entry_price` against the Binance aggregate first, so a future
+shared-symbol partial strategy row cannot be assigned full account uPnL.
 
 For admitted strategy-owned positions, the reconciliation projection may sync
 aggregate `qty` and weighted `entry_price` from the current NT cache/native

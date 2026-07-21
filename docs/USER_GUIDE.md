@@ -397,8 +397,9 @@ For futures strategies, open-position uPnL is only complete when every open row
 has a fresh mark and the DB aggregate `qty`/weighted `entry_price` has reconciled
 to the current Binance position. When Binance venue reconciliation supplies
 `markPrice` and `unRealizedProfit`, NUI and Telegram open uPnL use those
-exchange-confirmed fields for the matching strategy row; otherwise they fall
-back to local mark-to-market calculation. If the dashboard or Telegram shows
+exchange-confirmed fields for the matching strategy row after DB qty and entry
+match the Binance aggregate; otherwise they fall back to local mark-to-market
+calculation. If the dashboard or Telegram shows
 `known net`, `priced N/M`, `unpriced open`, or `unknown mark missing`, treat the
 number as a priced subset, not full account PnL. Binance `REALIZED_PNL`,
 `COMMISSION`, and `FUNDING_FEE` income rows remain the exchange ledger for final
