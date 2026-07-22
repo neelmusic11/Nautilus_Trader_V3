@@ -26,10 +26,45 @@
 | `KPI-D > 7d time-to-first-stable-trade` | weekly | review last new-strategy add commit history | [KPI-D](#alert-kpi-d-7d-time-to-first-stable-trade) |
 | `on_start` re-entry (`within_60s` ≥ 2) | page (RX-6) | `docker logs nt-v3-<strategy> --since 1h \| grep '\[supervisor\]'` | [RX-6](#alert-rx-6-supervisor-counter-non-zero) |
 | `sidecar_active_clients == 0` for > 60s | page (SPOF) | check sidecar container health; engage fallback | [sidecar SPOF](#alert-sidecar-spof-no-active-clients) |
+| `KILL_SWITCH_TRIGGERED` | page | read the Telegram reason; verify `nui_commands` enqueue and the matching PnL/drawdown source | [Kill switch](#alert-kill_switch_triggered) |
 | `ntv3 CLI auth lockout` (Phase B) | none (operator-initiated) | local Argon2 password reset path | [CLI auth](#alert-ntv3-cli-auth-lockout) |
 | `CI gate flake` | none (developer) | identify which gate; ack window 24h | [CI gate flake](#alert-ci-gate-flake) |
 
 ---
+
+## ALERT: `KILL_SWITCH_TRIGGERED`
+
+**Status:** active. Produced by `nt-v3-telegram-relay`.
+
+**What fired:** one relay-side safety guard returned a reason string:
+`daily_loss`, `max_drawdown`, or `consecutive_losses`. Consecutive-loss reasons
+include `pnl_window=[...]`, the compact fingerprint of the closed-trade PnL
+window that was evaluated. After an operator `/resume`, the relay suppresses
+only that exact same unchanged reason until a clean cycle or a different reason.
+
+**First triage actions:**
+
+1. Read the persisted Telegram payload:
+   ```bash
+   docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+     -c "SELECT created_at, payload FROM notification_events WHERE event_type='KILL_SWITCH_TRIGGERED' ORDER BY created_at DESC LIMIT 5;"
+   ```
+
+2. Verify the safety action actually enqueued:
+   ```bash
+   docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+     -c "SELECT issued_at, strategy_id, command, lifecycle_state, status, error_detail FROM nui_commands ORDER BY issued_at DESC LIMIT 20;"
+   ```
+
+3. For `consecutive_losses`, verify the evaluated closed-trade window in
+   `live_trades`; for `max_drawdown`, compare latest equity snapshot to
+   `strategies.equity_peak`. Do not infer max drawdown from the presence of an
+   AUTO kill-switch Telegram message; the alert reason names the real guard.
+
+**Escalation:** if the alert was sent but `PAUSE_ENTRIES` / `FORCE_EXIT` rows
+are missing, check the relay logs for `permission denied for table
+nui_commands` and verify `relay_rw` has both `INSERT` and `SELECT` on
+`nui_commands`.
 
 ## Section 1: CLI auth lockout recovery (§9.6.4 #1)
 

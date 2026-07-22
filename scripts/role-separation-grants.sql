@@ -59,11 +59,13 @@ END
 $do$;
 GRANT CONNECT ON DATABASE nt_trading TO relay_rw;
 GRANT USAGE ON SCHEMA public TO relay_rw;
--- Reads (exactly the 11 tables the relay SELECTs — pg_live_trades/queries/
--- data_staleness_poller/bot_handler/commands_writer).
+-- Reads (exactly the tables the relay SELECTs — pg_live_trades/queries/
+-- data_staleness_poller/bot_handler/commands_writer). nui_commands is needed
+-- because commands_writer.py uses INSERT ... RETURNING id for audit linkage.
 GRANT SELECT ON
   live_trades, equity_snapshots, strategies, metadata, candles, candles_5m,
-  market_caps, funding_rates, pair_locks, relay_state, nui_audit_log
+  market_caps, funding_rates, pair_locks, relay_state, nui_audit_log,
+  nui_commands
   TO relay_rw;
 -- Writes (commands_writer.py: nui_commands/nui_audit_log/events/
 -- notification_events INSERT; relay_state INSERT + UPDATE via ON CONFLICT).

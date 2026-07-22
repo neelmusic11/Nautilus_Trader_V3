@@ -283,6 +283,14 @@ Fill events → NT Core → PG projection → upnl_stream → SSE → browser to
   │   reaper after 180 s — 'no_consumer_claimed_timeout' — never silent)
 ```
 
+The Telegram relay also produces durable commands on this same queue for
+operator and autonomous safety actions. Its scoped runtime role is `relay_rw`;
+that role needs `INSERT` on `nui_commands` plus `SELECT` on the table because
+`ops/telegram-relay/commands_writer.py` uses `INSERT ... RETURNING id` to bind
+the queue row to `nui_audit_log`. Missing `SELECT` makes the autonomous
+kill-switch alert succeed while `PAUSE_ENTRIES` / `FORCE_EXIT` command enqueue
+fails with `permission denied for table nui_commands`.
+
 force_exit is **bridge-exclusive**: the in-process, NT-event-loop,
 lifecycle-coupled NUIBridgeActor is the single claimer AND executor. The prior
 design — bridge ACK'd while the SDK daemon thread executed — created a silent

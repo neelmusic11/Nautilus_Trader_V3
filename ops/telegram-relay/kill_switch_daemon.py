@@ -82,6 +82,7 @@ class KillSwitchState:
         self.cooldown_until: float = 0.0    # Unix ts when cooldown ends
         self.last_trigger:   str   = ""     # reason string
         self.triggered_count: int  = 0
+        self._resume_ack_reason: str = ""
 
     @property
     def in_cooldown(self) -> bool:
@@ -90,11 +91,20 @@ class KillSwitchState:
     def trigger(self, reason: str) -> None:
         self.cooldown_until   = time.time() + COOLDOWN_SECONDS
         self.last_trigger     = reason
+        self._resume_ack_reason = ""
         self.triggered_count += 1
         log.warning(f"[kill_switch] TRIGGERED: {reason}. Cooldown until {self.cooldown_until:.0f}")
 
     def clear_cooldown(self) -> None:
         self.cooldown_until = 0.0
+        if self.last_trigger:
+            self._resume_ack_reason = self.last_trigger
+
+    def should_suppress_repeat(self, reason: str) -> bool:
+        return bool(reason and self._resume_ack_reason == reason)
+
+    def clear_repeat_suppression(self) -> None:
+        self._resume_ack_reason = ""
 
 
 async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:
@@ -134,6 +144,15 @@ async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:
             continue
 
         if not trigger_reason:
+            state.clear_repeat_suppression()
+            continue
+
+        if state.should_suppress_repeat(trigger_reason):
+            log.warning(
+                "[kill_switch] Suppressing repeated trigger after operator "
+                "resume; reason unchanged: %s",
+                trigger_reason,
+            )
             continue
 
         # R1 audit RT-F5 — defense in depth: `_fire_kill_switch` catches
@@ -426,15 +445,16 @@ def _check_thresholds() -> str | None:
             # full-evidence path keeps the simpler message.
             n_eval = len(recent_pnls)
             n_null = CONSEC_LOSSES - n_eval
+            window = _format_loss_window(recent_pnls)
             if n_null <= 0:
                 return (
                     f"consecutive_losses: last {CONSEC_LOSSES} closed "
-                    f"trades all negative (strategy: {sid})"
+                    f"trades all negative (strategy: {sid}{window})"
                 )
             return (
                 f"consecutive_losses: {n_eval} of last {CONSEC_LOSSES} "
                 f"closed trades had negative pnl_usdt; {n_null} had "
-                f"NULL pnl_usdt and were skipped (strategy: {sid})"
+                f"NULL pnl_usdt and were skipped (strategy: {sid}{window})"
             )
 
         # ── 3. Max drawdown ───────────────────────────────────────────────────
@@ -585,4 +605,15 @@ def _check_thresholds() -> str | None:
             "poll cycle."
         )
 
-    return None
+        return None
+
+
+def _format_loss_window(recent_pnls) -> str:
+    """Compact fingerprint for repeated-trigger suppression."""
+    vals: list[str] = []
+    for pnl in recent_pnls or []:
+        try:
+            vals.append(f"{float(pnl):.4f}")
+        except Exception:
+            vals.append(str(pnl))
+    return f"; pnl_window=[{','.join(vals)}]" if vals else ""

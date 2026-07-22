@@ -768,6 +768,30 @@ def test_check_thresholds_consec_losses_full_evidence_reason(monkeypatch):
     assert "s4_ralli_v1_binance_nt" in reason
 
 
+def test_check_thresholds_consec_losses_reason_includes_loss_window(monkeypatch):
+    """The repeated-trigger suppression keys off the exact reason string.
+    Include the evaluated PnL window so an operator-resumed stale window
+    can be suppressed without hiding a later, newly evaluated losing
+    window for the same strategy."""
+    daemon = _import_daemon(monkeypatch)
+    _isolate_thresholds(monkeypatch, daemon)
+
+    fake_queries = _make_queries_fake()
+    fake_queries.find_consec_loss_breaches = MagicMock(return_value=(
+        [("s3_machete_v8b_binance_nt", [-3.01399426, -0.58297320, -0.17384, -0.1152, -2.00161883])],
+        [],
+    ))
+    monkeypatch.setitem(sys.modules, "queries", fake_queries)
+
+    reason = daemon._check_thresholds()
+
+    assert "pnl_window=[" in reason, (
+        "consecutive-loss reason must include a compact fingerprint of "
+        "the evaluated PnL window for safe duplicate suppression"
+    )
+    assert "-3.0140" in reason and "-2.0016" in reason
+
+
 def test_check_thresholds_consec_losses_clean_returns_none(monkeypatch):
     """Sanity counterpart to the breach test. When the V3 helper returns
     an empty list (no strategy has the required N consecutive losses),
@@ -1218,6 +1242,37 @@ def test_fire_kill_switch_emits_event_even_when_fan_out_fails(monkeypatch):
     # Cooldown must still be set so a repeat fire is suppressed.
     assert state.cooldown_until > time.time()
     assert state.triggered_count == 1
+
+
+def test_kill_switch_state_suppresses_same_reason_after_manual_resume(monkeypatch):
+    """When an operator manually clears cooldown after reviewing a
+    kill-switch fire, the exact same still-active trigger reason should
+    not immediately re-alert/re-fan-out on the next poll. A different
+    reason must remain fireable, and a clean cycle must clear the
+    suppression so future breaches are not hidden."""
+    daemon = _import_daemon(monkeypatch)
+    state = daemon.KillSwitchState()
+    reason = (
+        "consecutive_losses: last 5 closed trades all negative "
+        "(strategy: s3_machete_v8b_binance_nt)"
+    )
+
+    state.trigger(reason)
+    state.clear_cooldown()
+
+    assert state.should_suppress_repeat(reason), (
+        "manual resume must acknowledge the exact trigger reason so the "
+        "daemon does not immediately re-fire the same stale window"
+    )
+    assert not state.should_suppress_repeat(
+        "max_drawdown -16.00% < -15% (strategy: s3_machete_v8b_binance_nt)"
+    ), "a different risk breach must never be suppressed by the old acknowledgement"
+
+    state.clear_repeat_suppression()
+    assert not state.should_suppress_repeat(reason), (
+        "once the strategy has a clean cycle, the old acknowledgement must "
+        "be cleared so a future recurrence is visible"
+    )
 
 
 def test_run_kill_switch_daemon_delegates_to_fire_helper():

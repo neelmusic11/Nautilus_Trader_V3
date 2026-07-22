@@ -387,6 +387,7 @@ are populated, the relay container forwards:
 | `STALE_DATA` | Candles/funding rows older than threshold (3.1.0 thresholds bumped +15 min for buffer) |
 | `RISK_STATE_CHANGE` | Strategy circuit transitions ACTIVE↔HALTED↔REDUCING |
 | `HEARTBEAT_MISSING` | Strategy stops heartbeating past startup grace |
+| `KILL_SWITCH_TRIGGERED` | Relay-side safety guard fired: daily loss, max drawdown, or consecutive losing closed trades. Consecutive-loss alerts include `pnl_window=[...]` so repeated unchanged windows can be distinguished from new loss windows. |
 
 Telegram `/pnl`, `/status`, `/details`, `/expert`, and daily summary output
 report realized PnL, open uPnL, and known net PnL in **USDT** from

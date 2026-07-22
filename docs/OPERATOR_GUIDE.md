@@ -167,6 +167,15 @@ A paused strategy **stays paused across a restart** (Phase E.2, on `main`). Both
 
 > Note: a few strategies (S1/S6/S7/S11) also carry a separate *capability* pause flag (`cap_pause_entries`) with its own in-strategy restore logic — distinct from the `paused` state above. After any restart, it's good practice to confirm a strategy's pause state from the dashboard rather than assume.
 
+Automated Telegram kill-switch alerts can fire from any of three relay-side
+guards: daily realized loss versus configured initial equity, max drawdown
+versus NUI equity peak, or consecutive losing closed trades. The alert reason
+names the guard that fired. For consecutive-loss alerts the reason includes a
+compact `pnl_window=[...]` fingerprint of the evaluated closed-trade window; if
+an operator reviews the condition and resumes while that exact window is still
+unchanged, the relay suppresses the duplicate re-alert/re-fan-out until the
+condition clears or a different trigger reason appears.
+
 ### 5.1 Kill switch — Halt vs Halt + Flat (M-CL5)
 
 The fleet kill switch has two modes (chosen in the arm dialog, or "Flat now" on the kill banner):

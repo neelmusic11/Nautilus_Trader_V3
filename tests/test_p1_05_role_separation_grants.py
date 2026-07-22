@@ -60,10 +60,14 @@ def test_relay_rw_write_grants():
 
 
 def test_relay_rw_read_grants_cover_the_eleven():
+    read_grants = " ".join(
+        match.group(1)
+        for match in re.finditer(r"grant select on (.*?) to relay_rw", NSQL)
+    )
     for tbl in ("live_trades", "equity_snapshots", "strategies", "metadata", "candles",
                 "candles_5m", "market_caps", "funding_rates", "pair_locks",
-                "relay_state", "nui_audit_log"):
-        assert tbl in NSQL, f"relay_rw missing read table {tbl}"
+                "relay_state", "nui_audit_log", "nui_commands"):
+        assert tbl in read_grants, f"relay_rw missing read table {tbl}"
 
 
 def test_no_grant_to_admin_or_superuser_role():
