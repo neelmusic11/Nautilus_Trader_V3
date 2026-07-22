@@ -1412,6 +1412,7 @@ class NautilusUIClient:
         """
         status = "done" if success else "failed"
         lifecycle_state = "completed" if success else "failed"
+        conn = None
         try:
             with self._lock:
                 conn = self._conn()
@@ -1428,6 +1429,10 @@ class NautilusUIClient:
                             "completion not written",
                             command_id,
                         )
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
                         return
                 else:
                     conn.execute(
@@ -1435,6 +1440,7 @@ class NautilusUIClient:
                         # T-P2-05: timestamptz (completed_at)
                         (status, lifecycle_state, datetime.now(timezone.utc), error or None, command_id),
                     )
+                conn.commit()
                 # Audit-log rows are historical records, NOT mutable state —
                 # cmd_received reflects "pending at receipt", web_ui reflects
                 # "submitted by operator", and cmd_executed/cmd_failed (written
@@ -1451,10 +1457,28 @@ class NautilusUIClient:
                         "AND source=? AND action LIKE 'cmd_received:%'",
                         (status, error or None, self.strategy_id, command_id, "strategy"),
                     )
+                    conn.commit()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    _log.debug(
+                        "[CMD] audit receipt update skipped for cmd_id=%s",
+                        command_id,
+                    )
+                    pass
+        except Exception as exc:
+            if conn is not None:
+                try:
+                    conn.rollback()
                 except Exception:
                     pass
-                conn.commit()
-        except Exception:
+            _log.warning(
+                "[CMD] completion write failed for cmd_id=%s: %s",
+                command_id,
+                exc,
+            )
             pass
 
     def handle_command(self, cmd: dict) -> bool:

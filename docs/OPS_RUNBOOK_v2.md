@@ -66,6 +66,18 @@ are missing, check the relay logs for `permission denied for table
 nui_commands` and verify `relay_rw` has both `INSERT` and `SELECT` on
 `nui_commands`.
 
+If rows exist but stay `pending` / `processing` while strategy logs show
+`[CMD] Received` or `OrderFilled`, split the triage:
+
+- Standard commands (`pause`, `resume`): check the strategy SDK completion path.
+  The command row must move to `done/completed`; audit-log receipt mutation is
+  best-effort and must not be required for completion.
+- `force_exit`: check `order_events` freshness and the bridge startup line. The
+  bridge should log `nt_strategy_id=<StrategyId>` and subscribe exact
+  `events.order.<StrategyId>` / `events.position.<StrategyId>` topics. If
+  strategy logs show fills but `order_events.created_at` is stale, projection
+  cannot truthfully complete the command or close `live_trades` rows.
+
 ## Section 1: CLI auth lockout recovery (§9.6.4 #1)
 
 ### ALERT: `ntv3 CLI auth lockout`

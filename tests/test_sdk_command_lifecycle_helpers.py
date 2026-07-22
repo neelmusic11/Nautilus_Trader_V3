@@ -44,6 +44,9 @@ class _FakeConn:
     def commit(self):
         self.calls.append(("COMMIT", None))
 
+    def rollback(self):
+        self.calls.append(("ROLLBACK", None))
+
 
 def _client(select_rows=None):
     c = NautilusUIClient.__new__(NautilusUIClient)
@@ -105,6 +108,43 @@ def test_complete_command_writes_terminal_lifecycle_state() -> None:
     assert "lifecycle_state" in sql
     assert params[0] == "failed"
     assert params[1] == "failed"
+
+
+class _AuditUpdateFailsConn:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, sql, params=()):
+        self.calls.append((sql, params))
+        if "UPDATE nui_audit_log" in sql:
+            raise PermissionError("permission denied for table nui_audit_log")
+        return _FakeResult(rowcount=1)
+
+    def commit(self):
+        self.calls.append(("COMMIT", None))
+
+    def rollback(self):
+        self.calls.append(("ROLLBACK", None))
+
+
+def test_complete_command_commits_command_before_best_effort_audit_update() -> None:
+    conn = _AuditUpdateFailsConn()
+    c = _client_conn(conn)
+
+    c.complete_command(7, success=True, lease_id="lease-1")
+
+    command_update_idx = next(
+        idx for idx, (sql, _params) in enumerate(conn.calls)
+        if isinstance(sql, str) and "UPDATE nui_commands" in sql
+    )
+    first_commit_idx = conn.calls.index(("COMMIT", None))
+    audit_update_idx = next(
+        idx for idx, (sql, _params) in enumerate(conn.calls)
+        if isinstance(sql, str) and "UPDATE nui_audit_log" in sql
+    )
+    rollback_idx = conn.calls.index(("ROLLBACK", None))
+
+    assert command_update_idx < first_commit_idx < audit_update_idx < rollback_idx
 
 
 # ── resolve_force_exit_targets ──────────────────────────────────────────────

@@ -291,11 +291,26 @@ the queue row to `nui_audit_log`. Missing `SELECT` makes the autonomous
 kill-switch alert succeed while `PAUSE_ENTRIES` / `FORCE_EXIT` command enqueue
 fails with `permission denied for table nui_commands`.
 
+Standard commands (`pause`, `resume`, etc.) are claimed by the strategy SDK
+poller. The SDK commits the terminal `nui_commands` state before attempting any
+best-effort audit receipt update. `nui_audit_log` is append-first and the
+strategy role does not require `UPDATE` on it; a missing audit update privilege
+must never roll back command completion.
+
 force_exit is **bridge-exclusive**: the in-process, NT-event-loop,
 lifecycle-coupled NUIBridgeActor is the single claimer AND executor. The prior
 design — bridge ACK'd while the SDK daemon thread executed — created a silent
 no-op race (forensics `_forensics/2026-06-16/FINDING_force_exit_bridge_silent_noop_drift.md`).
 There is no `LISTEN force_exit` (no producer ever emitted that channel).
+
+The bridge projects `cmd:<command_id>` fills from NT order/position events.
+Current live runners pass the exact NT `StrategyId` into `NUIBridgeConfig`, so
+the bridge subscribes to exact topics like
+`events.order.MacheteV8b_NT-S3` / `events.position.MacheteV8b_NT-S3`. Wildcard
+topics remain only a fallback for older configs. If `order_events` stops moving
+while strategy logs show `OrderFilled` / `PositionClosed`, first check the
+bridge startup log for `nt_strategy_id=<id>` and compare it with the
+`event.strategy_id` printed in strategy order logs.
 
 **Route B — in-process MessageBus** (`set_risk_state`, `modify_param`, and
 other low-stakes commands that do not need durability). Routed via NT
