@@ -7,6 +7,24 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — Live PnL Display Hotfix (2026-07-22)
+
+### Fixed
+
+- Binance SDK signed GET requests now percent-encode all reserved characters in
+  Ed25519/base64 signatures. This removes intermittent `-1022` invalid
+  signature failures on broker-ledger endpoints such as `/fapi/v1/income` and
+  `/fapi/v1/userTrades`.
+
+### Operations
+
+- NUI and Telegram PnL displays now rely on synchronized numeric mirrors from
+  strategy mark-price refreshes. Brokerage fees and funding remain broker-ledger
+  context; strategy open PnL stays based on strategy-owned entry, size, and live
+  mark rather than Binance's shared-account aggregate basis.
+
+---
+
 ## [Unreleased] — Plan 14 S6 (2026-06-12) — DELETE the canonical NT-core projection
 
 **Stage-before-Re-Arm (LD-RD-1 blackout); committed on `redesign-db-cleanup-plan13-14` (PR #66) + NS PR #41 — NOT applied live.**

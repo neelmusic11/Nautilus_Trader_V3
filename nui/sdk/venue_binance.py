@@ -235,7 +235,7 @@ def _signed_get(
     p["recvWindow"] = 10000
     qs = urlencode(p)
     sig = sign(qs.encode())
-    url = f"{base_url}{path}?{qs}&signature={quote(sig)}"
+    url = f"{base_url}{path}?{qs}&signature={quote(sig, safe='')}"
     req = Request(url, method="GET", headers={"X-MBX-APIKEY": api_key})
     with urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
