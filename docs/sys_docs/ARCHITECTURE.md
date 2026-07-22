@@ -515,9 +515,11 @@ server-side realized buckets from `live_trades` rows in `closed` or
 `pnl_usdt_num` before legacy float fields. Weekly and monthly graph modes read
 the backend `/weekly` and `/monthly` buckets directly rather than client-side
 daily chunks. Strategy equity curves remain historical realized
-`equity_snapshots`; the UI displays current live marked equity as a separate
-state (`latest realized equity + filtered live open uPnL`) so current broker
-exposure is visible without mutating historical realized samples.
+`equity_snapshots`; each heartbeat writes `equity_snapshots.open_pnl` from the
+same `live_trades` open-row uPnL aggregate used by NUI open positions and
+Telegram. The UI displays current live marked equity as a separate state
+(`latest realized equity + filtered live open uPnL`) so current broker exposure
+is visible without mutating historical realized samples.
 
 For admitted strategy-owned positions, the reconciliation projection may sync
 aggregate `qty` and weighted `entry_price` from the current NT cache/native

@@ -400,8 +400,10 @@ strategy-wise and net figures.
 In the dashboard, the **PnL by period** bars are realized-only and use the same
 closed/reconciled trade ledger. They do not include currently open uPnL. The
 **Realized equity curve** is historical realized equity from `equity_snapshots`;
-the footer adds the live mark-to-market state (`realized equity + live uPnL`) so
-the current open position state is visible without rewriting historical samples.
+the `open_pnl` value written beside each snapshot now comes from the same
+`live_trades` open-row uPnL aggregate used by Telegram. The footer adds the live
+mark-to-market state (`realized equity + live uPnL`) so the current open
+position state is visible without rewriting historical realized samples.
 
 For futures strategies, open-position uPnL is only complete when every open row
 has a fresh mark and the DB aggregate `qty`/weighted `entry_price` has reconciled
