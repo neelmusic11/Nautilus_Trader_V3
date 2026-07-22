@@ -51,6 +51,7 @@ def test_reports_router_file_exists() -> None:
 _EXPECTED_REPORT_PATHS = {
     "/api/v1/reports/orders",
     "/api/v1/reports/order-events",
+    "/api/v1/reports/open-order-reconciliation",
     "/api/v1/reports/fills",
     "/api/v1/reports/positions",
     "/api/v1/reports/account",
@@ -126,6 +127,17 @@ def test_failed_entries_dismiss_csrf_dependency_accepts_request() -> None:
 
     sig = inspect.signature(reports._require_csrf_token_local)
     assert "request" in sig.parameters
+
+
+def test_open_order_report_query_avoids_percent_like_literal() -> None:
+    """psycopg2 treats % in parameterized SQL as paramstyle syntax.
+
+    The open-order report query takes params, so a literal
+    ``LIKE 'OPEN_ORDER_%'`` will 500 with ``tuple index out of range``.
+    """
+    src = REPORTS.read_text(encoding="utf-8")
+    assert "LIKE 'OPEN_ORDER_%'" not in src
+    assert "_OPEN_ORDER_RECONCILE_ACTIONS" in src
 
 
 # -- Gate 5: router include wired in manager.py --------------------------

@@ -1,0 +1,441 @@
+"""Broker open-order reconciliation primitives.
+
+Pure classification lives here so live cancellation stays a separate,
+feature-gated step in the manager background loop.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from typing import Any, Iterable, Mapping
+
+try:
+    from strategies.shared.symbol_normalization import normalize_logical_symbol
+except Exception:  # pragma: no cover - manager can run without strategies package
+    def normalize_logical_symbol(value: str) -> str:
+        raw = str(value or "").upper().strip()
+        if "." in raw:
+            raw = raw.split(".", 1)[0]
+        if "-" in raw:
+            raw = raw.split("-", 1)[0]
+        if raw.endswith("USDT"):
+            raw = raw[:-4]
+        if raw.startswith("1000000"):
+            return raw[7:]
+        if raw.startswith("1000"):
+            return raw[4:]
+        if raw.startswith("1M"):
+            return raw[2:]
+        return raw
+
+
+CONDITIONAL_ORDER_TYPES = frozenset({
+    "STOP",
+    "STOP_MARKET",
+    "STOP_LOSS",
+    "STOP_LOSS_LIMIT",
+    "TAKE_PROFIT",
+    "TAKE_PROFIT_MARKET",
+    "TRAILING_STOP_MARKET",
+})
+
+ORDER_TAG_TO_STRATEGY_ID = {
+    "AT": "at_v11_ho_binance_nt",
+    "S3": "s3_machete_v8b_binance_nt",
+    "S4": "s4_ralli_v1_binance_nt",
+    "S5": "s5_elliotv5ho_30m_binance_nt",
+    "S8": "s8_elliotv5ho_5m_binance_nt",
+    "S11": "ns4dca_ctl_binance_nt",
+    "N4": "ns4dca_ctl_binance_nt",
+}
+
+
+def _truthy(value: Any) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _symbol(value: Any) -> str:
+    return normalize_logical_symbol(str(value or "")).upper()
+
+
+def _direction(row: Mapping[str, Any]) -> str:
+    direction = str(row.get("direction") or row.get("position_side") or "").lower()
+    if direction in {"long", "short"}:
+        return direction
+    pos_dir = row.get("pos_dir")
+    if pos_dir is not None:
+        try:
+            return "long" if int(pos_dir) >= 1 else "short"
+        except (TypeError, ValueError):
+            pass
+    side = str(row.get("side") or "").upper()
+    return "short" if side in {"SELL", "SHORT", "2"} else "long"
+
+
+def _protected_direction(order: Mapping[str, Any]) -> str:
+    side = str(order.get("side") or "").upper()
+    if side == "BUY":
+        return "short"
+    return "long"
+
+
+def _order_type(order: Mapping[str, Any]) -> str:
+    return str(order.get("type") or order.get("order_type") or "").upper()
+
+
+def _client_order_id(order: Mapping[str, Any]) -> str:
+    return str(order.get("clientOrderId") or order.get("client_order_id") or "")
+
+
+def _venue_order_id(order: Mapping[str, Any]) -> str:
+    return str(order.get("orderId") or order.get("venue_order_id") or "")
+
+
+def _is_conditional(order: Mapping[str, Any]) -> bool:
+    kind = _order_type(order)
+    return (
+        kind in CONDITIONAL_ORDER_TYPES
+        or _truthy(order.get("reduceOnly"))
+        or _truthy(order.get("closePosition"))
+    )
+
+
+def _strategy_from_text(value: Any) -> str | None:
+    text = str(value or "")
+    upper = text.upper()
+    for tag, strategy_id in ORDER_TAG_TO_STRATEGY_ID.items():
+        if f"NT-{tag}" in upper or upper.endswith(f"-{tag}") or f"_{tag}_" in upper:
+            return strategy_id
+    lower = text.lower()
+    for strategy_id in ORDER_TAG_TO_STRATEGY_ID.values():
+        if lower == strategy_id or strategy_id.replace("_binance_nt", "") in lower:
+            return strategy_id
+    if "machete" in lower or lower.endswith("-s3"):
+        return ORDER_TAG_TO_STRATEGY_ID["S3"]
+    if "ralli" in lower or lower.endswith("-s4"):
+        return ORDER_TAG_TO_STRATEGY_ID["S4"]
+    if "elliotv5ho_30m" in lower or lower.endswith("-s5"):
+        return ORDER_TAG_TO_STRATEGY_ID["S5"]
+    if "elliotv5ho_5m" in lower or lower.endswith("-s8"):
+        return ORDER_TAG_TO_STRATEGY_ID["S8"]
+    if "adaptive" in lower or lower.endswith("-at"):
+        return ORDER_TAG_TO_STRATEGY_ID["AT"]
+    if "newstrategy4dca" in lower or lower.endswith("-n4"):
+        return ORDER_TAG_TO_STRATEGY_ID["N4"]
+    return None
+
+
+def _owner_from_evidence(
+    order: Mapping[str, Any],
+    order_events_by_client: Mapping[str, set[str]],
+    order_events_by_venue: Mapping[str, set[str]],
+) -> tuple[str | None, str]:
+    candidates: set[str] = set()
+    cid = _client_order_id(order)
+    venue_oid = _venue_order_id(order)
+    tagged = _strategy_from_text(cid)
+    if tagged:
+        candidates.add(tagged)
+    candidates.update(order_events_by_client.get(cid, set()))
+    candidates.update(order_events_by_venue.get(venue_oid, set()))
+    if len(candidates) == 1:
+        return next(iter(candidates)), "owner resolved from client/order event evidence"
+    if len(candidates) > 1:
+        return None, f"conflicting owner evidence: {sorted(candidates)}"
+    return None, "owner could not be resolved"
+
+
+def _event_owner_sets(order_events: Iterable[Mapping[str, Any]]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    by_client: dict[str, set[str]] = defaultdict(set)
+    by_venue: dict[str, set[str]] = defaultdict(set)
+    for row in order_events or ():
+        owner = _strategy_from_text(row.get("strategy_id"))
+        if not owner:
+            continue
+        client_id = str(row.get("client_order_id") or row.get("clientOrderId") or "")
+        venue_id = str(row.get("venue_order_id") or row.get("orderId") or "")
+        if client_id:
+            by_client[client_id].add(owner)
+        if venue_id:
+            by_venue[venue_id].add(owner)
+    return by_client, by_venue
+
+
+def _active_trade_keys(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, str, str]]:
+    keys: set[tuple[str, str, str]] = set()
+    for row in rows or ():
+        if str(row.get("status") or "open").lower() != "open":
+            continue
+        strategy_id = str(row.get("strategy_id") or "")
+        symbol = _symbol(row.get("logical_symbol") or row.get("symbol") or row.get("instrument_id"))
+        direction = _direction(row)
+        if strategy_id and symbol and direction in {"long", "short"}:
+            keys.add((strategy_id, symbol, direction))
+    return keys
+
+
+def _broker_position_keys(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    keys: set[tuple[str, str]] = set()
+    for row in rows or ():
+        symbol = _symbol(row.get("logical_symbol") or row.get("symbol") or row.get("venue_symbol"))
+        direction = _direction(row)
+        if symbol and direction in {"long", "short"}:
+            keys.add((symbol, direction))
+    return keys
+
+
+def classify_open_orders(
+    *,
+    broker_orders: Iterable[Mapping[str, Any]],
+    live_trades: Iterable[Mapping[str, Any]],
+    order_events: Iterable[Mapping[str, Any]],
+    broker_positions: Iterable[Mapping[str, Any]],
+    current_strategy_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Classify broker open orders into safe reconciliation actions."""
+    event_by_client, event_by_venue = _event_owner_sets(order_events)
+    active_trades = _active_trade_keys(live_trades)
+    broker_position_keys = _broker_position_keys(broker_positions)
+    rows: list[dict[str, Any]] = []
+
+    for raw_order in broker_orders or ():
+        order = dict(raw_order)
+        symbol = _symbol(order.get("symbol") or order.get("instrument_id"))
+        direction = _protected_direction(order)
+        owner, owner_reason = _owner_from_evidence(order, event_by_client, event_by_venue)
+        is_conditional = _is_conditional(order)
+        classification = "UNKNOWN_OWNER"
+        proposed_action = "manual_review"
+        severity = "WARN"
+        reason = owner_reason
+
+        if not is_conditional:
+            classification = "ENTRY_OR_WORKING_ORDER"
+            reason = "open order is not a conditional/protective order"
+        elif owner is None:
+            classification = "UNKNOWN_OWNER"
+        elif current_strategy_id and owner != current_strategy_id:
+            classification = "FOREIGN_STRATEGY_ORDER"
+            reason = "order belongs to another strategy on the shared account"
+        elif (owner, symbol, direction) in active_trades or (symbol, direction) in broker_position_keys:
+            classification = "PROTECTED_OPEN_POSITION"
+            proposed_action = "keep"
+            severity = "INFO"
+            reason = "conditional order protects an active position"
+        else:
+            classification = "OWNED_ORPHAN_CONDITIONAL"
+            proposed_action = "cancel_candidate"
+            reason = "owned conditional order has no matching active position"
+
+        rows.append({
+            "account_type": str(order.get("account_type") or "futures"),
+            "venue_symbol": str(order.get("symbol") or order.get("instrument_id") or "").upper(),
+            "symbol": symbol,
+            "direction": direction,
+            "side": str(order.get("side") or ""),
+            "order_type": _order_type(order),
+            "status": str(order.get("status") or ""),
+            "quantity": str(order.get("origQty") or order.get("quantity") or ""),
+            "price": str(order.get("price") or ""),
+            "stop_price": str(order.get("stopPrice") or order.get("trigger_price") or ""),
+            "client_order_id": _client_order_id(order),
+            "venue_order_id": _venue_order_id(order),
+            "owner_strategy_id": owner,
+            "classification": classification,
+            "proposed_action": proposed_action,
+            "severity": severity,
+            "reason": reason,
+            "raw_order": order,
+        })
+    return rows
+
+
+def execute_cancel_candidates(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    cancel_enabled: bool,
+    cancel_order,
+) -> dict[str, int]:
+    """Cancel only rows classified as owned orphan conditionals.
+
+    ``cancel_order`` is injected so tests can assert the exact call and the
+    manager can provide ``venue_binance.cancel_open_order`` in live mode.
+    """
+    summary = {"attempted": 0, "cancelled": 0, "failed": 0, "skipped": 0}
+    for row in rows or ():
+        if row.get("classification") != "OWNED_ORPHAN_CONDITIONAL" or row.get("proposed_action") != "cancel_candidate":
+            summary["skipped"] += 1
+            continue
+        if not cancel_enabled:
+            summary["skipped"] += 1
+            continue
+        summary["attempted"] += 1
+        result = cancel_order(
+            account_type=str(row.get("account_type") or "futures"),
+            symbol=str(row.get("venue_symbol") or row.get("symbol") or "").upper(),
+            order_id=str(row.get("venue_order_id") or ""),
+            orig_client_order_id=str(row.get("client_order_id") or ""),
+        )
+        if result is None:
+            summary["failed"] += 1
+        else:
+            summary["cancelled"] += 1
+    return summary
+
+
+def fetch_live_trade_rows(db) -> list[dict[str, Any]]:
+    rows = db.execute(
+        """
+        SELECT id, strategy_id, symbol, direction, pos_dir, status, qty,
+               nt_position_id, opening_order_id, closing_order_id
+        FROM live_trades
+        WHERE status = 'open'
+        """
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_recent_order_event_rows(db, *, limit: int = 5000) -> list[dict[str, Any]]:
+    rows = db.execute(
+        """
+        SELECT strategy_id, instrument_id, client_order_id, venue_order_id,
+               side, order_type, tags, created_at
+        FROM order_events
+        ORDER BY created_at DESC
+        LIMIT ?
+        """,
+        (max(1, int(limit)),),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _action_type(classification: str) -> str:
+    return {
+        "PROTECTED_OPEN_POSITION": "OPEN_ORDER_PROTECTED",
+        "OWNED_ORPHAN_CONDITIONAL": "OPEN_ORDER_CANCEL_CANDIDATE",
+        "FOREIGN_STRATEGY_ORDER": "OPEN_ORDER_FOREIGN",
+        "UNKNOWN_OWNER": "OPEN_ORDER_UNKNOWN_OWNER",
+        "ENTRY_OR_WORKING_ORDER": "OPEN_ORDER_WORKING",
+        "BROKER_ABSENT_CACHE_OPEN": "OPEN_ORDER_STALE_CACHE",
+    }.get(classification, "OPEN_ORDER_RECONCILED")
+
+
+def persist_reconciliation_rows(
+    db,
+    *,
+    cycle_id: str,
+    rows: Iterable[Mapping[str, Any]],
+    summary: Mapping[str, Any],
+) -> int:
+    count = 0
+    now = datetime.now(timezone.utc)
+    db.execute(
+        """
+        INSERT INTO reconciliation_log (
+            strategy_id, cycle_id, symbol, direction, action_type, severity,
+            binance_state, pg_state, nt_state, expected_update, resolved, reason,
+            created_at
+        )
+        VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?,?,?)
+        """,
+        (
+            "broker_account",
+            cycle_id,
+            "ACCOUNT",
+            "n/a",
+            "OPEN_ORDER_RECONCILE_SUMMARY",
+            "INFO" if not summary.get("error") else "WARN",
+            json.dumps(dict(summary), sort_keys=True),
+            json.dumps({}),
+            json.dumps({}),
+            json.dumps({"mode": summary.get("mode", "observe")}, sort_keys=True),
+            not bool(summary.get("error")),
+            str(summary.get("reason") or "broker open-order reconciliation cycle"),
+            now,
+        ),
+    )
+    count += 1
+    for row in rows:
+        classification = str(row.get("classification") or "")
+        db.execute(
+            """
+            INSERT INTO reconciliation_log (
+                strategy_id, cycle_id, symbol, direction, action_type, severity,
+                binance_state, pg_state, nt_state, expected_update, resolved, reason,
+                created_at
+            )
+            VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?,?,?)
+            """,
+            (
+                str(row.get("owner_strategy_id") or "broker_account"),
+                cycle_id,
+                str(row.get("symbol") or "UNKNOWN"),
+                str(row.get("direction") or "n/a"),
+                _action_type(classification),
+                str(row.get("severity") or "WARN"),
+                json.dumps(row.get("raw_order") or {}, sort_keys=True, default=str),
+                json.dumps({"owner_strategy_id": row.get("owner_strategy_id")}, sort_keys=True),
+                json.dumps({}),
+                json.dumps({
+                    "classification": classification,
+                    "proposed_action": row.get("proposed_action"),
+                    "client_order_id": row.get("client_order_id"),
+                    "venue_order_id": row.get("venue_order_id"),
+                    "venue_symbol": row.get("venue_symbol"),
+                    "order_type": row.get("order_type"),
+                    "side": row.get("side"),
+                    "quantity": row.get("quantity"),
+                    "stop_price": row.get("stop_price"),
+                }, sort_keys=True, default=str),
+                classification not in {"UNKNOWN_OWNER"},
+                str(row.get("reason") or ""),
+                now,
+            ),
+        )
+        count += 1
+    db.commit()
+    return count
+
+
+def run_reconciliation_cycle(
+    db,
+    *,
+    broker_orders: Iterable[Mapping[str, Any]],
+    live_trades: Iterable[Mapping[str, Any]],
+    order_events: Iterable[Mapping[str, Any]],
+    broker_positions: Iterable[Mapping[str, Any]],
+    cancel_enabled: bool,
+    cancel_order,
+    cycle_id: str | None = None,
+) -> dict[str, Any]:
+    cycle = cycle_id or uuid.uuid4().hex
+    rows = classify_open_orders(
+        broker_orders=broker_orders,
+        live_trades=live_trades,
+        order_events=order_events,
+        broker_positions=broker_positions,
+    )
+    cancel_summary = execute_cancel_candidates(
+        rows,
+        cancel_enabled=cancel_enabled,
+        cancel_order=cancel_order,
+    )
+    classifications = Counter(str(row.get("classification") or "") for row in rows)
+    summary = {
+        "cycle_id": cycle,
+        "mode": "cancel" if cancel_enabled else "observe",
+        "broker_open_orders": len(rows),
+        "classifications": dict(sorted(classifications.items())),
+        "cancel_summary": cancel_summary,
+    }
+    persisted = persist_reconciliation_rows(
+        db,
+        cycle_id=cycle,
+        rows=rows,
+        summary=summary,
+    )
+    summary["persisted_rows"] = persisted
+    return summary

@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from nui.manager.order_reconciler import classify_open_orders, execute_cancel_candidates
+
+
+def _order(
+    client_order_id: str,
+    *,
+    symbol: str = "XECUSDT",
+    side: str = "SELL",
+    order_type: str = "STOP_MARKET",
+    order_id: str = "1001",
+    reduce_only: bool = True,
+) -> dict:
+    return {
+        "symbol": symbol,
+        "side": side,
+        "type": order_type,
+        "status": "NEW",
+        "origQty": "10",
+        "stopPrice": "0.1",
+        "clientOrderId": client_order_id,
+        "orderId": order_id,
+        "reduceOnly": reduce_only,
+        "closePosition": False,
+    }
+
+
+def test_owned_protective_order_with_active_position_is_kept() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S5-1")],
+        live_trades=[
+            {
+                "strategy_id": "s5_elliotv5ho_30m_binance_nt",
+                "symbol": "XEC",
+                "direction": "long",
+                "status": "open",
+            }
+        ],
+        order_events=[],
+        broker_positions=[],
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["classification"] == "PROTECTED_OPEN_POSITION"
+    assert rows[0]["proposed_action"] == "keep"
+    assert rows[0]["owner_strategy_id"] == "s5_elliotv5ho_30m_binance_nt"
+
+
+def test_owned_protective_order_without_active_position_is_cancel_candidate() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S3-9", symbol="AAVEUSDT")],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+
+    assert rows[0]["classification"] == "OWNED_ORPHAN_CONDITIONAL"
+    assert rows[0]["proposed_action"] == "cancel_candidate"
+    assert rows[0]["owner_strategy_id"] == "s3_machete_v8b_binance_nt"
+
+
+def test_foreign_strategy_order_is_never_cancelled_for_current_strategy() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S8-125", symbol="ICNTUSDT")],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+        current_strategy_id="s4_ralli_v1_binance_nt",
+    )
+
+    assert rows[0]["classification"] == "FOREIGN_STRATEGY_ORDER"
+    assert rows[0]["proposed_action"] == "manual_review"
+    assert rows[0]["owner_strategy_id"] == "s8_elliotv5ho_5m_binance_nt"
+
+
+def test_unknown_owner_is_manual_review() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("abc123", symbol="UNIUSDT")],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+
+    assert rows[0]["classification"] == "UNKNOWN_OWNER"
+    assert rows[0]["proposed_action"] == "manual_review"
+
+
+def test_conflicting_owner_evidence_is_manual_review() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S3-9", symbol="AAVEUSDT")],
+        live_trades=[],
+        order_events=[
+            {
+                "client_order_id": "O-20260722-010000-NT-S3-9",
+                "strategy_id": "ElliotV5HO_30m_NTStrategy-S5",
+            }
+        ],
+        broker_positions=[],
+    )
+
+    assert rows[0]["classification"] == "UNKNOWN_OWNER"
+    assert rows[0]["proposed_action"] == "manual_review"
+    assert "conflicting" in rows[0]["reason"].lower()
+
+
+def test_entry_order_is_not_treated_as_orphan_protection() -> None:
+    rows = classify_open_orders(
+        broker_orders=[
+            _order(
+                "O-20260722-010000-NT-S5-1",
+                side="BUY",
+                order_type="LIMIT",
+                reduce_only=False,
+            )
+        ],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+
+    assert rows[0]["classification"] == "ENTRY_OR_WORKING_ORDER"
+    assert rows[0]["proposed_action"] == "manual_review"
+
+
+def test_cancel_execution_is_disabled_until_explicitly_enabled() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S3-9", symbol="AAVEUSDT")],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+    calls = []
+
+    result = execute_cancel_candidates(
+        rows,
+        cancel_enabled=False,
+        cancel_order=lambda **kwargs: calls.append(kwargs) or {"status": "CANCELED"},
+    )
+
+    assert result == {"attempted": 0, "cancelled": 0, "failed": 0, "skipped": 1}
+    assert calls == []
+
+
+def test_cancel_execution_only_cancels_owned_orphan_conditionals() -> None:
+    rows = classify_open_orders(
+        broker_orders=[
+            _order("O-20260722-010000-NT-S3-9", symbol="AAVEUSDT", order_id="1001"),
+            _order("abc123", symbol="UNIUSDT", order_id="1002"),
+        ],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+    calls = []
+
+    result = execute_cancel_candidates(
+        rows,
+        cancel_enabled=True,
+        cancel_order=lambda **kwargs: calls.append(kwargs) or {"status": "CANCELED"},
+    )
+
+    assert result == {"attempted": 1, "cancelled": 1, "failed": 0, "skipped": 1}
+    assert calls == [
+        {
+            "account_type": "futures",
+            "symbol": "AAVEUSDT",
+            "order_id": "1001",
+            "orig_client_order_id": "O-20260722-010000-NT-S3-9",
+        }
+    ]

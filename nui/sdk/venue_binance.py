@@ -241,6 +241,25 @@ def _signed_get(
         return json.loads(resp.read().decode())
 
 
+def _signed_delete(
+    base_url: str,
+    api_key: str,
+    sign: Callable[[bytes], str],
+    path: str,
+    params: dict | None = None,
+    timeout: float = 10.0,
+) -> dict | list:
+    p = dict(params or {})
+    p["timestamp"] = int(time.time() * 1000)
+    p["recvWindow"] = 10000
+    qs = urlencode(p)
+    sig = sign(qs.encode())
+    url = f"{base_url}{path}?{qs}&signature={quote(sig, safe='')}"
+    req = Request(url, method="DELETE", headers={"X-MBX-APIKEY": api_key})
+    with urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
 def _public_get(
     base_url: str,
     path: str,
@@ -397,6 +416,122 @@ def fetch_position_details(
     if futures_positions is None or spot_positions is None:
         return None
     return list(futures_positions) + list(spot_positions)
+
+
+def fetch_open_orders(
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    account_type: str = "futures",
+    timeout: float = 10.0,
+) -> list[dict] | None:
+    """Return currently open Binance orders for futures, spot, or dual accounts."""
+    if api_key is None or api_secret is None:
+        creds = load_credentials()
+        if creds is None:
+            log.info("[venue_binance] credentials missing — open orders unavailable")
+            return None
+        api_key, api_secret = creds
+    try:
+        _, sign = _make_signer(api_secret)
+    except (RuntimeError, ValueError, TypeError) as exc:
+        log.warning(f"[venue_binance] signer init failed for open orders: {exc}")
+        return None
+
+    account = _normalise_account_type(account_type)
+    out: list[dict] = []
+    try:
+        if account in {"futures", "dual"}:
+            raw = _signed_get(
+                _default_base_url(base_url, "futures"),
+                api_key,
+                sign,
+                "/fapi/v1/openOrders",
+                {},
+                timeout=timeout,
+            )
+            if isinstance(raw, list):
+                for row in raw:
+                    if isinstance(row, dict):
+                        item = dict(row)
+                        item.setdefault("account_type", "futures")
+                        out.append(item)
+        if account in {"spot", "dual"}:
+            raw = _signed_get(
+                _default_base_url(base_url, "spot"),
+                api_key,
+                sign,
+                "/api/v3/openOrders",
+                {},
+                timeout=timeout,
+            )
+            if isinstance(raw, list):
+                for row in raw:
+                    if isinstance(row, dict):
+                        item = dict(row)
+                        item.setdefault("account_type", "spot")
+                        out.append(item)
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] open orders fetch failed: {exc}")
+        return None
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] open orders parse failed: {exc}")
+        return None
+    return out
+
+
+def cancel_open_order(
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    symbol: str,
+    order_id: str | int | None = None,
+    orig_client_order_id: str | None = None,
+    account_type: str = "futures",
+    timeout: float = 10.0,
+) -> dict | list | None:
+    """Cancel a single open Binance order by venue or client order id."""
+    if not symbol:
+        raise ValueError("symbol is required")
+    if order_id in (None, "") and not orig_client_order_id:
+        raise ValueError("order_id or orig_client_order_id is required")
+    if api_key is None or api_secret is None:
+        creds = load_credentials()
+        if creds is None:
+            log.info("[venue_binance] credentials missing — cancel unavailable")
+            return None
+        api_key, api_secret = creds
+    try:
+        _, sign = _make_signer(api_secret)
+    except (RuntimeError, ValueError, TypeError) as exc:
+        log.warning(f"[venue_binance] signer init failed for cancel: {exc}")
+        return None
+
+    account = _normalise_account_type(account_type)
+    host_account = "spot" if account == "spot" else "futures"
+    path = "/api/v3/order" if host_account == "spot" else "/fapi/v1/order"
+    params: dict[str, str] = {"symbol": str(symbol).upper()}
+    if order_id not in (None, ""):
+        params["orderId"] = str(order_id)
+    else:
+        params["origClientOrderId"] = str(orig_client_order_id)
+    try:
+        return _signed_delete(
+            _default_base_url(base_url, host_account),
+            api_key,
+            sign,
+            path,
+            params,
+            timeout=timeout,
+        )
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] cancel order failed: {exc}")
+        return None
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] cancel order parse failed: {exc}")
+        return None
 
 
 def fetch_recent_order_activity(

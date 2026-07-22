@@ -280,6 +280,10 @@ services:
       - telegram_bot_token
       - telegram_chat_id
       - trading_ops_dsn
+      - source: binance_demo_api_key
+        target: binance_api_key
+      - source: binance_demo_api_secret
+        target: binance_api_secret
     environment:
       NAUTILUS_UI_PORT:          "8095"
       NAUTILUS_UI_HOST:          "0.0.0.0"
@@ -295,6 +299,9 @@ services:
       REDIS_HOST:                nt-v3-redis
       REDIS_PORT:                "6379"
       REDIS_REVOKE_DB:           "1"
+      ORDER_RECONCILE_ACCOUNT_TYPE: "futures"
+      ORDER_RECONCILE_CANCEL_ENABLED: "false"
+      ORDER_RECONCILE_INTERVAL_SECS: "300"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8095/api/v1/healthz"]
       interval: 30s

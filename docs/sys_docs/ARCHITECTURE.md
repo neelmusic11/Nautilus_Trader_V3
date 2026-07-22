@@ -1440,6 +1440,31 @@ the stablecoin-as-position bug (USDC, USDTUSD adopted as `live_trades`
 positions because the spot adapter emits PositionStatusReport per non-zero
 asset balance).
 
+### Broker Open-Order Reconciliation
+
+Position reconciliation is not the same as broker open-order reconciliation.
+NT core can initialize open orders into each strategy cache, but a shared
+Binance account still needs one account-wide process to classify conditional
+orders safely after restarts.
+
+`nt-v3-manager` runs an observe-first broker open-order reconciler from
+`nui.manager.background`. It fetches Binance broker-truth open orders via
+`nui.sdk.venue_binance.fetch_open_orders()`, compares them with broker
+positions, `live_trades`, and `order_events`, then writes evidence to
+`reconciliation_log` using `OPEN_ORDER_*` action types. The NUI/API report is
+`GET /api/v1/reports/open-order-reconciliation`.
+
+Cancellation is disabled by default:
+
+- `ORDER_RECONCILE_CANCEL_ENABLED=false` means report only.
+- When explicitly enabled, only `OWNED_ORPHAN_CONDITIONAL` rows are cancelled.
+- Foreign, unknown-owner, conflicting-owner, and ordinary working orders remain
+  manual-review rows.
+
+The reconciler is manager/account-wide by design. Strategy containers must not
+independently cancel all visible broker conditional orders because the futures
+account is shared and a visible order may protect a sibling strategy position.
+
 **End-state**: two writers permanent. Bridge owns the WS-2 schema (production data plane); CDC translator owns the WS-3 canonical schema (observability). The "Phase 7 bridge retirement" was formally cancelled. Full decision log + production-readiness gate moved to [CHANGELOG.md](../CHANGELOG.md) — see entries `[3.1.13]` (WS-3 Option E shipped), `[3.1.14]` (Phase 5 fleet rollout), `[3.1.15]` (24h soak passed), `[3.1.16]` (gate closure).
 
 | Topic | See |

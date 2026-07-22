@@ -44,6 +44,15 @@ from nui.manager._http_errors import http_error
 from nui.manager.auth import security, _SESSION_COOKIE
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
+_OPEN_ORDER_RECONCILE_ACTIONS = (
+    "OPEN_ORDER_RECONCILE_SUMMARY",
+    "OPEN_ORDER_PROTECTED_OPEN_POSITION",
+    "OPEN_ORDER_OWNED_ORPHAN_CONDITIONAL",
+    "OPEN_ORDER_FOREIGN_STRATEGY_ORDER",
+    "OPEN_ORDER_UNKNOWN_OWNER",
+    "OPEN_ORDER_ENTRY_OR_WORKING_ORDER",
+    "OPEN_ORDER_BROKER_ABSENT_CACHE_OPEN",
+)
 
 
 # I-4 H1: the canonical protective-order signal is the NT order tag "safety",
@@ -232,6 +241,65 @@ def get_order_events_report(
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] order-events query failed: {exc}")
         raise HTTPException(status_code=500, detail="Order events query failed")
+
+
+@router.get("/reports/open-order-reconciliation")
+def get_open_order_reconciliation_report(
+    cycle_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=5000),
+    _=Depends(_require_authed_local),
+):
+    """Latest broker open-order reconciliation evidence from reconciliation_log."""
+    from nui.manager import manager as _mgr
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                selected_cycle = cycle_id
+                if not selected_cycle:
+                    cur.execute(
+                        """
+                        SELECT cycle_id
+                        FROM reconciliation_log
+                        WHERE action_type = 'OPEN_ORDER_RECONCILE_SUMMARY'
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """
+                    )
+                    row = cur.fetchone()
+                    selected_cycle = row["cycle_id"] if row else None
+                if not selected_cycle:
+                    return {"cycle_id": None, "summary": None, "orders": []}
+                cur.execute(
+                    """
+                    SELECT strategy_id, cycle_id, symbol, direction, action_type,
+                           severity, binance_state, pg_state, nt_state,
+                           expected_update, resolved, reason, created_at
+                    FROM reconciliation_log
+                    WHERE cycle_id = %s
+                      AND action_type = ANY(%s)
+                    ORDER BY
+                      CASE WHEN action_type = 'OPEN_ORDER_RECONCILE_SUMMARY' THEN 0 ELSE 1 END,
+                      created_at DESC, id DESC
+                    LIMIT %s
+                    """,
+                    (selected_cycle, list(_OPEN_ORDER_RECONCILE_ACTIONS), limit),
+                )
+                rows = [dict(r) for r in cur.fetchall()]
+        summary = None
+        orders = []
+        for row in rows:
+            if row.get("created_at") is not None and hasattr(row["created_at"], "isoformat"):
+                row["created_at"] = row["created_at"].isoformat()
+            if row.get("action_type") == "OPEN_ORDER_RECONCILE_SUMMARY":
+                summary = row.get("binance_state")
+            else:
+                orders.append(row)
+        return {"cycle_id": selected_cycle, "summary": summary, "orders": orders, "count": len(orders)}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] open-order reconciliation query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Open-order reconciliation report failed")
 
 
 @router.get("/reports/fills")

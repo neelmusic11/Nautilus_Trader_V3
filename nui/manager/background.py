@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from decimal import Decimal
@@ -195,6 +196,75 @@ def _maybe_reconnect_revoke_store(_mgr) -> None:
             pass  # still down — request path / next poll handles it
 
 
+def _broker_open_order_reconciler() -> None:
+    """Account-wide broker open-order reconciliation loop.
+
+    Observe-only by default. Cancellation requires
+    ``ORDER_RECONCILE_CANCEL_ENABLED=true`` and still only applies to
+    deterministic owned orphan conditional orders.
+    """
+    from nui.manager import manager as _mgr
+    from nui.manager.order_reconciler import (
+        fetch_live_trade_rows,
+        fetch_recent_order_event_rows,
+        run_reconciliation_cycle,
+    )
+    from nui.sdk.venue_binance import (
+        cancel_open_order,
+        fetch_open_orders,
+        fetch_position_details,
+    )
+
+    interval = max(30, int(os.environ.get("ORDER_RECONCILE_INTERVAL_SECS", "300") or "300"))
+    account_type = os.environ.get("ORDER_RECONCILE_ACCOUNT_TYPE", "futures")
+    base_url = os.environ.get("ORDER_RECONCILE_BINANCE_BASE_URL") or None
+    cancel_enabled = str(os.environ.get("ORDER_RECONCILE_CANCEL_ENABLED", "false")).lower() in {
+        "1", "true", "yes", "on",
+    }
+    log.info(
+        "[order-reconcile] started account_type=%s interval=%ss cancel_enabled=%s",
+        account_type,
+        interval,
+        cancel_enabled,
+    )
+    while True:
+        try:
+            if _mgr._pg_conn is None:
+                time.sleep(interval)
+                continue
+            broker_orders = fetch_open_orders(base_url=base_url, account_type=account_type)
+            broker_positions = fetch_position_details(base_url=base_url, account_type=account_type)
+            with _mgr.get_db() as db:
+                if broker_orders is None or broker_positions is None:
+                    from nui.manager.order_reconciler import persist_reconciliation_rows
+                    persist_reconciliation_rows(
+                        db,
+                        cycle_id=f"open-order-unavailable-{int(time.time())}",
+                        rows=[],
+                        summary={
+                            "mode": "cancel" if cancel_enabled else "observe",
+                            "broker_open_orders": None,
+                            "error": "broker_snapshot_unavailable",
+                            "reason": "Binance open-order or position snapshot unavailable",
+                        },
+                    )
+                    log.warning("[order-reconcile] broker snapshot unavailable")
+                else:
+                    summary = run_reconciliation_cycle(
+                        db,
+                        broker_orders=broker_orders,
+                        live_trades=fetch_live_trade_rows(db),
+                        order_events=fetch_recent_order_event_rows(db),
+                        broker_positions=broker_positions,
+                        cancel_enabled=cancel_enabled,
+                        cancel_order=cancel_open_order,
+                    )
+                    log.info("[order-reconcile] %s", summary)
+        except Exception as exc:
+            log.exception("[order-reconcile] cycle failed: %s", exc)
+        time.sleep(interval)
+
+
 def _start_background_threads() -> None:
     from nui.manager import manager as _mgr
     try:
@@ -210,6 +280,7 @@ def _start_background_threads() -> None:
     threading.Thread(target=_heartbeat_monitor,        daemon=True, name="hb-monitor").start()
     threading.Thread(target=_db_change_broadcaster,    daemon=True, name="db-broadcaster").start()
     threading.Thread(target=_mgr._run_command_reaper,  daemon=True, name="cmd-reaper").start()
+    threading.Thread(target=_broker_open_order_reconciler, daemon=True, name="order-reconcile").start()
 
     if _mgr._UPNL_STREAM_ENABLED:
         threading.Thread(target=_mgr._upnl_pg_subscriber, args=(_mgr._broadcast_sse,), daemon=True, name="upnl-sub").start()

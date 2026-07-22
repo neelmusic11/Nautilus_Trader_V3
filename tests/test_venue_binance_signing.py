@@ -40,3 +40,40 @@ def test_signed_get_url_encodes_base64_signature_reserved_chars(monkeypatch):
     assert result == {"ok": True}
     assert captured["timeout"] == 3.0
     assert "signature=ab%2Fc%2Bd%3D" in captured["url"]
+
+
+def test_cancel_open_order_uses_signed_delete_with_order_identity(monkeypatch):
+    captured = {}
+
+    def fake_signed_delete(base_url, api_key, sign, path, params, timeout):
+        captured.update(
+            {
+                "base_url": base_url,
+                "api_key": api_key,
+                "path": path,
+                "params": params,
+                "timeout": timeout,
+                "signature": sign(b"payload"),
+            }
+        )
+        return {"status": "CANCELED"}
+
+    monkeypatch.setattr(venue_binance, "_signed_delete", fake_signed_delete)
+
+    result = venue_binance.cancel_open_order(
+        base_url="https://demo-fapi.binance.com",
+        api_key="api-key",
+        api_secret="secret",
+        symbol="XECUSDT",
+        order_id="123",
+        account_type="futures",
+        timeout=2.0,
+    )
+
+    assert result == {"status": "CANCELED"}
+    assert captured["base_url"] == "https://demo-fapi.binance.com"
+    assert captured["api_key"] == "api-key"
+    assert captured["path"] == "/fapi/v1/order"
+    assert captured["params"] == {"symbol": "XECUSDT", "orderId": "123"}
+    assert captured["timeout"] == 2.0
+    assert captured["signature"]
