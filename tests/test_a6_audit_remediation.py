@@ -295,25 +295,17 @@ def test_h3_init_script_mints_healthcheck_cert():
 
 
 def test_h3_compose_healthcheck_uses_healthcheck_cert_not_client_cert():
-    """The sidecar healthcheck (the only `curl` command in compose) must
-    use sidecar_healthcheck.{crt,key}, never sidecar_client.{crt,key}."""
+    """The sidecar healthcheck must use its dedicated cert.
+
+    RC-001 replaced the old curl probe with /app/healthcheck.py, but the
+    original H3 trust boundary remains: healthcheck credentials must not reuse
+    the strategy client cert.
+    """
     text = COMPOSE_YML.read_text()
-    # Find every healthcheck line that includes --cert. We expect
-    # exactly one (the sidecar's) and it must reference sidecar_healthcheck.
-    curl_lines = [
-        line for line in text.splitlines()
-        if "curl" in line and "--cert" in line
-    ]
-    assert curl_lines, "No curl healthcheck found in compose."
-    for line in curl_lines:
-        assert "sidecar_healthcheck.crt" in line, (
-            f"Healthcheck line does not use the dedicated healthcheck cert: "
-            f"{line.strip()!r}"
-        )
-        assert "sidecar_client.crt" not in line, (
-            f"Healthcheck still references the strategy client cert: "
-            f"{line.strip()!r}. Use sidecar_healthcheck.crt instead (H3)."
-        )
+    assert '["CMD", "python", "/app/healthcheck.py"]' in text
+    assert "sidecar_healthcheck.crt" in text
+    assert "sidecar_healthcheck.key" in text
+    assert "sidecar_client.crt" not in text
 
 
 # ─────────────────────────────────────────────────────────────────────────────

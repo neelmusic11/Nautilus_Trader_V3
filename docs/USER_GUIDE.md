@@ -303,6 +303,7 @@ audit and resolve any warnings.
 | `NT_V3_POSTGRES_HOST_BIND` | `127.0.0.1` | Postgres bind interface (LAN if `0.0.0.0`) |
 | `NT_V3_POSTGRES_PORT` | `5433` | Postgres host port |
 | `BINANCE_MODE` | `demo` | `demo` or `live` — drives which keys strategy overlays mount |
+| `BINANCE_FUTURES_API_BASE` | `https://demo-fapi.binance.com` | Futures `/exchangeInfo` source for `instrument-provider`; use `https://fapi.binance.com` when `BINANCE_MODE=live` |
 | `STRATEGIES_DIR` | (unset) | Absolute host path to your strategies repo |
 | `LOG_LEVEL` | `INFO` | Manager log verbosity |
 | `NT_V3_BACKUP_DIR` | `./backups` | Where `backup.sh` writes |

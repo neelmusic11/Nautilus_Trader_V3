@@ -319,7 +319,14 @@ source. Flipping `.env` rewires every strategy at once:
 # .env
 BINANCE_MODE=demo                  # paper trading, testnet keys
 BINANCE_MODE=live                  # REAL FUNDS, live keys
+BINANCE_FUTURES_API_BASE=https://demo-fapi.binance.com  # demo exchangeInfo
 ```
+
+Keep `BINANCE_FUTURES_API_BASE` aligned with `BINANCE_MODE`. The
+`instrument-provider` sidecar uses it for futures `/exchangeInfo`; if it reads
+production rules while strategies execute against demo-futures, order sizes can
+pass NT instrument rounding but fail at Binance with lot-size errors. For live
+mode, set `BINANCE_FUTURES_API_BASE=https://fapi.binance.com`.
 
 Apply by recreating the strategy containers:
 

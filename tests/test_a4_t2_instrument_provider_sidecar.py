@@ -181,6 +181,18 @@ def test_compose_has_live_sidecar_block() -> None:
     )
 
 
+def test_compose_sidecar_futures_endpoint_follows_binance_mode() -> None:
+    """The sidecar's exchangeInfo source must match strategy execution mode.
+
+    The live demo fleet executes against demo-fapi. If the shared instrument
+    cache reads production fapi instead, cached lot-size rules can differ from
+    the venue that receives orders.
+    """
+    src = COMPOSE.read_text(encoding="utf-8")
+    assert 'BINANCE_API_BASE:       "${BINANCE_FUTURES_API_BASE:-https://demo-fapi.binance.com}"' in src
+    assert 'BINANCE_API_BASE:       "https://fapi.binance.com"' not in src
+
+
 # -- Gate 7: Dockerfile structure --------------------------------------
 
 def test_dockerfile_has_expected_structure() -> None:

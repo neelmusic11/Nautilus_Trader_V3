@@ -101,6 +101,13 @@ Docker networking). It does **not** contain a trading engine — it wraps one.
 The strategy process **owns** NautilusTrader. The manager is a read-heavy
 observer that issues commands only when the operator clicks a button.
 
+The `instrument-provider` sidecar is the shared Binance `/exchangeInfo` cache
+used by strategy runners at startup. Its futures endpoint is configured by
+`BINANCE_FUTURES_API_BASE` and must match the fleet's `BINANCE_MODE`: demo
+strategies use `https://demo-fapi.binance.com`, live strategies use
+`https://fapi.binance.com`. This keeps instrument precision and lot-size rules
+aligned with the venue that receives orders.
+
 **Two-writer end-state** (decided permanent in `[3.1.14]`): the bridge actor (in-process, per strategy) writes the WS-2 schema; the CDC translator (out-of-process, single instance) writes the WS-3 canonical NT-core schema. Disjoint table sets, no contention, ~zero operational cost of running both. The bridge is the production trading data plane; the CDC translator is the observability + future-portability layer. Bridge retirement was originally Phase 7 of WS-3 — formally cancelled. Full rationale archived: [`_archive/WS3_OPTION_E_PLAN.md`](_archive/WS3_OPTION_E_PLAN.md) §0; release-note summary in [CHANGELOG.md](../CHANGELOG.md) `[3.1.13]`–`[3.1.16]`.
 
 ---

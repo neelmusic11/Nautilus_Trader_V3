@@ -617,7 +617,7 @@ services:
       - nautilus-net
     environment:
       REFRESH_INTERVAL_S:     "3600"           # 1h cache refresh
-      BINANCE_API_BASE:       "https://fapi.binance.com"
+      BINANCE_API_BASE:       "${BINANCE_FUTURES_API_BASE:-https://demo-fapi.binance.com}"
       BINANCE_SPOT_API_BASE:  "https://api.binance.com"
       HTTP_TIMEOUT_S:         "10"
       SIDECAR_SSL_CERTFILE:   "/secrets/sidecar/sidecar_server.crt"
