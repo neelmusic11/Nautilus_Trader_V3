@@ -520,6 +520,12 @@ same `live_trades` open-row uPnL aggregate used by NUI open positions and
 Telegram. The UI displays current live marked equity as a separate state
 (`latest realized equity + filtered live open uPnL`) so current broker exposure
 is visible without mutating historical realized samples.
+On shared Binance futures accounts, the graph/open-uPnL filter also relies on
+the bridge ownership invariant: one `(symbol, direction)` aggregate can have one
+current strategy owner. If a newer sibling strategy row owns the same aggregate,
+older peer rows are closed in PG as `cross_strategy_duplicate_owner` and are no
+longer included in strategy-wise or net open uPnL. This is an accounting
+projection only; it does not send a broker close order.
 
 For admitted strategy-owned positions, the reconciliation projection may sync
 aggregate `qty` and weighted `entry_price` from the current NT cache/native

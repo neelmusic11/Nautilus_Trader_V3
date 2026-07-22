@@ -418,4 +418,11 @@ number as a priced subset, not full account PnL. Binance `REALIZED_PNL`,
 settlement checks; `live_trades.pnl_usdt` is the strategy/NT realized trade
 ledger and may exclude funding unless it was separately captured.
 
+On a shared Binance futures account, one broker symbol/direction has one
+aggregate position. If NUI detects two strategies claiming the same current
+aggregate, the older strategy row is closed in PG as
+`cross_strategy_duplicate_owner` without sending any broker order. That row is
+then excluded from open uPnL so strategy-wise and net PnL do not double-count
+one Binance position.
+
 Relay troubleshooting: see [OPERATIONS.md §11](sys_docs/OPERATIONS.md#11-telegram-relay-alerting).
