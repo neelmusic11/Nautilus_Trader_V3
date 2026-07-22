@@ -11,6 +11,7 @@ def _order(
     order_type: str = "STOP_MARKET",
     order_id: str = "1001",
     reduce_only: bool = True,
+    is_algo_order: bool = False,
 ) -> dict:
     return {
         "symbol": symbol,
@@ -23,6 +24,7 @@ def _order(
         "orderId": order_id,
         "reduceOnly": reduce_only,
         "closePosition": False,
+        "is_algo_order": is_algo_order,
     }
 
 
@@ -167,5 +169,104 @@ def test_cancel_execution_only_cancels_owned_orphan_conditionals() -> None:
             "symbol": "AAVEUSDT",
             "order_id": "1001",
             "orig_client_order_id": "O-20260722-010000-NT-S3-9",
+            "is_algo_order": False,
         }
     ]
+
+
+def test_algo_order_uses_client_algo_id_and_algo_id_for_owner_and_cancel() -> None:
+    rows = classify_open_orders(
+        broker_orders=[
+            {
+                "symbol": "AAVEUSDT",
+                "side": "SELL",
+                "orderType": "STOP_MARKET",
+                "algoType": "CONDITIONAL",
+                "algoId": "9001",
+                "clientAlgoId": "O-20260722-010000-NT-S3-9",
+                "triggerPrice": "85.75",
+                "reduceOnly": True,
+                "is_algo_order": True,
+            }
+        ],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+    )
+    calls = []
+
+    result = execute_cancel_candidates(
+        rows,
+        cancel_enabled=True,
+        cancel_order=lambda **kwargs: calls.append(kwargs) or {"status": "CANCELED"},
+    )
+
+    assert rows[0]["classification"] == "OWNED_ORPHAN_CONDITIONAL"
+    assert rows[0]["client_order_id"] == "O-20260722-010000-NT-S3-9"
+    assert rows[0]["venue_order_id"] == "9001"
+    assert rows[0]["stop_price"] == "85.75"
+    assert rows[0]["is_algo_order"] is True
+    assert result == {"attempted": 1, "cancelled": 1, "failed": 0, "skipped": 0}
+    assert calls == [
+        {
+            "account_type": "futures",
+            "symbol": "AAVEUSDT",
+            "order_id": "9001",
+            "orig_client_order_id": "O-20260722-010000-NT-S3-9",
+            "is_algo_order": True,
+        }
+    ]
+
+
+def test_active_position_keeps_newest_protection_and_cancels_older_duplicates() -> None:
+    rows = classify_open_orders(
+        broker_orders=[
+            _order("O-20260722-010000-NT-S3-1", symbol="AAVEUSDT", order_id="1001", is_algo_order=True),
+            _order("O-20260722-020000-NT-S3-2", symbol="AAVEUSDT", order_id="1002", is_algo_order=True),
+        ],
+        live_trades=[
+            {
+                "strategy_id": "s3_machete_v8b_binance_nt",
+                "symbol": "AAVE",
+                "direction": "long",
+                "status": "open",
+            }
+        ],
+        order_events=[],
+        broker_positions=[],
+    )
+
+    by_order = {row["venue_order_id"]: row for row in rows}
+    assert by_order["1002"]["classification"] == "PROTECTED_OPEN_POSITION"
+    assert by_order["1002"]["proposed_action"] == "keep"
+    assert by_order["1001"]["classification"] == "OWNED_ORPHAN_CONDITIONAL"
+    assert by_order["1001"]["proposed_action"] == "cancel_candidate"
+    assert "duplicate" in by_order["1001"]["reason"]
+
+
+def test_broker_position_does_not_protect_cross_owner_order_when_pg_has_owner() -> None:
+    rows = classify_open_orders(
+        broker_orders=[
+            _order("O-20260722-010000-NT-AT-1", symbol="AAVEUSDT", order_id="1001", is_algo_order=True),
+        ],
+        live_trades=[
+            {
+                "strategy_id": "s3_machete_v8b_binance_nt",
+                "symbol": "AAVE",
+                "direction": "long",
+                "status": "open",
+            }
+        ],
+        order_events=[],
+        broker_positions=[
+            {
+                "logical_symbol": "AAVE",
+                "direction": "long",
+                "quantity": "0.4",
+            }
+        ],
+    )
+
+    assert rows[0]["owner_strategy_id"] == "at_v11_ho_binance_nt"
+    assert rows[0]["classification"] == "OWNED_ORPHAN_CONDITIONAL"
+    assert rows[0]["proposed_action"] == "cancel_candidate"

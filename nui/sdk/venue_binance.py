@@ -426,7 +426,12 @@ def fetch_open_orders(
     account_type: str = "futures",
     timeout: float = 10.0,
 ) -> list[dict] | None:
-    """Return currently open Binance orders for futures, spot, or dual accounts."""
+    """Return currently open Binance orders for futures, spot, or dual accounts.
+
+    USD-M Futures conditional orders are served by Binance's Algo Order API
+    (``/fapi/v1/openAlgoOrders``). Include both regular and algo open orders so
+    protective stops do not disappear from reconciliation after the migration.
+    """
     if api_key is None or api_secret is None:
         creds = load_credentials()
         if creds is None:
@@ -443,7 +448,7 @@ def fetch_open_orders(
     out: list[dict] = []
     try:
         if account in {"futures", "dual"}:
-            raw = _signed_get(
+            regular = _signed_get(
                 _default_base_url(base_url, "futures"),
                 api_key,
                 sign,
@@ -451,11 +456,33 @@ def fetch_open_orders(
                 {},
                 timeout=timeout,
             )
-            if isinstance(raw, list):
-                for row in raw:
+            if isinstance(regular, list):
+                for row in regular:
                     if isinstance(row, dict):
                         item = dict(row)
                         item.setdefault("account_type", "futures")
+                        item.setdefault("is_algo_order", False)
+                        out.append(item)
+            algo = _signed_get(
+                _default_base_url(base_url, "futures"),
+                api_key,
+                sign,
+                "/fapi/v1/openAlgoOrders",
+                {},
+                timeout=timeout,
+            )
+            if isinstance(algo, list):
+                for row in algo:
+                    if isinstance(row, dict):
+                        item = dict(row)
+                        item.setdefault("account_type", "futures")
+                        item["is_algo_order"] = True
+                        if item.get("clientAlgoId") and not item.get("clientOrderId"):
+                            item["clientOrderId"] = item.get("clientAlgoId")
+                        if item.get("algoId") and not item.get("orderId"):
+                            item["orderId"] = item.get("algoId")
+                        if item.get("triggerPrice") and not item.get("stopPrice"):
+                            item["stopPrice"] = item.get("triggerPrice")
                         out.append(item)
         if account in {"spot", "dual"}:
             raw = _signed_get(
@@ -490,6 +517,7 @@ def cancel_open_order(
     order_id: str | int | None = None,
     orig_client_order_id: str | None = None,
     account_type: str = "futures",
+    is_algo_order: bool = False,
     timeout: float = 10.0,
 ) -> dict | list | None:
     """Cancel a single open Binance order by venue or client order id."""
@@ -512,11 +540,13 @@ def cancel_open_order(
     account = _normalise_account_type(account_type)
     host_account = "spot" if account == "spot" else "futures"
     path = "/api/v3/order" if host_account == "spot" else "/fapi/v1/order"
+    if host_account == "futures" and is_algo_order:
+        path = "/fapi/v1/algoOrder"
     params: dict[str, str] = {"symbol": str(symbol).upper()}
     if order_id not in (None, ""):
-        params["orderId"] = str(order_id)
+        params["algoId" if is_algo_order else "orderId"] = str(order_id)
     else:
-        params["origClientOrderId"] = str(orig_client_order_id)
+        params["clientAlgoId" if is_algo_order else "origClientOrderId"] = str(orig_client_order_id)
     try:
         return _signed_delete(
             _default_base_url(base_url, host_account),

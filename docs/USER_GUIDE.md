@@ -427,9 +427,11 @@ one Binance position.
 
 ### Broker open-order reconciliation
 
-The manager runs an observe-first broker open-order reconciliation loop for
-conditional orders. It records each cycle in `reconciliation_log` and exposes
-the latest evidence at:
+The manager runs a broker open-order reconciliation loop for regular and
+conditional orders. Binance USD-M futures conditional stops are fetched from
+`/fapi/v1/openAlgoOrders` and cancelled through `/fapi/v1/algoOrder`; regular
+orders use `/fapi/v1/openOrders` and `/fapi/v1/order`. Each cycle is recorded
+in `reconciliation_log` and exposed at:
 
 ```bash
 GET /api/v1/reports/open-order-reconciliation
@@ -446,11 +448,13 @@ docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
       LIMIT 50;"
 ```
 
-Default behavior is observe-only. `ORDER_RECONCILE_CANCEL_ENABLED=false`
-records broker open orders, owner classification, and proposed actions without
-sending any cancel request. Enable cancellation only after reviewing the latest
-report: the manager cancels only deterministic `OWNED_ORPHAN_CONDITIONAL`
-orders. Foreign strategy orders, unknown-owner orders, conflicting-owner orders,
-and ordinary working orders stay in manual review.
+The live compose deployment runs with `ORDER_RECONCILE_CANCEL_ENABLED=true`.
+The manager cancels only deterministic `OWNED_ORPHAN_CONDITIONAL` orders:
+orders with no matching active position and older duplicate protective stops
+for the same owner/symbol/direction/type. Unknown-owner, conflicting-owner, and
+ordinary working orders stay in manual review. To dry-run a future rollout, set
+`ORDER_RECONCILE_CANCEL_ENABLED=false`; the same cycle records broker open
+orders, owner classification, and proposed actions without sending cancel
+requests.
 
 Relay troubleshooting: see [OPERATIONS.md §11](sys_docs/OPERATIONS.md#11-telegram-relay-alerting).

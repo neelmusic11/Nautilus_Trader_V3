@@ -83,15 +83,15 @@ def _protected_direction(order: Mapping[str, Any]) -> str:
 
 
 def _order_type(order: Mapping[str, Any]) -> str:
-    return str(order.get("type") or order.get("order_type") or "").upper()
+    return str(order.get("type") or order.get("orderType") or order.get("order_type") or "").upper()
 
 
 def _client_order_id(order: Mapping[str, Any]) -> str:
-    return str(order.get("clientOrderId") or order.get("client_order_id") or "")
+    return str(order.get("clientOrderId") or order.get("clientAlgoId") or order.get("client_order_id") or "")
 
 
 def _venue_order_id(order: Mapping[str, Any]) -> str:
-    return str(order.get("orderId") or order.get("venue_order_id") or "")
+    return str(order.get("orderId") or order.get("algoId") or order.get("venue_order_id") or "")
 
 
 def _is_conditional(order: Mapping[str, Any]) -> bool:
@@ -101,6 +101,16 @@ def _is_conditional(order: Mapping[str, Any]) -> bool:
         or _truthy(order.get("reduceOnly"))
         or _truthy(order.get("closePosition"))
     )
+
+
+def _order_rank(order: Mapping[str, Any]) -> tuple[int, str]:
+    for key in ("algoId", "orderId", "venue_order_id"):
+        value = order.get(key)
+        try:
+            return int(str(value)), str(value)
+        except (TypeError, ValueError):
+            pass
+    return 0, _client_order_id(order)
 
 
 def _strategy_from_text(value: Any) -> str | None:
@@ -198,8 +208,10 @@ def classify_open_orders(
     """Classify broker open orders into safe reconciliation actions."""
     event_by_client, event_by_venue = _event_owner_sets(order_events)
     active_trades = _active_trade_keys(live_trades)
+    active_trade_symbols = {(symbol, direction) for _, symbol, direction in active_trades}
     broker_position_keys = _broker_position_keys(broker_positions)
     rows: list[dict[str, Any]] = []
+    contexts: list[dict[str, Any]] = []
 
     for raw_order in broker_orders or ():
         order = dict(raw_order)
@@ -207,6 +219,40 @@ def classify_open_orders(
         direction = _protected_direction(order)
         owner, owner_reason = _owner_from_evidence(order, event_by_client, event_by_venue)
         is_conditional = _is_conditional(order)
+        owner_active = bool(owner and (owner, symbol, direction) in active_trades)
+        broker_only_active = bool(
+            owner
+            and (symbol, direction) in broker_position_keys
+            and (symbol, direction) not in active_trade_symbols
+        )
+        active_match = owner_active or broker_only_active
+        contexts.append({
+            "order": order,
+            "symbol": symbol,
+            "direction": direction,
+            "owner": owner,
+            "owner_reason": owner_reason,
+            "is_conditional": is_conditional,
+            "active_match": active_match,
+        })
+
+    newest_active_protection: dict[tuple[str, str, str, str], tuple[int, str]] = {}
+    for ctx in contexts:
+        owner = ctx["owner"]
+        if not (ctx["is_conditional"] and ctx["active_match"] and owner):
+            continue
+        key = (owner, ctx["symbol"], ctx["direction"], _order_type(ctx["order"]))
+        rank = _order_rank(ctx["order"])
+        if rank > newest_active_protection.get(key, (-1, "")):
+            newest_active_protection[key] = rank
+
+    for ctx in contexts:
+        order = ctx["order"]
+        symbol = ctx["symbol"]
+        direction = ctx["direction"]
+        owner = ctx["owner"]
+        owner_reason = ctx["owner_reason"]
+        is_conditional = ctx["is_conditional"]
         classification = "UNKNOWN_OWNER"
         proposed_action = "manual_review"
         severity = "WARN"
@@ -220,11 +266,17 @@ def classify_open_orders(
         elif current_strategy_id and owner != current_strategy_id:
             classification = "FOREIGN_STRATEGY_ORDER"
             reason = "order belongs to another strategy on the shared account"
-        elif (owner, symbol, direction) in active_trades or (symbol, direction) in broker_position_keys:
-            classification = "PROTECTED_OPEN_POSITION"
-            proposed_action = "keep"
-            severity = "INFO"
-            reason = "conditional order protects an active position"
+        elif ctx["active_match"]:
+            protection_key = (owner, symbol, direction, _order_type(order))
+            if _order_rank(order) == newest_active_protection.get(protection_key):
+                classification = "PROTECTED_OPEN_POSITION"
+                proposed_action = "keep"
+                severity = "INFO"
+                reason = "newest conditional order protects an active position"
+            else:
+                classification = "OWNED_ORPHAN_CONDITIONAL"
+                proposed_action = "cancel_candidate"
+                reason = "older duplicate conditional order for an active position"
         else:
             classification = "OWNED_ORPHAN_CONDITIONAL"
             proposed_action = "cancel_candidate"
@@ -240,9 +292,10 @@ def classify_open_orders(
             "status": str(order.get("status") or ""),
             "quantity": str(order.get("origQty") or order.get("quantity") or ""),
             "price": str(order.get("price") or ""),
-            "stop_price": str(order.get("stopPrice") or order.get("trigger_price") or ""),
+            "stop_price": str(order.get("stopPrice") or order.get("triggerPrice") or order.get("trigger_price") or ""),
             "client_order_id": _client_order_id(order),
             "venue_order_id": _venue_order_id(order),
+            "is_algo_order": _truthy(order.get("is_algo_order")),
             "owner_strategy_id": owner,
             "classification": classification,
             "proposed_action": proposed_action,
@@ -278,6 +331,7 @@ def execute_cancel_candidates(
             symbol=str(row.get("venue_symbol") or row.get("symbol") or "").upper(),
             order_id=str(row.get("venue_order_id") or ""),
             orig_client_order_id=str(row.get("client_order_id") or ""),
+            is_algo_order=bool(row.get("is_algo_order")),
         )
         if result is None:
             summary["failed"] += 1
@@ -314,12 +368,12 @@ def fetch_recent_order_event_rows(db, *, limit: int = 5000) -> list[dict[str, An
 
 def _action_type(classification: str) -> str:
     return {
-        "PROTECTED_OPEN_POSITION": "OPEN_ORDER_PROTECTED",
-        "OWNED_ORPHAN_CONDITIONAL": "OPEN_ORDER_CANCEL_CANDIDATE",
-        "FOREIGN_STRATEGY_ORDER": "OPEN_ORDER_FOREIGN",
+        "PROTECTED_OPEN_POSITION": "OPEN_ORDER_PROTECTED_OPEN_POSITION",
+        "OWNED_ORPHAN_CONDITIONAL": "OPEN_ORDER_OWNED_ORPHAN_CONDITIONAL",
+        "FOREIGN_STRATEGY_ORDER": "OPEN_ORDER_FOREIGN_STRATEGY_ORDER",
         "UNKNOWN_OWNER": "OPEN_ORDER_UNKNOWN_OWNER",
-        "ENTRY_OR_WORKING_ORDER": "OPEN_ORDER_WORKING",
-        "BROKER_ABSENT_CACHE_OPEN": "OPEN_ORDER_STALE_CACHE",
+        "ENTRY_OR_WORKING_ORDER": "OPEN_ORDER_ENTRY_OR_WORKING_ORDER",
+        "BROKER_ABSENT_CACHE_OPEN": "OPEN_ORDER_BROKER_ABSENT_CACHE_OPEN",
     }.get(classification, "OPEN_ORDER_RECONCILED")
 
 
@@ -385,6 +439,7 @@ def persist_reconciliation_rows(
                     "client_order_id": row.get("client_order_id"),
                     "venue_order_id": row.get("venue_order_id"),
                     "venue_symbol": row.get("venue_symbol"),
+                    "is_algo_order": row.get("is_algo_order"),
                     "order_type": row.get("order_type"),
                     "side": row.get("side"),
                     "quantity": row.get("quantity"),

@@ -300,7 +300,7 @@ services:
       REDIS_PORT:                "6379"
       REDIS_REVOKE_DB:           "1"
       ORDER_RECONCILE_ACCOUNT_TYPE: "futures"
-      ORDER_RECONCILE_CANCEL_ENABLED: "false"
+      ORDER_RECONCILE_CANCEL_ENABLED: "true"
       ORDER_RECONCILE_INTERVAL_SECS: "300"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8095/api/v1/healthz"]

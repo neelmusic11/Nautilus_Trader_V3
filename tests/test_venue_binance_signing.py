@@ -77,3 +77,75 @@ def test_cancel_open_order_uses_signed_delete_with_order_identity(monkeypatch):
     assert captured["params"] == {"symbol": "XECUSDT", "orderId": "123"}
     assert captured["timeout"] == 2.0
     assert captured["signature"]
+
+
+def test_fetch_open_orders_includes_futures_algo_orders(monkeypatch):
+    calls = []
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        calls.append(path)
+        if path == "/fapi/v1/openOrders":
+            return []
+        if path == "/fapi/v1/openAlgoOrders":
+            return [
+                {
+                    "symbol": "AAVEUSDT",
+                    "algoId": 9001,
+                    "clientAlgoId": "O-20260722-010000-NT-S3-9",
+                    "orderType": "STOP_MARKET",
+                    "triggerPrice": "85.75",
+                    "reduceOnly": True,
+                }
+            ]
+        raise AssertionError(path)
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+
+    result = venue_binance.fetch_open_orders(
+        base_url="https://demo-fapi.binance.com",
+        api_key="api-key",
+        api_secret="secret",
+        account_type="futures",
+    )
+
+    assert calls == ["/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders"]
+    assert result == [
+        {
+            "symbol": "AAVEUSDT",
+            "algoId": 9001,
+            "clientAlgoId": "O-20260722-010000-NT-S3-9",
+            "orderType": "STOP_MARKET",
+            "triggerPrice": "85.75",
+            "reduceOnly": True,
+            "account_type": "futures",
+            "is_algo_order": True,
+            "clientOrderId": "O-20260722-010000-NT-S3-9",
+            "orderId": 9001,
+            "stopPrice": "85.75",
+        }
+    ]
+
+
+def test_cancel_open_order_uses_algo_delete_for_algo_order(monkeypatch):
+    captured = {}
+
+    def fake_signed_delete(base_url, api_key, sign, path, params, timeout):
+        captured.update({"path": path, "params": params})
+        return {"algoId": 9001, "status": "CANCELED"}
+
+    monkeypatch.setattr(venue_binance, "_signed_delete", fake_signed_delete)
+
+    result = venue_binance.cancel_open_order(
+        base_url="https://demo-fapi.binance.com",
+        api_key="api-key",
+        api_secret="secret",
+        symbol="AAVEUSDT",
+        order_id="9001",
+        orig_client_order_id="O-20260722-010000-NT-S3-9",
+        account_type="futures",
+        is_algo_order=True,
+    )
+
+    assert result == {"algoId": 9001, "status": "CANCELED"}
+    assert captured["path"] == "/fapi/v1/algoOrder"
+    assert captured["params"] == {"symbol": "AAVEUSDT", "algoId": "9001"}

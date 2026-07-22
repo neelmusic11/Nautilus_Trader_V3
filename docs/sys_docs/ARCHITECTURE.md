@@ -1447,18 +1447,22 @@ NT core can initialize open orders into each strategy cache, but a shared
 Binance account still needs one account-wide process to classify conditional
 orders safely after restarts.
 
-`nt-v3-manager` runs an observe-first broker open-order reconciler from
-`nui.manager.background`. It fetches Binance broker-truth open orders via
-`nui.sdk.venue_binance.fetch_open_orders()`, compares them with broker
-positions, `live_trades`, and `order_events`, then writes evidence to
-`reconciliation_log` using `OPEN_ORDER_*` action types. The NUI/API report is
+`nt-v3-manager` runs a broker open-order reconciler from
+`nui.manager.background`. It fetches Binance broker-truth regular open orders
+via `/fapi/v1/openOrders` and USD-M futures conditional/algo orders via
+`/fapi/v1/openAlgoOrders`, compares them with broker positions, `live_trades`,
+and `order_events`, then writes evidence to `reconciliation_log` using
+`OPEN_ORDER_*` action types. The NUI/API report is
 `GET /api/v1/reports/open-order-reconciliation`.
 
-Cancellation is disabled by default:
+The live compose deployment enables deterministic cleanup:
 
-- `ORDER_RECONCILE_CANCEL_ENABLED=false` means report only.
-- When explicitly enabled, only `OWNED_ORPHAN_CONDITIONAL` rows are cancelled.
-- Foreign, unknown-owner, conflicting-owner, and ordinary working orders remain
+- `ORDER_RECONCILE_CANCEL_ENABLED=true` cancels only
+  `OWNED_ORPHAN_CONDITIONAL` rows: orders with no matching active position and
+  older duplicate protective stops for the same owner/symbol/direction/type.
+- `ORDER_RECONCILE_CANCEL_ENABLED=false` is the dry-run/report-only mode for
+  future rollouts or incident review.
+- Unknown-owner, conflicting-owner, and ordinary working orders remain
   manual-review rows.
 
 The reconciler is manager/account-wide by design. Strategy containers must not
