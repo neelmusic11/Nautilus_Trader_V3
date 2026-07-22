@@ -1028,6 +1028,9 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
 
   const detailCurve = equityDetail && equityDetail.values || curve;
   const detailIsHourly = equityDetail ? equityDetail.isHourly : range === "1D";
+  const realizedEnd = detailCurve.length ? detailCurve[detailCurve.length - 1] : Number.isFinite(+s.equity) ? +s.equity : 0;
+  const liveUpl = Number.isFinite(+s.pnlUnrealised) ? +s.pnlUnrealised : 0;
+  const liveMarkedEquity = realizedEnd + liveUpl;
 
   const sliced = useMemo(() => {
     // DP-10: use server-fetched detail curve if available; fall back to sparkline.
@@ -1060,7 +1063,7 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 16 } }, /*#__PURE__*/
   React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
-  React.createElement("div", { className: "uc dim" }, "Net PnL \xB7 equity curve"), /*#__PURE__*/
+  React.createElement("div", { className: "uc dim" }, "Realized equity curve"), /*#__PURE__*/
 
 
 
@@ -1105,6 +1108,8 @@ function StrategyOverview({ s, view, positions, onAction, highlightSym }) {
   React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", display: "flex", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("span", null, "start ", $fmt.usd(sliced[0] || 0, 0)), /*#__PURE__*/
   React.createElement("span", null, "end ", $fmt.usd(sliced[sliced.length - 1] || 0, 0)), /*#__PURE__*/
+  React.createElement("span", { style: { color: liveUpl >= 0 ? "var(--pos)" : "var(--neg)" } }, "live marked equity ", $fmt.usd(liveMarkedEquity, 2)), /*#__PURE__*/
+  React.createElement("span", null, "live uPnL ", $fmt.signedUsd(liveUpl, 2)), /*#__PURE__*/
   React.createElement("span", { style: { color: periodReturnPct === null ? "var(--text-2)" : periodReturnPct >= 0 ? "var(--pos)" : "var(--neg)" } }, "period return ", periodReturnPct === null ? "—" : (periodReturnPct >= 0 ? "+" : "") + periodReturnPct.toFixed(2) + "%"), /*#__PURE__*/
   React.createElement("span", null, "peak ", $fmt.usd(s.peakEquity, 0)), /*#__PURE__*/
   React.createElement("span", null, "dd from peak ", s.peakEquity > 0 ? ((s.equity - s.peakEquity) / s.peakEquity * 100).toFixed(2) + "%" : "—")

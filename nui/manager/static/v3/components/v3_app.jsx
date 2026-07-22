@@ -1028,6 +1028,9 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
 
   const detailCurve = (equityDetail && equityDetail.values) || curve;
   const detailIsHourly = equityDetail ? equityDetail.isHourly : (range==="1D");
+  const realizedEnd = detailCurve.length ? detailCurve[detailCurve.length-1] : (Number.isFinite(+s.equity) ? +s.equity : 0);
+  const liveUpl = Number.isFinite(+s.pnlUnrealised) ? +s.pnlUnrealised : 0;
+  const liveMarkedEquity = realizedEnd + liveUpl;
 
   const sliced = useMemo(()=>{
     // DP-10: use server-fetched detail curve if available; fall back to sparkline.
@@ -1060,7 +1063,7 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
       <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:10,flexWrap:"wrap"}}>
           <div>
-            <div className="uc dim">Net PnL · equity curve</div>
+            <div className="uc dim">Realized equity curve</div>
             {/* INT-023: when sliced is empty (no equity samples yet) the
                 old code rendered "2026-05-10 → 2026-05-09 · 0 daily points",
                 an inverted date range that confused operators. Show an
@@ -1105,6 +1108,8 @@ function StrategyOverview({s, view, positions, onAction, highlightSym}){
         <div className="dim" style={{fontSize:11,marginTop:8,fontFamily:"var(--font-mono)",display:"flex",gap:14,flexWrap:"wrap"}}>
           <span>start {$fmt.usd(sliced[0]||0,0)}</span>
           <span>end {$fmt.usd(sliced[sliced.length-1]||0,0)}</span>
+          <span style={{color:liveUpl>=0?"var(--pos)":"var(--neg)"}}>live marked equity {$fmt.usd(liveMarkedEquity,2)}</span>
+          <span>live uPnL {$fmt.signedUsd(liveUpl,2)}</span>
           <span style={{color:periodReturnPct===null?"var(--text-2)":periodReturnPct>=0?"var(--pos)":"var(--neg)"}}>period return {periodReturnPct===null?"—":((periodReturnPct>=0?"+":"")+periodReturnPct.toFixed(2)+"%")}</span>
           <span>peak {$fmt.usd(s.peakEquity,0)}</span>
           <span>dd from peak {s.peakEquity>0?((s.equity-s.peakEquity)/s.peakEquity*100).toFixed(2)+"%":"—"}</span>

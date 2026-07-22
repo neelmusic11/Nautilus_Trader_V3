@@ -525,6 +525,27 @@ window.NTStore = {
     var n = Date.parse(s);
     return Number.isFinite(n) ? n : null;
   }
+  function _periodTimestamp(row, period) {
+    row = row || {};
+    var raw = row.date || row.day || row.week || row.month || row.ts || row.timestamp;
+    if (!raw) return null;
+    if (period === "weekly" && row.week) {
+      var m = String(row.week).match(/^(\d{4})-W(\d{2})$/);
+      if (m) {
+        var year = Number(m[1]);
+        var week = Number(m[2]);
+        var jan4 = new Date(Date.UTC(year, 0, 4));
+        var jan4Dow = jan4.getUTCDay() || 7;
+        var monday = new Date(jan4);
+        monday.setUTCDate(jan4.getUTCDate() - jan4Dow + 1 + (week - 1) * 7);
+        return monday.getTime();
+      }
+    }
+    if (period === "monthly" && row.month && /^\d{4}-\d{2}$/.test(String(row.month))) {
+      raw = String(row.month) + "-01";
+    }
+    return _parseTs(raw);
+  }
   function _symRoot(v) {
     var s = String(v || "").toUpperCase();
     if (!s) return "";
@@ -1351,10 +1372,11 @@ window.NTStore = {
     // _equitySeq guards against stale responses from slow range changes.
     fetchEquity: function (sid, range) {
       var seq = ++_equitySeq;
-      var limit = range === "1D" ? 96 : range === "1W" ? 168 : 360;
-      var isHourly = (range === "1W" || range === "1M");
+      range = range || "All";
+      var limit = range === "1D" ? 96 : range === "1W" ? 168 : range === "1M" ? 360 : 500;
+      var isHourly = (range === "1D");
       var url = "/api/v1/strategies/" + encodeURIComponent(sid) +
-                "/equity?limit=" + limit + (isHourly ? "&interval=60" : "");
+                "/equity?limit=" + limit + "&range=" + encodeURIComponent(range);
       return apiFetch(url)
         .then(function (r) { return r.json(); })
         .then(function (d) {
@@ -2142,9 +2164,14 @@ window.NTStore = {
               if (!rows.length) return;
               window.NTStore[storeKey] = window.NTStore[storeKey] || {};
               window.NTStore[storeKey][sid] = rows.map(function (x) {
-                var ts = _parseTs(x.date) || Date.now();
-                return {t: ts, v: _num(x.pnl_abs) || _num(x.profit_abs) || 0};
-              });
+                var ts = _periodTimestamp(x, period);
+                return {
+                  t: ts,
+                  v: _firstNum(x.pnl_abs, x.profit_abs, 0),
+                  label: x.date || x.day || x.week || x.month || "",
+                  trade_count: _num(x.trade_count) || 0
+                };
+              }).sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
             }).catch(function () {})
           );
         });

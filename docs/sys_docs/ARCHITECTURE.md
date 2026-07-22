@@ -479,6 +479,16 @@ periodic REST venue-PnL refresh is additionally guarded by matching DB
 `qty` and `entry_price` against the Binance aggregate first, so a future
 shared-symbol partial strategy row cannot be assigned full account uPnL.
 
+NUI graphing preserves the same boundary. Strategy **PnL by period** charts use
+server-side realized buckets from `live_trades` rows in `closed` or
+`reconciled_closed` state, preferring NUMERIC companion columns such as
+`pnl_usdt_num` before legacy float fields. Weekly and monthly graph modes read
+the backend `/weekly` and `/monthly` buckets directly rather than client-side
+daily chunks. Strategy equity curves remain historical realized
+`equity_snapshots`; the UI displays current live marked equity as a separate
+state (`latest realized equity + filtered live open uPnL`) so current broker
+exposure is visible without mutating historical realized samples.
+
 For admitted strategy-owned positions, the reconciliation projection may sync
 aggregate `qty` and weighted `entry_price` from the current NT cache/native
 position after add-on fills. This is a reconciliation write, not a mark-price

@@ -225,20 +225,14 @@
   function PerformanceTab({s}){
     const [period,setPeriod] = useState("daily"); // daily | weekly | monthly
     const daily = NTStore.pnlPeriods[s.id] || [];
+    const weekly = NTStore.pnlWeekly[s.id] || [];
+    const monthly = NTStore.pnlMonthly[s.id] || [];
     const aggregated = useMemo(()=>{
       if (period==="daily") return daily;
-      const grp = period==="weekly" ? 7 : 30;
-      const out = []; let bucket = [];
-      for (let i=0;i<daily.length;i++){
-        bucket.push(daily[i]);
-        if (bucket.length===grp || i===daily.length-1){
-          const sum = bucket.reduce((a,x)=>a+x.v,0);
-          out.push({ t: bucket[0].t, v: sum });
-          bucket = [];
-        }
-      }
-      return out;
-    },[daily,period]);
+      if (period==="weekly") return weekly;
+      if (period==="monthly") return monthly;
+      return [];
+    },[daily,weekly,monthly,period]);
     const winN = daily.filter(d=>d.v>0).length;
     const lossN = daily.filter(d=>d.v<=0).length;
     const winRate = winN / Math.max(1, daily.length);
@@ -308,6 +302,11 @@
   function PnlBars({rows, period}){
     const w = 900, h = 140, pad = 4;
     if (!rows || rows.length===0) return <div className="dim" style={{padding:20}}>No data.</div>;
+    const fmtDate = (t) => {
+      if (!t) return "unknown";
+      const d = new Date(t);
+      return Number.isFinite(d.getTime()) ? d.toISOString().slice(0,10) : "unknown";
+    };
     const vals = rows.map(r=>r.v);
     const max = Math.max(...vals, 1), min = Math.min(...vals, -1);
     const range = max - min;
@@ -324,14 +323,14 @@
             const y = r.v >= 0 ? zeroY - barH : zeroY;
             const color = r.v >= 0 ? "var(--pos)" : "var(--neg)";
             return <rect key={i} x={x} y={y} width={Math.max(1,barW)} height={Math.max(1,barH)} fill={color} opacity={0.85}>
-              <title>{new Date(r.t).toISOString().slice(0,10)} · {r.v>=0?"+":""}{r.v.toFixed(0)}</title>
+              <title>{r.label || fmtDate(r.t)} · {r.v>=0?"+":""}{r.v.toFixed(0)} · {r.trade_count||0} trades</title>
             </rect>;
           })}
         </svg>
         <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)",display:"flex",justifyContent:"space-between",marginTop:6}}>
-          <span>{new Date(rows[0].t).toISOString().slice(0,10)}</span>
+          <span>{rows[0].label || fmtDate(rows[0].t)}</span>
           <span>{rows.length} {period==="daily"?"days":period==="weekly"?"weeks":"months"} · Σ {$fmt.signedUsd(rows.reduce((a,x)=>a+x.v,0),0)}</span>
-          <span>{new Date(rows[rows.length-1].t).toISOString().slice(0,10)}</span>
+          <span>{rows[rows.length-1].label || fmtDate(rows[rows.length-1].t)}</span>
         </div>
       </div>
     );

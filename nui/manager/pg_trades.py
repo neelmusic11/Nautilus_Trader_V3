@@ -157,20 +157,22 @@ def _derived_closed_pnl(
 
 _DERIVED_PNL_SQL = """
 CASE
-  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt
-  WHEN exit_price IS NOT NULL
-   AND entry_price IS NOT NULL
-   AND qty IS NOT NULL
-   AND entry_price > 0
-   AND exit_price > 0
-   AND qty > 0
+  WHEN pnl_usdt_num IS NOT NULL THEN pnl_usdt_num
+  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt::numeric
+  WHEN COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
+   AND COALESCE(qty_num, qty::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) > 0
+   AND COALESCE(exit_price_num, exit_price::numeric) > 0
+   AND COALESCE(qty_num, qty::numeric) > 0
   THEN (
-    (exit_price - entry_price) * qty *
+    (COALESCE(exit_price_num, exit_price::numeric) - COALESCE(entry_price_num, entry_price::numeric)) *
+    COALESCE(qty_num, qty::numeric) *
     CASE
       WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
       THEN -1 ELSE 1
     END
-  ) - COALESCE(fee_usdt, 0)
+  ) - COALESCE(fee_usdt_num, fee_usdt::numeric, 0)
   ELSE 0
 END
 """
@@ -179,12 +181,13 @@ END
 _DERIVED_PNL_PCT_SQL = """
 CASE
   WHEN pnl_pct IS NOT NULL THEN pnl_pct
-  WHEN exit_price IS NOT NULL
-   AND entry_price IS NOT NULL
-   AND entry_price > 0
-   AND exit_price > 0
+  WHEN COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) > 0
+   AND COALESCE(exit_price_num, exit_price::numeric) > 0
   THEN (
-    ((exit_price - entry_price) / entry_price) *
+    ((COALESCE(exit_price_num, exit_price::numeric) - COALESCE(entry_price_num, entry_price::numeric)) /
+      COALESCE(entry_price_num, entry_price::numeric)) *
     CASE
       WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
       THEN -1 ELSE 1
@@ -764,7 +767,7 @@ def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         f"COALESCE(SUM({_DERIVED_PNL_PCT_SQL}), 0) AS profit_pct, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
-        "WHERE strategy_id=%s AND status='closed' "
+        "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
         "GROUP BY day ORDER BY day DESC",
         (strategy_id, since_ts),
@@ -790,7 +793,7 @@ def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
-        "WHERE strategy_id=%s AND status='closed' "
+        "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
         "GROUP BY week ORDER BY week DESC",
         (strategy_id, since_ts),
@@ -815,7 +818,7 @@ def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
-        "WHERE strategy_id=%s AND status='closed' "
+        "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
         "GROUP BY month ORDER BY month DESC",
         (strategy_id, since_ts),

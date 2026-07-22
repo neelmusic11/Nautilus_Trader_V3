@@ -365,6 +365,8 @@ any deployment host.
 | EXIT ALL action | Strategy actions | Sends `tradeid:"all"` (Freqtrade convention) — works against backend |
 | KILL SWITCH reset | Strategy actions | Functional now that strategies advertise `cap_reset_halt=true` |
 | Position row highlight | Strategy page navigation | "Jump from positions" click now visually pulses the matching row |
+| PnL by period graph | Strategy Performance tab | Daily/weekly/monthly bars are realized PnL buckets from backend `live_trades` closed/reconciled rows. |
+| Realized equity curve | Strategy overview | Historical curve is realized equity snapshots; footer shows current live marked equity as realized equity plus live uPnL. |
 | Themes | Settings | Three options: Paper Black (paper-dark), Paper, Sakura |
 
 ### Removed / deferred in 3.1.0
@@ -392,6 +394,12 @@ report realized PnL, open uPnL, and known net PnL in **USDT** from
 are reported as unknown/unpriced, not as zero. Strategy lines and the portfolio
 line use the same calculation path so Telegram and NUI should agree on known
 strategy-wise and net figures.
+
+In the dashboard, the **PnL by period** bars are realized-only and use the same
+closed/reconciled trade ledger. They do not include currently open uPnL. The
+**Realized equity curve** is historical realized equity from `equity_snapshots`;
+the footer adds the live mark-to-market state (`realized equity + live uPnL`) so
+the current open position state is visible without rewriting historical samples.
 
 For futures strategies, open-position uPnL is only complete when every open row
 has a fresh mark and the DB aggregate `qty`/weighted `entry_price` has reconciled
