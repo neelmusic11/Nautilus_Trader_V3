@@ -1,28 +1,29 @@
-"""`ntv3 strategy validate <alias>` — run the 5 authoring checks locally.
+"""`ntv3 strategy validate <alias>` — run the 6 authoring checks locally.
 
 B.1.T2.b. Gives the operator, at strategy-authoring time, the same feedback CI
 gives at merge time. The check logic is the single source of truth in
 ``nui/sdk/strategy_checks.py`` — the same functions the CI gates call.
 
-The 5 checks (canonical plan §5.1.2):
+The 6 checks:
 
   1. gate uniformity          (this strategy)
   2. strategy_id derivation   (this strategy)
   3. MRO snapshot             (this strategy)
   4. forbid_unknown_fields    (this strategy)
-  5. DSN-loader uniqueness    (fleet-wide invariant)
+  5. pause/resume capability  (fleet-wide invariant)
+  6. DSN-loader uniqueness    (fleet-wide invariant)
 
   (BP-004 retirement: the former check #5 "mixin signature snapshot" was
   removed when the v1 mixins were retired to /retired — there are no shared
   mixins left to snapshot. The migrated fleet's behaviour is held by the
   composed services, whose surface is exercised by each strategy's own tests.)
 
-Check 5 validates shared infrastructure, not the named strategy. It is run and
-reported, but labelled "fleet-wide" so a failure there is understood as not
-specific to the strategy being authored.
+Checks 5 and 6 validate shared infrastructure, not the named strategy. They are
+run and reported, but labelled "fleet-wide" so a failure there is understood as
+not specific to the strategy being authored.
 
 Exit codes:
-  0 — all 5 checks passed
+  0 — all 6 checks passed
   1 — at least one check failed (the strategy / fleet has a problem to fix)
   2 — could not run (unknown alias, or a strategy artifact could not be loaded)
 """
@@ -40,6 +41,7 @@ from nui.sdk.strategy_checks import (
     check_canonical_mro,
     check_dsn_provisioning,
     check_forbid_unknown_fields,
+    check_pause_resume_capability,
     check_gate_uniformity,
     check_strategy_id_agreement,
     resolve_alias,
@@ -51,7 +53,7 @@ _COMPOSE_REL = Path("docker-compose.yml")
 def register_subparser(strategy_subparsers: argparse._SubParsersAction) -> None:
     p = strategy_subparsers.add_parser(
         "validate",
-        help="run the 5 authoring checks against a strategy",
+        help="run the 6 authoring checks against a strategy",
     )
     p.add_argument("alias", help="strategy alias (the strategies.d/<alias>.yml stem)")
     p.set_defaults(func=run)
@@ -122,7 +124,7 @@ def _validate(alias: str) -> int:
     # Locate compose for the fleet-wide check.
     compose_file = nt_v3_root / _COMPOSE_REL
 
-    # 2. Run all 5 checks. The 4 alias-scoped first, then the 1 fleet-wide.
+    # 2. Run all 6 checks. The 4 alias-scoped first, then the 2 fleet-wide.
     results = [
         _safe("gate uniformity", "alias",
               lambda: check_gate_uniformity(resolved.strategy_yaml_path)),
@@ -132,6 +134,8 @@ def _validate(alias: str) -> int:
               lambda: check_canonical_mro(resolved.strategy_cls)),
         _safe("forbid_unknown_fields", "alias",
               lambda: check_forbid_unknown_fields(resolved.config_cls)),
+        _safe("pause/resume capability", "fleet",
+              lambda: check_pause_resume_capability()),
         _safe("DSN-loader uniqueness", "fleet",
               lambda: check_dsn_provisioning(compose_file)),
     ]

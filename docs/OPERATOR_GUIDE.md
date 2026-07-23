@@ -163,9 +163,9 @@ rebuilt from the fixed code path.
 
 Safety-critical state — pause/halt/kill-switch/risk-state — is **persisted** and **fails closed**. If the database is unreachable, a safety read returns the *safer* value (e.g. "paused") and logs an error, rather than falling through to a convenient default that would let a strategy trade when it should not.
 
-A paused strategy **stays paused across a restart** (Phase E.2, on `main`). Both ways of pausing share the same persisted `paused` state: the operator pause/resume command, and the automated kill-switch daemon (its `PAUSE_ENTRIES` command is aliased to the same `pause` path), so a strategy the kill-switch paused comes back paused after a restart. When you resume a paused strategy, do it deliberately — the default on uncertainty is "stay safe", not "resume".
+A paused strategy **stays paused across a restart** (Phase E.2, on `main`). Pause/resume is universal for every runnable strategy and uses the same persisted `paused` state. When you resume a paused strategy, do it deliberately — the default on uncertainty is "stay safe", not "resume".
 
-> Note: a few strategies (S1/S6/S7/S11) also carry a separate *capability* pause flag (`cap_pause_entries`) with its own in-strategy restore logic — distinct from the `paused` state above. After any restart, it's good practice to confirm a strategy's pause state from the dashboard rather than assume.
+All SDK-managed strategies advertise `cap_pause_entries=true` at startup. A runnable strategy that cannot pause/resume should fail validation before deployment, not appear as a partial-control runtime.
 
 Automated Telegram kill-switch alerts can fire from any of three relay-side
 guards: daily realized loss versus configured initial equity, max drawdown
@@ -176,16 +176,22 @@ an operator reviews the condition and resumes while that exact window is still
 unchanged, the relay suppresses the duplicate re-alert/re-fan-out until the
 condition clears or a different trigger reason appears.
 
-### 5.1 Kill switch — Halt vs Halt + Flat (M-CL5)
+### 5.1 Systemwide commands require user permission
 
-The fleet kill switch has two modes (chosen in the arm dialog, or "Flat now" on the kill banner):
+Manual systemwide trading controls are explicit user commands only. They must show a Yes/No confirmation and they execute only after the operator confirms:
 
-- **Halt** — sets every strategy's RiskEngine to **HALTED** (all new orders denied). Open positions **stay open**, protected by their working stops. Use this to immediately stop all trading without realizing positions.
-- **Halt + Flat** — **market-closes every open position** and blocks new entries. Because a *HALTED* RiskEngine denies *all* order submissions — including the reduce-only close — Halt + Flat first sets each strategy to **REDUCING** (blocks new entries, but allows reduce-only closes) and then issues a fleet-wide **CLOSE_ALL** through the force_exit lifecycle.
-  - **End state is REDUCING, not HALTED.** New entries are blocked and positions are closing; once every strategy is confirmed **flat**, issue a plain **Halt** to move them to HALTED. The dashboard toast and the endpoint response (`next_step`) remind you of this.
-  - A close that cannot execute (e.g. a venue rejection) does **not** report false success — the force_exit command is flagged `manual_action_required`; verify on the venue and re-issue if needed.
+- `/pause_all` — pause new entries on all monitored strategies.
+- `/resume_all` — resume new entries on all monitored strategies.
+- `/kill_all` — force-exit all open positions and then pause entries on all monitored strategies.
 
-> Before M-CL5 the kill-switch endpoint ignored the mode, so "Halt + Flat" silently behaved as plain Halt and **never closed positions**. If you are on an older deploy, do not rely on the kill switch to flatten — close positions explicitly.
+Ordinary commands stay strategy-scoped:
+
+- `/stop_entries <name>` pauses one strategy.
+- `/resume <name>` resumes one strategy.
+- `ntv3 strategy pause <alias>` pauses one strategy.
+- `ntv3 strategy resume <alias>` resumes one strategy.
+
+Automated safety daemons do not call the user-command handlers. They write explicit per-strategy command rows so each strategy has its own command lifecycle evidence.
 
 ---
 

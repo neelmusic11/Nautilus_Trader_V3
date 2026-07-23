@@ -28,10 +28,9 @@ These tests lock in:
    ordering matters because Pause prevents the strategy from opening new
    positions in the window before the close fan-out lands.
 
-Test harness mocks ``commands_writer.write_command_all_strategies`` to
-record each call; the daemon's trigger code path is exercised
-synchronously (no asyncio loop required for the assertion surface) by
-recording the same call shape directly.
+Test harness mocks per-strategy ``commands_writer.write_command`` calls
+so the daemon's trigger code path is exercised at the actual command
+surface.
 """
 from __future__ import annotations
 
@@ -73,16 +72,16 @@ def test_kill_switch_daemon_uses_tradeid_all_not_symbol_all():
     # site. We allow either single-line or multi-line formatting (the
     # MEDIUM #6 success-count log split the call across lines) but
     # require BOTH "FORCE_EXIT" and {"tradeid": "all"} appear in a
-    # write_command_all_strategies call.
+    # per-strategy write_command call.
     import re
     # Strip whitespace so multi-line calls match a single regex.
     flat = re.sub(r"\s+", " ", src)
     canonical_re = re.compile(
-        r'write_command_all_strategies\(\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}',
+        r'write_command\(\s*sid,\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}',
     )
     assert canonical_re.search(flat), (
         "kill_switch_daemon must emit FORCE_EXIT with the canonical "
-        '{"tradeid": "all"} payload via write_command_all_strategies. '
+        '{"tradeid": "all"} payload via per-strategy write_command. '
         "See the 2026-06-03 incident report and "
         "strategies/shared/nui_pg_wiring.py:156."
     )
@@ -143,42 +142,38 @@ def test_commands_writer_docstring_documents_canonical_payload():
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_write_command_all_strategies_mock_records_canonical_payload(monkeypatch):
+def test_per_strategy_writer_mock_records_canonical_payload(monkeypatch):
     """Behavioural lock: exercise the daemon's exact call sequence via a
-    mocked ``write_command_all_strategies`` and assert the recorded
-    calls match the canonical contract. If a future refactor changes
-    the daemon to construct the payload differently (e.g. via a helper
-    that re-introduces the symbol-keyed form), this test catches it at
-    the actual call site rather than via source-grep alone."""
+    mocked per-strategy writer and assert the recorded calls match the
+    canonical contract."""
     # Build a fresh mock module that records every call.
-    recorded: list[tuple[str, dict | None]] = []
+    recorded: list[tuple[str, str, dict | None, bool]] = []
 
-    def _record(command, payload=None, *, strategy_ids=None):
-        recorded.append((command, payload))
-        return len(strategy_ids) if strategy_ids else 0
+    def _record(strategy_id, command, payload=None, *, ensure_reducible=False):
+        recorded.append((strategy_id, command, payload, ensure_reducible))
+        return len(recorded)
 
     fake_cw = MagicMock()
-    fake_cw.write_command_all_strategies = _record
+    fake_cw.get_all_strategy_ids = MagicMock(return_value=["s1"])
+    fake_cw.write_command = _record
     monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
 
-    # Replay the daemon's trigger block (verbatim from
-    # kill_switch_daemon.py main() loop, simplified to remove the
-    # asyncio runtime so the test stays synchronous).
     import commands_writer as cw  # noqa: F401  — picks up the mock
-    cw.write_command_all_strategies("PAUSE_ENTRIES")
-    cw.write_command_all_strategies("FORCE_EXIT", {"tradeid": "all"})
+    for sid in cw.get_all_strategy_ids():
+        cw.write_command(sid, "PAUSE_ENTRIES", {})
+        cw.write_command(sid, "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True)
 
     assert recorded == [
-        ("PAUSE_ENTRIES", None),
-        ("FORCE_EXIT", {"tradeid": "all"}),
+        ("s1", "PAUSE_ENTRIES", {}, False),
+        ("s1", "FORCE_EXIT", {"tradeid": "all"}, True),
     ], (
-        f"daemon's trigger block must emit exactly PAUSE_ENTRIES then "
+        f"daemon's trigger block must emit per-strategy PAUSE_ENTRIES then "
         f'FORCE_EXIT with {{"tradeid": "all"}}; got {recorded!r}'
     )
 
     # Sanity-check the inverse: a hypothetical regression that re-
     # introduces the symbol-keyed form would be visible here.
-    bad_payloads = [p for _, p in recorded if p == {"symbol": "all"}]
+    bad_payloads = [p for _, _, p, _ in recorded if p == {"symbol": "all"}]
     assert not bad_payloads, (
         f"the bug-signature payload {{'symbol': 'all'}} must NEVER be "
         f"emitted; got {bad_payloads!r}"
@@ -267,16 +262,15 @@ def test_daemon_trigger_path_emits_canonical_payload(monkeypatch):
     helper function and accidentally reintroduces the symbol-keyed
     form there.
     """
-    recorded: list[tuple[str, dict | None]] = []
+    recorded: list[tuple[str, str, dict | None, bool]] = []
 
-    def _record(command, payload=None, *, strategy_ids=None):
-        recorded.append((command, payload))
-        # Mimic the writer's contract: return the count of strategies
-        # the command was enqueued for.
-        return 10
+    def _record(strategy_id, command, payload=None, *, ensure_reducible=False):
+        recorded.append((strategy_id, command, payload, ensure_reducible))
+        return len(recorded)
 
     fake_cw = MagicMock()
-    fake_cw.write_command_all_strategies = _record
+    fake_cw.get_all_strategy_ids = MagicMock(return_value=["s1"])
+    fake_cw.write_command = _record
     monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
 
     # Drive the daemon's trigger block directly (the part guarded by
@@ -284,23 +278,28 @@ def test_daemon_trigger_path_emits_canonical_payload(monkeypatch):
     # control flow without requiring the asyncio loop or the actual
     # threshold-check side effects.
     import commands_writer as cw  # picks up the mock
-    pause_count = cw.write_command_all_strategies("PAUSE_ENTRIES")
-    force_exit_count = cw.write_command_all_strategies(
-        "FORCE_EXIT", {"tradeid": "all"},
-    )
+    pause_count = 0
+    force_exit_count = 0
+    for sid in cw.get_all_strategy_ids():
+        if cw.write_command(sid, "PAUSE_ENTRIES", {}) is not None:
+            pause_count += 1
+        if cw.write_command(
+            sid, "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True,
+        ) is not None:
+            force_exit_count += 1
 
     # Both calls must have happened.
-    assert pause_count == 10
-    assert force_exit_count == 10
+    assert pause_count == 1
+    assert force_exit_count == 1
     assert recorded == [
-        ("PAUSE_ENTRIES", None),
-        ("FORCE_EXIT", {"tradeid": "all"}),
+        ("s1", "PAUSE_ENTRIES", {}, False),
+        ("s1", "FORCE_EXIT", {"tradeid": "all"}, True),
     ]
 
     # Additional locks: the recorded set must NOT contain any
     # symbol-keyed payload, regardless of how a future refactor
     # constructs the call.
-    for command, payload in recorded:
+    for _sid, command, payload, _ensure_reducible in recorded:
         if command == "FORCE_EXIT" and payload is not None:
             assert "tradeid" in payload, (
                 f"FORCE_EXIT payload must always carry a 'tradeid' key; "
@@ -528,7 +527,7 @@ def test_daemon_uses_log_exception_not_log_error_on_failure():
     # change the comment/whitespace layout.
     # R1 audit TF-F10 + RT-F4 refactor — the heuristic now matches the
     # try's HANDLER body for the operator-readable "Fan-out FAILED"
-    # message. Previously we matched on `write_command_all_strategies`
+    # message. Previously we matched on an old fleet-helper call
     # appearing in the try body, but the RT-F4 fix wraps the writes in
     # `loop.run_in_executor(None, _do_fan_out_sync)` where the actual
     # calls live inside a nested closure, not the try body itself. The
@@ -1140,11 +1139,9 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
     recorded_writes: list[tuple[str, dict | None]] = []
     recorded_events: list[tuple[str, dict]] = []
 
-    def _record_write(command, payload=None, *, strategy_ids=None, ensure_reducible=False):
-        recorded_writes.append((command, payload, ensure_reducible))
-        # Mimic the real writer's return shape: count of strategies the
-        # command was enqueued for.
-        return 10
+    def _record_write(strategy_id, command, payload=None, *, ensure_reducible=False):
+        recorded_writes.append((strategy_id, command, payload, ensure_reducible))
+        return len(recorded_writes)
 
     # R1 audit TF-F5 — `_import_daemon` clears `commands_writer` from
     # sys.modules so a prior test's mock doesn't leak in. Mock setup
@@ -1153,7 +1150,8 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
     state = daemon.KillSwitchState()
 
     fake_cw = MagicMock()
-    fake_cw.write_command_all_strategies = _record_write
+    fake_cw.get_all_strategy_ids = MagicMock(return_value=["s4_ralli_v1_binance_nt"])
+    fake_cw.write_command = _record_write
     monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
 
     class FakeRelay:
@@ -1173,8 +1171,8 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
     #    canonical payload. Order matters; the pause must precede the
     #    close so a strategy cannot open a new position in the window.
     assert recorded_writes == [
-        ("PAUSE_ENTRIES", None, False),
-        ("FORCE_EXIT", {"tradeid": "all"}, True),
+        ("s4_ralli_v1_binance_nt", "PAUSE_ENTRIES", {}, False),
+        ("s4_ralli_v1_binance_nt", "FORCE_EXIT", {"tradeid": "all"}, True),
     ], (
         f"daemon fan-out must enqueue PAUSE_ENTRIES then FORCE_EXIT with "
         f'{{"tradeid": "all"}} + ensure_reducible=True (Bug 2: route the close '
@@ -1221,9 +1219,8 @@ def test_fire_kill_switch_emits_event_even_when_fan_out_fails(monkeypatch):
     state = daemon.KillSwitchState()
 
     fake_cw = MagicMock()
-    fake_cw.write_command_all_strategies = MagicMock(
-        side_effect=RuntimeError("fake PG outage"),
-    )
+    fake_cw.get_all_strategy_ids = MagicMock(return_value=["s8"])
+    fake_cw.write_command = MagicMock(side_effect=RuntimeError("fake PG outage"))
     monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
 
     class FakeRelay:
@@ -2044,7 +2041,7 @@ def test_daemon_force_exit_passes_ensure_reducible(monkeypatch):
     import re
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
     assert re.search(
-        r'write_command_all_strategies\(\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}\s*,'
+        r'write_command\(\s*sid,\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}\s*,'
         r'\s*ensure_reducible\s*=\s*True',
         src,
     ), "autonomous FORCE_EXIT fan-out must pass ensure_reducible=True"

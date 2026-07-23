@@ -234,7 +234,7 @@ function ReconChip({ state, detail, compact=false }){
 
 
 // ===== Topbar =====
-function Topbar({route, setRoute, theme, setTheme, killArmed, setKillArmed, onKill, onFlat, onNotif, mobileNav, setMobileNav, unreadCount}){
+function Topbar({route, setRoute, theme, setTheme, killArmed, onKill, onDisarm, onFlat, onNotif, mobileNav, setMobileNav, unreadCount}){
   const tabs = [
     {id:"portfolio", label:"Portfolio"},
     {id:"logs",      label:"Logs & Reports"},
@@ -273,7 +273,7 @@ function Topbar({route, setRoute, theme, setTheme, killArmed, setKillArmed, onKi
         <span className="pill">KILL ARMED</span>
         <span>All entries paused across {(NTStore.strategies||[]).length} strategies. Open positions retained. Flat-now requires second confirmation.</span>
         <span style={{flex:1}}/>
-        <button className="btn sm ghost" onClick={()=>{ setKillArmed(false); if(window.NTBus) NTBus.resetKillSwitch(); }}>Disarm</button>
+        <button className="btn sm ghost" onClick={onDisarm}>Disarm</button>
         <button className="btn sm danger" onClick={onFlat}>Flat now</button>
       </div>
     )}
@@ -2785,7 +2785,7 @@ function App(){
   const doConfirm = (action) => { setPending(null); _dispatchAction(action); };
 
   const handleKill = () => {
-    if (killArmed) { setKillArmed(false); return; }
+    if (killArmed) { handleDisarm(); return; }
     // DP-02: kill-switch picker — operator chooses halt-only or halt+flat before typing KILL.
     setPending({
       title:"Arm kill switch", scope:"All strategies", severity:"high",
@@ -2820,6 +2820,17 @@ function App(){
       confirmWord:"FLAT", confirmLabel:"Flatten all",
     });
   };
+  const handleDisarm = () => {
+    setPending({
+      title:"Reset kill switch",
+      scope:"All strategies",
+      severity:"high",
+      description:"Resume all strategies from kill-switch state. This is a systemwide user command and will only execute after typed confirmation.",
+      effects:["All strategies → ACTIVE","kill_switch → false in nui_metadata"],
+      confirmWord:"RESUME ALL",
+      confirmLabel:"Resume all",
+    });
+  };
   const onConfirmWrapped = (a) => { if (a.__onConfirm) a.__onConfirm(); doConfirm(a); };
 
   const root = route.split(":")[0];
@@ -2827,7 +2838,7 @@ function App(){
 
   return (<>
     <Topbar route={route} setRoute={setRoute} theme={theme} setTheme={setTheme}
-      killArmed={killArmed} setKillArmed={setKillArmed} onKill={handleKill} onFlat={handleFlat}
+      killArmed={killArmed} onKill={handleKill} onDisarm={handleDisarm} onFlat={handleFlat}
       onNotif={()=>setNotif(true)} mobileNav={mobileNav} setMobileNav={setMobileNav}
       unreadCount={unreadCount}/>
     <main className="v2-main">

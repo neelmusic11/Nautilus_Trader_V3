@@ -10,14 +10,16 @@ Triggers when ANY of:
   - consecutive_losses >= 5  (closed trades per strategy)
 
 On trigger:
-  1. Writes PAUSE_ENTRIES + FORCE_EXIT ALL commands to NautilusUI DB for all strategies
+  1. Writes explicit per-strategy PAUSE_ENTRIES + FORCE_EXIT commands
+     to NautilusUI DB
   2. Fires KILL_SWITCH_TRIGGERED event through relay (→ Telegram)
-  3. Activates 1h cooldown (operator must /resume with Yes/No confirm to unblock)
+  3. Activates 1h cooldown (operator must use confirmed /resume_all to unblock)
 
 Cooldown:
   - After trigger, the kill switch daemon does NOT re-fire for COOLDOWN_SECONDS (3600s)
-  - During cooldown, the RESUME command clears the paused flag in each strategy
-  - The relay's /resume command checks cooldown_until before allowing resume
+  - During cooldown, /resume <name> can resume one strategy, but does not
+    clear the systemwide cooldown
+  - The relay's confirmed /resume_all clears the systemwide cooldown
 """
 from __future__ import annotations
 
@@ -202,38 +204,29 @@ async def _fire_kill_switch(
     """
     # ── Trigger ──────────────────────────────────────────────────────────────
     state.trigger(trigger_reason)
-    log.warning("[kill_switch] ACTION: issuing PAUSE_ENTRIES + FORCE_EXIT ALL")
+    log.warning(
+        "[kill_switch] ACTION: issuing per-strategy PAUSE_ENTRIES + FORCE_EXIT"
+    )
 
-    # R1 audit RT-F4 — `cw.write_command_all_strategies` opens N short-
-    # lived `psycopg2.connect(connect_timeout=5)` per strategy (= 20
-    # connect+INSERT+close round-trips for a 10-strategy fleet). Inline
-    # in the asyncio loop it stalls every other relay task during the
-    # fan-out window (Telegram bot poller, margin/stats/daily-summary,
-    # auto-remediation). Offload to the default executor so the loop
-    # keeps servicing those tasks. The fan-out itself is independent
-    # of asyncio state, so this is safe.
+    # Keep the automatic safety path distinct from explicit user commands
+    # such as /pause_all and /kill_all. The daemon enumerates strategy ids and
+    # writes one pause + close command per strategy, preserving per-strategy
+    # command evidence without invoking a user-facing fleet command helper.
     def _do_fan_out_sync() -> tuple[int, int]:
         import commands_writer as cw
-        pause = cw.write_command_all_strategies("PAUSE_ENTRIES")
-        # FORCE_EXIT canonical payload: {"tradeid": "all"} per
-        # strategies/shared/nui_pg_wiring.py:_build_force_exit_callback
-        # and nt_data.js:1106 (dashboard's manual Force-Exit button).
-        # Sending `{"symbol": "all"}` was historically tolerated by some
-        # custom callbacks (NS4DCA, AT-V11, S1-VD-*, S7) but produced
-        # `"missing tradeid"` refusals on every strategy that uses the
-        # default callback (S2, S3, S4, S5, S8) — see the 2026-06-03
-        # incident report. The canonical form is now the only form.
-        # Bug 2 fix (2026-06-21): route the autonomous close through the SAME
-        # canonical force_exit lifecycle the dashboard uses (write_command
-        # normalizes FORCE_EXIT→force_exit + stamps lifecycle_state/NOTIFY so the
-        # strategy's Phase-15 bridge picks it up and actually closes — the old
-        # path left the close un-executed). `ensure_reducible=True` moves a
-        # paused/HALTED strategy to REDUCING first so the reduce-only close is
-        # not denied (M-CL5). This is the trusted autonomous-safety call site —
-        # the only place that may set the flag.
-        force_exit = cw.write_command_all_strategies(
-            "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True,
-        )
+        targets = cw.get_all_strategy_ids()
+        pause = 0
+        force_exit = 0
+        for sid in targets:
+            if cw.write_command(sid, "PAUSE_ENTRIES", {}) is not None:
+                pause += 1
+            # FORCE_EXIT canonical payload: {"tradeid": "all"} per the shared
+            # strategy callback contract. `ensure_reducible=True` is reserved
+            # for this trusted autonomous-safety path.
+            if cw.write_command(
+                sid, "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True,
+            ) is not None:
+                force_exit += 1
         return pause, force_exit
 
     try:

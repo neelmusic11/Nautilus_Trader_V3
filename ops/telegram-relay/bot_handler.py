@@ -22,7 +22,8 @@ Commands:
     /profit [N], /performance, /daily [N], /weekly [N], /monthly [N], /stats
 
   Action (Yes/No inline confirm):
-    /kill_all, /kill [alias], /stop_entries [alias], /resume,
+    /kill_all, /kill [alias], /stop_entries <alias>, /pause_all,
+    /resume <alias>, /resume_all,
     /force_exit [sym|all], /cancel_open_order [sym],
     /reload_config, /set <param> <value>,
     /blacklist <sym>, /blacklist_delete <sym>, /marketdir [dir],
@@ -307,6 +308,8 @@ class BotHandler:
                 await self._cmd_docker_action(chat_id, "start", target)
         elif cmd == "/pause_all":
             await self._cmd_pause_all(chat_id)
+        elif cmd == "/resume_all":
+            await self._cmd_resume_all(chat_id)
         elif cmd == "/auto_off":
             await self._cmd_auto_toggle(chat_id, enabled=False)
         elif cmd == "/auto_on":
@@ -336,12 +339,21 @@ class BotHandler:
                 return True
 
             if cmd in ("/stop_entries", "/stopentry"):
-                scope = args[0].lower() if args else "all"
-                await self._cmd_stop_entries(chat_id, scope)
+                if not args:
+                    self._send(chat_id, "Usage: /stop_entries <name>\nUse /pause_all for an explicit confirmed fleet pause.")
+                else:
+                    await self._cmd_stop_entries(chat_id, args[0].lower())
                 return True
 
             if cmd == "/resume":
-                await self._cmd_resume(chat_id)
+                if not args:
+                    self._send(chat_id, "Usage: /resume <name>\nUse /resume_all for an explicit confirmed fleet resume.")
+                else:
+                    await self._cmd_resume(chat_id, args[0].lower())
+                return True
+
+            if cmd == "/resume_all":
+                await self._cmd_resume_all(chat_id)
                 return True
 
             if cmd in ("/mute", "/mute_warn", "/mute_info"):
@@ -634,9 +646,11 @@ class BotHandler:
             "/version — Image digests · /locks — Pair locks\n"
             "/show_config [id] — Current config\n\n"
             "<b>[WARN] Actions</b> (Yes/No confirm)\n"
-            "/stop_entries [name] — Pause new entries\n"
-            "/resume — Resume entries\n"
-            "/kill_all — Close all + halt all\n"
+            "/stop_entries &lt;name&gt; — Pause new entries for one strategy\n"
+            "/pause_all — Pause entries on all strategies (confirmed)\n"
+            "/resume &lt;name&gt; — Resume entries for one strategy\n"
+            "/resume_all — Resume entries on all strategies (confirmed)\n"
+            "/kill_all — Close all + pause all (confirmed)\n"
             "/kill &lt;name&gt; — Halt one strategy\n"
             "/force_exit [sym|all] — Close position(s)\n"
             "/cancel_open_order &lt;sym&gt; — Cancel pending\n"
@@ -650,7 +664,6 @@ class BotHandler:
             "/restart &lt;name&gt; — Graceful restart (--force for immediate)\n"
             "/stop &lt;name&gt; — Stop a container\n"
             "/startc &lt;name&gt; — Start a stopped container\n"
-            "/pause_all — Pause entries on all strategies\n"
             "/auto_off · /auto_on — Toggle auto-remediation\n\n"
             "<b>Alerts</b>\n"
             "/mute [minutes] · /mute_warn · /mute_info\n"
@@ -1448,7 +1461,7 @@ class BotHandler:
                 f"This will <b>close all {n} open positions</b> and <b>pause entries</b> "
                 f"on all strategies.\n\n"
                 f"Positions: {_html.escape(syms) or 'none'}\n\n"
-                f"Strategies keep running — use /resume to re-enable entries."
+                f"Strategies keep running — use /resume <name> for one strategy or /resume_all for confirmed fleet resume."
             ),
             fn=lambda: self._do_kill(chat_id, scope="all"),
             key_prefix="kill_all",
@@ -1525,16 +1538,19 @@ class BotHandler:
         self._send(chat_id,
             f"[OFF] <b>Kill {scope.upper()} executed</b>\n"
             f"force_exit all + pause issued to {len(targets)} strategies.\n"
-            f"Use /resume to re-enable entries."
+            f"Use /resume <name> for one strategy or /resume_all for confirmed fleet resume."
         )
 
     async def _cmd_stop_entries(self, chat_id: str, scope: str) -> None:
         import queries as _q
         monitored = getattr(self._relay, "_monitored_containers", {})
-        if scope in ("s6", "s7"):
-            targets = [sid for sid in monitored.values() if scope in sid.lower()]
-        else:
-            targets = list(monitored.values())
+        targets = [sid for sid in monitored.values() if scope in sid.lower()]
+        if not targets:
+            resolved = _q.find_strategy_by_alias(scope)
+            targets = [resolved] if resolved else []
+        if not targets:
+            self._send(chat_id, f"[WARN] No strategy matching <code>{_html.escape(scope)}</code>.")
+            return
 
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
@@ -1548,12 +1564,11 @@ class BotHandler:
             return
 
         n = len(targets)
-        target_str = scope.upper() if scope in ("s6", "s7") else "all"
         await self._cmd_confirm(
             chat_id,
-            title=f"Stop Entries — {target_str}",
+            title=f"Stop Entries — {scope.upper()}",
             description=(
-                f"Will pause new entries on <b>{n} {target_str} strategies</b>.\n"
+                f"Will pause new entries on <b>{n} matching strategy</b>.\n"
                 f"Open positions and exits continue normally."
             ),
             fn=lambda: self._do_stop_entries(chat_id, targets),
@@ -1573,9 +1588,9 @@ class BotHandler:
             )
         self._send(chat_id,
             f"pause issued to {len(targets)} strategies.\n"
-            f"Use /resume to re-enable.")
+            f"Use /resume <name> to re-enable.")
 
-    async def _cmd_resume(self, chat_id: str) -> None:
+    async def _cmd_resume(self, chat_id: str, scope: str) -> None:
         import queries as _q
         # Check kill switch cooldown
         ks_state = getattr(self._relay, "_kill_switch_state", None)
@@ -1587,7 +1602,13 @@ class BotHandler:
             )
 
         monitored = getattr(self._relay, "_monitored_containers", {})
-        targets = list(monitored.values())
+        targets = [sid for sid in monitored.values() if scope in sid.lower()]
+        if not targets:
+            resolved = _q.find_strategy_by_alias(scope)
+            targets = [resolved] if resolved else []
+        if not targets:
+            self._send(chat_id, f"[WARN] No strategy matching <code>{_html.escape(scope)}</code>.")
+            return
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
             short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
@@ -1602,27 +1623,63 @@ class BotHandler:
         n = len(targets)
         await self._cmd_confirm(
             chat_id,
-            title="Resume Entries",
+            title=f"Resume Entries — {scope.upper()}",
             description=(
-                f"Will re-enable new entries on all {n} strategies.{cooldown_msg}"
+                f"Will re-enable new entries on <b>{n} matching strategy</b>.{cooldown_msg}"
             ),
-            fn=lambda: self._do_resume(chat_id, ks_state),
+            fn=lambda: self._do_resume(
+                chat_id, targets, ks_state, clear_kill_cooldown=False,
+            ),
             key_prefix="resume",
         )
 
-    async def _do_resume(self, chat_id: str, ks_state) -> None:
+    async def _do_resume(
+        self, chat_id: str, targets: list[str], ks_state, *,
+        clear_kill_cooldown: bool,
+    ) -> None:
         import commands_writer as _cw
-        monitored = getattr(self._relay, "_monitored_containers", {})
-        targets = list(monitored.values())
-        count = _cw.write_command_all_strategies("resume", strategy_ids=targets)
-        if targets and count != len(targets):
+        failures: list[str] = []
+        for sid in targets:
+            if _cw.write_command(sid, "resume", {}) is None:
+                failures.append(sid)
+        if failures:
+            short = ", ".join(failures[:6]) + (" ..." if len(failures) > 6 else "")
             raise CommandEnqueueError(
-                f"Failed to enqueue resume for {len(targets)-count}/{len(targets)} strategies"
+                f"Failed to enqueue resume for {len(failures)}/{len(targets)} strategy(ies): {short}"
             )
-        if ks_state:
+        if ks_state and clear_kill_cooldown:
             ks_state.clear_cooldown()
         self._send(chat_id,
-            f"resume issued to {count} strategies. Entries re-enabled.")
+            f"resume issued to {len(targets)} strategy(ies). Entries re-enabled.")
+
+    async def _cmd_resume_all(self, chat_id: str) -> None:
+        import queries as _q
+        monitored = getattr(self._relay, "_monitored_containers", {})
+        targets = list(monitored.values())
+        unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
+        if unsupported:
+            short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
+            self._send(
+                chat_id,
+                "[FAIL] Unsupported: resume_all is not enabled for one or more strategies.\n"
+                "Missing capability: <code>cap_pause_entries=true</code>\n"
+                f"Unsupported: <code>{_html.escape(short) or 'unknown'}</code>",
+            )
+            return
+
+        ks_state = getattr(self._relay, "_kill_switch_state", None)
+        await self._cmd_confirm(
+            chat_id,
+            title="Resume All Entries",
+            description=(
+                f"Will re-enable new entries on <b>all {len(targets)} strategies</b>.\n"
+                "This is a systemwide user command and will only execute after this confirmation."
+            ),
+            fn=lambda: self._do_resume(
+                chat_id, targets, ks_state, clear_kill_cooldown=True,
+            ),
+            key_prefix="resume_all",
+        )
 
     async def _cmd_mute(self, chat_id: str, level: str, duration: int) -> None:
         mute = getattr(self._relay, "_mute_state", None)

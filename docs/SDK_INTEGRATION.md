@@ -390,12 +390,13 @@ You can extend command handling in `_on_manager_command()` for custom actions.
 ### Capability flags (3.1.0+)
 
 Strategies advertise which dashboard actions they actually implement so the
-UI can hide buttons that would 409. Set capability flags in metadata at
-strategy startup:
+UI can hide buttons that would 409. `cap_pause_entries=true` is now advertised
+by `NautilusUIClient.set_actor_ref()` for every SDK-managed strategy because
+pause/resume are standard commands. Set optional capability flags in metadata
+at strategy startup:
 
 ```python
 self.set_metadata("cap_force_exit_all", "true")
-self.set_metadata("cap_pause_entries", "true")
 self.set_metadata("cap_reset_halt", "true")
 self.set_metadata("cap_modify_stop", "false")  # if you don't ship a handler
 ```

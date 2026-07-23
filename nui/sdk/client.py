@@ -1591,9 +1591,9 @@ class NautilusUIClient:
         limit-priced reduce/resubmit should call set_command_callback(...) BEFORE
         set_actor_ref() so their custom logic wins, OR after to override.
 
-        Capability flags (cap_force_exit_all, cap_reduce_position,
-        cap_resubmit_order) are advertised so the dashboard enables the
-        corresponding row actions.
+        Capability flags (cap_force_exit_all, cap_pause_entries,
+        cap_reduce_position, cap_resubmit_order) are advertised so the
+        dashboard enables the corresponding row actions.
         """
         self._actor = actor
 
@@ -1615,6 +1615,7 @@ class NautilusUIClient:
 
         try:
             self.set_metadata("cap_force_exit_all", "true")
+            self.set_metadata("cap_pause_entries", "true")
             self.set_metadata("cap_resubmit_order", "true")
             self.set_metadata(
                 "cap_reduce_position",

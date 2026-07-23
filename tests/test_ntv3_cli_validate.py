@@ -18,26 +18,28 @@ from ntv3.cli import main
 from ntv3.strategy import validate as validate_mod
 from nui.sdk.strategy_checks import CheckResult
 
-# A real production alias with all 5 checks currently green. (BP-004 retired
-# S2, so the former s2-zvwap-strategy alias no longer resolves — use a live one.)
-_GOOD_ALIAS = "s5-elliot-v5ho-30m"
+# A real tracked production alias with all checks currently green. Ignored
+# operator overlays may exist in a live checkout but are absent in clean
+# worktrees, so use the committed ns4dca overlay for reproducible tests.
+_GOOD_ALIAS = "ns4dca-ctl"
 
 
 def test_validate_passing_alias_exits_zero(capsys):
     rc = main(["strategy", "validate", _GOOD_ALIAS])
     out = capsys.readouterr().out
     assert rc == 0
-    # All five checks are named in the output. (BP-004 removed the former check #5
+    # All six checks are named in the output. (BP-004 removed the former check #5
     # "mixin signature snapshot" — the v1 mixins were retired.)
     for name in (
         "gate uniformity",
         "strategy_id derivation",
         "MRO snapshot",
         "forbid_unknown_fields",
+        "pause/resume capability",
         "DSN-loader uniqueness",
     ):
         assert name in out, f"check '{name}' missing from output"
-    assert "All 5 checks passed" in out
+    assert "All 6 checks passed" in out
 
 
 def test_validate_fleet_checks_are_labeled(capsys):
@@ -46,7 +48,7 @@ def test_validate_fleet_checks_are_labeled(capsys):
     # The single fleet-wide invariant (DSN-loader uniqueness) is labelled so the
     # operator understands a failure there is not specific to the strategy.
     # (BP-004 removed the mixin-signature fleet check, leaving one.)
-    assert out.count("(fleet-wide)") == 1
+    assert out.count("(fleet-wide)") == 2
     # L1: the fleet check actually ran against real fleet data (not a no-op) —
     # assert its real result summary, not just the scope label.
     assert "PG services provision the DSN" in out
@@ -75,7 +77,7 @@ def test_validate_failed_check_exits_one(capsys, monkeypatch):
     assert rc == 1
     assert "FAIL  gate uniformity" in out
     assert "missing: ['g1_enabled']" in out
-    assert "1 of 5 checks failed" in out
+    assert "1 of 6 checks failed" in out
     # M2: a single failure must not short-circuit — the remaining checks still
     # run and render their PASS lines.
     assert "PASS  strategy_id derivation" in out
@@ -97,7 +99,7 @@ def test_validate_multiple_failures_counts_correctly(capsys, monkeypatch):
     assert rc == 1
     assert "FAIL  gate uniformity" in out
     assert "FAIL  MRO snapshot" in out
-    assert "2 of 5 checks failed" in out
+    assert "2 of 6 checks failed" in out
 
 
 def test_validate_check_raising_is_reported_not_crash(capsys, monkeypatch):
@@ -122,10 +124,11 @@ def test_validate_all_checks_passing_returns_zero_even_if_patched(capsys, monkey
         "check_strategy_id_agreement",
         "check_canonical_mro",
         "check_forbid_unknown_fields",
+        "check_pause_resume_capability",
     ):
         monkeypatch.setattr(validate_mod, fn, lambda *a, **k: ok)
     monkeypatch.setattr(validate_mod, "check_dsn_provisioning",
                         lambda *a, **k: CheckResult("d", "fleet", True, "ok"))
     rc = main(["strategy", "validate", _GOOD_ALIAS])
     assert rc == 0
-    assert "All 5 checks passed" in capsys.readouterr().out
+    assert "All 6 checks passed" in capsys.readouterr().out

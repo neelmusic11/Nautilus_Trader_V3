@@ -181,7 +181,7 @@ def _build_daily_summary(relay) -> str:
         lines.append(
             f"  [OFF] Kill switch ACTIVE — {remaining_m}m remaining\n"
             f"     Trigger: {html.escape(ks.last_trigger)}\n"
-            f"     Use /resume to clear"
+            f"     Use /resume <name> or confirmed /resume_all after review"
         )
     else:
         triggered_note = f" (fired {ks.triggered_count}x)" if ks and ks.triggered_count else ""

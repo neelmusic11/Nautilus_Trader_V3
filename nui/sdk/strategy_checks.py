@@ -1,4 +1,4 @@
-"""nui.sdk.strategy_checks — the 5 strategy authoring checks, as reusable functions.
+"""nui.sdk.strategy_checks — strategy authoring checks, as reusable functions.
 
 Single source of truth for the LD-18 strategy authoring/validation checks
 (canonical plan §5.1.2, B.1.T2.b). Both the NT-V3 CI gates
@@ -6,8 +6,9 @@ Single source of truth for the LD-18 strategy authoring/validation checks
 these functions, so the operator gets the same feedback locally that CI gives
 at merge time.
 
-The 5 checks (canonical plan §5.1.2; BP-004 retired the former check #5
-"mixin signature snapshot" when the v1 mixins were retired to /retired):
+The 6 checks (canonical plan §5.1.2 plus the universal pause/resume capability
+contract; BP-004 retired the former mixin-signature check when the v1 mixins
+were retired to /retired):
 
 ==  ============================  ============  =====================================================
 #   Check                         Scope         What it asserts
@@ -16,13 +17,14 @@ The 5 checks (canonical plan §5.1.2; BP-004 retired the former check #5
 2   strategy_id derivation        alias-scoped  strategy_id agrees across the 4 in-tree sources
 3   MRO snapshot                  alias-scoped  strategy is a composed-service migration (no v1 mixin)
 4   forbid_unknown_fields         alias-scoped  the Config sets ``forbid_unknown_fields=True``
-5   DSN-loader uniqueness         fleet-wide    every PG service provisions the DSN uniformly
+5   pause/resume capability       fleet-wide    the SDK supports and advertises pause/resume universally
+6   DSN-loader uniqueness         fleet-wide    every PG service provisions the DSN uniformly
 ==  ============================  ============  =====================================================
 
-Check 5 is a **fleet-wide invariant** — it validates shared infrastructure, not
-one strategy. ``ntv3 strategy validate <alias>`` runs it too, but labels it as
-fleet-wide in its output so the operator understands a failure there is not
-specific to the strategy being authored.
+Checks 5 and 6 are **fleet-wide invariants** — they validate shared
+infrastructure, not one strategy. ``ntv3 strategy validate <alias>`` runs them
+too, but labels them as fleet-wide in its output so the operator understands a
+failure there is not specific to the strategy being authored.
 
 Design notes
 ============
@@ -36,8 +38,9 @@ Design notes
   shared-mixin class set, the DSN provisioning targets) live here so the gate
   and the CLI never drift apart.
 
-Citation: canonical plan §5.1.2 (B1.T2 — the LD-18-aligned checks; BP-004 took
-the count from 6 → 5 by retiring the mixin-signature check).
+Citation: canonical plan §5.1.2 (B1.T2 — the LD-18-aligned checks; BP-004
+retired the mixin-signature check; NT-V3 pause/resume now adds the universal
+capability check).
 """
 from __future__ import annotations
 
@@ -320,7 +323,7 @@ def extract_dataclass_strategy_id(
 
 
 # --------------------------------------------------------------------------- #
-# The 5 checks                                                                 #
+# The checks                                                                   #
 # --------------------------------------------------------------------------- #
 
 
@@ -483,6 +486,33 @@ def check_forbid_unknown_fields(config_cls: type) -> CheckResult:
             "YAML key would otherwise be silently dropped instead of failing "
             "boot loudly with the offending key named.",
         ),
+    )
+
+
+def check_pause_resume_capability(
+    sdk_client_file: Path = NT_V3_ROOT_DEFAULT / "nui" / "sdk" / "client.py",
+) -> CheckResult:
+    """Check #5 — the SDK supplies pause/resume for every managed strategy."""
+    name = "pause/resume capability"
+    if not sdk_client_file.exists():
+        return CheckResult(name, "fleet", False, f"SDK client not found: {sdk_client_file}")
+    src = sdk_client_file.read_text()
+    problems: list[str] = []
+    if 'if command == "pause":' not in src:
+        problems.append("  NautilusUIClient._execute_standard_command lacks pause handling")
+    if 'if command == "resume":' not in src:
+        problems.append("  NautilusUIClient._execute_standard_command lacks resume handling")
+    if 'self.set_metadata("cap_pause_entries", "true")' not in src:
+        problems.append("  NautilusUIClient.set_actor_ref must advertise cap_pause_entries=true")
+    if problems:
+        return CheckResult(
+            name, "fleet", False,
+            "standard pause/resume support is incomplete",
+            tuple(problems),
+        )
+    return CheckResult(
+        name, "fleet", True,
+        "SDK standard commands advertise and handle pause/resume",
     )
 
 

@@ -762,7 +762,7 @@ def _fmt_kill_switch_triggered(d: dict) -> str:
         f"[OFF] <b>AUTO KILL SWITCH — {name}</b>\n"
         f"Reason: {reason}\n"
         f"All positions closed. New entries halted.\n"
-        f"Cooldown: {mins} min — use /resume to restart."
+        f"Cooldown: {mins} min — use /resume <name> or confirmed /resume_all after review."
         + _suggest("/diagnose then review /pnl 1")
     )
 

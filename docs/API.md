@@ -157,8 +157,10 @@ Authorization: Bearer <token>
 ]
 ```
 
-`caps` (3.1.0+) — per-strategy capability flags. The dashboard hides UI
-buttons whose corresponding flag is `false`.
+`caps` (3.1.0+) — per-strategy capability flags. `cap_pause_entries` is
+universal for runnable SDK-managed strategies and should be `true`; the
+dashboard hides other optional action buttons whose corresponding flag is
+`false`.
 
 `logic_summary` (3.1.0+) — short algorithmic blurb sourced from
 `metadata.logic_summary` or, if absent, the `db._STRATEGY_LOGIC_DEFAULTS`

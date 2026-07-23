@@ -27,6 +27,7 @@ needing a live PG. They cover:
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 from unittest.mock import MagicMock
 
@@ -125,7 +126,7 @@ def test_persist_paused_writes_one_to_metadata():
     assert params[0] == "test-strat-001"
     assert params[1] == "paused"
     assert params[2] == "1"
-    assert isinstance(params[3], float)  # epoch ts
+    assert isinstance(params[3], datetime)  # timestamptz bind
     assert conn.commits == 1
 
 
@@ -140,6 +141,22 @@ def test_persist_unpaused_writes_zero_to_metadata():
     sql, params = conn.executes[0]
     assert params[2] == "0"
     assert conn.commits == 1
+
+
+def test_set_actor_ref_advertises_pause_capability_by_default():
+    """Every SDK-managed strategy supports standard pause/resume commands, so
+    the capability must be advertised without each strategy hand-setting it."""
+    conn = _FakeConn()
+    client = _make_client(conn)
+
+    client.set_actor_ref(object())
+
+    cap_writes = [
+        params for _sql, params in conn.executes
+        if len(params) >= 3 and params[1] == "cap_pause_entries"
+    ]
+    assert cap_writes, "set_actor_ref must advertise cap_pause_entries=true"
+    assert cap_writes[-1][2] == "true"
 
 
 def test_persist_paused_db_failure_retries_then_returns_false(caplog):

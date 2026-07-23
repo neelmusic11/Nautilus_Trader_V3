@@ -187,8 +187,8 @@ def write_command(
     except Exception as exc:
         # T-P2-09: the command_log "failed" breadcrumb was dropped with the table;
         # this warning is the retained record for a total nui_commands-write failure
-        # — it carries strategy_id so a write_command_all_strategies fan-out failure
-        # still identifies which strategy's write failed.
+        # — it carries strategy_id so fan-out callers can identify which
+        # strategy's write failed.
         log.warning(
             f"[cmd_writer] Failed to write command {command!r} for "
             f"{strategy_id!r}: {exc}"
@@ -218,6 +218,11 @@ def write_command_all_strategies(
         if write_command(sid, command, payload, ensure_reducible=ensure_reducible) is not None:
             count += 1
     return count
+
+
+def get_all_strategy_ids() -> list[str]:
+    """Return all registered strategy IDs from V3's strategies table."""
+    return _get_all_strategy_ids()
 
 
 def _get_all_strategy_ids() -> list[str]:
