@@ -10,10 +10,10 @@ Triggers when ANY of:
   - consecutive_losses >= 5  (closed trades per strategy)
 
 On trigger:
-  1. Writes explicit per-strategy PAUSE_ENTRIES + FORCE_EXIT commands
-     to NautilusUI DB
-  2. Fires KILL_SWITCH_TRIGGERED event through relay (→ Telegram)
-  3. Activates 1h cooldown (operator must use confirmed /resume_all to unblock)
+  1. Does NOT enqueue trading commands automatically.
+  2. Fires KILL_SWITCH_TRIGGERED event through relay (→ Telegram), instructing
+     the operator to use confirmed /pause_all or /kill_all.
+  3. Activates 1h alert cooldown so the daemon does not spam the operator.
 
 Cooldown:
   - After trigger, the kill switch daemon does NOT re-fire for COOLDOWN_SECONDS (3600s)
@@ -181,76 +181,29 @@ async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:
 async def _fire_kill_switch(
     relay, state: KillSwitchState, trigger_reason: str,
 ) -> None:
-    """Execute the kill-switch trigger fan-out.
+    """Execute the kill-switch threshold alert.
 
     Behaviour:
       1. Mark the state as triggered (starts the cooldown clock).
-      2. Enqueue PAUSE_ENTRIES then FORCE_EXIT (close-all) for every
-         strategy. Order matters: PAUSE_ENTRIES prevents new positions
-         opening in the window between the trip and the close fan-out
-         landing.
-      3. Emit the KILL_SWITCH_TRIGGERED event so the relay routes a
+      2. Emit the KILL_SWITCH_TRIGGERED event so the relay routes a
          Telegram alert to the operator.
 
     Exposed as a standalone async function (instead of inline inside
-    ``run_kill_switch_daemon``) so the breach→fan-out wiring can be
-    exercised in tests without driving the polling loop. The function
-    never raises: the fan-out write failure path is caught and logged
-    with traceback so the surrounding daemon loop keeps running through
-    the cooldown window.
+    ``run_kill_switch_daemon``) so the breach→operator-alert wiring can be
+    exercised in tests without driving the polling loop. The function never
+    raises: Telegram notification failures are caught and logged so the
+    surrounding daemon loop keeps running through the cooldown window.
 
     Closes NT-V3 #46 — the integration-test gap that left the
-    breach→fan-out wiring untested.
+    breach→alert wiring untested.
     """
     # ── Trigger ──────────────────────────────────────────────────────────────
     state.trigger(trigger_reason)
     log.warning(
-        "[kill_switch] ACTION: issuing per-strategy PAUSE_ENTRIES + FORCE_EXIT"
+        "[kill_switch] ACTION REQUIRED: threshold breached; no automatic "
+        "pause/force-exit commands were enqueued. Awaiting explicit operator "
+        "confirmation via /pause_all or /kill_all."
     )
-
-    # Keep the automatic safety path distinct from explicit user commands
-    # such as /pause_all and /kill_all. The daemon enumerates strategy ids and
-    # writes one pause + close command per strategy, preserving per-strategy
-    # command evidence without invoking a user-facing fleet command helper.
-    def _do_fan_out_sync() -> tuple[int, int]:
-        import commands_writer as cw
-        targets = cw.get_all_strategy_ids()
-        pause = 0
-        force_exit = 0
-        for sid in targets:
-            if cw.write_command(sid, "PAUSE_ENTRIES", {}) is not None:
-                pause += 1
-            # FORCE_EXIT canonical payload: {"tradeid": "all"} per the shared
-            # strategy callback contract. `ensure_reducible=True` is reserved
-            # for this trusted autonomous-safety path.
-            if cw.write_command(
-                sid, "FORCE_EXIT", {"tradeid": "all"}, ensure_reducible=True,
-            ) is not None:
-                force_exit += 1
-        return pause, force_exit
-
-    try:
-        loop = asyncio.get_running_loop()
-        pause_count, force_exit_count = await loop.run_in_executor(
-            None, _do_fan_out_sync,
-        )
-        log.warning(
-            "[kill_switch] Fan-out complete. PAUSE_ENTRIES enqueued for "
-            "%s strategies; FORCE_EXIT (close-all) enqueued for %s "
-            "strategies. Each strategy's runtime poller will pick the "
-            "commands up within one poll interval (default 1800s).",
-            pause_count, force_exit_count,
-        )
-    except Exception:
-        # `log.exception` auto-attaches the full traceback so an
-        # operator (or post-incident reviewer) sees the stack
-        # context for the underlying failure, not just `str(exc)`.
-        log.exception(
-            "[kill_switch] Fan-out FAILED to write one or more "
-            "commands to the strategy command queue. Some strategies "
-            "may not pause or exit. See traceback below for the "
-            "underlying error."
-        )
 
     # R1 audit RT-F5 — Telegram notify path is independent of the
     # fan-out and the daemon must NOT crash on a notify-side failure
@@ -265,12 +218,10 @@ async def _fire_kill_switch(
         })
     except Exception:
         log.exception(
-            "[kill_switch] Telegram notify FAILED after the kill-switch "
-            "fired. The kill-switch state was set and PAUSE_ENTRIES + "
-            "FORCE_EXIT have been enqueued for the fleet. The operator "
-            "may not have received the Telegram alert; check PG "
-            "`nui_commands` for the enqueued commands and container "
-            "logs for the daemon's state."
+            "[kill_switch] Telegram notify FAILED after threshold breach. "
+            "No automatic trading commands were enqueued; inspect container "
+            "logs and issue an explicit confirmed /pause_all or /kill_all if "
+            "operator action is required."
         )
 
 

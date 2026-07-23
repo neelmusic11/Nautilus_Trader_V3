@@ -57,61 +57,22 @@ def _read_source(rel_path: str) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_kill_switch_daemon_uses_tradeid_all_not_symbol_all():
-    """The 2026-06-03 incident lock. The daemon MUST emit
-    `{"tradeid": "all"}` for the FORCE_EXIT fan-out. The bare
-    `{"symbol": "all"}` form is the bug signature; if a future refactor
-    reintroduces it the next kill-switch fire will silently fail the
-    same way for every strategy on the default callback."""
+def test_kill_switch_daemon_does_not_emit_force_exit_automatically():
+    """Automatic threshold breaches must not enqueue systemwide trading
+    commands. The operator must explicitly confirm /pause_all or /kill_all."""
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
-    assert "FORCE_EXIT" in src, (
-        "test fixture out of date: FORCE_EXIT call site not found in "
-        "kill_switch_daemon.py"
-    )
-    # The canonical payload form must appear in the FORCE_EXIT call
-    # site. We allow either single-line or multi-line formatting (the
-    # MEDIUM #6 success-count log split the call across lines) but
-    # require BOTH "FORCE_EXIT" and {"tradeid": "all"} appear in a
-    # per-strategy write_command call.
-    import re
-    # Strip whitespace so multi-line calls match a single regex.
-    flat = re.sub(r"\s+", " ", src)
-    canonical_re = re.compile(
-        r'write_command\(\s*sid,\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}',
-    )
-    assert canonical_re.search(flat), (
-        "kill_switch_daemon must emit FORCE_EXIT with the canonical "
-        '{"tradeid": "all"} payload via per-strategy write_command. '
-        "See the 2026-06-03 incident report and "
-        "strategies/shared/nui_pg_wiring.py:156."
-    )
-    # Defence-in-depth: the bug signature must not appear anywhere in
-    # the FORCE_EXIT call site.
-    bug_re = re.compile(
-        r'write_command_all_strategies\(\s*"FORCE_EXIT"\s*,\s*\{"symbol":\s*"all"\}',
-    )
-    assert not bug_re.search(flat), (
-        "kill_switch_daemon must NOT emit FORCE_EXIT with the "
-        '{"symbol": "all"} payload form. See the 2026-06-03 incident.'
-    )
+    assert "write_command(" not in src
+    assert "write_command_all_strategies" not in src
+    assert "No automatic trading commands were enqueued" in src
 
 
-def test_kill_switch_daemon_pauses_before_force_exit():
-    """The daemon must emit PAUSE_ENTRIES BEFORE FORCE_EXIT so the
-    strategy stops opening new positions in the window between the
-    pause and the close fan-out landing. Order matters; a future
-    refactor that reorders these would let a strategy enter a new
-    position right as the kill-switch was trying to flatten."""
+def test_kill_switch_daemon_requests_operator_action_not_pause_fanout():
+    """Threshold alerts must request explicit user action rather than
+    emitting pause/close commands directly."""
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
-    pause_idx = src.find('"PAUSE_ENTRIES"')
-    force_exit_idx = src.find('"FORCE_EXIT"')
-    assert pause_idx > 0, "PAUSE_ENTRIES call site not found"
-    assert force_exit_idx > 0, "FORCE_EXIT call site not found"
-    assert pause_idx < force_exit_idx, (
-        "PAUSE_ENTRIES must be written BEFORE FORCE_EXIT — otherwise the "
-        "strategy could enter a new position in the window between the "
-        "kill-switch trigger and the close fan-out landing."
-    )
+    assert '"PAUSE_ENTRIES"' not in src
+    assert '"FORCE_EXIT"' not in src
+    assert "confirmation via /pause_all or /kill_all" in src
 
 
 def test_commands_writer_docstring_documents_canonical_payload():
@@ -503,8 +464,8 @@ def test_check_thresholds_returns_string_type_for_breach(monkeypatch):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_daemon_uses_log_exception_not_log_error_on_failure():
-    """R2 audit CRITICAL #1 lock. On the fan-out write failure path
+def test_daemon_uses_log_exception_not_log_error_on_notify_failure():
+    """R2 audit CRITICAL #1 lock. On the Telegram notify failure path
     the daemon must use `log.exception(...)` so the traceback is
     auto-attached. Plain `log.error("…: %s", exc)` loses stack context
     and forces operators to reconstruct the call site from grep alone.
@@ -514,7 +475,7 @@ def test_daemon_uses_log_exception_not_log_error_on_failure():
     # The exception arm of the try-around-the-write block must use
     # log.exception, not log.error.
     assert "log.exception(" in src, (
-        "kill_switch_daemon must use log.exception on the fan-out "
+        "kill_switch_daemon must use log.exception on the notify "
         "failure path to preserve the traceback. See R2 audit "
         "CRITICAL #1 and the 2026-06-03 incident response."
     )
@@ -535,21 +496,19 @@ def test_daemon_uses_log_exception_not_log_error_on_failure():
     # actual contract the operator depends on at 3 AM.
     import ast
     tree = ast.parse(src)
-    fan_out_excepts: list[ast.ExceptHandler] = []
+    notify_excepts: list[ast.ExceptHandler] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Try):
             continue
         for handler in node.handlers:
             handler_src = ast.unparse(handler)
-            if "Fan-out FAILED" in handler_src:
-                fan_out_excepts.append(handler)
-    assert fan_out_excepts, (
-        "test fixture out of date: could not locate the fan-out "
-        "try/except via AST. The handler body should contain the "
-        "operator-readable string \"Fan-out FAILED\" — either the "
-        "fan-out message text changed or the handler was removed."
+            if "Telegram notify FAILED after threshold breach" in handler_src:
+                notify_excepts.append(handler)
+    assert notify_excepts, (
+        "test fixture out of date: could not locate the notify "
+        "try/except via AST."
     )
-    for handler in fan_out_excepts:
+    for handler in notify_excepts:
         handler_src = ast.unparse(handler)
         # log.exception is required; log.error is forbidden inside
         # the actual executable handler body.
@@ -1132,7 +1091,7 @@ def test_check_thresholds_outer_swallow_logs_with_traceback(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
+def test_fire_kill_switch_requests_operator_action_without_fan_out(monkeypatch):
     """NT-V3 #46 integration lock. Drives `_fire_kill_switch` end-to-end
     via a fake commands_writer + fake relay; asserts every effect the
     operator depends on lands."""
@@ -1167,18 +1126,9 @@ def test_fire_kill_switch_runs_full_fan_out(monkeypatch):
         )
     )
 
-    # 1. Fan-out sequence: PAUSE_ENTRIES then FORCE_EXIT with the
-    #    canonical payload. Order matters; the pause must precede the
-    #    close so a strategy cannot open a new position in the window.
-    assert recorded_writes == [
-        ("s4_ralli_v1_binance_nt", "PAUSE_ENTRIES", {}, False),
-        ("s4_ralli_v1_binance_nt", "FORCE_EXIT", {"tradeid": "all"}, True),
-    ], (
-        f"daemon fan-out must enqueue PAUSE_ENTRIES then FORCE_EXIT with "
-        f'{{"tradeid": "all"}} + ensure_reducible=True (Bug 2: route the close '
-        f"through the Phase-15 lifecycle with a reduce-permitting state); "
-        f"got {recorded_writes!r}"
-    )
+    # 1. No automatic trading writes. The operator must confirm the
+    #    systemwide action through /pause_all or /kill_all.
+    assert recorded_writes == []
 
     # 2. Cooldown clock must be set so the daemon's next-poll skip is
     #    honored — otherwise a second-fire could land in the same
@@ -2033,18 +1983,12 @@ def test_v2_ast_check_against_current_daemon_source():
 # with ensure_reducible so a paused/HALTED strategy accepts the reduce-only close
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_daemon_force_exit_passes_ensure_reducible(monkeypatch):
-    """Source lock: the autonomous FORCE_EXIT fan-out must set
-    ensure_reducible=True so the strategy's force_exit lifecycle moves a
-    paused/HALTED strategy to REDUCING before the reduce-only close (M-CL5).
-    Without it the close is denied and the kill switch never flattens."""
-    import re
+def test_daemon_has_no_autonomous_force_exit_fanout(monkeypatch):
+    """The daemon must not auto-close positions. Confirmed user commands own
+    FORCE_EXIT fanout and those paths keep their own payload/reducible tests."""
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
-    assert re.search(
-        r'write_command\(\s*sid,\s*"FORCE_EXIT"\s*,\s*\{"tradeid":\s*"all"\}\s*,'
-        r'\s*ensure_reducible\s*=\s*True',
-        src,
-    ), "autonomous FORCE_EXIT fan-out must pass ensure_reducible=True"
+    assert "FORCE_EXIT" not in src
+    assert "ensure_reducible" not in src
 
 
 class _CaptureCursor:

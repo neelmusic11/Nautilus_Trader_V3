@@ -11,7 +11,6 @@ The contract is:
 from __future__ import annotations
 
 from pathlib import Path
-import re
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -60,8 +59,8 @@ def test_automated_kill_switch_does_not_use_user_fleet_fanout_helper() -> None:
     src = _src("ops/telegram-relay/kill_switch_daemon.py")
 
     assert "write_command_all_strategies" not in src
-    assert "write_command(sid, \"PAUSE_ENTRIES\"" in src
-    assert re.search(r"write_command\(\s*sid,\s*\"FORCE_EXIT\"", src)
+    assert "write_command(" not in src
+    assert "No automatic trading commands were enqueued" in src
 
 
 def test_all_runnable_overlays_are_pause_capable_by_contract() -> None:

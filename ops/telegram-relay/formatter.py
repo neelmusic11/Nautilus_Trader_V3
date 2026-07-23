@@ -759,10 +759,11 @@ def _fmt_kill_switch_triggered(d: dict) -> str:
     cooldown = d.get("cooldown_s", 3600)
     mins     = cooldown // 60
     return (
-        f"[OFF] <b>AUTO KILL SWITCH — {name}</b>\n"
+        f"[ALERT] <b>KILL-SWITCH THRESHOLD — {name}</b>\n"
         f"Reason: {reason}\n"
-        f"All positions closed. New entries halted.\n"
-        f"Cooldown: {mins} min — use /resume <name> or confirmed /resume_all after review."
+        f"No systemwide trading command was executed automatically.\n"
+        f"Cooldown: {mins} min. Confirm explicitly with /pause_all or /kill_all; "
+        f"use /resume <name> or confirmed /resume_all after review."
         + _suggest("/diagnose then review /pnl 1")
     )
 
