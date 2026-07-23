@@ -763,7 +763,7 @@ def _fmt_kill_switch_triggered(d: dict) -> str:
         f"Reason: {reason}\n"
         f"No systemwide trading command was executed automatically.\n"
         f"Cooldown: {mins} min. Confirm explicitly with /pause_all or /kill_all; "
-        f"use /resume <name> or confirmed /resume_all after review."
+        f"use /resume &lt;name&gt; or confirmed /resume_all after review."
         + _suggest("/diagnose then review /pnl 1")
     )
 

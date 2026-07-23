@@ -86,3 +86,10 @@ def test_nui_systemwide_disarm_requires_confirmation() -> None:
     assert 'confirmWord:"RESUME ALL"' in src
     assert 'onClick={onDisarm}>Disarm' in src
     assert "if (killArmed) { setKillArmed(false); return; }" not in src
+
+
+def test_kill_switch_threshold_alert_escapes_resume_placeholder() -> None:
+    src = _src("ops/telegram-relay/formatter.py")
+
+    assert "/resume &lt;name&gt;" in src
+    assert "/resume <name>" not in src
