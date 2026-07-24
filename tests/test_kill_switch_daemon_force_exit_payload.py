@@ -58,21 +58,22 @@ def _read_source(rel_path: str) -> str:
 
 
 def test_kill_switch_daemon_does_not_emit_force_exit_automatically():
-    """Automatic threshold breaches must not enqueue systemwide trading
-    commands. The operator must explicitly confirm /pause_all or /kill_all."""
+    """Automatic threshold breaches must not enqueue force-exit or fleet
+    commands. The guard may pause the breached strategy only."""
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
-    assert "write_command(" not in src
+    assert '"force_exit"' not in src
+    assert '"FORCE_EXIT"' not in src
     assert "write_command_all_strategies" not in src
-    assert "No automatic trading commands were enqueued" in src
+    assert "No systemwide pause/force-exit commands were enqueued" in src
 
 
 def test_kill_switch_daemon_requests_operator_action_not_pause_fanout():
-    """Threshold alerts must request explicit user action rather than
-    emitting pause/close commands directly."""
+    """Systemwide actions remain explicit user actions rather than automated
+    fan-out from threshold alerts."""
     src = _read_source("ops/telegram-relay/kill_switch_daemon.py")
-    assert '"PAUSE_ENTRIES"' not in src
     assert '"FORCE_EXIT"' not in src
-    assert "confirmation via /pause_all or /kill_all" in src
+    assert "never emits fleet-wide commands" in src
+    assert "Confirm explicitly with " in src
 
 
 def test_commands_writer_docstring_documents_canonical_payload():
@@ -1153,6 +1154,52 @@ def test_fire_kill_switch_requests_operator_action_without_fan_out(monkeypatch):
     assert payload["reason"].startswith("consecutive_losses:")
     assert payload["strategy_id"] == "system"
     assert payload["cooldown_s"] == daemon.COOLDOWN_SECONDS
+
+
+def test_fire_kill_switch_auto_pauses_one_strategy_and_persists_watermark(monkeypatch):
+    daemon = _import_daemon(monkeypatch)
+    state = daemon.KillSwitchState()
+    recorded_writes: list[tuple] = []
+    recorded_meta: list[tuple[str, str, str]] = []
+    recorded_events: list[tuple[str, dict]] = []
+
+    def _record_write(strategy_id, command, payload=None, **kwargs):
+        recorded_writes.append((strategy_id, command, payload, kwargs))
+        return 4242
+
+    fake_cw = MagicMock()
+    fake_cw.write_command = _record_write
+    monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
+    monkeypatch.setattr(
+        daemon,
+        "_set_metadata",
+        lambda sid, key, value: recorded_meta.append((sid, key, value)),
+    )
+
+    class FakeRelay:
+        async def on_event(self, name, payload):
+            recorded_events.append((name, payload))
+
+    breach = daemon.ThresholdBreach(
+        "consecutive_losses: last 8 closed trades all negative "
+        "(strategy: s3_machete_v8b_binance_nt, max_trade_id: 380)",
+        strategy_id="s3_machete_v8b_binance_nt",
+        kind="consecutive_losses",
+        watermark_key=daemon.CONSEC_WATERMARK_KEY,
+        max_trade_id=380,
+        auto_pause=True,
+    )
+
+    asyncio.run(daemon._fire_kill_switch(FakeRelay(), state, breach))
+
+    assert len(recorded_writes) == 1
+    sid, command, payload, kwargs = recorded_writes[0]
+    assert sid == "s3_machete_v8b_binance_nt"
+    assert command == "pause"
+    assert payload["watermark_trade_id"] == 380
+    assert kwargs["source"] == "kill_switch_daemon"
+    assert ("s3_machete_v8b_binance_nt", daemon.CONSEC_WATERMARK_KEY, "380") in recorded_meta
+    assert recorded_events[0][1]["strategy_id"] == "s3_machete_v8b_binance_nt"
 
 
 def test_fire_kill_switch_emits_event_even_when_fan_out_fails(monkeypatch):

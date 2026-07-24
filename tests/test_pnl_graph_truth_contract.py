@@ -77,3 +77,14 @@ def test_realized_period_queries_use_numeric_primary_closed_states():
     for name in ("daily_pnl", "weekly_pnl", "monthly_pnl"):
         block = _function_block(src, name)
         assert "status IN ('closed','reconciled_closed')" in block
+
+
+def test_fallback_pnl_pct_uses_fractional_units_like_native_rows():
+    src = PG_TRADES.read_text()
+    start = src.index("_DERIVED_PNL_PCT_SQL")
+    derived_pct = src[start : src.index("\n\n\ndef _pg_row_to_sqlite_shape", start)]
+    assert ") * 100.0" not in derived_pct
+
+    adapter = _function_block(src, "_pg_row_to_sqlite_shape")
+    assert "pnl_pct = raw * 100.0" not in adapter
+    assert "pnl_pct = raw" in adapter

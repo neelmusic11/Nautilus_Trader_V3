@@ -40,6 +40,7 @@ def test_stop_entries_requires_strategy_target_not_implicit_all() -> None:
 
     assert 'args[0].lower() if args else "all"' not in block
     assert "Usage: /stop_entries <name>" in block
+    assert 'args[0].lower() in ("all", "*", "system", "systemwide")' in block
 
 
 def test_resume_requires_strategy_target_not_fleet_fanout() -> None:
@@ -52,15 +53,18 @@ def test_resume_requires_strategy_target_not_fleet_fanout() -> None:
     )[0]
 
     assert "Usage: /resume <name>" in route_block
+    assert 'args[0].lower() in ("all", "*", "system", "systemwide")' in route_block
     assert "write_command_all_strategies" not in impl_block
 
 
-def test_automated_kill_switch_does_not_use_user_fleet_fanout_helper() -> None:
+def test_automated_pause_guard_only_uses_per_strategy_command_writer() -> None:
     src = _src("ops/telegram-relay/kill_switch_daemon.py")
 
     assert "write_command_all_strategies" not in src
-    assert "write_command(" not in src
-    assert "No automatic trading commands were enqueued" in src
+    assert "write_command(\n        breach.strategy_id" in src
+    assert "No systemwide pause/force-exit commands were enqueued" in src
+    assert "auto_pause_loss_guard_consec_watermark_trade_id" in src
+    assert "auto_pause_loss_guard_daily_watermark_trade_id" in src
 
 
 def test_all_runnable_overlays_are_pause_capable_by_contract() -> None:
@@ -73,6 +77,15 @@ def test_all_runnable_overlays_are_pause_capable_by_contract() -> None:
 
     sdk = _src("nui/sdk/client.py")
     assert 'self.set_metadata("cap_pause_entries", "true")' in sdk
+
+
+def test_relay_paused_status_reads_universal_pause_metadata() -> None:
+    src = _src("ops/telegram-relay/bot_handler.py")
+    block = src.split("def _is_paused", 1)[1].split("\ndef ", 1)[0]
+
+    assert "key IN ('paused', 'entries_paused')" in block
+    assert "CASE WHEN key='paused' THEN 0 ELSE 1 END" in block
+    assert 'value in ("1", "true", "yes", "on")' in block
 
 
 def test_nui_systemwide_disarm_requires_confirmation() -> None:

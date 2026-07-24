@@ -341,12 +341,16 @@ class BotHandler:
             if cmd in ("/stop_entries", "/stopentry"):
                 if not args:
                     self._send(chat_id, "Usage: /stop_entries <name>\nUse /pause_all for an explicit confirmed fleet pause.")
+                elif args[0].lower() in ("all", "*", "system", "systemwide"):
+                    self._send(chat_id, "Usage: /stop_entries <name>\nUse /pause_all for an explicit confirmed fleet pause.")
                 else:
                     await self._cmd_stop_entries(chat_id, args[0].lower())
                 return True
 
             if cmd == "/resume":
                 if not args:
+                    self._send(chat_id, "Usage: /resume <name>\nUse /resume_all for an explicit confirmed fleet resume.")
+                elif args[0].lower() in ("all", "*", "system", "systemwide"):
                     self._send(chat_id, "Usage: /resume <name>\nUse /resume_all for an explicit confirmed fleet resume.")
                 else:
                     await self._cmd_resume(chat_id, args[0].lower())
@@ -1543,6 +1547,9 @@ class BotHandler:
 
     async def _cmd_stop_entries(self, chat_id: str, scope: str) -> None:
         import queries as _q
+        if scope in ("all", "*", "system", "systemwide"):
+            self._send(chat_id, "Usage: /stop_entries <name>\nUse /pause_all for an explicit confirmed fleet pause.")
+            return
         monitored = getattr(self._relay, "_monitored_containers", {})
         targets = [sid for sid in monitored.values() if scope in sid.lower()]
         if not targets:
@@ -1592,6 +1599,9 @@ class BotHandler:
 
     async def _cmd_resume(self, chat_id: str, scope: str) -> None:
         import queries as _q
+        if scope in ("all", "*", "system", "systemwide"):
+            self._send(chat_id, "Usage: /resume <name>\nUse /resume_all for an explicit confirmed fleet resume.")
+            return
         # Check kill switch cooldown
         ks_state = getattr(self._relay, "_kill_switch_state", None)
         cooldown_msg = ""
@@ -2157,11 +2167,19 @@ def _is_paused(strategy_id: str) -> bool:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT value FROM metadata WHERE strategy_id=%s AND key='entries_paused'",
+                    """
+                    SELECT value
+                      FROM metadata
+                     WHERE strategy_id=%s
+                       AND key IN ('paused', 'entries_paused')
+                     ORDER BY CASE WHEN key='paused' THEN 0 ELSE 1 END
+                     LIMIT 1
+                    """,
                     (strategy_id,),
                 )
                 row = cur.fetchone()
-                return bool(row and row[0] == "true")
+                value = str(row[0]).strip().lower() if row and row[0] is not None else ""
+                return value in ("1", "true", "yes", "on")
         finally:
             conn.close()
     except Exception:

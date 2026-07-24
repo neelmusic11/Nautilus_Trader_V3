@@ -192,7 +192,7 @@ CASE
       WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
       THEN -1 ELSE 1
     END
-  ) * 100.0
+  )
   ELSE 0
 END
 """
@@ -267,12 +267,12 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
             raw = (float(exit_price) - float(entry_price)) / float(entry_price)
             if direction == "short":
                 raw = -raw
-            pnl_pct = raw * 100.0
+            pnl_pct = raw
         elif status == "open" and current_price is not None and entry_price:
             raw = (float(current_price) - float(entry_price)) / float(entry_price)
             if direction == "short":
                 raw = -raw
-            pnl_pct = raw * 100.0
+            pnl_pct = raw
 
     # For open rows, project live uPnL into pnl_abs so the UI sees non-zero running PnL.
     if status == "open" and upnl is not None:
