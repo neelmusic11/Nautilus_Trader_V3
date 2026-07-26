@@ -68,9 +68,13 @@ GRANT SELECT ON
   nui_commands
   TO relay_rw;
 -- Writes (commands_writer.py: nui_commands/nui_audit_log/events/
--- notification_events INSERT; relay_state INSERT + UPDATE via ON CONFLICT).
+-- notification_events INSERT; relay_state INSERT + UPDATE via ON CONFLICT;
+-- kill_switch_daemon.py persists loss-guard watermarks in metadata via
+-- INSERT ... ON CONFLICT DO UPDATE).
 GRANT INSERT ON nui_commands, nui_audit_log, events, notification_events, relay_state TO relay_rw;
 GRANT UPDATE ON relay_state TO relay_rw;
+GRANT INSERT ON metadata TO relay_rw;
+GRANT UPDATE ON metadata TO relay_rw;
 -- BIGSERIAL id sequences for the four INSERT tables (relay_state has a TEXT PK).
 GRANT USAGE ON SEQUENCE
   nui_commands_id_seq, nui_audit_log_id_seq, notification_events_id_seq, events_id_seq

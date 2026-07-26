@@ -48,9 +48,12 @@ def test_relay_rw_created_guarded():
 
 
 def test_relay_rw_write_grants():
-    # the 5 tables the relay writes + the UPDATE for the relay_state upsert
+    # the relay writes commands/audit/events plus kill-switch watermarks in
+    # metadata; relay_state and metadata both use ON CONFLICT updates.
     for tbl in ("nui_commands", "nui_audit_log", "events", "notification_events", "relay_state"):
         assert tbl in NSQL, f"relay_rw missing write table {tbl}"
+    assert "grant insert on metadata to relay_rw" in NSQL
+    assert "grant update on metadata to relay_rw" in NSQL
     assert "grant update on relay_state to relay_rw" in NSQL
     # BIGSERIAL sequences for the four INSERT tables (relay_state has TEXT PK)
     assert "grant usage on sequence" in NSQL
