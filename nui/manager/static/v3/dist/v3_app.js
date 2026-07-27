@@ -445,8 +445,10 @@ function BtcRegimePanel() {
 function MarketTickerBillboard() {
   const tickers = NTStore.ticker || [];
   const lookup = (root) => tickers.find((t) => String(t.sym || "").toUpperCase() === root) || {};
+  const btcQuote = lookup("BTC");
+  const btcFallback = Number((NTStore.regime || {}).btcPrice) || 0;
   const rows = [
-  { label: "BTC", name: "Bitcoin", q: lookup("BTC") },
+  { label: "BTC", name: "Bitcoin", q: { ...btcQuote, px: Number(btcQuote.px) || btcFallback } },
   { label: "ETH", name: "Ethereum", q: lookup("ETH") },
   { label: "SOL", name: "Solana", q: lookup("SOL") }];
 
