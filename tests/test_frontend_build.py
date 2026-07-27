@@ -80,15 +80,6 @@ class TestSourceFiles:
             "Google Fonts CDN (gstatic) found in ui_assets.py"
         )
 
-    @pytest.mark.xfail(
-        reason="Login overlay JSX still uses runtime babel transpile via "
-               "/static/vendor/babel.min.js. Pre-existing tech debt from "
-               "before the dashboard JSX was precompiled (P2-17). Tracked "
-               "for [3.1.17]+ frontend cleanup. Test stays as xfail so it "
-               "auto-flips to PASS the moment login is precompiled — "
-               "i.e. it still functions as a regression alarm.",
-        strict=True,
-    )
     def test_no_babel_standalone_cdn_in_ui_assets(self):
         """Precompiled JSX: @babel/standalone <script> must not be loaded
         at runtime in ui_assets.py. Matches actual <script src> patterns,

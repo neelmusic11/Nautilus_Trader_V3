@@ -441,13 +441,50 @@ function BtcRegimePanel(){
   );
 }
 
+function CapitalSummaryTable(){
+  const cap = NTStore.capitalSummary || {};
+  const rows = [
+    ["Allocated capital", cap.allocated_capital, "fixed config allocation"],
+    ["Capital available", cap.capital_available, "allocation + PnL - deployed"],
+    ["Capital deployed", cap.capital_deployed, "active open notional"],
+    ["7d rolling PnL", cap.pnl_7d, "closed trades in rolling window", true],
+    ["Realized PnL", cap.realized_pnl, "closed live_trades PnL", true],
+    ["Unrealized PnL", cap.unrealized_pnl, "open live_trades uPnL", true],
+  ];
+  return (
+    <div style={{maxWidth:560,margin:"0 0 12px 0",border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+      <table className="row-tbl">
+        <thead><tr><th>Capital / PnL</th><th className="r">Total</th><th>Basis</th></tr></thead>
+        <tbody>
+          {rows.map((r) => {
+            const value = Number(r[1]) || 0;
+            const pnl = !!r[3];
+            return (
+              <tr key={r[0]}>
+                <td style={{fontWeight:600}}>{r[0]}</td>
+                <td className="r mono" style={{color:pnl ? (value>=0?"var(--pos)":"var(--neg)") : "var(--text)"}}>
+                  {pnl ? $fmt.signedUsd(value,0) : $fmt.usd(value,0)}
+                </td>
+                <td className="dim" style={{fontSize:11}}>{r[2]}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // ===== Aggregate KPI strip =====
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
   const acct = NTStore.account;
   const r = NTStore.regime || {};
-  const unreal = NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
-  const real = NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
+  const cap = NTStore.capitalSummary || {};
+  const capNum = (k) => Number(cap[k]) || 0;
+  const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
+  const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
+  const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -456,7 +493,7 @@ function AggKpi({compact=false}){
   // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
-  const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);
+  const allocatedCapital = capNum("allocated_capital") || NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0);
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -468,13 +505,16 @@ function AggKpi({compact=false}){
     const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
-  let allocUsed = 0, allocFree = 0;
-  NTStore.strategies.forEach(s => {
-    const slice = s.equity || s.initEquity || 0;
-    const used  = usedByStrat[s.code] || 0;
-    allocUsed += used;
-    allocFree += Math.max(0, slice - used);
-  });
+  let allocUsed = capNum("capital_deployed");
+  let allocFree = capNum("capital_available");
+  if (!allocUsed && !allocFree) {
+    NTStore.strategies.forEach(s => {
+      const slice = s.initEquity || 0;
+      const used  = usedByStrat[s.code] || 0;
+      allocUsed += used;
+      allocFree += Math.max(0, slice - used);
+    });
+  }
   // Wallet truth deduplicated by account_source — kept as a sub-line for
   // per-account margin ratio context (futures uses leveraged margin so
   // wallet's "used" is far smaller than position notional).
@@ -500,7 +540,8 @@ function AggKpi({compact=false}){
   const btcSub = (r.btcPrice > 0)
     ? `BTC ${$fmt.usd(r.btcPrice,0)} · ATR rank ${(Number.isFinite(r.atrRank)?(r.atrRank*100).toFixed(0):"—")}%`
     : "awaiting regime data…";
-  return (
+  return (<>
+    <CapitalSummaryTable/>
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
@@ -508,14 +549,14 @@ function AggKpi({compact=false}){
           OVER-LEVERAGED badge on the In Positions tile so the operator
           sees the breach instead of just a math inconsistency. */}
       {(() => {
-        const overLeveraged = Math.max(0, allocUsed - allocEquity);
+        const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
         return (<>
           {/* INT-019: Portfolio cards show ALLOCATED capital (per-strategy
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
-          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. For real venue wallet, see Logs & Reports → Account."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocEquity,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated slice not currently in positions: sum over strategies of max(0, equity − open notional). For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocEquity>0?((allocFree/allocEquity)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity. PnL is shown separately in the capital table."}><div className="k-l">Allocated capital</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Capital available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Capital available</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
           <div className="kpi" title={"Sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               In positions
@@ -524,7 +565,7 @@ function AggKpi({compact=false}){
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
             </div>
             <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
-            <div className="k-s">{allocEquity>0?((allocUsed/allocEquity)*100).toFixed(0)+"% of total":"—"} · open notional</div>
+            <div className="k-s">{allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
           </div>
         </>);
       })()}
@@ -534,10 +575,11 @@ function AggKpi({compact=false}){
           with venue exposure. */}
       <div className="kpi" title={"Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account."}><div className="k-l">Venue margin</div><div className="k-v tnum" style={{color:mrTone}}>{walletTotal>0 ? mrPct.toFixed(1)+"%" : "—"}</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
-      <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:agg.aggPnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnl7d,0)}</div><div className="k-s">rolling window</div></div>
+      <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">rolling window</div></div>
       <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
       <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>{regimeMain}</div><div className="k-s">{btcSub}</div></div>
     </div>
+  </>
   );
 }
 
@@ -983,6 +1025,8 @@ function StrategyLogsTab({s}){
     <div>
       <div className="uc dim mb" style={{marginBottom:10}}>Live stream · filtered to {s.code}</div>
       <LogsTable defaultStrat={s.code}/>
+      <div className="sect">Trade journal</div>
+      <TradeJournalTable defaultStrat={s.code}/>
     </div>
   );
 }
@@ -1860,6 +1904,7 @@ function LogsReportsPage(){
     <div className="sub-tabs" style={{marginTop:0}}>
       <button className={tab==="logs"?"on":""}     onClick={()=>setTab("logs")}>Live logs</button>
       <button className={tab==="orders"?"on":""}   onClick={()=>setTab("orders")}>Orders &amp; fills</button>
+      <button className={tab==="journal"?"on":""}  onClick={()=>setTab("journal")}>Trade journal</button>
       <button className={tab==="account"?"on":""}  onClick={()=>setTab("account")}>Account</button>
       <button className={tab==="audit"?"on":""}    onClick={()=>setTab("audit")}>Audit</button>
       <button className={tab==="runbooks"?"on":""} onClick={()=>setTab("runbooks")}>Runbooks</button>
@@ -1872,6 +1917,7 @@ function LogsReportsPage(){
       <ReportsTable/>
     </>}
     {tab==="orders"    && <ReportsTable/>}
+    {tab==="journal"   && <TradeJournalTable/>}
     {tab==="account"   && <V3.AccountReport/>}
     {tab==="audit"     && <V3.AuditLog/>}
     {tab==="runbooks"  && <V3.RunbooksPage/>}
@@ -1919,6 +1965,92 @@ function LogsTable({defaultStrat}={}){
         </div>
       ))}
       {rows.length===0 && <div style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>No logs match.</div>}
+    </div>
+  </>);
+}
+
+function TradeJournalTable({defaultStrat}={}){
+  const [strat,setStrat] = useState(defaultStrat || "all");
+  const [status,setStatus] = useState("all");
+  const [q,setQ] = useState("");
+  const [rows,setRows] = useState([]);
+  const [total,setTotal] = useState(0);
+  const [loading,setLoading] = useState(false);
+  const strats = NTStore.strategies || [];
+  const stratCodes = ["all", ...new Set(strats.map(s => s.code))];
+  const sidForCode = (code) => {
+    if (!code || code === "all") return null;
+    const s = strats.find(x => x.code === code || x.id === code);
+    return s ? s.id : code;
+  };
+  const params = () => {
+    const p = {status: status, limit: 1000};
+    const sid = sidForCode(strat);
+    if (sid) p.strategy = sid;
+    if (q.trim()) p.symbol = q.trim();
+    return p;
+  };
+  const load = () => {
+    if (!NTBus.fetchTradeJournal) return;
+    setLoading(true);
+    NTBus.fetchTradeJournal(params())
+      .then(d => {
+        setRows((d && d.journal) || []);
+        setTotal((d && d.total) || 0);
+      })
+      .catch(e => {
+        setRows([]);
+        setTotal(0);
+        if (NTBus.toast) NTBus.toast("Trade journal", String(e && e.message || e), "warn");
+      })
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, [strat,status,q]);
+  const download = () => {
+    const p = params();
+    p.limit = 50000;
+    if (NTBus.downloadTradeJournalCsv) NTBus.downloadTradeJournalCsv(p);
+  };
+  return (<>
+    <div className="filter-bar">
+      <span className="lbl">status</span>
+      {["all","open","closed"].map(x=><button key={x} className={"chipf"+(status===x?" on":"")} onClick={()=>setStatus(x)}>{x}</button>)}
+      <span className="lbl" style={{marginLeft:12}}>strategy</span>
+      {stratCodes.map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
+      <input className="input search" placeholder="symbol…" value={q} onChange={e=>setQ(e.target.value)}/>
+      <button className="ibtn" onClick={load}>{loading ? "Loading" : "Refresh"}</button>
+      <button className="ibtn" onClick={download}>Download CSV</button>
+      <span className="dim" style={{fontSize:11}}>{total} row{total===1?"":"s"} · showing {rows.length}</span>
+    </div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",maxHeight:520}}>
+      <table className="row-tbl">
+        <thead><tr><th>When</th><th>Strategy</th><th>Symbol</th><th>Status</th><th>Dir</th><th className="r">Entry</th><th className="r">Exit/LTP</th><th className="r">Qty</th><th className="r">Deployed</th><th className="r">Realized</th><th className="r">Unreal</th><th>Reason</th></tr></thead>
+        <tbody>
+          {rows.map((t,i)=>{
+            const when = t.exit_time || t.entry_time;
+            const exitOrLtp = Number(t.exit_price || t.current_price || 0);
+            const real = Number(t.realized_pnl) || 0;
+            const unreal = Number(t.unrealized_pnl) || 0;
+            return (
+              <tr key={(t.id || i)+"-"+(t.status || "")}>
+                <td className="mono dim" style={{fontSize:11}}>{when ? $fmt.ago(when) : "—"}</td>
+                <td className="mono" style={{fontSize:12}}>{(strats.find(s=>s.id===t.strategy_id)||{}).code || t.strategy_id}</td>
+                <td className="mono" style={{fontWeight:500}}>{t.symbol}</td>
+                <td><span className={"chip "+(t.status==="open"?"pos":"dim")} style={{fontSize:10}}>{t.status}</span></td>
+                <td className="mono dim" style={{fontSize:11}}>{t.direction || t.side || "—"}</td>
+                <td className="r mono">{$fmt.qty(Number(t.entry_price)||0)}</td>
+                <td className="r mono">{$fmt.qty(exitOrLtp)}</td>
+                <td className="r mono">{$fmt.qty(Number(t.qty)||0)}</td>
+                <td className="r mono">{$fmt.usd(Number(t.capital_deployed)||0,0)}</td>
+                <td className="r mono" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real,2)}</td>
+                <td className="r mono" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal,2)}</td>
+                <td className="dim" style={{fontSize:11,maxWidth:260,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}} title={t.reason || t.entry_tag || ""}>{t.reason || t.entry_tag || "—"}</td>
+              </tr>
+            );
+          })}
+          {rows.length===0 && <tr><td colSpan="12" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>{loading ? "Loading trade journal…" : "No journal rows match."}</td></tr>}
+        </tbody>
+      </table>
     </div>
   </>);
 }

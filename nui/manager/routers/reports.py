@@ -30,13 +30,15 @@ introspection.
 
 from __future__ import annotations
 
+import csv
+import io
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import psycopg2.extras
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 
 from nui.manager._http_errors import http_error
@@ -146,9 +148,277 @@ def _require_csrf_token_local(request: Request) -> None:
     return require_csrf_token(request)
 
 
+def _jsonable(value):
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _num(value) -> float:
+    try:
+        if value is None:
+            return 0.0
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _journal_where(strategy: Optional[str], status: str, symbol: Optional[str]) -> tuple[str, list]:
+    status = (status or "all").lower()
+    if status not in {"all", "open", "closed"}:
+        raise HTTPException(status_code=422, detail="status must be one of: all, open, closed")
+    where = ["1=1"]
+    params: list = []
+    if strategy:
+        where.append("lt.strategy_id = %s")
+        params.append(strategy)
+    if symbol:
+        where.append("upper(lt.symbol) LIKE upper(%s)")
+        params.append(f"%{symbol.strip()}%")
+    if status == "open":
+        where.append("lt.status = 'open'")
+    elif status == "closed":
+        where.append("lt.status <> 'open'")
+    return " AND ".join(where), params
+
+
+def _adapt_journal_row(row: dict) -> dict:
+    qty = _num(row.get("qty"))
+    current = _num(row.get("current_price")) or _num(row.get("entry_price"))
+    status = str(row.get("status") or "").lower()
+    deployed = abs(qty * current) if status == "open" else 0.0
+    realized = _num(row.get("realized_pnl")) if status != "open" else 0.0
+    unrealized = _num(row.get("unrealized_pnl")) if status == "open" else 0.0
+    return {
+        "id": row.get("id"),
+        "strategy_id": row.get("strategy_id"),
+        "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+        "symbol": row.get("symbol"),
+        "venue": row.get("venue"),
+        "side": row.get("side"),
+        "direction": row.get("direction"),
+        "status": status,
+        "entry_time": _jsonable(row.get("entry_ts")),
+        "exit_time": _jsonable(row.get("exit_ts")),
+        "entry_price": _jsonable(row.get("entry_price")),
+        "exit_price": _jsonable(row.get("exit_price")),
+        "current_price": _jsonable(row.get("current_price")),
+        "qty": _jsonable(row.get("qty")),
+        "stake_amount": _jsonable(row.get("stake_amount")),
+        "capital_deployed": deployed,
+        "realized_pnl": realized,
+        "unrealized_pnl": unrealized,
+        "net_pnl": realized + unrealized,
+        "pnl_pct": _jsonable(row.get("pnl_pct")),
+        "fee_usdt": _jsonable(row.get("fee_usdt")),
+        "reason": row.get("reason"),
+        "entry_tag": row.get("entry_tag"),
+        "nt_position_id": row.get("nt_position_id"),
+        "opening_order_id": row.get("opening_order_id"),
+        "closing_order_id": row.get("closing_order_id"),
+        "recon_status": row.get("recon_status"),
+    }
+
+
+_JOURNAL_COLUMNS = [
+    "id", "strategy_id", "strategy_name", "symbol", "venue", "side", "direction",
+    "status", "entry_time", "exit_time", "entry_price", "exit_price",
+    "current_price", "qty", "stake_amount", "capital_deployed",
+    "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_pct", "fee_usdt",
+    "reason", "entry_tag", "nt_position_id", "opening_order_id",
+    "closing_order_id", "recon_status",
+]
+
+
+def _fetch_trade_journal(
+    *,
+    strategy: Optional[str],
+    status: str,
+    symbol: Optional[str],
+    limit: int,
+    offset: int,
+) -> tuple[list[dict], int]:
+    from nui.manager import manager as _mgr
+    from nui.manager.pg_trades import _DERIVED_PNL_PCT_SQL, _DERIVED_PNL_SQL
+
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    where, params = _journal_where(strategy, status, symbol)
+    sql = f"""
+        SELECT
+            lt.id, lt.strategy_id, COALESCE(s.display_name, lt.strategy_id) AS strategy_name,
+            lt.symbol, lt.venue, lt.side,
+            COALESCE(lt.direction, CASE WHEN lt.pos_dir < 0 THEN 'short' ELSE 'long' END) AS direction,
+            lt.status, lt.entry_ts, lt.exit_ts,
+            COALESCE(lt.entry_price_num, lt.entry_price::numeric) AS entry_price,
+            COALESCE(lt.exit_price_num, lt.exit_price::numeric) AS exit_price,
+            COALESCE(lt.current_price_num, lt.current_price::numeric) AS current_price,
+            COALESCE(lt.qty_num, lt.qty::numeric) AS qty,
+            COALESCE(lt.stake_amount_num, lt.stake_amount::numeric) AS stake_amount,
+            CASE WHEN lt.status = 'open'
+                THEN COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric, 0)
+                ELSE 0
+            END AS unrealized_pnl,
+            CASE WHEN lt.status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END AS realized_pnl,
+            {_DERIVED_PNL_PCT_SQL} AS pnl_pct,
+            COALESCE(lt.fee_usdt_num, lt.fee_usdt::numeric) AS fee_usdt,
+            lt.reason, lt.entry_tag, lt.nt_position_id,
+            lt.opening_order_id, lt.closing_order_id, lt.recon_status
+        FROM live_trades lt
+        LEFT JOIN strategies s ON s.id = lt.strategy_id
+        WHERE {where}
+        ORDER BY COALESCE(lt.exit_ts, lt.entry_ts, lt.created_ts) DESC NULLS LAST, lt.id DESC
+        LIMIT %s OFFSET %s
+    """
+    count_sql = f"SELECT COUNT(*) AS n FROM live_trades lt WHERE {where}"
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(count_sql, params)
+                total = int((cur.fetchone() or {}).get("n") or 0)
+                cur.execute(sql, params + [limit, offset])
+                rows = [_adapt_journal_row(dict(r)) for r in cur.fetchall()]
+        return rows, total
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] trade journal query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Trade journal query failed")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Reports — Orders / Order-events / Fills / Positions / Account
 # ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/reports/capital-summary")
+def get_capital_summary(
+    _=Depends(_require_authed_local),
+):
+    """Allocated capital/PnL summary for the NUI top-left capital table.
+
+    Allocated capital is immutable strategy config (`strategies.initial_equity`).
+    PnL is shown beside it and affects available/current capital, never the
+    allocation number itself.
+    """
+    from nui.manager import manager as _mgr
+    from nui.manager.pg_trades import _DERIVED_PNL_SQL
+
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    f"""
+                    WITH trade_pnl AS (
+                        SELECT
+                            strategy_id,
+                            SUM(CASE WHEN status = 'open'
+                                THEN abs(COALESCE(qty_num, qty::numeric, 0) *
+                                         COALESCE(current_price_num, current_price::numeric,
+                                                  entry_price_num, entry_price::numeric, 0))
+                                ELSE 0 END) AS capital_deployed,
+                            SUM(CASE WHEN status = 'open'
+                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
+                                ELSE 0 END) AS unrealized_pnl,
+                            SUM(CASE WHEN status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
+                            SUM(CASE WHEN status <> 'open'
+                                      AND exit_ts >= NOW() - INTERVAL '7 days'
+                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
+                        FROM live_trades
+                        GROUP BY strategy_id
+                    )
+                    SELECT
+                        s.id AS strategy_id,
+                        s.display_name AS strategy_name,
+                        COALESCE(s.initial_equity, 0)::numeric AS allocated_capital,
+                        COALESCE(t.capital_deployed, 0) AS capital_deployed,
+                        COALESCE(t.realized_pnl, 0) AS realized_pnl,
+                        COALESCE(t.unrealized_pnl, 0) AS unrealized_pnl,
+                        COALESCE(t.pnl_7d, 0) AS pnl_7d
+                    FROM strategies s
+                    LEFT JOIN trade_pnl t ON t.strategy_id = s.id
+                    ORDER BY s.display_name
+                    """
+                )
+                rows = [dict(r) for r in cur.fetchall()]
+        strategies = []
+        totals = {
+            "allocated_capital": 0.0,
+            "capital_deployed": 0.0,
+            "capital_available": 0.0,
+            "realized_pnl": 0.0,
+            "unrealized_pnl": 0.0,
+            "net_pnl": 0.0,
+            "pnl_7d": 0.0,
+            "current_capital": 0.0,
+        }
+        for row in rows:
+            allocated = _num(row.get("allocated_capital"))
+            deployed = _num(row.get("capital_deployed"))
+            realized = _num(row.get("realized_pnl"))
+            unrealized = _num(row.get("unrealized_pnl"))
+            pnl_7d = _num(row.get("pnl_7d"))
+            net = realized + unrealized
+            item = {
+                "strategy_id": row.get("strategy_id"),
+                "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+                "allocated_capital": allocated,
+                "capital_deployed": deployed,
+                "capital_available": allocated + net - deployed,
+                "realized_pnl": realized,
+                "unrealized_pnl": unrealized,
+                "net_pnl": net,
+                "pnl_7d": pnl_7d,
+                "current_capital": allocated + net,
+            }
+            strategies.append(item)
+            for key in totals:
+                totals[key] += item[key]
+        return {"summary": totals, "strategies": strategies}
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Capital summary failed")
+
+
+@router.get("/reports/trade-journal")
+def get_trade_journal(
+    strategy: Optional[str] = Query(default=None),
+    status: str = Query(default="all"),
+    symbol: Optional[str] = Query(default=None),
+    limit: int = Query(default=1000, ge=1, le=10000),
+    offset: int = Query(default=0, ge=0),
+    _=Depends(_require_authed_local),
+):
+    rows, total = _fetch_trade_journal(
+        strategy=strategy, status=status, symbol=symbol, limit=limit, offset=offset
+    )
+    return {"journal": rows, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/reports/trade-journal.csv")
+def download_trade_journal_csv(
+    strategy: Optional[str] = Query(default=None),
+    status: str = Query(default="all"),
+    symbol: Optional[str] = Query(default=None),
+    limit: int = Query(default=50000, ge=1, le=50000),
+    offset: int = Query(default=0, ge=0),
+    _=Depends(_require_authed_local),
+):
+    rows, _total = _fetch_trade_journal(
+        strategy=strategy, status=status, symbol=symbol, limit=limit, offset=offset
+    )
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=_JOURNAL_COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({col: row.get(col, "") for col in _JOURNAL_COLUMNS})
+    suffix = strategy or "all"
+    headers = {"Content-Disposition": f'attachment; filename="trade_journal_{suffix}.csv"'}
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
 
 @router.get("/reports/orders")
 def get_orders_report(

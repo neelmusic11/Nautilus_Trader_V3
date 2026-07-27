@@ -33,6 +33,8 @@
 //   ticker                         → /api/v1/quotes  (+ SSE quote_tick)
 //   orderEvents                    → /api/v1/reports/order-events
 //   failedEntries                  → /api/v1/reports/failed-entries
+//   capitalSummary                 → /api/v1/reports/capital-summary
+//   tradeJournal                   → /api/v1/reports/trade-journal
 //   manager.killSwitch             → derived from nuiMetadata[kill_switch]
 //   manager.staleHeartbeats        → derived from strategies heartbeatAgoS
 //   runbooks                       → static operational reference (defined here)
@@ -49,6 +51,7 @@ window.NTStore = {
   positions:     [],
   failedEntries: [],
   fills:         [],
+  tradeJournal:  [],
   locks:         [],
   orderEvents:   [],
   ticker:        [],
@@ -56,6 +59,11 @@ window.NTStore = {
 
   // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
   summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
+  capitalSummary: {
+    allocated_capital: 0, capital_available: 0, capital_deployed: 0,
+    realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
+    current_capital: 0,
+  },
 
   // ── Regime classifier ─────────────────────────────────────────────────
   regime: {
@@ -1143,6 +1151,16 @@ window.NTStore = {
     }, ttlMs || 4500);
   }
 
+  function _queryString(params) {
+    var qs = new URLSearchParams();
+    Object.keys(params || {}).forEach(function (k) {
+      var v = params[k];
+      if (v == null || v === "" || v === "all") return;
+      qs.set(k, v);
+    });
+    return qs.toString();
+  }
+
   // ─── NTBus: command + lifecycle helpers for components ────────────────────
   // This is what action buttons call. Every write operation goes through here.
   window.NTBus = {
@@ -1366,6 +1384,36 @@ window.NTStore = {
     },
 
     refreshData: function () { return fetchAllData(); },
+
+    fetchTradeJournal: function (params) {
+      var qs = _queryString(params || {});
+      var url = "/api/v1/reports/trade-journal" + (qs ? "?" + qs : "");
+      return apiFetch(url)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.tradeJournal = (d && Array.isArray(d.journal)) ? d.journal : [];
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d || {journal: [], total: 0};
+        });
+    },
+
+    downloadTradeJournalCsv: function (params) {
+      var qs = _queryString(params || {});
+      var url = "/api/v1/reports/trade-journal.csv" + (qs ? "?" + qs : "");
+      return apiFetch(url)
+        .then(function (r) { return r.blob(); })
+        .then(function (blob) {
+          var objectUrl = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          var suffix = (params && params.strategy) ? params.strategy : "all";
+          a.href = objectUrl;
+          a.download = "trade_journal_" + suffix + ".csv";
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(objectUrl); a.remove(); }, 100);
+          _toast("Trade journal", "CSV download started", "info");
+        });
+    },
 
     // DP-10: on-demand equity detail fetch for the drill-down chart.
     // Returns a promise resolving to {values, timestamps, isHourly} or null.
@@ -1715,6 +1763,13 @@ window.NTStore = {
       apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
         .then(function (d) { NTData._accountState = d; window.NTStore.account = _transformAccount(d); })
         .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
+
+      apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.capitalSummary = (d && d.summary) || window.NTStore.capitalSummary;
+          NTData._capitalSummaryByStrategy = (d && d.strategies) || [];
+        })
+        .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
 
       Promise.all([
         apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {strategies: []}; }),
@@ -2704,7 +2759,7 @@ window.NTStore = {
   // panel has content immediately on first paint AND after route nav,
   // not only after the next SSE log push.
   function _seedLogBuffer() {
-    return apiFetch("/api/v1/logs?limit=200").then(function (r) { return r.json(); })
+    return apiFetch("/api/v1/logs?limit=5000").then(function (r) { return r.json(); })
       .then(function (d) {
         var rows = (d && d.logs) || [];
         // /api/v1/logs returns most-recent-first; LogsTable also expects

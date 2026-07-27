@@ -677,7 +677,7 @@ def show_config(sid: str = Depends(_check_strategy_exists_local)):
 
 @router.get("/logs")
 def get_logs_combined(
-    limit:  int = Query(200, ge=1, le=1000),
+    limit:  int = Query(200, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     level: Optional[str] = Query(None),
     _=Depends(_require_authed_local),

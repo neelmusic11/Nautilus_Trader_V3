@@ -441,13 +441,50 @@ function BtcRegimePanel() {
 
 }
 
+function CapitalSummaryTable() {
+  const cap = NTStore.capitalSummary || {};
+  const rows = [
+  ["Allocated capital", cap.allocated_capital, "fixed config allocation"],
+  ["Capital available", cap.capital_available, "allocation + PnL - deployed"],
+  ["Capital deployed", cap.capital_deployed, "active open notional"],
+  ["7d rolling PnL", cap.pnl_7d, "closed trades in rolling window", true],
+  ["Realized PnL", cap.realized_pnl, "closed live_trades PnL", true],
+  ["Unrealized PnL", cap.unrealized_pnl, "open live_trades uPnL", true]];
+
+  return (/*#__PURE__*/
+    React.createElement("div", { style: { maxWidth: 560, margin: "0 0 12px 0", border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Capital / PnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Total"), /*#__PURE__*/React.createElement("th", null, "Basis"))), /*#__PURE__*/
+    React.createElement("tbody", null,
+    rows.map((r) => {
+      const value = Number(r[1]) || 0;
+      const pnl = !!r[3];
+      return (/*#__PURE__*/
+        React.createElement("tr", { key: r[0] }, /*#__PURE__*/
+        React.createElement("td", { style: { fontWeight: 600 } }, r[0]), /*#__PURE__*/
+        React.createElement("td", { className: "r mono", style: { color: pnl ? value >= 0 ? "var(--pos)" : "var(--neg)" : "var(--text)" } },
+        pnl ? $fmt.signedUsd(value, 0) : $fmt.usd(value, 0)
+        ), /*#__PURE__*/
+        React.createElement("td", { className: "dim", style: { fontSize: 11 } }, r[2])
+        ));
+
+    })
+    )
+    )
+    ));
+
+}
+
 // ===== Aggregate KPI strip =====
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
   const acct = NTStore.account;
   const r = NTStore.regime || {};
-  const unreal = NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
-  const real = NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
+  const cap = NTStore.capitalSummary || {};
+  const capNum = (k) => Number(cap[k]) || 0;
+  const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
+  const real = capNum("realized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
+  const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -456,7 +493,7 @@ function AggKpi({ compact = false }) {
   // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
-  const allocEquity = NTStore.strategies.reduce((a, s) => a + (s.equity || s.initEquity || 0), 0);
+  const allocatedCapital = capNum("allocated_capital") || NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0);
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -468,13 +505,16 @@ function AggKpi({ compact = false }) {
     const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
-  let allocUsed = 0,allocFree = 0;
-  NTStore.strategies.forEach((s) => {
-    const slice = s.equity || s.initEquity || 0;
-    const used = usedByStrat[s.code] || 0;
-    allocUsed += used;
-    allocFree += Math.max(0, slice - used);
-  });
+  let allocUsed = capNum("capital_deployed");
+  let allocFree = capNum("capital_available");
+  if (!allocUsed && !allocFree) {
+    NTStore.strategies.forEach((s) => {
+      const slice = s.initEquity || 0;
+      const used = usedByStrat[s.code] || 0;
+      allocUsed += used;
+      allocFree += Math.max(0, slice - used);
+    });
+  }
   // Wallet truth deduplicated by account_source — kept as a sub-line for
   // per-account margin ratio context (futures uses leveraged margin so
   // wallet's "used" is far smaller than position notional).
@@ -500,44 +540,46 @@ function AggKpi({ compact = false }) {
   const btcSub = r.btcPrice > 0 ?
   `BTC ${$fmt.usd(r.btcPrice, 0)} · ATR rank ${Number.isFinite(r.atrRank) ? (r.atrRank * 100).toFixed(0) : "—"}%` :
   "awaiting regime data…";
-  return (/*#__PURE__*/
-    React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), "aria-live": "polite", "aria-atomic": "false" },
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  React.createElement(CapitalSummaryTable, null), /*#__PURE__*/
+  React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), "aria-live": "polite", "aria-atomic": "false" },
 
 
 
 
 
-    (() => {
-      const overLeveraged = Math.max(0, allocUsed - allocEquity);
-      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  (() => {
+    const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
 
 
 
 
-      React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity + open uPnL. For real venue wallet, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocEquity, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-      React.createElement("div", { className: "kpi", title: "Allocated slice not currently in positions: sum over strategies of max(0, equity − open notional). For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocFree / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
-      React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
-      React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "In positions",
+    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity. PnL is shown separately in the capital table." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated capital"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Capital available after PnL and active deployment. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Capital available"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
+    React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "In positions",
 
-      overLeveraged > 0 && /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 9, padding: "1px 5px", letterSpacing: "0.04em" },
-        title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.` },
-      "OVER-LEV ", $fmt.usd(overLeveraged, 0))
-      ), /*#__PURE__*/
-      React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/
-      React.createElement("div", { className: "k-s" }, allocEquity > 0 ? (allocUsed / allocEquity * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")
-      )
-      );
-    })(), /*#__PURE__*/
-
-
+    overLeveraged > 0 && /*#__PURE__*/React.createElement("span", { className: "chip neg", style: { fontSize: 9, padding: "1px 5px", letterSpacing: "0.04em" },
+      title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.` },
+    "OVER-LEV ", $fmt.usd(overLeveraged, 0))
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/
+    React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocUsed / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")
+    )
+    );
+  })(), /*#__PURE__*/
 
 
-    React.createElement("div", { className: "kpi", title: "Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Venue margin"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, walletTotal > 0 ? mrPct.toFixed(1) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL today"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnlToday >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnlToday)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realised ", $fmt.signedUsd(real), " \xB7 unreal ", $fmt.signedUsd(unreal))), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL 7d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "rolling window")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Open positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, openN), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "BTC regime"), /*#__PURE__*/React.createElement("div", { className: "k-v", style: { fontFamily: "var(--font-mono)" } }, regimeMain), /*#__PURE__*/React.createElement("div", { className: "k-s" }, btcSub))
-    ));
+
+
+  React.createElement("div", { className: "kpi", title: "Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Venue margin"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, walletTotal > 0 ? mrPct.toFixed(1) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL today"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: agg.aggPnlToday >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(agg.aggPnlToday)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realised ", $fmt.signedUsd(real), " \xB7 unreal ", $fmt.signedUsd(unreal))), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "PnL 7d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "rolling window")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Open positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, openN), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "BTC regime"), /*#__PURE__*/React.createElement("div", { className: "k-v", style: { fontFamily: "var(--font-mono)" } }, regimeMain), /*#__PURE__*/React.createElement("div", { className: "k-s" }, btcSub))
+  )
+  );
 
 }
 
@@ -982,7 +1024,9 @@ function StrategyLogsTab({ s }) {
   return (/*#__PURE__*/
     React.createElement("div", null, /*#__PURE__*/
     React.createElement("div", { className: "uc dim mb", style: { marginBottom: 10 } }, "Live stream \xB7 filtered to ", s.code), /*#__PURE__*/
-    React.createElement(LogsTable, { defaultStrat: s.code })
+    React.createElement(LogsTable, { defaultStrat: s.code }), /*#__PURE__*/
+    React.createElement("div", { className: "sect" }, "Trade journal"), /*#__PURE__*/
+    React.createElement(TradeJournalTable, { defaultStrat: s.code })
     ));
 
 }
@@ -1860,6 +1904,7 @@ function LogsReportsPage() {
   React.createElement("div", { className: "sub-tabs", style: { marginTop: 0 } }, /*#__PURE__*/
   React.createElement("button", { className: tab === "logs" ? "on" : "", onClick: () => setTab("logs") }, "Live logs"), /*#__PURE__*/
   React.createElement("button", { className: tab === "orders" ? "on" : "", onClick: () => setTab("orders") }, "Orders & fills"), /*#__PURE__*/
+  React.createElement("button", { className: tab === "journal" ? "on" : "", onClick: () => setTab("journal") }, "Trade journal"), /*#__PURE__*/
   React.createElement("button", { className: tab === "account" ? "on" : "", onClick: () => setTab("account") }, "Account"), /*#__PURE__*/
   React.createElement("button", { className: tab === "audit" ? "on" : "", onClick: () => setTab("audit") }, "Audit"), /*#__PURE__*/
   React.createElement("button", { className: tab === "runbooks" ? "on" : "", onClick: () => setTab("runbooks") }, "Runbooks")
@@ -1872,6 +1917,7 @@ function LogsReportsPage() {
   React.createElement(ReportsTable, null)
   ),
   tab === "orders" && /*#__PURE__*/React.createElement(ReportsTable, null),
+  tab === "journal" && /*#__PURE__*/React.createElement(TradeJournalTable, null),
   tab === "account" && /*#__PURE__*/React.createElement(V3.AccountReport, null),
   tab === "audit" && /*#__PURE__*/React.createElement(V3.AuditLog, null),
   tab === "runbooks" && /*#__PURE__*/React.createElement(V3.RunbooksPage, null)
@@ -1919,6 +1965,92 @@ function LogsTable({ defaultStrat } = {}) {
   )
   ),
   rows.length === 0 && /*#__PURE__*/React.createElement("div", { style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, "No logs match.")
+  )
+  );
+}
+
+function TradeJournalTable({ defaultStrat } = {}) {
+  const [strat, setStrat] = useState(defaultStrat || "all");
+  const [status, setStatus] = useState("all");
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const strats = NTStore.strategies || [];
+  const stratCodes = ["all", ...new Set(strats.map((s) => s.code))];
+  const sidForCode = (code) => {
+    if (!code || code === "all") return null;
+    const s = strats.find((x) => x.code === code || x.id === code);
+    return s ? s.id : code;
+  };
+  const params = () => {
+    const p = { status: status, limit: 1000 };
+    const sid = sidForCode(strat);
+    if (sid) p.strategy = sid;
+    if (q.trim()) p.symbol = q.trim();
+    return p;
+  };
+  const load = () => {
+    if (!NTBus.fetchTradeJournal) return;
+    setLoading(true);
+    NTBus.fetchTradeJournal(params()).
+    then((d) => {
+      setRows(d && d.journal || []);
+      setTotal(d && d.total || 0);
+    }).
+    catch((e) => {
+      setRows([]);
+      setTotal(0);
+      if (NTBus.toast) NTBus.toast("Trade journal", String(e && e.message || e), "warn");
+    }).
+    finally(() => setLoading(false));
+  };
+  useEffect(load, [strat, status, q]);
+  const download = () => {
+    const p = params();
+    p.limit = 50000;
+    if (NTBus.downloadTradeJournalCsv) NTBus.downloadTradeJournalCsv(p);
+  };
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
+  React.createElement("span", { className: "lbl" }, "status"),
+  ["all", "open", "closed"].map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (status === x ? " on" : ""), onClick: () => setStatus(x) }, x)), /*#__PURE__*/
+  React.createElement("span", { className: "lbl", style: { marginLeft: 12 } }, "strategy"),
+  stratCodes.map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (strat === x ? " on" : ""), onClick: () => setStrat(x) }, x)), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "symbol\u2026", value: q, onChange: (e) => setQ(e.target.value) }), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: load }, loading ? "Loading" : "Refresh"), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: download }, "Download CSV"), /*#__PURE__*/
+  React.createElement("span", { className: "dim", style: { fontSize: 11 } }, total, " row", total === 1 ? "" : "s", " \xB7 showing ", rows.length)
+  ), /*#__PURE__*/
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", maxHeight: 520 } }, /*#__PURE__*/
+  React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+  React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "When"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", null, "Dir"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Exit/LTP"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Deployed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Realized"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Unreal"), /*#__PURE__*/React.createElement("th", null, "Reason"))), /*#__PURE__*/
+  React.createElement("tbody", null,
+  rows.map((t, i) => {
+    const when = t.exit_time || t.entry_time;
+    const exitOrLtp = Number(t.exit_price || t.current_price || 0);
+    const real = Number(t.realized_pnl) || 0;
+    const unreal = Number(t.unrealized_pnl) || 0;
+    return (/*#__PURE__*/
+      React.createElement("tr", { key: (t.id || i) + "-" + (t.status || "") }, /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, when ? $fmt.ago(when) : "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontSize: 12 } }, (strats.find((s) => s.id === t.strategy_id) || {}).code || t.strategy_id), /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, t.symbol), /*#__PURE__*/
+      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (t.status === "open" ? "pos" : "dim"), style: { fontSize: 10 } }, t.status)), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, t.direction || t.side || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.qty(Number(t.entry_price) || 0)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.qty(exitOrLtp)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.qty(Number(t.qty) || 0)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, $fmt.usd(Number(t.capital_deployed) || 0, 0)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real, 2)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal, 2)), /*#__PURE__*/
+      React.createElement("td", { className: "dim", style: { fontSize: 11, maxWidth: 260, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, title: t.reason || t.entry_tag || "" }, t.reason || t.entry_tag || "—")
+      ));
+
+  }),
+  rows.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "12", style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, loading ? "Loading trade journal…" : "No journal rows match."))
+  )
+  )
   )
   );
 }
