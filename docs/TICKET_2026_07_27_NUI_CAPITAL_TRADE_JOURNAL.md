@@ -49,6 +49,11 @@ Frontend:
 - Added authenticated journal fetch and CSV download methods to `NTBus`.
 - Integrated capital/PnL values into the original Portfolio KPI strip, using
   the existing tile format instead of a separate table above the bar.
+- Added a top billboard ticker row for BTC, ETH, and SOL live quotes.
+- Removed BTC regime from the capital/PnL KPI strip; the existing separate BTC
+  regime panel remains the regime surface.
+- Fixed the Portfolio KPI strip to one seven-column row for the required capital
+  and PnL values.
 - Corrected the KPI strip to use constant allocated capital.
 - Added a Trade journal tab under Logs & Reports.
 - Added per-strategy Trade journal view under each strategy's Logs tab.

@@ -442,10 +442,38 @@ function BtcRegimePanel(){
 }
 
 // ===== Aggregate KPI strip =====
+function MarketTickerBillboard(){
+  const tickers = NTStore.ticker || [];
+  const lookup = (root) => tickers.find(t => String(t.sym || "").toUpperCase() === root) || {};
+  const rows = [
+    {label:"BTC", name:"Bitcoin",  q:lookup("BTC")},
+    {label:"ETH", name:"Ethereum", q:lookup("ETH")},
+    {label:"SOL", name:"Solana",   q:lookup("SOL")},
+  ];
+  return (
+    <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(180px, 1fr))",gap:0,border:"1px solid var(--line)",borderBottom:"none",background:"var(--bg-2)",overflowX:"auto"}}>
+      {rows.map((r,i)=>{
+        const px = Number(r.q.px) || 0;
+        const dPct = Number(r.q.dPct) || 0;
+        return (
+          <div key={r.label} title={r.name+" live quote"} style={{padding:"10px 18px",borderRight:i<rows.length-1?"1px solid var(--line)":"none",display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:14,minWidth:180}}>
+            <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+              <span className="mono" style={{fontSize:12,fontWeight:700}}>{r.label}</span>
+              <span className="dim" style={{fontSize:11}}>{r.name}</span>
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div className="tnum" style={{fontFamily:"var(--font-display)",fontSize:22,fontWeight:500}}>{px>0?$fmt.usd(px,0):"—"}</div>
+              <div className="mono" style={{fontSize:11,color:dPct>=0?"var(--pos)":"var(--neg)"}}>{Number.isFinite(dPct)?$fmt.pct(dPct):"—"}</div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
-  const acct = NTStore.account;
-  const r = NTStore.regime || {};
   const cap = NTStore.capitalSummary || {};
   const capNum = (k) => Number(cap[k]) || 0;
   const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
@@ -502,13 +530,9 @@ function AggKpi({compact=false}){
   const walletTip = walletTotal > 0
     ? `Binance futures wallet (deduped by account): total ${$fmt.usd(walletTotal,0)} · free ${$fmt.usd(walletFree,0)} · used ${$fmt.usd(walletUsed,0)}`
     : "Wallet truth not yet published — waiting on first heartbeat";
-  // INT-007: BTC regime KPI card now reads from live NTStore.regime (was hardcoded "A · Bull+Stable")
-  const regimeMain = r.state ? `${r.state} · ${r.stateLabel || "—"}` : "—";
-  const btcSub = (r.btcPrice > 0)
-    ? `BTC ${$fmt.usd(r.btcPrice,0)} · ATR rank ${(Number.isFinite(r.atrRank)?(r.atrRank*100).toFixed(0):"—")}%`
-    : "awaiting regime data…";
-  return (
-    <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
+  return (<>
+    <MarketTickerBillboard/>
+    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns:"repeat(7, minmax(118px, 1fr))",overflowX:"auto"}} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
           by exactly the over-leveraged amount. Surface that delta as an
@@ -543,8 +567,8 @@ function AggKpi({compact=false}){
           derived from allocated capital that the operator might confuse
           with venue exposure. */}
       <div className="kpi" title={"Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account."}><div className="k-l">Venue margin</div><div className="k-v tnum" style={{color:mrTone}}>{walletTotal>0 ? mrPct.toFixed(1)+"%" : "—"}</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
-      <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>{regimeMain}</div><div className="k-s">{btcSub}</div></div>
     </div>
+  </>
   );
 }
 

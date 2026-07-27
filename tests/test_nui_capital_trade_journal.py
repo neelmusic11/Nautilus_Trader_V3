@@ -38,12 +38,18 @@ def test_frontend_fetches_capital_summary_and_journal_from_backend() -> None:
 
 def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     src = APP.read_text(encoding="utf-8")
+    ticker_start = src.index("function MarketTickerBillboard")
     agg_start = src.index("function AggKpi")
     portfolio_start = src.index("// ===== Portfolio page =====")
+    ticker = src[ticker_start:agg_start]
     agg = src[agg_start:portfolio_start]
 
     assert "CapitalSummaryTable" not in src
     assert "<table" not in agg
+    assert "MarketTickerBillboard" in agg
+    assert "BTC" in ticker
+    assert "ETH" in ticker
+    assert "SOL" in ticker
     assert "Allocated capital" in agg
     assert "Capital available" in agg
     assert "Capital deployed" in agg
@@ -52,6 +58,9 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "Unrealized PnL" in agg
     assert "allocated_capital" in agg
     assert "capital_available" in agg
+    assert agg.count('className="kpi"') == 7
+    assert "BTC regime" not in agg
+    assert "regimeMain" not in agg
     assert "const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);" not in src
 
 
