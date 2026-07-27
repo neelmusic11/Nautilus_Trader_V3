@@ -441,40 +441,6 @@ function BtcRegimePanel(){
   );
 }
 
-function CapitalSummaryTable(){
-  const cap = NTStore.capitalSummary || {};
-  const rows = [
-    ["Allocated capital", cap.allocated_capital, "fixed config allocation"],
-    ["Capital available", cap.capital_available, "allocation + PnL - deployed"],
-    ["Capital deployed", cap.capital_deployed, "active open notional"],
-    ["7d rolling PnL", cap.pnl_7d, "closed trades in rolling window", true],
-    ["Realized PnL", cap.realized_pnl, "closed live_trades PnL", true],
-    ["Unrealized PnL", cap.unrealized_pnl, "open live_trades uPnL", true],
-  ];
-  return (
-    <div style={{maxWidth:560,margin:"0 0 12px 0",border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
-      <table className="row-tbl">
-        <thead><tr><th>Capital / PnL</th><th className="r">Total</th><th>Basis</th></tr></thead>
-        <tbody>
-          {rows.map((r) => {
-            const value = Number(r[1]) || 0;
-            const pnl = !!r[3];
-            return (
-              <tr key={r[0]}>
-                <td style={{fontWeight:600}}>{r[0]}</td>
-                <td className="r mono" style={{color:pnl ? (value>=0?"var(--pos)":"var(--neg)") : "var(--text)"}}>
-                  {pnl ? $fmt.signedUsd(value,0) : $fmt.usd(value,0)}
-                </td>
-                <td className="dim" style={{fontSize:11}}>{r[2]}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 // ===== Aggregate KPI strip =====
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
@@ -485,6 +451,7 @@ function AggKpi({compact=false}){
   const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
   const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
   const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
+  const netPnl = capNum("net_pnl") || (real + unreal);
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -540,8 +507,7 @@ function AggKpi({compact=false}){
   const btcSub = (r.btcPrice > 0)
     ? `BTC ${$fmt.usd(r.btcPrice,0)} · ATR rank ${(Number.isFinite(r.atrRank)?(r.atrRank*100).toFixed(0):"—")}%`
     : "awaiting regime data…";
-  return (<>
-    <CapitalSummaryTable/>
+  return (
     <div className={"kpi-strip"+(compact?" compact":"")} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
@@ -555,11 +521,11 @@ function AggKpi({compact=false}){
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
-          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity. PnL is shown separately in the capital table."}><div className="k-l">Allocated capital</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated capital</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
           <div className="kpi" title={"Capital available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Capital available</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
-          <div className="kpi" title={"Sum of |qty × LTP| across all open positions."}>
+          <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
-              In positions
+              Capital deployed
               {overLeveraged > 0 && <span className="chip neg" style={{fontSize:9,padding:"1px 5px",letterSpacing:"0.04em"}}
                 title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.`}
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
@@ -569,17 +535,16 @@ function AggKpi({compact=false}){
           </div>
         </>);
       })()}
+      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
+      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">closed trades · net {$fmt.signedUsd(netPnl)}</div></div>
+      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes this value."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
       {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
           when we have venue wallet data; otherwise we'd be showing a metric
           derived from allocated capital that the operator might confuse
           with venue exposure. */}
       <div className="kpi" title={"Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account."}><div className="k-l">Venue margin</div><div className="k-v tnum" style={{color:mrTone}}>{walletTotal>0 ? mrPct.toFixed(1)+"%" : "—"}</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
-      <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:agg.aggPnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(agg.aggPnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(real)} · unreal {$fmt.signedUsd(unreal)}</div></div>
-      <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">rolling window</div></div>
-      <div className="kpi"><div className="k-l">Open positions</div><div className="k-v tnum">{openN}</div><div className="k-s">across {(NTStore.strategies||[]).length} strategies</div></div>
       <div className="kpi"><div className="k-l">BTC regime</div><div className="k-v" style={{fontFamily:"var(--font-mono)"}}>{regimeMain}</div><div className="k-s">{btcSub}</div></div>
     </div>
-  </>
   );
 }
 

@@ -47,7 +47,8 @@ Frontend:
 
 - Added `NTStore.capitalSummary` and `NTStore.tradeJournal`.
 - Added authenticated journal fetch and CSV download methods to `NTBus`.
-- Added a top-left capital/PnL table on the Portfolio page.
+- Integrated capital/PnL values into the original Portfolio KPI strip, using
+  the existing tile format instead of a separate table above the bar.
 - Corrected the KPI strip to use constant allocated capital.
 - Added a Trade journal tab under Logs & Reports.
 - Added per-strategy Trade journal view under each strategy's Logs tab.

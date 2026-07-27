@@ -36,18 +36,22 @@ def test_frontend_fetches_capital_summary_and_journal_from_backend() -> None:
     assert "downloadTradeJournalCsv" in src
 
 
-def test_dashboard_capital_table_keeps_allocated_capital_constant() -> None:
+def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     src = APP.read_text(encoding="utf-8")
+    agg_start = src.index("function AggKpi")
+    portfolio_start = src.index("// ===== Portfolio page =====")
+    agg = src[agg_start:portfolio_start]
 
-    assert "CapitalSummaryTable" in src
-    assert "Allocated capital" in src
-    assert "Capital available" in src
-    assert "Capital deployed" in src
-    assert "7d rolling PnL" in src
-    assert "Realized PnL" in src
-    assert "Unrealized PnL" in src
-    assert "allocated_capital" in src
-    assert "capital_available" in src
+    assert "CapitalSummaryTable" not in src
+    assert "<table" not in agg
+    assert "Allocated capital" in agg
+    assert "Capital available" in agg
+    assert "Capital deployed" in agg
+    assert "7d rolling PnL" in agg
+    assert "Realized PnL" in agg
+    assert "Unrealized PnL" in agg
+    assert "allocated_capital" in agg
+    assert "capital_available" in agg
     assert "const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);" not in src
 
 
