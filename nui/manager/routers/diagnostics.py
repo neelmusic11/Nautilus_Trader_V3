@@ -22,6 +22,9 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Optional
 
 import psycopg2.extras
@@ -50,6 +53,73 @@ def _iso_string(value) -> Optional[str]:
         return value.isoformat()
     except Exception:
         return str(value)
+
+
+def _market_root(value: str) -> str:
+    s = str(value or "").strip().upper()
+    if "." in s:
+        s = s.split(".", 1)[0]
+    if "-" in s:
+        s = s.split("-", 1)[0]
+    if s.endswith("USDT"):
+        s = s[:-4]
+    return s
+
+
+def _quote_px(row: dict) -> float:
+    try:
+        bid = float(row.get("bid_price") if row.get("bid_price") is not None else row.get("bid"))
+        ask = float(row.get("ask_price") if row.get("ask_price") is not None else row.get("ask"))
+        if bid > 0 and ask > 0:
+            return (bid + ask) / 2.0
+    except Exception:
+        pass
+    try:
+        return float(row.get("last_price") or row.get("close") or 0.0)
+    except Exception:
+        return 0.0
+
+
+def _row_age_s(ts_value) -> Optional[float]:
+    if ts_value is None:
+        return None
+    try:
+        return max(0.0, time.time() - ts_value.timestamp())
+    except Exception:
+        return None
+
+
+def _binance_24h_ticker(root: str, timeout_s: float) -> Optional[dict]:
+    symbol = f"{root}USDT"
+    url = "https://api.binance.com/api/v3/ticker/24hr?" + urllib.parse.urlencode({"symbol": symbol})
+    try:
+        with urllib.request.urlopen(url, timeout=max(0.5, timeout_s)) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return None
+
+    try:
+        px = float(payload.get("lastPrice") or 0.0)
+    except Exception:
+        px = 0.0
+    if px <= 0:
+        return None
+    try:
+        d_pct = float(payload.get("priceChangePercent") or 0.0)
+    except Exception:
+        d_pct = 0.0
+    close_time = payload.get("closeTime")
+    as_of_ms = int(close_time) if isinstance(close_time, int) or str(close_time or "").isdigit() else int(time.time() * 1000)
+    age_s = max(0.0, (time.time() * 1000 - as_of_ms) / 1000.0)
+    return {
+        "sym": root,
+        "px": px,
+        "dPct": d_pct,
+        "source": "binance_rest",
+        "asOf": as_of_ms,
+        "ageS": age_s,
+        "stale": age_s > 120,
+    }
 
 
 @router.get("/account-state")
@@ -240,6 +310,124 @@ def get_quotes(
     except Exception as exc:
         _mgr.log.error(f"[QUOTES] query failed: {exc}")
         raise HTTPException(status_code=500, detail="Quotes query failed")
+
+
+@router.get("/market-ticker")
+def get_market_ticker(
+    symbols: str = Query(default="BTC,ETH,SOL"),
+    _=Depends(_require_authed_local),
+):
+    """Return the operator billboard ticker with explicit freshness metadata.
+
+    The generic /quotes endpoint is strategy-quote driven and can legitimately
+    omit BTC/ETH/SOL when no active strategy is receiving those exact quote
+    instruments. The top NUI ticker needs a deterministic market-data source,
+    so it prefers Binance public 24h ticker data and falls back to the freshest
+    local quote/candle row with a visible source + age.
+    """
+    from nui.manager import manager as _mgr
+
+    roots = []
+    for raw in symbols.split(","):
+        root = _market_root(raw)
+        if root and root not in roots:
+            roots.append(root)
+    roots = roots[:12] or ["BTC", "ETH", "SOL"]
+
+    timeout_s = float(os.environ.get("NAUTILUS_UI_MARKET_TICKER_TIMEOUT_S") or "2.5")
+    rows_by_root: dict[str, dict] = {}
+    for root in roots:
+        live = _binance_24h_ticker(root, timeout_s)
+        if live:
+            rows_by_root[root] = live
+
+    missing = [root for root in roots if root not in rows_by_root]
+    pg = _mgr._pg_marketdata_conn or _mgr._pg_conn
+    if missing and pg is not None:
+        try:
+            with pg.connection() as pg_conn:
+                with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                    for root in missing:
+                        local_candidates: list[dict] = []
+                        quote_ids = [
+                            f"{root}USDT.BINANCE",
+                            f"{root}USDT-PERP.BINANCE",
+                        ]
+                        cur.execute(
+                            "SELECT instrument_id, bid_price, ask_price, updated_at "
+                            "FROM quote_snapshots WHERE instrument_id = ANY(%s) "
+                            "ORDER BY updated_at DESC LIMIT 1",
+                            (quote_ids,),
+                        )
+                        q = cur.fetchone()
+                        if q:
+                            q = dict(q)
+                            age_s = _row_age_s(q.get("updated_at"))
+                            local_candidates.append({
+                                "sym": root,
+                                "px": _quote_px(q),
+                                "dPct": 0.0,
+                                "source": "quote_snapshots",
+                                "asOf": int(q["updated_at"].timestamp() * 1000) if q.get("updated_at") else 0,
+                                "ageS": age_s,
+                                "stale": age_s is None or age_s > 120,
+                            })
+
+                        candle_symbols = [root, f"{root}USDT"]
+                        cur.execute(
+                            "SELECT symbol, close, ts FROM candles_5m "
+                            "WHERE symbol = ANY(%s) AND venue = 'BINANCE' "
+                            "ORDER BY ts DESC LIMIT 1",
+                            (candle_symbols,),
+                        )
+                        c = cur.fetchone()
+                        if c:
+                            c = dict(c)
+                            d_pct = 0.0
+                            cur.execute(
+                                "SELECT close FROM candles_5m "
+                                "WHERE symbol = %s AND venue = 'BINANCE' "
+                                "AND ts <= %s::timestamptz - interval '24 hours' "
+                                "ORDER BY ts DESC LIMIT 1",
+                                (c["symbol"], c["ts"]),
+                            )
+                            prev = cur.fetchone()
+                            try:
+                                prev_close = float(prev["close"]) if prev and prev.get("close") is not None else 0.0
+                                cur_close = float(c["close"])
+                                if prev_close > 0:
+                                    d_pct = ((cur_close - prev_close) / prev_close) * 100.0
+                            except Exception:
+                                d_pct = 0.0
+                            age_s = _row_age_s(c.get("ts"))
+                            local_candidates.append({
+                                "sym": root,
+                                "px": float(c["close"] or 0.0),
+                                "dPct": d_pct,
+                                "source": "candles_5m",
+                                "asOf": int(c["ts"].timestamp() * 1000) if c.get("ts") else 0,
+                                "ageS": age_s,
+                                "stale": age_s is None or age_s > 900,
+                            })
+
+                        local_candidates = [r for r in local_candidates if float(r.get("px") or 0.0) > 0]
+                        if local_candidates:
+                            rows_by_root[root] = sorted(local_candidates, key=lambda r: r.get("asOf") or 0, reverse=True)[0]
+        except Exception as exc:
+            _mgr.log.warning(f"[MARKET_TICKER] local fallback query failed: {exc}")
+
+    tickers = []
+    for root in roots:
+        tickers.append(rows_by_root.get(root) or {
+            "sym": root,
+            "px": 0.0,
+            "dPct": 0.0,
+            "source": "missing",
+            "asOf": 0,
+            "ageS": None,
+            "stale": True,
+        })
+    return {"tickers": tickers}
 
 
 @router.get("/regime")

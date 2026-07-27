@@ -30,7 +30,7 @@
 //                                  + upnl_stream_metrics (portfolioStats derived)
 //   nuiMetadata                    → /api/v1/admin/nui_metadata
 //   session, notifSettings         → /api/v1/admin/session + notifications/config
-//   ticker                         → /api/v1/quotes  (+ SSE quote_tick)
+//   ticker                         → /api/v1/market-ticker (+ SSE quote_tick)
 //   orderEvents                    → /api/v1/reports/order-events
 //   failedEntries                  → /api/v1/reports/failed-entries
 //   capitalSummary                 → /api/v1/reports/capital-summary
@@ -1121,6 +1121,7 @@ window.NTStore = {
     _commandMetrics: {},
     _componentHealth: {components: []},
     _quotes:        {quotes: []},
+    _marketTicker:  {tickers: []},
     _accountState:  {strategies: {}},
     _sysinfo:       {},
     _systemStats:   {},   // /api/v1/admin/system-stats
@@ -1159,6 +1160,36 @@ window.NTStore = {
       qs.set(k, v);
     });
     return qs.toString();
+  }
+
+  function _applyMarketTicker(d) {
+    var rows = (d && Array.isArray(d.tickers)) ? d.tickers : [];
+    NTData._marketTicker = d || {tickers: []};
+    if (!rows.length) return [];
+    var out = rows.map(function (q) {
+      return {
+        sym:    _symRoot(q.sym || q.symbol || q.instrument_id),
+        px:     _num(q.px || q.price || q.last_price) || 0,
+        dPct:   _num(q.dPct || q.d_pct || q.priceChangePercent) || 0,
+        source: String(q.source || ""),
+        asOf:   _num(q.asOf || q.as_of) || 0,
+        ageS:   _num(q.ageS || q.age_s),
+        stale:  q.stale === true,
+      };
+    }).filter(function (q) { return q.sym; });
+    if (out.length) window.NTStore.ticker = out;
+    return out;
+  }
+
+  function fetchMarketTicker() {
+    return apiFetch("/api/v1/market-ticker?symbols=BTC,ETH,SOL")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        _applyMarketTicker(d);
+        if (window._ntForceUpdate) window._ntForceUpdate();
+        return d;
+      })
+      .catch(function (e) { console.warn("[NTData] market-ticker:", e.message); });
   }
 
   // ─── NTBus: command + lifecycle helpers for components ────────────────────
@@ -1384,6 +1415,7 @@ window.NTStore = {
     },
 
     refreshData: function () { return fetchAllData(); },
+    refreshMarketTicker: function () { return fetchMarketTicker(); },
 
     fetchTradeJournal: function (params) {
       var qs = _queryString(params || {});
@@ -2094,17 +2126,22 @@ window.NTStore = {
       // Failed entries (REJECTED/DENIED order events)
       NTBus.refreshFailedEntries().catch(function () {}),
 
+      fetchMarketTicker(),
+
       apiFetch("/api/v1/quotes").then(function (r) { return r.json(); })
         .then(function (d) {
           NTData._quotes = d || {quotes: []};
-          // Update NTStore.ticker from quotes
+          // Keep generic quote snapshots as a fallback only. The operator
+          // billboard uses /market-ticker because /quotes is strategy-driven
+          // and can omit BTC/ETH/SOL or carry stale inactive instruments.
+          if ((window.NTStore.ticker || []).length) return;
           var quotes = (d && d.quotes) || [];
           if (quotes.length) {
             window.NTStore.ticker = quotes.slice(0, 16).map(function (q) {
               var bid = _num(q.bid_price || q.bid);
               var ask = _num(q.ask_price || q.ask);
               var mid = (bid != null && ask != null) ? (bid + ask) / 2 : (_num(q.last_price) || 0);
-              return {sym: _symRoot(q.instrument_id || q.symbol), px: mid, dPct: 0};
+              return {sym: _symRoot(q.instrument_id || q.symbol), px: mid, dPct: 0, source: "quote_snapshots"};
             });
           }
         })
@@ -2515,8 +2552,15 @@ window.NTStore = {
         if (sym && mid != null) {
           // Update ticker tape
           var t = (window.NTStore.ticker || []).find(function (x) { return x.sym === sym; });
-          if (t) t.px = mid;
-          else window.NTStore.ticker.push({sym: sym, px: mid, dPct: 0});
+          if (t) {
+            t.px = mid;
+            t.source = "quote_tick";
+            t.asOf = Date.now();
+            t.ageS = 0;
+            t.stale = false;
+          } else {
+            window.NTStore.ticker.push({sym: sym, px: mid, dPct: 0, source: "quote_tick", asOf: Date.now(), ageS: 0, stale: false});
+          }
           _apply(d.instrument_id, mid);
         }
         if (window._ntForceUpdate) window._ntForceUpdate();
@@ -2776,6 +2820,7 @@ window.NTStore = {
 
   // DP-15: store timer handle so callers can clear it (e.g. visibilitychange).
   NTData._fetchTimer = null;
+  NTData._tickerTimer = null;
 
   // ─── Boot ──────────────────────────────────────────────────────────────────
   function bootApp() {
@@ -2784,15 +2829,21 @@ window.NTStore = {
       _seedLogBuffer();
       if (NTData._fetchTimer) clearInterval(NTData._fetchTimer);
       NTData._fetchTimer = setInterval(fetchAllData, 30000);
+      if (NTData._tickerTimer) clearInterval(NTData._tickerTimer);
+      NTData._tickerTimer = setInterval(fetchMarketTicker, 5000);
     });
     // DP-21: pause poll when tab is backgrounded; resume + immediate fetch on focus.
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") {
         if (NTData._fetchTimer) { clearInterval(NTData._fetchTimer); NTData._fetchTimer = null; }
+        if (NTData._tickerTimer) { clearInterval(NTData._tickerTimer); NTData._tickerTimer = null; }
       } else {
         fetchAllData();
+        fetchMarketTicker();
         if (NTData._fetchTimer) clearInterval(NTData._fetchTimer);
         NTData._fetchTimer = setInterval(fetchAllData, 30000);
+        if (NTData._tickerTimer) clearInterval(NTData._tickerTimer);
+        NTData._tickerTimer = setInterval(fetchMarketTicker, 5000);
       }
     });
   }

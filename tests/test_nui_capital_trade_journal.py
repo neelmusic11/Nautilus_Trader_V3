@@ -25,6 +25,17 @@ def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
     assert "text/csv" in src
 
 
+def test_diagnostics_exposes_dedicated_market_ticker() -> None:
+    diagnostics = ROOT / "nui" / "manager" / "routers" / "diagnostics.py"
+    src = diagnostics.read_text(encoding="utf-8")
+
+    assert '@router.get("/market-ticker")' in src
+    assert "binance_rest" in src
+    assert "quote_snapshots" in src
+    assert "candles_5m" in src
+    assert '"stale"' in src
+
+
 def test_frontend_fetches_capital_summary_and_journal_from_backend() -> None:
     src = NT_DATA.read_text(encoding="utf-8")
 
@@ -33,6 +44,9 @@ def test_frontend_fetches_capital_summary_and_journal_from_backend() -> None:
     assert "/api/v1/reports/capital-summary" in src
     assert "/api/v1/reports/trade-journal" in src
     assert "/api/v1/reports/trade-journal.csv" in src
+    assert "/api/v1/market-ticker?symbols=BTC,ETH,SOL" in src
+    assert "refreshMarketTicker" in src
+    assert "setInterval(fetchMarketTicker, 5000)" in src
     assert "downloadTradeJournalCsv" in src
 
 
@@ -50,6 +64,9 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "BTC" in ticker
     assert "ETH" in ticker
     assert "SOL" in ticker
+    assert "ageLabel" in ticker
+    assert "stale" in ticker
+    assert "source" in ticker
     assert "Allocated capital" in agg
     assert "Capital available" in agg
     assert "Capital deployed" in agg

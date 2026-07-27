@@ -447,6 +447,14 @@ function MarketTickerBillboard(){
   const lookup = (root) => tickers.find(t => String(t.sym || "").toUpperCase() === root) || {};
   const btcQuote = lookup("BTC");
   const btcFallback = Number((NTStore.regime || {}).btcPrice) || 0;
+  const ageLabel = (q) => {
+    const age = Number(q.ageS);
+    if (!Number.isFinite(age)) return q.source || "—";
+    if (age < 2) return "live";
+    if (age < 60) return Math.round(age) + "s";
+    if (age < 3600) return Math.round(age / 60) + "m";
+    return Math.round(age / 3600) + "h";
+  };
   const rows = [
     {label:"BTC", name:"Bitcoin",  q:{...btcQuote, px: Number(btcQuote.px) || btcFallback}},
     {label:"ETH", name:"Ethereum", q:lookup("ETH")},
@@ -457,15 +465,17 @@ function MarketTickerBillboard(){
       {rows.map((r,i)=>{
         const px = Number(r.q.px) || 0;
         const dPct = Number(r.q.dPct) || 0;
+        const stale = r.q.stale === true;
+        const src = String(r.q.source || "market");
         return (
-          <div key={r.label} title={r.name+" live quote"} style={{padding:"10px 18px",borderRight:i<rows.length-1?"1px solid var(--line)":"none",display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:14,minWidth:180}}>
+          <div key={r.label} title={r.name+" quote · "+src+" · "+ageLabel(r.q)} style={{padding:"10px 18px",borderRight:i<rows.length-1?"1px solid var(--line)":"none",display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:14,minWidth:180}}>
             <div style={{display:"flex",alignItems:"baseline",gap:8}}>
               <span className="mono" style={{fontSize:12,fontWeight:700}}>{r.label}</span>
               <span className="dim" style={{fontSize:11}}>{r.name}</span>
             </div>
             <div style={{textAlign:"right"}}>
-              <div className="tnum" style={{fontFamily:"var(--font-display)",fontSize:22,fontWeight:500}}>{px>0?$fmt.usd(px,0):"—"}</div>
-              <div className="mono" style={{fontSize:11,color:dPct>=0?"var(--pos)":"var(--neg)"}}>{Number.isFinite(dPct)?$fmt.pct(dPct):"—"}</div>
+              <div className="tnum" style={{fontFamily:"var(--font-display)",fontSize:22,fontWeight:500,color:stale?"var(--warn)":"var(--text)"}}>{px>0?$fmt.usd(px,0):"—"}</div>
+              <div className="mono" style={{fontSize:11,color:dPct>=0?"var(--pos)":"var(--neg)"}}>{Number.isFinite(dPct)?$fmt.pct(dPct):"—"} <span className="dim">· {ageLabel(r.q)}</span></div>
             </div>
           </div>
         );
