@@ -5,8 +5,9 @@ Small helpers that don't belong in any other carved module:
   * ``_seed_nui_metadata_baseline``: idempotent metadata seeding called
     once from lifespan() on boot.
   * ``_apply_unmanaged_status_for_stopped_strategies``: tag open trade
-    rows whose owning strategy is not in a RUNNING state so the dashboard
-    shows them as unmanaged.
+    rows whose owning strategy is fully stopped/offline so the dashboard
+    shows them as unmanaged. Entry-paused strategies are still expected to
+    manage exits and protective orders.
 
 Both are pure-ish (only DB side effects) and read manager-side state
 via late ``_mgr.X`` lookup so they pick up lifespan-bound globals.
@@ -66,7 +67,7 @@ def _apply_unmanaged_status_for_stopped_strategies(
     open_trades: list[dict],
     strategy_rows: list[dict] | None = None,
 ) -> list[dict]:
-    """Mark open positions as unmanaged when the owning strategy is not running."""
+    """Mark open positions as unmanaged when the owning strategy cannot manage exits."""
     from nui.manager import manager as _mgr
     if not open_trades:
         return open_trades

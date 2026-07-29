@@ -578,7 +578,7 @@ app.add_middleware(_SecurityHeadersMiddleware)
 # Strategies
 # ─────────────────────────────────────────────────────────────────────────────
 
-_NON_RUNNING_STRATEGY_STATES = {"offline", "stopped", "error", "halted", "paused", "faulted"}
+_NON_RUNNING_STRATEGY_STATES = {"offline", "stopped", "error", "halted", "faulted"}
 _LIVE_TRADE_STALE_S = int(os.environ.get("NAUTILUS_UI_LIVE_TRADE_STALE_S", "21600") or "21600")
 
 

@@ -165,6 +165,13 @@ Safety-critical state — pause/halt/kill-switch/risk-state — is **persisted**
 
 A paused strategy **stays paused across a restart** (Phase E.2, on `main`). Pause/resume is universal for every runnable strategy and uses the same persisted `paused` state. When you resume a paused strategy, do it deliberately — the default on uncertainty is "stay safe", not "resume".
 
+Pause is entry-only. Existing open positions remain strategy-managed: normal exit
+logic, reduce-only closes, protective stop maintenance, and reconciliation
+continue to run while the strategy status is `paused`. Dashboard/API trade rows
+must preserve their live reconciliation status for paused strategies; only
+offline/stopped/error/halted/faulted strategy states should cause open rows to be
+shown as unmanaged.
+
 All SDK-managed strategies advertise `cap_pause_entries=true` at startup. A runnable strategy that cannot pause/resume should fail validation before deployment, not appear as a partial-control runtime.
 
 Automated Telegram kill-switch alerts can fire from any of three relay-side
