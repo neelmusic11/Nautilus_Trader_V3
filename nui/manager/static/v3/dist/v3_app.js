@@ -232,8 +232,102 @@ function ReconChip({ state, detail, compact = false }) {
 
 }
 
+// ===== Stable sortable table headers =====
+function _tableSortValue(v) {
+  if (v == null || v === "") return null;
+  if (Array.isArray(v)) return v.map(_tableSortValue);
+  var n = Number(v);
+  if (typeof v !== "boolean" && isFinite(n) && String(v).trim() !== "") return n;
+  return String(v).toLowerCase();
+}
+
+function _compareTableValues(a, b) {
+  a = _tableSortValue(a);
+  b = _tableSortValue(b);
+  if (Array.isArray(a) || Array.isArray(b)) {
+    a = Array.isArray(a) ? a : [a];
+    b = Array.isArray(b) ? b : [b];
+    var n = Math.max(a.length, b.length);
+    for (var i = 0; i < n; i++) {
+      var c = _compareTableValues(a[i], b[i]);
+      if (c !== 0) return c;
+    }
+    return 0;
+  }
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  if (typeof a === "number" && typeof b === "number") return a === b ? 0 : a < b ? -1 : 1;
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+}
+
+function sortRows(rows, sort, getters) {
+  var arr = Array.isArray(rows) ? rows : [];
+  var key = sort && sort.key;
+  var dir = sort && sort.dir === "desc" ? -1 : 1;
+  var getter = getters && getters[key];
+  if (!getter) return arr.slice();
+  return arr.map(function (row, idx) {return { row: row, idx: idx };}).
+  sort(function (a, b) {
+    var cmp = _compareTableValues(getter(a.row), getter(b.row));
+    return cmp ? cmp * dir : a.idx - b.idx;
+  }).
+  map(function (x) {return x.row;});
+}
+
+function useTableSort(defaultKey, defaultDir) {
+  const [sort, setSort] = React.useState({ key: defaultKey, dir: defaultDir || "asc" });
+  const onSort = React.useCallback(function (key) {
+    setSort(function (prev) {
+      if (prev.key !== key) return { key: key, dir: "asc" };
+      return { key: key, dir: prev.dir === "asc" ? "desc" : "asc" };
+    });
+  }, []);
+  return [sort, onSort];
+}
+
+function SortHeader({ id, label, sort, onSort, className, title }) {
+  const active = sort && sort.key === id;
+  const dir = active ? sort.dir : "";
+  return (/*#__PURE__*/
+    React.createElement("th", { className: className || "", "aria-sort": active ? dir === "asc" ? "ascending" : "descending" : "none", title: title || "Sort column" }, /*#__PURE__*/
+    React.createElement("button", { type: "button", onClick: () => onSort(id), className: "sort-hdr" }, /*#__PURE__*/
+    React.createElement("span", null, label), /*#__PURE__*/
+    React.createElement("span", { className: "sort-mark" + (active ? " on" : "") }, active ? dir === "asc" ? "ASC" : "DESC" : "SORT")
+    )
+    ));
+
+}
+
+window.NUITableSort = { SortHeader, sortRows, useTableSort };
+
 
 // ===== Topbar =====
+function TopbarPortfolioPnl({ setRoute }) {
+  const pnl = NTStore.portfolioPnl || {};
+  const points = Array.isArray(pnl.points) ? pnl.points : [];
+  const values = points.map((p) => Number(p.cumulative_pnl) || 0);
+  const summary = pnl.summary || {};
+  const total = Number.isFinite(+summary.total_realized_pnl) ?
+  +summary.total_realized_pnl :
+  values.length ? values[values.length - 1] : 0;
+  const tone = total >= 0 ? "var(--pos)" : "var(--neg)";
+  return (/*#__PURE__*/
+    React.createElement("button", {
+      className: "ibtn v2-hide-md",
+      title: "Open portfolio realized PnL graph",
+      onClick: () => setRoute("portfolio-pnl"),
+      style: { height: 30, padding: "0 9px", display: "inline-flex", alignItems: "center", gap: 8, borderColor: "var(--line-2)" } }, /*#__PURE__*/
+
+    React.createElement("span", { className: "uc dim", style: { fontSize: 9, letterSpacing: "0.08em" } }, "Realized"), /*#__PURE__*/
+    React.createElement("span", { className: "mono tnum", style: { fontSize: 11, color: tone } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/
+    React.createElement("span", { style: { width: 64, color: tone } }, /*#__PURE__*/
+    React.createElement(Spark, { values: values, w: 64, h: 16 })
+    )
+    ));
+
+}
+
 function Topbar({ route, setRoute, theme, setTheme, killArmed, onKill, onDisarm, onFlat, onNotif, mobileNav, setMobileNav, unreadCount }) {
   const tabs = [
   { id: "portfolio", label: "Portfolio" },
@@ -242,6 +336,7 @@ function Topbar({ route, setRoute, theme, setTheme, killArmed, onKill, onDisarm,
 
   const root = route.split(":")[0];
   const isStrategy = root === "strategy";
+  const isPortfolioChild = isStrategy || root === "portfolio-pnl";
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("header", { className: "v2-topbar" }, /*#__PURE__*/
   React.createElement("button", { className: "ibtn v2-mobile-only", onClick: () => setMobileNav((v) => !v), style: { height: 30, padding: "0 8px" }, "aria-label": "Menu" }, "\u2261"), /*#__PURE__*/
@@ -251,10 +346,11 @@ function Topbar({ route, setRoute, theme, setTheme, killArmed, onKill, onDisarm,
   ), /*#__PURE__*/
   React.createElement("div", { className: "v2-nav v2-hide-md", style: { marginLeft: 20 } },
   tabs.map((t) => /*#__PURE__*/
-  React.createElement("a", { key: t.id, className: root === t.id || t.id === "portfolio" && isStrategy ? "active" : "", onClick: () => setRoute(t.id) }, t.label)
+  React.createElement("a", { key: t.id, className: root === t.id || t.id === "portfolio" && isPortfolioChild ? "active" : "", onClick: () => setRoute(t.id) }, t.label)
   )
   ), /*#__PURE__*/
   React.createElement("div", { style: { flex: 1 } }), /*#__PURE__*/
+  React.createElement(TopbarPortfolioPnl, { setRoute: setRoute }), /*#__PURE__*/
   React.createElement("span", { className: "v2-hide-md" }, /*#__PURE__*/React.createElement(V3.SystemStatus, null)), /*#__PURE__*/
   React.createElement("span", { className: "v2-hide-md" }, /*#__PURE__*/React.createElement(Clock, null)), /*#__PURE__*/
   React.createElement("span", { className: "v2-hide-md" }, /*#__PURE__*/React.createElement(V3.SessionChip, null)), /*#__PURE__*/
@@ -280,7 +376,7 @@ function Topbar({ route, setRoute, theme, setTheme, killArmed, onKill, onDisarm,
   mobileNav && /*#__PURE__*/
   React.createElement("nav", { className: "v2-mobile-nav", onClick: () => setMobileNav(false) },
   tabs.map((t) => /*#__PURE__*/
-  React.createElement("a", { key: t.id, className: root === t.id || t.id === "portfolio" && isStrategy ? "active" : "", onClick: () => setRoute(t.id) }, t.label)
+  React.createElement("a", { key: t.id, className: root === t.id || t.id === "portfolio" && isPortfolioChild ? "active" : "", onClick: () => setRoute(t.id) }, t.label)
   )
   )
 
@@ -584,6 +680,121 @@ function AggKpi({ compact = false }) {
 
 }
 
+function PortfolioPnlChart({ points, w = 920, h = 300 }) {
+  points = Array.isArray(points) ? points : [];
+  if (!points.length) {
+    return /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: 24, border: "1px solid var(--line)", background: "var(--bg-2)" } }, "No realized PnL buckets yet.");
+  }
+  const padL = 62,padR = 18,padT = 14,padB = 34;
+  const iw = w - padL - padR,ih = h - padT - padB;
+  const cum = points.map((p) => Number(p.cumulative_pnl) || 0);
+  const deltas = points.map((p) => Number(p.pnl) || 0);
+  const finite = [0].concat(cum, deltas).filter(Number.isFinite);
+  const dataMin = Math.min(...finite),dataMax = Math.max(...finite);
+  const rawSpan = dataMax - dataMin;
+  const pad = rawSpan > 0 ? rawSpan * 0.10 : Math.max(Math.abs(dataMax) * 0.20, 1);
+  const min = dataMin - pad,max = dataMax + pad,span = max - min || 1;
+  const scaleY = (v) => padT + ih - (v - min) / span * ih;
+  const scaleX = (i) => padL + i / (points.length - 1 || 1) * iw;
+  const zeroY = scaleY(0);
+  const barW = Math.max(2, Math.min(22, iw / points.length - 2));
+  const linePath = cum.map((v, i) => (i === 0 ? "M" : "L") + scaleX(i) + " " + scaleY(v)).join(" ");
+  const yTicks = Array.from({ length: 5 }, (_, i) => {
+    const v = min + i / 4 * span;
+    return { v, y: scaleY(v) };
+  });
+  const fmtDate = (p) => {
+    const ts = Number(p.ts);
+    const d = Number.isFinite(ts) ? new Date(ts * 1000) : new Date(p.bucket || Date.now());
+    const m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
+    return m + " " + d.getUTCDate();
+  };
+  const tickCount = Math.min(6, points.length);
+  const xTicks = Array.from({ length: tickCount }, (_, k) => {
+    const i = Math.round(k / (tickCount - 1 || 1) * (points.length - 1));
+    return { i, x: scaleX(i), label: fmtDate(points[i]) };
+  });
+  return (/*#__PURE__*/
+    React.createElement("svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none", style: { display: "block", width: "100%", height: h, overflow: "visible" } }, /*#__PURE__*/
+    React.createElement("rect", { x: padL, y: padT, width: iw, height: ih, fill: "none", stroke: "var(--line)", strokeWidth: "1" }),
+    yTicks.map((t, i) => /*#__PURE__*/
+    React.createElement("g", { key: i }, /*#__PURE__*/
+    React.createElement("line", { x1: padL, x2: padL + iw, y1: t.y, y2: t.y, stroke: "var(--line)", strokeWidth: "0.5", strokeDasharray: i === 0 || i === 4 ? "0" : "2 3", opacity: i === 0 || i === 4 ? 1 : 0.55 }), /*#__PURE__*/
+    React.createElement("text", { x: padL - 8, y: t.y + 3, textAnchor: "end", style: { fontSize: 10, fontFamily: "var(--font-mono)", fill: "var(--text-3)" } }, $fmt.signedUsd(t.v, 0))
+    )
+    ), /*#__PURE__*/
+    React.createElement("line", { x1: padL, x2: padL + iw, y1: zeroY, y2: zeroY, stroke: "var(--line-2)", strokeWidth: "1" }),
+    xTicks.map((t, i) => /*#__PURE__*/
+    React.createElement("g", { key: i }, /*#__PURE__*/
+    React.createElement("line", { x1: t.x, x2: t.x, y1: padT, y2: padT + ih, stroke: "var(--line)", strokeWidth: "0.5", strokeDasharray: "2 3", opacity: "0.35" }), /*#__PURE__*/
+    React.createElement("text", { x: t.x, y: padT + ih + 18, textAnchor: "middle", style: { fontSize: 10, fontFamily: "var(--font-mono)", fill: "var(--text-3)" } }, t.label)
+    )
+    ),
+    deltas.map((v, i) => {
+      const y = scaleY(v),top = Math.min(y, zeroY),height = Math.max(1, Math.abs(zeroY - y));
+      return /*#__PURE__*/React.createElement("rect", { key: i, x: scaleX(i) - barW / 2, y: top, width: barW, height: height, fill: v >= 0 ? "var(--pos)" : "var(--neg)", opacity: "0.32" });
+    }), /*#__PURE__*/
+    React.createElement("path", { d: linePath, fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }),
+    cum.length > 0 && /*#__PURE__*/React.createElement("circle", { cx: scaleX(cum.length - 1), cy: scaleY(cum[cum.length - 1]), r: "3", fill: "currentColor" })
+    ));
+
+}
+
+function PortfolioPnlPage({ setRoute }) {
+  const [range, setRange] = useState("All");
+  const [period, setPeriod] = useState("day");
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (window.NTBus && NTBus.fetchPortfolioPnl) {
+      setLoading(true);
+      NTBus.fetchPortfolioPnl(range, period).finally(function () {
+        if (!cancelled) setLoading(false);
+      });
+    }
+    return function () {cancelled = true;};
+  }, [range, period]);
+  const pnl = NTStore.portfolioPnl || {};
+  const points = Array.isArray(pnl.points) ? pnl.points : [];
+  const summary = pnl.summary || {};
+  const total = Number(summary.total_realized_pnl) || 0;
+  const wins = points.filter((p) => (Number(p.pnl) || 0) > 0).length;
+  const losses = points.filter((p) => (Number(p.pnl) || 0) < 0).length;
+  const trades = points.reduce((a, p) => a + (Number(p.trade_count) || 0), 0);
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  React.createElement("div", { className: "page-head" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/
+  React.createElement("div", { className: "page-crumb" }, /*#__PURE__*/React.createElement("a", { onClick: () => setRoute("portfolio") }, "Portfolio"), " \xB7 PnL"), /*#__PURE__*/
+  React.createElement("div", { className: "page-title" }, "Portfolio realized PnL")
+  ), /*#__PURE__*/
+  React.createElement("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+  React.createElement("div", { className: "view-seg" },
+  ["1W", "1M", "3M", "YTD", "All"].map((r) => /*#__PURE__*/React.createElement("button", { key: r, className: range === r ? "on" : "", onClick: () => setRange(r) }, r))
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "view-seg" },
+  ["day", "week", "month"].map((p) => /*#__PURE__*/React.createElement("button", { key: p, className: period === p ? "on" : "", onClick: () => setPeriod(p) }, p))
+  ), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", disabled: loading, onClick: () => NTBus.fetchPortfolioPnl(range, period) }, loading ? "..." : "Refresh")
+  )
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "kpi-strip compact", style: { gridTemplateColumns: "repeat(4, minmax(150px, 1fr))", marginBottom: 16 } }, /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Buckets"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, points.length), /*#__PURE__*/React.createElement("div", { className: "k-s" }, period, " \xB7 ", range)), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, trades), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realized rows counted")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative"))
+  ), /*#__PURE__*/
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 16, color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/
+  React.createElement(PortfolioPnlChart, { points: points }), /*#__PURE__*/
+  React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", display: "flex", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
+  React.createElement("span", null, "realized only"), /*#__PURE__*/
+  React.createElement("span", null, pnl.currency || "USDT"), /*#__PURE__*/
+  React.createElement("span", null, "first ", summary.first_ts ? new Date(summary.first_ts * 1000).toISOString().slice(0, 10) : "—"), /*#__PURE__*/
+  React.createElement("span", null, "last ", summary.last_ts ? new Date(summary.last_ts * 1000).toISOString().slice(0, 10) : "—")
+  )
+  )
+  );
+}
+
 // ===== Portfolio page =====
 function PortfolioPage({ setRoute, onAction }) {
   const failedEntries = NTStore.failedEntries || [];
@@ -624,6 +835,19 @@ function PortfolioPage({ setRoute, onAction }) {
   const reconLabel = reconAgoS != null && Number.isFinite(reconAgoS) && reconAgoS > 0 ?
   `last recon ${reconAgoS}s ago` :
   "recon — awaiting first cycle";
+  const [strategySort, setStrategySort] = useTableSort("code", "asc");
+  const strategyRows = useMemo(function () {
+    return sortRows(NTStore.strategies || [], strategySort, {
+      code: function (s) {return [s.code, s.name];},
+      status: function (s) {return [statusLabel(s.status), s.code];},
+      equity: function (s) {return s.equity;},
+      pnlToday: function (s) {return s.pnlToday;},
+      pnlUnrealised: function (s) {return s.pnlUnrealised;},
+      pnl7d: function (s) {return s.pnl7d;},
+      openPositions: function (s) {return [s.openPositions, s.code];},
+      trend: function (s) {return [s.pnl7d, s.code];}
+    });
+  }, [NTStore.strategies, strategySort.key, strategySort.dir]);
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
@@ -760,18 +984,18 @@ function PortfolioPage({ setRoute, onAction }) {
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
   React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
   React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
-  React.createElement("th", null, "Strategy"), /*#__PURE__*/
-  React.createElement("th", null, "Status"), /*#__PURE__*/
-  React.createElement("th", { className: "r" }, "Equity"), /*#__PURE__*/
-  React.createElement("th", { className: "r" }, "PnL today"), /*#__PURE__*/
-  React.createElement("th", { className: "r" }, "Unreal"), /*#__PURE__*/
-  React.createElement("th", { className: "r" }, "7d"), /*#__PURE__*/
-  React.createElement("th", { className: "r" }, "Positions"), /*#__PURE__*/
-  React.createElement("th", { className: "c" }, "Trend"), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "code", label: "Strategy", sort: strategySort, onSort: setStrategySort }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "status", label: "Status", sort: strategySort, onSort: setStrategySort }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "equity", label: "Equity", sort: strategySort, onSort: setStrategySort, className: "r" }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "pnlToday", label: "PnL today", sort: strategySort, onSort: setStrategySort, className: "r" }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "pnlUnrealised", label: "Unreal", sort: strategySort, onSort: setStrategySort, className: "r" }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "pnl7d", label: "7d", sort: strategySort, onSort: setStrategySort, className: "r" }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "openPositions", label: "Positions", sort: strategySort, onSort: setStrategySort, className: "r" }), /*#__PURE__*/
+  React.createElement(SortHeader, { id: "trend", label: "Trend", sort: strategySort, onSort: setStrategySort, className: "c" }), /*#__PURE__*/
   React.createElement("th", { className: "r" }, "Actions")
   )), /*#__PURE__*/
   React.createElement("tbody", null,
-  NTStore.strategies.map((s) => {
+  strategyRows.map((s) => {
     const sts = statusClass(s.status);
     const curve = (NTStore.equityRaw || {})[s.id] || (NTStore.equity || {})[s.id] || [];
     const stratAlerts = NTStore.alerts.filter((a) => a.strat === s.code);
@@ -829,7 +1053,7 @@ function PortfolioPage({ setRoute, onAction }) {
         const haveRows = stratPos.length > 0 || total === 0;
         return /*#__PURE__*/React.createElement(React.Fragment, null, total, /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", haveRows ? `${longN}L/${shortN}S` : "—"));
       })()), /*#__PURE__*/
-      React.createElement("td", { "data-label": "Trend", className: "c" }, /*#__PURE__*/React.createElement("div", { style: { display: "inline-block", color: s.pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/React.createElement(Spark, { values: curve.slice(-30), w: 90, h: 22 }))), /*#__PURE__*/
+      React.createElement("td", { "data-label": "Trend", className: "c" }, /*#__PURE__*/React.createElement("div", { style: { display: "inline-block", color: s.pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/React.createElement(Spark, { values: curve, w: 90, h: 22 }))), /*#__PURE__*/
       React.createElement("td", { "data-label": "Actions", className: "r", onClick: (e) => e.stopPropagation() }, /*#__PURE__*/
       React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } },
       s.status === "running" ? /*#__PURE__*/
@@ -2548,8 +2772,9 @@ function NotifDrawer({ open, onClose }) {
 function MobileBottomNav({ route, setRoute, onNotif, onKill, unreadCount }) {
   const root = route.split(":")[0];
   const isStrategy = root === "strategy";
+  const isPortfolioChild = isStrategy || root === "portfolio-pnl";
   const items = [
-  { id: "portfolio", label: "Portfolio", icon: "⌂", active: root === "portfolio" || isStrategy },
+  { id: "portfolio", label: "Portfolio", icon: "⌂", active: root === "portfolio" || isPortfolioChild },
   { id: "logs", label: "Logs", icon: "≡", active: root === "logs" },
   { id: "health", label: "Health", icon: "♥", active: root === "health" },
   { id: "alerts", label: "Alerts", icon: "△", active: false, onClick: onNotif, badge: unreadCount },
@@ -2978,6 +3203,7 @@ function App() {
 
 
   root === "portfolio" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Portfolio" }, /*#__PURE__*/React.createElement(PortfolioPage, { setRoute: setRoute, onAction: onAction })),
+  root === "portfolio-pnl" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Portfolio PnL" }, /*#__PURE__*/React.createElement(PortfolioPnlPage, { setRoute: setRoute })),
   root === "strategy" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Strategy:" + (sid || "?") }, /*#__PURE__*/React.createElement(StrategyPage, { sid: sid, setRoute: setRoute, onAction: onAction })),
   root === "logs" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Logs & Reports" }, /*#__PURE__*/React.createElement(LogsReportsPage, null)),
   root === "health" && /*#__PURE__*/React.createElement(ErrorBoundary, { label: "Health" }, /*#__PURE__*/React.createElement(HealthPage, { onAction: onAction }))

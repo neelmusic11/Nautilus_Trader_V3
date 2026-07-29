@@ -463,6 +463,33 @@ body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiase
 .tbl tr:hover td { background: var(--chip); }
 .tbl td.r, .tbl th.r { text-align: right; }
 .tbl td.c, .tbl th.c { text-align: center; }
+.sort-hdr {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: inherit;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.sort-hdr:hover { color: var(--text); }
+.tbl th.r .sort-hdr, .row-tbl th.r .sort-hdr { justify-content: flex-end; }
+.tbl th.c .sort-hdr, .row-tbl th.c .sort-hdr { justify-content: center; }
+.sort-mark {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--text-3);
+  opacity: 0.55;
+}
+.sort-mark.on {
+  color: var(--text);
+  opacity: 1;
+}
 
 /* Big number */
 .bignum { font-family: var(--font-display); font-size: 40px; letter-spacing: -0.03em; line-height: 1; font-weight: 500; }

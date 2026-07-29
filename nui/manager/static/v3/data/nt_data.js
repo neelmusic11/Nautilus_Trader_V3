@@ -64,6 +64,11 @@ window.NTStore = {
     realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
     current_capital: 0,
   },
+  portfolioPnl: {
+    range: "All", period: "day", realized_only: true, currency: "USDT",
+    points: [],
+    summary: { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null },
+  },
 
   // ── Regime classifier ─────────────────────────────────────────────────
   regime: {
@@ -766,6 +771,7 @@ window.NTStore = {
         var parsed = Date.parse(t.last_price_ts);
         if (!isNaN(parsed)) lastPriceMs = parsed;
       }
+      var entryMs = _parseTs(t.entry_time);
       var ageSecs   = lastPriceMs != null ? (Date.now() - lastPriceMs) / 1000 : null;
       var staleSecs = (ageSecs == null || ageSecs < -5) ? null : Math.max(0, ageSecs);
       return {
@@ -790,6 +796,7 @@ window.NTStore = {
         recon: _mapRecon(t.recon_status),
         tif:   String(t.tif || "GTC"),
         age:   _ageFromTs(t.entry_time),
+        entryMs: entryMs || 0,
         lastPriceMs: lastPriceMs,
         staleSecs:   staleSecs,
         _iid:  t.instrument_id || "",
@@ -872,6 +879,7 @@ window.NTStore = {
     //   SSE shape (NT AccountState event):
     //     { balances: [{asset, total, free, used}], margins: [] }
     var total = 0, free = 0;
+    var pollUsed = null;
     var assetMap = {};   // asset → {total, free, used, usd}
 
     if (resp && resp.balances && Array.isArray(resp.balances)) {
@@ -883,12 +891,28 @@ window.NTStore = {
         if (asset) assetMap[asset] = {asset: asset, total: t, free: f, used: u, usd: _num(b.usd) || _num(b.value_usdt) || t};
       });
     } else {
-      // Poll shape
+      // Poll shape. Multiple futures strategies publish the same shared
+      // Binance wallet under different strategy ids; dedupe by account source
+      // and keep the freshest snapshot for each account.
       var strategies = (resp && resp.strategies) || {};
+      var accounts = {};
+      pollUsed = 0;
       Object.keys(strategies).forEach(function (sid) {
         var s = strategies[sid] || {};
-        var st = _num(s.balance_total) || 0, sf = _num(s.balance_free) || 0;
-        total += st; free += sf;
+        var key = String(s.account_type || "") + "|" + String(s.account_source || s.source || sid);
+        var prev = accounts[key];
+        if (!prev || ((_num(s._updated_at) || 0) >= (_num(prev._updated_at) || 0))) {
+          accounts[key] = s;
+        }
+      });
+      Object.keys(accounts).forEach(function (key) {
+        var s = accounts[key] || {};
+        var st = _num(s.balance_total) || _num(s.net_capital_usdt) || 0;
+        var sf = _num(s.balance_free) || _num(s.available_capital_usdt) || 0;
+        var su = _num(s.margin_used);
+        if (su == null) su = _num(s.blocked_capital_usdt);
+        if (su == null) su = Math.max(0, st - sf);
+        total += st; free += sf; pollUsed += su;
         // Per-asset breakdown if provided
         var assetBals = s.asset_balances || {};
         Object.keys(assetBals).forEach(function (asset) {
@@ -903,7 +927,7 @@ window.NTStore = {
       });
     }
 
-    var used = Math.max(0, total - free);
+    var used = pollUsed != null ? pollUsed : Math.max(0, total - free);
     // Build balances array — always show at least an aggregate USDT row
     var balances = Object.keys(assetMap).map(function (k) { return assetMap[k]; });
     if (!balances.length) {
@@ -1417,6 +1441,23 @@ window.NTStore = {
     refreshData: function () { return fetchAllData(); },
     refreshMarketTicker: function () { return fetchMarketTicker(); },
 
+    fetchPortfolioPnl: function (range, period) {
+      range = range || "All";
+      period = period || "day";
+      var url = "/api/v1/reports/portfolio-realized-pnl?range=" +
+                encodeURIComponent(range) + "&period=" + encodeURIComponent(period);
+      return apiFetch(url)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var out = d || {};
+          out.points = Array.isArray(out.points) ? out.points : [];
+          out.summary = out.summary || { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null };
+          window.NTStore.portfolioPnl = out;
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return out;
+        });
+    },
+
     fetchTradeJournal: function (params) {
       var qs = _queryString(params || {});
       var url = "/api/v1/reports/trade-journal" + (qs ? "?" + qs : "");
@@ -1802,6 +1843,15 @@ window.NTStore = {
           NTData._capitalSummaryByStrategy = (d && d.strategies) || [];
         })
         .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
+
+      apiFetch("/api/v1/reports/portfolio-realized-pnl?range=All&period=day").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d) return;
+          d.points = Array.isArray(d.points) ? d.points : [];
+          d.summary = d.summary || { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null };
+          window.NTStore.portfolioPnl = d;
+        })
+        .catch(function (e) { console.warn("[NTData] portfolio-realized-pnl:", e.message); }),
 
       Promise.all([
         apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {strategies: []}; }),
@@ -2226,11 +2276,11 @@ window.NTStore = {
             .catch(function () {})
         );
 
-        // ── Equity sparkline (120-point, 1D range, feeds overview cards) ──
+        // ── Equity sparkline (same realized-equity history as Strategy Overview) ──
         // DP-10: backend now returns {"snapshots":[...]} shape. Write to
         // equityRaw (sparkline) only; detail chart uses fetchEquity() below.
         perStratJobs.push(
-          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/equity?limit=120")
+          apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/equity?limit=500&range=All")
             .then(function (r) { return r.json(); })
             .then(function (d) {
               var arr = (d && Array.isArray(d.snapshots)) ? d.snapshots

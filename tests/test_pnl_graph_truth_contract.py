@@ -68,6 +68,22 @@ def test_equity_fetch_sends_backend_range_and_ui_labels_realized_vs_live_mtm():
     assert "liveUpl" in app
 
 
+def test_portfolio_sparkline_uses_same_realized_equity_history_as_strategy_chart():
+    data = NT_DATA.read_text()
+    app = APP.read_text()
+
+    spark_loader = data[
+        data.index("// ── Equity sparkline")
+        : data.index("// ── PnL periods", data.index("// ── Equity sparkline"))
+    ]
+    assert "range=All" in spark_loader
+    assert "equity?limit=120" not in spark_loader
+
+    portfolio = app[app.index("function PortfolioPage") : app.index("function StrategyPage")]
+    assert "curve.slice(-30)" not in portfolio
+    assert re.search(r"<Spark\s+values=\{curve\}\s+w=\{90\}\s+h=\{22\}", portfolio)
+
+
 def test_realized_period_queries_use_numeric_primary_closed_states():
     src = PG_TRADES.read_text()
     derived = src[src.index("_DERIVED_PNL_SQL") : src.index("_DERIVED_PNL_PCT_SQL")]

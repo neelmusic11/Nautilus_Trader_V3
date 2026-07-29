@@ -54,7 +54,7 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     src = APP.read_text(encoding="utf-8")
     ticker_start = src.index("function MarketTickerBillboard")
     agg_start = src.index("function AggKpi")
-    portfolio_start = src.index("// ===== Portfolio page =====")
+    portfolio_start = src.index("function PortfolioPnlChart", agg_start)
     ticker = src[ticker_start:agg_start]
     agg = src[agg_start:portfolio_start]
 
@@ -79,6 +79,26 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "BTC regime" not in agg
     assert "regimeMain" not in agg
     assert "const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);" not in src
+
+
+def test_capital_summary_treats_zero_current_price_as_missing() -> None:
+    src = REPORTS.read_text(encoding="utf-8")
+    block = src[src.index('def get_capital_summary') : src.index('@router.get("/reports/portfolio-realized-pnl")')]
+
+    assert "NULLIF(COALESCE(current_price_num, current_price::numeric), 0)" in block
+    assert "NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0)" in block
+
+
+def test_account_report_dedupes_shared_strategy_wallet_snapshots() -> None:
+    src = NT_DATA.read_text(encoding="utf-8")
+    start = src.index("function _transformAccount")
+    end = src.index("function _transformSystemHealth")
+    block = src[start:end]
+
+    assert "Multiple futures strategies publish the same shared" in block
+    assert "account_source || s.source || sid" in block
+    assert "_updated_at" in block
+    assert "accounts[key] = s" in block
 
 
 def test_logs_reports_and_strategy_detail_include_trade_journal() -> None:

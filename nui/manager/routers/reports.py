@@ -46,6 +46,18 @@ from nui.manager._http_errors import http_error
 from nui.manager.auth import security, _SESSION_COOKIE
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
+_PORTFOLIO_PNL_RANGE_CUTOFFS = {
+    "1W": lambda now: now - timedelta(days=7),
+    "1M": lambda now: now - timedelta(days=30),
+    "3M": lambda now: now - timedelta(days=90),
+    "YTD": lambda now: datetime(now.year, 1, 1, tzinfo=timezone.utc),
+    "All": lambda now: None,
+}
+_PORTFOLIO_PNL_PERIODS = {
+    "day": "day",
+    "week": "week",
+    "month": "month",
+}
 _OPEN_ORDER_RECONCILE_ACTIONS = (
     "OPEN_ORDER_RECONCILE_SUMMARY",
     "OPEN_ORDER_PROTECTED_OPEN_POSITION",
@@ -318,8 +330,11 @@ def get_capital_summary(
                             strategy_id,
                             SUM(CASE WHEN status = 'open'
                                 THEN abs(COALESCE(qty_num, qty::numeric, 0) *
-                                         COALESCE(current_price_num, current_price::numeric,
-                                                  entry_price_num, entry_price::numeric, 0))
+                                         COALESCE(
+                                             NULLIF(COALESCE(current_price_num, current_price::numeric), 0),
+                                             NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0),
+                                             0
+                                         ))
                                 ELSE 0 END) AS capital_deployed,
                             SUM(CASE WHEN status = 'open'
                                 THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
@@ -382,6 +397,90 @@ def get_capital_summary(
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")
         raise HTTPException(status_code=500, detail="Capital summary failed")
+
+
+@router.get("/reports/portfolio-realized-pnl")
+def get_portfolio_realized_pnl(
+    range: str = Query(default="All"),
+    period: str = Query(default="day"),
+    _=Depends(_require_authed_local),
+):
+    """Portfolio-level realized PnL buckets for the top-bar graph.
+
+    Only closed/reconciled rows are included. Open trade mark-to-market PnL is
+    intentionally excluded so the graph is accounting-realized history.
+    """
+    from nui.manager import manager as _mgr
+    from nui.manager.pg_trades import _DERIVED_PNL_SQL
+
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+
+    raw_range = str(range or "All").strip()
+    range_key = "All" if raw_range.lower() == "all" else raw_range.upper()
+    period_key = str(period or "day").strip().lower()
+    if range_key not in _PORTFOLIO_PNL_RANGE_CUTOFFS:
+        raise HTTPException(status_code=422, detail="range must be one of: 1W, 1M, 3M, YTD, All")
+    if period_key not in _PORTFOLIO_PNL_PERIODS:
+        raise HTTPException(status_code=422, detail="period must be one of: day, week, month")
+
+    now = datetime.now(timezone.utc)
+    cutoff = _PORTFOLIO_PNL_RANGE_CUTOFFS[range_key](now)
+    period_sql = _PORTFOLIO_PNL_PERIODS[period_key]
+    where = ["status IN ('closed','reconciled_closed')", "exit_ts IS NOT NULL"]
+    params: list = []
+    if cutoff is not None:
+        where.append("exit_ts >= %s")
+        params.append(cutoff)
+    where_sql = " AND ".join(where)
+
+    bucket_expr = f"DATE_TRUNC('{period_sql}', exit_ts AT TIME ZONE 'UTC')"
+    sql = f"""
+        SELECT
+            EXTRACT(EPOCH FROM {bucket_expr} AT TIME ZONE 'UTC') AS ts,
+            {bucket_expr}::date AS bucket,
+            SUM({_DERIVED_PNL_SQL}) AS pnl,
+            COUNT(*) AS trade_count
+        FROM live_trades
+        WHERE {where_sql}
+        GROUP BY {bucket_expr}
+        ORDER BY 1 ASC
+    """
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(sql, params)
+                rows = [dict(r) for r in cur.fetchall()]
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] portfolio realized PnL query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Portfolio realized PnL query failed")
+
+    points = []
+    cumulative = 0.0
+    for row in rows:
+        pnl = _num(row.get("pnl"))
+        cumulative += pnl
+        points.append({
+            "ts": _jsonable(row.get("ts")),
+            "bucket": _jsonable(row.get("bucket")),
+            "pnl": pnl,
+            "cumulative_pnl": cumulative,
+            "trade_count": int(row.get("trade_count") or 0),
+        })
+
+    return {
+        "range": range_key,
+        "period": period_key,
+        "realized_only": True,
+        "currency": "USDT",
+        "points": points,
+        "summary": {
+            "total_realized_pnl": cumulative,
+            "buckets": len(points),
+            "first_ts": points[0]["ts"] if points else None,
+            "last_ts": points[-1]["ts"] if points else None,
+        },
+    }
 
 
 @router.get("/reports/trade-journal")

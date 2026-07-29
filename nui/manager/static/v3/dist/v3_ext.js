@@ -3,6 +3,73 @@
 // Exports onto `window.V3` for use from the root app shim.
 (() => {
   const { useState, useEffect, useMemo, useRef } = React;
+  if (!window.NUITableSort) {
+    function _tableSortValue(v) {
+      if (v == null || v === "") return null;
+      if (Array.isArray(v)) return v.map(_tableSortValue);
+      var n = Number(v);
+      if (typeof v !== "boolean" && isFinite(n) && String(v).trim() !== "") return n;
+      return String(v).toLowerCase();
+    }
+    function _compareTableValues(a, b) {
+      a = _tableSortValue(a);
+      b = _tableSortValue(b);
+      if (Array.isArray(a) || Array.isArray(b)) {
+        a = Array.isArray(a) ? a : [a];
+        b = Array.isArray(b) ? b : [b];
+        var n = Math.max(a.length, b.length);
+        for (var i = 0; i < n; i++) {
+          var c = _compareTableValues(a[i], b[i]);
+          if (c !== 0) return c;
+        }
+        return 0;
+      }
+      if (a == null && b == null) return 0;
+      if (a == null) return 1;
+      if (b == null) return -1;
+      if (typeof a === "number" && typeof b === "number") return a === b ? 0 : a < b ? -1 : 1;
+      return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+    }
+    function _ntSortRows(rows, sort, getters) {
+      var arr = Array.isArray(rows) ? rows : [];
+      var key = sort && sort.key;
+      var dir = sort && sort.dir === "desc" ? -1 : 1;
+      var getter = getters && getters[key];
+      if (!getter) return arr.slice();
+      return arr.map(function (row, idx) {return { row: row, idx: idx };}).
+      sort(function (a, b) {
+        var cmp = _compareTableValues(getter(a.row), getter(b.row));
+        return cmp ? cmp * dir : a.idx - b.idx;
+      }).
+      map(function (x) {return x.row;});
+    }
+    function _ntUseTableSort(defaultKey, defaultDir) {
+      const [sort, setSort] = React.useState({ key: defaultKey, dir: defaultDir || "asc" });
+      const onSort = React.useCallback(function (key) {
+        setSort(function (prev) {
+          if (prev.key !== key) return { key: key, dir: "asc" };
+          return { key: key, dir: prev.dir === "asc" ? "desc" : "asc" };
+        });
+      }, []);
+      return [sort, onSort];
+    }
+    function _ntSortHeader({ id, label, sort, onSort, className, title }) {
+      const active = sort && sort.key === id;
+      const dir = active ? sort.dir : "";
+      return (/*#__PURE__*/
+        React.createElement("th", { className: className || "", "aria-sort": active ? dir === "asc" ? "ascending" : "descending" : "none", title: title || "Sort column" }, /*#__PURE__*/
+        React.createElement("button", { type: "button", onClick: () => onSort(id), className: "sort-hdr" }, /*#__PURE__*/
+        React.createElement("span", null, label), /*#__PURE__*/
+        React.createElement("span", { className: "sort-mark" + (active ? " on" : "") }, active ? dir === "asc" ? "ASC" : "DESC" : "SORT")
+        )
+        ));
+
+    }
+    window.NUITableSort = { SortHeader: _ntSortHeader, sortRows: _ntSortRows, useTableSort: _ntUseTableSort };
+  }
+  const SortHeader = window.NUITableSort && window.NUITableSort.SortHeader;
+  const sortRows = window.NUITableSort && window.NUITableSort.sortRows;
+  const useTableSort = window.NUITableSort && window.NUITableSort.useTableSort;
 
   // ===== Unified system-status chip (one indicator, popover lists every service) =====
   function SystemStatus() {
@@ -955,6 +1022,7 @@
     const [strat, setStrat] = useState("all");
     const [q, setQ] = useState("");
     const [expanded, setExpanded] = useState(null); // key = `${strat}|${sym}`
+    const [positionSort, setPositionSort] = useTableSort("default", "asc");
     // NTStore.positions is reassigned to a new array on every fetchAllData
     // (see nt_data._applyPortfolio), so including it in deps invalidates the
     // memo on data refresh. Without the dep the table body stays frozen at
@@ -963,6 +1031,21 @@
     (strat === "all" || p.strat === strat) && (
     !q || p.sym.toLowerCase().includes(q.toLowerCase()))
     ), [strat, q, NTStore.positions]);
+    const positionRows = useMemo(function () {
+      return sortRows(rows, positionSort, {
+        default: function (p) {return [p.strat, p.sym, p.dir, p.entryMs, p._nt_position_id];},
+        symbol: function (p) {return [p.sym, p.strat, p.dir];},
+        strategy: function (p) {return [p.strat, p.sym, p.dir];},
+        dir: function (p) {return [p.dir, p.strat, p.sym];},
+        qty: function (p) {return p.qty;},
+        entry: function (p) {return p.entry;},
+        ltp: function (p) {return p.ltp;},
+        pnl: function (p) {return p.pnl;},
+        notional: function (p) {return p.notional;},
+        recon: function (p) {return [p.recon, p.strat, p.sym];},
+        age: function (p) {return p.entryMs || 0;}
+      });
+    }, [rows, positionSort.key, positionSort.dir]);
     const clickable = typeof onJump === "function";
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
     React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
@@ -977,19 +1060,22 @@
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
     React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
     React.createElement("th", { style: { width: 1 } }), /*#__PURE__*/
-    React.createElement("th", null, "Symbol"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Dir"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "Qty"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "Entry"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "LTP"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "PnL \xB7 %"), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "symbol", label: "Symbol", sort: positionSort, onSort: setPositionSort }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "strategy", label: "Strategy", sort: positionSort, onSort: setPositionSort }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "dir", label: "Dir", sort: positionSort, onSort: setPositionSort }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "qty", label: "Qty", sort: positionSort, onSort: setPositionSort, className: "r" }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "entry", label: "Entry", sort: positionSort, onSort: setPositionSort, className: "r" }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "ltp", label: "LTP", sort: positionSort, onSort: setPositionSort, className: "r" }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "pnl", label: "PnL \xB7 %", sort: positionSort, onSort: setPositionSort, className: "r" }), /*#__PURE__*/
 
-    React.createElement("th", { className: "r", title: "Notional locked in this leg (qty \xD7 LTP) and percent of strategy slice" }, "Capital \xB7 slice"), /*#__PURE__*/
-    React.createElement("th", null, "Recon"), /*#__PURE__*/React.createElement("th", null, "Age"),
+    React.createElement(SortHeader, { id: "notional", label: "Capital \xB7 slice", sort: positionSort, onSort: setPositionSort, className: "r", title: "Notional locked in this leg (qty x LTP) and percent of strategy slice" }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "recon", label: "Recon", sort: positionSort, onSort: setPositionSort }), /*#__PURE__*/
+    React.createElement(SortHeader, { id: "age", label: "Age", sort: positionSort, onSort: setPositionSort }),
     clickable && /*#__PURE__*/React.createElement("th", { className: "r", style: { width: 1 } })
     )), /*#__PURE__*/
     React.createElement("tbody", null,
-    rows.map((p, i) => {
-      const rowKey = p.strat + "|" + p.sym;
+    positionRows.map((p, i) => {
+      const rowKey = p._nt_position_id || p.strat + "|" + p.sym + "|" + p.dir;
       const isExp = expanded === rowKey;
       const fills = isExp ?
       (NTStore.orderEvents || []).filter((e) =>
@@ -1100,7 +1186,7 @@
     React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.total, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "as of ", $fmt.ago(a.asOf))), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Free"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.free, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.free / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Used (margin)"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.used, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.used / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Used / held"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.used, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.used / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: a.marginRatio > 0.5 ? "var(--warn)" : "var(--text)" } }, (a.marginRatio * 100).toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "healthy < 50%"))
     ), /*#__PURE__*/
 
