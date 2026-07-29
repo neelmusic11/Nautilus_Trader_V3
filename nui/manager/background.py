@@ -205,6 +205,7 @@ def _broker_open_order_reconciler() -> None:
     """
     from nui.manager import manager as _mgr
     from nui.manager.order_reconciler import (
+        fetch_latest_core_position_rows,
         fetch_live_trade_rows,
         fetch_recent_order_event_rows,
         run_reconciliation_cycle,
@@ -256,6 +257,7 @@ def _broker_open_order_reconciler() -> None:
                         live_trades=fetch_live_trade_rows(db),
                         order_events=fetch_recent_order_event_rows(db),
                         broker_positions=broker_positions,
+                        core_positions=fetch_latest_core_position_rows(db),
                         cancel_enabled=cancel_enabled,
                         cancel_order=cancel_open_order,
                     )

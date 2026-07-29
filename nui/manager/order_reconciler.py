@@ -187,6 +187,19 @@ def _active_trade_keys(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, str,
     return keys
 
 
+def _active_core_position_map(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str, str], dict[str, Any]]:
+    positions: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows or ():
+        if row.get("is_open") is False:
+            continue
+        strategy_id = str(row.get("strategy_id") or "")
+        symbol = _symbol(row.get("logical_symbol") or row.get("symbol") or row.get("instrument_id"))
+        direction = _direction(row)
+        if strategy_id and symbol and direction in {"long", "short"}:
+            positions[(strategy_id, symbol, direction)] = dict(row)
+    return positions
+
+
 def _broker_position_keys(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
     keys: set[tuple[str, str]] = set()
     for row in rows or ():
@@ -203,12 +216,15 @@ def classify_open_orders(
     live_trades: Iterable[Mapping[str, Any]],
     order_events: Iterable[Mapping[str, Any]],
     broker_positions: Iterable[Mapping[str, Any]],
+    core_positions: Iterable[Mapping[str, Any]] | None = None,
     current_strategy_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Classify broker open orders into safe reconciliation actions."""
     event_by_client, event_by_venue = _event_owner_sets(order_events)
     active_trades = _active_trade_keys(live_trades)
+    active_core_positions = _active_core_position_map(core_positions or ())
     active_trade_symbols = {(symbol, direction) for _, symbol, direction in active_trades}
+    active_core_symbols = {(symbol, direction) for _, symbol, direction in active_core_positions}
     broker_position_keys = _broker_position_keys(broker_positions)
     rows: list[dict[str, Any]] = []
     contexts: list[dict[str, Any]] = []
@@ -220,12 +236,15 @@ def classify_open_orders(
         owner, owner_reason = _owner_from_evidence(order, event_by_client, event_by_venue)
         is_conditional = _is_conditional(order)
         owner_active = bool(owner and (owner, symbol, direction) in active_trades)
+        core_match = active_core_positions.get((owner, symbol, direction)) if owner else None
+        core_active = bool(core_match)
         broker_only_active = bool(
             owner
             and (symbol, direction) in broker_position_keys
             and (symbol, direction) not in active_trade_symbols
+            and (symbol, direction) not in active_core_symbols
         )
-        active_match = owner_active or broker_only_active
+        active_match = owner_active or core_active or broker_only_active
         contexts.append({
             "order": order,
             "symbol": symbol,
@@ -234,6 +253,7 @@ def classify_open_orders(
             "owner_reason": owner_reason,
             "is_conditional": is_conditional,
             "active_match": active_match,
+            "core_position": core_match,
         })
 
     newest_active_protection: dict[tuple[str, str, str, str], tuple[int, str]] = {}
@@ -301,6 +321,7 @@ def classify_open_orders(
             "proposed_action": proposed_action,
             "severity": severity,
             "reason": reason,
+            "core_position": ctx.get("core_position"),
             "raw_order": order,
         })
     return rows
@@ -352,6 +373,41 @@ def fetch_live_trade_rows(db) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def fetch_latest_core_position_rows(db) -> list[dict[str, Any]]:
+    try:
+        probe = db.execute("SELECT to_regclass('public.nt_core_position_snapshots') AS core_table").fetchone()
+    except Exception:
+        return []
+    if not probe or not probe["core_table"]:
+        return []
+    rows = db.execute(
+        """
+        WITH latest AS (
+            SELECT DISTINCT ON (strategy_id, nt_position_id)
+                strategy_id,
+                account_id,
+                venue,
+                instrument_id,
+                nt_position_id,
+                side,
+                signed_qty,
+                quantity,
+                avg_px_open,
+                unrealized_pnl,
+                total_pnl,
+                is_open,
+                created_at
+            FROM nt_core_position_snapshots
+            ORDER BY strategy_id, nt_position_id, created_at DESC
+        )
+        SELECT *
+        FROM latest
+        WHERE is_open = TRUE
+        """
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def fetch_recent_order_event_rows(db, *, limit: int = 5000) -> list[dict[str, Any]]:
     rows = db.execute(
         """
@@ -375,6 +431,19 @@ def _action_type(classification: str) -> str:
         "ENTRY_OR_WORKING_ORDER": "OPEN_ORDER_ENTRY_OR_WORKING_ORDER",
         "BROKER_ABSENT_CACHE_OPEN": "OPEN_ORDER_BROKER_ABSENT_CACHE_OPEN",
     }.get(classification, "OPEN_ORDER_RECONCILED")
+
+
+def _nt_state_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    core_position = row.get("core_position")
+    if not isinstance(core_position, Mapping):
+        return {}
+    return {
+        "source": "nt_core_position_snapshots",
+        "matched": True,
+        "nt_position_id": core_position.get("nt_position_id"),
+        "quantity": str(core_position.get("quantity") or ""),
+        "unrealized_pnl": str(core_position.get("unrealized_pnl") or ""),
+    }
 
 
 def persist_reconciliation_rows(
@@ -432,7 +501,7 @@ def persist_reconciliation_rows(
                 str(row.get("severity") or "WARN"),
                 json.dumps(row.get("raw_order") or {}, sort_keys=True, default=str),
                 json.dumps({"owner_strategy_id": row.get("owner_strategy_id")}, sort_keys=True),
-                json.dumps({}),
+                json.dumps(_nt_state_from_row(row), sort_keys=True, default=str),
                 json.dumps({
                     "classification": classification,
                     "proposed_action": row.get("proposed_action"),
@@ -465,6 +534,7 @@ def run_reconciliation_cycle(
     cancel_enabled: bool,
     cancel_order,
     cycle_id: str | None = None,
+    core_positions: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cycle = cycle_id or uuid.uuid4().hex
     rows = classify_open_orders(
@@ -472,6 +542,7 @@ def run_reconciliation_cycle(
         live_trades=live_trades,
         order_events=order_events,
         broker_positions=broker_positions,
+        core_positions=core_positions,
     )
     cancel_summary = execute_cancel_candidates(
         rows,
