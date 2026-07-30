@@ -32,7 +32,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import os
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -78,6 +81,172 @@ _OPEN_ORDER_RECONCILE_ACTIONS = (
 # because the column has not been applied yet (coordinated deploy, CLAUDE.md §5
 # rule 10: migration → fleet restart → manager rebuild).
 _SAFETY_ORDER_TAG = "safety"
+
+
+def _capital_summary_sql(*, use_core: bool) -> str:
+    from nui.manager.pg_trades import _DERIVED_PNL_SQL
+
+    core_cte = ""
+    core_join = ""
+    realized_expr = "COALESCE(t.realized_pnl, 0)"
+    unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
+    deployed_expr = "COALESCE(t.capital_deployed, 0)"
+    source_expr = "'live_trades_fallback'"
+    if use_core:
+        core_cte = """
+                    latest_core AS (
+                        SELECT DISTINCT ON (strategy_id, currency)
+                            strategy_id,
+                            currency,
+                            realized_pnl,
+                            unrealized_pnl,
+                            total_pnl,
+                            net_exposure,
+                            created_at
+                        FROM nt_core_portfolio_snapshots
+                        WHERE currency = 'USDT'
+                        ORDER BY strategy_id, currency, created_at DESC
+                    ),
+        """
+        core_join = "LEFT JOIN latest_core c ON c.strategy_id = s.id"
+        realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
+        unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
+        deployed_expr = "COALESCE(c.net_exposure, t.capital_deployed, 0)"
+        source_expr = (
+            "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio' "
+            "ELSE 'live_trades_fallback' END"
+        )
+
+    return f"""
+                    WITH
+                    {core_cte}
+                    trade_pnl AS (
+                        SELECT
+                            strategy_id,
+                            SUM(CASE WHEN status = 'open'
+                                THEN abs(COALESCE(qty_num, qty::numeric, 0) *
+                                         COALESCE(
+                                             NULLIF(COALESCE(current_price_num, current_price::numeric), 0),
+                                             NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0),
+                                             0
+                                         ))
+                                ELSE 0 END) AS capital_deployed,
+                            SUM(CASE WHEN status = 'open'
+                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
+                                ELSE 0 END) AS unrealized_pnl,
+                            SUM(CASE WHEN status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
+                            SUM(CASE WHEN status <> 'open'
+                                      AND exit_ts >= NOW() - INTERVAL '7 days'
+                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
+                        FROM live_trades
+                        GROUP BY strategy_id
+                    )
+                    SELECT
+                        s.id AS strategy_id,
+                        s.display_name AS strategy_name,
+                        COALESCE(s.initial_equity, 0)::numeric AS allocated_capital,
+                        {deployed_expr} AS capital_deployed,
+                        {realized_expr} AS realized_pnl,
+                        {unrealized_expr} AS unrealized_pnl,
+                        COALESCE(t.pnl_7d, 0) AS pnl_7d,
+                        {source_expr} AS accounting_source
+                    FROM strategies s
+                    LEFT JOIN trade_pnl t ON t.strategy_id = s.id
+                    {core_join}
+                    ORDER BY s.display_name
+                    """
+
+
+def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
+    from nui.manager.pg_trades import _DERIVED_PNL_SQL
+
+    core_cte = """
+                    latest_core AS (
+                        SELECT
+                            NULL::text AS strategy_id,
+                            NULL::numeric AS realized_pnl,
+                            NULL::numeric AS unrealized_pnl,
+                            NULL::numeric AS total_pnl,
+                            NULL::numeric AS net_exposure,
+                            NULL::timestamptz AS created_at
+                        WHERE FALSE
+                    ),
+    """
+    if use_core:
+        core_cte = """
+                    latest_core AS (
+                        SELECT DISTINCT ON (strategy_id, currency)
+                            strategy_id,
+                            realized_pnl,
+                            unrealized_pnl,
+                            total_pnl,
+                            net_exposure,
+                            created_at
+                        FROM nt_core_portfolio_snapshots
+                        WHERE currency = 'USDT'
+                        ORDER BY strategy_id, currency, created_at DESC
+                    ),
+        """
+
+    ledger_cte = """
+                    closed_ledger AS (
+                        SELECT
+                            NULL::text AS strategy_id,
+                            NULL::numeric AS closed_ledger_realized_pnl
+                        WHERE FALSE
+                    ),
+    """
+    if use_ledger:
+        ledger_cte = """
+                    closed_ledger AS (
+                        SELECT
+                            strategy_id,
+                            SUM(realized_pnl) AS closed_ledger_realized_pnl
+                        FROM nt_core_closed_position_ledger
+                        WHERE pnl_currency = 'USDT'
+                        GROUP BY strategy_id
+                    ),
+        """
+
+    return f"""
+                    WITH
+                    {core_cte}
+                    {ledger_cte}
+                    live_trade_pnl AS (
+                        SELECT
+                            strategy_id,
+                            SUM(CASE WHEN status = 'open'
+                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
+                                ELSE 0 END) AS live_unrealized_pnl,
+                            SUM(CASE WHEN status <> 'open'
+                                THEN {_DERIVED_PNL_SQL}
+                                ELSE 0 END) AS live_realized_pnl
+                        FROM live_trades
+                        GROUP BY strategy_id
+                    )
+                    SELECT
+                        s.id AS strategy_id,
+                        s.display_name AS strategy_name,
+                        c.realized_pnl AS core_realized_pnl,
+                        c.unrealized_pnl AS core_unrealized_pnl,
+                        c.total_pnl AS core_total_pnl,
+                        c.net_exposure AS core_net_exposure,
+                        c.created_at AS core_created_at,
+                        l.closed_ledger_realized_pnl AS closed_ledger_realized_pnl,
+                        t.live_realized_pnl,
+                        t.live_unrealized_pnl,
+                        ABS(
+                            COALESCE(c.realized_pnl, l.closed_ledger_realized_pnl, 0)
+                            - COALESCE(t.live_realized_pnl, 0)
+                        ) AS absolute_realized_drift,
+                        c.strategy_id IS NULL AS missing_core_projection,
+                        l.strategy_id IS NULL AS missing_closed_ledger
+                    FROM strategies s
+                    LEFT JOIN latest_core c ON c.strategy_id = s.id
+                    LEFT JOIN closed_ledger l ON l.strategy_id = s.id
+                    LEFT JOIN live_trade_pnl t ON t.strategy_id = s.id
+                    ORDER BY s.display_name
+                    """
 _order_events_has_tags_col: bool = False
 
 
@@ -316,49 +485,19 @@ def get_capital_summary(
     allocation number itself.
     """
     from nui.manager import manager as _mgr
-    from nui.manager.pg_trades import _DERIVED_PNL_SQL
 
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    f"""
-                    WITH trade_pnl AS (
-                        SELECT
-                            strategy_id,
-                            SUM(CASE WHEN status = 'open'
-                                THEN abs(COALESCE(qty_num, qty::numeric, 0) *
-                                         COALESCE(
-                                             NULLIF(COALESCE(current_price_num, current_price::numeric), 0),
-                                             NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0),
-                                             0
-                                         ))
-                                ELSE 0 END) AS capital_deployed,
-                            SUM(CASE WHEN status = 'open'
-                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
-                                ELSE 0 END) AS unrealized_pnl,
-                            SUM(CASE WHEN status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
-                            SUM(CASE WHEN status <> 'open'
-                                      AND exit_ts >= NOW() - INTERVAL '7 days'
-                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
-                        FROM live_trades
-                        GROUP BY strategy_id
-                    )
-                    SELECT
-                        s.id AS strategy_id,
-                        s.display_name AS strategy_name,
-                        COALESCE(s.initial_equity, 0)::numeric AS allocated_capital,
-                        COALESCE(t.capital_deployed, 0) AS capital_deployed,
-                        COALESCE(t.realized_pnl, 0) AS realized_pnl,
-                        COALESCE(t.unrealized_pnl, 0) AS unrealized_pnl,
-                        COALESCE(t.pnl_7d, 0) AS pnl_7d
-                    FROM strategies s
-                    LEFT JOIN trade_pnl t ON t.strategy_id = s.id
-                    ORDER BY s.display_name
-                    """
-                )
+                # _capital_summary_sql preserves the zero-price fallback contract:
+                # NULLIF(COALESCE(current_price_num, current_price::numeric), 0)
+                # NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0)
+                cur.execute("SELECT to_regclass('public.nt_core_portfolio_snapshots') AS core_table")
+                probe = cur.fetchone() or {}
+                use_core = bool(probe.get("core_table"))
+                cur.execute(_capital_summary_sql(use_core=use_core))
                 rows = [dict(r) for r in cur.fetchall()]
         strategies = []
         totals = {
@@ -389,6 +528,7 @@ def get_capital_summary(
                 "net_pnl": net,
                 "pnl_7d": pnl_7d,
                 "current_capital": allocated + net,
+                "accounting_source": row.get("accounting_source") or "live_trades_fallback",
             }
             strategies.append(item)
             for key in totals:
@@ -397,6 +537,99 @@ def get_capital_summary(
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")
         raise HTTPException(status_code=500, detail="Capital summary failed")
+
+
+@router.get("/reports/accounting-drift")
+def get_accounting_drift(
+    _=Depends(_require_authed_local),
+):
+    """Compare NT-core accounting projection against the live_trades journal."""
+    from nui.manager import manager as _mgr
+
+    if _mgr._pg_conn is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL not configured")
+    warn_threshold = _num(os.environ.get("ACCOUNTING_DRIFT_WARN_USDT", "1.0"))
+    cycle_id = f"accounting-drift-{uuid.uuid4()}"
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        to_regclass('public.nt_core_portfolio_snapshots') AS core_table,
+                        to_regclass('public.nt_core_closed_position_ledger') AS ledger_table
+                    """
+                )
+                probe = cur.fetchone() or {}
+                use_core = bool(probe.get("core_table"))
+                use_ledger = bool(probe.get("ledger_table"))
+                cur.execute(_accounting_drift_sql(use_core=use_core, use_ledger=use_ledger))
+                rows = [dict(row) for row in cur.fetchall()]
+
+                results = []
+                for row in rows:
+                    drift = _num(row.get("absolute_realized_drift"))
+                    over_threshold = drift > warn_threshold
+                    item = {
+                        "strategy_id": row.get("strategy_id"),
+                        "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+                        "core_realized_pnl": _num(row.get("core_realized_pnl")),
+                        "core_unrealized_pnl": _num(row.get("core_unrealized_pnl")),
+                        "core_total_pnl": _num(row.get("core_total_pnl")),
+                        "core_net_exposure": _num(row.get("core_net_exposure")),
+                        "closed_ledger_realized_pnl": _num(row.get("closed_ledger_realized_pnl")),
+                        "live_trades_realized_pnl": _num(row.get("live_realized_pnl")),
+                        "live_trades_unrealized_pnl": _num(row.get("live_unrealized_pnl")),
+                        "absolute_realized_drift": drift,
+                        "missing_core_projection": bool(row.get("missing_core_projection")),
+                        "missing_closed_ledger": bool(row.get("missing_closed_ledger")),
+                        "core_created_at": _jsonable(row.get("core_created_at")),
+                        "threshold_usdt": warn_threshold,
+                        "over_threshold": over_threshold,
+                    }
+                    results.append(item)
+                    if not over_threshold:
+                        continue
+                    cur.execute(
+                        """
+                        INSERT INTO reconciliation_log (
+                            strategy_id, cycle_id, symbol, direction, action_type, severity,
+                            binance_state, pg_state, nt_state, expected_update, resolved, reason
+                        )
+                        VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s)
+                        """,
+                        (
+                            str(item["strategy_id"]),
+                            cycle_id,
+                            "ACCOUNTING",
+                            "n/a",
+                            "ACCOUNTING_DRIFT",
+                            "WARN",
+                            json.dumps({}),
+                            json.dumps({
+                                "live_trades_realized_pnl": item["live_trades_realized_pnl"],
+                                "live_trades_unrealized_pnl": item["live_trades_unrealized_pnl"],
+                            }, sort_keys=True),
+                            json.dumps({
+                                "core_realized_pnl": item["core_realized_pnl"],
+                                "core_unrealized_pnl": item["core_unrealized_pnl"],
+                                "closed_ledger_realized_pnl": item["closed_ledger_realized_pnl"],
+                                "missing_core_projection": item["missing_core_projection"],
+                                "missing_closed_ledger": item["missing_closed_ledger"],
+                            }, sort_keys=True),
+                            json.dumps({"threshold_usdt": warn_threshold}, sort_keys=True),
+                            False,
+                            f"Accounting drift exceeds {warn_threshold:.2f} USDT",
+                        ),
+                    )
+        return {
+            "threshold_usdt": warn_threshold,
+            "cycle_id": cycle_id,
+            "strategies": results,
+        }
+    except Exception as exc:
+        _mgr.log.error(f"[REPORTS] accounting drift query failed: {exc}")
+        raise HTTPException(status_code=500, detail="Accounting drift query failed")
 
 
 @router.get("/reports/portfolio-realized-pnl")

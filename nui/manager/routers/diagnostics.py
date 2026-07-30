@@ -89,6 +89,54 @@ def _row_age_s(ts_value) -> Optional[float]:
         return None
 
 
+def _float_or_none(value) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except Exception:
+        return None
+
+
+def _core_account_state_rows() -> list[dict]:
+    from nui.manager import manager as _mgr
+
+    if _mgr._pg_conn is None:
+        return []
+    try:
+        with _mgr._pg_conn.connection() as pg_conn:
+            with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("SELECT to_regclass('public.nt_core_account_snapshots') AS core_table")
+                probe = cur.fetchone() or {}
+                if not probe.get("core_table"):
+                    return []
+                cur.execute(
+                    """
+                    SELECT DISTINCT ON (venue, account_id, currency)
+                        strategy_id,
+                        account_id,
+                        venue,
+                        account_type,
+                        currency,
+                        balance_total,
+                        balance_free,
+                        balance_locked,
+                        margin_init,
+                        margin_maint,
+                        equity,
+                        source,
+                        ts_event,
+                        created_at
+                    FROM nt_core_account_snapshots
+                    ORDER BY venue, account_id, currency, created_at DESC
+                    """
+                )
+                return [dict(row) for row in cur.fetchall()]
+    except Exception as exc:
+        _mgr.log.warning(f"[ACCOUNT_STATE] core account snapshot query failed: {exc}")
+        return []
+
+
 def _binance_24h_ticker(root: str, timeout_s: float) -> Optional[dict]:
     symbol = f"{root}USDT"
     url = "https://api.binance.com/api/v3/ticker/24hr?" + urllib.parse.urlencode({"symbol": symbol})
@@ -126,10 +174,32 @@ def _binance_24h_ticker(root: str, timeout_s: float) -> Optional[dict]:
 def get_account_state(_=Depends(_require_authed_local)):
     """Return latest account state data published by strategies.
 
-    Reads ``account_*`` metadata keys written by strategies via
-    NautilusUIClient.report_account_state().
+    Prefers deduped NT-core AccountState snapshots. Falls back to ``account_*``
+    metadata keys written by strategies via NautilusUIClient.report_account_state().
     """
     from nui.manager import manager as _mgr
+    core_rows = _core_account_state_rows()
+    if core_rows:
+        result: dict = {}
+        for row in core_rows:
+            key = f"{row.get('venue') or 'venue'}:{row.get('account_id')}:{row.get('currency') or 'USDT'}"
+            result[key] = {
+                "strategy_id": row.get("strategy_id"),
+                "account_id": row.get("account_id"),
+                "venue": row.get("venue"),
+                "account_type": row.get("account_type"),
+                "currency": row.get("currency"),
+                "balance_total": _float_or_none(row.get("balance_total")),
+                "balance_free": _float_or_none(row.get("balance_free")),
+                "balance_locked": _float_or_none(row.get("balance_locked")),
+                "margin_init": _float_or_none(row.get("margin_init")),
+                "margin_maint": _float_or_none(row.get("margin_maint")),
+                "equity": _float_or_none(row.get("equity")),
+                "_updated_at": row.get("created_at").timestamp() if hasattr(row.get("created_at"), "timestamp") else row.get("created_at"),
+                "source": "nt_core_account_state",
+            }
+        return {"strategies": result, "source": "nt_core_account_state"}
+
     with _mgr.get_db() as db:
         rows = db.execute(
             "SELECT strategy_id, key, value, updated_at FROM metadata "
@@ -149,7 +219,8 @@ def get_account_state(_=Depends(_require_authed_local)):
         # float epoch to preserve the pre-migration numeric JSON contract.
         _ua = r["updated_at"]
         result[sid]["_updated_at"] = _ua.timestamp() if hasattr(_ua, "timestamp") else _ua
-    return {"strategies": result}
+        result[sid]["source"] = "metadata_fallback"
+    return {"strategies": result, "source": "metadata_fallback"}
 
 
 @router.get("/adapter-config")

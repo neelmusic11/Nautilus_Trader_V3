@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from nui.manager.order_reconciler import classify_open_orders, execute_cancel_candidates
+import json
+
+from nui.manager.order_reconciler import (
+    classify_open_orders,
+    execute_cancel_candidates,
+    fetch_latest_core_position_rows,
+    persist_reconciliation_rows,
+)
 
 
 def _order(
@@ -47,6 +54,30 @@ def test_owned_protective_order_with_active_position_is_kept() -> None:
     assert rows[0]["classification"] == "PROTECTED_OPEN_POSITION"
     assert rows[0]["proposed_action"] == "keep"
     assert rows[0]["owner_strategy_id"] == "s5_elliotv5ho_30m_binance_nt"
+
+
+def test_owned_protective_order_with_core_position_evidence_is_kept() -> None:
+    rows = classify_open_orders(
+        broker_orders=[_order("O-20260722-010000-NT-S3-9", symbol="AAVEUSDT")],
+        live_trades=[],
+        order_events=[],
+        broker_positions=[],
+        core_positions=[
+            {
+                "strategy_id": "s3_machete_v8b_binance_nt",
+                "instrument_id": "AAVEUSDT-PERP.BINANCE",
+                "side": "LONG",
+                "is_open": True,
+                "nt_position_id": "P-1",
+                "quantity": "2.0",
+                "unrealized_pnl": "3.25",
+            }
+        ],
+    )
+
+    assert rows[0]["classification"] == "PROTECTED_OPEN_POSITION"
+    assert rows[0]["proposed_action"] == "keep"
+    assert rows[0]["core_position"]["nt_position_id"] == "P-1"
 
 
 def test_owned_protective_order_without_active_position_is_cancel_candidate() -> None:
@@ -270,3 +301,62 @@ def test_broker_position_does_not_protect_cross_owner_order_when_pg_has_owner() 
     assert rows[0]["owner_strategy_id"] == "at_v11_ho_binance_nt"
     assert rows[0]["classification"] == "OWNED_ORPHAN_CONDITIONAL"
     assert rows[0]["proposed_action"] == "cancel_candidate"
+
+
+def test_reconciliation_log_persists_core_position_evidence_in_nt_state() -> None:
+    class _DB:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=()):
+            self.calls.append((sql, params))
+
+        def commit(self):
+            pass
+
+    db = _DB()
+    rows = [
+        {
+            "owner_strategy_id": "s3_machete_v8b_binance_nt",
+            "symbol": "AAVE",
+            "direction": "long",
+            "classification": "PROTECTED_OPEN_POSITION",
+            "severity": "INFO",
+            "raw_order": {"orderId": "1001"},
+            "core_position": {
+                "nt_position_id": "P-1",
+                "quantity": "2.0",
+                "unrealized_pnl": "3.25",
+            },
+        }
+    ]
+
+    persist_reconciliation_rows(db, cycle_id="C1", rows=rows, summary={})
+
+    nt_state = json.loads(db.calls[1][1][8])
+    assert nt_state == {
+        "source": "nt_core_position_snapshots",
+        "matched": True,
+        "nt_position_id": "P-1",
+        "quantity": "2.0",
+        "unrealized_pnl": "3.25",
+    }
+
+
+def test_fetch_latest_core_position_rows_is_schema_guarded():
+    class _DB:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=()):
+            self.calls.append((sql, params))
+            if "to_regclass" in sql:
+                return self
+            raise AssertionError("must not query missing nt_core_position_snapshots")
+
+        def fetchone(self):
+            return {"core_table": None}
+
+    rows = fetch_latest_core_position_rows(_DB())
+
+    assert rows == []

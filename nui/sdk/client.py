@@ -536,21 +536,36 @@ class NautilusUIClient:
         # restart, so cache.realized_pnl alone returns 0 for trades that
         # closed in earlier sessions. PG live_trades is the durable source.
         try:
+            try:
+                from .pnl_carryover import load_pre_session_realized_pnl
+            except ImportError:
+                try:
+                    from nui.sdk.pnl_carryover import load_pre_session_realized_pnl
+                except ImportError:
+                    from pnl_carryover import load_pre_session_realized_pnl
             with self._lock:
                 conn = self._conn()
-                row = conn.execute(
-                    "SELECT COALESCE(SUM(pnl_usdt), 0) AS s FROM live_trades "
-                    "WHERE strategy_id = ? AND status IN ('closed','reconciled_closed') "
-                    "AND pnl_usdt IS NOT NULL",
-                    (self.strategy_id,),
-                ).fetchone()
-            self._pre_session_realized_pnl = float(row["s"] or 0.0) if row else 0.0
+                carryover = load_pre_session_realized_pnl(conn, self.strategy_id)
+            self._pre_session_realized_pnl = carryover.pnl
+            try:
+                self.set_metadata("accounting_carryover_source", carryover.source)
+                self.set_metadata("accounting_carryover_rows_counted", carryover.rows_counted)
+                self.set_metadata("accounting_carryover_rows_skipped", carryover.rows_skipped)
+                self.set_metadata("accounting_carryover_schema_mode", carryover.schema_mode)
+            except Exception as meta_exc:  # noqa: BLE001 - audit metadata is advisory
+                _log.warning(
+                    "[SDK] pre-session realized PnL metadata write failed for %s: %s",
+                    self.strategy_id,
+                    meta_exc,
+                )
             if self._pre_session_realized_pnl != 0.0:
                 self.log(
                     "INFO",
                     f"[EQUITY] Pre-session realized PnL carryover: "
                     f"${self._pre_session_realized_pnl:+,.2f} "
-                    f"(banked across previous sessions, will compound into reported equity)"
+                    f"(source={carryover.source}, counted={carryover.rows_counted}, "
+                    f"skipped={carryover.rows_skipped}, schema={carryover.schema_mode}; "
+                    f"banked across previous sessions, will compound into reported equity)"
                 )
         except Exception as exc:
             _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")

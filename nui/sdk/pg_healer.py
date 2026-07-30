@@ -159,6 +159,7 @@ def mark_closed_orphan(ids: Iterable[int]) -> int:
 def heal(
     strategy_id: str,
     nt_position_ids: Iterable[str],
+    core_positions: Iterable[dict] | None = None,
 ) -> dict:
     """ID-based one-shot startup heal of PG orphans for this strategy.
 
@@ -184,10 +185,16 @@ def heal(
         ``{checked, candidates, closed, legacy_null_skipped, kept, divergent}``.
     """
     truth_ids = {str(p) for p in (nt_position_ids or ()) if p}
+    core_ids = {
+        str(p.get("nt_position_id"))
+        for p in (core_positions or ())
+        if isinstance(p, dict) and p.get("nt_position_id")
+    }
 
     rows = fetch_open_rows(strategy_id)
     summary: dict = {
         "checked": len(rows),
+        "core_positions_checked": len(core_ids),
         "candidates": 0,
         "closed": 0,
         "legacy_null_skipped": 0,
@@ -222,6 +229,7 @@ def heal(
             "nt_position_id": str(pid),
             "symbol": r.get("symbol"),
             "pos_dir": r.get("pos_dir"),
+            "core_projection_present": str(pid) in core_ids,
             "note": "orphan-closed",
         })
 
