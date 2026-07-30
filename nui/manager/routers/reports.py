@@ -83,7 +83,7 @@ _OPEN_ORDER_RECONCILE_ACTIONS = (
 _SAFETY_ORDER_TAG = "safety"
 
 
-def _capital_summary_sql(*, use_core: bool) -> str:
+def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = None) -> str:
     from nui.manager.pg_trades import _DERIVED_PNL_SQL
 
     core_cte = ""
@@ -92,6 +92,17 @@ def _capital_summary_sql(*, use_core: bool) -> str:
     unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
     deployed_expr = "COALESCE(t.capital_deployed, 0)"
     source_expr = "'live_trades_fallback'"
+    trade_where = ""
+    if trade_date_override:
+        # Instance-only escape hatch: keep live NT-core deployment/margin, but
+        # display PnL from a specific Dubai-local trade-journal day.
+        trade_where = (
+            "WHERE (COALESCE(exit_ts, created_ts, entry_ts) "
+            f"AT TIME ZONE 'Asia/Dubai')::date = DATE '{trade_date_override}'"
+        )
+        realized_expr = "COALESCE(t.realized_pnl, 0)"
+        unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
+        source_expr = f"'live_trades_day:{trade_date_override}:Asia/Dubai'"
     if use_core:
         core_cte = """
                     latest_core AS (
@@ -109,13 +120,14 @@ def _capital_summary_sql(*, use_core: bool) -> str:
                     ),
         """
         core_join = "LEFT JOIN latest_core c ON c.strategy_id = s.id"
-        realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
-        unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
         deployed_expr = "COALESCE(c.net_exposure, t.capital_deployed, 0)"
-        source_expr = (
-            "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio' "
-            "ELSE 'live_trades_fallback' END"
-        )
+        if not trade_date_override:
+            realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
+            unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
+            source_expr = (
+                "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio' "
+                "ELSE 'live_trades_fallback' END"
+            )
 
     return f"""
                     WITH
@@ -139,6 +151,7 @@ def _capital_summary_sql(*, use_core: bool) -> str:
                                       AND exit_ts >= NOW() - INTERVAL '7 days'
                                 THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
                         FROM live_trades
+                        {trade_where}
                         GROUP BY strategy_id
                     )
                     SELECT
@@ -155,6 +168,26 @@ def _capital_summary_sql(*, use_core: bool) -> str:
                     {core_join}
                     ORDER BY s.display_name
                     """
+
+
+def _read_capital_summary_trade_date_override(cur) -> str | None:
+    cur.execute(
+        """
+        SELECT value
+        FROM metadata
+        WHERE strategy_id = '__system__'
+          AND key = 'capital_summary_trade_date_override'
+        LIMIT 1
+        """
+    )
+    row = cur.fetchone() or {}
+    raw = str(row.get("value") or "").strip().strip('"')
+    if not raw:
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return None
 
 
 def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
@@ -497,7 +530,11 @@ def get_capital_summary(
                 cur.execute("SELECT to_regclass('public.nt_core_portfolio_snapshots') AS core_table")
                 probe = cur.fetchone() or {}
                 use_core = bool(probe.get("core_table"))
-                cur.execute(_capital_summary_sql(use_core=use_core))
+                trade_date_override = _read_capital_summary_trade_date_override(cur)
+                cur.execute(_capital_summary_sql(
+                    use_core=use_core,
+                    trade_date_override=trade_date_override,
+                ))
                 rows = [dict(r) for r in cur.fetchall()]
         strategies = []
         totals = {

@@ -17,6 +17,9 @@ def test_capital_summary_prefers_nt_core_projection_with_live_trades_fallback():
     assert "COALESCE(c.net_exposure, t.capital_deployed, 0)" in block
     assert "nt_core_portfolio" in block
     assert "live_trades_fallback" in block
+    assert "trade_date_override" in block
+    assert "live_trades_day:" in block
+    assert "Asia/Dubai" in block
 
 
 def test_capital_summary_checks_core_table_before_querying_it():
@@ -24,4 +27,18 @@ def test_capital_summary_checks_core_table_before_querying_it():
     handler = src[src.index("def get_capital_summary") : src.index('@router.get("/reports/portfolio-realized-pnl")')]
 
     assert "to_regclass('public.nt_core_portfolio_snapshots')" in handler
-    assert "_capital_summary_sql(use_core=use_core)" in handler
+    assert "_read_capital_summary_trade_date_override(cur)" in handler
+    assert "trade_date_override=trade_date_override" in handler
+
+
+def test_capital_summary_trade_date_override_keeps_core_deployed_but_trade_pnl():
+    from nui.manager.routers.reports import _capital_summary_sql
+
+    sql = _capital_summary_sql(use_core=True, trade_date_override="2026-07-28")
+
+    assert "DATE '2026-07-28'" in sql
+    assert "AT TIME ZONE 'Asia/Dubai'" in sql
+    assert "COALESCE(t.realized_pnl, 0) AS realized_pnl" in sql
+    assert "COALESCE(t.unrealized_pnl, 0) AS unrealized_pnl" in sql
+    assert "COALESCE(c.net_exposure, t.capital_deployed, 0) AS capital_deployed" in sql
+    assert "'live_trades_day:2026-07-28:Asia/Dubai' AS accounting_source" in sql
