@@ -137,6 +137,14 @@ def _core_account_state_rows() -> list[dict]:
         return []
 
 
+def _core_account_row_has_balance_evidence(row: dict) -> bool:
+    for key in ("balance_total", "balance_free", "balance_locked", "margin_init", "margin_maint", "equity"):
+        value = _float_or_none(row.get(key))
+        if value is not None and abs(value) > 0:
+            return True
+    return False
+
+
 def _binance_24h_ticker(root: str, timeout_s: float) -> Optional[dict]:
     symbol = f"{root}USDT"
     url = "https://api.binance.com/api/v3/ticker/24hr?" + urllib.parse.urlencode({"symbol": symbol})
@@ -178,7 +186,10 @@ def get_account_state(_=Depends(_require_authed_local)):
     metadata keys written by strategies via NautilusUIClient.report_account_state().
     """
     from nui.manager import manager as _mgr
-    core_rows = _core_account_state_rows()
+    core_rows = [
+        row for row in _core_account_state_rows()
+        if _core_account_row_has_balance_evidence(row)
+    ]
     if core_rows:
         result: dict = {}
         for row in core_rows:
