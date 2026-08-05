@@ -1,0 +1,8 @@
+engine_file /opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/risk/engine.cpython-312-x86_64-linux-gnu.so
+max_order_submit_rate 100/00:00:01
+max_order_submit_safety_rate 50/00:00:01
+throttle_exempt_reduce_only False
+safety_backlog_warning_threshold 50
+safety_backlog_critical_threshold 100
+safety_backlog_max_threshold 250
+safety_backlog_block_non_safety_at_max True

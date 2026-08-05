@@ -1,0 +1,8 @@
+engine_file_probe=canary_installed_package
+orders_denied=0
+safety_recv=5
+standard_recv=0
+safety_qsize=3
+backlog_warning=True
+backlog_critical=True
+backlog_max=True

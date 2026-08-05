@@ -1,0 +1,4 @@
+status 2
+events ["OrderInitialized(instrument_id=AUD/USD.SIM, client_order_id=O-19700101-000000-000-None-1, side=BUY, type=MARKET, quantity=100_000, time_in_force=GTC, post_only=False, reduce_only=False, quote_quantity=False, options={}, emulation_trigger=NO_TRIGGER, trigger_instrument_id=None, contingency_type=NO_CONTINGENCY, order_list_id=None, linked_order_ids=None, parent_order_id=None, exec_algorithm_id=None, exec_algorithm_params=None, exec_spawn_id=None, tags=['safety'])", "OrderDenied(instrument_id=AUD/USD.SIM, client_order_id=O-19700101-000000-000-None-1, reason='Instrument for AUD/USD.SIM not found')"]
+last_event OrderDenied(instrument_id=AUD/USD.SIM, client_order_id=O-19700101-000000-000-None-1, reason='Instrument for AUD/USD.SIM not found')
+cache_order MarketOrder(BUY 100_000 AUD/USD.SIM MARKET GTC, status=DENIED, client_order_id=O-19700101-000000-000-None-1, venue_order_id=None, position_id=None, tags=['safety'])

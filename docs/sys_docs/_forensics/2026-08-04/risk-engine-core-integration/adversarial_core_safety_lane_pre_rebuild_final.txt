@@ -1,0 +1,106 @@
+FFFFF.....                                                               [100%]
+=================================== FAILURES ===================================
+_ TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7c23d5a775c0>
+
+    def test_safety_order_buffered_not_denied_when_over_rate(self):
+        re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",  # tight so we actually buffer
+        )
+        strat = self._strategy()
+        orders = []
+        for _ in range(5):  # 2 pass immediately, 3 buffer (frozen clock)
+            o = self._mkt(strat, tags=["safety"])
+            self._submit(re, strat, o)
+            orders.append(o)
+>       assert all(o.status != OrderStatus.DENIED for o in orders)  # never dropped
+E       assert False
+E        +  where False = all(<generator object TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate.<locals>.<genexpr> at 0x7c23d5771220>)
+
+nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py:126: AssertionError
+____ TestRiskEngineSafetyLane.test_safety_buffer_drains_after_clock_advance ____
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7c23d5a77a80>
+
+    def test_safety_buffer_drains_after_clock_advance(self):
+        re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",
+        )
+        strat = self._strategy()
+        for _ in range(5):
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+>       assert re._order_submit_safety_throttler.qsize > 0
+E       AttributeError: 'nautilus_trader.risk.engine.RiskEngine' object has no attribute '_order_submit_safety_throttler'. Did you mean: '_order_submit_throttler'?
+
+nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py:138: AttributeError
+_ TestRiskEngineSafetyLane.test_backlog_alerts_edge_triggered_and_reset_after_drain _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7c23d5b06690>
+
+    def test_backlog_alerts_edge_triggered_and_reset_after_drain(self):
+        re = self._risk_engine(
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=2,
+            safety_backlog_critical_threshold=4,
+            safety_backlog_max_threshold=6,
+        )
+        strat = self._strategy()
+>       assert re._safety_backlog_alerted is False
+E       AttributeError: 'nautilus_trader.risk.engine.RiskEngine' object has no attribute '_safety_backlog_alerted'
+
+nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py:155: AttributeError
+_ TestRiskEngineSafetyLane.test_safety_backlog_max_rejects_new_non_safety_submits _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7c23d5a9bce0>
+
+    def test_safety_backlog_max_rejects_new_non_safety_submits(self):
+        re = self._risk_engine(
+            max_order_submit_rate="100/00:00:01",
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=1,
+            safety_backlog_critical_threshold=2,
+            safety_backlog_max_threshold=3,
+            safety_backlog_block_non_safety_at_max=True,
+        )
+        strat = self._strategy()
+        for _ in range(5):
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+>       assert re._order_submit_safety_throttler.qsize >= 3
+E       AttributeError: 'nautilus_trader.risk.engine.RiskEngine' object has no attribute '_order_submit_safety_throttler'. Did you mean: '_order_submit_throttler'?
+
+nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py:185: AttributeError
+_ TestRiskEngineSafetyLane.test_safety_only_order_list_not_denied_when_standard_lane_saturated _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7c23d5738a50>
+
+    def test_safety_only_order_list_not_denied_when_standard_lane_saturated(self):
+        re = self._risk_engine(
+            max_order_submit_rate="1/00:00:01",
+            max_order_submit_safety_rate="50/00:00:01",
+        )
+        strat = self._strategy()
+        self._submit(re, strat, self._mkt(strat))
+        self._submit(re, strat, self._mkt(strat))
+        o1 = self._mkt(strat, tags=["safety"])
+        o2 = self._mkt(strat, tags=["hard_floor", "safety"])
+        olist = OrderList(OrderListId("OL-2"), [o1, o2])
+        re.execute(SubmitOrderList(
+            trader_id=self.trader_id, strategy_id=strat.id, order_list=olist,
+            position_id=None, command_id=UUID4(), ts_init=self.clock.timestamp_ns(),
+        ))
+>       assert o1.status != OrderStatus.DENIED
+E       AssertionError: assert <OrderStatus.DENIED: 2> != <OrderStatus.DENIED: 2>
+E        +  where <OrderStatus.DENIED: 2> = MarketOrder(BUY 100_000 AUD/USD.SIM MARKET GTC, status=DENIED, client_order_id=O-19700101-000000-000-None-3, venue_order_id=None, position_id=None, tags=['safety']).status
+E        +  and   <OrderStatus.DENIED: 2> = OrderStatus.DENIED
+
+nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py:239: AssertionError
+=========================== short test summary info ============================
+FAILED nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate
+FAILED nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance
+FAILED nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain
+FAILED nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits
+FAILED nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated
+5 failed, 5 passed in 0.22s

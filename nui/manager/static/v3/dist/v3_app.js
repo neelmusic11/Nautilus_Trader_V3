@@ -2128,6 +2128,7 @@ function LogsReportsPage() {
 
   React.createElement("div", { className: "sub-tabs", style: { marginTop: 0 } }, /*#__PURE__*/
   React.createElement("button", { className: tab === "logs" ? "on" : "", onClick: () => setTab("logs") }, "Live logs"), /*#__PURE__*/
+  React.createElement("button", { className: tab === "core_logs" ? "on" : "", onClick: () => setTab("core_logs") }, "Core logs"), /*#__PURE__*/
   React.createElement("button", { className: tab === "orders" ? "on" : "", onClick: () => setTab("orders") }, "Orders & fills"), /*#__PURE__*/
   React.createElement("button", { className: tab === "journal" ? "on" : "", onClick: () => setTab("journal") }, "Trade journal"), /*#__PURE__*/
   React.createElement("button", { className: tab === "account" ? "on" : "", onClick: () => setTab("account") }, "Account"), /*#__PURE__*/
@@ -2141,11 +2142,132 @@ function LogsReportsPage() {
   React.createElement("div", { className: "sect" }, "Recent reports"), /*#__PURE__*/
   React.createElement(ReportsTable, null)
   ),
+  tab === "core_logs" && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  React.createElement("div", { className: "sect", style: { marginTop: 0 } }, "Nautilus core JSONL ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, fontSize: 11, marginLeft: 8, textTransform: "none", letterSpacing: 0 } }, "file-backed, component-filterable")), /*#__PURE__*/
+  React.createElement(CoreLogsTable, null)
+  ),
   tab === "orders" && /*#__PURE__*/React.createElement(ReportsTable, null),
   tab === "journal" && /*#__PURE__*/React.createElement(TradeJournalTable, null),
   tab === "account" && /*#__PURE__*/React.createElement(V3.AccountReport, null),
   tab === "audit" && /*#__PURE__*/React.createElement(V3.AuditLog, null),
   tab === "runbooks" && /*#__PURE__*/React.createElement(V3.RunbooksPage, null)
+  );
+}
+
+function _coreLogTs(row) {
+  const raw = row && (row.ts_init || row.ts_event || row.timestamp || row.time || row.ts);
+  if (raw == null) return null;
+  if (typeof raw === "number") return raw < 1e12 ? raw * 1000 : raw;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function _coreLogText(row) {
+  if (!row) return "";
+  return row.event || row.message || row.msg || row.raw || row.error_description || JSON.stringify(row);
+}
+
+function CoreLogsTable({ defaultStrat } = {}) {
+  const strats = NTStore.strategies || [];
+  const firstCode = defaultStrat || strats[0] && (strats[0].code || strats[0].id) || "all";
+  const [strat, setStrat] = useState(firstCode);
+  const [level, setLevel] = useState("all");
+  const [component, setComponent] = useState("");
+  const [contains, setContains] = useState("");
+  const [commandId, setCommandId] = useState("");
+  const [clientOrderId, setClientOrderId] = useState("");
+  const [venueOrderId, setVenueOrderId] = useState("");
+  const [positionId, setPositionId] = useState("");
+  const [instrumentId, setInstrumentId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const stratCodes = strats.length ? strats.map((s) => s.code || s.id) : [];
+  const sidForCode = (code) => {
+    if (!code || code === "all") return null;
+    const s = strats.find((x) => x.code === code || x.id === code);
+    return s ? s.id : code;
+  };
+  useEffect(() => {
+    if ((!strat || strat === "all") && stratCodes.length) setStrat(stratCodes[0]);
+  }, [stratCodes.join("|")]);
+  const sid = sidForCode(strat);
+  const current = NTStore.coreLogs || {};
+  const rows = sid && current.strategyId === sid ? current.rows || [] : [];
+  const logDir = sid && current.strategyId === sid ? current.logDir : "";
+  const filters = () => ({
+    limit: 300,
+    max_bytes: 1048576,
+    level,
+    component: component.trim(),
+    contains: contains.trim(),
+    command_id: commandId.trim(),
+    client_order_id: clientOrderId.trim(),
+    venue_order_id: venueOrderId.trim(),
+    position_id: positionId.trim(),
+    instrument_id: instrumentId.trim()
+  });
+  const load = () => {
+    if (!sid || !NTBus.fetchCoreLogs) return;
+    setLoading(true);
+    setError("");
+    NTBus.fetchCoreLogs(sid, filters()).
+    catch((e) => {
+      setError(String(e && e.message || e));
+      if (NTBus.toast) NTBus.toast("Core logs", String(e && e.message || e), "warn");
+    }).
+    finally(() => setLoading(false));
+  };
+  useEffect(load, [strat, level]);
+  const exportRows = () => {
+    if (NTBus.exportCsv) NTBus.exportCsv(rows, "core_logs_" + (sid || "strategy") + ".csv");
+  };
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+  React.createElement("div", { className: "filter-bar" }, /*#__PURE__*/
+  React.createElement("span", { className: "lbl" }, "strategy"),
+  stratCodes.map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (strat === x ? " on" : ""), onClick: () => setStrat(x) }, x)), /*#__PURE__*/
+  React.createElement("span", { className: "lbl", style: { marginLeft: 12 } }, "level"),
+  ["all", "TRACE", "DEBUG", "INFO", "WARNING", "ERROR"].map((x) => /*#__PURE__*/React.createElement("button", { key: x, className: "chipf" + (level === x ? " on" : ""), onClick: () => setLevel(x) }, x)), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "component", value: component, onChange: (e) => setComponent(e.target.value) }), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "contains", value: contains, onChange: (e) => setContains(e.target.value) }), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", disabled: !sid || loading, onClick: load }, loading ? "Loading" : "Refresh"), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: exportRows }, "Export")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "filter-bar", style: { marginTop: -4 } }, /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "command_id", value: commandId, onChange: (e) => setCommandId(e.target.value) }), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "client_order_id", value: clientOrderId, onChange: (e) => setClientOrderId(e.target.value) }), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "venue_order_id", value: venueOrderId, onChange: (e) => setVenueOrderId(e.target.value) }), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "position_id", value: positionId, onChange: (e) => setPositionId(e.target.value) }), /*#__PURE__*/
+  React.createElement("input", { className: "input search", placeholder: "instrument_id", value: instrumentId, onChange: (e) => setInstrumentId(e.target.value) })
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "dim mono", style: { fontSize: 11, margin: "2px 0 8px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
+  logDir || (sid ? "log_dir pending refresh" : "select a strategy")
+  ), /*#__PURE__*/
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", maxHeight: 520 } }, /*#__PURE__*/
+  React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+  React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Time"), /*#__PURE__*/React.createElement("th", null, "Level"), /*#__PURE__*/React.createElement("th", null, "Component"), /*#__PURE__*/React.createElement("th", null, "File"), /*#__PURE__*/React.createElement("th", null, "Event / message"), /*#__PURE__*/React.createElement("th", null, "command_id"), /*#__PURE__*/React.createElement("th", null, "client_order_id"), /*#__PURE__*/React.createElement("th", null, "venue_order_id"), /*#__PURE__*/React.createElement("th", null, "position_id"), /*#__PURE__*/React.createElement("th", null, "instrument_id"))), /*#__PURE__*/
+  React.createElement("tbody", null,
+  rows.map((r, i) => {
+    const t = _coreLogTs(r);
+    const lv = String(r.level || r.lvl || "INFO").toUpperCase();
+    return (/*#__PURE__*/
+      React.createElement("tr", { key: (r._file || "core") + "-" + i }, /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, t ? $fmt.time(t) : "—"), /*#__PURE__*/
+      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (lv === "ERROR" ? "neg" : lv === "WARNING" ? "warn" : ""), style: { fontSize: 10 } }, lv)), /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontSize: 12 } }, r.component || r.target || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r._file || "—"), /*#__PURE__*/
+      React.createElement("td", { style: { minWidth: 260, maxWidth: 480, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, title: _coreLogText(r) }, _coreLogText(r)), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.command_id || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.client_order_id || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.venue_order_id || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.position_id || "—"), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, r.instrument_id || "—")
+      ));
+
+  }),
+  rows.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "10", style: { padding: 30, textAlign: "center", color: "var(--text-3)" } }, error || "No Nautilus core logs found for this filter."))
+  )
+  )
+  )
   );
 }
 

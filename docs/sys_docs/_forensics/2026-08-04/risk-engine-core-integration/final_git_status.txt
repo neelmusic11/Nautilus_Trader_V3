@@ -1,0 +1,96 @@
+NT-V3 status:
+ D Obsidian_Knowledgebase/.obsidian/graph.json
+ D Obsidian_Knowledgebase/.obsidian/plugins/terminal/data.json
+ D Obsidian_Knowledgebase/.obsidian/workspace.json
+ D Obsidian_Knowledgebase/processes/ingest-db-schema.md
+ D Obsidian_Knowledgebase/processes/ingest-docker-deployment.md
+ D Obsidian_Knowledgebase/processes/ingest-log-bug.md
+ D Obsidian_Knowledgebase/processes/ingest-markdown-doc.md
+ D Obsidian_Knowledgebase/processes/vault-lint.md
+ D Obsidian_Knowledgebase/processes/vault-synthesis.md
+ D Obsidian_Knowledgebase/wiki/code/dependency-graph.md
+ D Obsidian_Knowledgebase/wiki/code/modules/catalog_utils.md
+ D Obsidian_Knowledgebase/wiki/code/modules/circuit_breaker.md
+ D Obsidian_Knowledgebase/wiki/code/modules/custom_statistics.md
+ D Obsidian_Knowledgebase/wiki/code/modules/environment_loader.md
+ D Obsidian_Knowledgebase/wiki/code/modules/futures_risk.md
+ D Obsidian_Knowledgebase/wiki/code/modules/gates.md
+ D Obsidian_Knowledgebase/wiki/code/modules/halt_detection_gate.md
+ D Obsidian_Knowledgebase/wiki/code/modules/hard_floor_stop.md
+ D Obsidian_Knowledgebase/wiki/code/modules/lifecycle_preflight.md
+ D Obsidian_Knowledgebase/wiki/code/modules/log_truth.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_bridge_actor.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_sdk_db.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_sdk_liveness.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_sdk_order_sizing.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_sdk_pg_healer.md
+ D Obsidian_Knowledgebase/wiki/code/modules/nui_sdk_pg_marketdata.md
+ D Obsidian_Knowledgebase/wiki/code/modules/order_lifecycle_mixin.md
+ D Obsidian_Knowledgebase/wiki/code/modules/position_id.md
+ D Obsidian_Knowledgebase/wiki/code/modules/position_metadata_mixin.md
+ D Obsidian_Knowledgebase/wiki/code/modules/position_reconciler.md
+ D Obsidian_Knowledgebase/wiki/code/modules/position_recovery.md
+ D Obsidian_Knowledgebase/wiki/code/modules/risk_state.md
+ D Obsidian_Knowledgebase/wiki/code/modules/seq_recovery.md
+ D Obsidian_Knowledgebase/wiki/code/modules/signing.md
+ D Obsidian_Knowledgebase/wiki/code/modules/sl_gate_mixin.md
+ D Obsidian_Knowledgebase/wiki/code/modules/state_persistence_mixin.md
+ D Obsidian_Knowledgebase/wiki/code/modules/strategy_actor_shared_init.md
+ D Obsidian_Knowledgebase/wiki/code/modules/symbol_normalization.md
+ D Obsidian_Knowledgebase/wiki/code/modules/trade_logging.md
+ D Obsidian_Knowledgebase/wiki/code/modules/upnl_preflight.md
+ M docs/dev_plan/16_PHASE_I_OPERATOR_CONTROL_SAFETY_ORDER_INTEGRITY.md
+ M docs/sys_docs/OPERATIONS.md
+ M nautilus_core/nautilus_trader/risk/config.py
+ M nautilus_core/nautilus_trader/risk/engine.pxd
+ M nautilus_core/nautilus_trader/risk/engine.pyx
+ M nautilus_core/tests/unit_tests/risk/test_engine_safety_lane.py
+ M nui/manager/routers/risk.py
+ M nui/sdk/pg_trade_writer.py
+ M tests/test_i4_h1_order_events_tags.py
+ M tests/test_sdk_force_exit_cache_authoritative.py
+ M tests/test_sdk_operator_retry.py
+?? NT-V3_Documentation_Consolidation_Prompt(1).md
+?? NT-V3_Hardening_Audit_Prompt_v2(1).md
+?? PHASE0_AUDIT_V2_2026_07_03.md
+?? docs/HANDOVER_2026_07_14_next.md
+?? docs/HANDOVER_2026_07_15_next.md
+?? docs/HANDOVER_2026_07_15_post_reset.md
+?? docs/HANDOVER_2026_07_15_restart_done.md
+?? docs/HANDOVER_2026_07_16_next.md
+?? docs/SUBACCOUNT_ISOLATION_REFERENCE.md
+?? docs/TICKET_U-RECON-CLAIM-PERSIST.md
+?? docs/superpowers/plans/2026-07-27-portfolio-realized-pnl-graph.md
+?? docs/superpowers/plans/2026-08-03-nt-v3-runtime-reconciliation.md
+?? docs/superpowers/plans/2026-08-04-risk-engine-core-integration.md
+?? docs/sys_docs/_forensics/2026-07-02/g0-orphan-close-deploy/
+?? docs/sys_docs/_forensics/2026-07-02/runner-recompile-trading-halt/
+?? docs/sys_docs/_forensics/2026-07-03/
+?? docs/sys_docs/_forensics/2026-07-14-reset-135429Z/
+?? docs/sys_docs/_forensics/2026-07-14-reset/
+?? docs/sys_docs/_forensics/2026-07-14-s8-near-phantom/
+?? docs/sys_docs/_forensics/2026-07-22-conditional-order-snapshot/
+?? docs/sys_docs/_forensics/2026-08-04/
+?? manual_resets/
+?? tests/test_risk_engine_source_contract.py
+
+Nautilus_Strategies status:
+ M .gitignore
+ M strategies/S11/S11_ns4dca_Binance/core/indicators.py
+ M strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml
+ M strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py
+ M strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml
+ M strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py
+ M strategies/S4/S4_RalliV1_Binance/strategy_config.yaml
+ M strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml
+ M strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml
+ M strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py
+ M strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml
+ M strategies/run.py
+ M strategies/tests/test_phase_i_discriminator.py
+ M tests/test_runner_nt_core_build_mode.py
+?? docs/TICKET_2026_07_27_EXIT_BACKTEST_FIDELITY.md
+?? docs/superpowers/plans/2026-07-27-live-strategy-exit-backtest-fidelity.md
+?? strategies/S17/
+?? strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_position_ownership_scope.py
+?? tests/test_s11_indicators_regressions.py

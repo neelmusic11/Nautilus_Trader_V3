@@ -1,0 +1,93 @@
+....F......                                                              [100%]
+=================================== FAILURES ===================================
+________ test_runner_live_contract_requires_all_active_safety_risk_keys ________
+
+    def test_runner_live_contract_requires_all_active_safety_risk_keys():
+>       runner = _load_runner()
+                 ^^^^^^^^^^^^^^
+
+tests/test_risk_engine_source_contract.py:102:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests/test_risk_engine_source_contract.py:40: in _load_runner
+    spec.loader.exec_module(module)
+<frozen importlib._bootstrap_external>:995: in exec_module
+    ???
+<frozen importlib._bootstrap>:488: in _call_with_frames_removed
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    #!/usr/bin/env python3
+    """
+    run.py — Universal NautilusTrader strategy runner.
+
+    NOTE (2026-06-04): the B.0 safety-first-boot helpers wired in this
+    file (`b0_phase0_pg_health_check` Phase 0 PG-reachability gate at the
+    post-`run_dbv3_startup_gates` call site, `_build_external_order_claims`,
+    etc.) implement what is now Phase D per NT-V3 canonical plan §7.
+    Symbol names retain the historical ``B.0`` / ``b0_`` prefix for
+    git-history continuity; the work belongs to Phase D. Per-strategy
+    boot-sequence migrations (the D.0.2 family) remain frozen until the
+    Phase D shared-module rewrite ships per canonical plan §7.2.
+
+    ONE runner for ALL NautilusTrader strategies. Each strategy is defined by:
+      1. A Python module (.py) with a Strategy subclass + StrategyConfig
+      2. A YAML config file with 3 runner fields + all strategy params
+
+    The runner reads the YAML, builds a TradingNode, and launches the strategy.
+    It knows nothing about any specific strategy — all strategy-specific logic
+    lives in the strategy module.
+
+    Required YAML fields (top-level):
+      strategy_path: "ModuleName:StrategyClass"     # NautilusTrader importable path
+      config_path:   "ModuleName:StrategyConfigClass"
+      account:       futures | spot | dual           # Binance account type(s)
+
+    Usage:
+      python run.py --config path/to/config.yaml --dry-run
+      python run.py --config path/to/config.yaml --demo
+      python run.py --config path/to/config.yaml --testnet
+      python run.py --config path/to/config.yaml --live
+
+    Modes:
+      --dry-run   Live Binance data, zero orders (safe — no API key needed)
+      --demo      Paper orders on Binance Demo Trading (demo.binance.com)
+      --testnet   Paper orders on legacy Binance testnet
+      --live      REAL MONEY — production Binance accounts
+
+    Account types:
+      futures     Single venue: Binance USDT-M Futures (S6 AdaptiveTrend, S1 VisionDonchian)
+      spot        Single venue: Binance Spot (S13 ns4dca)
+      dual        Two venues: Binance Spot + USDT-M Futures (S7 FundingCarry)
+
+    Docker:
+      Strategies are volume-mounted at /app/strategies/:ro
+      This file lives at /app/strategies/run.py
+      CMD: python /app/strategies/run.py --config /app/strategies/S6/.../config.yaml --demo
+    """
+    from __future__ import annotations
+
+    import argparse
+    import importlib
+    import json
+    import logging
+    import os
+    import re
+    import sqlite3
+    import sys
+    import threading
+    import time
+    from collections import deque
+    from pathlib import Path
+    from typing import Any
+
+    import yaml
+>   from strategies.shared.symbol_normalization import (
+        normalize_logical_symbol,
+        to_futures_ticker,
+    )
+E   ModuleNotFoundError: No module named 'strategies'
+
+../Nautilus_Strategies/strategies/run.py:66: ModuleNotFoundError
+=========================== short test summary info ============================
+FAILED tests/test_risk_engine_source_contract.py::test_runner_live_contract_requires_all_active_safety_risk_keys
+1 failed, 10 passed in 0.16s

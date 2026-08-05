@@ -104,6 +104,31 @@ def test_compose_manager_context_is_project_root():
     )
 
 
+def test_compose_manager_mounts_core_log_sources_readonly():
+    """The manager `/core_logs` endpoint resolves strategy-id → overlay stem
+    from strategies.d/*.yml and then reads host logs/<stem>/nautilus.
+
+    The manager container therefore needs read-only access to both trees; image
+    bake-time copies are stale and cannot see runtime-created log files.
+    """
+    text = COMPOSE.read_text()
+    mgr = re.search(
+        r"^\s*manager:\s*\n(?P<body>.*?)(?=^\s{2}[a-zA-Z0-9_-]+:\s*$)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert mgr, "manager service not found in docker-compose.yml"
+    body = mgr.group("body")
+    assert "- ./logs:/app/logs:ro" in body, (
+        "manager must mount ./logs read-only at /app/logs so /core_logs can "
+        "read Nautilus JSON files written by strategy containers"
+    )
+    assert "- ./strategies.d:/app/strategies.d:ro" in body, (
+        "manager must mount ./strategies.d read-only at /app/strategies.d so "
+        "/core_logs can map strategy_id labels to log overlay stems"
+    )
+
+
 def test_dockerignore_allows_nui_through():
     """The project-root .dockerignore is highly restrictive (``*`` then
     per-tree unignores). The manager image needs the ``nui/`` tree

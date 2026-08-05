@@ -1,0 +1,108 @@
+timestamp_utc=2026-08-04T14:49:53Z
+image_expected=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+===== nt-v3-ns4dca-ctl =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== nt-v3-s3-machete-v8b =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== nt-v3-s4-ralli-v1 =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== nt-v3-s5-elliot-v5ho-30m =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== nt-v3-at-v11-ho =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== nt-v3-s8-elliotv5ho-5m =====
+image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+health=healthy
+required_pattern_present=Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01
+required_pattern_present=ORDER_SUBMIT_SAFETY_THROTTLER
+required_pattern_present=Set MAX_ORDER_SUBMIT_SAFETY_RATE
+required_pattern_present=throttle_exempt_reduce_only=False
+required_pattern_present=safety_backlog_warning_threshold=50
+required_pattern_present=safety_backlog_critical_threshold=100
+required_pattern_present=safety_backlog_max_threshold=250
+required_pattern_present=safety_backlog_block_non_safety_at_max=True
+forbidden_pattern_absent=unknown risk
+forbidden_pattern_absent=ignored risk
+forbidden_pattern_absent=MAX_ORDER_SUBMIT_RATE.*safety
+forbidden_pattern_absent=Safety order-submit lane backlog.*critical
+forbidden_pattern_absent=Safety order-submit lane backlog.*max
+forbidden_pattern_absent=-1003
+===== order_events detail last 45m =====
+2026-08-04 14:45:01.631593+00|FILLED|MacheteV8b_NT-S3|O-20260804-144501-NT-S3-20|{safety}
+2026-08-04 14:45:01.628527+00|ACCEPTED|MacheteV8b_NT-S3|O-20260804-144501-NT-S3-20|{safety}
+2026-08-04 14:45:01.434192+00|SUBMITTED|MacheteV8b_NT-S3|O-20260804-144501-NT-S3-20|{safety}

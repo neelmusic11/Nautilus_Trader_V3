@@ -1,0 +1,159 @@
+Collecting pytest
+  Downloading pytest-9.1.1-py3-none-any.whl.metadata (7.6 kB)
+Collecting pytest-asyncio
+  Downloading pytest_asyncio-1.4.0-py3-none-any.whl.metadata (4.1 kB)
+Collecting pytest-subtests
+  Downloading pytest_subtests-0.15.0-py3-none-any.whl.metadata (6.0 kB)
+Collecting iniconfig>=1.0.1 (from pytest)
+  Downloading iniconfig-2.3.0-py3-none-any.whl.metadata (2.5 kB)
+Requirement already satisfied: packaging>=22 in /opt/ntv3-venv/lib/python3.12/site-packages (from pytest) (26.2)
+Collecting pluggy<2,>=1.5 (from pytest)
+  Downloading pluggy-1.6.0-py3-none-any.whl.metadata (4.8 kB)
+Collecting pygments>=2.7.2 (from pytest)
+  Downloading pygments-2.20.0-py3-none-any.whl.metadata (2.5 kB)
+Collecting typing-extensions>=4.12 (from pytest-asyncio)
+  Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+Collecting attrs>=19.2.0 (from pytest-subtests)
+  Downloading attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+Downloading pytest-9.1.1-py3-none-any.whl (386 kB)
+Downloading pluggy-1.6.0-py3-none-any.whl (20 kB)
+Downloading pytest_asyncio-1.4.0-py3-none-any.whl (16 kB)
+Downloading pytest_subtests-0.15.0-py3-none-any.whl (9.2 kB)
+Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+Downloading iniconfig-2.3.0-py3-none-any.whl (7.5 kB)
+Downloading pygments-2.20.0-py3-none-any.whl (1.2 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 6.5 MB/s  0:00:00
+Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+Installing collected packages: typing-extensions, pygments, pluggy, iniconfig, attrs, pytest, pytest-subtests, pytest-asyncio
+
+Successfully installed attrs-26.1.0 iniconfig-2.3.0 pluggy-1.6.0 pygments-2.20.0 pytest-9.1.1 pytest-asyncio-1.4.0 pytest-subtests-0.15.0 typing-extensions-4.16.0
+EEEEEEEEEE                                                               [100%]
+==================================== ERRORS ====================================
+___ ERROR at setup of TestRiskEngineSafetyLane.test_config_defaults_present ____
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 95
+      def test_config_defaults_present(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_untagged_order_denied_when_standard_lane_saturated _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 105
+      def test_untagged_order_denied_when_standard_lane_saturated(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 115
+      def test_safety_order_buffered_not_denied_when_over_rate(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_safety_buffer_drains_after_clock_advance _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 130
+      def test_safety_buffer_drains_after_clock_advance(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_backlog_alerts_edge_triggered_and_reset_after_drain _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 147
+      def test_backlog_alerts_edge_triggered_and_reset_after_drain(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_safety_backlog_max_rejects_new_non_safety_submits _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 173
+      def test_safety_backlog_max_rejects_new_non_safety_submits(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_safety_order_denied_when_halted _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 196
+      def test_safety_order_denied_when_halted(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_mixed_order_list_denied_when_standard_lane_saturated _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 205
+      def test_mixed_order_list_denied_when_standard_lane_saturated(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_safety_only_order_list_not_denied_when_standard_lane_saturated _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 224
+      def test_safety_only_order_list_not_denied_when_standard_lane_saturated(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+_ ERROR at setup of TestRiskEngineSafetyLane.test_knob_off_untagged_still_drops _
+file /tmp/nt-tests/tests/unit_tests/risk/test_engine_safety_lane.py, line 243
+      def test_knob_off_untagged_still_drops(self):
+file /tmp/nt-tests/tests/conftest.py, line 234
+  @pytest.fixture(autouse=True)
+  def cleanup_event_loop_tasks(event_loop):
+E       fixture 'event_loop' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, account_id, audusd_instrument, audusd_quote_ticks, bypass_logging, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cleanup_event_loop_tasks, clock, data_engine, data_provider, doctest_namespace, event_loop_for_setup, event_loop_policy, exec_engine, monkeypatch, msgbus, portfolio, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, risk_engine, session_event_loop, strategy, strategy_id, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, trader_id, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory, verify_test_parquet_integrity
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/nt-tests/tests/conftest.py:234
+=============================== warnings summary ===============================
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_config_defaults_present
+  /opt/ntv3-venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:916: PytestDeprecationWarning: Overriding the "event_loop_policy" fixture is deprecated and will be removed in a future version of pytest-asyncio. Use the "pytest_asyncio_loop_factories" hook to customize event loop creation.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_config_defaults_present
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_untagged_order_denied_when_standard_lane_saturated
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_denied_when_halted
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_mixed_order_list_denied_when_standard_lane_saturated
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated
+ERROR tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_knob_off_untagged_still_drops
+1 warning, 10 errors in 0.08s

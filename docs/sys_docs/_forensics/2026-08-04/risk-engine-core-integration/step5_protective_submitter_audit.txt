@@ -1,0 +1,719 @@
+/home/neelesh/NT-V3/nui/sdk/order_sizing.py:7:- The SDK's central `_submit_close_via_pg` / `_handle_reduce_position_command`
+/home/neelesh/NT-V3/nui/sdk/order_sizing.py:8:  / `_handle_resubmit_order_command` paths can floor-round to the
+/home/neelesh/NT-V3/nui/sdk/order_sizing.py:27:the SDK never wastes a `submit_order` round-trip on an order Binance
+/home/neelesh/NT-V3/nui/sdk/client.py:107:    # reduce_position, resubmit_order) close over this ref to call NT
+/home/neelesh/NT-V3/nui/sdk/client.py:108:    # primitives (cache, order_factory, submit_order, close_position).
+/home/neelesh/NT-V3/nui/sdk/client.py:427:        default V3 command handlers (force_exit, reduce_position,
+/home/neelesh/NT-V3/nui/sdk/client.py:428:        resubmit_order) and advertises the matching capability flags so
+/home/neelesh/NT-V3/nui/sdk/client.py:1326:          reduce_position→ {"trade_id": int, "pct": float}         — strategy must partial close
+/home/neelesh/NT-V3/nui/sdk/client.py:1327:          resubmit_order → {"trade_id": int}                       — strategy must re-place order
+/home/neelesh/NT-V3/nui/sdk/client.py:1505:        reduce_position, resubmit_order, reload_config, reconcile_now, recon_adopt,
+/home/neelesh/NT-V3/nui/sdk/client.py:1598:        NT primitives (cache, order_factory, submit_order, close_position).
+/home/neelesh/NT-V3/nui/sdk/client.py:1600:        After this call, reduce_position / resubmit_order are wired to generic
+/home/neelesh/NT-V3/nui/sdk/client.py:1610:        cap_reduce_position, cap_resubmit_order) are advertised so the
+/home/neelesh/NT-V3/nui/sdk/client.py:1622:        # completion. Only reduce_position / resubmit_order keep a daemon default.
+/home/neelesh/NT-V3/nui/sdk/client.py:1624:            "resubmit_order":  self._default_resubmit_order,
+/home/neelesh/NT-V3/nui/sdk/client.py:1627:            defaults["reduce_position"] = self._default_reduce_position
+/home/neelesh/NT-V3/nui/sdk/client.py:1634:            self.set_metadata("cap_resubmit_order", "true")
+/home/neelesh/NT-V3/nui/sdk/client.py:1636:                "cap_reduce_position",
+/home/neelesh/NT-V3/nui/sdk/client.py:1656:    # close_position / reduce_position / close_all_positions are the
+/home/neelesh/NT-V3/nui/sdk/client.py:1664:    # (e.g. ``self._nui_client.close_position(payload["tradeid"], ...)``)
+/home/neelesh/NT-V3/nui/sdk/client.py:1670:    def close_position(
+/home/neelesh/NT-V3/nui/sdk/client.py:1677:        reduce_only: bool = True,
+/home/neelesh/NT-V3/nui/sdk/client.py:1697:        ``reduce_only``    — sent on futures, silently dropped on spot.
+/home/neelesh/NT-V3/nui/sdk/client.py:1704:                "close_position: actor ref not set — call register(actor=self) "
+/home/neelesh/NT-V3/nui/sdk/client.py:1714:            reduce_only=reduce_only,
+/home/neelesh/NT-V3/nui/sdk/client.py:1721:    def reduce_position(self, trade_id: str | int, fraction: float) -> bool:
+/home/neelesh/NT-V3/nui/sdk/client.py:1722:        """Convenience: ``close_position(trade_id, fraction=fraction, reduce_only=True)``.
+/home/neelesh/NT-V3/nui/sdk/client.py:1724:        ``fraction`` is in (0, 1]. For spot strategies, reduce_only is
+/home/neelesh/NT-V3/nui/sdk/client.py:1730:                "reduce_position requires a trusted NT core build (local or release-wheel). "
+/home/neelesh/NT-V3/nui/sdk/client.py:1733:        return self.close_position(trade_id, fraction=fraction, reduce_only=True)
+/home/neelesh/NT-V3/nui/sdk/client.py:1735:    def close_all_positions(
+/home/neelesh/NT-V3/nui/sdk/client.py:1751:                "close_all_positions: actor ref not set — call register(actor=self)"
+/home/neelesh/NT-V3/nui/sdk/client.py:1780:                if self.close_position(nt_pos_id, order_type=order_type, command_id=command_id):
+/home/neelesh/NT-V3/nui/sdk/client.py:1937:        without this the second double-closes (over-closes on the reduce_only=False
+/home/neelesh/NT-V3/nui/sdk/client.py:1968:            return int(self.close_all_positions(
+/home/neelesh/NT-V3/nui/sdk/client.py:1970:        ok = self.close_position(
+/home/neelesh/NT-V3/nui/sdk/client.py:2255:        the close path drops ``reduce_only`` on spot. Falls back to ``stored_id``
+/home/neelesh/NT-V3/nui/sdk/client.py:2370:                f"reduce_position: pct must be in (0, 1] (or reduce_pct in (0, 100]), got pct={pct}"
+/home/neelesh/NT-V3/nui/sdk/client.py:2379:        reduce_only: bool,
+/home/neelesh/NT-V3/nui/sdk/client.py:2392:        (limit requires ``limit_price``). ``reduce_only`` is recommended on
+/home/neelesh/NT-V3/nui/sdk/client.py:2404:                "close_position: cannot reconstruct instrument_id from "
+/home/neelesh/NT-V3/nui/sdk/client.py:2412:                f"close_position: instrument {pg_row['instrument_id']} not in cache"
+/home/neelesh/NT-V3/nui/sdk/client.py:2429:                f"close_position: qty<=0 raw={close_qty_raw} — "
+/home/neelesh/NT-V3/nui/sdk/client.py:2436:        # reduce_only is a futures concept (Binance perp). On spot, the venue
+/home/neelesh/NT-V3/nui/sdk/client.py:2440:        # with reduce_only=True is then DENIED with "Reduce only order would
+/home/neelesh/NT-V3/nui/sdk/client.py:2447:        if reduce_only and is_spot:
+/home/neelesh/NT-V3/nui/sdk/client.py:2450:                f"[CLOSE] spot {pg_row['symbol']}: dropping reduce_only=True "
+/home/neelesh/NT-V3/nui/sdk/client.py:2453:            reduce_only = False
+/home/neelesh/NT-V3/nui/sdk/client.py:2467:        # not let a force_exit / close_all / close_position close be
+/home/neelesh/NT-V3/nui/sdk/client.py:2478:                raise ValueError("close_position: limit order requires limit_price > 0")
+/home/neelesh/NT-V3/nui/sdk/client.py:2481:            if reduce_only:
+/home/neelesh/NT-V3/nui/sdk/client.py:2483:                    order_kwargs["reduce_only"] = True
+/home/neelesh/NT-V3/nui/sdk/client.py:2486:                    order_kwargs.pop("reduce_only", None)
+/home/neelesh/NT-V3/nui/sdk/client.py:2491:            if reduce_only:
+/home/neelesh/NT-V3/nui/sdk/client.py:2493:                    order_kwargs["reduce_only"] = True
+/home/neelesh/NT-V3/nui/sdk/client.py:2496:                    order_kwargs.pop("reduce_only", None)
+/home/neelesh/NT-V3/nui/sdk/client.py:2504:                "close_position: PG-routed close requires nt_position_id so NT "
+/home/neelesh/NT-V3/nui/sdk/client.py:2520:        actor.submit_order(order, position_id=PositionId(managed_position_id))
+/home/neelesh/NT-V3/nui/sdk/client.py:2524:            f"type={order_type_norm} frac={fraction:.2%} reduce_only={reduce_only} "
+/home/neelesh/NT-V3/nui/sdk/client.py:2528:    def _default_reduce_position(self, payload: dict) -> None:
+/home/neelesh/NT-V3/nui/sdk/client.py:2529:        """Default ``reduce_position`` callback — translates the dashboard
+/home/neelesh/NT-V3/nui/sdk/client.py:2530:        payload into a ``reduce_position`` call. Direction routing lives
+/home/neelesh/NT-V3/nui/sdk/client.py:2533:        Payload (from manager.py reduce_position route):
+/home/neelesh/NT-V3/nui/sdk/client.py:2541:            raise RuntimeError("set_actor_ref() not called — default reduce_position unavailable")
+/home/neelesh/NT-V3/nui/sdk/client.py:2550:            raise ValueError("reduce_position: missing trade_id")
+/home/neelesh/NT-V3/nui/sdk/client.py:2555:            self.reduce_position(raw_tid, fraction)
+/home/neelesh/NT-V3/nui/sdk/client.py:2580:            raise RuntimeError(f"reduce_position: no open position matching trade_id={raw_tid}")
+/home/neelesh/NT-V3/nui/sdk/client.py:2584:            raise RuntimeError(f"reduce_position: instrument {target.instrument_id} not in cache")
+/home/neelesh/NT-V3/nui/sdk/client.py:2600:                f"reduce_position: computed qty<=0 raw={reduce_qty_raw} — "
+/home/neelesh/NT-V3/nui/sdk/client.py:2615:        # Skip reduce_only on spot — RiskEngine denies with "Reduce only
+/home/neelesh/NT-V3/nui/sdk/client.py:2621:                order_kwargs["reduce_only"] = True
+/home/neelesh/NT-V3/nui/sdk/client.py:2624:                order_kwargs.pop("reduce_only", None)
+/home/neelesh/NT-V3/nui/sdk/client.py:2628:        actor.submit_order(order)
+/home/neelesh/NT-V3/nui/sdk/client.py:2631:            f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache fallback)",
+/home/neelesh/NT-V3/nui/sdk/client.py:2634:    def _default_resubmit_order(self, payload: dict) -> None:
+/home/neelesh/NT-V3/nui/sdk/client.py:2638:        Payload (from manager.py resubmit_order route):
+/home/neelesh/NT-V3/nui/sdk/client.py:2649:            raise RuntimeError("set_actor_ref() not called — default resubmit_order unavailable")
+/home/neelesh/NT-V3/nui/sdk/client.py:2655:                "resubmit_order via order_event_id is not implemented in the default handler. "
+/home/neelesh/NT-V3/nui/sdk/client.py:2656:                "Register a custom resubmit_order callback or pass explicit symbol+side+qty."
+/home/neelesh/NT-V3/nui/sdk/client.py:2674:            raise ValueError("resubmit_order: missing symbol")
+/home/neelesh/NT-V3/nui/sdk/client.py:2676:            raise ValueError(f"resubmit_order: invalid side={side_raw}")
+/home/neelesh/NT-V3/nui/sdk/client.py:2678:            raise ValueError(f"resubmit_order: qty must be > 0, got {qty_raw}")
+/home/neelesh/NT-V3/nui/sdk/client.py:2689:            raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
+/home/neelesh/NT-V3/nui/sdk/client.py:2701:                f"resubmit_order: qty_raw={qty_raw} doesn't satisfy "
+/home/neelesh/NT-V3/nui/sdk/client.py:2716:                raise ValueError("resubmit_order: limit order requires limit_price > 0")
+/home/neelesh/NT-V3/nui/sdk/client.py:2752:                "resubmit_order: operator_retry live_trades row was not recorded; "
+/home/neelesh/NT-V3/nui/sdk/client.py:2755:        actor.submit_order(order, position_id=operator_position_id)
+/home/neelesh/NT-V3/nui/sdk/client.py:2758:            f"[CMD] resubmit_order {symbol} {side_raw} qty={qty} type={order_type} "
+/home/neelesh/NT-V3/nui/sdk/client.py:3149:            "reduce_position":  "reduce_position",
+/home/neelesh/NT-V3/nui/sdk/client.py:3150:            "resubmit_order":   "resubmit_order",
+/home/neelesh/Nautilus_Strategies/strategies/_binance_error_classifier.py:112:        # retry counter + close_position fallback applies, otherwise an
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/README.md:114:| N-11 | S8 | `ElliotV5HO_5m_NT.py:543` | `_positions[canon]` set after `submit_order()` — if `make_qty()` raises, symbol never entered into tracking dict; BUG-3 guard partially compensates but root cause remains |
+/home/neelesh/Nautilus_Strategies/strategies/CANONICAL_CONFIG_SUPERSET.yaml:29:market_exit_reduce_only: true   # all strategies
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/README.md:114:| N-11 | S8 | `ElliotV5HO_5m_NT.py:543` | `_positions[canon]` set after `submit_order()` — if `make_qty()` raises, symbol never entered into tracking dict; BUG-3 guard partially compensates but root cause remains |
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:361:                self._close_position(canon, bar, "stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:369:                self._close_position(canon, bar, "deadfish")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:378:                self._close_position(canon, bar, "profit_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:575:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:581:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ZvwapStrategy_NT.py:588:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/tests/test_phase_i_discriminator.py:45:def test_rate_drop_not_misrouted_to_reduce_only():
+/home/neelesh/Nautilus_Strategies/strategies/tests/test_phase_i_discriminator.py:53:def test_reduce_only_local_deny_still_routes():
+/home/neelesh/Nautilus_Strategies/strategies/tests/test_phase_i_discriminator.py:100:        if node.func.attr not in {"stop_limit", "stop_market"}:
+/home/neelesh/Nautilus_Strategies/strategies/tests/test_phase_i_discriminator.py:114:    assert tagged_factories == {"stop_limit", "stop_market"}
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:270:                self._close_position(canon, bar, reason="stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:290:                self._close_position(canon, bar, reason="roi")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:297:                self._close_position(canon, bar, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:396:        self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:399:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/SMAOffsetProtectOptV1_NT.py:409:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:606:                self._close_position(canon, bar, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:612:                self._close_position(canon, bar, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:619:                self._close_position(canon, bar, "g1_bear_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:795:        self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:802:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:815:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/DemoStrategy_NT.py:821:            self.submit_order(close_order, position_id=pos.id)
+/home/neelesh/Nautilus_Strategies/strategies/_template/MyStrategy_NT.py:347:        # self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/_template/MyStrategy_NT.py:414:    # resolution, `is_reduce_only` classification, and orders_open state.
+/home/neelesh/Nautilus_Strategies/strategies/_template/MyStrategy_NT.py:418:    #      maps first. For NT-auto-minted cids (`self.close_position(...)`,
+/home/neelesh/Nautilus_Strategies/strategies/_template/MyStrategy_NT.py:443:    # Exit-gate pattern (inside your `_submit_exit` or `_close_position`,
+/home/neelesh/Nautilus_Strategies/strategies/_template/MyStrategy_NT.py:466:    # sizing and BEFORE `self.submit_order(...)`):
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:247:                    self._close_position(canon, "g1_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:260:                self._close_position(canon, "macd_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:509:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:513:    def _close_position(self, canon: str, reason: str) -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:523:                self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/PowerMACD_NT.py:525:            log.warning("[SL-02] _close_position %s (%s) failed: %s", canon, reason, exc)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:294:                self._close_position(canon, bar, reason)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:321:                self._close_position(canon, bar, "roi")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:344:                self._close_position(canon, bar, "signal")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:492:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:500:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RalliV1_NT.py:507:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/MacheteV8b_NT.py:585:                self._close_position(canon, bar, "STOP")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/MacheteV8b_NT.py:594:                self._close_position(canon, bar, "EXIT_1H")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/MacheteV8b_NT.py:894:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/MacheteV8b_NT.py:900:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/MacheteV8b_NT.py:914:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:87:│                                  poll/report_open_trade/close_position │
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:241:              │  • Yes → meta from L1's submit_order   │
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:266:              │     reduce_only=True)                  │
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1070:              │    set_actor_ref wires reduce_position /   │   force_exit
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1071:              │    resubmit_order defaults via setdefault. │   stays put
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1151:        strategy._nui_client.close_all_positions(order_type="market")
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1153:        strategy._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1260:**Not implemented** on `StrategyStub`: `order_factory`, `submit_order`, `cache.instrument`. Tests using `submit_hard_floor_stop` / `cancel_hard_floor_stop` monkeypatch them at the import site in `fill_handlers` instead.
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1273:| `nt_position_id` | text e.g. `S4-RALLI-BTC-1-LONG` | NT execution ownership (`position_id=` on submit_order) | strategy via `build_hedging_position_id` |
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1275:L2 always passes `nt_position_id` to `record_open` and `log_trade_close` so the two keys stay bound. Operator force-exit resolves `live_trades.id` → `nt_position_id` via the SDK's `client.close_position(trade_id=...)` which internally uses `nt_position_id` for `submit_order`.
+/home/neelesh/Nautilus_Strategies/strategies/STRATEGY_ARCHITECTURE.md:1290:- `submit_hard_floor_stop(strategy, instrument_id, direction, entry_price, quantity, position_id, position_key, floor_pct, reduce_only=True)` — submits StopMarket order, tracks in `strategy._hard_floor_stops[position_key]`.
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:534:                self._close_position(canon, bar, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:540:                self._close_position(canon, bar, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:547:                self._close_position(canon, bar, "g1_bear_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:723:        self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:730:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:743:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/Doomed_NT.py:749:            self.submit_order(close_order, position_id=pos.id)
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:514:                self._close_position(canon, bar, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:523:                    self._close_position(canon, bar, reason="trail_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:535:                    self._close_position(canon, bar, reason="custom_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:547:                    self._close_position(canon, bar, reason="roi")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:566:                self._close_position(canon, bar, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:573:                self._close_position(canon, bar, "g1_bear_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:820:        self.submit_order(order, position_id=pid)
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:824:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:838:                quantity=pos.quantity, time_in_force=TimeInForce.IOC, reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py:842:            self.submit_order(close_order, position_id=pos.id)
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:50:Main moving methods: `on_start`, `on_bar`, `_process_1h`, `_process_15m`, `_entry_filter_1h`, `_exit_signal_1h`, `_open_position`, `_close_position`, `_g1_ok`, `_g9_ok_15m`, `_flush_signal_queue`, `_rc1_ok`, `_preload_from_db`, `_apply_1h_bar`, `_apply_15m_bar`, and order callbacks.
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:142:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:147:_close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:227:| IOC reduce_only| | 1h exit signal      |          | G9/SLGate live toggles |
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:424:                                                                     | submit_order
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:429:                                                           | SELL reduce_only    |
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md:488:| reduce_only=True         |
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:328:    Created in  : _open_carry()   — after both submit_order() calls
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:482:        #   Populated in _open_carry() after both submit_order() calls.
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:533:        # and the cache is authoritative for `is_open` / `is_reduce_only`
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:995:        self.submit_order(fut_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:996:        self.submit_order(spot_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1093:        self.submit_order(fut_close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1094:        self.submit_order(spot_close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1396:        self.submit_order(fallback_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1488:                    self.submit_order(close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1523:                    self.submit_order(close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1713:        - `is_reduce_only=True`  → close leg
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1714:        - `is_reduce_only=False` → entry leg
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1736:        # Group orders by (sym, leg, is_reduce_only) so we can pair
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/Copy_FundingCarryP1.py:1750:            kind = "close" if getattr(order, "is_reduce_only", False) else "entry"
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:256:                    self._close_position(canon, "g1_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:269:                self._close_position(canon, "rvgi_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:529:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:533:    def _close_position(self, canon: str, reason: str) -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:543:                self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/VigorTrendStrategy_NT.py:545:            log.warning("[SL-01] _close_position %s (%s) failed: %s", canon, reason, exc)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:261:                self._close_position(canon, bar, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:270:                    self._close_position(canon, bar, reason="trail_stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:283:                self._close_position(canon, bar, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:356:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:362:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_NT.py:370:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:413:                self._close_position(canon, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:417:                    self._close_position(canon, reason="trail_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:425:                    self._close_position(canon, reason="custom_stop")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:433:                    self._close_position(canon, reason="roi")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:447:            self._close_position(canon, reason="ew_sell")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:453:                self._close_position(canon, reason="g1_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:597:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:606:    def _close_position(self, canon: str, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/S17_ElliotWave_NT.py:615:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:35:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:431:        # Without this, submit_order(order) has position_id=None which NT rejects
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:948:                self._close_position(canon, bar, "STOP")
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:957:                self._close_position(canon, bar, "EXIT_1H")
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:982:                self._close_position(canon, bar, "g1_bear_force_exit")
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:1551:        self.submit_order(order, position_id=pid)
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:1554:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:1578:                quantity=pos.quantity, time_in_force=TimeInForce.IOC, reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py:1582:            self.submit_order(close_order, position_id=pos.id)
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py:30:    close_src = _method_source("_close_position")
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py:33:    assert "self.submit_order(close_order" in close_src
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py:68:    close_src = _method_source("_close_position")
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/archived/Copy_Newstrategy4dcaCTL_NT.py:610:            self._close_position(sym, current_close, reason)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/archived/Copy_Newstrategy4dcaCTL_NT.py:835:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/archived/Copy_Newstrategy4dcaCTL_NT.py:838:    def _close_position(self, sym: str, price: float, reason: str) -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/archived/Copy_Newstrategy4dcaCTL_NT.py:890:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/HANDOVER_2026_05_20.md:32:| **E-03 (N-24)** | S11 force_exit passes `reduce_only=True` rejected on SPOT | Removed the kwarg | Nautilus_Strategies `63eff79` |
+/home/neelesh/Nautilus_Strategies/strategies/HANDOVER_2026_05_20.md:33:| **E-04 (N-23)** | hard_floor_stop uses `stop_market` (Binance SPOT rejects) | Added `account_type` parameter; SPOT branch uses `stop_limit` with protective limit price (trigger ± 0.5%); S11 call site updated to pass `account_type="spot"` | Nautilus_Strategies `cfa9ed1` |
+/home/neelesh/Nautilus_Strategies/strategies/HANDOVER_2026_05_20.md:65:| TODO-2-01 | N-11 | AUDIT-INCORRECT. Verified via git history that the code at the audit's `b0ac28b` snapshot is IDENTICAL to current code. The audit description ("qty=0 silent return BEFORE _positions[canon] update") does not match the actual code — `_positions[canon]` assignment at L557 happens AFTER make_qty + submit_order; the ValueError path at L548 correctly returns without setting the dict. No code change. | none |
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:32:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:440:                self._close_position(canon, inst_id, reason="hard_stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:448:                    self._close_position(canon, inst_id, reason="custom_sl")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:457:                    self._close_position(canon, inst_id, reason="trail_stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:465:                    self._close_position(canon, inst_id, reason="roi")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:472:                self._close_position(canon, inst_id, reason="time_exit")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:486:                self._close_position(canon, inst_id, reason="signal")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:649:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:655:    def _close_position(self, canon: str, inst_id: InstrumentId,
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV5HO_30m_NT.py:664:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:273:                self._close_position(canon, bar, "stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:288:                self._close_position(canon, bar, "roi_force_close")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:317:                    self._close_position(canon, bar, "signal")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:422:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:430:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/ElliotV8Ichi_NT.py:439:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/archived/Copy_AdaptiveTrendV11_NT.py:18:  - Execution: NautilusTrader submit_order() with MarketOrder (USDT-M Futures)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/archived/Copy_AdaptiveTrendV11_NT.py:25:  - Orders via self.submit_order() instead of ccxt create_market_order()
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/archived/Copy_AdaptiveTrendV11_NT.py:1675:      - Order submission via submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/archived/Copy_AdaptiveTrendV11_NT.py:2307:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/archived/Copy_AdaptiveTrendV11_NT.py:2413:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:278:                self._close_position(canon, bar, reason="STOP")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:312:                    self._close_position(canon, bar, reason="G1_FORCE_EXIT")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:358:            self._close_position(canon, bar, reason="SIGNAL_EXIT")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:555:        self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:558:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:564:            log.debug("[SL-03] _close_position %s: no open positions in NT cache (reason=%s)", canon, reason)
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/RollingWeekdaySharpe_NT.py:573:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:49:Main moving methods: `on_start`, `on_bar`, `_process_5m`, `_update_indicators`, `_open_position`, `_close_position`, `_g1_ok`, `_g9_ok`, `_flush_signal_queue`, `_rc1_ok`, `_load_first_bar_ts`, `_preload_from_db`, `on_mark_price`, and order callbacks.
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:125:        |     +-- _close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:144:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:147:_close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:151:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:395:| submit_order             |
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md:402:| reduce_only=True         |
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:309:    Created in  : _open_carry()   — after both submit_order() calls
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:463:        #   Populated in _open_carry() after both submit_order() calls.
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:939:        self.submit_order(fut_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:940:        self.submit_order(spot_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:1037:        self.submit_order(fut_close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:1038:        self.submit_order(spot_close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:1340:        self.submit_order(fallback_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:1432:                    self.submit_order(close_order)
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/FundingCarryP1.py:1467:                    self.submit_order(close_order)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:46:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:111:  +-- _close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:217:  |           +-- _close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:242:        +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:253:_close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:262:  +-- submit_order(position_id if managed)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:559:| market IOC SELL reduce_only  |
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md:641:| reduce_only=True futures |
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:273:                self._close_position(canon, bar, "stop")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:280:                self._close_position(canon, bar, "roi_2pct")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:288:                self._close_position(canon, bar, "roi_1pct")
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:396:        self.submit_order(self.order_factory.market(
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:402:    def _close_position(self, canon: str, bar: Bar, reason: str = "") -> None:
+/home/neelesh/Nautilus_Strategies/strategies/strategy_league/E0V1E_NT.py:410:            self.close_position(pos)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/S6_ADAPTIVE_TREND_V11_HO_ARCHITECTURE.md:163:  +-- submit_order(position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/S6_ADAPTIVE_TREND_V11_HO_ARCHITECTURE.md:178:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/S6_ADAPTIVE_TREND_V11_HO_ARCHITECTURE.md:491:| reduce_only=True live    |
+/home/neelesh/Nautilus_Strategies/strategies/s99_demo/S99Demo_NT.py:283:        self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/s99_demo/S99Demo_NT.py:298:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/s99_demo/S99Demo_NT.py:300:            self.submit_order(close_order, position_id=pos.id)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/STRATEGY.md:349:|   +-- submit_order() -- market orders for entry/exit
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/STRATEGY.md:167:- [x] **Phase 3b** — `_open_position` / `_close_position` call `register_pending_entry` / `register_pending_exit` before `submit_order`; `_close_position` uses explicit `order_factory.market(reduce_only=True)` (`2cf4e39`)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:34:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:98:# _open_position wiring — register_pending_entry before submit_order
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:105:        "coid, meta) BEFORE self.submit_order(...)."
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:112:    sub_idx = src.find("submit_order")
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:114:    assert sub_idx != -1, "submit_order call missing"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:116:        "register_pending_entry MUST appear before submit_order in source"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:131:# _close_position wiring — explicit reduce_only market order
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:134:def test_close_position_source_calls_register_pending_exit():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:135:    src = inspect.getsource(RalliV1_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:137:        "Phase 3b: _close_position must call self.register_pending_exit("
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:138:        "coid, symbol) BEFORE self.submit_order(...)."
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:142:def test_close_position_source_uses_explicit_reduce_only_market_order():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:143:    src = inspect.getsource(RalliV1_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:145:        "Phase 3b: _close_position must use self.order_factory.market(..., "
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:146:        "reduce_only=True) to get the coid for register_pending_exit."
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:148:    assert "reduce_only=True" in src, (
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:149:        "perp futures close: reduce_only=True is mandatory"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:153:def test_close_position_source_no_longer_calls_nt_close_position_helper():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:154:    """The NT self.close_position(position) helper is replaced."""
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:155:    src = inspect.getsource(RalliV1_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:156:    assert "self.close_position(" not in src, (
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:157:        "Phase 3b: _close_position must NOT call NT helper self.close_position("
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:158:        "). It's replaced by order_factory.market(reduce_only=True)."
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:162:def test_close_position_source_registers_pending_exit_before_submit():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:163:    src = inspect.getsource(RalliV1_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:165:    sub_idx = src.find("submit_order")
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py:169:        "register_pending_exit MUST appear before submit_order in source"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:20:  - Order routing via order_factory.market + submit_order (HEDGING pid)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:248:        # or (c) NT-core close_position() fallback after 3 retries.
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:877:             (reduce-only retry policy + _close_position fallback).
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:924:                  fall back to ``self._close_position`` (S4's own helper
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:932:                  through to NT-core ``self.close_position(position)`` to
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:946:        the call site at ``_close_position:907-921`` — the existing
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1016:                    f"falling back to _close_position(reason=p7l_fallback_retry_exhausted)"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1020:                # R2-fix-B8: _close_position early-returns silently if
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1027:                # close_position directly to avoid the stuck-open scenario.
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1043:                        f"NT-core close_position(position) to avoid orphan-open "
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1048:                        self.close_position(position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1051:                            f"[P7-L] {sym} NT-core close_position fallback "
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1060:                # B1: use S4's own _close_position helper. It calls
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1061:                # register_pending_exit BEFORE submit_order, so the
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1073:                # that, if _close_position raises AFTER register_pending_exit
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1074:                # but BEFORE submit_order completes, we can pop the orphan
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1080:                    self._close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1087:                        f"[P7-L] {sym} _close_position fallback raised: "
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1092:                    # _close_position normally clears these at lines 922-926;
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1094:                    # stay populated → next bar's _close_position silent-skip
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1102:                    # _close_position before the raise. Without this, the
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1354:                self._close_position(canon, st, reason=exit_reason, exit_price=c)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1509:        self.submit_order(order, position_id=pid)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1528:        ``entry_sequence`` BEFORE ``submit_order`` so that the L1 fill
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1595:    def _close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1625:                # Phase 3b: explicit market(reduce_only=True) to get the coid
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1633:                    reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py:1638:                self.submit_order(close_order, position_id=st.position_id)
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:349:self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:403:- Race scenario doesn't manifest because `self._positions[canon] = price` at `MacheteV8b_NT.py:1099` is set IMMEDIATELY after `submit_order` and serves as an in-process lock. L763 `cache.positions_open` is a legitimate HEDGE-mode safety, not a race-fix. Dropping it would WORSEN the safety profile.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1213:**Root cause in code:** `shared/hard_floor_stop.py` uses `order_factory.stop_market()` unconditionally. No account-type check. The module was designed for perp futures (comment says `reduce_only=True`). S11 is a SPOT strategy.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1220:order = strategy.order_factory.stop_limit(
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1228:    # reduce_only NOT supported on SPOT — must omit
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1231:**Or:** Add an `account_type` parameter to `submit_hard_floor_stop()` and dispatch to `stop_market` (perp) vs `stop_limit` (SPOT) accordingly.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1237:### ROOT CAUSE 3 — 🔴 CRITICAL: S11 force_exit handler passes `reduce_only=True` — invalid on SPOT
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1241:ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1245:    reduce_only=True,   # ← BUG: SPOT does not support reduce_only
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1248:**Also the comment at L12 of the file says "Perp: reduce_only=True (perp net-out)"** — this is a carry-over from the futures template into what is actually a SPOT strategy.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1250:**Impact:** Even IF the NUI PG LISTEN channel was alive and the force_exit command was received, the SDK would submit a SELL order with `reduce_only=True` to Binance SPOT. Binance SPOT rejects `reduce_only` orders. Force-exit would fail silently (DENIED) or raise an exception that logs `[CMD] force_exit ALL failed`.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1252:**Fix:** Remove `reduce_only=True` from `_handle_force_exit_command` at L2220. Change to:
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1254:ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1258:    # reduce_only omitted — SPOT strategy, not supported
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1311:| N-23 | 🔴 CRITICAL | ⚠️ IMMEDIATE FIX | S11 | `shared/hard_floor_stop.py` | `stop_market()` order type denied on SPOT — no exchange-level stop protection on ANY S11 position ever. Fix: use `stop_limit()` for SPOT with slippage buffer |
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1312:| N-24 | 🔴 CRITICAL | ⚠️ IMMEDIATE FIX | S11 | `Newstrategy4dcaCTL_NT_Futures.py:2220` | force_exit handler passes `reduce_only=True` — invalid on SPOT → exits would be denied even if NUI channel was alive |
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1335:[EMERGENCY-03] Fix S11 force_exit handler: remove reduce_only=True (N-24)
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1337:    Change: Remove reduce_only=True from close_position() call.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1338:    Also audit: grep for other reduce_only=True in S11 exit paths.
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1339:    py_compile → commit: "fix(s11): N-24 remove reduce_only=True from SPOT force_exit handler"
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1344:      - Use stop_limit() instead of stop_market()
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1346:      - Do NOT pass reduce_only=True
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1392:                  ↓ order_factory.stop_market()
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1407:*Live exit failure audit completed 2026-05-19. 5 new root causes confirmed from live docker log evidence. N-22 (PG LISTEN dead) is the direct cause of force_exit commands not executing. N-23 (STOP_MARKET on SPOT) and N-24 (reduce_only on SPOT) are compounding bugs that would cause exit failure even after N-22 is fixed. 6 emergency TODOs added above existing TODO list.*
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1443:         └─────────────────┘         │           │ submit_order()              │
+/home/neelesh/Nautilus_Strategies/strategies/FLEET_FIX_PLAN_2026_05_19.md:1914:**Background:** `position_metadata_mixin.py:1-16` (RR-W1-001) documents the canonical architecture — NT cache / portfolio is the single source of truth for position state; strategies should use `self.portfolio.is_flat(iid)` for entry-gate checks and `self.cache.positions_open(strategy_id=self.id)` for enumeration. SL strategies (S2/S3/S8/demo) still maintain a `_positions: dict[str, float]` shadow dict initialised in `__init__` and written optimistically at `submit_order` time, then cleaned at `_close_position` time. N-13 fix (commit `60aac0d`) adds rejection-path cleanup for the shadow dict, but the shadow dict ITSELF is architectural debt that this task removes.
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:173:  +-- submit_order(position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:178:_close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:182:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:266:| IOC reduce_only| | ROI table sorted descending  | | END  | | SLGate/daily pass?  |
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:444:                                                                                          | submit_order
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:449:                                                                                | SELL reduce_only    |
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RALLI_V1_ARCHITECTURE.md:514:| reduce_only=True         |
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:51:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:20:  - Execution: NautilusTrader submit_order() with MarketOrder (USDT-M Futures)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:27:  - Orders via self.submit_order() instead of ccxt create_market_order()
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:1879:      - Order submission via submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3290:            self.submit_order(order, position_id=pid)
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3506:                self.submit_order(order, position_id=PositionId(exit_pid))
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3749:        ``close_position()`` for exits).
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3797:        used by submit_order(position_id=...) to submit a SELL against
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3826:                        f"submit_order(position_id=...)"
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:3939:        # at line 3800 -- subsequent submit_order(position_id=...) would
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4167:            # reduce_position, resubmit_order via NT primitives. Custom
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4353:        ``NautilusUIClient.close_position`` / ``close_all_positions`` API.
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4384:        # here → close_all_positions flattens the ENTIRE book (over-flatten;
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4409:                n = self._nui_client.close_all_positions(
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4429:            ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4433:                # A2 (audit 3h): reduce_only so a force_exit close can NEVER flip the
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4436:                # the command, a reduce_only fill on a flat futures position is
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py:4438:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_daily_kill_pg_primary.py:75:# _close_position must NOT update _realized_pnl_tally
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_daily_kill_pg_primary.py:78:def test_close_position_source_does_not_update_realized_pnl_tally():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_daily_kill_pg_primary.py:79:    """_close_position must not accumulate _realized_pnl_tally — that
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_daily_kill_pg_primary.py:82:    src = inspect.getsource(RalliV1_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_daily_kill_pg_primary.py:84:        "PG-8: _close_position must not update _realized_pnl_tally."
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:15:        to _close_position (NOT close_position — closes A1 orphan-coid bug)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:17:        or 0.0. State cleared by _close_position natively (closes A4).
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:18:      * _close_position fallback exception → log ERROR + defensive
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:36:R1-fix bundle: B1 (_close_position fallback) + B2 (on_order_denied)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:122:        self.close_position_calls: list = []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:123:        self._close_position_calls: list[tuple[str, str, float]] = []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:124:        self._close_position_raises: Optional[Exception] = None
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:137:    # NT-core Strategy.close_position surface — should NOT be called by
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:140:    def close_position(self, position) -> None:
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:141:        self.close_position_calls.append(position)
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:143:    # S4-native _close_position helper (the new B1 fallback target).
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:147:    def _close_position(self, canon: str, st: _StubSymState, *,
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:149:        self._close_position_calls.append((canon, reason, exit_price))
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:150:        if self._close_position_raises is not None:
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:151:            raise self._close_position_raises
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:152:        # Real _close_position clears state at lines 922-926
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:211:# ─── B1: _close_position fallback (closes A1 + A4) ──────────────────────────
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:214:def test_p7l_b1_three_retries_fall_back_to_close_position_helper(patch_notify):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:215:    """3rd consecutive REDUCE_ONLY_REJECTED triggers self._close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:216:    (NOT self.close_position) — closes A1 orphan-coid bug."""
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:226:    # B1 assertion: _close_position was called, NOT close_position
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:227:    assert stub._close_position_calls == [
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:230:    assert stub.close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:247:    assert stub._close_position_calls[0][2] == 123.45
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:262:    assert stub._close_position_calls[0][2] == 88.8
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:269:    """If _close_position raises, st.entry_price/position_id are force-
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:274:    stub._close_position_raises = RuntimeError("simulated venue failure")
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:429:def test_p7l_b3_hard_floor_stop_non_reduce_only_pop_and_alert(patch_notify):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:490:    assert stub._close_position_calls != []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:505:def test_p7l_b4_notify_on_non_reduce_only_exit_rejection(patch_notify):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:531:    assert stub._close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:532:    assert stub.close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:545:    assert stub._close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:556:    assert stub._close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:561:def test_p7l_reduce_only_family_codes_recognised(patch_notify, code):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:604:def test_p7l_b9_classifier_riskengine_reduce_only_text_recognised():
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:634:    assert stub._close_position_calls != []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:644:    self.close_position(position) to avoid orphan-open at venue."""
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:657:    # B8: NT-core close_position called (orphan live_trades acceptable
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:658:    # vs stuck-open at venue). _close_position helper NOT called (would
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:660:    assert stub.close_position_calls == [open_position]
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:661:    assert stub._close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:667:    """NT-core close_position fallback exception is swallowed + logged."""
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:676:    stub.close_position = _raise  # type: ignore[assignment]
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:687:# ─── B10 (R2-H3): orphan close_coid cleanup on _close_position raise ────────
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:690:def test_p7l_b10_orphan_coid_popped_when_close_position_raises_post_register(patch_notify):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:691:    """R2-H3: if _close_position registers a close_coid via register_pending_exit
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:692:    then raises in submit_order, the orphan coid is popped from _pending_exit_ctx
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:698:    # Custom _close_position that DOES register a pending exit (simulating
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:700:    def _close_position_partial_then_raise(canon, st, *, reason, exit_price):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:703:        raise RuntimeError("simulated submit_order failure mid-fallback")
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:705:    stub._close_position = _close_position_partial_then_raise  # type: ignore[assignment]
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:712:    # B10: ORPHAN-COID-1 was registered by the partial _close_position,
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:725:    """P7-M R3 B-3 polish: if _close_position registers MULTIPLE coids
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:732:    def _close_position_multi_register_then_raise(canon, st, *, reason, exit_price):
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:747:    stub._close_position = _close_position_multi_register_then_raise  # type: ignore[assignment]
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/tests/test_p7_l_exit_rejection.py:791:    assert stub._close_position_calls == []
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:251:    # Set to 0.0 to disable. Spot does NOT support reduce_only — uses reduce_only=False.
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:515:        line ~1209: ``submit_order(order, position_id=PositionId(managed_position_id))``).
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:937:            self._close_position(sym, current_close, reason)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:1211:            self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:1214:    def _close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:1226:        was `_close_position(sym, price, reason)` with no qty_override /
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:1438:                self.submit_order(order, position_id=PositionId(managed_position_id))
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:1440:                self.submit_order(order)
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2044:            # reduce_position, and resubmit_order via NT primitives so the
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2254:    # _close_position depends on these for operator partial-close + unmanaged
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2428:        ``NautilusUIClient.close_position`` / ``close_all_positions`` API.
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2440:        SDK helper; the strategy's own ``_close_position`` is reserved for
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2471:        # here → close_all_positions flattens the ENTIRE book (over-flatten;
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2496:                n = self._nui_client.close_all_positions(
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2516:            ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2520:                # A2 (audit 3h): reduce_only so a force_exit close can NEVER flip the
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2523:                # the command, a reduce_only fill on a flat futures position is
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2525:                # On spot reduce_only is silently dropped (balance-protected anyway).
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py:2526:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/command_projection.py:486:        whose semantic completion IS position-flat (a reduce_position, wired in
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:24:   ``self.submit_order(order, position_id=pid)``.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:26:3. **_close_position** switches from the NT ``self.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:30:   1233: build a market(reduce_only=True) order, capture coid, call
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:32:   ``self.submit_order(order, position_id=pid)``.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:37:  - Inspect-based wiring: _open_position / _close_position source
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:156:# _open_position wiring — register_pending_entry before submit_order
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:166:        "coid, meta) BEFORE self.submit_order(...). Without this, the "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:174:    """Ordering: register_pending_entry MUST come BEFORE submit_order in
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:180:    sub_idx = src.find("submit_order")
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:182:    assert sub_idx != -1, "submit_order call missing"
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:184:        "register_pending_entry MUST appear before submit_order in source. "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:206:# _close_position wiring — switch to explicit market(reduce_only) +
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:211:def test_close_position_source_calls_register_pending_exit():
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:212:    """The live-path _close_position must call ``self.register_pending_exit
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:215:    src = inspect.getsource(ElliotV5HO_30m_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:217:        "Phase 3b: _close_position must call self.register_pending_exit("
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:218:        "coid, symbol) BEFORE self.submit_order(...). Without this, the "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:225:def test_close_position_source_uses_explicit_reduce_only_market_order():
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:227:    use ``self.order_factory.market(..., reduce_only=True)`` so we get
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:228:    the coid for register_pending_exit. NT's ``self.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:231:    src = inspect.getsource(ElliotV5HO_30m_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:233:        "Phase 3b: _close_position must use self.order_factory.market(..., "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:234:        "reduce_only=True) to build the close order explicitly so the "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:236:        "self.close_position(position) — the NT helper — mints the close "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:239:    assert "reduce_only=True" in src, (
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:240:        "perp futures close: reduce_only=True is mandatory so the close "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:246:def test_close_position_source_no_longer_calls_nt_close_position_helper():
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:247:    """The NT ``self.close_position(position)`` helper is REPLACED by the
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:248:    explicit market(reduce_only=True) pattern in Phase 3b. Calling it in
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:251:    src = inspect.getsource(ElliotV5HO_30m_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:252:    assert "self.close_position(" not in src, (
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:253:        "Phase 3b: _close_position must NOT call the NT helper "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:254:        "self.close_position(...) — it's replaced by the explicit "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:255:        "order_factory.market(reduce_only=True) pattern. Keeping both "
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:260:def test_close_position_source_registers_pending_exit_before_submit():
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:261:    """Ordering: register_pending_exit MUST come BEFORE submit_order in
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:263:    src = inspect.getsource(ElliotV5HO_30m_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:265:    sub_idx = src.find("submit_order")
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py:269:        "register_pending_exit MUST appear before submit_order in source"
+/home/neelesh/Nautilus_Strategies/strategies/run.py:222:    "throttle_exempt_reduce_only",      # Phase I (I-1b): reduce_only → safety lane (interim)
+/home/neelesh/Nautilus_Strategies/strategies/run.py:241:    "throttle_exempt_reduce_only",
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1322:    metadata["risk_throttle_exempt_reduce_only"] = nt_contract["risk_engine"].get(
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1323:        "throttle_exempt_reduce_only", False
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1700:            # connect if use_reduce_only is True while the account is in hedge mode:
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1703:            use_reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1747:            # use_reduce_only=False.
+/home/neelesh/Nautilus_Strategies/strategies/run.py:1748:            use_reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/shared/fill_handlers.py:293:    ``self._positions[canon] = price`` immediately after ``submit_order`` to
+/home/neelesh/Nautilus_Strategies/strategies/shared/fill_handlers.py:479:    set per-symbol state BEFORE ``submit_order``; the
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/STRATEGY.md:154:- **Order routing TODOs**: `_open_position` / `_close_position` currently log-and-mutate `_SymState` only. Real NT order submission lands before live promotion.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/STRATEGY.md:162:- **I-1 Live equity via `get_strategy_equity` ✓** (`G3.T1` commit `851807d`). Daily-kill rollover + entry block now use `strategies.shared.futures_risk.get_strategy_equity(self)`. `_realized_pnl_tally` updated on every `_close_position`. `_latest_mark` cache reserved for future `on_mark_price` integration.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/STRATEGY.md:166:- **I-7 Lifecycle invariant comment ✓** (`G3.T3`). `_close_position` carries an explicit comment about why `bar_count_30m` is *not* reset.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/STRATEGY.md:167:- **Order routing ✓** (`G3.T5` commit `330d0ca`). `_open_position` mints HEDGING `PositionId` via `strategies.shared.position_id` and submits a market BUY (paper_mode/dry_run continues shadow-state-only). `_close_position` cancels and calls NT `close_position(...)`.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/STRATEGY.md:207:- [ ] **Pending-state registration follow-up** — `_open_position` / `_close_position` call `register_pending_entry` / `register_pending_exit` before `submit_order` (Phase 3b; until this lands, L1 dispatch is a no-op for L2 because pending dicts are empty per `fill_handlers.py:225-230`)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:36:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_daily_kill_pg_primary.py:157:def test_realized_pnl_tally_not_incremented_in_close_position():
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_daily_kill_pg_primary.py:158:    """_close_position must no longer maintain the local accumulator.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_daily_kill_pg_primary.py:166:    close_src = inspect.getsource(ElliotV5HO_30m_NTStrategy._close_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_daily_kill_pg_primary.py:168:        "PG-8: SL-11._close_position must NOT increment _realized_pnl_tally — "
+/home/neelesh/Nautilus_Strategies/strategies/shared/entry_finalize.py:203:    reduce_only: bool = True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/entry_finalize.py:346:            reduce_only=reduce_only,
+/home/neelesh/Nautilus_Strategies/strategies/shared/entry_finalize.py:377:    reduce_only: bool = True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/entry_finalize.py:494:            reduce_only=reduce_only,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1218:            reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1224:        # position_id required in HEDGING OMS — links SELL reduce_only to the LONG
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1225:        self.submit_order(trail_order, position_id=nt_position.id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1307:            # IMPORTANT: set pending context BEFORE submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1308:            # BacktestEngine fires on_position_opened synchronously during submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1335:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1386:            # IMPORTANT: set exit reason BEFORE close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1387:            # BacktestEngine fires on_position_closed synchronously inside close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1395:            # Option A: NT-native close. Internally sets reduce_only=True and
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1B_NT.py:1397:            self.close_position(nt_position)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ELLIOT_V5HO_30M_ARCHITECTURE.md:169:  +-- submit_order()
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ELLIOT_V5HO_30M_ARCHITECTURE.md:174:_close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ELLIOT_V5HO_30M_ARCHITECTURE.md:394:| market IOC SELL reduce_only  |
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ELLIOT_V5HO_30M_ARCHITECTURE.md:456:| before submit_order      |
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:842:    # _close_position migrate to register_pending_entry / _exit.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1020:                self._close_position(canon, st, reason=exit_reason, exit_price=c)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1240:        self.submit_order(order, position_id=pid)
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1251:        # `_close_position` cancel below is the unified-key
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1260:        `_open_position` before submit_order).
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1311:    def _close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1328:        # explicit reduce_only market close so the client_order_id is
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1362:                        reduce_only=True,            # perp: never accidentally open a short
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py:1368:                    self.submit_order(close_order, position_id=st.position_id)
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:25:        reduce_only=True,                 # futures only
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:44:# (I-1a) can identify it WITHOUT relying on reduce_only (which Binance SPOT omits,
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:84:    reduce_only: bool = True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:92:      * ``futures`` (default): StopMarketOrder with reduce_only honored.
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:96:        ``reduce_only`` parameter is silently ignored on SPOT (not supported
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:147:        stop = strategy.order_factory.stop_limit(
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:155:            # reduce_only omitted — Binance SPOT does not support it
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:159:        stop = strategy.order_factory.stop_market(
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:166:            reduce_only=reduce_only,
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:175:        strategy.submit_order(stop, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:177:        strategy.submit_order(stop)
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:181:            f"[HARD_FLOOR] submitted SPOT {order_side.name} stop_limit for "
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:254:    ``reduce_only`` (the catastrophic floor plus any reduce-only TP/SL/trailing
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:305:                getattr(order, "is_reduce_only", False)
+/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py:325:                f"reduce_only={getattr(order, 'is_reduce_only', '?')} tags={tags}"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/STRATEGY.md:182:|   +-- submit_order() — market orders for entry/exit
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_V12_BIDIR_ARCHITECTURE.md:164:  +-- submit_order(order, position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1263:            # IMPORTANT: set pending context BEFORE submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1264:            # BacktestEngine fires on_position_opened synchronously during submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1291:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1352:            # IMPORTANT: set exit reason BEFORE close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1353:            # BacktestEngine fires on_position_closed synchronously inside close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1361:            # Option A: NT-native close. Internally sets reduce_only=True and
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/Copy_VisionDonchianV1C_NT.py:1363:            self.close_position(nt_position)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:26:    def __init__(self, coid, iid, *, tags=(), reduce_only=False, is_open=True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:31:        self.is_reduce_only = reduce_only
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:90:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:98:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:104:def test_cancels_reduce_only_tp_sl_without_hard_floor_tag():
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:105:    tp = _Order("O-TP", IID, tags=[], reduce_only=True, order_type="LIMIT")
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:110:def test_cancels_spot_hard_floor_without_reduce_only():
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:111:    """Spot hard-floor stop_limit carries the tag but NOT reduce_only — the tag
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:115:                        reduce_only=False, order_type="STOP_LIMIT")
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:122:    fa = _Order("O-A", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:123:    fb = _Order("O-B", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:131:    entry = _Order("O-E", IID, tags=[], reduce_only=False, order_type="LIMIT")
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:138:    close = _Order("O-C", IID, tags=["cmd:7"], reduce_only=True, order_type="MARKET")
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:139:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:149:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:156:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:162:    gone = _Order("O-G", IID, tags=["hard_floor"], reduce_only=True, is_open=False)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:168:    floor = _Order("O-F", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:181:    fa = _Order("O-A", IID, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_hard_floor_force_exit_cancel.py:182:    fb = _Order("O-B", "ETHUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1669:            # IMPORTANT: set pending context BEFORE submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1670:            # BacktestEngine fires on_position_opened synchronously during submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1691:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1786:            # IMPORTANT: set exit reason BEFORE close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1787:            # BacktestEngine fires on_position_closed synchronously inside close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1804:                    close_ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:1807:                        reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2075:        the position can never exit again. Cancels for close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2569:        cids produced by ``close_position()`` for live exits — the cache is
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2571:        and ``is_reduce_only`` classifies entry vs exit (close_position sets
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2572:        ``reduce_only=True`` internally).
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2588:        kind = "exit" if bool(getattr(order, "is_reduce_only", False)) else "entry"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2648:                    # force_exit, reduce_position, resubmit_order via NT
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2816:        central ``NautilusUIClient.close_position`` / ``close_all_positions``
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2834:                n = self._nui_client.close_all_positions(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2845:            ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2849:                reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py:2933:                reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:247:  +-- submit_order(order, position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:263:  +-- submit_order(exit, position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:392:| reduce_only=True  | +------------------+       | G9 passes?                 |
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:397:        |       | reduce_only    | | END bar|    | monthly: sym in month set |
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:532:                                                                                 | submit_order
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:537:                                                                       | reduce_only exit    |
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/S1_VD_ARCHITECTURE.md:592:| reduce_only=True        |
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1186:        """Submit a StopMarketOrder (SELL, reduce_only) for the ATR trailing stop.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1224:            reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1232:        # Without it, reduce_only SELL is rejected as "would increase position".
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1233:        self.submit_order(stop_order, position_id=nt_position.id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1321:            # IMPORTANT: set pending context BEFORE submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1322:            # BacktestEngine fires on_position_opened synchronously during submit_order.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1349:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1401:            # (reduce_only protects us, but explicit cancel keeps the order book clean).
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1403:            # IMPORTANT: set exit reason BEFORE close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1404:            # BacktestEngine fires on_position_closed synchronously inside close_position.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1412:            # Option A: NT-native close. Internally sets reduce_only=True and
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/VisionDonchianV1_NT.py:1414:            self.close_position(nt_position)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/_fixtures.py:842:    Methods that the hard_floor_stop / order_factory / submit_order paths
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/_fixtures.py:843:    need (e.g. ``order_factory.stop_market``, ``cache.instrument``) are NOT
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:1662:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:1773:            self.submit_order(order, position_id=position_id)
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:1846:                    close_ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:1849:                        reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2091:        the position can never exit again. Cancels for close_position()
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2456:        — notably the NT-auto-minted cids produced by ``close_position()``
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2459:        ``is_reduce_only`` classifies entry vs exit (``close_position``
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2460:        sets ``reduce_only=True`` internally).
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2476:        kind = "exit" if bool(getattr(order, "is_reduce_only", False)) else "entry"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2529:                    # force_exit, reduce_position, resubmit_order via NT
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2666:        ``NautilusUIClient.close_position`` / ``close_all_positions`` API.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2687:                n = self._nui_client.close_all_positions(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2698:            ok = self._nui_client.close_position(
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1_2_NT.py:2702:                reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_fill_handlers.py:409:    assert call["reduce_only"] is True
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_fill_handlers.py:973:    def _spy(strategy, *, event, order, reduce_only=True):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_fill_handlers.py:974:        calls.append({"event": event, "order": order, "reduce_only": reduce_only})
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:29:    def __init__(self, coid, iid, *, tags=(), reduce_only=False, is_open=True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:34:        self.is_reduce_only = reduce_only
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:55:    """Records close_position / close_all_positions + serves resolve targets."""
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:57:    def __init__(self, *, targets=(), close_ok=True, close_all_n=1):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:60:        self.close_all_n = close_all_n
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:62:        self.close_all_calls = []
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:67:    def close_position(self, raw_tid, *, order_type="market", limit_price=None,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:68:                       reduce_only=True, command_id=None):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:72:    def close_all_positions(self, *, order_type="market", symbol=None, command_id=None):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:73:        self.close_all_calls.append({"symbol": symbol})
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:74:        return self.close_all_n
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:106:    floor_a = _Order("O-A", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:107:    floor_b = _Order("O-B", iid, tags=["hard_floor"], reduce_only=True)  # sibling
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:123:    """close_position returns False → handler raises → NO cancel (A5/DF-2)."""
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:125:    floor = _Order("O-A", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:136:def test_close_all_cancels_each_closed_positions_stop(cls):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:137:    f1 = _Order("O-1", "BTCUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:138:    f2 = _Order("O-2", "ETHUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:139:    client = _Client(targets=["P-1", "P-2"], close_all_n=2)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:146:    assert client.close_all_calls == [{"symbol": None}]
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:151:def test_spot_style_stop_without_reduce_only_is_cancelled(cls):
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:152:    """Spot hard-floor is a stop_limit: tagged 'hard_floor' but NOT reduce_only.
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_force_exit_custom_handlers.py:155:    spot_floor = _Order("O-DOGE", iid, tags=["hard_floor"], reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:106:        self, coid, instrument_id, *, tags=(), reduce_only=False,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:112:        self.is_reduce_only = reduce_only
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:447:    floor = _FakeOrder("O-FLOOR-1", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:449:                       tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:474:    floor = _FakeOrder("O-LA-FLOOR", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:493:    floor_a = _FakeOrder("O-A-FLOOR", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:494:    floor_b = _FakeOrder("O-B-FLOOR", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:512:    — not re-orphaned. Spot floor is a stop_limit: tagged 'hard_floor' but NOT
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:513:    reduce_only."""
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:517:                            reduce_only=False, order_type="STOP_LIMIT")
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:529:    """The just-submitted reduce_only cmd:<id> close must never be cancelled by
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:530:    the protective-order sweep (it is reduce_only, so the tag exclusion is what
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:534:    floor = _FakeOrder("O-FLOOR", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:535:    close = _FakeOrder("O-CLOSE", iid, tags=["cmd:7"], reduce_only=True,
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:554:    f1 = _FakeOrder("O-1", "BTCUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:555:    f2 = _FakeOrder("O-2", "ETHUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:556:    close = _FakeOrder("O-CLOSE", "BTCUSDT-PERP.BINANCE", tags=["cmd:9"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:574:    f_btc = _FakeOrder("O-BTC", "BTCUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:575:    f_eth = _FakeOrder("O-ETH", "ETHUSDT-PERP.BINANCE", tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:594:    floor = _FakeOrder("O-UNSTAMPED", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_nui_pg_wiring.py:627:    floor = _FakeOrder("O-FLOOR", iid, tags=["hard_floor"], reduce_only=True)
+/home/neelesh/Nautilus_Strategies/strategies/shared/tests/test_entry_finalize.py:304:    assert sub["reduce_only"] is True
+/home/neelesh/Nautilus_Strategies/strategies/shared/order_sizing.py:15:strategy never wastes a `submit_order` round-trip on an order Binance
+/home/neelesh/Nautilus_Strategies/strategies/shared/command_lifecycle.py:35:  (SDK ``close_all_positions``/``close_position`` with ``command_id``); returns the
+/home/neelesh/Nautilus_Strategies/strategies/shared/command_lifecycle.py:55:    "reduce_position", "resubmit_order", "cancel_order", "modify_stop",
+/home/neelesh/Nautilus_Strategies/strategies/shared/command_lifecycle.py:161:    #     (reduce_only=False spot/S6/S11 path). No tagged order is submitted, so the
+/home/neelesh/Nautilus_Strategies/strategies/shared/nui_pg_wiring.py:283:        # 3) Submit tagged close(s) via the SDK FIRST — close_all (tradeid='all') or
+/home/neelesh/Nautilus_Strategies/strategies/shared/nui_pg_wiring.py:410:    # reduce_position/resubmit_order callbacks via setdefault.

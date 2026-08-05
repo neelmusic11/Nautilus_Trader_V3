@@ -1,0 +1,96 @@
+timestamp_utc=2026-08-04T14:48:48Z
+===== nt-v3-ns4dca-ctl =====
+[1m2026-08-04T14:24:17.321093171Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:24:17.321117005Z[0m [INFO] NS4DCA-CTL-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:24:17.321126165Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:24:53.292361170Z[0m [1;31m[ERROR] NS4DCA-CTL-BINANCE-NT.DataClient-BINANCE: Cannot subscribe to `BinanceFuturesMarkPriceUpdate` for SPOT account types[0m
+===== nt-v3-s3-machete-v8b =====
+[1m2026-08-04T14:28:16.441010551Z[0m [94m[INFO] S3-MACHETE-V8B-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:28:16.441045755Z[0m [INFO] S3-MACHETE-V8B-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:28:16.441063358Z[0m [94m[INFO] S3-MACHETE-V8B-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:29:18.172228894Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to adausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172336444Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to cakeusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172416644Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to flowusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172470319Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to suiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172531203Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to twtusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172578398Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to xrpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172624327Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to yfiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172675815Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zecusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:29:18.172726517Z[0m [1;33m[WARN] S3-MACHETE-V8B-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zilusdt@markPrice@1s: already subscribed[0m
+===== nt-v3-s4-ralli-v1 =====
+[1m2026-08-04T14:32:16.557236483Z[0m [94m[INFO] S4-RALLI-V1-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:32:16.557262502Z[0m [INFO] S4-RALLI-V1-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:32:16.557273773Z[0m [94m[INFO] S4-RALLI-V1-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:33:18.323850417Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aaveusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.323975241Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to adausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324078076Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aiousdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324167432Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to bchusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324277388Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to cakeusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324433678Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to flowusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324521031Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to hftusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324603114Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to lausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324685655Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to linkusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324778339Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ltcusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324866227Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ontusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.324961674Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to rifusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325052077Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to saharausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325156770Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to spellusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325258080Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to suiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325348834Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to trumpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325455748Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to twtusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325575705Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to waxpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325721815Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to xrpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325855444Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to yfiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.325987680Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zecusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:33:18.326191325Z[0m [1;33m[WARN] S4-RALLI-V1-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zilusdt@markPrice@1s: already subscribed[0m
+===== nt-v3-s5-elliot-v5ho-30m =====
+[1m2026-08-04T14:38:23.268615353Z[0m [94m[INFO] S5-ELLIOTV5HO-30M-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:38:23.268638197Z[0m [INFO] S5-ELLIOTV5HO-30M-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:38:23.268646981Z[0m [94m[INFO] S5-ELLIOTV5HO-30M-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:39:31.013915680Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aaveusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014004620Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to adausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014062511Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aiousdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014116042Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to bchusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014171346Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to cakeusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014236175Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to flowusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014292198Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to hftusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014349435Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to lausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014408043Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to linkusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014459115Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ltcusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014512644Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ontusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014623733Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to rifusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014677184Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to saharausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014744900Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to spellusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014803297Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to suiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014857968Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to trumpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014911388Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to twtusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.014965229Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to waxpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.015019098Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to xrpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.015077058Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to yfiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.015137062Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zecusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:39:31.015193718Z[0m [1;33m[WARN] S5-ELLIOTV5HO-30M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to zilusdt@markPrice@1s: already subscribed[0m
+===== nt-v3-at-v11-ho =====
+[1m2026-08-04T14:42:24.391103231Z[0m [94m[INFO] AT-V11-HO-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:42:24.391184498Z[0m [INFO] AT-V11-HO-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:42:24.391230747Z[0m [94m[INFO] AT-V11-HO-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:43:29.430681151Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aaveusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431014974Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to adausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431119141Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to bchusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431183407Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to linkusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431242097Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ltcusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431307227Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to suiusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:43:29.431383736Z[0m [1;33m[WARN] AT-V11-HO-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to xrpusdt@markPrice@1s: already subscribed[0m
+===== nt-v3-s8-elliotv5ho-5m =====
+[1m2026-08-04T14:46:23.931768419Z[0m [94m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:46:23.931782645Z[0m [INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:46:23.931790642Z[0m [94m[INFO] S8-ELLIOTV5HO-5M-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:47:25.541064777Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to aiousdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541221590Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to bchusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541308920Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to hftusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541400340Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to lausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541480062Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to ontusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541564583Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to rifusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541630289Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to saharausdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541723419Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to spellusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541830920Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to trumpusdt@markPrice@1s: already subscribed[0m
+[1m2026-08-04T14:47:25.541939993Z[0m [1;33m[WARN] S8-ELLIOTV5HO-5M-BINANCE-NT.BinanceWebSocketClient: Cannot subscribe to waxpusdt@markPrice@1s: already subscribed[0m

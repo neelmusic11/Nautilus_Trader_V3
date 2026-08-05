@@ -1,0 +1,14 @@
+timestamp_utc=2026-08-04T14:48:48Z
+NAMES                        IMAGE                                                       STATUS
+nt-v3-s8-elliotv5ho-5m       nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 2 minutes (healthy)
+nt-v3-at-v11-ho              nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 6 minutes (healthy)
+nt-v3-s5-elliot-v5ho-30m     nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 10 minutes (healthy)
+nt-v3-s4-ralli-v1            nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 16 minutes (healthy)
+nt-v3-s3-machete-v8b         nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 20 minutes (healthy)
+nt-v3-ns4dca-ctl             nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1   Up 24 minutes (healthy)
+/nt-v3-ns4dca-ctl image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:24:15.639206766Z status=running health=healthy
+/nt-v3-s3-machete-v8b image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:28:14.800522835Z status=running health=healthy
+/nt-v3-s4-ralli-v1 image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:32:14.944637764Z status=running health=healthy
+/nt-v3-s5-elliot-v5ho-30m image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:38:21.630612503Z status=running health=healthy
+/nt-v3-at-v11-ho image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:42:22.31590798Z status=running health=healthy
+/nt-v3-s8-elliotv5ho-5m image=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1 image_id=sha256:b238ed2f70be431bfbaaec164815035e50ff65d796b672823c87cf1a6274dc8f started=2026-08-04T14:46:22.317842201Z status=running health=healthy

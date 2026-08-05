@@ -2128,6 +2128,7 @@ function LogsReportsPage(){
 
     <div className="sub-tabs" style={{marginTop:0}}>
       <button className={tab==="logs"?"on":""}     onClick={()=>setTab("logs")}>Live logs</button>
+      <button className={tab==="core_logs"?"on":""} onClick={()=>setTab("core_logs")}>Core logs</button>
       <button className={tab==="orders"?"on":""}   onClick={()=>setTab("orders")}>Orders &amp; fills</button>
       <button className={tab==="journal"?"on":""}  onClick={()=>setTab("journal")}>Trade journal</button>
       <button className={tab==="account"?"on":""}  onClick={()=>setTab("account")}>Account</button>
@@ -2141,11 +2142,132 @@ function LogsReportsPage(){
       <div className="sect">Recent reports</div>
       <ReportsTable/>
     </>}
+    {tab==="core_logs" && <>
+      <div className="sect" style={{marginTop:0}}>Nautilus core JSONL <span className="dim" style={{fontWeight:400,fontSize:11,marginLeft:8,textTransform:"none",letterSpacing:0}}>file-backed, component-filterable</span></div>
+      <CoreLogsTable/>
+    </>}
     {tab==="orders"    && <ReportsTable/>}
     {tab==="journal"   && <TradeJournalTable/>}
     {tab==="account"   && <V3.AccountReport/>}
     {tab==="audit"     && <V3.AuditLog/>}
     {tab==="runbooks"  && <V3.RunbooksPage/>}
+  </>);
+}
+
+function _coreLogTs(row){
+  const raw = row && (row.ts_init || row.ts_event || row.timestamp || row.time || row.ts);
+  if(raw == null) return null;
+  if(typeof raw === "number") return raw < 1e12 ? raw * 1000 : raw;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function _coreLogText(row){
+  if(!row) return "";
+  return row.event || row.message || row.msg || row.raw || row.error_description || JSON.stringify(row);
+}
+
+function CoreLogsTable({defaultStrat}={}){
+  const strats = NTStore.strategies || [];
+  const firstCode = defaultStrat || ((strats[0] && (strats[0].code || strats[0].id)) || "all");
+  const [strat,setStrat] = useState(firstCode);
+  const [level,setLevel] = useState("all");
+  const [component,setComponent] = useState("");
+  const [contains,setContains] = useState("");
+  const [commandId,setCommandId] = useState("");
+  const [clientOrderId,setClientOrderId] = useState("");
+  const [venueOrderId,setVenueOrderId] = useState("");
+  const [positionId,setPositionId] = useState("");
+  const [instrumentId,setInstrumentId] = useState("");
+  const [loading,setLoading] = useState(false);
+  const [error,setError] = useState("");
+  const stratCodes = strats.length ? strats.map(s=>s.code || s.id) : [];
+  const sidForCode = (code) => {
+    if(!code || code==="all") return null;
+    const s = strats.find(x => x.code===code || x.id===code);
+    return s ? s.id : code;
+  };
+  useEffect(()=>{
+    if((!strat || strat==="all") && stratCodes.length) setStrat(stratCodes[0]);
+  }, [stratCodes.join("|")]);
+  const sid = sidForCode(strat);
+  const current = NTStore.coreLogs || {};
+  const rows = sid && current.strategyId===sid ? (current.rows || []) : [];
+  const logDir = sid && current.strategyId===sid ? current.logDir : "";
+  const filters = () => ({
+    limit: 300,
+    max_bytes: 1048576,
+    level,
+    component: component.trim(),
+    contains: contains.trim(),
+    command_id: commandId.trim(),
+    client_order_id: clientOrderId.trim(),
+    venue_order_id: venueOrderId.trim(),
+    position_id: positionId.trim(),
+    instrument_id: instrumentId.trim(),
+  });
+  const load = () => {
+    if(!sid || !NTBus.fetchCoreLogs) return;
+    setLoading(true);
+    setError("");
+    NTBus.fetchCoreLogs(sid, filters())
+      .catch(e => {
+        setError(String(e && e.message || e));
+        if(NTBus.toast) NTBus.toast("Core logs", String(e && e.message || e), "warn");
+      })
+      .finally(()=>setLoading(false));
+  };
+  useEffect(load, [strat,level]);
+  const exportRows = () => {
+    if(NTBus.exportCsv) NTBus.exportCsv(rows, "core_logs_" + (sid || "strategy") + ".csv");
+  };
+  return (<>
+    <div className="filter-bar">
+      <span className="lbl">strategy</span>
+      {stratCodes.map(x=><button key={x} className={"chipf"+(strat===x?" on":"")} onClick={()=>setStrat(x)}>{x}</button>)}
+      <span className="lbl" style={{marginLeft:12}}>level</span>
+      {["all","TRACE","DEBUG","INFO","WARNING","ERROR"].map(x=><button key={x} className={"chipf"+(level===x?" on":"")} onClick={()=>setLevel(x)}>{x}</button>)}
+      <input className="input search" placeholder="component" value={component} onChange={e=>setComponent(e.target.value)}/>
+      <input className="input search" placeholder="contains" value={contains} onChange={e=>setContains(e.target.value)}/>
+      <button className="ibtn" disabled={!sid || loading} onClick={load}>{loading ? "Loading" : "Refresh"}</button>
+      <button className="ibtn" onClick={exportRows}>Export</button>
+    </div>
+    <div className="filter-bar" style={{marginTop:-4}}>
+      <input className="input search" placeholder="command_id" value={commandId} onChange={e=>setCommandId(e.target.value)}/>
+      <input className="input search" placeholder="client_order_id" value={clientOrderId} onChange={e=>setClientOrderId(e.target.value)}/>
+      <input className="input search" placeholder="venue_order_id" value={venueOrderId} onChange={e=>setVenueOrderId(e.target.value)}/>
+      <input className="input search" placeholder="position_id" value={positionId} onChange={e=>setPositionId(e.target.value)}/>
+      <input className="input search" placeholder="instrument_id" value={instrumentId} onChange={e=>setInstrumentId(e.target.value)}/>
+    </div>
+    <div className="dim mono" style={{fontSize:11,margin:"2px 0 8px",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+      {logDir || (sid ? "log_dir pending refresh" : "select a strategy")}
+    </div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",maxHeight:520}}>
+      <table className="row-tbl">
+        <thead><tr><th>Time</th><th>Level</th><th>Component</th><th>File</th><th>Event / message</th><th>command_id</th><th>client_order_id</th><th>venue_order_id</th><th>position_id</th><th>instrument_id</th></tr></thead>
+        <tbody>
+          {rows.map((r,i)=>{
+            const t = _coreLogTs(r);
+            const lv = String(r.level || r.lvl || "INFO").toUpperCase();
+            return (
+              <tr key={(r._file || "core")+"-"+i}>
+                <td className="mono dim" style={{fontSize:11}}>{t ? $fmt.time(t) : "—"}</td>
+                <td><span className={"chip "+(lv==="ERROR"?"neg":lv==="WARNING"?"warn":"")} style={{fontSize:10}}>{lv}</span></td>
+                <td className="mono" style={{fontSize:12}}>{r.component || r.target || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r._file || "—"}</td>
+                <td style={{minWidth:260,maxWidth:480,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}} title={_coreLogText(r)}>{_coreLogText(r)}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r.command_id || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r.client_order_id || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r.venue_order_id || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r.position_id || "—"}</td>
+                <td className="mono dim" style={{fontSize:11}}>{r.instrument_id || "—"}</td>
+              </tr>
+            );
+          })}
+          {rows.length===0 && <tr><td colSpan="10" style={{padding:30,textAlign:"center",color:"var(--text-3)"}}>{error || "No Nautilus core logs found for this filter."}</td></tr>}
+        </tbody>
+      </table>
+    </div>
   </>);
 }
 

@@ -1,0 +1,15 @@
+timestamp_utc=2026-08-04T14:21:12Z
+image_tag=nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1
+ntv3_head_sha=7305c77bf4adb86bfc340cf83d9c4b7ceab04c11
+runtime_source_diff_sha256=af5218ed3a97411bac5a8aadbfc63951452982a42eea8e6be765cce865db0ff5
+all_nautilus_core_diff_sha256=bd6c504febe90dd7002b432d5029eac62915d2110475837806d1b3760b7fbc6f
+
+## Post-build test harness changes
+ .../unit_tests/risk/test_engine_safety_lane.py     | 98 ++++++++++++++++++----
+ 1 file changed, 81 insertions(+), 17 deletions(-)
+
+## Runtime source diff stat
+ nautilus_core/nautilus_trader/risk/config.py  |  13 +++
+ nautilus_core/nautilus_trader/risk/engine.pxd |   9 ++
+ nautilus_core/nautilus_trader/risk/engine.pyx | 130 +++++++++++++++++++++-----
+ 3 files changed, 128 insertions(+), 24 deletions(-)

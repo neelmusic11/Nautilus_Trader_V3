@@ -921,9 +921,10 @@ class PgTradeWriter:
                 self._conn.rollback()
             except Exception:
                 pass
-            # I-4 H1: never drop the row on a tags-column failure — retry without
-            # tags (e.g. the apply-gated column is not present on this DB yet).
-            if want_tags:
+            # I-4 H1: never drop the row only when the apply-gated tags column is
+            # genuinely absent. Do not strip tags and retry on transient errors:
+            # that can duplicate rows or hide write-path failures.
+            if want_tags and getattr(exc, "pgcode", None) == "42703":
                 try:
                     _do_insert(False)
                     return

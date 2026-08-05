@@ -46,6 +46,13 @@ cdef class RiskEngine(Component):
     cdef readonly Throttler _order_modify_throttler
     cdef readonly bint _throttle_exempt_reduce_only
     cdef readonly bint _safety_backlog_alerted
+    cdef readonly bint _safety_backlog_warning_alerted
+    cdef readonly bint _safety_backlog_critical_alerted
+    cdef readonly bint _safety_backlog_max_alerted
+    cdef readonly int _safety_backlog_warning_threshold
+    cdef readonly int _safety_backlog_critical_threshold
+    cdef readonly int _safety_backlog_max_threshold
+    cdef readonly bint _safety_backlog_block_non_safety_at_max
 
     cdef readonly TradingState trading_state
     """The current trading state for the engine.\n\n:returns: `TradingState`"""
@@ -107,6 +114,8 @@ cdef class RiskEngine(Component):
 # -- EGRESS ---------------------------------------------------------------------------------------
 
     cdef bint _is_safety_command(self, TradingCommand command)
+    cdef void _reset_safety_backlog_alerts(self)
+    cdef void _handle_safety_backlog_thresholds(self, TradingCommand command)
     cpdef void _execution_gateway(self, Instrument instrument, TradingCommand command)
     cpdef void _send_to_execution(self, TradingCommand command)
 

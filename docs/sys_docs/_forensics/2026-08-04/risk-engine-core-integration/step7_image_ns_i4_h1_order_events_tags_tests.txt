@@ -1,0 +1,29 @@
+Collecting pytest==7.4.4
+  Downloading pytest-7.4.4-py3-none-any.whl.metadata (7.9 kB)
+Collecting iniconfig (from pytest==7.4.4)
+  Downloading iniconfig-2.3.0-py3-none-any.whl.metadata (2.5 kB)
+Requirement already satisfied: packaging in /opt/ntv3-venv/lib/python3.12/site-packages (from pytest==7.4.4) (26.2)
+Collecting pluggy<2.0,>=0.12 (from pytest==7.4.4)
+  Downloading pluggy-1.6.0-py3-none-any.whl.metadata (4.8 kB)
+Downloading pytest-7.4.4-py3-none-any.whl (325 kB)
+Downloading pluggy-1.6.0-py3-none-any.whl (20 kB)
+Downloading iniconfig-2.3.0-py3-none-any.whl (7.5 kB)
+Installing collected packages: pluggy, iniconfig, pytest
+
+Successfully installed iniconfig-2.3.0 pluggy-1.6.0 pytest-7.4.4
+..................                                                       [100%]
+=============================== warnings summary ===============================
+../../opt/ntv3-venv/lib/python3.12/site-packages/_pytest/cacheprovider.py:451
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/cacheprovider.py:451: PytestCacheWarning: cache could not write path /workspace/Nautilus_Strategies/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/workspace/Nautilus_Strategies/.pytest_cache/v/cache/nodeids'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../../opt/ntv3-venv/lib/python3.12/site-packages/_pytest/cacheprovider.py:405
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/cacheprovider.py:405: PytestCacheWarning: cache could not write path /workspace/Nautilus_Strategies/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/workspace/Nautilus_Strategies/.pytest_cache/v/cache/lastfailed'
+    config.cache.set("cache/lastfailed", self.lastfailed)
+
+../../opt/ntv3-venv/lib/python3.12/site-packages/_pytest/stepwise.py:56
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/stepwise.py:56: PytestCacheWarning: cache could not write path /workspace/Nautilus_Strategies/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/workspace/Nautilus_Strategies/.pytest_cache/v/cache/stepwise'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+18 passed, 3 warnings in 0.90s

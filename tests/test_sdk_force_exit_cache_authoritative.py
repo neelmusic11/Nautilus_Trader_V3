@@ -235,6 +235,7 @@ def test_submit_close_uses_cache_id_for_futures(monkeypatch):
     assert len(c._actor.submitted) == 1
     _order, position_id = c._actor.submitted[0]
     assert str(position_id) == VENUE_LONG  # closed under the LIVE cache id
+    assert _order["tags"] == ["safety", "cmd:3"]
 
 
 def test_submit_close_keeps_stored_id_for_spot(monkeypatch):
@@ -251,3 +252,4 @@ def test_submit_close_keeps_stored_id_for_spot(monkeypatch):
                            order_type="market", command_id=4)
     _order, position_id = c._actor.submitted[0]
     assert str(position_id) == "S11-DCA-BTC-1"  # spot keeps the stored id
+    assert _order["tags"] == ["safety", "cmd:4"]

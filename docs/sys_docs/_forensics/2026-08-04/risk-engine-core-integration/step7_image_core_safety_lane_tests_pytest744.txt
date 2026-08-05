@@ -1,0 +1,212 @@
+Collecting pytest==7.4.4
+  Downloading pytest-7.4.4-py3-none-any.whl.metadata (7.9 kB)
+Collecting pytest-asyncio==0.23.8
+  Downloading pytest_asyncio-0.23.8-py3-none-any.whl.metadata (3.9 kB)
+Collecting pytest-subtests
+  Downloading pytest_subtests-0.15.0-py3-none-any.whl.metadata (6.0 kB)
+Collecting iniconfig (from pytest==7.4.4)
+  Downloading iniconfig-2.3.0-py3-none-any.whl.metadata (2.5 kB)
+Requirement already satisfied: packaging in /opt/ntv3-venv/lib/python3.12/site-packages (from pytest==7.4.4) (26.2)
+Collecting pluggy<2.0,>=0.12 (from pytest==7.4.4)
+  Downloading pluggy-1.6.0-py3-none-any.whl.metadata (4.8 kB)
+Collecting attrs>=19.2.0 (from pytest-subtests)
+  Downloading attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+Downloading pytest-7.4.4-py3-none-any.whl (325 kB)
+Downloading pytest_asyncio-0.23.8-py3-none-any.whl (17 kB)
+Downloading pluggy-1.6.0-py3-none-any.whl (20 kB)
+Downloading pytest_subtests-0.15.0-py3-none-any.whl (9.2 kB)
+Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+Downloading iniconfig-2.3.0-py3-none-any.whl (7.5 kB)
+Installing collected packages: pluggy, iniconfig, attrs, pytest, pytest-subtests, pytest-asyncio
+
+Successfully installed attrs-26.1.0 iniconfig-2.3.0 pluggy-1.6.0 pytest-7.4.4 pytest-asyncio-0.23.8 pytest-subtests-0.15.0
+..FFFF..F.                                                               [100%]
+=================================== FAILURES ===================================
+_ TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7df8e9c267e0>
+
+    def test_safety_order_buffered_not_denied_when_over_rate(self):
+        re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",  # tight so we actually buffer
+        )
+        strat = self._strategy()
+        orders = []
+        for _ in range(5):  # 2 pass immediately, 3 buffer (frozen clock)
+            o = self._mkt(strat, tags=["safety"])
+            self._submit(re, strat, o)
+            orders.append(o)
+>       assert all(o.status != OrderStatus.DENIED for o in orders)  # never dropped
+E       assert False
+E        +  where False = all(<generator object TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate.<locals>.<genexpr> at 0x7df8e9b29be0>)
+
+tests/unit_tests/risk/test_engine_safety_lane.py:126: AssertionError
+____ TestRiskEngineSafetyLane.test_safety_buffer_drains_after_clock_advance ____
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7df8e9c26810>
+
+    def test_safety_buffer_drains_after_clock_advance(self):
+        re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",
+        )
+        strat = self._strategy()
+        for _ in range(5):
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+>       assert re._order_submit_safety_throttler.qsize > 0
+E       assert 0 > 0
+E        +  where 0 = <nautilus_trader.common.component.Throttler object at 0x7df8e9b89940>.qsize
+E        +    where <nautilus_trader.common.component.Throttler object at 0x7df8e9b89940> = RiskEngine(RiskEngine)._order_submit_safety_throttler
+
+tests/unit_tests/risk/test_engine_safety_lane.py:138: AssertionError
+_ TestRiskEngineSafetyLane.test_backlog_alerts_edge_triggered_and_reset_after_drain _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7df8e9c26ae0>
+
+    def test_backlog_alerts_edge_triggered_and_reset_after_drain(self):
+        re = self._risk_engine(
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=2,
+            safety_backlog_critical_threshold=4,
+            safety_backlog_max_threshold=6,
+        )
+        strat = self._strategy()
+        assert re._safety_backlog_alerted is False
+        assert re._safety_backlog_warning_alerted is False
+        assert re._safety_backlog_critical_alerted is False
+        assert re._safety_backlog_max_alerted is False
+        for _ in range(8):  # 1 sent, 7 buffered; crosses all configured thresholds
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+>       assert re._order_submit_safety_throttler.qsize >= 6
+E       assert 0 >= 6
+E        +  where 0 = <nautilus_trader.common.component.Throttler object at 0x7df8e9b8ac00>.qsize
+E        +    where <nautilus_trader.common.component.Throttler object at 0x7df8e9b8ac00> = RiskEngine(RiskEngine)._order_submit_safety_throttler
+
+tests/unit_tests/risk/test_engine_safety_lane.py:161: AssertionError
+_ TestRiskEngineSafetyLane.test_safety_backlog_max_rejects_new_non_safety_submits _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7df8e9c26cf0>
+
+    def test_safety_backlog_max_rejects_new_non_safety_submits(self):
+        re = self._risk_engine(
+            max_order_submit_rate="100/00:00:01",
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=1,
+            safety_backlog_critical_threshold=2,
+            safety_backlog_max_threshold=3,
+            safety_backlog_block_non_safety_at_max=True,
+        )
+        strat = self._strategy()
+        for _ in range(5):
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+>       assert re._order_submit_safety_throttler.qsize >= 3
+E       assert 0 >= 3
+E        +  where 0 = <nautilus_trader.common.component.Throttler object at 0x7df8e9b8b9c0>.qsize
+E        +    where <nautilus_trader.common.component.Throttler object at 0x7df8e9b8b9c0> = RiskEngine(RiskEngine)._order_submit_safety_throttler
+
+tests/unit_tests/risk/test_engine_safety_lane.py:185: AssertionError
+_ TestRiskEngineSafetyLane.test_safety_only_order_list_not_denied_when_standard_lane_saturated _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x7df8e9c27320>
+
+    def test_safety_only_order_list_not_denied_when_standard_lane_saturated(self):
+        re = self._risk_engine(
+            max_order_submit_rate="1/00:00:01",
+            max_order_submit_safety_rate="50/00:00:01",
+        )
+        strat = self._strategy()
+        self._submit(re, strat, self._mkt(strat))
+        self._submit(re, strat, self._mkt(strat))
+        o1 = self._mkt(strat, tags=["safety"])
+        o2 = self._mkt(strat, tags=["hard_floor", "safety"])
+        olist = OrderList(OrderListId("OL-2"), [o1, o2])
+        re.execute(SubmitOrderList(
+            trader_id=self.trader_id, strategy_id=strat.id, order_list=olist,
+            position_id=None, command_id=UUID4(), ts_init=self.clock.timestamp_ns(),
+        ))
+>       assert o1.status != OrderStatus.DENIED
+E       AssertionError: assert <OrderStatus.DENIED: 2> != <OrderStatus.DENIED: 2>
+E        +  where <OrderStatus.DENIED: 2> = MarketOrder(BUY 100_000 AUD/USD.SIM MARKET GTC, status=DENIED, client_order_id=O-19700101-000000-000-None-3, venue_order_id=None, position_id=None, tags=['safety']).status
+E        +  and   <OrderStatus.DENIED: 2> = OrderStatus.DENIED
+
+tests/unit_tests/risk/test_engine_safety_lane.py:239: AssertionError
+=============================== warnings summary ===============================
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_config_defaults_present
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_config_defaults_present is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_untagged_order_denied_when_standard_lane_saturated
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_untagged_order_denied_when_standard_lane_saturated is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_denied_when_halted
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_denied_when_halted is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_mixed_order_list_denied_when_standard_lane_saturated
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_mixed_order_list_denied_when_standard_lane_saturated is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_knob_off_untagged_still_drops
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_knob_off_untagged_still_drops is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated
+5 failed, 5 passed, 10 warnings in 0.13s

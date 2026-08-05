@@ -44,6 +44,15 @@ class RiskEngineConfig(NautilusConfig, frozen=True):
         safety lane even without the "safety" tag (futures interim; the tag is the
         primary discriminator and additionally covers spot stops, which cannot be
         reduce_only). Independent of ``bypass`` (which must remain False in live).
+    safety_backlog_warning_threshold : int, default 50
+        Safety lane backlog size at which a warning is emitted.
+    safety_backlog_critical_threshold : int, default 100
+        Safety lane backlog size at which a critical operator alert is emitted.
+    safety_backlog_max_threshold : int, default 250
+        Safety lane backlog size at which escalation controls activate.
+    safety_backlog_block_non_safety_at_max : bool, default True
+        If True, new non-safety submits are rejected while the safety backlog is
+        at or above ``safety_backlog_max_threshold``.
     debug : bool, default False
         If debug mode is active (will provide extra debug logging).
 
@@ -55,4 +64,8 @@ class RiskEngineConfig(NautilusConfig, frozen=True):
     max_order_modify_rate: str = "100/00:00:01"
     max_notional_per_order: dict[str, int] = {}
     throttle_exempt_reduce_only: bool = False
+    safety_backlog_warning_threshold: int = 50
+    safety_backlog_critical_threshold: int = 100
+    safety_backlog_max_threshold: int = 250
+    safety_backlog_block_non_safety_at_max: bool = True
     debug: bool = False

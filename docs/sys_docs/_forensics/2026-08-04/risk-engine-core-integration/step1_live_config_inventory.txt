@@ -1,0 +1,42 @@
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/fra_cnc_p1_config.yaml:20:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/fra_cnc_p1_config.yaml:21:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/archived/S7/S7_FundingCarryP1/fra_cnc_p1_config.yaml:22:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:45:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:46:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:47:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/strategy_config.yaml:42:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/strategy_config.yaml:43:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/demo_strategy/strategy_config.yaml:44:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:28:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:29:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:30:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:26:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:27:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:28:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:40:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:41:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:42:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:29:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:30:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:31:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:30:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:31:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:32:    max_order_submit_rate: "30/00:00:01"   # I-1c (2026-06-23): raised 5→30/s. 5/s dropped protective hard_floor stops + exits in bar-boundary bursts (SAHARA naked-position incident). Stopgap until I-1b never-drop safety lane. ~300/10s account ceiling: single-runaway watch-item, capped structurally by I-1b.
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml:46:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml:47:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml:48:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_C.yaml:20:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_C.yaml:21:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_C.yaml:22:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_B.yaml:20:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_B.yaml:21:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/archived/s1_vd_nt_config_B.yaml:22:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_v12_config.yaml:47:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_v12_config.yaml:48:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S1/S1_VisionDonchian_Binance/s1_vd_v12_config.yaml:49:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/strategy_config.yaml:42:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/strategy_config.yaml:43:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S99/doomed/strategy_config.yaml:44:    max_order_submit_rate: "5/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/strategy_config.yaml:31:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/strategy_config.yaml:32:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S17/S17_ElliotWave_Binance/strategy_config.yaml:33:    max_order_submit_rate: "30/00:00:01"

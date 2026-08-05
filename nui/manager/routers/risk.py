@@ -127,6 +127,8 @@ def get_risk_rejections(
     AL-P2-RISK-001: Rejection history for risk dashboard.
     """
     from nui.manager import manager as _mgr
+    from nui.manager.routers.reports import _classify_is_safety
+
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
@@ -136,13 +138,19 @@ def get_risk_rejections(
                     "SELECT strategy_id, value FROM metadata WHERE key='nt_strategy_id'"
                 )
                 actor_to_sid = {str(r["value"]): str(r["strategy_id"]) for r in cur.fetchall()}
+                cur.execute(
+                    "SELECT 1 AS c FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'order_events' AND column_name = 'tags' LIMIT 1"
+                )
+                tags_col = "tags" if cur.fetchone() else "NULL::text[] AS tags"
                 sql = """
                     SELECT event_type, strategy_id, instrument_id,
                            client_order_id, reason, side, order_type,
-                           ts_event, created_at
+                           ts_event, created_at, {tags_col}
                     FROM order_events
                     WHERE event_type IN ('REJECTED', 'DENIED', 'CANCEL_REJECTED', 'MODIFY_REJECTED')
-                """
+                """.format(tags_col=tags_col)
                 params: list = []
                 if strategy:
                     sid_to_actor = {v: k for k, v in actor_to_sid.items()}
@@ -158,6 +166,7 @@ def get_risk_rejections(
             row = dict(r)
             actor = row.get("strategy_id")
             row["strategy_id"] = actor_to_sid.get(str(actor), actor)
+            row["is_safety"] = _classify_is_safety(row.get("order_type"), row.get("tags"))
             out.append(row)
         return {"rejections": out}
     except Exception as exc:

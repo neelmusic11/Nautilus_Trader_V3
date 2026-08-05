@@ -1,0 +1,5 @@
+[1m2026-08-04T14:24:17.321093171Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 30/00:00:01[0m
+[1m2026-08-04T14:24:17.321117005Z[0m [INFO] NS4DCA-CTL-BINANCE-NT.Throttler-ORDER_SUBMIT_SAFETY_THROTTLER: READY[0m
+[1m2026-08-04T14:24:17.321126165Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.RiskEngine: Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): 50/00:00:01; throttle_exempt_reduce_only=False; safety_backlog_warning_threshold=50; safety_backlog_critical_threshold=100; safety_backlog_max_threshold=250; safety_backlog_block_non_safety_at_max=True[0m
+[1m2026-08-04T14:24:17.359493212Z[0m [94m[INFO] NS4DCA-CTL-BINANCE-NT.ExecClient-BINANCE: config.log_rejected_due_post_only_as_warning=True[0m
+[1m2026-08-04T14:24:53.292361170Z[0m [1;31m[ERROR] NS4DCA-CTL-BINANCE-NT.DataClient-BINANCE: Cannot subscribe to `BinanceFuturesMarkPriceUpdate` for SPOT account types[0m

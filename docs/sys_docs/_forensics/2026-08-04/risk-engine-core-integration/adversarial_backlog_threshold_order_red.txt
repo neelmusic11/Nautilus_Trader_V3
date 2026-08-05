@@ -1,0 +1,24 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_______ test_safety_backlog_thresholds_are_checked_after_safety_enqueue ________
+
+    def test_safety_backlog_thresholds_are_checked_after_safety_enqueue():
+        engine_source = (ROOT / "nautilus_core/nautilus_trader/risk/engine.pyx").read_text()
+        safety_block = engine_source[
+            engine_source.index("if is_safety:"):
+            engine_source.index("else:", engine_source.index("if is_safety:"))
+        ]
+
+>       assert safety_block.index("self._order_submit_safety_throttler.send(command)") < safety_block.index(
+            "self._handle_safety_backlog_thresholds(command)",
+        )
+E       AssertionError: assert 86 < 26
+E        +  where 86 = <built-in method index of str object at 0x7f8fa1a810b0>('self._order_submit_safety_throttler.send(command)')
+E        +    where <built-in method index of str object at 0x7f8fa1a810b0> = 'if is_safety:\n            self._handle_safety_backlog_thresholds(command)\n            self._order_submit_safety_throttler.send(command)\n        '.index
+E        +  and   26 = <built-in method index of str object at 0x7f8fa1a810b0>('self._handle_safety_backlog_thresholds(command)')
+E        +    where <built-in method index of str object at 0x7f8fa1a810b0> = 'if is_safety:\n            self._handle_safety_backlog_thresholds(command)\n            self._order_submit_safety_throttler.send(command)\n        '.index
+
+tests/test_risk_engine_source_contract.py:83: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_risk_engine_source_contract.py::test_safety_backlog_thresholds_are_checked_after_safety_enqueue
+1 failed in 0.05s

@@ -18,6 +18,7 @@ import re
 
 import pytest
 
+from nui.manager.routers import risk
 from nui.manager.routers import reports
 from nui.sdk.pg_trade_writer import PgTradeWriter
 
@@ -78,6 +79,12 @@ class _Result:
         return self._rows[0] if self._rows else None
 
 
+class _FakePgError(Exception):
+    def __init__(self, msg, pgcode=None):
+        super().__init__(msg)
+        self.pgcode = pgcode
+
+
 class _FakeDB:
     """Records every SQL string; answers the column probe + the two SELECTs."""
 
@@ -101,6 +108,59 @@ class _FakeDB:
         if "FROM metadata" in sql:
             return _Result([])  # empty actor→sid map
         return _Result([])
+
+
+class _RiskCursor:
+    def __init__(self, pool):
+        self.pool = pool
+        self.rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=()):
+        self.pool.queries.append(sql)
+        if "information_schema.columns" in sql:
+            self.rows = [{"c": 1}] if self.pool.has_tags_col else []
+        elif "FROM metadata" in sql:
+            self.rows = []
+        elif "FROM order_events" in sql:
+            self.rows = self.pool.event_rows
+        else:
+            self.rows = []
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return list(self.rows)
+
+
+class _RiskConnection:
+    def __init__(self, pool):
+        self.pool = pool
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def cursor(self, *args, **kwargs):
+        return _RiskCursor(self.pool)
+
+
+class _RiskPool:
+    def __init__(self, *, has_tags_col: bool, event_rows: list[dict]):
+        self.has_tags_col = has_tags_col
+        self.event_rows = event_rows
+        self.queries: list[str] = []
+
+    def connection(self):
+        return _RiskConnection(self)
 
 
 @pytest.fixture(autouse=True)
@@ -136,6 +196,50 @@ def test_failed_entries_selects_tags_when_column_present(monkeypatch):
     assert re.search(r"ts_event,\s*tags\b", select), select
     assert "NULL::text[]" not in select
     assert out["entries"][0]["is_safety"] is True  # MARKET reduce-only close badged
+
+
+def test_risk_rejections_selects_tags_and_classifies_safety(monkeypatch):
+    import types
+    import nui.manager.manager as mgr
+
+    row = {
+        "event_type": "DENIED", "strategy_id": "S8", "instrument_id": "SAHARAUSDT.BINANCE",
+        "client_order_id": "O-1", "side": "SELL", "order_type": "MARKET",
+        "reason": "throttle", "ts_event": 1_000_000, "created_at": None,
+        "tags": ["safety"],
+    }
+    fake = _RiskPool(has_tags_col=True, event_rows=[row])
+    monkeypatch.setattr(mgr, "_pg_conn", fake, raising=False)
+    monkeypatch.setattr(mgr, "log", types.SimpleNamespace(error=lambda *a, **k: None), raising=False)
+
+    out = risk.get_risk_rejections(strategy=None, limit=50, offset=0, _={})
+
+    select = next(q for q in fake.queries if "FROM order_events" in q)
+    assert re.search(r"created_at,\s*tags\b", select), select
+    assert out["rejections"][0]["tags"] == ["safety"]
+    assert out["rejections"][0]["is_safety"] is True
+
+
+def test_risk_rejections_degrades_without_tags_column(monkeypatch):
+    import types
+    import nui.manager.manager as mgr
+
+    row = {
+        "event_type": "DENIED", "strategy_id": "S8", "instrument_id": "X.BINANCE",
+        "client_order_id": "O-2", "side": "SELL", "order_type": "MARKET",
+        "reason": "throttle", "ts_event": 2_000_000, "created_at": None,
+        "tags": None,
+    }
+    fake = _RiskPool(has_tags_col=False, event_rows=[row])
+    monkeypatch.setattr(mgr, "_pg_conn", fake, raising=False)
+    monkeypatch.setattr(mgr, "log", types.SimpleNamespace(error=lambda *a, **k: None), raising=False)
+
+    out = risk.get_risk_rejections(strategy=None, limit=50, offset=0, _={})
+
+    select = next(q for q in fake.queries if "FROM order_events" in q)
+    assert "NULL::text[] AS tags" in select, select
+    assert out["rejections"][0]["tags"] is None
+    assert out["rejections"][0]["is_safety"] is False
 
 
 def test_failed_entries_degrades_when_column_absent(monkeypatch):
@@ -322,9 +426,10 @@ def test_log_order_event_empty_tags_writes_null_like_bridge():
     assert len(params) == 22
 
 
-def test_log_order_event_retries_without_tags_on_failure():
-    # Audit F3: if the tags INSERT fails (column not applied), retry WITHOUT tags
-    # so the order-event row is never dropped.
+def test_log_order_event_retries_without_tags_only_on_undefined_column_42703():
+    # Audit F3: if the tags INSERT fails because the column is not applied
+    # (SQLSTATE 42703), retry WITHOUT tags so the order-event row is never
+    # dropped.
     class _FailTagsConn(_WConn):
         def __init__(self):
             super().__init__()
@@ -352,7 +457,7 @@ def test_log_order_event_retries_without_tags_on_failure():
                     outer.log.append((sql, params))
                     if "tags" in sql:
                         outer._aborted = True
-                        raise RuntimeError('column "tags" does not exist')
+                        raise _FakePgError('column "tags" does not exist', pgcode="42703")
 
             return _C()
 
@@ -368,3 +473,32 @@ def test_log_order_event_retries_without_tags_on_failure():
     assert "tags" not in last_sql
     assert len(last_params) == 22
     assert w._conn.committed is True
+
+
+def test_log_order_event_does_not_retry_without_tags_on_transient_error():
+    class _TransientConn(_WConn):
+        def cursor(self):
+            outer = self
+
+            class _C:
+                def __enter__(self_):
+                    return self_
+
+                def __exit__(self_, *a):
+                    return False
+
+                def execute(self_, sql, params=()):
+                    outer.log.append((sql, params))
+                    raise _FakePgError("deadlock", pgcode="40P01")
+
+            return _C()
+
+    w = PgTradeWriter(strategy_id="S8", venue="BINANCE")
+    w._conn = _TransientConn()
+    w.log_order_event(
+        event_type="DENIED", client_order_id="O-1", instrument_id="X.BINANCE",
+        ts_event_ns=1, ts_init_ns=1, order_type="MARKET", tags=["safety"],
+    )
+
+    assert len(w._conn.log) == 1
+    assert "tags" in w._conn.log[0][0]

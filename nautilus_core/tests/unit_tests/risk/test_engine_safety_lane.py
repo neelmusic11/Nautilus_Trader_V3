@@ -59,6 +59,7 @@ class TestRiskEngineSafetyLane:
         )
         self.exec_engine.register_client(self.exec_client)
         self.portfolio.update_account(TestEventStubs.cash_account_state())
+        self.cache.add_instrument(_AUDUSD_SIM)
         self.cache.add_quote_tick(TestDataStubs.quote_tick(instrument=_AUDUSD_SIM))
         self.exec_engine.start()
 
@@ -88,14 +89,23 @@ class TestRiskEngineSafetyLane:
             order=order, command_id=UUID4(), ts_init=self.clock.timestamp_ns(),
         ))
 
-    def _advance(self, secs):
-        self.clock.advance_time(self.clock.timestamp_ns() + secs * _ONE_SEC_NS)
+    def _advance(self, secs, until_drained=None):
+        for _ in range(secs):
+            handlers = self.clock.advance_time(self.clock.timestamp_ns() + _ONE_SEC_NS)
+            for handler in handlers:
+                if until_drained is not None and until_drained.qsize == 0:
+                    return
+                handler.handle()
 
     # ── config defaults ──────────────────────────────────────────────────────
     def test_config_defaults_present(self):
         cfg = RiskEngineConfig()
         assert cfg.max_order_submit_safety_rate == "50/00:00:01"
         assert cfg.throttle_exempt_reduce_only is False
+        assert cfg.safety_backlog_warning_threshold == 50
+        assert cfg.safety_backlog_critical_threshold == 100
+        assert cfg.safety_backlog_max_threshold == 250
+        assert cfg.safety_backlog_block_non_safety_at_max is True
 
     # ── regression: standard lane still DROPS untagged over-rate orders ───────
     def test_untagged_order_denied_when_standard_lane_saturated(self):
@@ -132,25 +142,61 @@ class TestRiskEngineSafetyLane:
         for _ in range(5):
             self._submit(re, strat, self._mkt(strat, tags=["safety"]))
         assert re._order_submit_safety_throttler.qsize > 0
-        self._advance(10)  # past several intervals → drain
+        self._advance(10, re._order_submit_safety_throttler)  # past several intervals → drain
         assert re._order_submit_safety_throttler.qsize == 0
         assert all(
             o.status != OrderStatus.DENIED
             for o in self.cache.orders(strategy_id=strat.id)
         )
 
-    # ── L1: backlog alert is edge-triggered (fires once, re-arms on full drain)
-    def test_backlog_alert_edge_triggered(self):
-        re = self._risk_engine(max_order_submit_safety_rate="1/00:00:01")
+    # ── L1: backlog alerts are edge-triggered and re-arm on full drain ────────
+    def test_backlog_alerts_edge_triggered_and_reset_after_drain(self):
+        re = self._risk_engine(
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=2,
+            safety_backlog_critical_threshold=4,
+            safety_backlog_max_threshold=6,
+        )
         strat = self._strategy()
         assert re._safety_backlog_alerted is False
-        for _ in range(110):  # 1 sent, 109 buffered → qsize crosses 100
+        assert re._safety_backlog_warning_alerted is False
+        assert re._safety_backlog_critical_alerted is False
+        assert re._safety_backlog_max_alerted is False
+        for _ in range(8):  # 1 sent, 7 buffered; crosses all configured thresholds
             self._submit(re, strat, self._mkt(strat, tags=["safety"]))
-        assert re._order_submit_safety_throttler.qsize > 100
-        assert re._safety_backlog_alerted is True   # fired on crossing
-        self._advance(200)                          # fully drain
+        assert re._order_submit_safety_throttler.qsize >= 6
+        assert re._safety_backlog_alerted is True
+        assert re._safety_backlog_warning_alerted is True
+        assert re._safety_backlog_critical_alerted is True
+        assert re._safety_backlog_max_alerted is True
+        self._advance(20, re._order_submit_safety_throttler)  # fully drain
         assert re._order_submit_safety_throttler.qsize == 0
-        assert re._safety_backlog_alerted is False  # re-armed only after qsize==0
+        assert re._safety_backlog_alerted is False
+        assert re._safety_backlog_warning_alerted is False
+        assert re._safety_backlog_critical_alerted is False
+        assert re._safety_backlog_max_alerted is False
+
+    def test_safety_backlog_max_rejects_new_non_safety_submits(self):
+        re = self._risk_engine(
+            max_order_submit_rate="100/00:00:01",
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=1,
+            safety_backlog_critical_threshold=2,
+            safety_backlog_max_threshold=3,
+            safety_backlog_block_non_safety_at_max=True,
+        )
+        strat = self._strategy()
+        for _ in range(5):
+            self._submit(re, strat, self._mkt(strat, tags=["safety"]))
+        assert re._order_submit_safety_throttler.qsize >= 3
+
+        entry = self._mkt(strat)
+        protective = self._mkt(strat, tags=["safety"])
+        self._submit(re, strat, entry)
+        self._submit(re, strat, protective)
+
+        assert entry.status == OrderStatus.DENIED
+        assert protective.status != OrderStatus.DENIED
 
     # ── state: safety orders still obey HALTED (lane changes throttle only) ───
     def test_safety_order_denied_when_halted(self):
@@ -161,25 +207,43 @@ class TestRiskEngineSafetyLane:
         self._submit(re, strat, o)
         assert o.status == OrderStatus.DENIED  # HALTED denies regardless of lane
 
-    # ── SubmitOrderList: a list with any safety leg takes the never-drop lane ──
-    def test_order_list_with_safety_leg_not_denied_when_over_rate(self):
+    # ── SubmitOrderList: mixed safety/non-safety lists cannot piggyback ───────
+    def test_mixed_order_list_denied_when_standard_lane_saturated(self):
         re = self._risk_engine(
             max_order_submit_rate="1/00:00:01",
             max_order_submit_safety_rate="50/00:00:01",
         )
         strat = self._strategy()
-        # Saturate the standard lane first so a non-safety list would drop.
+        # Saturate the standard lane first so a mixed list must not evade it.
+        self._submit(re, strat, self._mkt(strat))
+        self._submit(re, strat, self._mkt(strat))
+        safety_leg = self._mkt(strat, tags=["safety"])
+        entry_leg = self._mkt(strat)
+        olist = OrderList(OrderListId("OL-1"), [safety_leg, entry_leg])
+        re.execute(SubmitOrderList(
+            trader_id=self.trader_id, strategy_id=strat.id, order_list=olist,
+            position_id=None, command_id=UUID4(), ts_init=self.clock.timestamp_ns(),
+        ))
+        assert entry_leg.status == OrderStatus.DENIED
+
+    # ── SubmitOrderList: all-safety lists still take the never-drop lane ──────
+    def test_safety_only_order_list_not_denied_when_standard_lane_saturated(self):
+        re = self._risk_engine(
+            max_order_submit_rate="1/00:00:01",
+            max_order_submit_safety_rate="50/00:00:01",
+        )
+        strat = self._strategy()
         self._submit(re, strat, self._mkt(strat))
         self._submit(re, strat, self._mkt(strat))
         o1 = self._mkt(strat, tags=["safety"])
-        o2 = self._mkt(strat)
-        olist = OrderList(OrderListId("OL-1"), [o1, o2])
+        o2 = self._mkt(strat, tags=["hard_floor", "safety"])
+        olist = OrderList(OrderListId("OL-2"), [o1, o2])
         re.execute(SubmitOrderList(
             trader_id=self.trader_id, strategy_id=strat.id, order_list=olist,
             position_id=None, command_id=UUID4(), ts_init=self.clock.timestamp_ns(),
         ))
         assert o1.status != OrderStatus.DENIED
-        assert o2.status != OrderStatus.DENIED  # whole list rides the safety lane
+        assert o2.status != OrderStatus.DENIED
 
     # ── knob OFF (default): untagged order still drops (no over-exemption) ─────
     def test_knob_off_untagged_still_drops(self):

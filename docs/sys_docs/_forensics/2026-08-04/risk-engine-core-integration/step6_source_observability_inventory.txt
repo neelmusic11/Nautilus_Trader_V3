@@ -1,0 +1,20 @@
+nui/sdk/pg_trade_writer.py:872:        "hard_floor"]``); when non-empty it is written to ``order_events.tags``
+docs/sys_docs/OPERATIONS.md:631:rg -n "ORDER_SUBMIT_SAFETY_THROTTLER|MAX_ORDER_SUBMIT_SAFETY_RATE|Safety order-submit lane backlog|MAX_ORDER_SUBMIT_RATE" logs/
+docs/sys_docs/OPERATIONS.md:635:or backlog escalation. A `MAX_ORDER_SUBMIT_RATE` denial on an order with the
+nui/manager/routers/risk.py:130:    from nui.manager.routers.reports import _classify_is_safety
+nui/manager/routers/risk.py:146:                tags_col = "tags" if cur.fetchone() else "NULL::text[] AS tags"
+nui/manager/routers/risk.py:169:            row["is_safety"] = _classify_is_safety(row.get("order_type"), row.get("tags"))
+postgres/init/51_order_events_tags.sql:1:-- 51_order_events_tags.sql
+postgres/init/51_order_events_tags.sql:44:INSERT INTO schema_migrations(filename, checksum) VALUES ('51_order_events_tags.sql', 'c3d8a64ff2a8b4501ab45de078de6a01') ON CONFLICT DO NOTHING;
+nui/manager/routers/reports.py:77:# reduce-only close, and SDK force_exit/close/reduce order. order_events.tags
+nui/manager/routers/reports.py:78:# carries it (postgres/init/51_order_events_tags.sql). That column is apply-gated,
+nui/manager/routers/reports.py:286:def _classify_is_safety(order_type, tags) -> bool:
+nui/manager/routers/reports.py:306:def _order_events_tags_available(db) -> bool:
+nui/manager/routers/reports.py:307:    """True once ``order_events.tags`` exists in the live schema.
+nui/manager/routers/reports.py:315:    Schema-qualified to ``current_schema()`` so an ``order_events.tags`` in some
+nui/manager/routers/reports.py:1114:            used_tags = _order_events_tags_available(db)
+nui/manager/routers/reports.py:1117:                    _select_sql("tags" if used_tags else "NULL::text[] AS tags"),
+nui/manager/routers/reports.py:1122:                # operator ran 51_order_events_tags.rollback.sql while the manager
+nui/manager/routers/reports.py:1136:                    _select_sql("NULL::text[] AS tags"),
+nui/manager/routers/reports.py:1175:            # fallback (see _classify_is_safety).
+nui/manager/routers/reports.py:1176:            "is_safety": _classify_is_safety(r.get("order_type"), r.get("tags")),

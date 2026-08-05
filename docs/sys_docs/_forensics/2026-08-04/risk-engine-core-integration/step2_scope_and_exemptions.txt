@@ -1,0 +1,2 @@
+Step 2 mode decision:
+S3/S4/S5/S6/S8/S11 are explicit for standard and safety lane rates in YAML. max_notional_per_order is intentionally {} for the current demo-mode fleet; run.py rejects {} in non-demo/non-testnet live mode, so these configs are not real-capital live-safe until per-instrument caps are populated. Demo/S1/S17/S99 configs were not changed in Step 2 and remain explicitly outside this active-fleet safety-lane rollout scope.

@@ -48,6 +48,14 @@ except ImportError:
     except ImportError:
         from sdk.order_sizing import quantize_qty_to_step
 
+try:
+    from .structured_logging import log_event
+except ImportError:
+    try:
+        from nui.sdk.structured_logging import log_event
+    except ImportError:
+        from structured_logging import log_event
+
 _log = logging.getLogger("nautilus_ui.sdk")
 
 # Phase I (I-1, LD-I-4): cross-process safety-order tag. The STRING VALUE MUST
@@ -2958,7 +2966,16 @@ class NautilusUIClient:
             payload = cmd.get("payload", {})
             lease_id = cmd.get("lease_id")
 
-            _log.info(f"[CMD] Received: {command} (id={cmd_id}) payload={json.dumps(payload)}")
+            log_event(
+                _log,
+                "info",
+                "command_received",
+                strategy_id=self.strategy_id,
+                command_id=cmd_id,
+                command=command,
+                component="CommandProcessor",
+                payload=payload,
+            )
 
             # Audit: command received
             self.write_audit(
@@ -2987,10 +3004,31 @@ class NautilusUIClient:
                     detail=detail,
                     command_id=cmd_id,
                 )
-                _log.info(f"[CMD] Done: {command} (id={cmd_id}) success={success} {detail}")
+                log_event(
+                    _log,
+                    "info",
+                    "command_completed",
+                    strategy_id=self.strategy_id,
+                    command_id=cmd_id,
+                    command=command,
+                    component="CommandProcessor",
+                    success=success,
+                    detail=detail,
+                )
 
             except Exception as exc:  # noqa: BLE001 — user command execution; surface error via audit + complete_command
-                _log.error(f"[CMD] Exception executing {command}: {exc} | strategy_id={self.strategy_id} error_code=CMD_EXCEPTION component=CommandProcessor error_description={str(exc)} severity=ERROR")
+                log_event(
+                    _log,
+                    "error",
+                    "command_exception",
+                    strategy_id=self.strategy_id,
+                    command_id=cmd_id,
+                    command=command,
+                    component="CommandProcessor",
+                    error_code="CMD_EXCEPTION",
+                    error_description=str(exc),
+                    severity="ERROR",
+                )
                 try:
                     self.complete_command(
                         cmd_id, success=False, error=str(exc), lease_id=lease_id,

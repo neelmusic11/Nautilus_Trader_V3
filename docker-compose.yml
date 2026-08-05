@@ -316,6 +316,12 @@ services:
     # are written here from the manager process.
     volumes:
       - ./backups:/backups:rw
+      # LOG-006: read-only Nautilus core-log query inputs for
+      # /api/v1/strategies/{sid}/core_logs. Strategy containers write
+      # ./logs/<overlay>/nautilus; manager maps sid → overlay via labels in
+      # strategies.d/*.yml, then tails the JSON/JSONL files.
+      - ./logs:/app/logs:ro
+      - ./strategies.d:/app/strategies.d:ro
     security_opt:
       - no-new-privileges:true
     cap_drop:

@@ -1,0 +1,25 @@
+Collecting pytest
+  Downloading pytest-9.1.1-py3-none-any.whl.metadata (7.6 kB)
+Collecting iniconfig>=1.0.1 (from pytest)
+  Downloading iniconfig-2.3.0-py3-none-any.whl.metadata (2.5 kB)
+Requirement already satisfied: packaging>=22 in /opt/ntv3-venv/lib/python3.12/site-packages (from pytest) (26.2)
+Collecting pluggy<2,>=1.5 (from pytest)
+  Downloading pluggy-1.6.0-py3-none-any.whl.metadata (4.8 kB)
+Collecting pygments>=2.7.2 (from pytest)
+  Downloading pygments-2.20.0-py3-none-any.whl.metadata (2.5 kB)
+Downloading pytest-9.1.1-py3-none-any.whl (386 kB)
+Downloading pluggy-1.6.0-py3-none-any.whl (20 kB)
+Downloading iniconfig-2.3.0-py3-none-any.whl (7.5 kB)
+Downloading pygments-2.20.0-py3-none-any.whl (1.2 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 5.2 MB/s  0:00:00
+Installing collected packages: pygments, pluggy, iniconfig, pytest
+
+Successfully installed iniconfig-2.3.0 pluggy-1.6.0 pygments-2.20.0 pytest-9.1.1
+ImportError while loading conftest '/workspace/NT-V3/nautilus_core/tests/conftest.py'.
+nautilus_core/tests/conftest.py:24: in <module>
+    from nautilus_trader.common.component import init_logging
+nautilus_core/nautilus_trader/__init__.py:25: in <module>
+    from nautilus_trader.core import nautilus_pyo3
+nautilus_core/nautilus_trader/core/__init__.py:28: in <module>
+    from nautilus_trader.core.data import Data
+E   ModuleNotFoundError: No module named 'nautilus_trader.core.data'

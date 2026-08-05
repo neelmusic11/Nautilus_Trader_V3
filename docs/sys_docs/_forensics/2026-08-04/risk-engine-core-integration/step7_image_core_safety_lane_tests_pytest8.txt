@@ -1,0 +1,248 @@
+Collecting pytest==8.3.5
+  Downloading pytest-8.3.5-py3-none-any.whl.metadata (7.6 kB)
+Collecting pytest-asyncio==0.23.8
+  Downloading pytest_asyncio-0.23.8-py3-none-any.whl.metadata (3.9 kB)
+Collecting pytest-subtests
+  Downloading pytest_subtests-0.15.0-py3-none-any.whl.metadata (6.0 kB)
+Collecting iniconfig (from pytest==8.3.5)
+  Downloading iniconfig-2.3.0-py3-none-any.whl.metadata (2.5 kB)
+Requirement already satisfied: packaging in /opt/ntv3-venv/lib/python3.12/site-packages (from pytest==8.3.5) (26.2)
+Collecting pluggy<2,>=1.5 (from pytest==8.3.5)
+  Downloading pluggy-1.6.0-py3-none-any.whl.metadata (4.8 kB)
+Collecting attrs>=19.2.0 (from pytest-subtests)
+  Downloading attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+Downloading pytest-8.3.5-py3-none-any.whl (343 kB)
+Downloading pytest_asyncio-0.23.8-py3-none-any.whl (17 kB)
+Downloading pluggy-1.6.0-py3-none-any.whl (20 kB)
+Downloading pytest_subtests-0.15.0-py3-none-any.whl (9.2 kB)
+Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+Downloading iniconfig-2.3.0-py3-none-any.whl (7.5 kB)
+Installing collected packages: pluggy, iniconfig, attrs, pytest, pytest-subtests, pytest-asyncio
+
+Successfully installed attrs-26.1.0 iniconfig-2.3.0 pluggy-1.6.0 pytest-8.3.5 pytest-asyncio-0.23.8 pytest-subtests-0.15.0
+.FFFFFFFFF                                                               [100%]
+=================================== FAILURES ===================================
+_ TestRiskEngineSafetyLane.test_untagged_order_denied_when_standard_lane_saturated _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab5964b440>
+
+    def test_untagged_order_denied_when_standard_lane_saturated(self):
+>       re = self._risk_engine(max_order_submit_rate="2/00:00:01")
+
+tests/unit_tests/risk/test_engine_safety_lane.py:106:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab5964b440>
+risk_kwargs = {'max_order_submit_rate': '2/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_ TestRiskEngineSafetyLane.test_safety_order_buffered_not_denied_when_over_rate _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab5a660ef0>
+
+    def test_safety_order_buffered_not_denied_when_over_rate(self):
+>       re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",  # tight so we actually buffer
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:116:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab5a660ef0>
+risk_kwargs = {'max_order_submit_rate': '2/00:00:01', 'max_order_submit_safety_rate': '2/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+____ TestRiskEngineSafetyLane.test_safety_buffer_drains_after_clock_advance ____
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab58fbd5b0>
+
+    def test_safety_buffer_drains_after_clock_advance(self):
+>       re = self._risk_engine(
+            max_order_submit_rate="2/00:00:01",
+            max_order_submit_safety_rate="2/00:00:01",
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:131:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab58fbd5b0>
+risk_kwargs = {'max_order_submit_rate': '2/00:00:01', 'max_order_submit_safety_rate': '2/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_ TestRiskEngineSafetyLane.test_backlog_alerts_edge_triggered_and_reset_after_drain _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056090>
+
+    def test_backlog_alerts_edge_triggered_and_reset_after_drain(self):
+>       re = self._risk_engine(
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=2,
+            safety_backlog_critical_threshold=4,
+            safety_backlog_max_threshold=6,
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:148:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056090>
+risk_kwargs = {'max_order_submit_safety_rate': '1/00:00:01', 'safety_backlog_critical_threshold': 4, 'safety_backlog_max_threshold': 6, 'safety_backlog_warning_threshold': 2}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_ TestRiskEngineSafetyLane.test_safety_backlog_max_rejects_new_non_safety_submits _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab590562d0>
+
+    def test_safety_backlog_max_rejects_new_non_safety_submits(self):
+>       re = self._risk_engine(
+            max_order_submit_rate="100/00:00:01",
+            max_order_submit_safety_rate="1/00:00:01",
+            safety_backlog_warning_threshold=1,
+            safety_backlog_critical_threshold=2,
+            safety_backlog_max_threshold=3,
+            safety_backlog_block_non_safety_at_max=True,
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:174:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab590562d0>
+risk_kwargs = {'max_order_submit_rate': '100/00:00:01', 'max_order_submit_safety_rate': '1/00:00:01', 'safety_backlog_block_non_safety_at_max': True, 'safety_backlog_critical_threshold': 2, ...}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+________ TestRiskEngineSafetyLane.test_safety_order_denied_when_halted _________
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab590564b0>
+
+    def test_safety_order_denied_when_halted(self):
+>       re = self._risk_engine()
+
+tests/unit_tests/risk/test_engine_safety_lane.py:197:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab590564b0>
+risk_kwargs = {}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_ TestRiskEngineSafetyLane.test_mixed_order_list_denied_when_standard_lane_saturated _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056720>
+
+    def test_mixed_order_list_denied_when_standard_lane_saturated(self):
+>       re = self._risk_engine(
+            max_order_submit_rate="1/00:00:01",
+            max_order_submit_safety_rate="50/00:00:01",
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:206:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056720>
+risk_kwargs = {'max_order_submit_rate': '1/00:00:01', 'max_order_submit_safety_rate': '50/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_ TestRiskEngineSafetyLane.test_safety_only_order_list_not_denied_when_standard_lane_saturated _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056900>
+
+    def test_safety_only_order_list_not_denied_when_standard_lane_saturated(self):
+>       re = self._risk_engine(
+            max_order_submit_rate="1/00:00:01",
+            max_order_submit_safety_rate="50/00:00:01",
+        )
+
+tests/unit_tests/risk/test_engine_safety_lane.py:225:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056900>
+risk_kwargs = {'max_order_submit_rate': '1/00:00:01', 'max_order_submit_safety_rate': '50/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+_________ TestRiskEngineSafetyLane.test_knob_off_untagged_still_drops __________
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056b40>
+
+    def test_knob_off_untagged_still_drops(self):
+>       re = self._risk_engine(max_order_submit_rate="2/00:00:01")  # knob defaults False
+
+tests/unit_tests/risk/test_engine_safety_lane.py:244:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.unit_tests.risk.test_engine_safety_lane.TestRiskEngineSafetyLane object at 0x72ab59056b40>
+risk_kwargs = {'max_order_submit_rate': '2/00:00:01'}
+
+    def _risk_engine(self, **risk_kwargs) -> RiskEngine:
+        return RiskEngine(
+>           portfolio=self.portfolio, msgbus=self.msgbus, cache=self.cache,
+            clock=self.clock, config=RiskEngineConfig(debug=True, **risk_kwargs),
+        )
+E       AttributeError: 'TestRiskEngineSafetyLane' object has no attribute 'portfolio'
+
+tests/unit_tests/risk/test_engine_safety_lane.py:67: AttributeError
+=========================== short test summary info ============================
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_untagged_order_denied_when_standard_lane_saturated
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_buffered_not_denied_when_over_rate
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_buffer_drains_after_clock_advance
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_backlog_alerts_edge_triggered_and_reset_after_drain
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_backlog_max_rejects_new_non_safety_submits
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_order_denied_when_halted
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_mixed_order_list_denied_when_standard_lane_saturated
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_safety_only_order_list_not_denied_when_standard_lane_saturated
+FAILED tests/unit_tests/risk/test_engine_safety_lane.py::TestRiskEngineSafetyLane::test_knob_off_untagged_still_drops
+9 failed, 1 passed in 0.16s

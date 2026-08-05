@@ -35,6 +35,7 @@
 //   failedEntries                  → /api/v1/reports/failed-entries
 //   capitalSummary                 → /api/v1/reports/capital-summary
 //   tradeJournal                   → /api/v1/reports/trade-journal
+//   coreLogs                       → /api/v1/strategies/{sid}/core_logs
 //   manager.killSwitch             → derived from nuiMetadata[kill_switch]
 //   manager.staleHeartbeats        → derived from strategies heartbeatAgoS
 //   runbooks                       → static operational reference (defined here)
@@ -85,6 +86,9 @@ window.NTStore = {
 
   // ── Risk engine ───────────────────────────────────────────────────────
   riskEngine: { perStrategy: [], rejections: [] },
+
+  // ── Nautilus core JSONL logs ──────────────────────────────────────────
+  coreLogs: { rows: [], strategyId: "", logDir: "", filters: {}, loading: false, error: "" },
 
   // ── System health ─────────────────────────────────────────────────────
   systemHealth: {
@@ -1516,6 +1520,50 @@ window.NTStore = {
 
     // Item 46/48: re-seed the live-logs buffer (e.g. on Logs page mount).
     refreshLogs: function () { return _seedLogBuffer(); },
+
+    // Nautilus core JSON/JSONL logs. Keep this separate from the existing
+    // Postgres/SSE nui_logs Live logs buffer so operators can distinguish UI
+    // events from durable Nautilus engine/component logs.
+    fetchCoreLogs: function (sid, filters) {
+      filters = filters || {};
+      if (!sid) return Promise.resolve({logs: [], log_count: 0, log_dir: ""});
+      var params = Object.assign({limit: 200, max_bytes: 1048576}, filters);
+      var qs = _queryString(params);
+      var url = "/api/v1/strategies/" + encodeURIComponent(sid) + "/core_logs" + (qs ? "?" + qs : "");
+      window.NTStore.coreLogs = window.NTStore.coreLogs || {};
+      window.NTStore.coreLogs.loading = true;
+      window.NTStore.coreLogs.error = "";
+      window.NTStore.coreLogs.strategyId = sid;
+      window.NTStore.coreLogs.filters = filters;
+      if (window._ntForceUpdate) window._ntForceUpdate();
+      return apiFetch(url)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = (d && Array.isArray(d.logs)) ? d.logs : [];
+          window.NTStore.coreLogs = {
+            rows: rows,
+            strategyId: sid,
+            logDir: (d && d.log_dir) || "",
+            filters: filters,
+            loading: false,
+            error: "",
+          };
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d || {logs: [], log_count: 0, log_dir: ""};
+        })
+        .catch(function (e) {
+          window.NTStore.coreLogs = {
+            rows: [],
+            strategyId: sid,
+            logDir: "",
+            filters: filters,
+            loading: false,
+            error: String(e && e.message || e),
+          };
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          throw e;
+        });
+    },
 
     // Item 40: server-side durable dismissal for the Failed Entries panel.
     // body shapes: {row_ids:[...]}, {strategy, symbol}, or {all:true}.

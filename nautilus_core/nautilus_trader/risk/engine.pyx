@@ -179,10 +179,30 @@ cdef class RiskEngine(Component):
         )
         self._throttle_exempt_reduce_only = config.throttle_exempt_reduce_only
         self._safety_backlog_alerted = False
+        self._safety_backlog_warning_alerted = False
+        self._safety_backlog_critical_alerted = False
+        self._safety_backlog_max_alerted = False
+        self._safety_backlog_warning_threshold = config.safety_backlog_warning_threshold
+        self._safety_backlog_critical_threshold = config.safety_backlog_critical_threshold
+        self._safety_backlog_max_threshold = config.safety_backlog_max_threshold
+        self._safety_backlog_block_non_safety_at_max = config.safety_backlog_block_non_safety_at_max
+        if (
+            self._safety_backlog_warning_threshold < 0
+            or self._safety_backlog_critical_threshold < self._safety_backlog_warning_threshold
+            or self._safety_backlog_max_threshold < self._safety_backlog_critical_threshold
+        ):
+            raise ValueError(
+                "Safety backlog thresholds must satisfy "
+                "0 <= warning <= critical <= max",
+            )
         self._log.info(
             f"Set MAX_ORDER_SUBMIT_SAFETY_RATE (buffering never-drop lane): "
             f"{safety_rate_limit}/{str(safety_rate_interval).replace('0 days ', '')}; "
-            f"throttle_exempt_reduce_only={self._throttle_exempt_reduce_only}",
+            f"throttle_exempt_reduce_only={self._throttle_exempt_reduce_only}; "
+            f"safety_backlog_warning_threshold={self._safety_backlog_warning_threshold}; "
+            f"safety_backlog_critical_threshold={self._safety_backlog_critical_threshold}; "
+            f"safety_backlog_max_threshold={self._safety_backlog_max_threshold}; "
+            f"safety_backlog_block_non_safety_at_max={self._safety_backlog_block_non_safety_at_max}",
             color=LogColor.BLUE,
         )
 
@@ -420,6 +440,7 @@ cdef class RiskEngine(Component):
         self._order_submit_safety_throttler.reset()
         self._order_modify_throttler.reset()
         self._safety_backlog_alerted = False
+        self._reset_safety_backlog_alerts()
 
     cpdef void _dispose(self):
         pass
@@ -1143,13 +1164,14 @@ cdef class RiskEngine(Component):
 # -- EGRESS ---------------------------------------------------------------------------------------
 
     cdef bint _is_safety_command(self, TradingCommand command):
-        # Phase I (I-1b): a command takes the never-drop buffering lane when any of
-        # its orders carries the "safety" tag (the discriminator stamped on
-        # hard_floor stops + every reduce-only close + SDK force_exit/close/reduce),
-        # or — when the operator knob is on — when the order is reduce_only (futures
-        # interim; the tag also covers spot stops which cannot be reduce_only).
+        # Phase I (I-1b): a SubmitOrder takes the never-drop buffering lane when
+        # its order carries the "safety" tag, or -- when the operator knob is on
+        # -- when it is reduce_only. SubmitOrderList is conservative: every leg
+        # must independently qualify, otherwise a mixed entry/protection list
+        # could piggyback standard-lane traffic through the safety lane.
         cdef Order order
         cdef list tags
+        cdef bint has_order = False
         if isinstance(command, SubmitOrder):
             order = command.order
             tags = order.tags
@@ -1159,16 +1181,71 @@ cdef class RiskEngine(Component):
                 return True
         elif isinstance(command, SubmitOrderList):
             for order in command.order_list.orders:
+                has_order = True
                 tags = order.tags
                 if tags is not None and "safety" in tags:
-                    return True
+                    continue
                 if self._throttle_exempt_reduce_only and order.is_reduce_only:
-                    return True
+                    continue
+                return False
+            return has_order
         return False
+
+    cdef void _reset_safety_backlog_alerts(self):
+        self._safety_backlog_alerted = False
+        self._safety_backlog_warning_alerted = False
+        self._safety_backlog_critical_alerted = False
+        self._safety_backlog_max_alerted = False
+
+    cdef void _handle_safety_backlog_thresholds(self, TradingCommand command):
+        cdef int qsize = self._order_submit_safety_throttler.qsize
+        if qsize == 0:
+            self._reset_safety_backlog_alerts()
+            return
+
+        if qsize >= self._safety_backlog_warning_threshold and not self._safety_backlog_warning_alerted:
+            self._safety_backlog_warning_alerted = True
+            self._log.warning(
+                f"Safety order-submit lane backlog warning: "
+                f"strategy_id={command.strategy_id} "
+                f"instrument_id={command.instrument_id} "
+                f"command_id={command.id} "
+                f"qsize={qsize} "
+                f"threshold={self._safety_backlog_warning_threshold} "
+                f"oldest_queued_age=unavailable",
+            )
+
+        if qsize >= self._safety_backlog_critical_threshold and not self._safety_backlog_critical_alerted:
+            self._safety_backlog_alerted = True
+            self._safety_backlog_critical_alerted = True
+            self._log.error(
+                f"Safety order-submit lane backlog critical: "
+                f"strategy_id={command.strategy_id} "
+                f"instrument_id={command.instrument_id} "
+                f"command_id={command.id} "
+                f"qsize={qsize} "
+                f"threshold={self._safety_backlog_critical_threshold} "
+                f"oldest_queued_age=unavailable; "
+                f"protective/exit orders are queuing; investigate a possible runaway.",
+            )
+
+        if qsize >= self._safety_backlog_max_threshold and not self._safety_backlog_max_alerted:
+            self._safety_backlog_max_alerted = True
+            self._log.error(
+                f"Safety order-submit lane backlog maximum crossed: "
+                f"strategy_id={command.strategy_id} "
+                f"instrument_id={command.instrument_id} "
+                f"command_id={command.id} "
+                f"qsize={qsize} "
+                f"threshold={self._safety_backlog_max_threshold} "
+                f"oldest_queued_age=unavailable; "
+                f"new non-safety submits will be rejected while the safety lane drains.",
+            )
 
     cpdef void _execution_gateway(self, Instrument instrument, TradingCommand command):
         # Check TradingState
         cdef Order order
+        cdef bint is_safety
 
         if self.trading_state == TradingState.HALTED:
             if isinstance(command, SubmitOrder):
@@ -1217,29 +1294,34 @@ cdef class RiskEngine(Component):
         # All checks passed. Phase I (I-1b): route safety-tagged (or reduce-only
         # when the knob is on) protective/exit orders to the never-drop buffering
         # lane; everything else to the standard drop-mode rate throttle.
-        if self._is_safety_command(command):
-            # Buffer is unbounded by design (never-drop, LD-I-3); surface a runaway
-            # as a loud operator alert rather than dropping. Edge-triggered: fire
-            # ONCE when the backlog crosses 100, re-arm only after it fully drains
-            # (qsize==0) — avoids a per-send log flood under a sustained runaway.
-            if self._order_submit_safety_throttler.qsize > 100:
-                if not self._safety_backlog_alerted:
-                    self._safety_backlog_alerted = True
-                    self._log.error(
-                        f"Safety order-submit lane backlog "
-                        f"{self._order_submit_safety_throttler.qsize} (>100) — "
-                        f"protective/exit orders are queuing; investigate a possible "
-                        f"runaway (orders are buffered, never dropped).",
-                    )
-            elif self._safety_backlog_alerted and self._order_submit_safety_throttler.qsize == 0:
-                self._safety_backlog_alerted = False
+        is_safety = self._is_safety_command(command)
+        if (
+            not is_safety
+            and self._safety_backlog_block_non_safety_at_max
+            and self._order_submit_safety_throttler.qsize >= self._safety_backlog_max_threshold
+        ):
+            self._deny_command(
+                command=command,
+                reason=(
+                    "Safety order-submit lane backlog at maximum "
+                    f"({self._order_submit_safety_throttler.qsize} >= "
+                    f"{self._safety_backlog_max_threshold}); rejecting non-safety "
+                    "submit while protective orders drain"
+                ),
+            )
+            return
+
+        if is_safety:
             self._order_submit_safety_throttler.send(command)
+            self._handle_safety_backlog_thresholds(command)
         else:
             self._order_submit_throttler.send(command)
 
     # Needs to be `cpdef` due being called from throttler
     cpdef void _send_to_execution(self, TradingCommand command):
         self._msgbus.send(endpoint="ExecEngine.execute", msg=command)
+        if self._order_submit_safety_throttler.qsize == 0:
+            self._reset_safety_backlog_alerts()
 
     cpdef void _reject_modify_order(self, Order order, str reason):
         # Generate event

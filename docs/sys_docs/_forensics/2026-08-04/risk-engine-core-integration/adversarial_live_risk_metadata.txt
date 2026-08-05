@@ -1,0 +1,3 @@
+ERROR:  relation "strategy_runtime_metadata" does not exist
+LINE 1: SELECT strategy_id, key, value FROM strategy_runtime_metadat...
+                                            ^

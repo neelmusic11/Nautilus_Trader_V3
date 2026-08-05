@@ -77,10 +77,13 @@ wrapper that combines auth + strategy-existence check.
 from __future__ import annotations
 
 import json as _json
+import os
+import re
 import statistics
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Path as FPath, Query
@@ -94,6 +97,20 @@ from nui.manager.auth import (
 router = APIRouter(prefix="/api/v1", tags=["strategies"])
 
 _LOG_LEVELS = {"ALL", "INFO", "WARN", "WARNING", "ERROR", "DEBUG"}
+_CORE_LOG_FILTER_KEYS = (
+    "component",
+    "command_id",
+    "client_order_id",
+    "venue_order_id",
+    "position_id",
+    "instrument_id",
+    "level",
+    "contains",
+)
+
+_CORE_LOG_REDACT_RE = re.compile(
+    r"(?i)\b(signature|apikey|apiKey|X-MBX-APIKEY)=([^&\s\"']+)"
+)
 
 
 def _log_row(r) -> dict:
@@ -105,6 +122,162 @@ def _log_row(r) -> dict:
     if hasattr(ts, "timestamp"):
         d["ts"] = ts.timestamp()
     return d
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _safe_child(base: Path, *parts: str) -> Path:
+    resolved_base = base.resolve()
+    candidate = resolved_base.joinpath(*parts).resolve()
+    if candidate != resolved_base and resolved_base not in candidate.parents:
+        raise HTTPException(400, "Resolved log path escapes logs root")
+    return candidate
+
+
+def _resolve_core_log_dir(
+    sid: str,
+    *,
+    logs_root: Path | None = None,
+    overlays_dir: Path | None = None,
+) -> Path:
+    """Resolve the per-strategy Nautilus JSONL log directory.
+
+    Active overlays mount ``./logs/<overlay-name>:/app/logs:rw`` while strategy
+    IDs are often longer canonical IDs. Resolve the mapping from
+    ``strategies.d/*.yml`` labels when available, then fall back to safe strategy
+    ID based names.
+    """
+    logs_root = logs_root or Path(os.environ.get("NTV3_CORE_LOG_ROOT", _repo_root() / "logs"))
+    overlays_dir = overlays_dir or Path(os.environ.get("NTV3_STRATEGY_OVERLAYS_DIR", _repo_root() / "strategies.d"))
+
+    sid_text = str(sid).strip()
+    if not re.match(r"^[A-Za-z0-9_-]{1,64}$", sid_text):
+        raise HTTPException(400, "Invalid strategy id")
+
+    if overlays_dir.is_dir():
+        for overlay in sorted(overlays_dir.glob("*.yml")):
+            text = overlay.read_text(errors="replace")
+            label_match = re.search(
+                r"nautilus\.strategy_id:\s*[\"']?([A-Za-z0-9_-]{1,64})[\"']?",
+                text,
+            )
+            if not label_match or label_match.group(1) != sid_text:
+                continue
+            volume_match = re.search(
+                r"\./logs/([^:\s]+):/app/logs(?::[a-z]+)?",
+                text,
+            )
+            if volume_match:
+                return _safe_child(logs_root, volume_match.group(1), "nautilus")
+
+    fallback_names = [sid_text, sid_text.replace("_", "-")]
+    for name in fallback_names:
+        candidate = _safe_child(logs_root, name, "nautilus")
+        if candidate.exists():
+            return candidate
+    return _safe_child(logs_root, sid_text, "nautilus")
+
+
+def _row_matches_filters(row: dict, raw_line: str, filters: dict[str, str]) -> bool:
+    searchable = raw_line if raw_line else _json.dumps(row, sort_keys=True, default=str)
+    searchable_lower = searchable.lower()
+    for key, expected in filters.items():
+        if not expected:
+            continue
+        expected_text = str(expected)
+        if key == "contains":
+            if expected_text.lower() not in searchable_lower:
+                return False
+            continue
+        value = row.get(key)
+        if value is not None:
+            if str(value).lower() == expected_text.lower():
+                continue
+            return False
+        needle = f"{key}={expected_text}".lower()
+        if needle not in searchable_lower:
+            return False
+    return True
+
+
+def _redact_core_log_value(value):
+    if isinstance(value, str):
+        return _CORE_LOG_REDACT_RE.sub(lambda m: f"{m.group(1)}=<redacted>", value)
+    if isinstance(value, list):
+        return [_redact_core_log_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _redact_core_log_value(v) for k, v in value.items()}
+    return value
+
+
+def _redact_core_log_row(row: dict) -> dict:
+    return {key: _redact_core_log_value(value) for key, value in row.items()}
+
+
+def _read_file_window(path: Path, max_bytes: int) -> str:
+    size = path.stat().st_size
+    with path.open("rb") as fh:
+        if size <= max_bytes:
+            return fh.read(max_bytes).decode("utf-8", errors="replace")
+
+        head_budget = max(1, max_bytes // 2)
+        tail_budget = max(1, max_bytes - head_budget)
+
+        head = fh.read(head_budget)
+        if b"\n" in head:
+            head = head.rsplit(b"\n", 1)[0] + b"\n"
+
+        fh.seek(max(0, size - tail_budget))
+        fh.readline()
+        tail = fh.read(tail_budget)
+        return (head + b"\n" + tail).decode("utf-8", errors="replace")
+
+
+def _read_core_json_logs(
+    log_dir: Path,
+    *,
+    limit: int,
+    max_bytes: int,
+    filters: dict[str, str],
+) -> list[dict]:
+    if not log_dir.is_dir():
+        return []
+
+    files = [
+        p for p in log_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in {".json", ".jsonl"}
+    ]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+
+    rows: list[dict] = []
+    total_budget = max(1, int(max_bytes))
+    file_count = min(len(files), max(1, min(10, total_budget // 512)))
+    if file_count <= 0:
+        return []
+    per_file_budget = max(1, total_budget // file_count)
+    for path in files[:file_count]:
+        if len(rows) >= limit:
+            break
+        chunk_limit = min(per_file_budget, max(1, path.stat().st_size))
+        for raw_line in reversed(_read_file_window(path, chunk_limit).splitlines()):
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            try:
+                parsed = _json.loads(raw_line)
+                row = parsed if isinstance(parsed, dict) else {"message": parsed}
+            except Exception:
+                row = {"raw": raw_line, "message": raw_line}
+            if not _row_matches_filters(row, raw_line, filters):
+                continue
+            row = dict(row)
+            row["_file"] = path.name
+            rows.append(_redact_core_log_row(row))
+            if len(rows) >= limit:
+                break
+    return list(reversed(rows))
 
 EQUITY_RANGE_MAP = {
     "1D": ("hour",  "NOW() - INTERVAL '1 day'"),
@@ -725,6 +898,51 @@ def get_logs(
     with _mgr.get_db() as db:
         rows = db.execute(sql, params).fetchall()
     return {"logs": list(reversed([_log_row(r) for r in rows])), "log_count": len(rows)}
+
+
+@router.get("/strategies/{sid}/core_logs")
+def get_core_logs(
+    limit: int = Query(200, ge=1, le=1000),
+    max_bytes: int = Query(1048576, ge=4096, le=5242880),
+    component: Optional[str] = Query(None),
+    command_id: Optional[str] = Query(None),
+    client_order_id: Optional[str] = Query(None),
+    venue_order_id: Optional[str] = Query(None),
+    position_id: Optional[str] = Query(None),
+    instrument_id: Optional[str] = Query(None),
+    level: Optional[str] = Query(None),
+    contains: Optional[str] = Query(None),
+    sid: str = Depends(_check_strategy_exists_local),
+):
+    filters = {
+        key: value for key, value in {
+            "component": component,
+            "command_id": command_id,
+            "client_order_id": client_order_id,
+            "venue_order_id": venue_order_id,
+            "position_id": position_id,
+            "instrument_id": instrument_id,
+            "level": level,
+            "contains": contains,
+        }.items()
+        if value
+    }
+    unknown_filters = sorted(set(filters) - set(_CORE_LOG_FILTER_KEYS))
+    if unknown_filters:
+        raise HTTPException(422, f"Invalid core log filters: {unknown_filters}")
+
+    log_dir = _resolve_core_log_dir(sid)
+    rows = _read_core_json_logs(
+        log_dir,
+        limit=limit,
+        max_bytes=max_bytes,
+        filters=filters,
+    )
+    return {
+        "logs": rows,
+        "log_count": len(rows),
+        "log_dir": str(log_dir),
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────

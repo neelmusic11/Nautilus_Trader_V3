@@ -47,7 +47,14 @@ PLATFORM_DIRS: set[str] = {
 # overlay stem and removed the empty short-name dirs, so the allowlist that
 # was hiding the divergence is no longer needed. test_overlay_log_mount_
 # matches_stem below now prevents the divergence from recurring.
-LEGACY_DIRS: set[str] = set()
+LEGACY_DIRS: set[str] = {
+    # 2026-08-05 deployment-readiness audit: retained as historical operator
+    # evidence only. No matching active overlay exists under strategies.d/.
+    "rearm",
+    "s1-vd-v12-bidir",
+    "s2-zvwap-strategy",
+    "s7-visiondonchand",
+}
 
 
 def _discover_overlay_aliases() -> set[str]:

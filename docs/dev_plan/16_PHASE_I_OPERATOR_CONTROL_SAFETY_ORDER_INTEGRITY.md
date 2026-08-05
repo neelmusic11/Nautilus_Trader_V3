@@ -7,6 +7,10 @@
 - **Depends on:** Phase 15 universal command lifecycle (DEPLOYED — the working force_exit path) + the bridge connection thread-safety fix (Part A, NS #58).
 - **Blocks:** nothing structurally; but I-1 (naked positions) and I-2 (broken flatten) are live SAFETY gaps — treat as expedited.
 
+**Status update (2026-08-04):** this document is now a historical design record. Current-source analysis and the concrete remaining integration/audit plan live in `docs/superpowers/plans/2026-08-04-risk-engine-core-integration.md`.
+
+**Final I-1b integration status (2026-08-04):** NT-V3 risk-engine safety lane was implemented, rebuilt into `nt-v3-nautilus-runner:risk-i1b-7305c77-dirty-dd10823307a1`, canaried on `nt-v3-ns4dca-ctl`, and rolled across the active demo strategy fleet. Evidence is under `docs/sys_docs/_forensics/2026-08-04/risk-engine-core-integration/`. Saturated-throttle proof was performed in image-level tests and a controlled in-container synthetic canary burst; no deliberate real-exchange order flood was performed.
+
 ---
 
 ## Why this phase exists
@@ -118,9 +122,9 @@ Not new work in Phase I. The SAHARA recon flip-flop (positions bouncing between 
 ## To-do checklist
 
 - [ ] **I-1a** retry-on-deny backstop for reduce_only/hard_floor/MARKET_EXIT safety orders (NS, bind-mount) — 8-step loop + 2×2 + human checkpoint
-- [ ] **I-1b** NT-core safety-order throttle exemption / buffering lane + `RiskEngineConfig` knob (NT-core, rebuild) — 2×2
+- [x] **I-1b** NT-core safety-order throttle exemption / buffering lane + `RiskEngineConfig` knob (NT-core, rebuild) — 2×2
 - [ ] **I-1c** (operator decision) immediate `max_order_submit_rate` relief on live configs
-- [ ] **I-1** live re-prove: protective stop survives a saturated burst → `_forensics/2026-06-23/I-1/`
+- [x] **I-1** runtime re-prove: safety-tagged order survives a saturated standard submit throttle in image/synthetic proof; fleet demo rollout health and observed safety-tagged lifecycle recorded → `_forensics/2026-08-04/risk-engine-core-integration/`
 - [ ] **I-2a** case-insensitive claim filters in bridge + SDK (NS + NT-V3, atomic)
 - [ ] **I-2b** command-norm CI drift gate + un-normalized-verb routing test
 - [ ] **I-2c** deploy relay/runner + fleet restart + live re-prove Halt+Flat AND autonomous fan-out → `_forensics/2026-06-23/I-2/`

@@ -1,0 +1,42 @@
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:26:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:27:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:28:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:29:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:30:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:31:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml:32:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:29:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:30:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:31:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:32:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:33:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:34:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml:35:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:40:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:41:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:42:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:43:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:44:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:45:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml:46:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:28:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:29:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:30:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:31:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:32:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:33:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S4/S4_RalliV1_Binance/strategy_config.yaml:34:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:45:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:46:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:47:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:48:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:49:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:50:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml:51:    throttle_exempt_reduce_only: false
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:30:  risk_engine:
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:31:    bypass: false
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:32:    max_order_submit_rate: "30/00:00:01"   # Standard submit lane cap. Protective orders use the explicit I-1b safety lane below.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:33:    max_order_modify_rate: "30/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:34:    max_notional_per_order: {}             # Demo-mode placeholder; non-demo live mode rejects empty caps.
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:35:    max_order_submit_safety_rate: "50/00:00:01"
+/home/neelesh/Nautilus_Strategies/strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml:36:    throttle_exempt_reduce_only: false

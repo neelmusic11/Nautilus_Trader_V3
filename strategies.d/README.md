@@ -88,6 +88,34 @@ services:
     read_only: true
 ```
 
+### Nautilus core logs
+
+Every strategy overlay must keep `./logs/<strategy>:/app/logs:rw`. Strategy
+YAML should write Nautilus core logs under `/app/logs/nautilus` so the host path
+is predictable:
+
+```yaml
+nt:
+  logging:
+    log_level: INFO
+    log_level_file: DEBUG
+    log_file_format: json
+    log_directory: /app/logs/nautilus
+    log_file_name: my_btc_long
+    log_file_max_size: 104857600
+    log_file_max_backup_count: 10
+    log_colors: false
+    log_component_levels:
+      RiskEngine: INFO
+      ExecEngine: INFO
+      Portfolio: INFO
+      DataEngine: WARNING
+      NUIBridgeActor: INFO
+```
+
+This keeps Docker stdout readable while preserving structured JSONL core logs
+for risk, execution, portfolio, and bridge trace audits.
+
 ### PG access from strategy code
 
 The overlay's `./nui/sdk:/app/sdk:ro` mount + `POSTGRES_DSN_FILE` env var

@@ -32,7 +32,7 @@ def _write_ns_config(tmp_path: Path, alias: str, strategy_id: str) -> Path:
     return tmp_path
 
 # A real production config that passes all 6 checks (relative to <NS>/strategies).
-_GOOD_CONFIG = "S2/S2_ZvwapStrategy_Binance/strategy_config.yaml"
+_GOOD_CONFIG = "S3/S3_MacheteV8b_Binance/strategy_config.yaml"
 # A unique throwaway overlay/service name for integration tests.
 _TEST_NAME = "zztest-deploy"
 
@@ -142,7 +142,7 @@ def test_deploy_missing_config_exits_2(capsys):
 def test_deploy_happy_path_generates_validated_overlay(capsys, cleanup_overlay):
     cleanup_overlay.append(_TEST_NAME)
     rc = main([
-        "strategy", "deploy", "s2test",
+        "strategy", "deploy", "s3test",
         "--config", _GOOD_CONFIG, "--name", _TEST_NAME,
     ])
     out = capsys.readouterr().out
@@ -153,7 +153,7 @@ def test_deploy_happy_path_generates_validated_overlay(capsys, cleanup_overlay):
     overlay_text = overlay.read_text()
     assert "REPLACE_ME" not in overlay_text
     # N2: the env strategy_id is quoted (avoids YAML type-coercion).
-    assert 'NAUTILUS_UI_STRATEGY_ID: "s2_zvwap_binance_nt"' in overlay_text
+    assert 'NAUTILUS_UI_STRATEGY_ID: "s3_machete_v8b_binance_nt"' in overlay_text
     # All 6 checks ran and passed; the restart command is printed (not run).
     assert "All 6 checks passed" in out
     assert f"fleet-restart.sh nt-v3-{_TEST_NAME} --recreate --rate-aware" in out
@@ -219,7 +219,7 @@ def test_deploy_rejects_strategy_id_with_newline(tmp_path, capsys, cleanup_overl
 def test_deploy_rejects_unsafe_name_traversal(capsys):
     """--name with path traversal is rejected; no file escapes strategies.d/."""
     rc = main([
-        "strategy", "deploy", "s2test",
+        "strategy", "deploy", "s3test",
         "--config", _GOOD_CONFIG, "--name", "../zztest-escape",
     ])
     err = capsys.readouterr().err
@@ -231,7 +231,7 @@ def test_deploy_rejects_unsafe_name_traversal(capsys):
 
 def test_deploy_rejects_name_with_yaml_chars(capsys):
     rc = main([
-        "strategy", "deploy", "s2test",
+        "strategy", "deploy", "s3test",
         "--config", _GOOD_CONFIG, "--name", "a: b",
     ])
     err = capsys.readouterr().err
@@ -242,7 +242,7 @@ def test_deploy_rejects_name_with_yaml_chars(capsys):
 def test_deploy_rejects_config_traversal(capsys):
     """--config that escapes the strategies tree is rejected (exit 2)."""
     rc = main([
-        "strategy", "deploy", "s2test",
+        "strategy", "deploy", "s3test",
         "--config", "../../.bashrc", "--name", "zztest-cfg",
     ])
     err = capsys.readouterr().err
@@ -295,7 +295,7 @@ def test_deploy_existing_overlay_without_force_exits_1(capsys, cleanup_overlay):
     overlay = NT_V3_ROOT_DEFAULT / "strategies.d" / f"{_TEST_NAME}.yml"
     overlay.write_text("services: {}\n")
     rc = main([
-        "strategy", "deploy", "s2test",
+        "strategy", "deploy", "s3test",
         "--config", _GOOD_CONFIG, "--name", _TEST_NAME,
     ])
     err = capsys.readouterr().err

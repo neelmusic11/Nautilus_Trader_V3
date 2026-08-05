@@ -1,0 +1,8 @@
+Risk Engine Core Integration - Step 1 Evidence
+Captured at: 2026-08-04T17:14:24+04:00
+
+NT-V3 HEAD: 7305c77bf4adb86bfc340cf83d9c4b7ceab04c11
+Nautilus_Strategies HEAD: 077d02cb41d40ee65c2f0b1e2f7dda3c66771b6c
+
+Historical design record statement:
+docs/dev_plan/16_PHASE_I_OPERATOR_CONTROL_SAFETY_ORDER_INTEGRITY.md is a historical design record. The current source includes I-1b safety-lane primitives, but this integration plan is the operational proof and rollout authority.

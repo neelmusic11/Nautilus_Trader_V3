@@ -622,6 +622,45 @@ make logs
 docker logs --tail 200 nt-v3-manager-1
 ```
 
+### Safety-Lane Risk Logs
+
+When investigating protective-order throttling or safety backlog alerts, scan
+strategy logs for both standard and safety-lane signals:
+
+```bash
+rg -n "ORDER_SUBMIT_SAFETY_THROTTLER|MAX_ORDER_SUBMIT_SAFETY_RATE|Safety order-submit lane backlog|MAX_ORDER_SUBMIT_RATE" logs/
+```
+
+Use this to distinguish normal entry throttle drops from safety-order queueing
+or backlog escalation. A `MAX_ORDER_SUBMIT_RATE` denial on an order with the
+`safety` tag is a rollout stop condition.
+
+### Safety-Lane Rollback
+
+If the rebuilt risk-engine image causes safety-denial, backlog, or venue-rate
+symptoms:
+
+```bash
+# 1. Identify the previous known-good image from the rollout evidence.
+rg -n "before_image|after_image|image=" \
+  docs/sys_docs/_forensics/2026-08-04/risk-engine-core-integration/
+
+# 2. Re-point NT_V3_RUNNER_IMAGE to the previous tag and restart affected
+#    strategies one at a time.
+NT_V3_RUNNER_IMAGE=<previous-runner-image> \
+  ./scripts/fleet-restart.sh --rate-aware --recreate <container-name>
+
+# 3. If needed, revert the strategy YAML risk_engine stanza to the prior
+#    recorded config inventory, then restart only affected strategies.
+
+# 4. Confirm rollback removed safety-denial symptoms.
+docker logs --since 30m <container-name> 2>&1 | \
+  rg -n "ORDER_SUBMIT_SAFETY_THROTTLER|MAX_ORDER_SUBMIT_SAFETY_RATE|Safety order-submit lane backlog|MAX_ORDER_SUBMIT_RATE|-1003"
+```
+
+After rollback, query `order_events` for denied/rejected rows with
+`tags` containing `safety` before resuming rollout.
+
 ### Log levels
 
 Set in `docker-compose.yml` environment:
