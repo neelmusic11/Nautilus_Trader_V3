@@ -653,8 +653,8 @@ function AggKpi({ compact = false }) {
 
 
 
-    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated capital from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated capital"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Capital available after PnL and active deployment. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Capital available"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
     React.createElement("div", { className: "kpi", title: "Capital deployed: sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
     React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "Capital deployed",
 
@@ -2463,6 +2463,14 @@ function HealthPage({ onAction }) {
   const sysChipTxt = stopped.length > 0 ? stopped.length + " service(s) stopped" :
   degraded.length > 0 ? degraded.length + " service(s) degraded" :
   "All services reporting";
+  const recoveryStore = NTStore.recovery || {};
+  const strategyTargets = NTStore.recovery && NTStore.recovery.targets || recoveryStore.targets || [];
+  const recoveryOp = recoveryStore.activeOp;
+  const recoveryBusy = recoveryOp && (recoveryOp.status === "queued" || recoveryOp.status === "running");
+  const recoveryStatusCls = (st) => st === "completed" ? "pos" : st === "partial_failed" ? "warn" : st === "failed" ? "neg" : "info";
+  const recoveryRun = (opts) => onAction(Object.assign({}, opts, {
+    effects: opts.effects || ["Backend validates the fixed action id", "Mutating actions take a Redis lease", "Status and sanitized logs stay visible below"]
+  }));
 
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
@@ -2520,6 +2528,82 @@ function HealthPage({ onAction }) {
   )
   )
   ), /*#__PURE__*/
+
+  React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } }, /*#__PURE__*/
+  React.createElement("span", null, "Manual recovery ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, strategyTargets.length, " strategy target", strategyTargets.length === 1 ? "" : "s", " validated by backend")),
+  recoveryBusy && /*#__PURE__*/React.createElement("span", { className: "chip warn", style: { fontSize: 10 } }, "RECOVERY RUNNING")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-grid" }, /*#__PURE__*/
+  React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/React.createElement("h4", null, "Diagnostics"), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "PG health check"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Check candle and funding freshness from PostgreSQL.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: () => recoveryRun({ title: "PG health check", scope: "marketdata PG", severity: "low", description: "Run backend freshness checks for 5m, 1h, 6h, 1d candles and funding_rates.", confirmLabel: "Run check", _recoveryAction: "pg_freshness" }) }, "Check")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Check Redis startup slot"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Inspect fleet:startup:slot TTL without exposing the raw value.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: () => recoveryRun({ title: "Check Redis startup slot", scope: "Redis DB 0 · fleet:startup:slot", severity: "low", description: "Read only key existence, TTL, and stale status for the fleet startup throttle slot.", confirmLabel: "Check slot", _recoveryAction: "redis_startup_slot_status" }) }, "Check")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Clear stale Redis slot"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Delete the startup throttle key only when Redis reports it as stale.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn warn", disabled: recoveryBusy, onClick: () => recoveryRun({ title: "Clear stale Redis slot", scope: "Redis DB 0 · fleet:startup:slot", severity: "med", description: "Delete only the fixed fleet startup slot when it exists without a valid TTL. Active slots are left untouched.", effects: ["Inspect fleet:startup:slot", "Delete only when stale", "No strategy container restart"], confirmLabel: "Clear stale", _recoveryAction: "redis_startup_slot_clear" }) }, "Clear")
+  )
+  ), /*#__PURE__*/
+
+  React.createElement("div", { className: "ctl-card" }, /*#__PURE__*/React.createElement("h4", null, "Fleet recovery"), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Restart updater: startup catch-up"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Restart data updater to trigger its 6h, 1d, and funding startup catch-up.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn warn", disabled: recoveryBusy, onClick: () => recoveryRun({ title: "Restart updater: startup catch-up", scope: "nt-v3-binance-data-updater", severity: "med", description: "Restart the updater container. Its startup script runs catch-up for 6h futures candles, 1d futures candles, and funding rates.", effects: ["docker restart nt-v3-binance-data-updater", "Wait for healthcheck result", "Run PG freshness check after restart"], confirmWord: "RESTART", _recoveryAction: "data_updater_startup_catchup" }) }, "Restart")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Quiet fleet restart"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Clear stale Redis slot, then restart validated strategy containers sequentially.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn warn", disabled: recoveryBusy || !strategyTargets.length, onClick: () => recoveryRun({ title: "Quiet fleet restart", scope: strategyTargets.length + " strategy container(s)", severity: "high", description: "Restart only Docker containers discovered by the nautilus.monitor=true strategy label.", effects: ["Validate strategy targets from backend labels", "Clear stale Redis startup slot before each restart", "Restart one container at a time and wait for health"], confirmWord: "RESTART", _recoveryAction: "fleet_quiet_restart" }) }, "Restart")
+  ), /*#__PURE__*/
+  React.createElement("div", { className: "ctl-row" }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("div", { className: "ctl-t" }, "Restart + reconcile"), /*#__PURE__*/React.createElement("div", { className: "ctl-d" }, "Run quiet fleet restart, then enqueue reconcile_now for all strategies.")), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn neg", disabled: recoveryBusy || !strategyTargets.length, onClick: () => recoveryRun({ title: "Restart + reconcile", scope: strategyTargets.length + " strategy container(s)", severity: "high", description: "Use this after crash recovery when containers need restart and PG/exchange state should be reconciled immediately.", effects: ["Quiet fleet restart sequence", "Queue reconcile_now for every configured strategy", "Return partial_failed if any restart or reconcile enqueue fails"], confirmWord: "RESTART", _recoveryAction: "fleet_restart_reconcile" }) }, "Run")
+  )
+  )
+  ), /*#__PURE__*/
+
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto", marginTop: 12 } }, /*#__PURE__*/
+  React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+  React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy container"), /*#__PURE__*/React.createElement("th", null, "State"), /*#__PURE__*/React.createElement("th", null, "Health"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Recovery actions"))), /*#__PURE__*/
+  React.createElement("tbody", null,
+  strategyTargets.map((c) => /*#__PURE__*/
+  React.createElement("tr", { key: c.name }, /*#__PURE__*/
+  React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, c.name), /*#__PURE__*/
+  React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, c.state || "unknown"), /*#__PURE__*/
+  React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (c.health === "healthy" ? "pos" : c.health === "starting" ? "warn" : c.health === "missing_healthcheck" ? "warn" : "neg"), style: { fontSize: 10 } }, String(c.health || "unknown").toUpperCase())), /*#__PURE__*/
+  React.createElement("td", { className: "r" }, /*#__PURE__*/
+  React.createElement("div", { className: "ibtn-row", style: { justifyContent: "flex-end" } }, /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", onClick: () => {if (window.NTBus) NTBus.showContainerLogs(c.name);} }, "Logs"), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn warn", disabled: recoveryBusy, onClick: () => recoveryRun({ title: "Clean restart", scope: c.name, severity: "high", description: "Clear the stale Redis startup slot when needed, restart this strategy container, and wait for health.", effects: ["Backend revalidates this name against nautilus.monitor=true", "Clear only stale fleet:startup:slot", "docker restart " + c.name, "Wait for healthcheck"], confirmWord: "RESTART", _recoveryAction: "strategy_clean_restart", _container: c.name }) }, "Clean restart"), /*#__PURE__*/
+  React.createElement("button", { className: "ibtn", disabled: recoveryBusy, onClick: () => recoveryRun({ title: "Direct restart", scope: c.name, severity: "high", description: "Restart this validated strategy container without Redis startup-slot cleanup.", effects: ["Backend revalidates this name against nautilus.monitor=true", "docker restart " + c.name, "Wait for healthcheck"], confirmWord: "RESTART", _recoveryAction: "strategy_direct_restart", _container: c.name }) }, "Direct restart")
+  )
+  )
+  )
+  ),
+  strategyTargets.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "4", style: { padding: 22, textAlign: "center", color: "var(--text-3)" } }, "No backend-validated strategy recovery targets are available."))
+  )
+  )
+  ),
+
+  recoveryOp && /*#__PURE__*/
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 12, padding: 12 } }, /*#__PURE__*/
+  React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, justifyContent: "space-between", flexWrap: "wrap" } }, /*#__PURE__*/
+  React.createElement("div", null, /*#__PURE__*/React.createElement("span", { className: "uc dim", style: { fontSize: 10, marginRight: 8 } }, "Recovery operation"), /*#__PURE__*/React.createElement("span", { className: "mono", style: { fontSize: 12 } }, recoveryOp.action_id)), /*#__PURE__*/
+  React.createElement("span", { className: "chip " + recoveryStatusCls(recoveryOp.status), style: { fontSize: 10 } }, String(recoveryOp.status || "unknown").toUpperCase())
+  ),
+  (recoveryOp.error || recoveryOp.logs && recoveryOp.logs.length > 0) && /*#__PURE__*/
+  React.createElement("div", { style: { marginTop: 8, fontSize: 11, lineHeight: 1.7 } },
+  recoveryOp.error && /*#__PURE__*/React.createElement("div", { className: "mono", style: { color: "var(--neg)" } }, recoveryOp.error),
+  (recoveryOp.logs || []).slice(-6).map((l, i) => /*#__PURE__*/
+  React.createElement("div", { key: i, className: "mono dim" }, l.message || l.status || JSON.stringify(l))
+  )
+  )
+
+  ), /*#__PURE__*/
+
 
   React.createElement("div", { className: "sect" }, "Risk engine \xB7 per-strategy limits"), /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
@@ -3047,6 +3131,12 @@ function _dispatchAction(action) {
     }
     if (action._orphanAction === "purge" && Array.isArray(action._orphanIds)) {
       return NTBus.purgeOrphans(action._orphanIds);
+    }
+
+    // ── Manual recovery controls (Health page) ───────────────────────────
+    if (action._recoveryAction) {
+      const payload = action._container ? { container: action._container } : {};
+      return NTBus.runRecoveryAction(action._recoveryAction, payload);
     }
 
     // ── Per-position ──────────────────────────────────────────────────────

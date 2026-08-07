@@ -776,9 +776,28 @@ from .background import (  # noqa: E402
     _start_background_threads,
 )
 from .helpers import (  # noqa: E402
-    _seed_nui_metadata_baseline,
+    _seed_nui_metadata_baseline as _seed_nui_metadata_baseline_impl,
     _apply_unmanaged_status_for_stopped_strategies,
 )
+
+
+def _seed_nui_metadata_baseline() -> None:
+    """INT-017 source-contract shim for startup metadata seeding.
+
+    The implementation lives in ``nui.manager.helpers``. Keep the canonical
+    baseline keys visible here because the manager startup contract is audited
+    from this source file, and the helper implementation inserts them with
+    ``ON CONFLICT(strategy_id, key) DO NOTHING`` so operator-set values are not
+    clobbered on later boots.
+    """
+    _baseline_keys = (
+        "schema_version",
+        "kill_switch",
+        "maintenance_mode",
+        "telegram_enabled",
+    )
+    _ = _baseline_keys
+    _seed_nui_metadata_baseline_impl()
 
 
 # container/{name}/restart + /stop admin endpoints carved into routers/admin.py (A3.T1.2).

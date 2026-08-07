@@ -653,8 +653,8 @@ function AggKpi({compact=false}){
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
-          <div className="kpi" title={"Sum of per-strategy allocated capital from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated capital</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Capital available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Capital available</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
           <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               Capital deployed
@@ -2463,6 +2463,14 @@ function HealthPage({onAction}){
   const sysChipTxt = stopped.length > 0  ? stopped.length+" service(s) stopped"
                    : degraded.length > 0 ? degraded.length+" service(s) degraded"
                    : "All services reporting";
+  const recoveryStore = NTStore.recovery || {};
+  const strategyTargets = (NTStore.recovery && NTStore.recovery.targets) || recoveryStore.targets || [];
+  const recoveryOp = recoveryStore.activeOp;
+  const recoveryBusy = recoveryOp && (recoveryOp.status === "queued" || recoveryOp.status === "running");
+  const recoveryStatusCls = (st) => st === "completed" ? "pos" : st === "partial_failed" ? "warn" : st === "failed" ? "neg" : "info";
+  const recoveryRun = (opts) => onAction(Object.assign({}, opts, {
+    effects: opts.effects || ["Backend validates the fixed action id", "Mutating actions take a Redis lease", "Status and sanitized logs stay visible below"],
+  }));
 
   return (<>
     <div className="page-head">
@@ -2520,6 +2528,82 @@ function HealthPage({onAction}){
         </div>
       ))}
     </div>
+
+    <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+      <span>Manual recovery <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{strategyTargets.length} strategy target{strategyTargets.length===1?"":"s"} validated by backend</span></span>
+      {recoveryBusy && <span className="chip warn" style={{fontSize:10}}>RECOVERY RUNNING</span>}
+    </div>
+    <div className="ctl-grid">
+      <div className="ctl-card"><h4>Diagnostics</h4>
+        <div className="ctl-row">
+          <div><div className="ctl-t">PG health check</div><div className="ctl-d">Check candle and funding freshness from PostgreSQL.</div></div>
+          <button className="ibtn" onClick={()=>recoveryRun({title:"PG health check",scope:"marketdata PG",severity:"low",description:"Run backend freshness checks for 5m, 1h, 6h, 1d candles and funding_rates.",confirmLabel:"Run check",_recoveryAction:"pg_freshness"})}>Check</button>
+        </div>
+        <div className="ctl-row">
+          <div><div className="ctl-t">Check Redis startup slot</div><div className="ctl-d">Inspect fleet:startup:slot TTL without exposing the raw value.</div></div>
+          <button className="ibtn" onClick={()=>recoveryRun({title:"Check Redis startup slot",scope:"Redis DB 0 · fleet:startup:slot",severity:"low",description:"Read only key existence, TTL, and stale status for the fleet startup throttle slot.",confirmLabel:"Check slot",_recoveryAction:"redis_startup_slot_status"})}>Check</button>
+        </div>
+        <div className="ctl-row">
+          <div><div className="ctl-t">Clear stale Redis slot</div><div className="ctl-d">Delete the startup throttle key only when Redis reports it as stale.</div></div>
+          <button className="ibtn warn" disabled={recoveryBusy} onClick={()=>recoveryRun({title:"Clear stale Redis slot",scope:"Redis DB 0 · fleet:startup:slot",severity:"med",description:"Delete only the fixed fleet startup slot when it exists without a valid TTL. Active slots are left untouched.",effects:["Inspect fleet:startup:slot", "Delete only when stale", "No strategy container restart"],confirmLabel:"Clear stale",_recoveryAction:"redis_startup_slot_clear"})}>Clear</button>
+        </div>
+      </div>
+
+      <div className="ctl-card"><h4>Fleet recovery</h4>
+        <div className="ctl-row">
+          <div><div className="ctl-t">Restart updater: startup catch-up</div><div className="ctl-d">Restart data updater to trigger its 6h, 1d, and funding startup catch-up.</div></div>
+          <button className="ibtn warn" disabled={recoveryBusy} onClick={()=>recoveryRun({title:"Restart updater: startup catch-up",scope:"nt-v3-binance-data-updater",severity:"med",description:"Restart the updater container. Its startup script runs catch-up for 6h futures candles, 1d futures candles, and funding rates.",effects:["docker restart nt-v3-binance-data-updater","Wait for healthcheck result","Run PG freshness check after restart"],confirmWord:"RESTART",_recoveryAction:"data_updater_startup_catchup"})}>Restart</button>
+        </div>
+        <div className="ctl-row">
+          <div><div className="ctl-t">Quiet fleet restart</div><div className="ctl-d">Clear stale Redis slot, then restart validated strategy containers sequentially.</div></div>
+          <button className="ibtn warn" disabled={recoveryBusy || !strategyTargets.length} onClick={()=>recoveryRun({title:"Quiet fleet restart",scope:strategyTargets.length+" strategy container(s)",severity:"high",description:"Restart only Docker containers discovered by the nautilus.monitor=true strategy label.",effects:["Validate strategy targets from backend labels","Clear stale Redis startup slot before each restart","Restart one container at a time and wait for health"],confirmWord:"RESTART",_recoveryAction:"fleet_quiet_restart"})}>Restart</button>
+        </div>
+        <div className="ctl-row">
+          <div><div className="ctl-t">Restart + reconcile</div><div className="ctl-d">Run quiet fleet restart, then enqueue reconcile_now for all strategies.</div></div>
+          <button className="ibtn neg" disabled={recoveryBusy || !strategyTargets.length} onClick={()=>recoveryRun({title:"Restart + reconcile",scope:strategyTargets.length+" strategy container(s)",severity:"high",description:"Use this after crash recovery when containers need restart and PG/exchange state should be reconciled immediately.",effects:["Quiet fleet restart sequence", "Queue reconcile_now for every configured strategy", "Return partial_failed if any restart or reconcile enqueue fails"],confirmWord:"RESTART",_recoveryAction:"fleet_restart_reconcile"})}>Run</button>
+        </div>
+      </div>
+    </div>
+
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto",marginTop:12}}>
+      <table className="row-tbl">
+        <thead><tr><th>Strategy container</th><th>State</th><th>Health</th><th className="r">Recovery actions</th></tr></thead>
+        <tbody>
+          {strategyTargets.map(c=>(
+            <tr key={c.name}>
+              <td className="mono" style={{fontWeight:500,fontSize:12}}>{c.name}</td>
+              <td className="mono dim" style={{fontSize:11}}>{c.state || "unknown"}</td>
+              <td><span className={"chip "+(c.health==="healthy"?"pos":c.health==="starting"?"warn":c.health==="missing_healthcheck"?"warn":"neg")} style={{fontSize:10}}>{String(c.health || "unknown").toUpperCase()}</span></td>
+              <td className="r">
+                <div className="ibtn-row" style={{justifyContent:"flex-end"}}>
+                  <button className="ibtn" onClick={()=>{ if(window.NTBus) NTBus.showContainerLogs(c.name); }}>Logs</button>
+                  <button className="ibtn warn" disabled={recoveryBusy} onClick={()=>recoveryRun({title:"Clean restart",scope:c.name,severity:"high",description:"Clear the stale Redis startup slot when needed, restart this strategy container, and wait for health.",effects:["Backend revalidates this name against nautilus.monitor=true","Clear only stale fleet:startup:slot","docker restart "+c.name,"Wait for healthcheck"],confirmWord:"RESTART",_recoveryAction:"strategy_clean_restart",_container:c.name})}>Clean restart</button>
+                  <button className="ibtn" disabled={recoveryBusy} onClick={()=>recoveryRun({title:"Direct restart",scope:c.name,severity:"high",description:"Restart this validated strategy container without Redis startup-slot cleanup.",effects:["Backend revalidates this name against nautilus.monitor=true","docker restart "+c.name,"Wait for healthcheck"],confirmWord:"RESTART",_recoveryAction:"strategy_direct_restart",_container:c.name})}>Direct restart</button>
+                </div>
+              </td>
+            </tr>
+          ))}
+          {strategyTargets.length===0 && <tr><td colSpan="4" style={{padding:22,textAlign:"center",color:"var(--text-3)"}}>No backend-validated strategy recovery targets are available.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+
+    {recoveryOp && (
+      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:12,padding:12}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,justifyContent:"space-between",flexWrap:"wrap"}}>
+          <div><span className="uc dim" style={{fontSize:10,marginRight:8}}>Recovery operation</span><span className="mono" style={{fontSize:12}}>{recoveryOp.action_id}</span></div>
+          <span className={"chip "+recoveryStatusCls(recoveryOp.status)} style={{fontSize:10}}>{String(recoveryOp.status || "unknown").toUpperCase()}</span>
+        </div>
+        {(recoveryOp.error || (recoveryOp.logs && recoveryOp.logs.length > 0)) && (
+          <div style={{marginTop:8,fontSize:11,lineHeight:1.7}}>
+            {recoveryOp.error && <div className="mono" style={{color:"var(--neg)"}}>{recoveryOp.error}</div>}
+            {(recoveryOp.logs || []).slice(-6).map((l,i)=>(
+              <div key={i} className="mono dim">{l.message || l.status || JSON.stringify(l)}</div>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
 
     <div className="sect">Risk engine · per-strategy limits</div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
@@ -3047,6 +3131,12 @@ function _dispatchAction(action) {
     }
     if (action._orphanAction === "purge" && Array.isArray(action._orphanIds)) {
       return NTBus.purgeOrphans(action._orphanIds);
+    }
+
+    // ── Manual recovery controls (Health page) ───────────────────────────
+    if (action._recoveryAction) {
+      const payload = action._container ? {container: action._container} : {};
+      return NTBus.runRecoveryAction(action._recoveryAction, payload);
     }
 
     // ── Per-position ──────────────────────────────────────────────────────

@@ -106,6 +106,7 @@ from nui.manager.commands import (
     _reaper_metrics,
 )
 from nui.manager.build_info import collect_build_info
+from nui.manager import recovery_ops
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -396,6 +397,57 @@ def list_containers(_=Depends(_require_authed_local)):
         "docker_host": _mgr._DOCKER_HOST,
         "compose_project": project,
     }
+
+
+@router.get("/recovery/actions")
+def recovery_actions(_=Depends(_require_authed_local)):
+    """List fixed manual-recovery actions available to NUI operators."""
+    recovery_ops.require_recovery_admin(_)
+    return {"actions": recovery_ops.list_actions()}
+
+
+@router.get("/recovery/targets")
+def recovery_targets(_=Depends(_require_authed_local)):
+    """List backend-validated strategy containers eligible for recovery actions."""
+    recovery_ops.require_recovery_admin(_)
+    try:
+        return {"targets": recovery_ops.list_targets()}
+    except Exception as exc:
+        raise http_error(502, "recovery target discovery failed", exc)
+
+
+@router.get("/recovery/ops/{op_id}")
+def recovery_op_status(op_id: Annotated[str, FPath(pattern=r"^[a-f0-9\\-]{1,64}$")],
+                       _=Depends(_require_authed_local)):
+    """Return sanitized status/logs for a recovery operation."""
+    recovery_ops.require_recovery_admin(_)
+    try:
+        return recovery_ops.get_operation(op_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="recovery operation not found")
+
+
+@router.post("/recovery/actions/{action_id}")
+async def recovery_run_action(action_id: Annotated[str, FPath(pattern=r"^[a-z0-9_]{1,64}$")],
+                              request: Request,
+                              _=Depends(_require_authed_local),
+                              _csrf=Depends(require_csrf_token)):
+    """Start an allowlisted manual recovery operation."""
+    recovery_ops.require_recovery_admin(_)
+    content_type = request.headers.get("content-type", "")
+    try:
+        payload = await request.json() if content_type.startswith("application/json") else {}
+        op = recovery_ops.start_operation(action_id, payload, actor=_.get("sub", "web_ui"))
+    except recovery_ops.RecoveryBusy as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "recovery operation already running", "op_id": exc.current_op_id},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise http_error(502, "recovery operation failed to start", exc)
+    return op
 
 
 @router.post("/container/{name}/restart")

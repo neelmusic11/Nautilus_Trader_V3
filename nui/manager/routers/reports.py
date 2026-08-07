@@ -927,15 +927,26 @@ def get_open_order_reconciliation_report(
                 )
                 rows = [dict(r) for r in cur.fetchall()]
         summary = None
+        report_health = None
         orders = []
         for row in rows:
             if row.get("created_at") is not None and hasattr(row["created_at"], "isoformat"):
                 row["created_at"] = row["created_at"].isoformat()
             if row.get("action_type") == "OPEN_ORDER_RECONCILE_SUMMARY":
                 summary = row.get("binance_state")
+                nt_state = row.get("nt_state") if isinstance(row.get("nt_state"), dict) else {}
+                report_health = nt_state.get("report_health") if isinstance(nt_state, dict) else None
+                if report_health and isinstance(summary, dict):
+                    summary = {**summary, "report_health": report_health}
             else:
                 orders.append(row)
-        return {"cycle_id": selected_cycle, "summary": summary, "orders": orders, "count": len(orders)}
+        return {
+            "cycle_id": selected_cycle,
+            "summary": summary,
+            "report_health": report_health,
+            "orders": orders,
+            "count": len(orders),
+        }
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] open-order reconciliation query failed: {exc}")
         raise HTTPException(status_code=500, detail="Open-order reconciliation report failed")

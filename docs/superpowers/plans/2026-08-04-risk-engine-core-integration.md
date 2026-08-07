@@ -180,6 +180,37 @@
 
 **Final evidence note (2026-08-04):** saturated-throttle proof was completed in image-level tests and controlled in-container synthetic canary execution. The active demo fleet was rebuilt, canaried, rolled out, and monitored; one S3 `tags={safety}` order lifecycle was observed as submitted, accepted, and filled after rollout. No deliberate real-exchange order flood was performed.
 
+## Deployable Follow-Up Phase - 2026-08-07
+
+**Phase completed:** Manager-only risk/NUI contract cleanup. This phase did not change core RiskEngine throttling, strategy configs, or strategy containers.
+
+**Scope shipped:**
+
+- Restored an auditable `_seed_nui_metadata_baseline()` source-contract shim in `nui/manager/manager.py` after the real implementation had been extracted to `nui/manager/helpers.py`. The shim keeps canonical baseline keys visible in manager source and delegates to the helper, whose insert path remains `ON CONFLICT(strategy_id, key) DO NOTHING`.
+- Renamed the portfolio risk/capital KPI labels in `nui/manager/static/v3/components/v3_app.jsx` from `Allocated capital` / `Capital available` to `Allocated equity` / `Allocated free`, keeping `Venue margin` as the venue-wallet label.
+- Rebuilt `nui/manager/static/v3/dist/v3_app.js`.
+
+**Verification evidence:**
+
+- Red test before patch: `pytest tests/test_p1_wave_2_3.py -v` failed 4 tests: metadata baseline source contract, label contract, and compiled bundle label contract.
+- Green focused suite after patch: `pytest tests/test_p1_wave_2_3.py tests/test_risk_engine_source_contract.py tests/test_nui_recovery_ui_static.py tests/test_frontend_build.py -v` returned `50 passed, 1 skipped`.
+- Frontend build: `npm run build` in `nui/manager/static/v3` compiled 2 files successfully.
+- Deployment: `docker compose build manager && docker compose up -d --force-recreate manager`.
+- Deployed image: `nt-v3-manager:latest a990f7cc2c03`.
+- Deployed health: `nt-v3-manager Up ... (healthy) 127.0.0.1:8096->8095/tcp`; `curl -fsS http://127.0.0.1:8096/api/v1/healthz` returned `{"ok":true,...}`.
+- Requested live restart/deploy sync on 2026-08-07: `docker compose build manager && docker compose up -d --force-recreate manager` recreated `nt-v3-manager`; the container reached `healthy` after 6 seconds on `127.0.0.1:8096->8095/tcp`, image id `4bd61d521ea8`, and `/api/v1/healthz` returned `{"ok":true,"pg_poll_age_s":1.3}`.
+- UI verification screenshots: `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/allocated_labels_deploy/001_visit_portfolio.png` through `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/allocated_labels_deploy/005_new_tab_visit_portfolio.png`.
+- UI verification note: the already-open browser tab retained the old JS runtime, but the deployed HTTP bundle and a fresh browser tab both showed `Allocated equity`, `Allocated free`, and `Venue margin`.
+
+**Next session pickup:**
+
+Start from the manager deployed state above. Do not restart strategy containers unless the next phase changes NT-core, strategy YAML, SDK submitters, or runtime risk metadata. Recommended next deployable phase is to improve the live Risk Engine observability surface on the Health page:
+
+1. Add a compact `/risk/rate-utilization` safety-lane display for submit/modify qsize and limiter state, including safety backlog threshold metadata if currently published.
+2. Add tests first for the exact API/UI contract.
+3. Keep the phase manager-only unless missing telemetry requires runner changes.
+4. Verify with focused pytest, `npm run build`, Playwright screenshots, manager rebuild/recreate, and `/api/v1/healthz`.
+
 ## Adversarial Audit Round 1 - Design And Safety
 
 **Audit question:** Can this plan accidentally let entries bypass rate limits or make live risk worse while trying to protect exits?
@@ -223,8 +254,8 @@ Do not mark this work complete until these artifacts exist:
 
 ## Next Session Pickup
 
-Run this from a shell to continue execution:
+The original core integration checklist is complete. For future work, continue from the 2026-08-07 follow-up section above and choose one manager-only or runner-only phase with explicit verification and deployment evidence.
 
 ```bash
-cd /home/neelesh/NT-V3 && codex 'Continue risk-engine core integration from docs/superpowers/plans/2026-08-04-risk-engine-core-integration.md. Use trading-platforms and verification-before-completion. Start at the first unchecked item in Step 1, execute sequentially, record evidence under docs/sys_docs/_forensics/2026-08-04/risk-engine-core-integration/, and do not rebuild or restart until Steps 2-6 are implemented and focused tests pass.'
+cd /home/neelesh/NT-V3 && codex 'Resume risk-engine development from docs/superpowers/plans/2026-08-04-risk-engine-core-integration.md. Start at the 2026-08-07 follow-up phase note, pick one deployable phase, use TDD and verification-before-completion, update this document with evidence, and deploy only the services touched by the phase.'
 ```

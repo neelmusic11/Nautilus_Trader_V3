@@ -128,6 +128,7 @@ window.NTStore = {
 
   // ── Operator controls ─────────────────────────────────────────────────
   manager: { killSwitch: false, staleHeartbeats: [] },
+  recovery: { actions: [], targets: [], activeOp: null, lastOps: [] },
 
   // ── Session + metadata ────────────────────────────────────────────────
   session: {
@@ -1667,6 +1668,79 @@ window.NTStore = {
         .then(function () { _toast("Container stop", name + " stopped", "warn"); fetchAllData(); });
     },
 
+    // ── Manual recovery actions ─────────────────────────────────────────
+    listRecoveryActions: function () {
+      return apiFetch("/api/v1/admin/recovery/actions")
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.actions = (d && d.actions) || [];
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d || {actions: []};
+        });
+    },
+    listRecoveryTargets: function () {
+      return apiFetch("/api/v1/admin/recovery/targets")
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.targets = (d && d.targets) || [];
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d || {targets: []};
+        });
+    },
+    getRecoveryOp: function (opId) {
+      return apiFetch("/api/v1/admin/recovery/ops/" + encodeURIComponent(opId))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.activeOp = d;
+          window.NTStore.recovery.lastOps = [d].concat(window.NTStore.recovery.lastOps || [])
+            .filter(function (op, idx, arr) {
+              return op && op.op_id && arr.findIndex(function (x) { return x && x.op_id === op.op_id; }) === idx;
+            }).slice(0, 8);
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d;
+        });
+    },
+    pollRecoveryOp: function (opId) {
+      if (!opId) return Promise.resolve(null);
+      return NTBus.getRecoveryOp(opId).then(function (op) {
+        var status = String((op && op.status) || "");
+        if (status === "queued" || status === "running") {
+          return new Promise(function (resolve) {
+            setTimeout(function () { resolve(NTBus.pollRecoveryOp(opId)); }, 2000);
+          });
+        }
+        if (status === "completed") {
+          _toast("Recovery completed", op.action_id || opId, "info", 7000);
+          fetchAllData();
+        } else if (status === "partial_failed") {
+          _toast("Recovery partially failed", op.action_id || opId, "warn", 9000);
+          fetchAllData();
+        } else if (status === "failed") {
+          _toast("Recovery failed", (op && op.error) || opId, "neg", 10000);
+        }
+        return op;
+      });
+    },
+    runRecoveryAction: function (actionId, payload) {
+      return apiFetch("/api/v1/admin/recovery/actions/" + encodeURIComponent(actionId), {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload || {}),
+        timeout: 60000,
+      }).then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.activeOp = d;
+          window.NTStore.recovery.lastOps = [d].concat(window.NTStore.recovery.lastOps || []).slice(0, 8);
+          _toast("Recovery started", actionId, "warn", 7000);
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return NTBus.pollRecoveryOp(d.op_id);
+        });
+    },
+
     // ── Admin / system ────────────────────────────────────────────────────
     clearStaleHeartbeats: function () {
       return apiFetch("/api/v1/admin/heartbeats/clear", {method: "POST"})
@@ -2020,6 +2094,19 @@ window.NTStore = {
             };
           });
         }).catch(function (e) { console.warn("[NTData] datafeeds:", e.message); }),
+
+      // ── Manual recovery actions/targets (allowlisted backend controls) ─
+      apiFetch("/api/v1/admin/recovery/actions").then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.actions = (d && d.actions) || [];
+        }).catch(function (e) { console.warn("[NTData] recovery/actions:", e.message); }),
+
+      apiFetch("/api/v1/admin/recovery/targets").then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.recovery = window.NTStore.recovery || {};
+          window.NTStore.recovery.targets = (d && d.targets) || [];
+        }).catch(function (e) { console.warn("[NTData] recovery/targets:", e.message); }),
 
       // ── Data pipeline: SSE clients + topics + PG subscribers ────────
       apiFetch("/api/v1/admin/sse_clients").then(function (r) { return r.json(); })
