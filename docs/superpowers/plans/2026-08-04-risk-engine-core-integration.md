@@ -199,6 +199,7 @@
 - Deployed image: `nt-v3-manager:latest a990f7cc2c03`.
 - Deployed health: `nt-v3-manager Up ... (healthy) 127.0.0.1:8096->8095/tcp`; `curl -fsS http://127.0.0.1:8096/api/v1/healthz` returned `{"ok":true,...}`.
 - Requested live restart/deploy sync on 2026-08-07: `docker compose build manager && docker compose up -d --force-recreate manager` recreated `nt-v3-manager`; the container reached `healthy` after 6 seconds on `127.0.0.1:8096->8095/tcp`, image id `4bd61d521ea8`, and `/api/v1/healthz` returned `{"ok":true,"pg_poll_age_s":1.3}`.
+- GitHub sync on 2026-08-07: committed deployed manager/recovery/risk changes as `97b3472` (`Deploy NUI recovery and risk controls`) and pushed `main` to `origin/main` (`05f5a50..97b3472`).
 - UI verification screenshots: `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/allocated_labels_deploy/001_visit_portfolio.png` through `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/allocated_labels_deploy/005_new_tab_visit_portfolio.png`.
 - UI verification note: the already-open browser tab retained the old JS runtime, but the deployed HTTP bundle and a fresh browser tab both showed `Allocated equity`, `Allocated free`, and `Venue margin`.
 
