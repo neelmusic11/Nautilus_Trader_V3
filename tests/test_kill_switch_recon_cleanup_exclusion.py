@@ -51,20 +51,28 @@ RELAY_DIR = ROOT / "ops" / "telegram-relay"
 if str(RELAY_DIR) not in sys.path:
     sys.path.insert(0, str(RELAY_DIR))
 
+import kill_switch_daemon  # noqa: E402
 import pg_live_trades  # noqa: E402
 
 
 # ── 1. always-on: the denylist + wiring contract ───────────────────────────
 
 
-def test_denylist_holds_exactly_the_two_verified_nonfill_statuses():
-    # These are the ONLY status='closed' writers in the NS bridge
-    # (nui_bridge_actor) that intentionally do not write pnl_usdt. Adding a
-    # status here that DOES carry P&L would blind the breaker to real losses —
-    # the dangerous direction — so the set is deliberately tight and pinned.
+def test_denylist_holds_current_verified_nonfill_statuses():
+    # These are the current status='closed' writers in the NS bridge
+    # (nui_bridge_actor) that intentionally do not write pnl_usdt because they
+    # are reconciliation bookkeeping closes, not realized fills. Adding a status
+    # here that DOES carry P&L would blind the breaker to real losses — the
+    # dangerous direction — so the set stays explicit and pinned.
     assert pg_live_trades._NON_PNL_RECON_CLOSE_STATUSES == (
         "cross_strategy_orphan",
         "cache_says_closed",
+        "cross_strategy_duplicate_owner",
+        "venue_absent_closed",
+    )
+    assert (
+        kill_switch_daemon._NON_PNL_RECON_CLOSE_STATUSES
+        == pg_live_trades._NON_PNL_RECON_CLOSE_STATUSES
     )
 
 
@@ -99,8 +107,11 @@ def test_exclusion_fragment_is_null_conditional():
     # unconditional `NOT IN`.
     assert frag == (
         "NOT (COALESCE(recon_status, '') IN "
-        "('cross_strategy_orphan', 'cache_says_closed') AND pnl_usdt IS NULL)"
+        "('cross_strategy_orphan', 'cache_says_closed', "
+        "'cross_strategy_duplicate_owner', 'venue_absent_closed') "
+        "AND pnl_usdt IS NULL)"
     )
+    assert kill_switch_daemon._EXCLUDE_NON_PNL_RECON_SQL == frag
 
 
 def test_both_breaker_queries_wire_in_the_exclusion():
@@ -170,6 +181,9 @@ INSERT INTO lt_test (strategy_id, status, recon_status, pnl_usdt, exit_ts) VALUE
     -- 2 cache_says_closed, NULL pnl (own position, cache-flat, no fill)
     ('s8', 'closed', 'cache_says_closed',     NULL, now() - interval '6 min'),
     ('s8', 'closed', 'cache_says_closed',     NULL, now() - interval '7 min'),
+    -- 2 current production cleanup statuses (2026-08-07 S3/S8 incident)
+    ('s8', 'closed', 'venue_absent_closed', NULL, now() - interval '7 min 10 sec'),
+    ('s8', 'closed', 'cross_strategy_duplicate_owner', NULL, now() - interval '7 min 20 sec'),
     -- 1 cross_strategy_orphan that DOES carry a real loss (must be KEPT)
     ('s8', 'closed', 'cross_strategy_orphan', -0.22, now() - interval '8 min'),
     -- 4 REAL closes (fill = NULL recon_status, event_closed = writeback)
@@ -215,10 +229,10 @@ def test_exclusion_restores_breaker_coverage_against_real_postgres():
     out = r.stdout
 
     # ── daily-loss ────────────────────────────────────────────────────────
-    # BEFORE: 12 closed / 5 non-NULL -> 58% NULL -> daemon's n_non_null*2 < n_total
-    #         (10 < 12) is TRUE -> SKIP (the bug).
-    assert "DL_BEFORE=12,5,-5.47" in out, out
-    null_ratio_before = (12 - 5) / 12
+    # BEFORE: 14 closed / 5 non-NULL -> 64% NULL -> daemon's n_non_null*2 < n_total
+    #         (10 < 14) is TRUE -> SKIP (the bug).
+    assert "DL_BEFORE=14,5,-5.47" in out, out
+    null_ratio_before = (14 - 5) / 14
     assert null_ratio_before > 0.5  # would trip the >50% skip
     # AFTER: only the 7 NULL-pnl cleanup rows are dropped -> 5 closed / 5 non-NULL
     #        -> 0% NULL -> EVALUATED. The −0.22 cleanup-with-pnl row is KEPT, so

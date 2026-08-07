@@ -88,6 +88,8 @@ LAST_ACTION_KEY = "auto_pause_loss_guard_last_action"
 _NON_PNL_RECON_CLOSE_STATUSES: tuple[str, ...] = (
     "cross_strategy_orphan",
     "cache_says_closed",
+    "cross_strategy_duplicate_owner",
+    "venue_absent_closed",
 )
 _EXCLUDE_NON_PNL_RECON_SQL: str = (
     "NOT (COALESCE(recon_status, '') IN ("

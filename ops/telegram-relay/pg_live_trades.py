@@ -49,6 +49,11 @@ _conn = None
 #     venue account. (bridge: ``cross_strategy_orphan`` close)
 #   * ``cache_says_closed`` — this strategy's own row whose NT cache counterpart
 #     went flat with no captured closing fill. (bridge: ``cache_says_closed``)
+#   * ``cross_strategy_duplicate_owner`` — the shared account has a newer sibling
+#     strategy row for the same symbol/direction, so the stale owner row is closed
+#     without realized P&L.
+#   * ``venue_absent_closed`` — signed broker/venue truth says the position is
+#     absent, so the bridge closes the row as bookkeeping without a fill event.
 #
 # When such a row has NULL ``pnl_usdt`` it carries no P&L signal, yet the
 # breakers were counting it as a "real close with missing P&L data": that
@@ -77,6 +82,8 @@ _conn = None
 _NON_PNL_RECON_CLOSE_STATUSES: tuple[str, ...] = (
     "cross_strategy_orphan",
     "cache_says_closed",
+    "cross_strategy_duplicate_owner",
+    "venue_absent_closed",
 )
 
 # Trusted-literal SQL fragment (constants above are hard-coded, never user input)
