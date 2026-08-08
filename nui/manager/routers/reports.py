@@ -92,14 +92,19 @@ def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = No
     unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
     deployed_expr = "COALESCE(t.capital_deployed, 0)"
     source_expr = "'live_trades_fallback'"
-    trade_where = ""
+    realized_condition = "status <> 'open'"
+    unrealized_condition = "status = 'open'"
+    pnl_7d_condition = "status <> 'open' AND exit_ts >= NOW() - INTERVAL '7 days'"
     if trade_date_override:
-        # Instance-only escape hatch: keep live NT-core deployment/margin, but
-        # display PnL from a specific Dubai-local trade-journal day.
-        trade_where = (
-            "WHERE (COALESCE(exit_ts, created_ts, entry_ts) "
+        # Instance-only escape hatch: keep current deployed capital from open
+        # live_trades, but display PnL from a specific Dubai-local journal day.
+        trade_date_condition = (
+            "(COALESCE(exit_ts, created_ts, entry_ts) "
             f"AT TIME ZONE 'Asia/Dubai')::date = DATE '{trade_date_override}'"
         )
+        realized_condition = f"status <> 'open' AND {trade_date_condition}"
+        unrealized_condition = f"status = 'open' AND {trade_date_condition}"
+        pnl_7d_condition = f"status <> 'open' AND {trade_date_condition}"
         realized_expr = "COALESCE(t.realized_pnl, 0)"
         unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
         source_expr = f"'live_trades_day:{trade_date_override}:Asia/Dubai'"
@@ -120,12 +125,11 @@ def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = No
                     ),
         """
         core_join = "LEFT JOIN latest_core c ON c.strategy_id = s.id"
-        deployed_expr = "COALESCE(c.net_exposure, t.capital_deployed, 0)"
         if not trade_date_override:
             realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
             unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
             source_expr = (
-                "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio' "
+                "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio_pnl_live_trades_deployed' "
                 "ELSE 'live_trades_fallback' END"
             )
 
@@ -143,15 +147,14 @@ def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = No
                                              0
                                          ))
                                 ELSE 0 END) AS capital_deployed,
-                            SUM(CASE WHEN status = 'open'
+                            SUM(CASE WHEN {unrealized_condition}
                                 THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
                                 ELSE 0 END) AS unrealized_pnl,
-                            SUM(CASE WHEN status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
-                            SUM(CASE WHEN status <> 'open'
-                                      AND exit_ts >= NOW() - INTERVAL '7 days'
+                            SUM(CASE WHEN {realized_condition}
+                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
+                            SUM(CASE WHEN {pnl_7d_condition}
                                 THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
                         FROM live_trades
-                        {trade_where}
                         GROUP BY strategy_id
                     )
                     SELECT
