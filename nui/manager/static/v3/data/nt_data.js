@@ -1000,6 +1000,7 @@ window.NTStore = {
   // Merged risk engine limits (risk-status + max-notionals + rate-utilization)
   var _riskLimits   = {};   // sid → {maxNotional, maxPosSize, maxOrdersMin, haltThresh}
   var _riskRateUtil = {};   // sid → {curOrdersMin}
+  var _riskRateRows = [];   // flat rows from /risk/rate-utilization for Health page
 
   // Shared circuit-state mapping — UI contract is {normal|armed|tripped}.
   function _circuitFromState(state) {
@@ -1025,6 +1026,7 @@ window.NTStore = {
         curPosSize:   _num(r.open_positions)    || 0,
         maxOrdersMin: _num(lim.max_orders_min)  || 0,
         curOrdersMin: _num(util.orders_min)     || 0,
+        rateUtil:      util,
         circuit:      _circuitFromState(state),
         haltThresh:   _num(lim.halt_thresh)     || -0.25,
         drawdownPct:  _num(r.drawdown_pct)      || 0,
@@ -1049,7 +1051,49 @@ window.NTStore = {
         detail: String(x.detail || x.reason || ""),
       };
     });
-    return {perStrategy: perStrategy, rejections: rejections};
+    return {perStrategy: perStrategy, rejections: rejections, rateUtilization: _riskRateRows};
+  }
+
+  function _riskRateRowsFromResponse(d) {
+    if (!d) return [];
+    if (Array.isArray(d.utilization)) return d.utilization;
+    if (Array.isArray(d.strategies)) return d.strategies;
+    if (d.strategies && typeof d.strategies === "object") return Object.values(d.strategies || {});
+    return Array.isArray(d) ? d : [];
+  }
+
+  function _applyRiskRateUtilization(d) {
+    _riskRateRows = _riskRateRowsFromResponse(d).map(function (r) {
+      var submit = (r && r.submit) || {};
+      var modify = (r && r.modify) || {};
+      var safety = (r && r.safety_backlog) || {};
+      var sid = r.strategy_id;
+      _riskRateUtil[sid] = {
+        orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || _num(submit.sent_count) || 0,
+        submit_qsize: _num(submit.qsize) || 0,
+        modify_qsize: _num(modify.qsize) || 0,
+        submit_is_limiting: !!submit.is_limiting,
+        modify_is_limiting: !!modify.is_limiting,
+        submit_limit: _num(submit.limit),
+        modify_limit: _num(modify.limit),
+        safety_backlog: safety,
+        max_order_submit_safety_rate: r.max_order_submit_safety_rate,
+      };
+      _riskLimits[sid] = _riskLimits[sid] || {};
+      _riskLimits[sid].max_orders_min = _num(r.max_orders_per_min) || _num(r.max_orders_min) || _num(submit.limit);
+      return {
+        strategy_id: sid,
+        strat: _codeForStrategy(sid),
+        submit: submit,
+        modify: modify,
+        safety_backlog: safety,
+        max_order_submit_safety_rate: r.max_order_submit_safety_rate,
+        ts_calculated: r.ts_calculated,
+      };
+    }).filter(function (r) { return !!r.strategy_id; });
+    if (window.NTStore.riskEngine) {
+      window.NTStore.riskEngine.rateUtilization = _riskRateRows;
+    }
   }
 
   function _transformLocks(locksResp, sid) {
@@ -1919,7 +1963,9 @@ window.NTStore = {
     return Promise.all([
       apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {}; }),
       apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {}; }),
+      apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); }).catch(function () { return {}; }),
     ]).then(function (arr) {
+      _applyRiskRateUtilization(arr[2]);
       window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
       if (window._ntForceUpdate) window._ntForceUpdate();
     }).catch(function () {});
@@ -1978,7 +2024,9 @@ window.NTStore = {
       Promise.all([
         apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {strategies: []}; }),
         apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {rejections: []}; }),
+        apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); }).catch(function () { return {}; }),
       ]).then(function (arr) {
+        _applyRiskRateUtilization(arr[2]);
         window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
       }).catch(function (e) { console.warn("[NTData] risk:", e.message); }),
 
@@ -1993,16 +2041,6 @@ window.NTStore = {
               max_positions: _num(r.max_positions) || _num(r.max_pos_size),
               halt_thresh:   _num(r.halt_drawdown) || _num(r.halt_thresh),
             });
-          });
-        }).catch(function () {}),
-
-      apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); })
-        .then(function (d) {
-          var rows = (d && (d.utilization || d.strategies)) || (Array.isArray(d) ? d : []);
-          rows.forEach(function (r) {
-            _riskRateUtil[r.strategy_id] = {orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || 0};
-            _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
-            _riskLimits[r.strategy_id].max_orders_min = _num(r.max_orders_per_min) || _num(r.max_orders_min);
           });
         }).catch(function () {}),
 

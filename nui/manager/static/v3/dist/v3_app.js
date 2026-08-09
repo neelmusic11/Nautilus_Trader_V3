@@ -2468,6 +2468,7 @@ function HealthPage({ onAction }) {
   const recoveryOp = recoveryStore.activeOp;
   const recoveryBusy = recoveryOp && (recoveryOp.status === "queued" || recoveryOp.status === "running");
   const recoveryStatusCls = (st) => st === "completed" ? "pos" : st === "partial_failed" ? "warn" : st === "failed" ? "neg" : "info";
+  const rateRows = re && re.rateUtilization || [];
   const recoveryRun = (opts) => onAction(Object.assign({}, opts, {
     effects: opts.effects || ["Backend validates the fixed action id", "Mutating actions take a Redis lease", "Status and sanitized logs stay visible below"]
   }));
@@ -2604,6 +2605,37 @@ function HealthPage({ onAction }) {
 
   ), /*#__PURE__*/
 
+
+  React.createElement("div", { className: "sect" }, "Risk engine \xB7 rate utilization"), /*#__PURE__*/
+  React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+  React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+  React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+  React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", null, "Limiter"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Submit queue"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Modify queue"), /*#__PURE__*/React.createElement("th", null, "Safety backlog"), /*#__PURE__*/React.createElement("th", null, "Safety lane")
+  )), /*#__PURE__*/
+  React.createElement("tbody", null,
+  rateRows.map((row, i) => {
+    const submit = row.submit || {};
+    const modify = row.modify || {};
+    const safety = row.safety_backlog || {};
+    const limiting = !!(submit.is_limiting || modify.is_limiting);
+    const backlogTxt = safety.max_threshold != null ?
+    (safety.warning_threshold ?? "—") + " / " + (safety.critical_threshold ?? "—") + " / " + safety.max_threshold :
+    "—";
+    return (/*#__PURE__*/
+      React.createElement("tr", { key: row.strategy_id || i }, /*#__PURE__*/
+      React.createElement("td", { className: "mono", style: { fontWeight: 500 } }, row.strat || row.strategy_id), /*#__PURE__*/
+      React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + (limiting ? "warn" : "pos"), style: { fontSize: 10 } }, limiting ? "LIMITING" : "READY")), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, submit.qsize ?? "—", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11 } }, " / ", submit.limit ?? "—")), /*#__PURE__*/
+      React.createElement("td", { className: "r mono" }, modify.qsize ?? "—", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11 } }, " / ", modify.limit ?? "—")), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, backlogTxt), /*#__PURE__*/
+      React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, row.max_order_submit_safety_rate || "—")
+      ));
+
+  }),
+  rateRows.length === 0 && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "6", style: { padding: 22, textAlign: "center", color: "var(--text-3)" } }, "No RiskEngine rate utilization telemetry has been published yet."))
+  )
+  )
+  ), /*#__PURE__*/
 
   React.createElement("div", { className: "sect" }, "Risk engine \xB7 per-strategy limits"), /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
