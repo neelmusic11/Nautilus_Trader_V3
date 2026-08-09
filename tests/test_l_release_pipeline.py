@@ -71,6 +71,50 @@ def test_l1_workflow_builds_and_publishes_nt_core_wheels():
         or "SHA256SUMS.txt" in str(step.get("run", ""))
         for step in publish_steps
     ), "publish-nt-core-wheels must publish SHA256SUMS.txt"
+    release_steps = [
+        step for step in publish_steps
+        if step.get("uses", "").startswith("softprops/action-gh-release")
+    ]
+    assert release_steps[0]["with"].get("overwrite_files") is True
+
+
+def test_l1_workflow_builds_windows_nt_core_wheel():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    jobs = parsed["jobs"]
+
+    assert "build-nt-core-windows-wheel" in jobs
+    windows_job = jobs["build-nt-core-windows-wheel"]
+    assert windows_job["runs-on"] == "windows-latest"
+    assert "prepare" in windows_job["needs"]
+    assert any(
+        step.get("uses", "").startswith("actions/setup-python")
+        for step in windows_job["steps"]
+    ), "Windows wheel job must install the target CPython runtime"
+    assert any(
+        "win_amd64" in str(step.get("run", ""))
+        or "windows-amd64" in str(step.get("with", {}))
+        for step in windows_job["steps"]
+    ), "Windows wheel job must publish a dedicated windows-amd64 artifact"
+
+
+def test_l1_release_publish_waits_for_all_wheel_jobs():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    publish_needs = parsed["jobs"]["publish-nt-core-wheels"]["needs"]
+
+    assert "build-nt-core-wheels" in publish_needs
+    assert "build-nt-core-windows-wheel" in publish_needs
 
 
 def test_l1_runner_image_uses_release_wheel_mode():
@@ -92,6 +136,24 @@ def test_l1_runner_image_uses_release_wheel_mode():
     build_args = runner.get("build_args", "") or ""
     assert "NT_CORE_BUILD_MODE=release-wheel" in build_args, (
         "Runner must build in release-wheel mode"
+    )
+
+
+def test_l1_manager_image_uses_repo_root_context():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    build_job = parsed["jobs"]["build"]
+    matrix = build_job["strategy"]["matrix"]["image"]
+    manager_entries = [m for m in matrix if m.get("name") == "nt-v3-manager"]
+    assert len(manager_entries) == 1
+    manager = manager_entries[0]
+    assert manager.get("context") == ".", (
+        "Manager Dockerfile copies repo-root paths like nui/ and alembic/"
     )
 
 

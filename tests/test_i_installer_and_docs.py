@@ -18,6 +18,16 @@ def test_per_os_installer_scripts_present():
         assert (REPO_ROOT / "installer" / f).exists(), f"installer/{f} missing"
 
 
+def test_windows_release_wheel_helper_exists_and_verifies_checksums():
+    helper = REPO_ROOT / "scripts" / "install-wheel-from-release.ps1"
+    assert helper.exists(), "Windows no-compile wheel helper missing"
+    text = helper.read_text()
+    assert "win_amd64.whl" in text
+    assert "SHA256SUMS.txt" in text
+    assert "Get-FileHash" in text
+    assert "pip install" in text
+
+
 # ─────────── README ───────────
 
 def test_readme_describes_strategy_plugin_pattern():
@@ -138,3 +148,10 @@ def test_quickstart_warns_vendor_build_disables_reduce_and_reconciliation():
     assert "reduce" in text
     assert "reconciliation" in text
     assert "local nt core build" in text or "local build" in text
+
+
+def test_quickstart_uses_real_repo_url_and_windows_wheel_helper():
+    text = (DOCS_DIR / "QUICKSTART.md").read_text()
+    assert "github.com/neelmusic11/Nautilus_Trader_V3.git" in text
+    assert "github.com/neelmusic11/NT-V3.git" not in text
+    assert "install-wheel-from-release.ps1" in text
