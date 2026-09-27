@@ -29,7 +29,9 @@ from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
 from nautilus_trader.adapters.binance.execution import _mark_reconciliation_reports_failed
+from nautilus_trader.adapters.binance.execution import _merge_reconciliation_report_health
 from nautilus_trader.adapters.binance.execution import _normalize_reconciliation_symbols
+from nautilus_trader.adapters.binance.execution import _ReconciliationReports
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEventType
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesMarginType
@@ -516,6 +518,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
                 start_ms=start_ms,
                 end_ms=end_ms,
             )
+            if hasattr(algo_reports, "report_health"):
+                _merge_reconciliation_report_health(reports, algo_reports)
             reports.extend(algo_reports)
         except (BinanceError, msgspec.DecodeError) as e:
             self._log.warning(f"Cannot generate algo OrderStatusReports: {e}")
@@ -541,14 +545,23 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         self._log.debug(f"Fetched {len(algo_orders)} open algo orders")
 
         # For historical mode, also fetch from allAlgoOrders (limited to 7 days by Binance)
+        affected_errors: dict[str, BaseException] = {}
         if not open_only:
-            for active_symbol in active_symbols:
-                response = await self._futures_http_account.query_all_algo_orders(
-                    symbol=active_symbol,
-                    start_time=start_ms,
-                    end_time=end_ms,
-                    limit=1000,
-                )
+            for active_symbol in sorted(active_symbols):
+                try:
+                    response = await self._futures_http_account.query_all_algo_orders(
+                        symbol=active_symbol,
+                        start_time=start_ms,
+                        end_time=end_ms,
+                        limit=1000,
+                    )
+                except (BinanceError, msgspec.DecodeError) as e:
+                    affected_errors[active_symbol] = e
+                    self._log.warning(
+                        f"Skipping historical algo orders for {active_symbol}: {e}; "
+                        "continuing reconciliation for remaining symbols",
+                    )
+                    continue
                 # Deduplicate - open orders may appear in both endpoints
                 for order in response:
                     if order.algoId not in seen_algo_ids:
@@ -562,7 +575,11 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             if report is not None:
                 reports.append(report)
 
-        return reports
+        return _ReconciliationReports(
+            reports,
+            _normalize_reconciliation_symbols(active_symbols),
+            affected_errors,
+        )
 
     async def _fetch_algo_orders(
         self,

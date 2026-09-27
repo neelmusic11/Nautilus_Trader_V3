@@ -172,6 +172,50 @@ def _mark_reconciliation_reports_failed(
     return reports
 
 
+def _merge_reconciliation_report_health(
+    reports: _ReconciliationReports,
+    additional_reports: _ReconciliationReports,
+) -> _ReconciliationReports:
+    report_health = reports.report_health
+    additional_health = additional_reports.report_health
+    requested_symbols = _normalize_reconciliation_symbols(
+        [*report_health["requested_symbols"], *additional_health["requested_symbols"]],
+    )
+    affected_symbols = _normalize_reconciliation_symbols(
+        [*report_health["affected_symbols"], *additional_health["affected_symbols"]],
+    )
+    exception_types = {
+        exception_type
+        for exception_type in (
+            report_health["exception_type"],
+            additional_health["exception_type"],
+        )
+        if exception_type
+        for exception_type in exception_type.split(", ")
+    }
+    if (
+        report_health["status"] == "FAILED"
+        or additional_health["status"] == "FAILED"
+        or (requested_symbols and set(requested_symbols).issubset(affected_symbols))
+    ):
+        status = "FAILED"
+    elif affected_symbols:
+        status = "PARTIAL"
+    else:
+        status = "OK"
+
+    report_health.update(
+        {
+            "status": status,
+            "coverage": status == "OK",
+            "requested_symbols": requested_symbols,
+            "affected_symbols": affected_symbols,
+            "exception_type": ", ".join(sorted(exception_types)) if exception_types else None,
+        },
+    )
+    return reports
+
+
 class BinanceCommonExecutionClient(LiveExecutionClient):
     """
     Execution client providing common functionality for the Binance exchanges.

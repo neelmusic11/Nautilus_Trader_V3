@@ -664,6 +664,63 @@ class TestBinanceFuturesExecutionClient:
         assert mock_algo_reports.call_args.kwargs["active_symbols"] == {"ETHUSDT"}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("exception", "exception_type"),
+        [
+            (BinanceError(status=429, message="rate limited", headers={}), "BinanceError"),
+            (msgspec.DecodeError("malformed historical algo response"), "DecodeError"),
+        ],
+    )
+    async def test_generate_order_status_reports_keeps_historical_algo_failure_partial(
+        self,
+        mocker,
+        exception,
+        exception_type,
+    ):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({"BTCUSDT", "ETHUSDT"}, [])),
+        )
+        self.exec_client._http_account.query_all_orders = AsyncMock(return_value=[])
+        mocker.patch.object(
+            self.exec_client,
+            "_fetch_algo_orders",
+            new=AsyncMock(return_value=([], set())),
+        )
+
+        async def _query_all_algo_orders(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                raise exception
+            return []
+
+        self.exec_client._futures_http_account.query_all_algo_orders = AsyncMock(
+            side_effect=_query_all_algo_orders,
+        )
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["coverage"] is False
+        assert reports.report_health["requested_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+        assert reports.report_health["exception_type"] == exception_type
+        assert {
+            call.kwargs["symbol"]
+            for call in self.exec_client._futures_http_account.query_all_algo_orders.await_args_list
+        } == {"BTCUSDT", "ETHUSDT"}
+
+    @pytest.mark.asyncio
     async def test_generate_mass_status_blocks_one_failed_report_generator(
         self,
     ):
