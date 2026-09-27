@@ -61,7 +61,7 @@ def test_automated_pause_guard_only_uses_per_strategy_command_writer() -> None:
     src = _src("ops/telegram-relay/kill_switch_daemon.py")
 
     assert "write_command_all_strategies" not in src
-    assert "write_command(\n        breach.strategy_id" in src
+    assert "write_kill_latched_pause(\n        breach.strategy_id" in src
     assert "No systemwide pause/force-exit commands were enqueued" in src
     assert "auto_pause_loss_guard_consec_watermark_trade_id" in src
     assert "auto_pause_loss_guard_daily_watermark_trade_id" in src

@@ -1057,6 +1057,37 @@ def restart_container(name_or_alias: str, timeout: int = 30) -> tuple[bool, str]
     return ok, detail
 
 
+def restart_container_exact(
+    container_id: str,
+    expected_strategy_id: str,
+    timeout: int = 30,
+) -> tuple[bool, str]:
+    """Restart one already-resolved container only if its identity still matches.
+
+    Auto-remediation must not resolve an operator alias twice: a changed container
+    list between lookup and restart could otherwise redirect the action. The
+    Docker ID is the actuation target; its current strategy label is revalidated
+    immediately before the POST.
+    """
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(expected_strategy_id)
+    if not cid or not strategy_id:
+        return False, "Invalid exact container or strategy identity"
+    info = _docker_get(f"/containers/{cid}/json")
+    if not isinstance(info, dict):
+        return False, "Container identity lookup failed"
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
+    if actual_strategy_id != strategy_id:
+        return False, "Container strategy mapping changed; restart blocked"
+    ok, detail = _docker_post(f"/containers/{cid}/restart?t={timeout}")
+    if ok:
+        log.info("[queries] Restarted exact container id=%s strategy=%s", cid, strategy_id)
+    else:
+        log.warning("[queries] Exact restart failed for id=%s strategy=%s: %s", cid, strategy_id, detail)
+    return ok, detail
+
+
 def stop_container(name_or_alias: str, timeout: int = 30) -> tuple[bool, str]:
     cid = _resolve_container_id(name_or_alias)
     if not cid:

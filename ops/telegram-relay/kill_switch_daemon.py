@@ -184,18 +184,26 @@ def get_terminal_killed_state(strategy_id: str) -> TerminalKilledState:
                 dsn, connect_timeout=5, options="-c statement_timeout=10000",
             )
             with conn.cursor() as cur:
-                cur.execute("SELECT status FROM strategies WHERE id=%s", (sid,))
+                cur.execute(
+                    "SELECT state, version FROM strategy_terminal_kill_latch "
+                    "WHERE strategy_id=%s",
+                    (sid,),
+                )
                 row = cur.fetchone()
-            if not isinstance(row, (tuple, list)) or len(row) != 1:
+            if row is None:
+                return TerminalKilledState.NOT_KILLED
+            if not isinstance(row, (tuple, list)) or len(row) != 2:
                 return TerminalKilledState.UNKNOWN
             status = row[0]
-            if not isinstance(status, str) or not status.strip():
+            version = row[1]
+            if (
+                not isinstance(status, str)
+                or status not in (TerminalKilledState.KILLED.value, TerminalKilledState.NOT_KILLED.value)
+                or isinstance(version, bool)
+                or int(version) <= 0
+            ):
                 return TerminalKilledState.UNKNOWN
-            return (
-                TerminalKilledState.KILLED
-                if status.strip().upper() == TerminalKilledState.KILLED.value
-                else TerminalKilledState.NOT_KILLED
-            )
+            return TerminalKilledState(status)
         finally:
             if conn is not None:
                 try:
@@ -560,10 +568,10 @@ def _enqueue_strategy_pause(breach: ThresholdBreach) -> int | None:
         "reason": str(breach),
         "watermark_trade_id": breach.max_trade_id,
     }
-    return _cw.write_command(
+    return _cw.write_kill_latched_pause(
         breach.strategy_id,
-        "pause",
         payload,
+        reason=str(breach),
         source="kill_switch_daemon",
         actor="auto_pause_loss_guard",
     )

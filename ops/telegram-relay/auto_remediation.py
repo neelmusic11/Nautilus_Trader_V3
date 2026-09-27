@@ -273,11 +273,16 @@ def _do_restart(name_or_alias: str, send_fn: Any = None) -> bool:
     state_name = "UNKNOWN"
     try:
         from kill_switch_daemon import TerminalKilledState, get_terminal_killed_state
-        from queries import resolve_container_info, restart_container
+        from queries import resolve_container_info, restart_container_exact
 
         info = resolve_container_info(name_or_alias)
         strategy_id = str(info.get("strategy_id") or "").strip() if isinstance(info, dict) else ""
-        state = get_terminal_killed_state(strategy_id) if strategy_id else TerminalKilledState.UNKNOWN
+        container_id = str(info.get("id") or "").strip() if isinstance(info, dict) else ""
+        state = (
+            get_terminal_killed_state(strategy_id)
+            if strategy_id and container_id
+            else TerminalKilledState.UNKNOWN
+        )
         if state is TerminalKilledState.NOT_KILLED:
             state_name = TerminalKilledState.NOT_KILLED.value
         elif state is TerminalKilledState.KILLED:
@@ -300,7 +305,7 @@ def _do_restart(name_or_alias: str, send_fn: Any = None) -> bool:
         return False
 
     try:
-        ok, detail = restart_container(name_or_alias)
+        ok, detail = restart_container_exact(container_id, strategy_id)
         if ok:
             _state.record_action(name_or_alias)
             log.info(f"[auto_remediation] Restarted {name_or_alias}")

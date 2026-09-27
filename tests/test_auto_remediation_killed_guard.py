@@ -25,7 +25,7 @@ def _auto(monkeypatch, terminal_state, mapping):
     calls = []
     queries = types.ModuleType("queries")
     queries.resolve_container_info = lambda target: mapping
-    queries.restart_container = lambda target: (calls.append(target) or (True, "ok"))
+    queries.restart_container_exact = lambda cid, sid: (calls.append((cid, sid)) or (True, "ok"))
     daemon = types.ModuleType("kill_switch_daemon")
     daemon.TerminalKilledState = TerminalKilledState
     daemon.get_terminal_killed_state = lambda sid: terminal_state
@@ -38,7 +38,7 @@ def _auto(monkeypatch, terminal_state, mapping):
 def test_auto_restart_only_runs_for_explicit_not_killed_state(monkeypatch):
     auto, calls = _auto(
         monkeypatch, TerminalKilledState.KILLED,
-        {"name": "strategy-container", "strategy_id": "strategy_1"},
+        {"name": "strategy-container", "id": "a" * 12, "strategy_id": "strategy_1"},
     )
     messages = []
     assert auto._do_restart("strategy-container", messages.append) is False
@@ -47,14 +47,18 @@ def test_auto_restart_only_runs_for_explicit_not_killed_state(monkeypatch):
 
     auto, calls = _auto(
         monkeypatch, TerminalKilledState.NOT_KILLED,
-        {"name": "strategy-container", "strategy_id": "strategy_1"},
+        {"name": "strategy-container", "id": "a" * 12, "strategy_id": "strategy_1"},
     )
     assert auto._do_restart("strategy-container") is True
-    assert calls == ["strategy-container"]
+    assert calls == [("a" * 12, "strategy_1")]
 
 
 def test_auto_restart_blocks_unknown_mapping_and_notifies_operator(monkeypatch):
-    for mapping in (None, {"name": "strategy-container", "strategy_id": ""}):
+    for mapping in (
+        None,
+        {"name": "strategy-container", "id": "a" * 12, "strategy_id": ""},
+        {"name": "strategy-container", "strategy_id": "strategy_1"},
+    ):
         auto, calls = _auto(monkeypatch, TerminalKilledState.NOT_KILLED, mapping)
         messages = []
         assert auto._do_restart("strategy-container", messages.append) is False

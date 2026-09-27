@@ -90,7 +90,10 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # initdb. Numbered 52 because 50/51 are already taken on main by the two 50_*
 # files + 51_order_events_tags.sql). Apply is operator-gated (sequence after the
 # NS bridge deploy).
-EXPECTED_COUNT = 50
+# 2026-09-27 (P1 terminal latch): +2 → 52. The previously added
+# 53_nt_core_portfolio_projection.sql was not reflected in this frozen gate;
+# 56_terminal_kill_latch.sql adds the explicit restart-authority state store.
+EXPECTED_COUNT = 52
 
 
 def test_init_file_count_matches_expected() -> None:

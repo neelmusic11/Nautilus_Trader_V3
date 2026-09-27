@@ -52,10 +52,10 @@ def _install_db(monkeypatch, *, row=None, connect_error: Exception | None = None
 
 def test_terminal_kill_state_recognizes_killed_and_not_killed(monkeypatch):
     daemon = _daemon()
-    _install_db(monkeypatch, row=("KILLED",))
+    _install_db(monkeypatch, row=("KILLED", 1))
     assert daemon.get_terminal_killed_state("strategy_1") is daemon.TerminalKilledState.KILLED
 
-    _install_db(monkeypatch, row=("running",))
+    _install_db(monkeypatch, row=("NOT_KILLED", 2))
     assert daemon.get_terminal_killed_state("strategy_1") is daemon.TerminalKilledState.NOT_KILLED
 
 
