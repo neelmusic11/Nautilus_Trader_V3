@@ -118,9 +118,11 @@ CREATE INDEX IF NOT EXISTS idx_strategy_terminal_kill_latch_state
 
 -- A strategy runtime must never clear or forge its own terminal latch. The
 -- relay/manager use the trusted trading-ops role; generic strategy_user grants
--- from earlier migrations are explicitly overridden here.
+-- from earlier migrations are explicitly overridden here. SDK boot needs only
+-- a read to fail closed before enabling entries.
 REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
+GRANT SELECT ON strategy_terminal_kill_latch TO strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '3c705aad790af9932fa9bc7c8480d821') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '051ab46c8eaeb4c1e5d43ac34d5aff0d') ON CONFLICT DO NOTHING;

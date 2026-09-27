@@ -52,3 +52,15 @@ def test_terminal_latch_existing_table_rejects_cascade_fk_lookalike() -> None:
 
     assert "c.confdeltype = 'r'" in sql
     assert "confdeltype = 'c'" not in sql
+
+
+def test_strategy_boot_has_latch_select_but_no_latch_mutation_grants() -> None:
+    sql = (ROOT / "postgres" / "init" / "56_terminal_kill_latch.sql").read_text(encoding="utf-8")
+
+    revoke = "REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;"
+    grant = "GRANT SELECT ON strategy_terminal_kill_latch TO strategy_user;"
+    assert revoke in sql
+    assert grant in sql
+    assert sql.index(revoke) < sql.index(grant)
+    for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+        assert f"GRANT {privilege} ON strategy_terminal_kill_latch TO strategy_user;" not in sql
