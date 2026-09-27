@@ -60,7 +60,8 @@ def test_boot_latch_reader_is_secure_definer_and_strategy_user_is_execute_only()
 
     function = "public.read_strategy_terminal_kill_latch_for_boot(TEXT)"
     assert "SECURITY DEFINER" in sql
-    assert "SET search_path = pg_catalog, public" in sql
+    assert "SET search_path = pg_catalog, pg_temp" in sql
+    assert "SET search_path = pg_catalog, public" not in sql
     assert "PERFORM 1\n      FROM public.strategies" in sql
     assert "FROM public.strategy_terminal_kill_latch" in sql
     assert "FOR UPDATE" in sql

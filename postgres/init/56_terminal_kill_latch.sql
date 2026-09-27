@@ -123,7 +123,7 @@ CREATE OR REPLACE FUNCTION public.read_strategy_terminal_kill_latch_for_boot(
 RETURNS TABLE(state TEXT, version BIGINT)
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     PERFORM 1
@@ -156,4 +156,4 @@ GRANT EXECUTE ON FUNCTION public.read_strategy_terminal_kill_latch_for_boot(TEXT
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', 'c4c64776bc72aa5926fc063796c350ae') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', 'f00cccf406dae401f77e99b06a3ba8cd') ON CONFLICT DO NOTHING;
