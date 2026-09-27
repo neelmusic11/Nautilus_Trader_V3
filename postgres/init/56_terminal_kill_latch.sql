@@ -113,16 +113,47 @@ BEGIN
     END IF;
 END $$;
 
+-- Boot runs as strategy_user, which must not receive table mutation rights.
+-- This narrowly scoped definer function holds the same parent-row and latch
+-- locks used by trusted kill writers; row locks remain held by the caller's
+-- transaction until SDK registration commits or rolls back.
+CREATE OR REPLACE FUNCTION public.read_strategy_terminal_kill_latch_for_boot(
+    p_strategy_id TEXT
+)
+RETURNS TABLE(state TEXT, version BIGINT)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    PERFORM 1
+      FROM public.strategies
+     WHERE id = p_strategy_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'strategy % is not registered', p_strategy_id;
+    END IF;
+
+    RETURN QUERY
+    SELECT l.state, l.version
+      FROM public.strategy_terminal_kill_latch AS l
+     WHERE l.strategy_id = p_strategy_id
+     FOR UPDATE;
+END;
+$$;
+
 CREATE INDEX IF NOT EXISTS idx_strategy_terminal_kill_latch_state
     ON strategy_terminal_kill_latch (state, latched_at DESC);
 
 -- A strategy runtime must never clear or forge its own terminal latch. The
 -- relay/manager use the trusted trading-ops role; generic strategy_user grants
--- from earlier migrations are explicitly overridden here. SDK boot needs only
--- a read to fail closed before enabling entries.
+-- from earlier migrations are explicitly overridden here. SDK boot accesses
+-- the fixed SECURITY DEFINER reader only, not the latch table directly.
 REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
-GRANT SELECT ON strategy_terminal_kill_latch TO strategy_user;
+REVOKE ALL ON FUNCTION public.read_strategy_terminal_kill_latch_for_boot(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.read_strategy_terminal_kill_latch_for_boot(TEXT) FROM strategy_user;
+GRANT EXECUTE ON FUNCTION public.read_strategy_terminal_kill_latch_for_boot(TEXT) TO strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '051ab46c8eaeb4c1e5d43ac34d5aff0d') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', 'c4c64776bc72aa5926fc063796c350ae') ON CONFLICT DO NOTHING;

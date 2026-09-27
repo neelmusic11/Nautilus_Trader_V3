@@ -770,16 +770,20 @@ class NautilusUIClient:
     def _terminal_latch_requires_pause(self, conn, *, lock: bool = False) -> bool:
         """Return whether the authoritative terminal latch blocks boot entries.
 
-        The caller owns ``conn`` and, during ``register()``, keeps the parent
-        strategy row lock until the registration transaction commits. A missing
-        latch is the compatible NOT_KILLED state; malformed values fail closed.
-        Database errors deliberately propagate so boot aborts rather than
-        returning an entry-enabled strategy while the kill state is unknown.
+        The caller owns ``conn``. The SECURITY DEFINER reader takes the parent
+        strategy/latch locks under the migration owner's privileges, so the SDK
+        needs no table UPDATE privilege and the locks survive to the caller's
+        registration commit. A missing latch is the compatible NOT_KILLED state;
+        malformed values fail closed. Database errors deliberately propagate so
+        boot aborts rather than returning an entry-enabled strategy while the
+        kill state is unknown.
         """
-        suffix = " FOR UPDATE" if lock else ""
+        # ``lock`` remains a compatible call-site parameter. The database
+        # function always takes both required locks; omitting one would reopen
+        # the boot-vs-kill race for any future caller.
+        del lock
         row = conn.execute(
-            "SELECT state, version FROM strategy_terminal_kill_latch "
-            "WHERE strategy_id=?" + suffix,
+            "SELECT state, version FROM public.read_strategy_terminal_kill_latch_for_boot(?)",
             (self.strategy_id,),
         ).fetchone()
         if row is None:

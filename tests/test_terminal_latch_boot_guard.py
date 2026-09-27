@@ -36,7 +36,7 @@ def test_boot_race_after_docker_restart_fails_closed_when_kill_commits() -> None
 
     assert client._terminal_latch_requires_pause(conn, lock=True) is True
     assert any(
-        "strategy_terminal_kill_latch" in sql and "FOR UPDATE" in sql
+        "read_strategy_terminal_kill_latch_for_boot" in sql
         for sql in conn.sql
     )
 
@@ -54,13 +54,22 @@ def test_terminal_latch_existing_table_rejects_cascade_fk_lookalike() -> None:
     assert "confdeltype = 'c'" not in sql
 
 
-def test_strategy_boot_has_latch_select_but_no_latch_mutation_grants() -> None:
+def test_boot_latch_reader_is_secure_definer_and_strategy_user_is_execute_only() -> None:
     sql = (ROOT / "postgres" / "init" / "56_terminal_kill_latch.sql").read_text(encoding="utf-8")
+    sdk = (ROOT / "nui" / "sdk" / "client.py").read_text(encoding="utf-8")
 
-    revoke = "REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;"
-    grant = "GRANT SELECT ON strategy_terminal_kill_latch TO strategy_user;"
-    assert revoke in sql
-    assert grant in sql
-    assert sql.index(revoke) < sql.index(grant)
+    function = "public.read_strategy_terminal_kill_latch_for_boot(TEXT)"
+    assert "SECURITY DEFINER" in sql
+    assert "SET search_path = pg_catalog, public" in sql
+    assert "PERFORM 1\n      FROM public.strategies" in sql
+    assert "FROM public.strategy_terminal_kill_latch" in sql
+    assert "FOR UPDATE" in sql
+    assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC;" in sql
+    assert f"GRANT EXECUTE ON FUNCTION {function} TO strategy_user;" in sql
+    assert "GRANT SELECT ON strategy_terminal_kill_latch TO strategy_user;" not in sql
+    assert "read_strategy_terminal_kill_latch_for_boot(?)" in sdk
+
+    table_revoke = "REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;"
+    assert table_revoke in sql
     for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
         assert f"GRANT {privilege} ON strategy_terminal_kill_latch TO strategy_user;" not in sql
