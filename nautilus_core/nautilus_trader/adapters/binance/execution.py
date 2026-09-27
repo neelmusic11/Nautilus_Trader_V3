@@ -101,6 +101,46 @@ from nautilus_trader.model.orders import TrailingStopMarketOrder
 from nautilus_trader.model.position import Position
 
 
+def _normalize_reconciliation_symbols(symbols: object) -> list[str]:
+    if not isinstance(symbols, (set, list, tuple)):
+        return []
+
+    return sorted(
+        {
+            symbol.strip().upper()
+            for symbol in symbols
+            if isinstance(symbol, str) and symbol.strip()
+        },
+    )
+
+
+class _ReconciliationReports(list):
+    def __init__(
+        self,
+        reports: list,
+        requested_symbols: list[str],
+        affected_errors: dict[str, BaseException],
+    ) -> None:
+        super().__init__(reports)
+
+        affected_symbols = sorted(affected_errors)
+        if requested_symbols and set(requested_symbols).issubset(affected_errors):
+            status = "FAILED"
+        elif affected_symbols:
+            status = "PARTIAL"
+        else:
+            status = "OK"
+
+        exception_types = sorted({type(error).__name__ for error in affected_errors.values()})
+        self.report_health = {
+            "status": status,
+            "coverage": not affected_symbols,
+            "requested_symbols": requested_symbols,
+            "affected_symbols": affected_symbols,
+            "exception_type": ", ".join(exception_types) if exception_types else None,
+        }
+
+
 class BinanceCommonExecutionClient(LiveExecutionClient):
     """
     Execution client providing common functionality for the Binance exchanges.
@@ -524,12 +564,15 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
     ) -> list[OrderStatusReport]:
         self._log.debug("Requesting OrderStatusReports...")
         self._active_symbols_cache = None
+        requested_symbols: list[str] = []
+        affected_errors: dict[str, BaseException] = {}
 
         try:
             symbol = (
                 command.instrument_id.symbol.value if command.instrument_id is not None else None
             )
             active_symbols, binance_open_orders = await self._build_active_symbols(symbol)
+            requested_symbols = _normalize_reconciliation_symbols(active_symbols)
 
             # Get all orders for those active symbols
             binance_orders: list[BinanceOrder] = []
@@ -537,7 +580,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             if command.open_only:
                 binance_orders = binance_open_orders
             else:
-                for active_symbol in active_symbols:
+                for active_symbol in requested_symbols:
                     # Here we don't pass a `start_time` or `end_time` as order reports appear to go
                     # randomly missing when these are specified. We filter on the Nautilus side below.
                     # Explicitly setting limit to the max lookback of 1000, in the future we should
@@ -547,25 +590,17 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                             symbol=active_symbol,
                             limit=1_000,
                         )
-                    except msgspec.DecodeError as e:
-                        # NT-V3 resilience patch (mirrors generate_fill_reports): a single
-                        # symbol's allOrders query can return a malformed/empty body (Binance
-                        # testnet returns an empty payload that decodes to a null byte ->
-                        # DecodeError). This generator shares the startup reconciliation
-                        # asyncio.gather with generate_fill_reports, so an unguarded DecodeError
-                        # here aborts execution-state reconciliation for the ENTIRE node just the
-                        # same. Skip this symbol's orders and carry on for the remaining symbols;
-                        # the startup gather (generate_mass_status) is also hardened to tolerate a
-                        # whole-generator failure, and continuous reconciliation re-checks orders.
+                    except (BinanceError, msgspec.DecodeError) as e:
+                        affected_errors[active_symbol] = e
                         self._log.warning(
-                            f"Skipping order reports for {active_symbol}: malformed allOrders "
-                            f"response ({e}); continuing reconciliation for remaining symbols",
+                            f"Skipping order reports for {active_symbol}: {e}; "
+                            "continuing reconciliation for remaining symbols",
                         )
                         continue
                     binance_orders.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate OrderStatusReport: {e.message}", e)
-            return []
+            return _ReconciliationReports([], requested_symbols, affected_errors)
 
         start_ms = secs_to_millis(command.start.timestamp()) if command.start is not None else None
         end_ms = secs_to_millis(command.end.timestamp()) if command.end is not None else None
@@ -578,7 +613,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             command.log_receipt_level,
         )
 
-        return reports
+        return _ReconciliationReports(reports, requested_symbols, affected_errors)
 
     def _parse_order_status_reports(
         self,
@@ -611,6 +646,8 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         command: GenerateFillReports,
     ) -> list[FillReport]:
         self._log.debug("Requesting FillReports...")
+        requested_symbols: list[str] = []
+        affected_errors: dict[str, BaseException] = {}
 
         try:
             # Check Binance for all trades on active symbols
@@ -619,9 +656,10 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             )
             active_symbols = self._get_cache_active_symbols()
             active_symbols.update(await self._get_binance_active_position_symbols(symbol))
+            requested_symbols = _normalize_reconciliation_symbols(active_symbols)
             binance_trades: list[BinanceUserTrade] = []
 
-            for symbol in active_symbols:
+            for symbol in requested_symbols:
                 try:
                     response = await self._http_account.query_user_trades(
                         symbol=symbol,
@@ -636,26 +674,17 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                             else None
                         ),
                     )
-                except msgspec.DecodeError as e:
-                    # NT-V3 resilience patch: a single symbol's user-trades query can
-                    # return a malformed/empty body (observed on Binance testnet, which
-                    # may reply with an empty payload that decodes to a null byte ->
-                    # `DecodeError(JSON is malformed: invalid character (byte 0))`).
-                    # Without this guard the DecodeError propagates out of the per-symbol
-                    # loop, through the asyncio.gather in generate_mass_status, and aborts
-                    # execution-state reconciliation for the ENTIRE node ("Execution state
-                    # could not be reconciled") so on_start never runs. One bad symbol must
-                    # not nuke the whole reconciliation: skip this symbol's fills and carry
-                    # on. Positions are still reconciled from the position-status reports.
+                except (BinanceError, msgspec.DecodeError) as e:
+                    affected_errors[symbol] = e
                     self._log.warning(
-                        f"Skipping fill reports for {symbol}: malformed user-trades "
-                        f"response ({e}); continuing reconciliation for remaining symbols",
+                        f"Skipping fill reports for {symbol}: {e}; "
+                        "continuing reconciliation for remaining symbols",
                     )
                     continue
                 binance_trades.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate FillReport: {e.message}", e)
-            return []
+            return _ReconciliationReports([], requested_symbols, affected_errors)
 
         # Parse all Binance trades
         reports: list[FillReport] = []
@@ -678,7 +707,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
 
         self._log_report_receipt(len(reports), "FillReport", LogLevel.INFO)
 
-        return reports
+        return _ReconciliationReports(reports, requested_symbols, affected_errors)
 
     async def generate_position_status_reports(
         self,

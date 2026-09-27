@@ -516,6 +516,16 @@ class LiveExecutionClient(ExecutionClient):
                 else:
                     coalesced.append(result)
 
+            for kind, result in zip(report_kinds, coalesced, strict=True):
+                report_health = getattr(result, "report_health", None)
+                if report_health is not None and report_health.get("status") == "FAILED":
+                    self._log.error(
+                        f"Cannot reconcile execution state: {kind} report coverage failed "
+                        f"for {report_health.get('affected_symbols', [])}",
+                    )
+                    self.reconciliation_active = False
+                    return None
+
             mass_status.add_order_reports(reports=coalesced[0])
             mass_status.add_fill_reports(reports=coalesced[1])
             mass_status.add_position_reports(reports=coalesced[2])

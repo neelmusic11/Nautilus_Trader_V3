@@ -33,6 +33,7 @@ from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFutu
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAlgoOrder
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
+from nautilus_trader.adapters.binance.http.error import BinanceError
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.config import InstrumentProviderConfig
@@ -267,6 +268,91 @@ class TestBinanceFuturesExecutionClient:
         assert self.exec_client._http_account.query_user_trades.await_count == 2
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("exception", "exception_type"),
+        [
+            (BinanceError(status=429, message="rate limited", headers={}), "BinanceError"),
+            (msgspec.DecodeError("malformed user trades response"), "DecodeError"),
+        ],
+    )
+    async def test_generate_fill_reports_marks_full_requested_set_as_failed(
+        self,
+        mocker,
+        exception,
+        exception_type,
+    ):
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={" ethusdt ", "BTCUSDT", "ETHUSDT", ""},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+        self.exec_client._http_account.query_user_trades = AsyncMock(side_effect=exception)
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "FAILED"
+        assert reports.report_health["coverage"] is False
+        assert reports.report_health["requested_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["affected_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["exception_type"] == exception_type
+        assert [
+            call.kwargs["symbol"]
+            for call in self.exec_client._http_account.query_user_trades.await_args_list
+        ] == ["BTCUSDT", "ETHUSDT"]
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_keeps_one_failed_symbol_partial(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT", "BTCUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+
+        async def _query(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                raise msgspec.DecodeError("malformed user trades response")
+            return []
+
+        self.exec_client._http_account.query_user_trades = AsyncMock(side_effect=_query)
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["coverage"] is False
+        assert reports.report_health["requested_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+
+    @pytest.mark.asyncio
     async def test_generate_fill_reports_preserves_good_symbol_when_sibling_malformed(
         self,
         mocker,
@@ -358,6 +444,78 @@ class TestBinanceFuturesExecutionClient:
         # Did not raise; the bad symbol was skipped and both symbols were attempted.
         assert reports == []
         assert self.exec_client._http_account.query_all_orders.await_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("exception", "exception_type"),
+        [
+            (BinanceError(status=429, message="rate limited", headers={}), "BinanceError"),
+            (msgspec.DecodeError("malformed all orders response"), "DecodeError"),
+        ],
+    )
+    async def test_generate_order_status_reports_marks_full_requested_set_as_failed(
+        self,
+        mocker,
+        exception,
+        exception_type,
+    ):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({" ethusdt ", "BTCUSDT", "ETHUSDT", ""}, [])),
+        )
+        self.exec_client._http_account.query_all_orders = AsyncMock(side_effect=exception)
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "FAILED"
+        assert reports.report_health["coverage"] is False
+        assert reports.report_health["requested_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["affected_symbols"] == ["BTCUSDT", "ETHUSDT"]
+        assert reports.report_health["exception_type"] == exception_type
+        assert [
+            call.kwargs["symbol"]
+            for call in self.exec_client._http_account.query_all_orders.await_args_list
+        ] == ["BTCUSDT", "ETHUSDT"]
+
+    @pytest.mark.asyncio
+    async def test_generate_order_status_reports_ignores_invalid_symbols_without_full_failure(
+        self,
+        mocker,
+    ):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({None, "", "   ", 1}, [])),
+        )
+        self.exec_client._http_account.query_all_orders = AsyncMock(return_value=[])
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] != "FAILED"
+        assert reports.report_health["requested_symbols"] == []
+        assert reports.report_health["affected_symbols"] == []
+        self.exec_client._http_account.query_all_orders.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_generate_mass_status_tolerates_one_failed_report_generator(
