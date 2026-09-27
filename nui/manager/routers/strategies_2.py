@@ -92,6 +92,8 @@ from nui.manager.commands import (
 
 router = APIRouter(prefix="/api/v1", tags=["strategies-mutating"])
 
+_REACTIVATION_DURABLE_ACTIONS = frozenset({"RESUME_ENTRIES", "RESET_CIRCUIT_BREAKER"})
+
 
 def _require_authed_local(
     credentials: HTTPAuthorizationCredentials = Depends(security),
@@ -148,7 +150,7 @@ def _require_terminal_latch_reset(sid: str) -> None:
 @router.post("/strategies/{sid}/start")
 def start_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
     _require_terminal_latch_reset(sid)
-    return _queue_command(sid, "start", {})
+    return _queue_command(sid, "start", {}, require_terminal_latch_reset=True)
 
 
 @router.post("/strategies/{sid}/stop")
@@ -172,7 +174,7 @@ def resume_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
     if not _strategy_capability_enabled(sid, "cap_pause_entries"):
         raise HTTPException(409, "Unsupported: cap_pause_entries not enabled for this strategy")
     _require_terminal_latch_reset(sid)
-    return _queue_command(sid, "resume", {})
+    return _queue_command(sid, "resume", {}, require_terminal_latch_reset=True)
 
 
 @router.post("/strategies/{sid}/reload_config")
@@ -192,7 +194,7 @@ def reset_halt_cmd(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
     """
     if not _strategy_capability_enabled(sid, "cap_reset_halt"):
         raise HTTPException(409, "Unsupported: cap_reset_halt not enabled for this strategy")
-    return _queue_command(sid, "reset_halt", {})
+    return _queue_command(sid, "reset_halt", {}, require_terminal_latch_reset=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -521,12 +523,14 @@ def submit_command(
     it without the prior inter-router import.
     """
     from nui.manager import manager as _mgr
+    action = body.get("action")
     return enqueue_durable_command(
         sid=sid,
-        action=body.get("action"),
+        action=action,
         payload=body.get("payload", {}),
         actor_sub=_.get("sub", "web_ui"),
         pg_conn=_mgr._pg_conn,
+        require_terminal_latch_reset=action in _REACTIVATION_DURABLE_ACTIONS,
     )
 
 

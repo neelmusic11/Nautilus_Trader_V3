@@ -118,6 +118,7 @@ def write_command(
     actor:       str = "",
     *,
     ensure_reducible: bool = False,
+    require_terminal_latch_reset: bool = False,
     **_legacy,                           # tolerate V2 callers passing nui_db=
 ) -> int | None:
     """
@@ -155,6 +156,20 @@ def write_command(
     try:
         with _pg_conn() as conn:
             with conn.cursor() as cur:
+                if require_terminal_latch_reset:
+                    cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
+                    if cur.fetchone() is None:
+                        raise RuntimeError("reactivation strategy does not exist")
+                    cur.execute(
+                        "SELECT state, version FROM strategy_terminal_kill_latch "
+                        "WHERE strategy_id=%s FOR UPDATE",
+                        (strategy_id,),
+                    )
+                    latch = cur.fetchone()
+                    if latch is not None:
+                        state, version = latch[0], latch[1]
+                        if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                            raise RuntimeError("terminal KILLED/UNKNOWN state; reactivation blocked")
                 cur.execute(
                     """
                     INSERT INTO nui_commands
@@ -194,6 +209,23 @@ def write_command(
             f"{strategy_id!r}: {exc}"
         )
         return None
+
+
+def write_reactivation_command(
+    strategy_id: str,
+    command: str,
+    payload: dict | None = None,
+    source: str = "telegram",
+    actor: str = "",
+) -> int | None:
+    """Queue a command that may re-enable entries under the terminal latch lock."""
+    if normalize_command(command) not in {"resume", "reset_halt", "start"}:
+        log.warning("[cmd_writer] Refusing non-reactivation command on latch-guarded writer: %r", command)
+        return None
+    return write_command(
+        strategy_id, command, payload, source, actor,
+        require_terminal_latch_reset=True,
+    )
 
 
 def write_kill_latched_pause(

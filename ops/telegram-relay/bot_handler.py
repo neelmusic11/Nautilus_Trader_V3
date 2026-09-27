@@ -1658,7 +1658,7 @@ class BotHandler:
         import commands_writer as _cw
         failures: list[str] = []
         for sid in targets:
-            if _cw.write_command(sid, "resume", {}) is None:
+            if _cw.write_reactivation_command(sid, "resume", {}) is None:
                 failures.append(sid)
         if failures:
             short = ", ".join(failures[:6]) + (" ..." if len(failures) > 6 else "")
@@ -1969,8 +1969,6 @@ class BotHandler:
             return
 
         async def _do_graceful():
-            import commands_writer as _cw
-
             # Infrastructure containers have no terminal strategy latch. Keep
             # their explicit operator action available, but pin it to the ID
             # resolved before confirmation.
@@ -1984,92 +1982,23 @@ class BotHandler:
                     self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
                 return
 
-            # Step 1: Send stop command via NUI
+            # A cooperative stop exits under Docker's ``unless-stopped`` policy,
+            # which can auto-start the container outside the terminal-latch lock.
+            # Use the exact guarded restart instead: it holds the strategy row
+            # lock through the only Docker actuation and serializes with a kill.
             self._send(
                 chat_id,
-                f"Sending graceful stop to <b>{_html.escape(container_name)}</b> "
-                f"(strategy: {_html.escape(strategy_id)})..."
+                f"Graceful stop is disabled for strategy <b>{_html.escape(container_name)}</b>; "
+                "performing a terminal-latch-guarded restart...",
             )
-            cmd_id = await loop.run_in_executor(
-                self._relay._executor,
-                _cw.write_command, strategy_id, "stop",
+            ok, detail = await loop.run_in_executor(
+                self._relay._executor, _q.restart_container_exact, container_id, strategy_id
             )
-            if not cmd_id:
-                self._send(
-                    chat_id,
-                    f"Could not send NUI stop command — falling back to Docker restart."
-                )
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container_exact, container_id, strategy_id
-                )
-                if ok:
-                    self._send(chat_id, f"[OK] Force-restarted <b>{_html.escape(container_name)}</b>")
-                else:
-                    self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
-                return
-
-            # Step 2: Poll for container to exit (up to 60s)
-            timeout_s = 60
-            poll_interval = 3
-            elapsed = 0
-            exited = False
-            while elapsed < timeout_s:
-                await asyncio.sleep(poll_interval)
-                elapsed += poll_interval
-                state = await loop.run_in_executor(
-                    self._relay._executor, _q.get_container_state, container_id
-                )
-                if state != "running":
-                    exited = True
-                    break
-
-            if exited:
-                # Docker restart: unless-stopped will auto-restart.
-                # Wait a moment for it to come back, then confirm.
-                await asyncio.sleep(5)
-                state = await loop.run_in_executor(
-                    self._relay._executor, _q.get_container_state, container_id
-                )
-                if state == "running":
-                    self._send(
-                        chat_id,
-                        f"[OK] <b>{_html.escape(container_name)}</b> gracefully restarted "
-                        f"(exited cleanly, auto-restarted in {elapsed}s)"
-                    )
-                else:
-                    # Container didn't auto-restart — start it manually
-                    ok, detail = await loop.run_in_executor(
-                        self._relay._executor, _q.start_container_exact, container_id, strategy_id
-                    )
-                    if ok:
-                        self._send(
-                            chat_id,
-                            f"[OK] <b>{_html.escape(container_name)}</b> gracefully stopped "
-                            f"and manually restarted"
-                        )
-                    else:
-                        self._send(
-                            chat_id,
-                            f"[WARN] <b>{_html.escape(container_name)}</b> stopped but "
-                            f"failed to restart: {_html.escape(detail)}"
-                        )
+            if ok:
+                self._send(chat_id, f"[OK] Restarted <b>{_html.escape(container_name)}</b>")
             else:
-                # Timeout — force restart
-                self._send(
-                    chat_id,
-                    f"Graceful stop timed out after {timeout_s}s — force restarting..."
-                )
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container_exact, container_id, strategy_id
-                )
-                if ok:
-                    self._send(
-                        chat_id,
-                        f"[OK] Force-restarted <b>{_html.escape(container_name)}</b> "
-                        f"(graceful timed out)"
-                    )
-                else:
-                    self._send(chat_id, f"[FAIL] Force restart failed: {_html.escape(detail)}")
+                self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
+            return
 
         await self._cmd_confirm(
             chat_id,

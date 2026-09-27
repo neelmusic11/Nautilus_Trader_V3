@@ -79,8 +79,13 @@ BEGIN
           FROM pg_constraint c
          WHERE c.conrelid = 'strategy_terminal_kill_latch'::regclass
            AND c.contype = 'c'
-           AND pg_get_constraintdef(c.oid) LIKE '%KILLED%'
-           AND pg_get_constraintdef(c.oid) LIKE '%NOT_KILLED%'
+           -- Do not accept substring checks such as pg_get_constraintdef(c.oid) LIKE
+           -- '%KILLED%' or pg_get_constraintdef(c.oid) LIKE
+           -- '%NOT_KILLED%':
+           -- a lookalike constraint can contain both literals and allow other states.
+           AND pg_get_constraintdef(c.oid) IN (
+               'CHECK ((state = ANY (ARRAY[''KILLED''::text, ''NOT_KILLED''::text])))'
+           )
     ) OR NOT EXISTS (
         SELECT 1
          FROM pg_constraint c
@@ -117,4 +122,4 @@ REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '5d52942ddadb3fc9950b6d1f02e3ab4b') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '7faa6d9eb5c71705b418d65c3ff3710a') ON CONFLICT DO NOTHING;
