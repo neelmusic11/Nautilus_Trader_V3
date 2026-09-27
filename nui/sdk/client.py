@@ -782,10 +782,7 @@ class NautilusUIClient:
         # function always takes both required locks; omitting one would reopen
         # the boot-vs-kill race for any future caller.
         del lock
-        row = conn.execute(
-            "SELECT state, version FROM public.read_strategy_terminal_kill_latch_for_boot(?)",
-            (self.strategy_id,),
-        ).fetchone()
+        row = self._read_terminal_latch(conn)
         if row is None:
             return False
         state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
@@ -796,6 +793,64 @@ class NautilusUIClient:
             or isinstance(version, bool)
             or version <= 0
         )
+
+    def _read_terminal_latch(self, conn):
+        """Read the latch only through the strategy_user-safe definer function."""
+        return conn.execute(
+            "SELECT state, version FROM public.read_strategy_terminal_kill_latch_for_boot(?)",
+            (self.strategy_id,),
+        ).fetchone()
+
+    def _terminal_latch_reactivation_denial(self, conn, command: str) -> Optional[str]:
+        """Return an actionable denial unless the latch explicitly permits reactivation.
+
+        Unlike boot's backward-compatible missing-row behaviour, a command that
+        can re-enable entries is default-deny. The enclosing transaction retains
+        the parent and latch row locks acquired by the SECURITY DEFINER reader
+        until the guarded command has executed and committed or rolled back.
+        """
+        row = self._read_terminal_latch(conn)
+        if row is None:
+            return (
+                f"terminal latch state is missing; {command} blocked and "
+                "strategy remains paused"
+            )
+        state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
+        version = row["version"] if hasattr(row, "keys") else row[1]
+        if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+            return (
+                f"terminal latch state is malformed; {command} blocked and "
+                "strategy remains paused"
+            )
+        if state == "KILLED":
+            return f"terminal latch is KILLED; {command} blocked and strategy remains paused"
+        if state != "NOT_KILLED":
+            return (
+                f"terminal latch state is unknown ({state!r}); {command} blocked "
+                "and strategy remains paused"
+            )
+        return None
+
+    @staticmethod
+    def _rollback_terminal_latch_guard(conn) -> None:
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001 - denial must never leave entries enabled
+            pass
+
+    def _fail_closed_terminal_latch_command(self, detail: str) -> tuple[bool, str]:
+        """Keep local entry gates closed after an execution-time latch denial."""
+        self._paused = True
+        try:
+            self._persist_paused_state(True)
+        except Exception as exc:  # noqa: BLE001 - in-memory pause is load-bearing
+            self.log("ERROR", f"[CMD] Could not persist terminal-latch pause: {exc}")
+        try:
+            self.heartbeat(status="paused")
+        except Exception as exc:  # noqa: BLE001 - local entry gate remains closed
+            self.log("ERROR", f"[CMD] Could not publish terminal-latch paused status: {exc}")
+        self.log("ERROR", f"[CMD] {detail}")
+        return False, detail
 
     def _persist_paused_state(self, paused: bool) -> bool:
         """Upsert metadata(strategy_id, key='paused', value='1' or '0').
@@ -1572,13 +1627,27 @@ class NautilusUIClient:
                     pass
         """
         command = cmd["command"]
+        payload = cmd.get("payload") or {}
+        command_upper = str(command or "").upper()
 
-        standard_detail = self._execute_standard_command(command)
+        # Some integrations still consume check_commands() directly instead
+        # of using _poll_and_dispatch(). Route every entry-enabling legacy
+        # command through the same execution-time terminal-latch guard.
+        if (
+            command_upper in {
+                "RESUME", "RESUME_ENTRIES", "START", "RESET_HALT",
+                "RESET_CIRCUIT_BREAKER",
+            }
+            or (
+                command_upper == "SET_RISK_STATE"
+                and str(payload.get("state", "")).upper() == "ACTIVE"
+            )
+        ):
+            success, _detail = self._dispatch_command(command, payload)
+            return success
+
+        standard_detail = self._execute_standard_command(command, payload)
         if standard_detail is not None:
-            return True
-
-        if command == "start":
-            self.log("INFO", "[CMD] start received — strategy already running, ack only")
             return True
 
         self.log("WARN", f"[CMD] Unrecognised command reached handle_command: {command}")
@@ -3203,9 +3272,64 @@ class NautilusUIClient:
         }
         command = aliases.get(norm, norm.lower())
 
+        if self._command_reactivates_entries(command, payload):
+            return self._dispatch_reactivation_command(command, payload)
+        return self._dispatch_normalized_command(command, payload)
+
+    @staticmethod
+    def _command_reactivates_entries(command: str, payload: Optional[dict]) -> bool:
+        """Whether a command can reopen entries or clear the circuit breaker."""
+        if command in {"resume", "start", "reset_halt"}:
+            return True
+        return command == "set_risk_state" and str((payload or {}).get("state", "")).upper() == "ACTIVE"
+
+    def _dispatch_reactivation_command(self, command: str, payload: dict) -> tuple:
+        """Run a reactivation command while serialized with terminal kill writes."""
+        conn = None
+        try:
+            with self._lock:
+                conn = self._conn()
+                denial = self._terminal_latch_reactivation_denial(conn, command)
+        except Exception as exc:  # noqa: BLE001 - terminal state unknown is a hard deny
+            if conn is not None:
+                self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(
+                f"terminal latch lookup failed; {command} blocked and strategy remains paused: {exc}",
+            )
+
+        if denial is not None:
+            self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(denial)
+
+        try:
+            result = self._dispatch_normalized_command(command, payload)
+        except Exception:
+            self._rollback_terminal_latch_guard(conn)
+            raise
+
+        # The definer reader acquired the strategy/latch locks in this
+        # transaction. A nested persistence helper may already have committed
+        # (resume does); this no-op commit is intentional in that case and
+        # releases the guard for reset_halt/ACTIVE/callback paths.
+        try:
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 - the guard transaction is unknown
+            self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(
+                f"terminal latch guard commit failed; {command} blocked and strategy remains paused: {exc}",
+            )
+        return result
+
+    def _dispatch_normalized_command(self, command: str, payload: dict) -> tuple:
+        """Dispatch a normalized command after any required terminal-latch guard."""
+
         standard_detail = self._execute_standard_command(command, payload)
         if standard_detail is not None:
             return True, standard_detail
+
+        if command == "start":
+            self.log("INFO", "[CMD] start received — strategy already running, ack only")
+            return True, "start acknowledged; strategy already running"
 
         # Pair locks are DB-resident; commands are treated as a wake-up/audit signal.
         if command in ("add_lock", "delete_lock"):
