@@ -120,25 +120,56 @@ class _ReconciliationReports(list):
         reports: list,
         requested_symbols: list[str],
         affected_errors: dict[str, BaseException],
+        discovery_error: BaseException | None = None,
     ) -> None:
         super().__init__(reports)
 
         affected_symbols = sorted(affected_errors)
-        if requested_symbols and set(requested_symbols).issubset(affected_errors):
+        if discovery_error is not None or (
+            requested_symbols and set(requested_symbols).issubset(affected_errors)
+        ):
             status = "FAILED"
         elif affected_symbols:
             status = "PARTIAL"
         else:
             status = "OK"
 
-        exception_types = sorted({type(error).__name__ for error in affected_errors.values()})
+        exception_types = {type(error).__name__ for error in affected_errors.values()}
+        if discovery_error is not None:
+            exception_types.add(type(discovery_error).__name__)
         self.report_health = {
             "status": status,
-            "coverage": not affected_symbols,
+            "coverage": not affected_symbols and discovery_error is None,
             "requested_symbols": requested_symbols,
             "affected_symbols": affected_symbols,
-            "exception_type": ", ".join(exception_types) if exception_types else None,
+            "exception_type": ", ".join(sorted(exception_types)) if exception_types else None,
         }
+
+
+def _mark_reconciliation_reports_failed(
+    reports: _ReconciliationReports,
+    requested_symbols: list[str],
+    error: BaseException,
+) -> _ReconciliationReports:
+    report_health = reports.report_health
+    merged_requested_symbols = _normalize_reconciliation_symbols(
+        [*report_health["requested_symbols"], *requested_symbols],
+    )
+    exception_types = {
+        exception_type
+        for exception_type in (report_health["exception_type"] or "").split(", ")
+        if exception_type
+    }
+    exception_types.add(type(error).__name__)
+    report_health.update(
+        {
+            "status": "FAILED",
+            "coverage": False,
+            "requested_symbols": merged_requested_symbols,
+            "exception_type": ", ".join(sorted(exception_types)),
+        },
+    )
+    return reports
 
 
 class BinanceCommonExecutionClient(LiveExecutionClient):
@@ -564,7 +595,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
     ) -> list[OrderStatusReport]:
         self._log.debug("Requesting OrderStatusReports...")
         self._active_symbols_cache = None
-        requested_symbols: list[str] = []
+        requested_symbols = _normalize_reconciliation_symbols(self._get_cache_active_symbols())
         affected_errors: dict[str, BaseException] = {}
 
         try:
@@ -598,9 +629,14 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                         )
                         continue
                     binance_orders.extend(response)
-        except BinanceError as e:
-            self._log.exception(f"Cannot generate OrderStatusReport: {e.message}", e)
-            return _ReconciliationReports([], requested_symbols, affected_errors)
+        except (BinanceError, msgspec.DecodeError) as e:
+            self._log.exception(f"Cannot generate OrderStatusReport: {e}", e)
+            return _ReconciliationReports(
+                [],
+                requested_symbols,
+                affected_errors,
+                discovery_error=e,
+            )
 
         start_ms = secs_to_millis(command.start.timestamp()) if command.start is not None else None
         end_ms = secs_to_millis(command.end.timestamp()) if command.end is not None else None
@@ -646,7 +682,8 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         command: GenerateFillReports,
     ) -> list[FillReport]:
         self._log.debug("Requesting FillReports...")
-        requested_symbols: list[str] = []
+        active_symbols = self._get_cache_active_symbols()
+        requested_symbols = _normalize_reconciliation_symbols(active_symbols)
         affected_errors: dict[str, BaseException] = {}
 
         try:
@@ -654,7 +691,6 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             symbol = (
                 command.instrument_id.symbol.value if command.instrument_id is not None else None
             )
-            active_symbols = self._get_cache_active_symbols()
             active_symbols.update(await self._get_binance_active_position_symbols(symbol))
             requested_symbols = _normalize_reconciliation_symbols(active_symbols)
             binance_trades: list[BinanceUserTrade] = []
@@ -682,9 +718,14 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                     )
                     continue
                 binance_trades.extend(response)
-        except BinanceError as e:
-            self._log.exception(f"Cannot generate FillReport: {e.message}", e)
-            return _ReconciliationReports([], requested_symbols, affected_errors)
+        except (BinanceError, msgspec.DecodeError) as e:
+            self._log.exception(f"Cannot generate FillReport: {e}", e)
+            return _ReconciliationReports(
+                [],
+                requested_symbols,
+                affected_errors,
+                discovery_error=e,
+            )
 
         # Parse all Binance trades
         reports: list[FillReport] = []

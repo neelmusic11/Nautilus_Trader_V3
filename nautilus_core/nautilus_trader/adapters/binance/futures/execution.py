@@ -28,6 +28,8 @@ from nautilus_trader.adapters.binance.common.enums import BinanceExecutionType
 from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
+from nautilus_trader.adapters.binance.execution import _mark_reconciliation_reports_failed
+from nautilus_trader.adapters.binance.execution import _normalize_reconciliation_symbols
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEventType
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesMarginType
@@ -490,10 +492,18 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         command: GenerateOrderStatusReports,
     ) -> list[OrderStatusReport]:
         reports = await super().generate_order_status_reports(command)
+        report_health = reports.report_health
+        if report_health["status"] == "FAILED":
+            return reports
 
         # Reuses cached result from base class call above
         symbol = command.instrument_id.symbol.value if command.instrument_id is not None else None
-        active_symbols, _ = await self._build_active_symbols(symbol)
+        try:
+            active_symbols, _ = await self._build_active_symbols(symbol)
+        except (BinanceError, msgspec.DecodeError) as e:
+            self._log.warning(f"Cannot discover algo OrderStatusReports: {e}")
+            return _mark_reconciliation_reports_failed(reports, [], e)
+        active_symbols = set(_normalize_reconciliation_symbols(active_symbols))
 
         start_ms = secs_to_millis(command.start.timestamp()) if command.start else None
         end_ms = secs_to_millis(command.end.timestamp()) if command.end else None
@@ -507,8 +517,13 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
                 end_ms=end_ms,
             )
             reports.extend(algo_reports)
-        except BinanceError as e:
-            self._log.warning(f"Cannot generate algo OrderStatusReports: {e.message}")
+        except (BinanceError, msgspec.DecodeError) as e:
+            self._log.warning(f"Cannot generate algo OrderStatusReports: {e}")
+            return _mark_reconciliation_reports_failed(
+                reports,
+                list(active_symbols),
+                e,
+            )
         finally:
             self._active_symbols_cache = None
 

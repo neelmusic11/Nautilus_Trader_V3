@@ -180,6 +180,19 @@ class TestLiveExecutionClient:
         assert self.client.reconciliation_active is False
 
     @pytest.mark.asyncio
+    async def test_generate_mass_status_blocks_unknown_report_generator_failure(self):
+        self.client.generate_order_status_reports = AsyncMock(
+            side_effect=RuntimeError("venue response unavailable"),
+        )
+        self.client.generate_fill_reports = AsyncMock(return_value=[])
+        self.client.generate_position_status_reports = AsyncMock(return_value=[])
+
+        mass_status = await LiveExecutionClient.generate_mass_status(self.client)
+
+        assert mass_status is None
+        assert self.client.reconciliation_active is False
+
+    @pytest.mark.asyncio
     async def test_disconnect_cancels_pending_tasks(self):
         # Arrange
         async def long_task():
