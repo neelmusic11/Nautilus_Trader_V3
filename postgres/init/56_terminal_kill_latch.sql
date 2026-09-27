@@ -74,6 +74,7 @@ BEGIN
            AND c.confkey = ARRAY[(SELECT attnum FROM pg_attribute
                                   WHERE attrelid = 'strategies'::regclass
                                     AND attname = 'id' AND NOT attisdropped)]
+           AND c.confdeltype = 'r'
     ) OR NOT EXISTS (
         SELECT 1
           FROM pg_constraint c
@@ -122,4 +123,4 @@ REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '7faa6d9eb5c71705b418d65c3ff3710a') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '3c705aad790af9932fa9bc7c8480d821') ON CONFLICT DO NOTHING;

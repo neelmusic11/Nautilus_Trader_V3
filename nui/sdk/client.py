@@ -450,6 +450,7 @@ class NautilusUIClient:
         """
         cfg_initial = float(self.initial_equity) if self.initial_equity is not None else None
         now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (registered_at + last_heartbeat)
+        terminal_latch_paused = False
         with self._lock:
             conn = self._conn()
             config_changed = self._reconcile_equity_peak(conn, cfg_initial)
@@ -478,6 +479,24 @@ class NautilusUIClient:
                 now, now, self.poll_interval_s,
                 self.data_interval_s or self.poll_interval_s,
             ))
+
+            # The Docker-side restart guard serializes its POST with the kill
+            # writer, but a kill can commit before this newly booted SDK starts.
+            # Lock/read the same latch before publishing an online strategy so
+            # boot is linearized with the terminal kill transaction.
+            terminal_latch_paused = self._terminal_latch_requires_pause(conn, lock=True)
+            if terminal_latch_paused:
+                conn.execute(
+                    "UPDATE strategies SET status='paused' WHERE id=?",
+                    (self.strategy_id,),
+                )
+                conn.execute(
+                    "INSERT INTO metadata (strategy_id, key, value, updated_at) "
+                    "VALUES (?,?,?,?) "
+                    "ON CONFLICT(strategy_id, key) DO UPDATE SET "
+                    "value=excluded.value, updated_at=excluded.updated_at",
+                    (self.strategy_id, self._PAUSED_METADATA_KEY, "1", now),
+                )
 
             if config_changed:
                 conn.execute(
@@ -511,12 +530,12 @@ class NautilusUIClient:
         # explicit /resume. Read AFTER the strategies upsert (which sets
         # status='online') so the next heartbeat re-writes status='paused'
         # cleanly.
-        if self._load_persisted_paused_state():
+        if terminal_latch_paused or self._load_persisted_paused_state():
             self._paused = True
             self.log(
                 "INFO",
-                "Restored paused state from previous session: entry signals "
-                "stay suppressed until you send /resume.",
+                "Restored terminal/persisted paused state: entry signals stay "
+                "suppressed until explicit reset and /resume.",
             )
             # R2-H2 (2026-06-07): the strategies row was upserted to
             # status='online' moments ago; the dashboard's next read
@@ -747,6 +766,32 @@ class NautilusUIClient:
     _PAUSED_METADATA_KEY = "paused"
     _PAUSED_PERSIST_MAX_ATTEMPTS = 3
     _PAUSED_PERSIST_BACKOFF_S = 2.0
+
+    def _terminal_latch_requires_pause(self, conn, *, lock: bool = False) -> bool:
+        """Return whether the authoritative terminal latch blocks boot entries.
+
+        The caller owns ``conn`` and, during ``register()``, keeps the parent
+        strategy row lock until the registration transaction commits. A missing
+        latch is the compatible NOT_KILLED state; malformed values fail closed.
+        Database errors deliberately propagate so boot aborts rather than
+        returning an entry-enabled strategy while the kill state is unknown.
+        """
+        suffix = " FOR UPDATE" if lock else ""
+        row = conn.execute(
+            "SELECT state, version FROM strategy_terminal_kill_latch "
+            "WHERE strategy_id=?" + suffix,
+            (self.strategy_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
+        version = row["version"] if hasattr(row, "keys") else row[1]
+        return (
+            state != "NOT_KILLED"
+            or not isinstance(version, int)
+            or isinstance(version, bool)
+            or version <= 0
+        )
 
     def _persist_paused_state(self, paused: bool) -> bool:
         """Upsert metadata(strategy_id, key='paused', value='1' or '0').
