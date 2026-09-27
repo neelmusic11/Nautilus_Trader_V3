@@ -19,6 +19,10 @@
 #   ./scripts/fleet-restart.sh --gap 90 --first-settle 30
 #   ./scripts/fleet-restart.sh --recreate               # recreate containers
 #                                                       # to pick up new image
+#   ./scripts/fleet-restart.sh --include-stopped \\
+#     --confirm-start-stopped                            # explicitly start
+#                                                       # intentionally stopped
+#                                                       # strategy containers
 #   ./scripts/fleet-restart.sh --rate-aware             # wait for Binance IP
 #                                                       # weight to clear before
 #                                                       # each restart (avoids
@@ -79,6 +83,8 @@ RATE_MAX_WAIT="${FLEET_RESTART_RATE_MAX_WAIT:-600}"
 RATE_POLL_EVERY="${FLEET_RESTART_RATE_POLL_EVERY:-15}"
 RECREATE=0
 RATE_AWARE=0
+INCLUDE_STOPPED=0
+CONFIRM_START_STOPPED=0
 
 # ── Parse flags ─────────────────────────────────────────────────────────────
 TARGETS=()
@@ -92,6 +98,8 @@ while [[ $# -gt 0 ]]; do
     --rate-poll-every) RATE_POLL_EVERY="$2"; shift 2 ;;
     --rate-aware)      RATE_AWARE=1; shift ;;
     --recreate)        RECREATE=1; shift ;;
+    --include-stopped) INCLUDE_STOPPED=1; shift ;;
+    --confirm-start-stopped) CONFIRM_START_STOPPED=1; shift ;;
     -h|--help)
       sed -n '2,62p' "$0"
       exit 0
@@ -106,6 +114,21 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$INCLUDE_STOPPED" -eq 1 && "$CONFIRM_START_STOPPED" -ne 1 ]]; then
+  echo -e "${RED}--include-stopped requires --confirm-start-stopped; no containers were changed${RST}" >&2
+  exit 1
+fi
+
+if [[ "$CONFIRM_START_STOPPED" -eq 1 && "$INCLUDE_STOPPED" -ne 1 ]]; then
+  echo -e "${RED}--confirm-start-stopped requires --include-stopped; no containers were changed${RST}" >&2
+  exit 1
+fi
+
+EXPLICIT_TARGETS=0
+if [[ ${#TARGETS[@]} -gt 0 ]]; then
+  EXPLICIT_TARGETS=1
+fi
 
 # ── Binance rate-limit pre-check (--rate-aware only) ────────────────────────
 #
@@ -196,6 +219,86 @@ wait_for_binance_rate_clear() {
   return 0
 }
 
+# ── Discover containers if none specified ───────────────────────────────────
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  # Do not use -a by default: an explicit docker stop is operator intent and
+  # `restart: unless-stopped` preserves that intent across a host reboot.
+  PS_ARGS=(ps)
+  if [[ "$INCLUDE_STOPPED" -eq 1 ]]; then
+    PS_ARGS+=(-a)
+  fi
+  mapfile -t TARGETS < <(docker "${PS_ARGS[@]}" --filter "label=nautilus.monitor=true" --format '{{.Names}}' \
+    | grep -E '^nt-v3-' \
+    | grep -vE '^nt-v3-(postgres|manager|health-monitor|binance-data-updater|docker-socket-proxy|redis|backup-scheduler|telegram-relay)$' \
+    | sort)
+fi
+
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  echo -e "${YEL}no strategy containers found — nothing to restart${RST}"
+  exit 0
+fi
+
+# Inspect every candidate immediately before actuation.  Discovery can race a
+# manual `docker stop`; never turn that intentional stop into an unexpected
+# start.  Explicit stopped targets require the two-part acknowledgement above.
+VERIFIED_TARGETS=()
+TARGET_DESCRIPTIONS=()
+STOPPED_EXPLICIT=()
+UNINSPECTABLE_EXPLICIT=()
+for c in "${TARGETS[@]}"; do
+  running="$(docker inspect "$c" --format '{{.State.Running}}' 2>/dev/null || true)"
+  case "$running" in
+    true)
+      VERIFIED_TARGETS+=("$c")
+      TARGET_DESCRIPTIONS+=("$c")
+      ;;
+    false)
+      if [[ "$INCLUDE_STOPPED" -eq 1 && "$CONFIRM_START_STOPPED" -eq 1 ]]; then
+        VERIFIED_TARGETS+=("$c")
+        TARGET_DESCRIPTIONS+=("$c (stopped; start confirmed)")
+      elif [[ "$EXPLICIT_TARGETS" -eq 1 ]]; then
+        STOPPED_EXPLICIT+=("$c")
+      else
+        echo -e "${YEL}skipping $c: container stopped before restart${RST}" >&2
+      fi
+      ;;
+    *)
+      if [[ "$EXPLICIT_TARGETS" -eq 1 ]]; then
+        UNINSPECTABLE_EXPLICIT+=("$c")
+      else
+        echo -e "${YEL}skipping $c: unable to confirm it is running${RST}" >&2
+      fi
+      ;;
+  esac
+done
+
+if [[ ${#UNINSPECTABLE_EXPLICIT[@]} -gt 0 ]]; then
+  echo -e "${RED}unable to inspect explicit target(s); no containers were changed:${RST}" >&2
+  for c in "${UNINSPECTABLE_EXPLICIT[@]}"; do echo "  - $c" >&2; done
+  exit 1
+fi
+
+if [[ ${#STOPPED_EXPLICIT[@]} -gt 0 ]]; then
+  echo -e "${RED}refusing to start stopped explicit target(s); pass --include-stopped --confirm-start-stopped to proceed:${RST}" >&2
+  for c in "${STOPPED_EXPLICIT[@]}"; do echo "  - $c" >&2; done
+  exit 1
+fi
+
+TARGETS=("${VERIFIED_TARGETS[@]}")
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  echo -e "${YEL}no running strategy containers found — nothing to restart${RST}"
+  exit 0
+fi
+
+RATE_DESC=""
+if [[ "$RATE_AWARE" -eq 1 ]]; then
+  RATE_DESC=", rate-aware (threshold=${RATE_THRESHOLD}, max-wait=${RATE_MAX_WAIT}s)"
+fi
+echo -e "${BLU}fleet-restart:${RST} ${#TARGETS[@]} container(s), gap=${GAP}s, first-settle=${FIRST_SETTLE}s${RATE_DESC}"
+echo "  targets:"
+for t in "${TARGET_DESCRIPTIONS[@]}"; do echo "    - $t"; done
+echo ""
+
 # ── If --recreate, pre-build the compose-args array (all overlays) ──────────
 COMPOSE_ARGS=()
 if [[ "$RECREATE" -eq 1 ]]; then
@@ -207,28 +310,6 @@ if [[ "$RECREATE" -eq 1 ]]; then
   done
   shopt -u nullglob
 fi
-
-# ── Discover containers if none specified ───────────────────────────────────
-if [[ ${#TARGETS[@]} -eq 0 ]]; then
-  mapfile -t TARGETS < <(docker ps --filter "label=nautilus.monitor=true" --format '{{.Names}}' \
-    | grep -E '^nt-v3-' \
-    | grep -vE '^nt-v3-(postgres|manager|health-monitor|binance-data-updater|docker-socket-proxy|redis|backup-scheduler|telegram-relay)$' \
-    | sort)
-fi
-
-if [[ ${#TARGETS[@]} -eq 0 ]]; then
-  echo -e "${YEL}no strategy containers found — nothing to restart${RST}"
-  exit 0
-fi
-
-RATE_DESC=""
-if [[ "$RATE_AWARE" -eq 1 ]]; then
-  RATE_DESC=", rate-aware (threshold=${RATE_THRESHOLD}, max-wait=${RATE_MAX_WAIT}s)"
-fi
-echo -e "${BLU}fleet-restart:${RST} ${#TARGETS[@]} container(s), gap=${GAP}s, first-settle=${FIRST_SETTLE}s${RATE_DESC}"
-echo "  targets:"
-for t in "${TARGETS[@]}"; do echo "    - $t"; done
-echo ""
 
 # ── Sequential restart loop ─────────────────────────────────────────────────
 FAILED=()
