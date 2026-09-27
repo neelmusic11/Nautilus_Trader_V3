@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import time
+from enum import Enum
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -150,6 +151,65 @@ class KillSwitchState:
 
     def clear_repeat_suppression(self) -> None:
         self._resume_ack_reason = ""
+
+
+class TerminalKilledState(str, Enum):
+    """Authoritative terminal status used to gate restart and resume actuation."""
+
+    KILLED = "KILLED"
+    NOT_KILLED = "NOT_KILLED"
+    UNKNOWN = "UNKNOWN"
+
+
+def get_terminal_killed_state(strategy_id: str) -> TerminalKilledState:
+    """Read one strategy's terminal kill state, failing closed on uncertainty.
+
+    This deliberately does not use the historical boolean interface: callers that
+    actuate containers or resume entries must distinguish a confirmed non-killed
+    strategy from an unavailable or malformed state read.
+    """
+    sid = str(strategy_id or "").strip()
+    if not sid:
+        return TerminalKilledState.UNKNOWN
+    try:
+        import psycopg2
+        from dsn import resolve_dsn_or_none
+
+        dsn = resolve_dsn_or_none("trading_ops")
+        if not dsn:
+            return TerminalKilledState.UNKNOWN
+        conn = None
+        try:
+            conn = psycopg2.connect(
+                dsn, connect_timeout=5, options="-c statement_timeout=10000",
+            )
+            with conn.cursor() as cur:
+                cur.execute("SELECT status FROM strategies WHERE id=%s", (sid,))
+                row = cur.fetchone()
+            if not isinstance(row, (tuple, list)) or len(row) != 1:
+                return TerminalKilledState.UNKNOWN
+            status = row[0]
+            if not isinstance(status, str) or not status.strip():
+                return TerminalKilledState.UNKNOWN
+            return (
+                TerminalKilledState.KILLED
+                if status.strip().upper() == TerminalKilledState.KILLED.value
+                else TerminalKilledState.NOT_KILLED
+            )
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    except Exception:
+        log.exception("[kill_switch] terminal killed-state lookup failed for %r", sid)
+        return TerminalKilledState.UNKNOWN
+
+
+def is_strategy_killed(strategy_id: str) -> bool:
+    """Compatibility wrapper for non-actuating callers; automation must use enum."""
+    return get_terminal_killed_state(strategy_id) is TerminalKilledState.KILLED
 
 
 async def run_kill_switch_daemon(relay, state: KillSwitchState) -> None:

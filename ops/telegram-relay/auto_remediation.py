@@ -155,7 +155,7 @@ def _evaluate_event_locked(
                     )
                 return "notified"
 
-            ok = _do_restart(container)
+            ok = _do_restart(container, send_fn)
             if ok and send_fn:
                 send_fn(f"[AUTO] Restarted <b>{_esc(container)}</b> (unhealthy for {count} checks)")
                 _state.consecutive_unhealthy[container] = 0
@@ -173,7 +173,7 @@ def _evaluate_event_locked(
         # found". Updated to match the V3 deploy.
         target = "nt-v3-binance-data-updater"
         if age_h >= 0.5 and _state.can_act(target, cooldown_s=3600):
-            ok = _do_restart(target)
+            ok = _do_restart(target, send_fn)
             if ok and send_fn:
                 send_fn(
                     f"[AUTO] Restarted <b>data-updater</b> "
@@ -186,7 +186,7 @@ def _evaluate_event_locked(
         mem_pct = data.get("mem_pct", 0.0)
         restart_count = data.get("restart_count", 0)
         if mem_pct > 95 and restart_count < 3 and _state.can_act(container, cooldown_s=3600):
-            ok = _do_restart(container)
+            ok = _do_restart(container, send_fn)
             if ok and send_fn:
                 send_fn(
                     f"[AUTO] Restarted <b>{_esc(container)}</b> "
@@ -268,10 +268,38 @@ def _esc(s: str) -> str:
     return html.escape(str(s))
 
 
-def _do_restart(name_or_alias: str) -> bool:
-    """Execute a container restart. Returns True on success."""
+def _do_restart(name_or_alias: str, send_fn: Any = None) -> bool:
+    """Restart only a strategy confirmed to be in NOT_KILLED terminal state."""
+    state_name = "UNKNOWN"
     try:
-        from queries import restart_container
+        from kill_switch_daemon import TerminalKilledState, get_terminal_killed_state
+        from queries import resolve_container_info, restart_container
+
+        info = resolve_container_info(name_or_alias)
+        strategy_id = str(info.get("strategy_id") or "").strip() if isinstance(info, dict) else ""
+        state = get_terminal_killed_state(strategy_id) if strategy_id else TerminalKilledState.UNKNOWN
+        if state is TerminalKilledState.NOT_KILLED:
+            state_name = TerminalKilledState.NOT_KILLED.value
+        elif state is TerminalKilledState.KILLED:
+            state_name = TerminalKilledState.KILLED.value
+    except Exception as exc:
+        log.warning(f"[auto_remediation] Terminal kill-state lookup failed for {name_or_alias}: {exc}")
+
+    if state_name != "NOT_KILLED":
+        log.warning(
+            "[auto_remediation] Restart blocked for %s: terminal kill state is %s",
+            name_or_alias,
+            state_name,
+        )
+        if send_fn:
+            send_fn(
+                f"[AUTO] Restart blocked for <b>{_esc(name_or_alias)}</b>: "
+                f"terminal kill state is <b>{_esc(state_name)}</b>. "
+                "Manual operator review is required; no restart was attempted."
+            )
+        return False
+
+    try:
         ok, detail = restart_container(name_or_alias)
         if ok:
             _state.record_action(name_or_alias)

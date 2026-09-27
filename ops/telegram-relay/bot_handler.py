@@ -1619,6 +1619,10 @@ class BotHandler:
         if not targets:
             self._send(chat_id, f"[WARN] No strategy matching <code>{_html.escape(scope)}</code>.")
             return
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
             short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
@@ -1647,6 +1651,10 @@ class BotHandler:
         self, chat_id: str, targets: list[str], ks_state, *,
         clear_kill_cooldown: bool,
     ) -> None:
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         import commands_writer as _cw
         failures: list[str] = []
         for sid in targets:
@@ -1666,6 +1674,10 @@ class BotHandler:
         import queries as _q
         monitored = getattr(self._relay, "_monitored_containers", {})
         targets = list(monitored.values())
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
             short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
@@ -2152,6 +2164,54 @@ def _get_strategy_states():
 def _get_pair_locks_simple():
     import queries as _q
     return _q.get_pair_locks()
+
+
+def _terminal_kill_state(strategy_id: str):
+    """Return a typed terminal result, treating all lookup faults as UNKNOWN."""
+    try:
+        from kill_switch_daemon import TerminalKilledState, get_terminal_killed_state
+
+        state = get_terminal_killed_state(strategy_id)
+        if state in (
+            TerminalKilledState.KILLED,
+            TerminalKilledState.NOT_KILLED,
+            TerminalKilledState.UNKNOWN,
+        ):
+            return state
+    except Exception:
+        log.exception("[bot] terminal killed-state lookup failed for %r", strategy_id)
+    try:
+        from kill_switch_daemon import TerminalKilledState
+        return TerminalKilledState.UNKNOWN
+    except Exception:
+        return "UNKNOWN"
+
+
+def _resume_terminal_kill_guard(targets: list[str]) -> tuple[list[str], list[str]]:
+    """Classify every target; only explicit NOT_KILLED permits a resume."""
+    killed: list[str] = []
+    unknown: list[str] = []
+    for strategy_id in targets:
+        state = _terminal_kill_state(strategy_id)
+        value = getattr(state, "value", state)
+        if value == "KILLED":
+            killed.append(str(strategy_id))
+        elif value != "NOT_KILLED":
+            unknown.append(str(strategy_id))
+    return killed, unknown
+
+
+def _resume_terminal_kill_block_message(killed: list[str], unknown: list[str]) -> str:
+    details: list[str] = []
+    if killed:
+        details.append("KILLED: <code>" + _html.escape(", ".join(killed[:6])) + "</code>")
+    if unknown:
+        details.append("UNKNOWN: <code>" + _html.escape(", ".join(unknown[:6])) + "</code>")
+    return (
+        "[BLOCKED] Resume was not sent because terminal kill state is "
+        + "; ".join(details)
+        + ". Resolve the kill state explicitly before resuming entries."
+    )
 
 def _is_paused(strategy_id: str) -> bool:
     """Check if entries are paused for a strategy via V3 PG metadata."""
