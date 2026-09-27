@@ -122,8 +122,32 @@ def _check_strategy_exists_local(
 # Lifecycle commands (via command bus)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _require_terminal_latch_reset(sid: str) -> None:
+    """Permit start/resume only after the explicit terminal-latch reset.
+
+    Absence is the compatible pre-latch NOT_KILLED state. Any database error,
+    malformed row, or non-NOT_KILLED latch is fail-closed: only the authenticated
+    `/admin/kill_switch/reset` endpoint can move a KILLED row to NOT_KILLED.
+    """
+    from nui.manager import manager as _mgr
+    try:
+        with _mgr.get_db() as db:
+            row = db.execute(
+                "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=?",
+                (sid,),
+            ).fetchone()
+    except Exception as exc:
+        raise HTTPException(503, "terminal kill state unavailable; start/resume blocked") from exc
+    if row is None:
+        return
+    state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
+    version = row["version"] if hasattr(row, "keys") else row[1]
+    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+        raise HTTPException(409, "terminal KILLED/UNKNOWN state; explicit kill-switch reset required")
+
 @router.post("/strategies/{sid}/start")
 def start_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
+    _require_terminal_latch_reset(sid)
     return _queue_command(sid, "start", {})
 
 
@@ -147,6 +171,7 @@ def pause_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
 def resume_strategy(sid: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_-]{1,64}$")], _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
     if not _strategy_capability_enabled(sid, "cap_pause_entries"):
         raise HTTPException(409, "Unsupported: cap_pause_entries not enabled for this strategy")
+    _require_terminal_latch_reset(sid)
     return _queue_command(sid, "resume", {})
 
 

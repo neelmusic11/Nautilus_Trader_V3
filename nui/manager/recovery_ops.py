@@ -358,8 +358,8 @@ def inspect_container(name: str) -> dict[str, Any]:
     return _docker_json("GET", _container_path(name, "/json"), timeout=10)
 
 
-def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
-    """Restart one exact container, blocking strategy latches fail-closed.
+def _container_action_guarded(name: str, action: str, timeout: int = 30) -> dict[str, Any]:
+    """Act on one exact container, blocking strategy latch bypasses.
 
     Operator recovery is allowed for non-strategy infrastructure containers,
     but a label-backed strategy is authorized only inside a transaction which
@@ -368,7 +368,7 @@ def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
     """
     from nui.manager import manager as _mgr
 
-    if not _CONTAINER_RE.fullmatch(str(name or "")):
+    if action not in {"restart", "start"} or not _CONTAINER_RE.fullmatch(str(name or "")):
         raise ValueError("invalid container name")
     inspected = inspect_container(name)
     actual_name = str(inspected.get("Name") or "").lstrip("/")
@@ -376,11 +376,12 @@ def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
     labels = (inspected.get("Config") or {}).get("Labels") or {}
     strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
     if actual_name != name or not container_id:
-        raise RuntimeError("container mapping changed; restart blocked")
+        raise RuntimeError(f"container mapping changed; {action} blocked")
 
     def _post() -> tuple[int, bytes]:
+        suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
         return _mgr._docker_request(
-            "POST", _container_path(container_id, f"/restart?t={timeout}"), timeout=45,
+            "POST", _container_path(container_id, suffix), timeout=45,
         )
 
     if strategy_id:
@@ -389,7 +390,7 @@ def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
         try:
             with _mgr.get_db() as db:
                 if db.execute("SELECT id FROM strategies WHERE id=? FOR UPDATE", (strategy_id,)).fetchone() is None:
-                    raise RuntimeError("strategy lookup failed; restart blocked")
+                    raise RuntimeError(f"strategy lookup failed; {action} blocked")
                 latch = db.execute(
                     "SELECT state, version FROM strategy_terminal_kill_latch "
                     "WHERE strategy_id=? FOR UPDATE",
@@ -399,12 +400,12 @@ def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
                     state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
                     version = latch["version"] if hasattr(latch, "keys") else latch[1]
                     if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
-                        raise RuntimeError("terminal KILLED/UNKNOWN state; restart blocked")
+                        raise RuntimeError(f"terminal KILLED/UNKNOWN state; {action} blocked")
                 code, body = _post()
         except RuntimeError:
             raise
         except Exception as exc:
-            raise RuntimeError("terminal state unavailable; restart blocked") from exc
+            raise RuntimeError(f"terminal state unavailable; {action} blocked") from exc
     else:
         # A container without the strategy label is infrastructure and has no
         # per-strategy latch. It remains operator-restartable by exact ID.
@@ -416,8 +417,13 @@ def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
             state = inspect_container(name).get("State") or {}
         except Exception:
             pass
-        raise RuntimeError(f"docker restart failed HTTP {code}; state={state.get('Status') or 'unknown'}")
+        raise RuntimeError(f"docker {action} failed HTTP {code}; state={state.get('Status') or 'unknown'}")
     return {"container": name, "http_status": code}
+
+
+def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
+    """Restart one exact container, blocking strategy latches fail-closed."""
+    return _container_action_guarded(name, "restart", timeout)
 
 
 def docker_restart(name: str) -> dict[str, Any]:
@@ -426,12 +432,8 @@ def docker_restart(name: str) -> dict[str, Any]:
 
 
 def docker_start(name: str) -> dict[str, Any]:
-    from nui.manager import manager as _mgr
-
-    code, _body = _mgr._docker_request("POST", _container_path(name, "/start"), timeout=45)
-    if code not in (204, 304):
-        raise RuntimeError(f"docker start failed HTTP {code}")
-    return {"container": name, "http_status": code}
+    """Backward-compatible exact, terminal-latch-guarded start."""
+    return _container_action_guarded(name, "start")
 
 
 def wait_container_healthy(name: str, timeout_s: int = 900) -> dict[str, Any]:

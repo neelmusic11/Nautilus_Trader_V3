@@ -81,6 +81,12 @@ BEGIN
            AND c.contype = 'c'
            AND pg_get_constraintdef(c.oid) LIKE '%KILLED%'
            AND pg_get_constraintdef(c.oid) LIKE '%NOT_KILLED%'
+    ) OR NOT EXISTS (
+        SELECT 1
+         FROM pg_constraint c
+         WHERE c.conrelid = 'strategy_terminal_kill_latch'::regclass
+           AND c.contype = 'c'
+           AND pg_get_constraintdef(c.oid) = 'CHECK ((version > 0))'
     ) THEN
         RAISE EXCEPTION
             'strategy_terminal_kill_latch has unexpected shape; refusing arbitrary overwrite';
@@ -111,4 +117,4 @@ REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '79a3fa213c2ab8d25bf4c098bb72c325') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '5d52942ddadb3fc9950b6d1f02e3ab4b') ON CONFLICT DO NOTHING;

@@ -122,7 +122,8 @@ def test_manager_restart_routes_through_guarded_exact_recovery_operation():
     assert "SELECT id FROM strategies WHERE id=? FOR UPDATE" in recovery
     assert "strategy_terminal_kill_latch" in recovery
     assert "labels.get(\"nautilus.strategy_id\")" in recovery
-    assert "_container_path(container_id, f\"/restart?t={timeout}\")" in recovery
+    assert "_container_path(container_id, suffix)" in recovery
+    assert "return _container_action_guarded(name, \"start\")" in recovery
 
 
 def test_manager_guard_blocks_killed_strategy_but_keeps_exact_infra_restart(monkeypatch):
@@ -168,6 +169,77 @@ def test_manager_guard_blocks_killed_strategy_but_keeps_exact_infra_restart(monk
     assert docker_calls == [("POST", "/containers/" + "b" * 64 + "/restart?t=30", 45)]
 
 
+def test_manager_docker_start_is_exact_and_latch_guarded(monkeypatch):
+    from nui.manager import recovery_ops
+    from nui.manager import manager as mgr
+
+    docker_calls = []
+    monkeypatch.setattr(mgr, "_docker_request", lambda method, path, timeout=0: docker_calls.append((method, path, timeout)) or (204, b""))
+
+    class Cursor:
+        def __init__(self, row):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    class DB:
+        def execute(self, sql, _params=()):
+            return Cursor(("strategy_1",) if "FROM strategies" in sql else {"state": "KILLED", "version": 2})
+
+    @contextmanager
+    def fake_db():
+        yield DB()
+
+    monkeypatch.setattr(mgr, "get_db", fake_db)
+    monkeypatch.setattr(recovery_ops, "inspect_container", lambda _name: {
+        "Name": "/strategy-container", "Id": "a" * 64,
+        "Config": {"Labels": {"nautilus.strategy_id": "strategy_1"}},
+    })
+    with pytest.raises(RuntimeError, match="KILLED"):
+        recovery_ops.docker_start("strategy-container")
+    assert docker_calls == []
+
+    monkeypatch.setattr(recovery_ops, "inspect_container", lambda _name: {
+        "Name": "/nt-v3-binance-data-updater", "Id": "b" * 64,
+        "Config": {"Labels": {}},
+    })
+    assert recovery_ops.docker_start("nt-v3-binance-data-updater") == {
+        "container": "nt-v3-binance-data-updater", "http_status": 204,
+    }
+    assert docker_calls == [("POST", "/containers/" + "b" * 64 + "/start", 45)]
+
+
+def test_manager_start_and_resume_refuse_killed_latch_before_queueing(monkeypatch):
+    from fastapi import HTTPException
+    from nui.manager import manager as mgr
+    from nui.manager.routers import strategies_2
+
+    queued = []
+
+    class Cursor:
+        def fetchone(self):
+            return {"state": "KILLED", "version": 4}
+
+    class DB:
+        def execute(self, _sql, _params=()):
+            return Cursor()
+
+    @contextmanager
+    def fake_db():
+        yield DB()
+
+    monkeypatch.setattr(mgr, "get_db", fake_db)
+    monkeypatch.setattr(strategies_2, "_queue_command", lambda *args: queued.append(args))
+    monkeypatch.setattr(strategies_2, "_strategy_capability_enabled", lambda *_args: True)
+
+    for endpoint in (strategies_2.start_strategy, strategies_2.resume_strategy):
+        with pytest.raises(HTTPException, match="KILLED") as exc:
+            endpoint("strategy_1", {})
+        assert exc.value.status_code == 409
+    assert queued == []
+
+
 def test_terminal_latch_migration_verifies_lookalike_shape_not_only_rows():
     sql = (ROOT / "postgres" / "init" / "56_terminal_kill_latch.sql").read_text(encoding="utf-8")
     assert "information_schema.columns" in sql
@@ -175,5 +247,12 @@ def test_terminal_latch_migration_verifies_lookalike_shape_not_only_rows():
     assert "contype = 'p'" in sql
     assert "contype = 'f'" in sql
     assert "contype = 'c'" in sql
+    assert "version > 0" in sql
+    # A second arbitrary CHECK containing the literal "version > 0" cannot
+    # stand in for the invariant: the canonical constraint definition matches
+    # exactly, rather than merely substring-matching arbitrary check text.
+    version_guard = "AND pg_get_constraintdef(c.oid) = 'CHECK ((version > 0))'"
+    assert version_guard in sql
+    assert sql.count("pg_get_constraintdef(c.oid) LIKE") >= 2
     assert "data_type" in sql and "is_nullable" in sql
     assert "unexpected shape" in sql
