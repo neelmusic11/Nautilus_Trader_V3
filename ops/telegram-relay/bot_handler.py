@@ -1863,16 +1863,20 @@ class BotHandler:
         """Confirm and execute a container lifecycle action (restart/stop/start)."""
         import queries as _q
         loop = asyncio.get_running_loop()
-        resolved = await loop.run_in_executor(
-            self._relay._executor, _q.resolve_container_name, target
+        info = await loop.run_in_executor(
+            self._relay._executor, _q.resolve_container_info, target
         )
-        if not resolved:
+        if not info:
             self._send(
                 chat_id,
                 f"Container not found: <code>{_html.escape(target)}</code>\n"
                 f"Use /diagnose to see available containers."
             )
             return
+        resolved = info["name"]
+        container_id = info["id"]
+        strategy_id = info.get("strategy_id", "")
+        is_strategy = bool(info.get("is_strategy", strategy_id))
 
         # F17.5: Block lifecycle ops on infrastructure containers
         _INFRA_BLOCKED = {"nautilus-postgres", "docker-socket-proxy"}
@@ -1889,17 +1893,27 @@ class BotHandler:
 
         async def _do_action():
             if action == "restart":
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
-                )
+                if is_strategy:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.restart_container_exact, container_id, strategy_id
+                    )
+                else:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.container_action_exact, container_id, resolved, "restart"
+                    )
             elif action == "stop":
                 ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.stop_container, target
+                    self._relay._executor, _q.container_action_exact, container_id, resolved, "stop"
                 )
             else:  # start
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.start_container, target
-                )
+                if is_strategy:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.start_container_exact, container_id, strategy_id
+                    )
+                else:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.container_action_exact, container_id, resolved, "start"
+                    )
             if ok:
                 self._send(chat_id, f"[OK] {label}ed <b>{_html.escape(resolved)}</b>")
             else:
@@ -1942,6 +1956,7 @@ class BotHandler:
         container_name = info["name"]
         strategy_id = info["strategy_id"]
         container_id = info["id"]
+        is_strategy = bool(info.get("is_strategy", strategy_id))
 
         # Block infra containers
         _INFRA_BLOCKED = {"nautilus-postgres", "docker-socket-proxy"}
@@ -1955,6 +1970,19 @@ class BotHandler:
 
         async def _do_graceful():
             import commands_writer as _cw
+
+            # Infrastructure containers have no terminal strategy latch. Keep
+            # their explicit operator action available, but pin it to the ID
+            # resolved before confirmation.
+            if not is_strategy:
+                ok, detail = await loop.run_in_executor(
+                    self._relay._executor, _q.container_action_exact, container_id, container_name, "restart"
+                )
+                if ok:
+                    self._send(chat_id, f"[OK] Restarted <b>{_html.escape(container_name)}</b>")
+                else:
+                    self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
+                return
 
             # Step 1: Send stop command via NUI
             self._send(
@@ -1972,7 +2000,7 @@ class BotHandler:
                     f"Could not send NUI stop command — falling back to Docker restart."
                 )
                 ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
+                    self._relay._executor, _q.restart_container_exact, container_id, strategy_id
                 )
                 if ok:
                     self._send(chat_id, f"[OK] Force-restarted <b>{_html.escape(container_name)}</b>")
@@ -2011,7 +2039,7 @@ class BotHandler:
                 else:
                     # Container didn't auto-restart — start it manually
                     ok, detail = await loop.run_in_executor(
-                        self._relay._executor, _q.start_container, container_name
+                        self._relay._executor, _q.start_container_exact, container_id, strategy_id
                     )
                     if ok:
                         self._send(
@@ -2032,7 +2060,7 @@ class BotHandler:
                     f"Graceful stop timed out after {timeout_s}s — force restarting..."
                 )
                 ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
+                    self._relay._executor, _q.restart_container_exact, container_id, strategy_id
                 )
                 if ok:
                     self._send(

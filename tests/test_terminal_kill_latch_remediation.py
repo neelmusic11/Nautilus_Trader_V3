@@ -5,6 +5,7 @@ import asyncio
 import importlib
 import sys
 import types
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 
@@ -73,6 +74,31 @@ def test_auto_restart_passes_resolved_exact_identity_to_restart(monkeypatch):
 
 def test_exact_restart_rejects_changed_container_strategy_mapping(monkeypatch):
     import queries
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, sql, _params=()):
+            self.sql = sql
+
+        def fetchone(self):
+            if "FROM strategies" in self.sql:
+                return ("strategy_1",)
+            return ("NOT_KILLED", 1)
+
+    class Conn:
+        def cursor(self, **_kwargs):
+            return Cursor()
+
+    @contextmanager
+    def fake_pg():
+        yield Conn()
+
+    monkeypatch.setattr(queries, "_pg", fake_pg)
 
     monkeypatch.setattr(queries, "_docker_get", lambda _path: {
         "Config": {"Labels": {"nautilus.strategy_id": "strategy_2"}},

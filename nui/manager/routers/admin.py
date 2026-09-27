@@ -452,17 +452,18 @@ async def recovery_run_action(action_id: Annotated[str, FPath(pattern=r"^[a-z0-9
 
 @router.post("/container/{name}/restart")
 def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,128}$")], _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
-    """Restart a docker container by name."""
+    """Restart a container by exact ID after terminal-latch authorization."""
     from nui.manager import manager as _mgr
     if not re.fullmatch(r"[a-zA-Z0-9_.\-]+", name):
         raise HTTPException(400, "invalid container name")
-    code, body = _mgr._docker_request("POST", f"/containers/{name}/restart?t=10", timeout=30)
-    if code not in (204, 304):
-        _mgr.log.error("docker restart failed for %s: HTTP %s — %s",
-                       name, code, body[:200].decode("utf-8", "replace"))
-        raise HTTPException(502, f"docker restart failed (HTTP {code})")
+    try:
+        result = recovery_ops.restart_container_guarded(name, timeout=10)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
     _mgr._audit_v3("restart_container", target=name, actor=_.get("sub", "web_ui"))
-    return {"result": "restarted", "container": name}
+    return {"result": "restarted", "container": name, "http_status": result.get("http_status")}
 
 
 @router.post("/container/{name}/stop")

@@ -358,10 +358,57 @@ def inspect_container(name: str) -> dict[str, Any]:
     return _docker_json("GET", _container_path(name, "/json"), timeout=10)
 
 
-def docker_restart(name: str) -> dict[str, Any]:
+def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:
+    """Restart one exact container, blocking strategy latches fail-closed.
+
+    Operator recovery is allowed for non-strategy infrastructure containers,
+    but a label-backed strategy is authorized only inside a transaction which
+    locks the same parent row used by the terminal-kill writer.  Docker is
+    addressed by the inspected immutable ID, never the mutable request name.
+    """
     from nui.manager import manager as _mgr
 
-    code, body = _mgr._docker_request("POST", _container_path(name, "/restart?t=30"), timeout=45)
+    if not _CONTAINER_RE.fullmatch(str(name or "")):
+        raise ValueError("invalid container name")
+    inspected = inspect_container(name)
+    actual_name = str(inspected.get("Name") or "").lstrip("/")
+    container_id = str(inspected.get("Id") or "").strip()
+    labels = (inspected.get("Config") or {}).get("Labels") or {}
+    strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
+    if actual_name != name or not container_id:
+        raise RuntimeError("container mapping changed; restart blocked")
+
+    def _post() -> tuple[int, bytes]:
+        return _mgr._docker_request(
+            "POST", _container_path(container_id, f"/restart?t={timeout}"), timeout=45,
+        )
+
+    if strategy_id:
+        # Keep this transaction open through the POST. A concurrent terminal
+        # kill writer locks the same strategies row before updating its latch.
+        try:
+            with _mgr.get_db() as db:
+                if db.execute("SELECT id FROM strategies WHERE id=? FOR UPDATE", (strategy_id,)).fetchone() is None:
+                    raise RuntimeError("strategy lookup failed; restart blocked")
+                latch = db.execute(
+                    "SELECT state, version FROM strategy_terminal_kill_latch "
+                    "WHERE strategy_id=? FOR UPDATE",
+                    (strategy_id,),
+                ).fetchone()
+                if latch is not None:
+                    state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
+                    version = latch["version"] if hasattr(latch, "keys") else latch[1]
+                    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                        raise RuntimeError("terminal KILLED/UNKNOWN state; restart blocked")
+                code, body = _post()
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError("terminal state unavailable; restart blocked") from exc
+    else:
+        # A container without the strategy label is infrastructure and has no
+        # per-strategy latch. It remains operator-restartable by exact ID.
+        code, body = _post()
     if code not in (204, 304):
         # Inspect after ambiguous errors so an operator does not retry blindly.
         state = {}
@@ -371,6 +418,11 @@ def docker_restart(name: str) -> dict[str, Any]:
             pass
         raise RuntimeError(f"docker restart failed HTTP {code}; state={state.get('Status') or 'unknown'}")
     return {"container": name, "http_status": code}
+
+
+def docker_restart(name: str) -> dict[str, Any]:
+    """Backward-compatible name; all callers now receive guarded semantics."""
+    return restart_container_guarded(name)
 
 
 def docker_start(name: str) -> dict[str, Any]:

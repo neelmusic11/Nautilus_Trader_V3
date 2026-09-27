@@ -226,6 +226,11 @@ def write_kill_latched_pause(
     try:
         with _pg_conn() as conn:
             with conn.cursor() as cur:
+                # Serialize with exact restart/start actuation.  This locks
+                # the parent row even before an initial latch exists.
+                cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (sid,))
+                if cur.fetchone() is None:
+                    raise RuntimeError("terminal kill strategy does not exist")
                 cur.execute(
                     """
                     INSERT INTO nui_commands

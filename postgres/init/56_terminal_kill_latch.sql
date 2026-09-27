@@ -23,18 +23,78 @@ CREATE TABLE IF NOT EXISTS strategy_terminal_kill_latch (
 );
 
 -- Fail loudly on a pre-existing lookalike table rather than accepting a state
--- vocabulary that would make an automatic restart decision ambiguous.
+-- vocabulary or shape that would make a restart decision ambiguous.  This is
+-- deliberately an expected-state guard, not a migration that tries to repair
+-- arbitrary operator-created tables in place.
 DO $$
+DECLARE
+    expected RECORD;
 BEGIN
+    FOR expected IN
+        SELECT * FROM (VALUES
+            ('strategy_id', 'text', 'NO'),
+            ('state',       'text', 'NO'),
+            ('reason',      'text', 'NO'),
+            ('source',      'text', 'NO'),
+            ('latched_at',  'timestamp with time zone', 'NO'),
+            ('version',     'bigint', 'NO')
+        ) AS required(column_name, data_type, is_nullable)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+              FROM information_schema.columns c
+             WHERE c.table_schema = current_schema()
+               AND c.table_name = 'strategy_terminal_kill_latch'
+               AND c.column_name = expected.column_name
+               AND c.data_type = expected.data_type
+               AND c.is_nullable = expected.is_nullable
+        ) THEN
+            RAISE EXCEPTION
+                'strategy_terminal_kill_latch has unexpected shape; refusing arbitrary overwrite';
+        END IF;
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint c
+         WHERE c.conrelid = 'strategy_terminal_kill_latch'::regclass
+           AND c.contype = 'p'
+           AND c.conkey = ARRAY[(SELECT attnum FROM pg_attribute
+                                  WHERE attrelid = 'strategy_terminal_kill_latch'::regclass
+                                    AND attname = 'strategy_id' AND NOT attisdropped)]
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint c
+         WHERE c.conrelid = 'strategy_terminal_kill_latch'::regclass
+           AND c.contype = 'f'
+           AND c.confrelid = 'strategies'::regclass
+           AND c.conkey = ARRAY[(SELECT attnum FROM pg_attribute
+                                  WHERE attrelid = 'strategy_terminal_kill_latch'::regclass
+                                    AND attname = 'strategy_id' AND NOT attisdropped)]
+           AND c.confkey = ARRAY[(SELECT attnum FROM pg_attribute
+                                  WHERE attrelid = 'strategies'::regclass
+                                    AND attname = 'id' AND NOT attisdropped)]
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint c
+         WHERE c.conrelid = 'strategy_terminal_kill_latch'::regclass
+           AND c.contype = 'c'
+           AND pg_get_constraintdef(c.oid) LIKE '%KILLED%'
+           AND pg_get_constraintdef(c.oid) LIKE '%NOT_KILLED%'
+    ) THEN
+        RAISE EXCEPTION
+            'strategy_terminal_kill_latch has unexpected shape; refusing arbitrary overwrite';
+    END IF;
+
     IF EXISTS (
         SELECT 1
-        FROM strategy_terminal_kill_latch
-        WHERE state NOT IN ('KILLED', 'NOT_KILLED')
-           OR reason IS NULL
-           OR source IS NULL
-           OR latched_at IS NULL
-           OR version IS NULL
-           OR version <= 0
+          FROM strategy_terminal_kill_latch
+         WHERE state NOT IN ('KILLED', 'NOT_KILLED')
+            OR reason IS NULL
+            OR source IS NULL
+            OR latched_at IS NULL
+            OR version IS NULL
+            OR version <= 0
     ) THEN
         RAISE EXCEPTION
             'strategy_terminal_kill_latch has unexpected state; refusing arbitrary overwrite';
@@ -51,4 +111,4 @@ REVOKE ALL ON strategy_terminal_kill_latch FROM strategy_user;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', 'f5d2a1b592f4ba70592f72887dc27d5f') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('56_terminal_kill_latch.sql', '79a3fa213c2ab8d25bf4c098bb72c325') ON CONFLICT DO NOTHING;

@@ -893,7 +893,8 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
         name   = (c.get("Names") or ["?"])[0].lstrip("/")
         state  = c.get("State", "unknown")
         labels = c.get("Labels") or {}
-        sid    = labels.get("nautilus.strategy_id", name)
+        strategy_label = str(labels.get("nautilus.strategy_id") or "").strip()
+        sid    = strategy_label or name
         image  = c.get("Image", "?")
 
         info        = _docker_get(f"/containers/{cid}/json", sock) or {}
@@ -915,6 +916,9 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
             "uptime_h":      uptime_h,
             "restart_count": restart_ct,
             "strategy_id":   sid,
+            # A display fallback must not turn infrastructure containers into
+            # strategies for terminal-latch decisions.
+            "is_strategy":   bool(strategy_label),
             "image":         image,
             "cpu_pct":       round(cpu_pct, 1),
             "mem_mb":        round(mem_mb, 1),
@@ -1034,14 +1038,14 @@ def resolve_container_info(name_or_alias: str) -> dict | None:
         return None
     for c in containers:
         if c["name"].lower() == alias:
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
     for c in containers:
         sid = c.get("strategy_id", "").lower()
         if alias in sid or sid.startswith(alias):
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
     for c in containers:
         if alias in c["name"].lower():
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
     return None
 
 
@@ -1073,19 +1077,83 @@ def restart_container_exact(
     strategy_id = _normalize_strategy_id(expected_strategy_id)
     if not cid or not strategy_id:
         return False, "Invalid exact container or strategy identity"
-    info = _docker_get(f"/containers/{cid}/json")
-    if not isinstance(info, dict):
-        return False, "Container identity lookup failed"
-    labels = (info.get("Config") or {}).get("Labels") or {}
-    actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
-    if actual_strategy_id != strategy_id:
-        return False, "Container strategy mapping changed; restart blocked"
-    ok, detail = _docker_post(f"/containers/{cid}/restart?t={timeout}")
+    return _strategy_container_action_exact(cid, strategy_id, "restart", timeout=timeout)
+
+
+def start_container_exact(container_id: str, expected_strategy_id: str) -> tuple[bool, str]:
+    """Start an exact strategy container only while its latch permits it."""
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(expected_strategy_id)
+    if not cid or not strategy_id:
+        return False, "Invalid exact container or strategy identity"
+    return _strategy_container_action_exact(cid, strategy_id, "start")
+
+
+def _strategy_container_action_exact(
+    container_id: str,
+    strategy_id: str,
+    action: str,
+    *,
+    timeout: int = 30,
+) -> tuple[bool, str]:
+    """Serialize terminal-latch authorization with an exact Docker action.
+
+    The strategy row lock also protects the no-latch case.  The kill writer
+    takes this same lock before inserting/updating its latch, so a kill cannot
+    commit between the NOT_KILLED read and the Docker POST.
+    """
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(strategy_id)
+    if not cid or not strategy_id or action not in {"restart", "start"}:
+        return False, "Invalid exact container or strategy identity"
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
+                if cur.fetchone() is None:
+                    return False, "Strategy lookup failed; restart blocked"
+                cur.execute(
+                    "SELECT state, version FROM strategy_terminal_kill_latch "
+                    "WHERE strategy_id=%s FOR UPDATE",
+                    (strategy_id,),
+                )
+                latch = cur.fetchone()
+                if latch is not None:
+                    state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
+                    version = latch[1] if not isinstance(latch, dict) else latch.get("version")
+                    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                        return False, "Terminal KILLED/UNKNOWN state; restart blocked"
+                info = _docker_get(f"/containers/{cid}/json")
+                if not isinstance(info, dict):
+                    return False, "Container identity lookup failed"
+                labels = (info.get("Config") or {}).get("Labels") or {}
+                actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
+                if actual_strategy_id != strategy_id:
+                    return False, "Container strategy mapping changed; restart blocked"
+                suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
+                ok, detail = _docker_post(f"/containers/{cid}{suffix}")
+    except Exception as exc:
+        log.warning("[queries] terminal latch guard failed for strategy=%s: %s", strategy_id, exc)
+        return False, "Terminal state unavailable; restart blocked"
     if ok:
-        log.info("[queries] Restarted exact container id=%s strategy=%s", cid, strategy_id)
+        log.info("[queries] %sed exact container id=%s strategy=%s", action.capitalize(), cid, strategy_id)
     else:
-        log.warning("[queries] Exact restart failed for id=%s strategy=%s: %s", cid, strategy_id, detail)
+        log.warning("[queries] Exact %s failed for id=%s strategy=%s: %s", action, cid, strategy_id, detail)
     return ok, detail
+
+
+def container_action_exact(container_id: str, expected_name: str, action: str, timeout: int = 30) -> tuple[bool, str]:
+    """Act on a non-strategy container by immutable ID after name revalidation."""
+    cid = _normalize_container_id(container_id)
+    name = str(expected_name or "").strip()
+    if not cid or not name or action not in {"restart", "stop", "start"}:
+        return False, "Invalid exact container identity"
+    info = _docker_get(f"/containers/{cid}/json")
+    actual_name = str((info or {}).get("Name") or "").lstrip("/")
+    if actual_name != name:
+        return False, "Container mapping changed; action blocked"
+    suffix = f"/{action}" if action != "restart" else f"/restart?t={timeout}"
+    return _docker_post(f"/containers/{cid}{suffix}")
 
 
 def stop_container(name_or_alias: str, timeout: int = 30) -> tuple[bool, str]:
