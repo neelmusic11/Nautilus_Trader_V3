@@ -108,6 +108,21 @@ def test_realized_period_graph_loader_preserves_unknown_bucket_counts():
     assert "coverage_degraded" in loader
     assert "coverage_known" in loader
     assert "coverage_total" in loader
+    assert "_firstNum(x.pnl_abs, x.profit_abs, 0)" not in loader
+    assert "pnl_unknown" in loader
+    assert "v: pnlUnknown ? null : pnlValue" in loader
+
+
+def test_portfolio_realized_chart_does_not_render_unknown_buckets_as_zero():
+    src = APP.read_text()
+    chart = _function_block(src, "PortfolioPnlChart")
+
+    assert "Number(p.cumulative_pnl) || 0" not in chart
+    assert "Number(p.pnl) || 0" not in chart
+    assert "p.pnl_unknown" in chart
+    assert "Unknown bucket" in chart
+    assert "strokeDasharray" in chart
+    assert "var(--warn)" in chart
 
 
 def test_portfolio_realized_report_tracks_per_bucket_unknown_counts():

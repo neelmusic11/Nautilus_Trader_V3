@@ -2444,15 +2444,21 @@ window.NTStore = {
               window.NTStore[storeKey] = window.NTStore[storeKey] || {};
               window.NTStore[storeKey][sid] = rows.map(function (x) {
                 var ts = _periodTimestamp(x, period);
+                var pnlValue = _firstNum(x.pnl_abs, x.profit_abs);
+                var knownCount = _num(x.known_count) || 0;
+                var unknownCount = _num(x.unknown_count) || 0;
+                var tradeCount = _num(x.trade_count) || 0;
+                var pnlUnknown = (pnlValue == null && unknownCount > 0);
                 return {
                   t: ts,
-                  v: _firstNum(x.pnl_abs, x.profit_abs, 0),
+                  v: pnlUnknown ? null : pnlValue,
+                  pnl_unknown: pnlUnknown,
                   label: x.date || x.day || x.week || x.month || "",
-                  trade_count: _num(x.trade_count) || 0,
-                  unknown_count: _num(x.unknown_count) || 0,
-                  coverage_known: _num(x.known_count) || 0,
-                  coverage_total: _num(x.trade_count) || 0,
-                  coverage_degraded: !!((_num(x.unknown_count) || 0) > 0)
+                  trade_count: tradeCount,
+                  unknown_count: unknownCount,
+                  coverage_known: knownCount,
+                  coverage_total: tradeCount,
+                  coverage_degraded: !!(unknownCount > 0)
                 };
               }).sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
             }).catch(function () {})

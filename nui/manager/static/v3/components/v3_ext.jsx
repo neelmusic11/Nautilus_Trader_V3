@@ -300,11 +300,12 @@
       if (period==="monthly") return monthly;
       return [];
     },[daily,weekly,monthly,period]);
-    const winN = daily.filter(d=>d.v>0).length;
-    const lossN = daily.filter(d=>d.v<=0).length;
-    const winRate = winN / Math.max(1, daily.length);
-    const avgWin = daily.filter(d=>d.v>0).reduce((a,x)=>a+x.v,0) / Math.max(1,winN);
-    const avgLoss = daily.filter(d=>d.v<=0).reduce((a,x)=>a+x.v,0) / Math.max(1,lossN);
+    const knownDaily = daily.filter(d=>Number.isFinite(Number(d.v)));
+    const winN = knownDaily.filter(d=>d.v>0).length;
+    const lossN = knownDaily.filter(d=>d.v<=0).length;
+    const winRate = winN / Math.max(1, knownDaily.length);
+    const avgWin = knownDaily.filter(d=>d.v>0).reduce((a,x)=>a+x.v,0) / Math.max(1,winN);
+    const avgLoss = knownDaily.filter(d=>d.v<=0).reduce((a,x)=>a+x.v,0) / Math.max(1,lossN);
     // T-P2-07: the "Execution quality" panel + its execQuality helpers were removed.
     // The /execution_quality endpoint + the execution_quality view over the dead
     // order_attempts table were dropped (Q-P2i); the source had never carried data.
@@ -374,7 +375,7 @@
       const d = new Date(t);
       return Number.isFinite(d.getTime()) ? d.toISOString().slice(0,10) : "unknown";
     };
-    const vals = rows.map(r=>r.v);
+    const vals = rows.map(r=>Number(r.v)).filter(Number.isFinite);
     const max = Math.max(...vals, 1), min = Math.min(...vals, -1);
     const range = max - min;
     const barW = (w - pad*2) / rows.length - 1.5;
@@ -385,18 +386,26 @@
           <line x1={pad} x2={w-pad} y1={zeroY} y2={zeroY} stroke="var(--line-2)" strokeWidth="0.5"/>
           {rows.map((r,i)=>{
             const x = pad + i*((w - pad*2)/rows.length) + 1;
-            const valFromZero = r.v;
+            const value = Number(r.v);
+            if (!Number.isFinite(value)) {
+              return <g key={i}>
+                <line x1={x + Math.max(1,barW)/2} x2={x + Math.max(1,barW)/2} y1={pad} y2={h-pad} stroke="var(--warn)" strokeWidth="1.2" strokeDasharray="3 3"/>
+                <circle cx={x + Math.max(1,barW)/2} cy={zeroY} r="3" fill="var(--bg-2)" stroke="var(--warn)" strokeWidth="1.4"/>
+                <title>{r.label || fmtDate(r.t)} · Unknown bucket · closed coverage {r.coverage_known||0}/{r.coverage_total||0} · not plotted as zero</title>
+              </g>;
+            }
+            const valFromZero = value;
             const barH = Math.abs(valFromZero/range) * (h - pad*2);
-            const y = r.v >= 0 ? zeroY - barH : zeroY;
-            const color = r.v >= 0 ? "var(--pos)" : "var(--neg)";
+            const y = value >= 0 ? zeroY - barH : zeroY;
+            const color = value >= 0 ? "var(--pos)" : "var(--neg)";
             return <rect key={i} x={x} y={y} width={Math.max(1,barW)} height={Math.max(1,barH)} fill={color} opacity={0.85}>
-              <title>{r.label || fmtDate(r.t)} · {r.v>=0?"+":""}{r.v.toFixed(0)} · {r.trade_count||0} trades</title>
+              <title>{r.label || fmtDate(r.t)} · {value>=0?"+":""}{value.toFixed(0)} · {r.trade_count||0} trades</title>
             </rect>;
           })}
         </svg>
         <div className="dim" style={{fontSize:11,fontFamily:"var(--font-mono)",display:"flex",justifyContent:"space-between",marginTop:6}}>
           <span>{rows[0].label || fmtDate(rows[0].t)}</span>
-          <span>{rows.length} {period==="daily"?"days":period==="weekly"?"weeks":"months"} · Σ {$fmt.signedUsd(rows.reduce((a,x)=>a+x.v,0),0)}</span>
+          <span>{rows.length} {period==="daily"?"days":period==="weekly"?"weeks":"months"} · Σ {$fmt.signedUsd(rows.reduce((a,x)=>Number.isFinite(Number(x.v))?a+Number(x.v):a,0),0)}</span>
           <span>{rows[rows.length-1].label || fmtDate(rows[rows.length-1].t)}</span>
         </div>
       </div>

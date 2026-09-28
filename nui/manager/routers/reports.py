@@ -908,7 +908,7 @@ def get_portfolio_realized_pnl(
         unknown_count = int(row.get("unknown_count") or 0)
         trade_count = int(row.get("trade_count") or 0)
         pnl_raw = row.get("pnl")
-        pnl_unknown = known_count == 0 and unknown_count > 0
+        pnl_unknown = known_count == 0 and (unknown_count > 0 or (pnl_raw is None and trade_count > 0))
         coverage_degraded = unknown_count > 0
         if pnl_unknown:
             pnl = None

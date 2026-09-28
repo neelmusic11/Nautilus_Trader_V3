@@ -192,6 +192,17 @@ def test_relay_pnl_statement_uses_same_currency_gated_derived_semantics():
     assert "_DERIVED_REALIZED_PNL_SQL" in fn
 
 
+def test_relay_pnl_statement_counts_reconciled_closed_like_api_report_graph():
+    import inspect
+    import pg_live_trades
+
+    fn = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert "status IN ('closed','reconciled_closed')" in fn
+    assert "COUNT(*) AS closed_total_count" in fn
+    assert "COUNT(*) FILTER (WHERE" in fn
+
+
 def test_parameterized_pg_sql_has_no_raw_percent_in_comments():
     """psycopg2 scans the full SQL string for percent placeholders.
 

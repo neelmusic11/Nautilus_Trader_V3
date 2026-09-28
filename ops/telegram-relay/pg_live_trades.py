@@ -489,7 +489,7 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
         f"COALESCE(SUM({_DERIVED_REALIZED_PNL_SQL}), 0.0) "
         "  AS realized_pnl_usdt "
         "FROM live_trades "
-        "WHERE status='closed' "
+        "WHERE status IN ('closed','reconciled_closed') "
         "AND " + period_predicate + " "
         "GROUP BY strategy_id",
         params,

@@ -693,9 +693,13 @@ function PortfolioPnlChart({points, w=920, h=300}){
   }
   const padL = 62, padR = 18, padT = 14, padB = 34;
   const iw = w - padL - padR, ih = h - padT - padB;
-  const cum = points.map(p => Number(p.cumulative_pnl) || 0);
-  const deltas = points.map(p => Number(p.pnl) || 0);
-  const finite = [0].concat(cum, deltas).filter(Number.isFinite);
+  const finiteNumber = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const cum = points.map(p => finiteNumber(p.cumulative_pnl));
+  const deltas = points.map(p => (p && p.pnl_unknown) ? null : finiteNumber(p.pnl));
+  const finite = [0].concat(cum.filter(v => v != null), deltas.filter(v => v != null));
   const dataMin = Math.min(...finite), dataMax = Math.max(...finite);
   const rawSpan = dataMax - dataMin;
   const pad = rawSpan > 0 ? rawSpan * 0.10 : Math.max(Math.abs(dataMax) * 0.20, 1);
@@ -704,7 +708,17 @@ function PortfolioPnlChart({points, w=920, h=300}){
   const scaleX = i => padL + (i/(points.length-1||1)) * iw;
   const zeroY = scaleY(0);
   const barW = Math.max(2, Math.min(22, iw / points.length - 2));
-  const linePath = cum.map((v,i)=> (i===0?"M":"L")+scaleX(i)+" "+scaleY(v)).join(" ");
+  const lineSegments = [];
+  let segment = [];
+  cum.forEach((v,i)=>{
+    if (v == null) {
+      if (segment.length) lineSegments.push(segment);
+      segment = [];
+      return;
+    }
+    segment.push({v, i});
+  });
+  if (segment.length) lineSegments.push(segment);
   const yTicks = Array.from({length:5},(_,i)=>{
     const v = min + (i/4) * span;
     return {v, y:scaleY(v)};
@@ -737,11 +751,31 @@ function PortfolioPnlChart({points, w=920, h=300}){
         </g>
       ))}
       {deltas.map((v,i)=>{
+        if (v == null) {
+          const p = points[i] || {};
+          const cov = p.coverage || {};
+          const known = Number(cov.known != null ? cov.known : p.known_count) || 0;
+          const total = Number(cov.total != null ? cov.total : p.trade_count) || 0;
+          return (
+            <g key={i}>
+              <line x1={scaleX(i)} x2={scaleX(i)} y1={padT} y2={padT+ih} stroke="var(--warn)" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.9"/>
+              <circle cx={scaleX(i)} cy={zeroY} r="3" fill="var(--bg-2)" stroke="var(--warn)" strokeWidth="1.4"/>
+              <title>Unknown bucket · closed coverage {known}/{total} · not plotted as zero</title>
+            </g>
+          );
+        }
         const y = scaleY(v), top = Math.min(y, zeroY), height = Math.max(1, Math.abs(zeroY-y));
         return <rect key={i} x={scaleX(i)-barW/2} y={top} width={barW} height={height} fill={v>=0?"var(--pos)":"var(--neg)"} opacity="0.32"/>;
       })}
-      <path d={linePath} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-      {cum.length > 0 && <circle cx={scaleX(cum.length-1)} cy={scaleY(cum[cum.length-1])} r="3" fill="currentColor"/>}
+      {lineSegments.map((seg,idx)=>(
+        <path key={idx} d={seg.map((p,j)=> (j===0?"M":"L")+scaleX(p.i)+" "+scaleY(p.v)).join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+      ))}
+      {(() => {
+        for (let i=cum.length-1; i>=0; i--) {
+          if (cum[i] != null) return <circle cx={scaleX(i)} cy={scaleY(cum[i])} r="3" fill="currentColor"/>;
+        }
+        return null;
+      })()}
     </svg>
   );
 }
