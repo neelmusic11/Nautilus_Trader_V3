@@ -290,6 +290,45 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   exit 0
 fi
 
+# The initial inspection above filters discovery and validates explicit names,
+# but a target can still be stopped while this script waits for an earlier
+# member's gap or rate limit.  Re-check directly before a state-changing
+# Docker command so that a manual stop is never converted into a start.
+# Returns 0 to actuate, 1 to skip a discovered target, and 2 to refuse an
+# explicit target (the caller exits before issuing that target's action).
+confirm_running_before_actuation() {
+  local container="$1"
+  local target_index="$2"
+  local current_running
+  current_running="$(docker inspect "$container" --format '{{.State.Running}}' 2>/dev/null || true)"
+
+  case "$current_running" in
+    true)
+      return 0
+      ;;
+    false)
+      if [[ "$INCLUDE_STOPPED" -eq 1 && "$CONFIRM_START_STOPPED" -eq 1 ]]; then
+        echo -e "${YEL}[$((target_index+1))/${#TARGETS[@]}]${RST} $container stopped after target selection; start confirmed"
+        return 0
+      fi
+      if [[ "$EXPLICIT_TARGETS" -eq 1 ]]; then
+        echo -e "${RED}[$((target_index+1))/${#TARGETS[@]}] refusing to start $container: it stopped after target selection${RST}" >&2
+        return 2
+      fi
+      echo -e "${YEL}[$((target_index+1))/${#TARGETS[@]}] skipping $container: it stopped after target selection${RST}" >&2
+      return 1
+      ;;
+    *)
+      if [[ "$EXPLICIT_TARGETS" -eq 1 ]]; then
+        echo -e "${RED}[$((target_index+1))/${#TARGETS[@]}] refusing to act on $container: unable to confirm it is running${RST}" >&2
+        return 2
+      fi
+      echo -e "${YEL}[$((target_index+1))/${#TARGETS[@]}] skipping $container: unable to confirm it is running${RST}" >&2
+      return 1
+      ;;
+  esac
+}
+
 RATE_DESC=""
 if [[ "$RATE_AWARE" -eq 1 ]]; then
   RATE_DESC=", rate-aware (threshold=${RATE_THRESHOLD}, max-wait=${RATE_MAX_WAIT}s)"
@@ -333,9 +372,27 @@ for i in "${!TARGETS[@]}"; do
       FAILED+=("$c")
       continue
     fi
+    if confirm_running_before_actuation "$c" "$i"; then
+      :
+    else
+      guard_status=$?
+      if [[ "$guard_status" -eq 2 ]]; then
+        exit 1
+      fi
+      continue
+    fi
     echo -e "${BLU}[$((i+1))/${#TARGETS[@]}]${RST} recreate $c (service=$svc) — picks up new image ..."
     docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate --no-deps "$svc" > /dev/null
   else
+    if confirm_running_before_actuation "$c" "$i"; then
+      :
+    else
+      guard_status=$?
+      if [[ "$guard_status" -eq 2 ]]; then
+        exit 1
+      fi
+      continue
+    fi
     echo -e "${BLU}[$((i+1))/${#TARGETS[@]}]${RST} restart $c ..."
     docker restart "$c" > /dev/null
   fi
