@@ -214,7 +214,7 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
         def __exit__(self, *_exc):
             return False
 
-        def execute(self, _sql):
+        def execute(self, _sql, _params=None):
             return None
 
         def fetchone(self):
@@ -268,11 +268,12 @@ def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monk
         def __exit__(self, *_exc):
             return False
 
-        def execute(self, sql):
+        def execute(self, sql, params=None):
             executed_sql.append(sql)
+            executed_sql.extend(params or ())
 
         def fetchall(self):
-            return [("candles", "INSERT")]
+            return [("candles", "INSERT", "missing table privilege")]
 
     class FakeConnection:
         def __enter__(self):
@@ -303,6 +304,54 @@ def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monk
     assert "instruments" in joined_sql
     assert "initial_backfill_log" in joined_sql
     assert "SELECT 1" not in joined_sql
+
+
+def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monkeypatch):
+    executed: list[tuple[str, object]] = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+        def fetchall(self):
+            return [("candles", "INSERT", "unqualified relation does not resolve to public")]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda _dsn, *, connect_timeout: FakeConnection()
+    )
+    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+
+    monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
+    monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
+    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
+
+    assert module.main() == 1
+    assert len(executed) == 1
+    sql, params = executed[0]
+    assert "has_schema_privilege('public', 'USAGE')" in sql
+    assert "to_regclass(format('%I', table_name))" in sql
+    assert "unqualified_relation IS DISTINCT FROM public_relation" in sql
+    assert "VALUES" in sql and "'candles'" not in sql, (
+        "required table names must be bound as parameters, not interpolated "
+        "into the SQL text"
+    )
+    assert params and "candles" in params
 
 
 def _load_startup_probe(monkeypatch, fake_psycopg2):
@@ -353,7 +402,7 @@ def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch):
         def cursor(self):
             return self
 
-        def execute(self, _sql):
+        def execute(self, _sql, _params=None):
             return None
 
         def fetchone(self):
@@ -389,7 +438,7 @@ def test_startup_pg_ready_probe_accepts_marketdata_dsn_file(monkeypatch, tmp_pat
         def cursor(self):
             return self
 
-        def execute(self, _sql):
+        def execute(self, _sql, _params=None):
             return None
 
         def fetchone(self):

@@ -43,31 +43,47 @@ _REQUIRED_TABLE_PRIVILEGES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _required_privileges_values_sql() -> str:
-    values = ",\n        ".join(
-        f"('{table}', '{privilege}')" for table, privilege in _REQUIRED_TABLE_PRIVILEGES
+def _required_privileges_values_sql() -> tuple[str, tuple[str, ...]]:
+    row_placeholders = ",\n        ".join(["(%s, %s)"] * len(_REQUIRED_TABLE_PRIVILEGES))
+    params = tuple(
+        value
+        for table, privilege in _REQUIRED_TABLE_PRIVILEGES
+        for value in (table, privilege)
     )
     return f"""
     WITH required(table_name, privilege) AS (
         VALUES
-        {values}
+        {row_placeholders}
     ),
     resolved AS (
         SELECT
             table_name,
             privilege,
-            to_regclass(format('public.%I', table_name)) AS relation
+            to_regclass(format('%I', table_name)) AS unqualified_relation,
+            to_regclass(format('public.%I', table_name)) AS public_relation
         FROM required
     )
-    SELECT table_name, privilege
+    SELECT
+        table_name,
+        privilege,
+        CASE
+            WHEN NOT has_schema_privilege('public', 'USAGE') THEN 'missing public schema USAGE'
+            WHEN public_relation IS NULL THEN 'missing public relation'
+            WHEN unqualified_relation IS DISTINCT FROM public_relation THEN
+                'unqualified relation does not resolve to public'
+            WHEN NOT has_table_privilege(public_relation, privilege) THEN
+                'missing table privilege'
+        END AS reason
     FROM resolved
     WHERE
         CASE
-            WHEN relation IS NULL THEN true
-            ELSE NOT has_table_privilege(relation, privilege)
+            WHEN NOT has_schema_privilege('public', 'USAGE') THEN true
+            WHEN public_relation IS NULL THEN true
+            WHEN unqualified_relation IS DISTINCT FROM public_relation THEN true
+            ELSE NOT has_table_privilege(public_relation, privilege)
         END
     ORDER BY table_name, privilege
-    """
+    """, params
 
 
 def _assert_writer_readiness(conn) -> None:
@@ -79,11 +95,14 @@ def _assert_writer_readiness(conn) -> None:
     updater stamps health or starts best-effort catch-up work.
     """
     with conn.cursor() as cur:
-        cur.execute(_required_privileges_values_sql())
+        query, params = _required_privileges_values_sql()
+        cur.execute(query, params)
         missing = cur.fetchall()
     if missing:
-        formatted = ", ".join(f"{table}:{privilege}" for table, privilege in missing)
-        raise RuntimeError(f"missing required marketdata writer privileges: {formatted}")
+        formatted = ", ".join(
+            f"{table}:{privilege} ({reason})" for table, privilege, reason in missing
+        )
+        raise RuntimeError(f"marketdata writer readiness check failed: {formatted}")
 
 
 def _connect_timeout_seconds() -> int:
