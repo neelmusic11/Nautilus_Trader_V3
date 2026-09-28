@@ -2,8 +2,9 @@
 """One-shot canonical PostgreSQL readiness probe for binance-data-updater startup.
 
 The shell refresh loop owns retry timing and process exit. This script performs
-exactly one marketdata DSN resolution + `SELECT 1` check, prints diagnostics to
-stderr on failure, and exits non-zero if canonical PostgreSQL is not usable.
+exactly one marketdata DSN resolution + a non-mutating privilege/schema check,
+prints diagnostics to stderr on failure, and exits non-zero if canonical
+PostgreSQL is not usable by the writer paths that run immediately after startup.
 """
 
 from __future__ import annotations
@@ -18,6 +19,71 @@ from marketdata_dsn import read_marketdata_dsn
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
 _MIN_CONNECT_TIMEOUT_SECONDS = 1
 _MAX_CONNECT_TIMEOUT_SECONDS = 5
+
+_REQUIRED_TABLE_PRIVILEGES: tuple[tuple[str, str], ...] = (
+    # pg_sync.PgMarketdataSync.insert_candles()
+    ("candles", "SELECT"),
+    ("candles", "INSERT"),
+    ("candles_5m", "SELECT"),
+    ("candles_5m", "INSERT"),
+    # pg_sync.PgMarketdataSync.insert_funding_rates()
+    ("funding_rates", "SELECT"),
+    ("funding_rates", "INSERT"),
+    # pg_sync.PgMarketdataSync.insert_market_caps()
+    ("market_caps", "SELECT"),
+    ("market_caps", "INSERT"),
+    # pg_sync.PgMarketdataSync.upsert_instrument_listing_dates()
+    ("instruments", "SELECT"),
+    ("instruments", "INSERT"),
+    ("instruments", "UPDATE"),
+    # initial_historical_backfill.py sentinel gate and status updates.
+    ("initial_backfill_log", "SELECT"),
+    ("initial_backfill_log", "INSERT"),
+    ("initial_backfill_log", "UPDATE"),
+)
+
+
+def _required_privileges_values_sql() -> str:
+    values = ",\n        ".join(
+        f"('{table}', '{privilege}')" for table, privilege in _REQUIRED_TABLE_PRIVILEGES
+    )
+    return f"""
+    WITH required(table_name, privilege) AS (
+        VALUES
+        {values}
+    ),
+    resolved AS (
+        SELECT
+            table_name,
+            privilege,
+            to_regclass(format('public.%I', table_name)) AS relation
+        FROM required
+    )
+    SELECT table_name, privilege
+    FROM resolved
+    WHERE
+        CASE
+            WHEN relation IS NULL THEN true
+            ELSE NOT has_table_privilege(relation, privilege)
+        END
+    ORDER BY table_name, privilege
+    """
+
+
+def _assert_writer_readiness(conn) -> None:
+    """Prove the startup writer can reach every required target table.
+
+    This deliberately avoids probe mutations: PostgreSQL's catalog functions
+    tell us whether the connected role can access the exact relations and
+    privileges used by pg_sync and initial_historical_backfill before the
+    updater stamps health or starts best-effort catch-up work.
+    """
+    with conn.cursor() as cur:
+        cur.execute(_required_privileges_values_sql())
+        missing = cur.fetchall()
+    if missing:
+        formatted = ", ".join(f"{table}:{privilege}" for table, privilege in missing)
+        raise RuntimeError(f"missing required marketdata writer privileges: {formatted}")
 
 
 def _connect_timeout_seconds() -> int:
@@ -61,9 +127,7 @@ def main() -> int:
     try:
         dsn, source = read_marketdata_dsn()
         with psycopg2.connect(dsn, connect_timeout=connect_timeout) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
+            _assert_writer_readiness(conn)
     except Exception as exc:
         print(f"canonical PostgreSQL readiness probe failed: {exc}", file=sys.stderr)
         return 1

@@ -220,6 +220,9 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
         def fetchone(self):
             return (1,)
 
+        def fetchall(self):
+            return []
+
     class FakeConnection:
         def __enter__(self):
             return self
@@ -253,6 +256,53 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
     assert module.main() == 0
 
     assert captured_timeouts == [1, 5]
+
+
+def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monkeypatch):
+    executed_sql: list[str] = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def execute(self, sql):
+            executed_sql.append(sql)
+
+        def fetchall(self):
+            return [("candles", "INSERT")]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda _dsn, *, connect_timeout: FakeConnection()
+    )
+    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+
+    monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
+    monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
+    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
+
+    assert module.main() == 1
+    joined_sql = "\n".join(executed_sql)
+    assert "has_table_privilege" in joined_sql
+    assert "candles" in joined_sql
+    assert "candles_5m" in joined_sql
+    assert "funding_rates" in joined_sql
+    assert "market_caps" in joined_sql
+    assert "instruments" in joined_sql
+    assert "initial_backfill_log" in joined_sql
+    assert "SELECT 1" not in joined_sql
 
 
 def _load_startup_probe(monkeypatch, fake_psycopg2):
@@ -309,6 +359,9 @@ def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch):
         def fetchone(self):
             return (1,)
 
+        def fetchall(self):
+            return []
+
     fake_psycopg2 = types.SimpleNamespace(
         connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
         or FakeConnection()
@@ -341,6 +394,9 @@ def test_startup_pg_ready_probe_accepts_marketdata_dsn_file(monkeypatch, tmp_pat
 
         def fetchone(self):
             return (1,)
+
+        def fetchall(self):
+            return []
 
     fake_psycopg2 = types.SimpleNamespace(
         connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
