@@ -125,6 +125,27 @@ def test_portfolio_realized_chart_does_not_render_unknown_buckets_as_zero():
     assert "var(--warn)" in chart
 
 
+def test_all_portfolio_consumers_treat_degraded_coverage_as_unknown():
+    """A bucket with known + unknown trades is incomplete, not a known subtotal."""
+    app = APP.read_text()
+    data = NT_DATA.read_text()
+    reports = REPORTS.read_text()
+
+    topbar = _function_block(app, "TopbarPortfolioPnl")
+    assert "coverage_degraded" in topbar
+    assert "Unknown / incomplete" in topbar
+
+    chart = _function_block(app, "PortfolioPnlChart")
+    assert "p.coverage_degraded" in chart
+
+    loader = data[data.index('["daily","weekly","monthly"].forEach') : data.index("// ── Metadata schema")]
+    assert "var pnlUnknown = unknownCount > 0;" in loader
+
+    portfolio = reports[reports.index("def get_portfolio_realized_pnl") : reports.index('@router.get("/reports/trade-journal")')]
+    assert "unknown_count > 0" in portfolio
+    assert "unknown_buckets += 1" in portfolio
+
+
 def test_portfolio_realized_report_tracks_per_bucket_unknown_counts():
     src = REPORTS.read_text()
     block = src[src.index('def get_portfolio_realized_pnl') : src.index('@router.get("/reports/trade-journal")')]

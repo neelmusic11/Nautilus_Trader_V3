@@ -2448,7 +2448,9 @@ window.NTStore = {
                 var knownCount = _num(x.known_count) || 0;
                 var unknownCount = _num(x.unknown_count) || 0;
                 var tradeCount = _num(x.trade_count) || 0;
-                var pnlUnknown = (pnlValue == null && unknownCount > 0);
+                // A known subtotal beside unknown closed rows is incomplete, not
+                // a graph value that can safely masquerade as an exact PnL bar.
+                var pnlUnknown = unknownCount > 0;
                 return {
                   t: ts,
                   v: pnlUnknown ? null : pnlValue,

@@ -306,23 +306,26 @@ window.NUITableSort = { SortHeader, sortRows, useTableSort };
 function TopbarPortfolioPnl({ setRoute }) {
   const pnl = NTStore.portfolioPnl || {};
   const points = Array.isArray(pnl.points) ? pnl.points : [];
-  const values = points.map((p) => Number(p.cumulative_pnl) || 0);
   const summary = pnl.summary || {};
-  const total = Number.isFinite(+summary.total_realized_pnl) ?
+  const coverageIncomplete = points.some((p) => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0));
+  const values = coverageIncomplete ? [] : points.map((p) => Number.isFinite(Number(p.cumulative_pnl)) ? Number(p.cumulative_pnl) : null).filter((v) => v != null);
+  const total = coverageIncomplete ? null : Number.isFinite(+summary.total_realized_pnl) ?
   +summary.total_realized_pnl :
   values.length ? values[values.length - 1] : 0;
-  const tone = total >= 0 ? "var(--pos)" : "var(--neg)";
+  const tone = total == null ? "var(--warn)" : total >= 0 ? "var(--pos)" : "var(--neg)";
   return (/*#__PURE__*/
     React.createElement("button", {
       className: "ibtn v2-hide-md",
-      title: "Open portfolio realized PnL graph",
+      title: coverageIncomplete ? "Open portfolio realized PnL graph — closed PnL coverage is incomplete; unknown is not zero" : "Open portfolio realized PnL graph",
       onClick: () => setRoute("portfolio-pnl"),
       style: { height: 30, padding: "0 9px", display: "inline-flex", alignItems: "center", gap: 8, borderColor: "var(--line-2)" } }, /*#__PURE__*/
 
     React.createElement("span", { className: "uc dim", style: { fontSize: 9, letterSpacing: "0.08em" } }, "Realized"), /*#__PURE__*/
-    React.createElement("span", { className: "mono tnum", style: { fontSize: 11, color: tone } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/
-    React.createElement("span", { style: { width: 64, color: tone } }, /*#__PURE__*/
+    React.createElement("span", { className: "mono tnum", style: { fontSize: 11, color: tone } }, coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total, 0)), /*#__PURE__*/
+    React.createElement("span", { style: { width: 64, color: tone } },
+    coverageIncomplete ? "!" : /*#__PURE__*/
     React.createElement(Spark, { values: values, w: 64, h: 16 })
+
     )
     ));
 
@@ -697,8 +700,9 @@ function PortfolioPnlChart({ points, w = 920, h = 300 }) {
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   };
-  const cum = points.map((p) => finiteNumber(p.cumulative_pnl));
-  const deltas = points.map((p) => p && p.pnl_unknown ? null : finiteNumber(p.pnl));
+  const bucketIncomplete = (p) => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0);
+  const cum = points.map((p) => bucketIncomplete(p) ? null : finiteNumber(p.cumulative_pnl));
+  const deltas = points.map((p) => bucketIncomplete(p) ? null : finiteNumber(p.pnl));
   const finite = [0].concat(cum.filter((v) => v != null), deltas.filter((v) => v != null));
   const dataMin = Math.min(...finite),dataMax = Math.max(...finite);
   const rawSpan = dataMax - dataMin;
@@ -801,7 +805,8 @@ function PortfolioPnlPage({ setRoute }) {
   const wins = points.filter((p) => (Number(p.pnl) || 0) > 0).length;
   const losses = points.filter((p) => (Number(p.pnl) || 0) < 0).length;
   const trades = points.reduce((a, p) => a + (Number(p.trade_count) || 0), 0);
-  const unknownBuckets = Number(summary.unknown_buckets) || points.filter((p) => p.pnl_unknown).length;
+  const unknownBuckets = Number(summary.unknown_buckets) || points.filter((p) => p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0).length;
+  const coverageIncomplete = unknownBuckets > 0;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
@@ -820,7 +825,7 @@ function PortfolioPnlPage({ setRoute }) {
   )
   ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip compact", style: { gridTemplateColumns: "repeat(4, minmax(150px, 1fr))", marginBottom: 16 } }, /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Portfolio realized PnL is reported in USDT only · no conversion. Buckets with unknown PnL remain null and are not counted as zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades \xB7 USDT only")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Portfolio realized PnL is reported in USDT only · no conversion. Incomplete closed-PnL coverage is shown as unknown, not zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: coverageIncomplete ? "var(--warn)" : total >= 0 ? "var(--pos)" : "var(--neg)" } }, coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades \xB7 USDT only")), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Buckets"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, points.length), /*#__PURE__*/React.createElement("div", { className: "k-s" }, period, " \xB7 ", range)), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, trades), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realized rows counted")), /*#__PURE__*/
   React.createElement("div", { className: "kpi", title: "Closed PnL coverage for graph buckets: known positive/negative plus unknown buckets. Unknown is not zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", null, unknownBuckets)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative / unknown"))

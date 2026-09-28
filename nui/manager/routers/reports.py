@@ -908,7 +908,13 @@ def get_portfolio_realized_pnl(
         unknown_count = int(row.get("unknown_count") or 0)
         trade_count = int(row.get("trade_count") or 0)
         pnl_raw = row.get("pnl")
-        pnl_unknown = known_count == 0 and (unknown_count > 0 or (pnl_raw is None and trade_count > 0))
+        # A mixed bucket has a known subtotal, but it is not an honest aggregate:
+        # presenting it as a complete realized-PnL point would conceal the closed
+        # rows whose PnL is unavailable. Keep the whole bucket unknown until the
+        # missing rows are repaired through an explicitly approved workflow.
+        pnl_unknown = unknown_count > 0 or (
+            known_count == 0 and pnl_raw is None and trade_count > 0
+        )
         coverage_degraded = unknown_count > 0
         if pnl_unknown:
             pnl = None
