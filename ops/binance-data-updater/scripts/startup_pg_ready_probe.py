@@ -13,7 +13,7 @@ import sys
 
 import psycopg2
 
-from dsn import resolve_dsn
+from marketdata_dsn import read_marketdata_dsn
 
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
 _MIN_CONNECT_TIMEOUT_SECONDS = 1
@@ -59,7 +59,7 @@ def main() -> int:
         return 2
 
     try:
-        dsn = resolve_dsn("marketdata")
+        dsn, source = read_marketdata_dsn()
         with psycopg2.connect(dsn, connect_timeout=connect_timeout) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
@@ -68,7 +68,7 @@ def main() -> int:
         print(f"canonical PostgreSQL readiness probe failed: {exc}", file=sys.stderr)
         return 1
 
-    print("canonical PostgreSQL readiness probe OK")
+    print(f"canonical PostgreSQL readiness probe OK ({source})")
     return 0
 
 

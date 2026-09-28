@@ -35,6 +35,7 @@ REFRESH_LOOP = (
 PG_READY_PROBE = (
     REPO_ROOT / "ops" / "binance-data-updater" / "scripts" / "startup_pg_ready_probe.py"
 )
+DATA_UPDATER_SCRIPTS = PG_READY_PROBE.parent
 
 
 def _write_stub_python3(
@@ -235,9 +236,11 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
         )
         or FakeConnection()
     )
-    fake_dsn = types.SimpleNamespace(resolve_dsn=lambda _kind: "postgresql://example")
+    fake_marketdata_dsn = types.SimpleNamespace(
+        read_marketdata_dsn=lambda: ("postgresql://example", "canonical:marketdata")
+    )
     monkeypatch.setitem(sys.modules, "psycopg2", fake_psycopg2)
-    monkeypatch.setitem(sys.modules, "dsn", fake_dsn)
+    monkeypatch.setitem(sys.modules, "marketdata_dsn", fake_marketdata_dsn)
 
     spec = importlib.util.spec_from_file_location("startup_pg_ready_probe", PG_READY_PROBE)
     assert spec and spec.loader
@@ -250,3 +253,107 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
     assert module.main() == 0
 
     assert captured_timeouts == [1, 5]
+
+
+def _load_startup_probe(monkeypatch, fake_psycopg2):
+    monkeypatch.syspath_prepend(str(DATA_UPDATER_SCRIPTS))
+    monkeypatch.setitem(sys.modules, "psycopg2", fake_psycopg2)
+    for module_name in ("startup_pg_ready_probe", "marketdata_dsn", "dsn"):
+        monkeypatch.delitem(sys.modules, module_name, raising=False)
+
+    spec = importlib.util.spec_from_file_location("startup_pg_ready_probe", PG_READY_PROBE)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_startup_pg_ready_probe_rejects_direct_env_dsn_sources_without_allow(
+    monkeypatch,
+):
+    connect_attempts: list[str] = []
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
+    )
+    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+
+    monkeypatch.delenv("ALLOW_PG_DSN_ENV", raising=False)
+    monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
+    monkeypatch.setenv("POSTGRES_DSN", "postgresql://direct-postgres")
+    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
+
+    assert module.main() == 1
+    assert connect_attempts == [], (
+        "readiness must fail before connecting when only writer-rejected direct "
+        "DSN env vars are configured"
+    )
+
+
+def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch):
+    connect_attempts: list[str] = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def cursor(self):
+            return self
+
+        def execute(self, _sql):
+            return None
+
+        def fetchone(self):
+            return (1,)
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
+        or FakeConnection()
+    )
+    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+
+    monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
+    monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
+    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
+
+    assert module.main() == 0
+    assert connect_attempts == ["postgresql://direct-marketdata"]
+
+
+def test_startup_pg_ready_probe_accepts_marketdata_dsn_file(monkeypatch, tmp_path):
+    connect_attempts: list[str] = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def cursor(self):
+            return self
+
+        def execute(self, _sql):
+            return None
+
+        def fetchone(self):
+            return (1,)
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
+        or FakeConnection()
+    )
+    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+
+    dsn_file = tmp_path / "pg_marketdata_dsn"
+    dsn_file.write_text("postgresql://file-marketdata\n")
+    monkeypatch.delenv("ALLOW_PG_DSN_ENV", raising=False)
+    monkeypatch.setenv("PG_MARKETDATA_DSN_FILE", str(dsn_file))
+    monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://ignored-direct-marketdata")
+    monkeypatch.setenv("POSTGRES_DSN", "postgresql://ignored-direct-postgres")
+
+    assert module.main() == 0
+    assert connect_attempts == ["postgresql://file-marketdata"]
