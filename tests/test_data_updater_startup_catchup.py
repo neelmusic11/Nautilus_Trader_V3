@@ -43,7 +43,12 @@ def _write_stub_python3(bin_dir: Path, argv_log: Path, fail_match: str = "") -> 
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def _run_startup(tmp_path: Path, fail_match: str = "") -> tuple[int, list[str]]:
+def _run_startup(
+    tmp_path: Path,
+    fail_match: str = "",
+    *,
+    readiness_timeout_seconds: str | None = None,
+) -> tuple[int, list[str], bool]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     argv_log = tmp_path / "argv.log"
@@ -59,6 +64,10 @@ def _run_startup(tmp_path: Path, fail_match: str = "") -> tuple[int, list[str]]:
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["DBV3_STARTUP_CATCHUP_ONLY_MARKER"] = str(marker)
+    health_file = tmp_path / "data_updater_health"
+    env["DBV3_DATA_UPDATER_HEALTH_FILE"] = str(health_file)
+    if readiness_timeout_seconds is not None:
+        env["DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS"] = readiness_timeout_seconds
 
     proc = subprocess.run(
         ["bash", str(REFRESH_LOOP)],
@@ -69,11 +78,11 @@ def _run_startup(tmp_path: Path, fail_match: str = "") -> tuple[int, list[str]]:
         cwd=str(REFRESH_LOOP.parent.parent),  # /app-equivalent: `scripts/...` resolves
     )
     lines = [ln for ln in argv_log.read_text().splitlines() if ln.strip()]
-    return proc.returncode, lines
+    return proc.returncode, lines, health_file.exists()
 
 
 def test_startup_catchup_fetches_low_cadence_sources(tmp_path):
-    rc, argv_lines = _run_startup(tmp_path)
+    rc, argv_lines, _health_exists = _run_startup(tmp_path)
 
     assert rc == 0, "startup path must exit cleanly in catch-up-only test mode"
 
@@ -99,7 +108,7 @@ def test_startup_catchup_is_non_fatal_and_continues_after_failure(tmp_path):
     # Simulate the 6h fetch failing at boot (transient Binance blip). The script
     # must NOT exit non-zero (that would crash-loop the container under Docker's
     # restart policy) and must still attempt the remaining low-cadence fetches.
-    rc, argv_lines = _run_startup(tmp_path, fail_match="-t 6h")
+    rc, argv_lines, _health_exists = _run_startup(tmp_path, fail_match="-t 6h")
 
     assert rc == 0, "a failed catch-up fetch must not crash the updater"
 
@@ -110,4 +119,25 @@ def test_startup_catchup_is_non_fatal_and_continues_after_failure(tmp_path):
     )
     assert any("funding" in a for a in argv_lines), (
         f"funding fetch must still run after 6h failure; saw:\n{joined}"
+    )
+
+
+def test_startup_exits_before_health_or_catchup_when_pg_readiness_never_succeeds(tmp_path):
+    rc, argv_lines, health_exists = _run_startup(
+        tmp_path,
+        fail_match="startup_pg_ready_probe.py",
+        readiness_timeout_seconds="0",
+    )
+
+    joined = "\n".join(argv_lines)
+    assert rc != 0, "permanent canonical PostgreSQL readiness failure must fail startup"
+    assert any("startup_pg_ready_probe.py" in a for a in argv_lines), (
+        f"readiness probe should have been attempted; saw:\n{joined}"
+    )
+    assert not health_exists, "health stamp must not be written before PG readiness succeeds"
+    assert not any("initial_historical_backfill.py" in a for a in argv_lines), (
+        f"initial backfill must not run before PG readiness; saw:\n{joined}"
+    )
+    assert not any("fetch_data.py" in a for a in argv_lines), (
+        f"startup catch-up must not run before PG readiness; saw:\n{joined}"
     )
