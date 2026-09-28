@@ -77,6 +77,28 @@ GBPUSD_SIM = TestInstrumentProvider.default_fx_ccy("GBP/USD")
 
 
 class TestLiveExecutionEngine:
+    def deregister_fixture_exec_engine(self):
+        self.msgbus.deregister(
+            endpoint="ExecEngine.execute",
+            handler=self.exec_engine.execute,
+        )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.process",
+            handler=self.exec_engine.process,
+        )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.reconcile_execution_report",
+            handler=self.exec_engine.reconcile_execution_report,
+        )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.reconcile_execution_mass_status",
+            handler=self.exec_engine.reconcile_execution_mass_status,
+        )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.generate_position_report",
+            handler=self.exec_engine.generate_position_report,
+        )
+
     @pytest.fixture(autouse=True)
     def setup(self, request):
         # Fixture Setup
@@ -201,26 +223,29 @@ class TestLiveExecutionEngine:
         assert True  # No exceptions raised
         self.exec_engine.stop()
 
+    def test_can_replace_fixture_exec_engine_on_same_msgbus(self):
+        # Arrange
+        self.deregister_fixture_exec_engine()
+
+        # Act
+        new_engine = LiveExecutionEngine(
+            loop=self.loop,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=self.clock,
+            config=LiveExecEngineConfig(debug=True),
+        )
+        self._engines_to_cleanup.append(new_engine)
+        self.exec_engine = new_engine
+
+        # Assert
+        assert "ExecEngine.generate_position_report" in self.msgbus.endpoints()
+
     @pytest.mark.asyncio
     async def test_message_qsize_at_max_blocks_on_put_command(self):
         # Arrange
         # Deregister test fixture ExecutionEngine from msgbus)
-        self.msgbus.deregister(
-            endpoint="ExecEngine.execute",
-            handler=self.exec_engine.execute,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.process",
-            handler=self.exec_engine.process,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.reconcile_execution_report",
-            handler=self.exec_engine.reconcile_execution_report,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.reconcile_execution_mass_status",
-            handler=self.exec_engine.reconcile_execution_mass_status,
-        )
+        self.deregister_fixture_exec_engine()
 
         new_engine = LiveExecutionEngine(
             loop=self.loop,
@@ -271,22 +296,7 @@ class TestLiveExecutionEngine:
     async def test_message_qsize_at_max_blocks_on_put_event(self):
         # Arrange
         # Deregister test fixture ExecutionEngine from msgbus)
-        self.msgbus.deregister(
-            endpoint="ExecEngine.execute",
-            handler=self.exec_engine.execute,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.process",
-            handler=self.exec_engine.process,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.reconcile_execution_report",
-            handler=self.exec_engine.reconcile_execution_report,
-        )
-        self.msgbus.deregister(
-            endpoint="ExecEngine.reconcile_execution_mass_status",
-            handler=self.exec_engine.reconcile_execution_mass_status,
-        )
+        self.deregister_fixture_exec_engine()
 
         new_engine = LiveExecutionEngine(
             loop=self.loop,
