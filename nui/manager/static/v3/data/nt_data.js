@@ -2448,7 +2448,11 @@ window.NTStore = {
                   t: ts,
                   v: _firstNum(x.pnl_abs, x.profit_abs, 0),
                   label: x.date || x.day || x.week || x.month || "",
-                  trade_count: _num(x.trade_count) || 0
+                  trade_count: _num(x.trade_count) || 0,
+                  unknown_count: _num(x.unknown_count) || 0,
+                  coverage_known: _num(x.known_count) || 0,
+                  coverage_total: _num(x.trade_count) || 0,
+                  coverage_degraded: !!((_num(x.unknown_count) || 0) > 0)
                 };
               }).sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
             }).catch(function () {})

@@ -20,6 +20,7 @@ NT_DATA = ROOT / "nui" / "manager" / "static" / "v3" / "data" / "nt_data.js"
 APP = ROOT / "nui" / "manager" / "static" / "v3" / "components" / "v3_app.jsx"
 EXT = ROOT / "nui" / "manager" / "static" / "v3" / "components" / "v3_ext.jsx"
 PG_TRADES = ROOT / "nui" / "manager" / "pg_trades.py"
+REPORTS = ROOT / "nui" / "manager" / "routers" / "reports.py"
 
 
 def _function_block(src: str, name: str) -> str:
@@ -87,12 +88,79 @@ def test_portfolio_sparkline_uses_same_realized_equity_history_as_strategy_chart
 def test_realized_period_queries_use_numeric_primary_closed_states():
     src = PG_TRADES.read_text()
     derived = src[src.index("_DERIVED_PNL_SQL") : src.index("_DERIVED_PNL_PCT_SQL")]
+    assert "pnl_currency" in derived
+    assert "upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'" in derived
     assert "pnl_usdt_num" in derived
     assert derived.index("pnl_usdt_num") < derived.index("pnl_usdt::numeric")
 
     for name in ("daily_pnl", "weekly_pnl", "monthly_pnl"):
         block = _function_block(src, name)
         assert "status IN ('closed','reconciled_closed')" in block
+        assert "unknown_count" in block
+        assert "COUNT(*) FILTER" in block
+
+
+def test_realized_period_graph_loader_preserves_unknown_bucket_counts():
+    src = NT_DATA.read_text()
+    loader = src[src.index('["daily","weekly","monthly"].forEach') : src.index("// ── Metadata schema")]
+
+    assert "unknown_count" in loader
+    assert "coverage_degraded" in loader
+    assert "coverage_known" in loader
+    assert "coverage_total" in loader
+
+
+def test_portfolio_realized_report_tracks_per_bucket_unknown_counts():
+    src = REPORTS.read_text()
+    block = src[src.index('def get_portfolio_realized_pnl') : src.index('@router.get("/reports/trade-journal")')]
+
+    assert "COUNT(_DERIVED_PNL_SQL)" not in block
+    assert "known_count" in block
+    assert "unknown_count" in block
+    assert "COUNT(*) FILTER" in block
+    assert '"coverage"' in block
+    assert '"degraded"' in block
+
+
+def test_unknown_pnl_candidates_classify_non_usdt_currency_explicitly():
+    src = REPORTS.read_text()
+    block = src[src.index('def get_unknown_pnl_candidates') : src.index('@router.get("/reports/portfolio-realized-pnl")')]
+
+    assert "lt.pnl_currency" in block
+    assert "non_usdt_pnl_currency" in block
+    assert "upper(lt.pnl_currency)" in block
+
+
+def test_closed_row_adapter_treats_non_usdt_pnl_currency_as_unknown():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pg_trades_under_test", PG_TRADES)
+    assert spec and spec.loader
+    pg_trades = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pg_trades)
+
+    base = {
+        "id": 1,
+        "strategy_id": "s",
+        "symbol": "BTCUSDT",
+        "side": "buy",
+        "pos_dir": 1,
+        "entry_price": 100.0,
+        "exit_price": 110.0,
+        "qty": 1.0,
+        "entry_ts": None,
+        "exit_ts": None,
+        "status": "closed",
+        "direction": "long",
+        "pnl_usdt": 10.0,
+        "pnl_usdt_num": None,
+        "pnl_currency": "USDT",
+    }
+
+    assert pg_trades._pg_row_to_sqlite_shape(base)["pnl_abs"] == 10.0
+
+    eur = dict(base, pnl_currency="EUR")
+    assert pg_trades._pg_row_to_sqlite_shape(eur)["pnl_abs"] is None
 
 
 def test_fallback_pnl_pct_uses_fractional_units_like_native_rows():

@@ -95,11 +95,11 @@ _PG_COLS = (
     "id, strategy_id, symbol, venue, side, pos_dir, "
     "entry_price, exit_price, qty, entry_ts, exit_ts, "
     "entry_ts_ns, exit_ts_ns, "
-    "pnl_usdt, pnl_usdt_num, fee_usdt, fee_usdt_num, status, entry_carry_mult, regime_state, "
+    "pnl_usdt, pnl_usdt_num, pnl_currency, fee_usdt, fee_usdt_num, status, entry_carry_mult, regime_state, "
     "current_price, current_price_num, upnl_usdt, upnl_usdt_num, last_price_ts, nt_position_id, "
     "pnl_pct, hold_bars, hold_hours, reason, entry_tag, "
     "stake_amount, fee_pct, direction, recon_status, recon_ts, "
-    "entry_price_num, qty_num, "
+    "entry_price_num, exit_price_num, qty_num, "
     "opening_order_id, closing_order_id"
 )
 
@@ -133,6 +133,10 @@ def _as_float(value) -> float | None:
         return None
 
 
+def _is_usdt_pnl_currency(value) -> bool:
+    return str(value or "USDT").strip().upper() == "USDT"
+
+
 def _derived_closed_pnl(
     *,
     direction: str,
@@ -157,9 +161,12 @@ def _derived_closed_pnl(
 
 _DERIVED_PNL_SQL = """
 CASE
-  WHEN pnl_usdt_num IS NOT NULL THEN pnl_usdt_num
-  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt::numeric
-  WHEN COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND pnl_usdt_num IS NOT NULL THEN pnl_usdt_num
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND pnl_usdt IS NOT NULL THEN pnl_usdt::numeric
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
    AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
    AND COALESCE(qty_num, qty::numeric) IS NOT NULL
    AND COALESCE(entry_price_num, entry_price::numeric) > 0
@@ -180,8 +187,10 @@ END
 
 _DERIVED_PNL_PCT_SQL = """
 CASE
-  WHEN pnl_pct IS NOT NULL THEN pnl_pct
-  WHEN COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND pnl_pct IS NOT NULL THEN pnl_pct
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
    AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
    AND COALESCE(entry_price_num, entry_price::numeric) > 0
    AND COALESCE(exit_price_num, exit_price::numeric) > 0
@@ -193,7 +202,7 @@ CASE
       THEN -1 ELSE 1
     END
   )
-  ELSE 0
+  ELSE NULL
 END
 """
 
@@ -235,13 +244,16 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     if entry_price is None:
         entry_price = _as_float(r.get("entry_price"))
     entry_price = entry_price or 0.0
-    exit_price = r.get("exit_price")
+    exit_price = _as_float(r.get("exit_price_num"))
+    if exit_price is None:
+        exit_price = _as_float(r.get("exit_price"))
     qty = _as_float(r.get("qty_num"))
     if qty is None:
         qty = _as_float(r.get("qty"))
     qty = qty or 0.0
-    pnl_abs = _as_float(r.get("pnl_usdt_num"))
-    if pnl_abs is None:
+    pnl_currency_is_usdt = _is_usdt_pnl_currency(r.get("pnl_currency"))
+    pnl_abs = _as_float(r.get("pnl_usdt_num")) if pnl_currency_is_usdt else None
+    if pnl_currency_is_usdt and pnl_abs is None:
         pnl_abs = _as_float(r.get("pnl_usdt"))
     fee_usdt = _as_float(r.get("fee_usdt_num"))
     if fee_usdt is None:
@@ -262,7 +274,9 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
 
     # W2-004: Use native pnl_pct if available, else derive from prices
     pnl_pct = r.get("pnl_pct")
-    if pnl_pct is None:
+    if not pnl_currency_is_usdt:
+        pnl_pct = None
+    elif pnl_pct is None:
         if exit_price is not None and entry_price:
             raw = (float(exit_price) - float(entry_price)) / float(entry_price)
             if direction == "short":
@@ -277,7 +291,7 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     # For open rows, project live uPnL into pnl_abs so the UI sees non-zero running PnL.
     if status == "open" and upnl is not None:
         pnl_abs = float(upnl)
-    elif pnl_abs is None:
+    elif pnl_currency_is_usdt and pnl_abs is None:
         pnl_abs = _derived_closed_pnl(
             direction=direction,
             entry_price=entry_price,
@@ -593,6 +607,26 @@ def _safe_sum(vals: list[float]) -> float:
     return sum(v for v in vals if v is not None) or 0.0
 
 
+def _period_row(bucket_key: str, r: dict) -> dict:
+    trade_count = int(r.get("trade_count") or 0)
+    known_count = int(r.get("known_count") or 0)
+    unknown_count = int(r.get("unknown_count") or 0)
+    return {
+        bucket_key: str(r[bucket_key]),
+        "profit_abs": float(r.get("profit_abs") or 0),
+        "profit_pct": float(r.get("profit_pct") or 0),
+        "trade_count": trade_count,
+        "known_count": known_count,
+        "unknown_count": unknown_count,
+        "coverage": {
+            "known": known_count,
+            "unknown": unknown_count,
+            "total": trade_count,
+            "degraded": unknown_count > 0,
+        },
+    }
+
+
 def perf_by_symbol(strategy_id: str) -> list[dict]:
     """Return [{symbol, count, total_pnl, avg_pnl, wins}, ...] sorted by total_pnl desc."""
     rows = fetch_closed_pnl_series(strategy_id)
@@ -765,6 +799,8 @@ def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         "SELECT date_trunc('day', exit_ts)::date AS day, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
         f"COALESCE(SUM({_DERIVED_PNL_PCT_SQL}), 0) AS profit_pct, "
+        f"COUNT({_DERIVED_PNL_SQL}) AS known_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_count, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
@@ -772,15 +808,7 @@ def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         "GROUP BY day ORDER BY day DESC",
         (strategy_id, since_ts),
     )
-    return [
-        {
-            "day": str(r["day"]),
-            "profit_abs": float(r.get("profit_abs") or 0),
-            "profit_pct": float(r.get("profit_pct") or 0),
-            "trade_count": int(r.get("trade_count") or 0),
-        }
-        for r in rows
-    ]
+    return [_period_row("day", r) for r in rows]
 
 
 def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
@@ -791,6 +819,8 @@ def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
     rows = _query(
         "SELECT to_char(exit_ts, 'IYYY-\"W\"IW') AS week, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
+        f"COUNT({_DERIVED_PNL_SQL}) AS known_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_count, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
@@ -798,14 +828,7 @@ def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         "GROUP BY week ORDER BY week DESC",
         (strategy_id, since_ts),
     )
-    return [
-        {
-            "week": str(r["week"]),
-            "profit_abs": float(r.get("profit_abs") or 0),
-            "trade_count": int(r.get("trade_count") or 0),
-        }
-        for r in rows
-    ]
+    return [_period_row("week", r) for r in rows]
 
 
 def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
@@ -816,6 +839,8 @@ def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
     rows = _query(
         "SELECT to_char(exit_ts, 'YYYY-MM') AS month, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
+        f"COUNT({_DERIVED_PNL_SQL}) AS known_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_count, "
         "COUNT(*) AS trade_count "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
@@ -823,14 +848,7 @@ def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         "GROUP BY month ORDER BY month DESC",
         (strategy_id, since_ts),
     )
-    return [
-        {
-            "month": str(r["month"]),
-            "profit_abs": float(r.get("profit_abs") or 0),
-            "trade_count": int(r.get("trade_count") or 0),
-        }
-        for r in rows
-    ]
+    return [_period_row("month", r) for r in rows]
 
 
 def open_trade_count(strategy_id: str) -> int:

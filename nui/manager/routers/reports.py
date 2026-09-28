@@ -803,6 +803,7 @@ def get_unknown_pnl_candidates(
             lt.pnl_usdt_num,
             lt.pnl_currency,
             CASE
+                WHEN COALESCE(upper(lt.pnl_currency), 'USDT') <> 'USDT' THEN 'non_usdt_pnl_currency'
                 WHEN lt.pnl_usdt_num IS NULL AND lt.pnl_usdt IS NULL THEN 'missing_pnl_usdt'
                 WHEN COALESCE(lt.entry_price_num, lt.entry_price::numeric) IS NULL THEN 'missing_entry_price'
                 WHEN COALESCE(lt.exit_price_num, lt.exit_price::numeric) IS NULL THEN 'missing_exit_price'
@@ -882,6 +883,8 @@ def get_portfolio_realized_pnl(
             EXTRACT(EPOCH FROM {bucket_expr} AT TIME ZONE 'UTC') AS ts,
             {bucket_expr}::date AS bucket,
             SUM({_DERIVED_PNL_SQL}) AS pnl,
+            COUNT({_DERIVED_PNL_SQL}) AS known_count,
+            COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_count,
             COUNT(*) AS trade_count
         FROM live_trades
         WHERE {where_sql}
@@ -901,8 +904,12 @@ def get_portfolio_realized_pnl(
     cumulative = 0.0
     unknown_buckets = 0
     for row in rows:
+        known_count = int(row.get("known_count") or 0)
+        unknown_count = int(row.get("unknown_count") or 0)
+        trade_count = int(row.get("trade_count") or 0)
         pnl_raw = row.get("pnl")
-        pnl_unknown = pnl_raw is None
+        pnl_unknown = known_count == 0 and unknown_count > 0
+        coverage_degraded = unknown_count > 0
         if pnl_unknown:
             pnl = None
             point_cumulative = None
@@ -917,7 +924,15 @@ def get_portfolio_realized_pnl(
             "pnl": pnl,
             "cumulative_pnl": point_cumulative,
             "pnl_unknown": pnl_unknown,
-            "trade_count": int(row.get("trade_count") or 0),
+            "trade_count": trade_count,
+            "known_count": known_count,
+            "unknown_count": unknown_count,
+            "coverage": {
+                "known": known_count,
+                "unknown": unknown_count,
+                "total": trade_count,
+                "degraded": coverage_degraded,
+            },
         })
 
     return {

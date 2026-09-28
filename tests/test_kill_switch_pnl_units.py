@@ -156,6 +156,42 @@ def test_get_realized_pnl_today_usdt_all_returns_usdt_and_dq_counts():
     assert result["x"] == (-300.0, 5, 5)
 
 
+def test_relay_realized_pnl_coverage_uses_currency_gated_derived_semantics():
+    """Daily-loss coverage must share migration-54 semantics.
+
+    Non-USDT rows are unknown even if they carry a numeric pnl_usdt value or can
+    be entry/exit-derived. USDT rows with only entry/exit/qty are verified.
+    """
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades)
+    fn = inspect.getsource(pg_live_trades.get_realized_pnl_today_usdt_all)
+
+    assert "pnl_currency" in src
+    assert "upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'" in src
+    assert "entry_price_num" in src
+    assert "exit_price_num" in src
+    assert "qty_num" in src
+    assert "_DERIVED_REALIZED_PNL_SQL" in fn
+    assert "COUNT(" in fn and "total_pnl_usdt" in fn
+
+
+def test_relay_pnl_statement_uses_same_currency_gated_derived_semantics():
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades)
+    fn = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert "pnl_currency" in src
+    assert "upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'" in src
+    assert "entry_price_num" in src
+    assert "exit_price_num" in src
+    assert "qty_num" in src
+    assert "_DERIVED_REALIZED_PNL_SQL" in fn
+
+
 def test_parameterized_pg_sql_has_no_raw_percent_in_comments():
     """psycopg2 scans the full SQL string for percent placeholders.
 
