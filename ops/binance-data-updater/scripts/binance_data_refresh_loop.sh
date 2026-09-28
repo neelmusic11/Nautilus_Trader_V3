@@ -128,6 +128,8 @@ _wait_for_pg_ready() {
   local start_s
   local deadline_s
   local now_s
+  local remaining_s
+  local sleep_s
   local attempt=1
 
   if ! [[ "$timeout_s" =~ ^[0-9]+$ ]]; then
@@ -143,7 +145,14 @@ _wait_for_pg_ready() {
   deadline_s=$((start_s + timeout_s))
 
   while true; do
-    if python3 scripts/startup_pg_ready_probe.py; then
+    now_s="$(date +%s)"
+    if [ "$now_s" -ge "$deadline_s" ]; then
+      _log "ERROR: canonical PostgreSQL readiness probe failed after ${timeout_s}s (attempts=$((attempt - 1))); exiting for Docker restart."
+      return 1
+    fi
+
+    remaining_s=$((deadline_s - now_s))
+    if timeout --kill-after=1s "${remaining_s}s" python3 scripts/startup_pg_ready_probe.py; then
       _log "Canonical PostgreSQL readiness OK"
       return 0
     fi
@@ -155,7 +164,14 @@ _wait_for_pg_ready() {
     fi
 
     _log "WARN: canonical PostgreSQL readiness probe failed (attempt=${attempt}); retrying in ${interval_s}s."
-    sleep "$interval_s"
+    remaining_s=$((deadline_s - now_s))
+    sleep_s="$interval_s"
+    if [ "$sleep_s" -gt "$remaining_s" ]; then
+      sleep_s="$remaining_s"
+    fi
+    if [ "$sleep_s" -gt 0 ]; then
+      sleep "$sleep_s"
+    fi
     attempt=$((attempt + 1))
   done
 }

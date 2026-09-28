@@ -20,15 +20,30 @@ with a stubbed `python3` on PATH that records each invocation, and assert:
 import os
 import stat
 import subprocess
+import time
 from pathlib import Path
+import importlib.util
+import sys
+import types
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REFRESH_LOOP = (
     REPO_ROOT / "ops" / "binance-data-updater" / "scripts" / "binance_data_refresh_loop.sh"
 )
+PG_READY_PROBE = (
+    REPO_ROOT / "ops" / "binance-data-updater" / "scripts" / "startup_pg_ready_probe.py"
+)
 
 
-def _write_stub_python3(bin_dir: Path, argv_log: Path, fail_match: str = "") -> None:
+def _write_stub_python3(
+    bin_dir: Path,
+    argv_log: Path,
+    fail_match: str = "",
+    *,
+    fail_sleep_seconds: int = 0,
+) -> None:
     """Create a fake `python3` that logs its argv and exits 0 (or 1 if its
     argv contains `fail_match`, to simulate a transient fetch failure)."""
     stub = bin_dir / "python3"
@@ -36,7 +51,10 @@ def _write_stub_python3(bin_dir: Path, argv_log: Path, fail_match: str = "") -> 
         "#!/usr/bin/env bash\n"
         f'echo "$@" >> "{argv_log}"\n'
         + (
-            f'case "$*" in *"{fail_match}"*) exit 1 ;; esac\n' if fail_match else ""
+            f'case "$*" in *"{fail_match}"*) '
+            f"sleep {fail_sleep_seconds}; exit 1 ;; esac\n"
+            if fail_match
+            else ""
         )
         + "exit 0\n"
     )
@@ -48,12 +66,20 @@ def _run_startup(
     fail_match: str = "",
     *,
     readiness_timeout_seconds: str | None = None,
+    connect_timeout_seconds: str | None = None,
+    fail_sleep_seconds: int = 0,
+    process_timeout_seconds: int = 60,
 ) -> tuple[int, list[str], bool]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     argv_log = tmp_path / "argv.log"
     argv_log.write_text("")
-    _write_stub_python3(bin_dir, argv_log, fail_match=fail_match)
+    _write_stub_python3(
+        bin_dir,
+        argv_log,
+        fail_match=fail_match,
+        fail_sleep_seconds=fail_sleep_seconds,
+    )
 
     # Marker-file test seam: the script exits after the startup path only when
     # this file exists AND is non-empty, so a stray env var alone can never
@@ -68,13 +94,15 @@ def _run_startup(
     env["DBV3_DATA_UPDATER_HEALTH_FILE"] = str(health_file)
     if readiness_timeout_seconds is not None:
         env["DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS"] = readiness_timeout_seconds
+    if connect_timeout_seconds is not None:
+        env["DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS"] = connect_timeout_seconds
 
     proc = subprocess.run(
         ["bash", str(REFRESH_LOOP)],
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=process_timeout_seconds,
         cwd=str(REFRESH_LOOP.parent.parent),  # /app-equivalent: `scripts/...` resolves
     )
     lines = [ln for ln in argv_log.read_text().splitlines() if ln.strip()]
@@ -131,6 +159,38 @@ def test_startup_exits_before_health_or_catchup_when_pg_readiness_never_succeeds
 
     joined = "\n".join(argv_lines)
     assert rc != 0, "permanent canonical PostgreSQL readiness failure must fail startup"
+    assert not argv_lines, f"zero-second readiness timeout must not start a probe; saw:\n{joined}"
+    assert not health_exists, "health stamp must not be written before PG readiness succeeds"
+    assert not any("initial_historical_backfill.py" in a for a in argv_lines), (
+        f"initial backfill must not run before PG readiness; saw:\n{joined}"
+    )
+    assert not any("fetch_data.py" in a for a in argv_lines), (
+        f"startup catch-up must not run before PG readiness; saw:\n{joined}"
+    )
+
+
+@pytest.mark.parametrize("connect_timeout_seconds", ["0", "999999"])
+def test_startup_readiness_deadline_bounds_zero_and_huge_connect_timeout(
+    tmp_path, connect_timeout_seconds
+):
+    started = time.monotonic()
+
+    rc, argv_lines, health_exists = _run_startup(
+        tmp_path,
+        fail_match="startup_pg_ready_probe.py",
+        readiness_timeout_seconds="1",
+        connect_timeout_seconds=connect_timeout_seconds,
+        fail_sleep_seconds=5,
+        process_timeout_seconds=3,
+    )
+
+    elapsed = time.monotonic() - started
+    joined = "\n".join(argv_lines)
+    assert rc != 0, "failed canonical PostgreSQL readiness must fail startup"
+    assert elapsed < 3, (
+        "outer readiness deadline must bound a wedged probe even when "
+        f"DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS={connect_timeout_seconds}"
+    )
     assert any("startup_pg_ready_probe.py" in a for a in argv_lines), (
         f"readiness probe should have been attempted; saw:\n{joined}"
     )
@@ -141,3 +201,52 @@ def test_startup_exits_before_health_or_catchup_when_pg_readiness_never_succeeds
     assert not any("fetch_data.py" in a for a in argv_lines), (
         f"startup catch-up must not run before PG readiness; saw:\n{joined}"
     )
+
+
+def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatch):
+    captured_timeouts: list[int] = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def execute(self, _sql):
+            return None
+
+        def fetchone(self):
+            return (1,)
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    fake_psycopg2 = types.SimpleNamespace(
+        connect=lambda _dsn, *, connect_timeout: captured_timeouts.append(
+            connect_timeout
+        )
+        or FakeConnection()
+    )
+    fake_dsn = types.SimpleNamespace(resolve_dsn=lambda _kind: "postgresql://example")
+    monkeypatch.setitem(sys.modules, "psycopg2", fake_psycopg2)
+    monkeypatch.setitem(sys.modules, "dsn", fake_dsn)
+
+    spec = importlib.util.spec_from_file_location("startup_pg_ready_probe", PG_READY_PROBE)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv("DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS", "0")
+    assert module.main() == 0
+    monkeypatch.setenv("DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS", "999999")
+    assert module.main() == 0
+
+    assert captured_timeouts == [1, 5]
