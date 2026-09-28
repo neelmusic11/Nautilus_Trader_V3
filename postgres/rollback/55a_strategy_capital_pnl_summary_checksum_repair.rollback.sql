@@ -1,0 +1,3 @@
+-- 55a_strategy_capital_pnl_summary_checksum_repair.sql rollback
+-- No schema object is created by the forward repair. Ledger checksum repair is
+-- intentionally not reversed: rolling it back would reintroduce known drift.

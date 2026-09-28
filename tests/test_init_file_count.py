@@ -93,7 +93,12 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # 2026-09-27 (P1 terminal latch): +2 → 52. The previously added
 # 53_nt_core_portfolio_projection.sql was not reflected in this frozen gate;
 # 56_terminal_kill_latch.sql adds the explicit restart-authority state store.
-EXPECTED_COUNT = 52
+# 2026-09-28 (Chunk 4 capital summary checksum): +3 → 55. Added
+# 54_verified_realized_pnl_function.sql, 55_strategy_capital_pnl_summary.sql,
+# and 55a_strategy_capital_pnl_summary_checksum_repair.sql. The 55a fix-up
+# is intentionally a forward migration so existing DBs can repair the known
+# legacy 55 ledger checksum via scripts/init-db.sh without manual prod SQL.
+EXPECTED_COUNT = 55
 
 
 def test_init_file_count_matches_expected() -> None:
