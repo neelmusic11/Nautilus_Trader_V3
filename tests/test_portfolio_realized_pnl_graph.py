@@ -150,3 +150,35 @@ def test_portfolio_realized_pnl_endpoint_rejects_unlisted_query_values(monkeypat
     with pytest.raises(HTTPException) as bad_period:
         reports.get_portfolio_realized_pnl(range="All", period="hour", _={"sub": "test"})
     assert bad_period.value.status_code == 422
+
+
+def test_portfolio_realized_pnl_is_explicit_usdt_only_and_preserves_unknown(monkeypatch) -> None:
+    from nui.manager import routers
+    from nui.manager.routers import reports
+    import nui.manager as manager_pkg
+
+    rows = [
+        {"ts": 1_700_000_000.0, "bucket": date(2026, 1, 1), "pnl": None, "trade_count": 1},
+        {"ts": 1_700_086_400.0, "bucket": date(2026, 1, 2), "pnl": Decimal("4.25"), "trade_count": 1},
+    ]
+    fake_pool = _FakePool(rows)
+    fake_manager = types.SimpleNamespace(_pg_conn=fake_pool, log=_FakeLog())
+    monkeypatch.setattr(manager_pkg, "manager", fake_manager, raising=False)
+    monkeypatch.setattr(routers, "manager", fake_manager, raising=False)
+
+    with pytest.raises(HTTPException) as bad_currency:
+        reports.get_portfolio_realized_pnl(
+            range="All", period="day", currency="USD", _={"sub": "test"}
+        )
+    assert bad_currency.value.status_code == 422
+
+    result = reports.get_portfolio_realized_pnl(
+        range="All", period="day", currency="USDT", _={"sub": "test"}
+    )
+
+    assert result["currency"] == "USDT"
+    assert result["conversion_applied"] is False
+    assert result["points"][0]["pnl"] is None
+    assert result["points"][0]["cumulative_pnl"] is None
+    assert result["points"][0]["pnl_unknown"] is True
+    assert result["summary"]["unknown_buckets"] == 1

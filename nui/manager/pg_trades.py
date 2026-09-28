@@ -173,7 +173,7 @@ CASE
       THEN -1 ELSE 1
     END
   ) - COALESCE(fee_usdt_num, fee_usdt::numeric, 0)
-  ELSE 0
+  ELSE NULL
 END
 """
 

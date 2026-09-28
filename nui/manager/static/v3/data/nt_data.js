@@ -63,12 +63,14 @@ window.NTStore = {
   capitalSummary: {
     allocated_capital: 0, capital_available: 0, capital_deployed: 0,
     realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
-    current_capital: 0,
+    current_capital: 0, currency: "USDT", conversion_applied: false,
+    coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 },
+    status: "ok", risk_capital_complete: false,
   },
   portfolioPnl: {
-    range: "All", period: "day", realized_only: true, currency: "USDT",
+    range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
-    summary: { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null },
+    summary: { total_realized_pnl: 0, buckets: 0, unknown_buckets: 0, first_ts: null, last_ts: null },
   },
 
   // ── Regime classifier ─────────────────────────────────────────────────

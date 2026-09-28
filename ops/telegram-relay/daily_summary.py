@@ -105,9 +105,9 @@ def _build_daily_summary(relay) -> str:
             badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos_all if p["strategy_id"] == sid)
             pnl_row = pnl_stmt.get(sid, {})
-            pnl   = float(pnl_row.get("realized_pnl_usdt") or 0.0)
-            upnl  = float(pnl_row.get("open_upnl_usdt") or upnl_open.get(sid, 0.0))
-            net   = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
+            pnl   = float(pnl_row.get("realized_pnl", pnl_row.get("realized_pnl_usdt")) or 0.0)
+            upnl  = float(pnl_row.get("open_unrealized_pnl", pnl_row.get("open_upnl_usdt")) or upnl_open.get(sid, 0.0))
+            net   = float(pnl_row.get("known_net_pnl", pnl_row.get("known_net_pnl_usdt")) or (pnl + upnl))
             unknown_open = int(pnl_row.get("open_unpriced_count") or 0)
             unknown_closed = int(pnl_row.get("closed_unknown_count") or 0)
             eq    = equity_map.get(sid, 0.0)
@@ -143,9 +143,9 @@ def _build_daily_summary(relay) -> str:
             lines.append("  No strategies or containers found.")
 
     # Portfolio totals
-    total_pnl = sum(float(r.get("realized_pnl_usdt") or 0.0) for r in pnl_stmt.values())
-    total_upnl = sum(float(r.get("open_upnl_usdt") or 0.0) for r in pnl_stmt.values())
-    total_net = sum(float(r.get("known_net_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+    total_pnl = sum(float(r.get("realized_pnl", r.get("realized_pnl_usdt")) or 0.0) for r in pnl_stmt.values())
+    total_upnl = sum(float(r.get("open_unrealized_pnl", r.get("open_upnl_usdt")) or 0.0) for r in pnl_stmt.values())
+    total_net = sum(float(r.get("known_net_pnl", r.get("known_net_pnl_usdt")) or 0.0) for r in pnl_stmt.values())
     total_unknown_open = sum(int(r.get("open_unpriced_count") or 0) for r in pnl_stmt.values())
     total_unknown_closed = sum(int(r.get("closed_unknown_count") or 0) for r in pnl_stmt.values())
     gap = ""

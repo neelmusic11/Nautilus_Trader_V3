@@ -416,8 +416,11 @@ def _to_int(value) -> int:
 
 def _empty_pnl_statement_row() -> dict[str, float | int]:
     return {
+        "realized_pnl": 0.0,
         "realized_pnl_usdt": 0.0,
+        "open_unrealized_pnl": 0.0,
         "open_upnl_usdt": 0.0,
+        "known_net_pnl": 0.0,
         "known_net_pnl_usdt": 0.0,
         "closed_verified_count": 0,
         "closed_unknown_count": 0,
@@ -425,6 +428,9 @@ def _empty_pnl_statement_row() -> dict[str, float | int]:
         "open_count": 0,
         "open_priced_count": 0,
         "open_unpriced_count": 0,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 0, "unknown": 0, "total": 0},
     }
 
 
@@ -487,7 +493,10 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
         if not sid:
             continue
         row = out.setdefault(sid, _empty_pnl_statement_row())
-        row["realized_pnl_usdt"] = _to_float(r.get("realized_pnl_usdt"))
+        row["realized_pnl"] = _to_float(r.get("realized_pnl_usdt"))
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["realized_pnl_usdt"] = row["realized_pnl"]
         row["closed_verified_count"] = _to_int(r.get("closed_verified_count"))
         row["closed_unknown_count"] = _to_int(r.get("closed_unknown_count"))
         row["closed_total_count"] = _to_int(r.get("closed_total_count"))
@@ -497,16 +506,29 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
         if not sid:
             continue
         row = out.setdefault(sid, _empty_pnl_statement_row())
-        row["open_upnl_usdt"] = _to_float(r.get("open_upnl_usdt"))
+        row["open_unrealized_pnl"] = _to_float(r.get("open_upnl_usdt"))
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["open_upnl_usdt"] = row["open_unrealized_pnl"]
         row["open_count"] = _to_int(r.get("open_count"))
         row["open_priced_count"] = _to_int(r.get("open_priced_count"))
         row["open_unpriced_count"] = _to_int(r.get("open_unpriced_count"))
 
     for row in out.values():
-        row["known_net_pnl_usdt"] = round(
-            _to_float(row.get("realized_pnl_usdt")) + _to_float(row.get("open_upnl_usdt")),
+        row["currency"] = "USDT"
+        row["conversion_applied"] = False
+        row["closed_pnl_coverage"] = {
+            "verified": _to_int(row.get("closed_verified_count")),
+            "unknown": _to_int(row.get("closed_unknown_count")),
+            "total": _to_int(row.get("closed_total_count")),
+        }
+        row["known_net_pnl"] = round(
+            _to_float(row.get("realized_pnl")) + _to_float(row.get("open_unrealized_pnl")),
             8,
         )
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["known_net_pnl_usdt"] = row["known_net_pnl"]
     return out
 
 

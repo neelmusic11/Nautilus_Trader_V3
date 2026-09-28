@@ -2225,6 +2225,21 @@ def _fmt_usdt(value: float) -> str:
     return f"${v:+,.2f}"
 
 
+def _coverage_text(row: dict) -> str:
+    coverage = row.get("closed_pnl_coverage") if isinstance(row, dict) else None
+    if not isinstance(coverage, dict):
+        coverage = {
+            "verified": int(row.get("closed_verified_count") or 0),
+            "unknown": int(row.get("closed_unknown_count") or 0),
+            "total": int(row.get("closed_total_count") or 0),
+        }
+    total = int(coverage.get("total") or 0)
+    if not total:
+        return ""
+    verified = int(coverage.get("verified") or 0)
+    return f"closed coverage {verified}/{total}"
+
+
 def _build_pnl_statement_message(
     statement: dict[str, dict],
     *,
@@ -2232,7 +2247,7 @@ def _build_pnl_statement_message(
     resolve_name,
 ) -> str:
     title = "Today" if int(n_days or 1) <= 1 else f"Last {int(n_days)} days"
-    lines = [f"<b>PnL — {title}</b>\n"]
+    lines = [f"<b>PnL — {title}</b> — USDT only · no conversion\n"]
 
     total_realized = 0.0
     total_upnl = 0.0
@@ -2247,9 +2262,9 @@ def _build_pnl_statement_message(
 
     for sid, row in sorted(statement.items()):
         display = _html.escape(str(resolve_name(sid)))
-        realized = float(row.get("realized_pnl_usdt") or 0.0)
-        upnl = float(row.get("open_upnl_usdt") or 0.0)
-        net = float(row.get("known_net_pnl_usdt") or (realized + upnl))
+        realized = float(row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0.0)
+        upnl = float(row.get("open_unrealized_pnl", row.get("open_upnl_usdt")) or 0.0)
+        net = float(row.get("known_net_pnl", row.get("known_net_pnl_usdt")) or (realized + upnl))
         open_count = int(row.get("open_count") or 0)
         priced = int(row.get("open_priced_count") or 0)
         unpriced = int(row.get("open_unpriced_count") or 0)
@@ -2268,6 +2283,9 @@ def _build_pnl_statement_message(
             quality_bits.append(f"priced {priced}/{open_count}")
         if unpriced:
             quality_bits.append(f"unpriced open {unpriced}")
+        coverage = _coverage_text(row)
+        if coverage:
+            quality_bits.append(coverage)
         if unknown_closed:
             quality_bits.append(f"unknown closed {unknown_closed}")
         quality = " · " + " · ".join(quality_bits) if quality_bits else ""
@@ -2294,14 +2312,20 @@ def _build_pnl_statement_message(
         f"Known net: <b>{_fmt_usdt(total_net)}</b>{quality}"
     )
     if total_unpriced or total_unknown_closed:
-        lines.append("\n<i>Known net excludes positions or closes whose PnL is unknown.</i>")
+        lines.append(
+            "\n<i>Coverage: closed PnL verified/total is shown above. "
+            "Known net excludes positions or closes whose PnL is unknown.</i>"
+        )
     return "\n".join(lines)
 
 
 def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
     return statement.get(sid) or {
+        "realized_pnl": 0.0,
         "realized_pnl_usdt": 0.0,
+        "open_unrealized_pnl": 0.0,
         "open_upnl_usdt": 0.0,
+        "known_net_pnl": 0.0,
         "known_net_pnl_usdt": 0.0,
         "closed_verified_count": 0,
         "closed_unknown_count": 0,
@@ -2309,6 +2333,9 @@ def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
         "open_count": 0,
         "open_priced_count": 0,
         "open_unpriced_count": 0,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 0, "unknown": 0, "total": 0},
     }
 
 def _ascii_bar(pnl: float, width: int = 8) -> str:

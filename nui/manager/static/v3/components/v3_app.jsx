@@ -588,6 +588,12 @@ function AggKpi({compact=false}){
   const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
   const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const netPnl = capNum("net_pnl") || (real + unreal);
+  const coverage = cap.coverage || {};
+  const closedTotal = Number(coverage.closed_total) || 0;
+  const closedVerified = Number(coverage.closed_verified) || 0;
+  const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
+  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -654,7 +660,7 @@ function AggKpi({compact=false}){
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
           <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
           <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               Capital deployed
@@ -667,9 +673,9 @@ function AggKpi({compact=false}){
           </div>
         </>);
       })()}
-      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
-      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">closed trades · net {$fmt.signedUsd(netPnl)}</div></div>
-      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes this value."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
+      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
+      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
+      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
       {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
           when we have venue wallet data; otherwise we'd be showing a metric
           derived from allocated capital that the operator might confuse
@@ -761,11 +767,13 @@ function PortfolioPnlPage({setRoute}){
   const wins = points.filter(p => (Number(p.pnl)||0) > 0).length;
   const losses = points.filter(p => (Number(p.pnl)||0) < 0).length;
   const trades = points.reduce((a,p)=>a + (Number(p.trade_count)||0), 0);
+  const unknownBuckets = Number(summary.unknown_buckets) || points.filter(p => p.pnl_unknown).length;
   return (<>
     <div className="page-head">
       <div>
         <div className="page-crumb"><a onClick={()=>setRoute("portfolio")}>Portfolio</a> · PnL</div>
         <div className="page-title">Portfolio realized PnL</div>
+        <div className="dim" style={{fontSize:12,marginTop:4}}>USDT only · no conversion · unknown buckets stay distinct from zero</div>
       </div>
       <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         <div className="view-seg">
@@ -778,16 +786,17 @@ function PortfolioPnlPage({setRoute}){
       </div>
     </div>
     <div className="kpi-strip compact" style={{gridTemplateColumns:"repeat(4, minmax(150px, 1fr))",marginBottom:16}}>
-      <div className="kpi"><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:total>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(total,0)}</div><div className="k-s">closed/reconciled trades</div></div>
+      <div className="kpi" title={"Portfolio realized PnL is reported in USDT only · no conversion. Buckets with unknown PnL remain null and are not counted as zero."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:total>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(total,0)}</div><div className="k-s">closed/reconciled trades · USDT only</div></div>
       <div className="kpi"><div className="k-l">Buckets</div><div className="k-v tnum">{points.length}</div><div className="k-s">{period} · {range}</div></div>
       <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{trades}</div><div className="k-s">realized rows counted</div></div>
-      <div className="kpi"><div className="k-l">Bucket split</div><div className="k-v tnum"><span style={{color:"var(--pos)"}}>{wins}</span><span className="dim"> / </span><span style={{color:"var(--neg)"}}>{losses}</span></div><div className="k-s">positive / negative</div></div>
+      <div className="kpi" title={"Closed PnL coverage for graph buckets: known positive/negative plus unknown buckets. Unknown is not zero."}><div className="k-l">Bucket split</div><div className="k-v tnum"><span style={{color:"var(--pos)"}}>{wins}</span><span className="dim"> / </span><span style={{color:"var(--neg)"}}>{losses}</span><span className="dim"> / </span><span>{unknownBuckets}</span></div><div className="k-s">positive / negative / unknown</div></div>
     </div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16,color:total>=0?"var(--pos)":"var(--neg)"}}>
       <PortfolioPnlChart points={points}/>
       <div className="dim" style={{fontSize:11,marginTop:8,fontFamily:"var(--font-mono)",display:"flex",gap:14,flexWrap:"wrap"}}>
         <span>realized only</span>
-        <span>{pnl.currency || "USDT"}</span>
+        <span>{pnl.currency || "USDT"} only · no conversion</span>
+        <span>unknown buckets {unknownBuckets}</span>
         <span>first {summary.first_ts ? new Date(summary.first_ts*1000).toISOString().slice(0,10) : "—"}</span>
         <span>last {summary.last_ts ? new Date(summary.last_ts*1000).toISOString().slice(0,10) : "—"}</span>
       </div>

@@ -216,8 +216,11 @@ def test_get_pnl_statement_all_returns_strategy_wise_known_net_and_quality_count
         statement = pg_live_trades.get_pnl_statement_all(days=1)
 
     assert statement["s3"] == {
+        "realized_pnl": -9.5,
         "realized_pnl_usdt": -9.5,
+        "open_unrealized_pnl": -1.5,
         "open_upnl_usdt": -1.5,
+        "known_net_pnl": -11.0,
         "known_net_pnl_usdt": -11.0,
         "closed_verified_count": 2,
         "closed_unknown_count": 7,
@@ -225,10 +228,35 @@ def test_get_pnl_statement_all_returns_strategy_wise_known_net_and_quality_count
         "open_count": 8,
         "open_priced_count": 1,
         "open_unpriced_count": 7,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 2, "unknown": 7, "total": 9},
     }
     assert statement["s5"]["realized_pnl_usdt"] == 0.0
     assert statement["s5"]["known_net_pnl_usdt"] == 0.25
     assert statement["s8"]["open_unpriced_count"] == 0
+    for row in statement.values():
+        assert row["currency"] == "USDT"
+        assert row["conversion_applied"] is False
+        assert "closed_pnl_coverage" in row
+        assert "verified" in row["closed_pnl_coverage"]
+        assert "unknown" in row["closed_pnl_coverage"]
+
+
+def test_pnl_statement_payload_keeps_legacy_usdt_aliases_only_at_boundary():
+    """Neutral money names are canonical; *_usdt aliases remain compat-only."""
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert '"realized_pnl"' in src
+    assert '"open_unrealized_pnl"' in src
+    assert '"known_net_pnl"' in src
+    assert '"realized_pnl_usdt"' in src
+    assert '"open_upnl_usdt"' in src
+    assert '"known_net_pnl_usdt"' in src
+    assert "compat" in src.lower() or "legacy" in src.lower()
 
 
 def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
@@ -271,10 +299,13 @@ def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
     assert "Realized: $+0.00" in msg
     assert "uPnL: $-1.67" in msg
     assert "Known net: $-1.67" in msg
+    assert "USDT" in msg
     assert "priced 1/8" in msg
+    assert "closed coverage 0/9" in msg
     assert "unknown closed 9" in msg
     assert "<b>Portfolio</b>" in msg
     assert "Known net: <b>$-1.74</b>" in msg
+    assert "Coverage:" in msg
 
 
 def test_get_pnl_today_for_single_strategy_returns_fraction():

@@ -28,3 +28,17 @@ def test_open_position_tables_render_unknown_pnl_instead_of_signed_zero():
     assert "p.pnl * v/100" not in app
     assert "const pnlKnown = p.pnl != null && Number.isFinite(p.pnl);" in app
     assert "Realised PnL unknown until mark returns" in app
+
+
+def test_capital_and_portfolio_pnl_ui_labels_usdt_limit_and_coverage():
+    data = DATA.read_text()
+    app = APP.read_text()
+
+    assert "currency: \"USDT\"" in data
+    assert "conversion_applied: false" in data
+    assert "coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 }" in data
+
+    assert "USDT only · no conversion" in app
+    assert "Closed PnL coverage" in app
+    assert "verified/total" in app
+    assert "unknown closed" in app

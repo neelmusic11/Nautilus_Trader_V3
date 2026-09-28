@@ -588,6 +588,12 @@ function AggKpi({ compact = false }) {
   const real = capNum("realized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
   const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const netPnl = capNum("net_pnl") || real + unreal;
+  const coverage = cap.coverage || {};
+  const closedTotal = Number(coverage.closed_total) || 0;
+  const closedVerified = Number(coverage.closed_verified) || 0;
+  const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
+  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -654,7 +660,7 @@ function AggKpi({ compact = false }) {
 
 
     React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 USDT only \xB7 no conversion")), /*#__PURE__*/
     React.createElement("div", { className: "kpi", title: "Capital deployed: sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
     React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "Capital deployed",
 
@@ -667,9 +673,9 @@ function AggKpi({ compact = false }) {
     )
     );
   })(), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 net ", $fmt.signedUsd(netPnl))), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes this value." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, coverageText, " \xB7 ", unknownText)), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
 
 
 
@@ -761,11 +767,13 @@ function PortfolioPnlPage({ setRoute }) {
   const wins = points.filter((p) => (Number(p.pnl) || 0) > 0).length;
   const losses = points.filter((p) => (Number(p.pnl) || 0) < 0).length;
   const trades = points.reduce((a, p) => a + (Number(p.trade_count) || 0), 0);
+  const unknownBuckets = Number(summary.unknown_buckets) || points.filter((p) => p.pnl_unknown).length;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
   React.createElement("div", { className: "page-crumb" }, /*#__PURE__*/React.createElement("a", { onClick: () => setRoute("portfolio") }, "Portfolio"), " \xB7 PnL"), /*#__PURE__*/
-  React.createElement("div", { className: "page-title" }, "Portfolio realized PnL")
+  React.createElement("div", { className: "page-title" }, "Portfolio realized PnL"), /*#__PURE__*/
+  React.createElement("div", { className: "dim", style: { fontSize: 12, marginTop: 4 } }, "USDT only \xB7 no conversion \xB7 unknown buckets stay distinct from zero")
   ), /*#__PURE__*/
   React.createElement("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("div", { className: "view-seg" },
@@ -778,16 +786,17 @@ function PortfolioPnlPage({ setRoute }) {
   )
   ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip compact", style: { gridTemplateColumns: "repeat(4, minmax(150px, 1fr))", marginBottom: 16 } }, /*#__PURE__*/
-  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Portfolio realized PnL is reported in USDT only · no conversion. Buckets with unknown PnL remain null and are not counted as zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades \xB7 USDT only")), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Buckets"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, points.length), /*#__PURE__*/React.createElement("div", { className: "k-s" }, period, " \xB7 ", range)), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, trades), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realized rows counted")), /*#__PURE__*/
-  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative"))
+  React.createElement("div", { className: "kpi", title: "Closed PnL coverage for graph buckets: known positive/negative plus unknown buckets. Unknown is not zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", null, unknownBuckets)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative / unknown"))
   ), /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 16, color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/
   React.createElement(PortfolioPnlChart, { points: points }), /*#__PURE__*/
   React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", display: "flex", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("span", null, "realized only"), /*#__PURE__*/
-  React.createElement("span", null, pnl.currency || "USDT"), /*#__PURE__*/
+  React.createElement("span", null, pnl.currency || "USDT", " only \xB7 no conversion"), /*#__PURE__*/
+  React.createElement("span", null, "unknown buckets ", unknownBuckets), /*#__PURE__*/
   React.createElement("span", null, "first ", summary.first_ts ? new Date(summary.first_ts * 1000).toISOString().slice(0, 10) : "—"), /*#__PURE__*/
   React.createElement("span", null, "last ", summary.last_ts ? new Date(summary.last_ts * 1000).toISOString().slice(0, 10) : "—")
   )
