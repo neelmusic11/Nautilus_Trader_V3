@@ -314,7 +314,7 @@
       {/* Summary strip */}
       <div className="kpi-strip" style={{gridTemplateColumns:"repeat(6, 1fr)"}}>
         <div className="kpi"><div className="k-l">Sharpe · 30d</div><div className="k-v tnum">{Number.isFinite(+s.sharpe)?(+s.sharpe).toFixed(2):"—"}</div><div className="k-s">calmar {Number.isFinite(+s.calmar)?(+s.calmar).toFixed(2):"—"}</div></div>
-        <div className="kpi"><div className="k-l">Max drawdown</div><div className="k-v tnum" style={{color:"var(--neg)"}}>{Number.isFinite(+s.mdd)?(+s.mdd).toFixed(2)+"%":"—"}</div><div className="k-s">from peak {$fmt.usd(s.peakEquity,0)}</div></div>
+        <div className="kpi"><div className="k-l">Max drawdown</div><div className="k-v tnum" style={{color:"var(--neg)"}}>{Number.isFinite(s.mdd)?s.mdd.toFixed(2)+"%":"Unavailable"}</div><div className="k-s">from peak {$fmt.usd(s.peakEquity,0)}</div></div>
         <div className="kpi"><div className="k-l">Win rate · daily</div><div className="k-v tnum">{(winRate*100).toFixed(0)}%</div><div className="k-s">{winN} up · {lossN} down</div></div>
         <div className="kpi"><div className="k-l">Avg win / loss</div><div className="k-v tnum" style={{fontSize:17}}><span style={{color:"var(--pos)"}}>{$fmt.signedUsd(avgWin,0)}</span> / <span style={{color:"var(--neg)"}}>{$fmt.signedUsd(avgLoss,0)}</span></div><div className="k-s">payoff {(Math.abs(avgWin/avgLoss)||0).toFixed(2)}×</div></div>
         <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{Number.isFinite(+s.trades)?s.trades:"—"}</div><div className="k-s">since deploy</div></div>
@@ -356,7 +356,7 @@
                 <tr key={x.id} style={hilite}>
                   <td className="mono" style={{fontWeight:500,fontSize:12}}>{x.code} <span className="dim" style={{fontSize:11,fontWeight:400}}>· {x.name}</span></td>
                   <td className="r mono">{x.sharpe.toFixed(2)}</td>
-                  <td className="r mono" style={{color:"var(--neg)"}}>{x.mdd.toFixed(1)}%</td>
+                  <td className="r mono" style={{color:"var(--neg)"}}>{Number.isFinite(x.mdd)?x.mdd.toFixed(1)+"%":"Unavailable"}</td>
                   <td className="r mono">{x.calmar.toFixed(2)}</td>
                 </tr>
               );

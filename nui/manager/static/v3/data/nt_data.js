@@ -712,7 +712,7 @@ window.NTStore = {
         pnl7dPct:           0,
         pnlMtd:             0,
         sharpe:             0,
-        mdd:                _num(eq.drawdown_pct) || 0,
+        mdd:                eq.drawdown_pct == null ? null : _num(eq.drawdown_pct),
         calmar:             0,
         trades:             0,
         openPositions:      0,
@@ -1029,7 +1029,9 @@ window.NTStore = {
         curOrdersMin: _num(util.orders_min)     || 0,
         circuit:      _circuitFromState(state),
         haltThresh:   _num(lim.halt_thresh)     || -0.25,
-        drawdownPct:  _num(r.drawdown_pct)      || 0,
+        drawdownPct:  r.drawdown_pct == null ? null : _num(r.drawdown_pct),
+        drawdownBases:(r.drawdown_bases && typeof r.drawdown_bases === "object")
+          ? r.drawdown_bases : {},
       };
     });
     var rejRows = (rejectionsResp && rejectionsResp.rejections) || [];
@@ -2378,7 +2380,7 @@ window.NTStore = {
               s.trades         = _num(p.trade_count) || _num(p.total_trades) || 0;
               // DP-08: read sharpe/mdd/calmar from /profit (correct endpoint)
               s.sharpe         = _num(p.sharpe) || 0;
-              s.mdd            = _num(p.max_drawdown) || 0;
+              s.mdd            = p.max_drawdown == null ? null : _num(p.max_drawdown);
               s.calmar         = _num(p.calmar) || 0;
             })
             .catch(function () {})

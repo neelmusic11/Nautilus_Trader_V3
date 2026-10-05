@@ -314,7 +314,7 @@
 
     React.createElement("div", { className: "kpi-strip", style: { gridTemplateColumns: "repeat(6, 1fr)" } }, /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Sharpe \xB7 30d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, Number.isFinite(+s.sharpe) ? (+s.sharpe).toFixed(2) : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "calmar ", Number.isFinite(+s.calmar) ? (+s.calmar).toFixed(2) : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Max drawdown"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: "var(--neg)" } }, Number.isFinite(+s.mdd) ? (+s.mdd).toFixed(2) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "from peak ", $fmt.usd(s.peakEquity, 0))), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Max drawdown"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: "var(--neg)" } }, Number.isFinite(s.mdd) ? s.mdd.toFixed(2) + "%" : "Unavailable"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "from peak ", $fmt.usd(s.peakEquity, 0))), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Win rate \xB7 daily"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, (winRate * 100).toFixed(0), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, winN, " up \xB7 ", lossN, " down")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Avg win / loss"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { fontSize: 17 } }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, $fmt.signedUsd(avgWin, 0)), " / ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, $fmt.signedUsd(avgLoss, 0))), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "payoff ", (Math.abs(avgWin / avgLoss) || 0).toFixed(2), "\xD7")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, Number.isFinite(+s.trades) ? s.trades : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "since deploy")), /*#__PURE__*/
@@ -356,7 +356,7 @@
         React.createElement("tr", { key: x.id, style: hilite }, /*#__PURE__*/
         React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code, " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11, fontWeight: 400 } }, "\xB7 ", x.name)), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.sharpe.toFixed(2)), /*#__PURE__*/
-        React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, x.mdd.toFixed(1), "%"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, Number.isFinite(x.mdd) ? x.mdd.toFixed(1) + "%" : "Unavailable"), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.calmar.toFixed(2))
         ));
 

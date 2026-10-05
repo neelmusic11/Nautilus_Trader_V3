@@ -17,6 +17,7 @@ module loads without circular dependency on the (still loading) parent.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Optional
 
@@ -63,6 +64,67 @@ def _coerce_rate_field(field: str, value: float):
 _MAX_NOTIONAL_PREFIX = "max_notional_"
 
 
+def _drawdown_bases_from_row(row, *, server_time: float) -> dict:
+    def finite_positive(value) -> float | None:
+        try:
+            result = float(value)
+            return result if math.isfinite(result) and result > 0 else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    current = finite_positive(row["equity"])
+    peak = finite_positive(row["equity_peak"])
+    lifetime_available = current is not None and peak is not None
+    lifetime = {
+        "basis": "lifetime_high_water",
+        "available": lifetime_available,
+        "drawdown": ((current - peak) / peak) if lifetime_available else None,
+        "baseline_equity": peak,
+        "state": "AVAILABLE" if lifetime_available else "UNAVAILABLE",
+    }
+
+    event_id = row["restart_event_id"]
+    state = str(row["restart_state"] or "MISSING")
+    restart_baseline = finite_positive(row["restart_baseline_equity"])
+    restart_available = state == "ESTABLISHED" and current is not None and restart_baseline is not None
+    established_ns = row["restart_established_ts_ns"]
+    established_at = float(established_ns) / 1_000_000_000 if established_ns is not None else None
+    if restart_available:
+        display = f"{((current - restart_baseline) / restart_baseline):.2%}"
+    elif state in {"PENDING", "ACTUATED"}:
+        display = "Unavailable — awaiting first post-restart equity"
+    elif state == "MISSING":
+        display = "Unavailable — no trusted restart event"
+    else:
+        display = f"Unavailable — {state.lower()}"
+    restart = {
+        "basis": "container_restart",
+        "available": restart_available,
+        "drawdown": (
+            (current - restart_baseline) / restart_baseline
+            if restart_available else None
+        ),
+        "baseline_equity": restart_baseline if restart_available else None,
+        "event_id": str(event_id) if event_id is not None else None,
+        "state": state,
+        "source": row["restart_source"],
+        "established_at": established_at,
+        "age_s": max(0, server_time - established_at) if established_at is not None else None,
+        "display": display,
+    }
+    return {
+        "lifetime_high_water": lifetime,
+        "operator_approval": {
+            "basis": "operator_approval",
+            "available": False,
+            "drawdown": None,
+            "state": "UNAVAILABLE",
+            "display": "Unavailable — no typed approval baseline",
+        },
+        "container_restart": restart,
+    }
+
+
 @router.get("/risk-status")
 def get_risk_status(_=Depends(_require_authed_local)):
     """Aggregate risk engine state across all strategies.
@@ -77,16 +139,39 @@ def get_risk_status(_=Depends(_require_authed_local)):
             "WHERE key='risk_trading_state'"
         ).fetchall()
         dd_rows = db.execute("""
-            SELECT e.strategy_id, e.drawdown_pct, e.equity
-            FROM equity_snapshots e
-            INNER JOIN (
-                SELECT strategy_id, MAX(id) AS max_id
-                FROM equity_snapshots
-                WHERE strategy_id IN (SELECT id FROM strategies)
-                GROUP BY strategy_id
-            ) L ON e.id = L.max_id
+            WITH latest_equity AS (
+                SELECT DISTINCT ON (strategy_id)
+                       id, strategy_id, equity, drawdown_pct
+                  FROM equity_snapshots
+                 ORDER BY strategy_id, ts_ns DESC, id DESC
+            ), latest_restart AS (
+                SELECT DISTINCT ON (strategy_id)
+                       id, strategy_id, restart_source, state,
+                       baseline_equity, first_snapshot_id
+                  FROM strategy_restart_drawdown_events
+                 ORDER BY strategy_id, requested_at DESC, id DESC
+            )
+            SELECT s.id AS strategy_id, s.equity_peak,
+                   e.equity, e.drawdown_pct AS snapshot_reported_drawdown_pct,
+                   r.id AS restart_event_id, r.restart_source,
+                   r.state AS restart_state,
+                   r.baseline_equity AS restart_baseline_equity,
+                   established.ts_ns AS restart_established_ts_ns
+              FROM strategies s
+              LEFT JOIN latest_equity e ON e.strategy_id = s.id
+              LEFT JOIN latest_restart r ON r.strategy_id = s.id
+              LEFT JOIN equity_snapshots established ON established.id = r.first_snapshot_id
         """).fetchall()
-    dd_map = {r["strategy_id"]: {"drawdown_pct": r["drawdown_pct"], "equity": r["equity"]} for r in dd_rows}
+    server_time = time.time()
+    dd_map = {}
+    for row in dd_rows:
+        bases = _drawdown_bases_from_row(row, server_time=server_time)
+        dd_map[row["strategy_id"]] = {
+            "equity": row["equity"],
+            "snapshot_reported_drawdown_pct": row["snapshot_reported_drawdown_pct"],
+            "drawdown_pct": bases["lifetime_high_water"]["drawdown"],
+            "drawdown_bases": bases,
+        }
     strategies = []
     any_halted = False
     any_reducing = False
@@ -107,10 +192,13 @@ def get_risk_status(_=Depends(_require_authed_local)):
         if sid in dd_map:
             entry["drawdown_pct"] = dd_map[sid]["drawdown_pct"]
             entry["equity"] = dd_map[sid]["equity"]
+            entry["snapshot_reported_drawdown_pct"] = dd_map[sid]["snapshot_reported_drawdown_pct"]
+            entry["drawdown_bases"] = dd_map[sid]["drawdown_bases"]
         strategies.append(entry)
     overall = "HALTED" if any_halted else ("REDUCING" if any_reducing else "ACTIVE")
     return {
         "overall_state": overall,
+        "server_time": server_time,
         "strategies": strategies,
     }
 

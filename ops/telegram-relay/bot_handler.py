@@ -1038,9 +1038,15 @@ class BotHandler:
         loop = asyncio.get_running_loop()
         days = max(1, int(n_days or 1))
         statement = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(days))
+        drawdown_evidence = await loop.run_in_executor(None, _q.get_operator_drawdown_evidence)
         self._send(
             chat_id,
-            _build_pnl_statement_message(statement, n_days=days, resolve_name=_q.resolve_name),
+            _build_pnl_statement_message(
+                statement,
+                n_days=days,
+                resolve_name=_q.resolve_name,
+                drawdown_evidence=drawdown_evidence,
+            ),
         )
 
     async def _cmd_logs(self, chat_id: str, n: int) -> None:
@@ -2287,6 +2293,8 @@ def _build_pnl_statement_message(
     *,
     n_days: int,
     resolve_name,
+    drawdown_evidence: dict[str, dict] | None = None,
+    server_time: float | None = None,
 ) -> str:
     title = "Today" if int(n_days or 1) <= 1 else f"Last {int(n_days)} days"
     lines = [f"<b>PnL — {title}</b> — USDT only · no conversion\n"]
@@ -2302,6 +2310,8 @@ def _build_pnl_statement_message(
     if not statement:
         return "\n".join(lines + ["No PnL rows found."])
 
+    evidence_by_strategy = drawdown_evidence or {}
+    now = time.time() if server_time is None else float(server_time)
     for sid, row in sorted(statement.items()):
         display = _html.escape(str(resolve_name(sid)))
         realized = float(row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0.0)
@@ -2336,6 +2346,52 @@ def _build_pnl_statement_message(
             f"  <b>{display}</b>\n"
             f"    Realized: {_fmt_usdt(realized)}  · uPnL: {_fmt_usdt(upnl)}  "
             f"· Known net: {_fmt_usdt(net)}{quality}"
+        )
+        evidence = evidence_by_strategy.get(sid) or {}
+        lifetime = evidence.get("lifetime_high_water") or {}
+        operator = evidence.get("operator_approval") or {}
+        restart = evidence.get("container_restart") or {}
+
+        lifetime_text = (
+            f"<b>{float(lifetime['drawdown']):.2%}</b> · peak "
+            f"{_fmt_usdt(float(lifetime.get('baseline_equity') or 0.0))}"
+            if lifetime.get("available") and lifetime.get("drawdown") is not None
+            else "<b>Unavailable</b>"
+        )
+        operator_text = (
+            f"<b>{float(operator['drawdown']):.2%}</b>"
+            if operator.get("available") and operator.get("drawdown") is not None
+            else "<b>Unavailable — no typed approval baseline</b>"
+        )
+        restart_state = str(restart.get("state") or "MISSING")
+        if restart.get("available") and restart.get("drawdown") is not None:
+            restart_text = f"<b>{float(restart['drawdown']):.2%}</b>"
+        elif restart_state in {"PENDING", "ACTUATED"}:
+            restart_text = "<b>Unavailable — awaiting first post-restart equity</b>"
+        elif restart_state == "MISSING":
+            restart_text = "<b>Unavailable — no trusted restart event</b>"
+        else:
+            restart_text = f"<b>Unavailable — {restart_state.lower()}</b>"
+        details = [restart_state]
+        if restart.get("source"):
+            details.append(str(restart["source"]))
+        if restart.get("event_id"):
+            details.append(f"event {restart['event_id']}")
+        established_at = restart.get("established_at")
+        if established_at is not None:
+            established_epoch = float(established_at)
+            details.append(
+                "established "
+                + time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(established_epoch))
+            )
+            age_s = max(0, int(now - established_epoch))
+            age = f"{age_s // 60}m" if age_s < 3600 else f"{age_s / 3600:.1f}h"
+            details.append(f"age {age}")
+        lines.append(
+            f"    Lifetime high-water: {lifetime_text}\n"
+            f"    Since approved resume: {operator_text}\n"
+            f"    Since container restart: {restart_text} · "
+            + " · ".join(_html.escape(part) for part in details)
         )
 
     portfolio_quality = []

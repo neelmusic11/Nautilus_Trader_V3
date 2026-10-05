@@ -1318,7 +1318,7 @@ function StrategyKpi({s, view}){
         return <><div className="k-l">Positions</div><div className="k-v tnum">{stratPos.length}</div><div className="k-s">{longN}L / {shortN}S open</div></>;
       })()}</div>
       <div className="kpi"><div className="k-l">Last signal</div><div className="k-v" style={{fontFamily:"var(--font-mono)",fontSize:17}}>{$fmt.ago(s.lastSignal)}</div><div className="k-s">{s.trades} trades total</div></div>
-      {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{s.mdd.toFixed(1)}%</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
+      {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{Number.isFinite(s.mdd)?s.mdd.toFixed(1)+"%":"Unavailable"}</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
     </div>
   );
 }
@@ -1947,12 +1947,30 @@ function StrategyRisk({s}){
   const rej24h = re.rejections.filter(r => r.strat === s.code && r.t > now24h).length;
   const stakeCfg = riskCfg.find(c => ["stake_pct","stake_fraction","stake_amount"].includes((c.key||"").toLowerCase()));
   const stakeTxt = stakeCfg ? stakeCfg.value : "—";
+  const bases = riskRow.drawdownBases || {};
+  const life = bases.lifetime_high_water || {};
+  const approved = bases.operator_approval || {};
+  const restart = bases.container_restart || {};
+  const basisPct = b => b.available && Number.isFinite(+b.drawdown)
+    ? ((+b.drawdown)*100).toFixed(2)+"%" : (b.display || "Unavailable");
+  const restartDetail = [restart.state, restart.source,
+    restart.event_id ? "event "+restart.event_id : null,
+    restart.established_at != null && Number.isFinite(+restart.established_at) ? "established "+new Date((+restart.established_at)*1000).toISOString() : null,
+    restart.age_s != null && Number.isFinite(+restart.age_s) ? "age "+(restart.age_s<3600?Math.floor(restart.age_s/60)+"m":(restart.age_s/3600).toFixed(1)+"h") : null,
+  ].filter(Boolean).join(" · ");
   return (<>
     <div className="hl-grid">
       <div className="hl-cell"><div className="h-l">Max drawdown halt</div><div className="h-v">{haltPct !== "—" ? "−"+haltPct : "—"}</div><div className="h-s">curr {curDdPct}</div></div>
       <div className="hl-cell"><div className="h-l">Stake fraction</div><div className="h-v">{stakeTxt}</div><div className="h-s">from show_config · risk-engine cap</div></div>
       <div className="hl-cell"><div className="h-l">Max notional/order</div><div className="h-v">{maxNot}</div><div className="h-s">risk-engine cap</div></div>
       <div className="hl-cell"><div className="h-l">Rejections (24h)</div><div className="h-v" style={{color:rej24h>0?"var(--warn)":"inherit"}}>{rej24h}</div><div className="h-s">from risk engine log</div></div>
+    </div>
+
+    <div className="sect">Drawdown bases · server-calculated</div>
+    <div className="hl-grid">
+      <div className="hl-cell"><div className="h-l">Lifetime high-water</div><div className="h-v">{basisPct(life)}</div><div className="h-s">continuous across restarts · peak {$fmt.usd(life.baseline_equity,0)}</div></div>
+      <div className="hl-cell"><div className="h-l">Since approved resume</div><div className="h-v" style={{fontSize:14}}>{basisPct(approved)}</div><div className="h-s">independent typed operator basis</div></div>
+      <div className="hl-cell"><div className="h-l">Since container restart</div><div className="h-v" style={{fontSize:14}}>{restart.available ? basisPct(restart) : (restart.state==="PENDING"||restart.state==="ACTUATED" ? "Unavailable — awaiting first post-restart equity" : basisPct(restart))}</div><div className="h-s">{restartDetail || "no trusted restart event"}</div></div>
     </div>
 
     {isFutures && (()=>{
@@ -2686,7 +2704,7 @@ function HealthPage({onAction}){
             // -0.25 = halt at -25% drawdown). The previous `> 0` check
             // collapsed the percent-of-halt sub-line to "—" for every real
             // strategy. Compare against |haltThresh| instead.
-            const ddPct = (Number.isFinite(row.haltThresh) && row.haltThresh !== 0)
+            const ddPct = (Number.isFinite(row.drawdownPct) && Number.isFinite(row.haltThresh) && row.haltThresh !== 0)
               ? (row.drawdownPct / Math.abs(row.haltThresh)) * 100 : 0;
             const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
             return (
@@ -2704,8 +2722,9 @@ function HealthPage({onAction}){
                 <td className="r">{pctTxt(row.curOrdersMin,row.maxOrdersMin,"")}</td>
                 <td>{bar(row.curOrdersMin,row.maxOrdersMin)}</td>
                 <td className="r mono" style={{color:`var(--${ddTone==="pos"?"pos":ddTone==="warn"?"warn":"neg"})`}}>
-                  {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"—"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}
+                  <div>Lifetime high-water: {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"Unavailable"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}</div>
                   <div style={{fontSize:10,opacity:.75}}>{Number.isFinite(ddPct)&&row.haltThresh!==0?ddPct.toFixed(0)+"% of halt":"—"}</div>
+                  <div style={{fontSize:10,opacity:.75}}>Since container restart: {(()=>{ const b=(row.drawdownBases||{}).container_restart||{}; return b.available&&Number.isFinite(+b.drawdown)?((+b.drawdown)*100).toFixed(2)+"%":(b.state==="PENDING"||b.state==="ACTUATED"?"Unavailable — awaiting first post-restart equity":(b.display||"Unavailable")); })()}</div>
                 </td>
               </tr>
             );

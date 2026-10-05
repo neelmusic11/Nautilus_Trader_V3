@@ -447,6 +447,18 @@ def get_restart_drawdown_states(**_legacy) -> dict[str, dict[str, Any]]:
     return out
 
 
+def get_operator_drawdown_evidence(**_legacy) -> dict[str, dict[str, Any]]:
+    """Server-calculated, explicitly labelled drawdown bases for presentation."""
+    from kill_switch_daemon import build_drawdown_evidence
+
+    capital = get_nui_capital_state()
+    restart = get_restart_drawdown_states()
+    return {
+        sid: build_drawdown_evidence(sid, state, restart.get(sid))
+        for sid, state in capital.items()
+    }
+
+
 def get_strategy_mode(strategy_id: str, **_legacy) -> str:
     sid = _normalize_strategy_id(strategy_id)
     if not sid:

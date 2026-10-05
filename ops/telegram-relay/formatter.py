@@ -579,11 +579,16 @@ def _fmt_trade_exit(d: dict) -> str:
 
 def _fmt_circuit_breaker(d: dict) -> str:
     name   = _name(d)
-    dd_pct = d.get("drawdown_pct", 0.0)
+    dd_pct = d.get("drawdown_pct")
     equity = d.get("equity", 0.0)
+    try:
+        dd_value = float(dd_pct)
+    except (TypeError, ValueError):
+        dd_value = float("nan")
+    dd_label = f"{dd_value:.1%}" if math.isfinite(dd_value) else "Unavailable"
     return (
         f"[ALERT] <b>{name}: ENTRIES HALTED</b>\n"
-        f"Drawdown: <b>{dd_pct:.1%}</b> Equity: ${equity:,.2f}\n"
+        f"Drawdown: <b>{dd_label}</b> Equity: ${equity:,.2f}\n"
         f"New entries blocked. Stops active on open positions."
         + _suggest("/positions then /diagnose")
     )
