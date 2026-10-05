@@ -238,6 +238,11 @@ jobs:
             dockerfile: ./postgres/Dockerfile
             build_args: ""
             needs_wheels: false
+          - name: nt-v3-telegram-relay
+            context: ./ops/telegram-relay
+            dockerfile: ./ops/telegram-relay/Dockerfile
+            build_args: ""
+            needs_wheels: false
 
     steps:
       - name: Checkout

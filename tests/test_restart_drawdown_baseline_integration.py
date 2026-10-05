@@ -4,11 +4,19 @@ from __future__ import annotations
 import os
 import selectors
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from tests.test_initdb_replay import IMAGE, _PG_PASSWORD, fresh_initdb_container
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RELAY_DIR = ROOT / "ops" / "telegram-relay"
+if str(RELAY_DIR) not in sys.path:
+    sys.path.insert(0, str(RELAY_DIR))
 
 
 def _psql_script(container: str, script: str) -> subprocess.CompletedProcess[str]:
@@ -923,3 +931,90 @@ def test_snapshot_and_baseline_establishment_are_one_transaction(
     )
     assert snapshot_count == "0"
     assert _event_row(fresh_initdb_container, event_id).startswith("ACTUATED|none|none|")
+
+
+def test_disposable_rollout_reaches_next_evaluation_and_notification(
+    fresh_initdb_container: str,
+) -> None:
+    """Exercise the reviewed release path without using the live stack."""
+    import auto_remediation
+    import kill_switch_daemon
+
+    strategy_id = "rollout-release-parity"
+    event_id, correlation_id = _unique_ids(90)
+    _must_succeed(
+        fresh_initdb_container,
+        "INSERT INTO public.strategies (id, display_name, equity_peak) "
+        f"VALUES ('{strategy_id}', 'Rollout parity', 1200);",
+    )
+    _insert_event(
+        fresh_initdb_container,
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            registered="NULL",
+            marker="NULL",
+        ),
+    )
+    assert _event_row(fresh_initdb_container, event_id).startswith(
+        "ACTUATED|none|none|"
+    )
+
+    registration = _register_strategy(fresh_initdb_container, strategy_id)
+    assert registration.returncode == 0, registration.stdout + registration.stderr
+    assert _must_succeed(
+        fresh_initdb_container,
+        "SELECT state || '|' || (registered_at IS NOT NULL)::TEXT || '|' "
+        "|| (registration_marker IS NOT NULL)::TEXT FROM "
+        "public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    ) == "ACTUATED|true|true"
+
+    first = _insert_snapshot(fresh_initdb_container, strategy_id, "1000", 901)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert _event_row(fresh_initdb_container, event_id).startswith(
+        "ESTABLISHED|"
+    )
+    second = _insert_snapshot(fresh_initdb_container, strategy_id, "850", 902)
+    assert second.returncode == 0, second.stdout + second.stderr
+    persisted = _must_succeed(
+        fresh_initdb_container,
+        "SELECT state || '|' || baseline_equity::TEXT || '|' "
+        "|| first_snapshot_id::TEXT || '|' || restart_source FROM "
+        "public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    ).split("|")
+    assert persisted[0] == "ESTABLISHED"
+    assert persisted[1] == "1000.00000000"
+    assert persisted[2].isdigit()
+    assert persisted[3] == "auto_remediation"
+
+    evidence = kill_switch_daemon.build_drawdown_evidence(
+        strategy_id,
+        {"equity": 850.0, "peak": 1200.0},
+        {
+            "event_id": event_id,
+            "state": persisted[0],
+            "source": persisted[3],
+            "baseline_equity": float(persisted[1]),
+        },
+    )
+    assert evidence["lifetime_high_water"]["drawdown"] == pytest.approx(-0.2916666667)
+    assert evidence["container_restart"]["drawdown"] == pytest.approx(-0.15)
+
+    notifications: list[str] = []
+    auto_remediation.set_enabled(True)
+    result = auto_remediation.evaluate_event(
+        "KILL_SWITCH_TRIGGERED",
+        {
+            "strategy_id": strategy_id,
+            "container": strategy_id,
+            "drawdown_evidence": evidence,
+        },
+        notifications.append,
+    )
+    assert result == "notified"
+    assert len(notifications) == 1
+    assert strategy_id in notifications[0]
+    assert "Review /pnl 1" in notifications[0]
