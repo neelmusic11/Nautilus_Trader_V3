@@ -128,6 +128,22 @@ def _insert_snapshot(
     )
 
 
+def _register_strategy(
+    container: str,
+    strategy_id: str,
+) -> subprocess.CompletedProcess[str]:
+    return _tcp_psql_script(
+        container,
+        f"""
+        SET ROLE strategy_user;
+        UPDATE public.strategies
+           SET registered_at = EXTRACT(EPOCH FROM pg_catalog.statement_timestamp()),
+               status = 'online'
+         WHERE id = '{strategy_id}';
+        """,
+    )
+
+
 def _event_row(container: str, event_id: str) -> str:
     return _must_succeed(
         container,
@@ -158,8 +174,25 @@ def test_first_finite_snapshot_after_actuated_registered_restart_establishes_bas
     )
     _insert_event(
         fresh_initdb_container,
-        _event_values(strategy_id, event_id, correlation_id),
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            registered="NULL",
+            marker="NULL",
+        ),
     )
+
+    registration = _register_strategy(fresh_initdb_container, strategy_id)
+    assert registration.returncode == 0, registration.stdout + registration.stderr
+    captured = _must_succeed(
+        fresh_initdb_container,
+        "SELECT (registered_at IS NOT NULL)::TEXT || '|' "
+        "|| (registration_marker IS NOT NULL)::TEXT || '|' || version::TEXT "
+        "FROM public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    )
+    assert captured == "true|true|2"
 
     inserted = _insert_snapshot(fresh_initdb_container, strategy_id, "1234.50000000", 101)
     assert inserted.returncode == 0, inserted.stdout + inserted.stderr
@@ -172,6 +205,58 @@ def test_first_finite_snapshot_after_actuated_registered_restart_establishes_bas
         fresh_initdb_container,
         f"SELECT equity_peak = 2000 FROM public.strategies WHERE id = '{strategy_id}';",
     ) == "t"
+
+
+def test_registration_before_pending_or_actuation_does_not_qualify(
+    fresh_initdb_container: str,
+) -> None:
+    strategy_id = "lifecycle-registration-too-early"
+    event_id, correlation_id = _unique_ids(3)
+    created = _tcp_psql_script(
+        fresh_initdb_container,
+        f"""
+        SET ROLE strategy_user;
+        INSERT INTO public.strategies (id, display_name, registered_at)
+        VALUES (
+          '{strategy_id}', 'Registration too early',
+          EXTRACT(EPOCH FROM pg_catalog.statement_timestamp())
+        );
+        """,
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+    _insert_event(
+        fresh_initdb_container,
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            state="PENDING",
+            restart_succeeded="NULL",
+            registered="NULL",
+            marker="NULL",
+        ),
+    )
+    _must_succeed(
+        fresh_initdb_container,
+        f"""
+        UPDATE public.strategy_restart_drawdown_events
+           SET state = 'ACTUATED',
+               restart_succeeded_at = pg_catalog.statement_timestamp()
+         WHERE id = '{event_id}';
+        """,
+    )
+
+    inserted = _insert_snapshot(fresh_initdb_container, strategy_id, "902", 203)
+    assert inserted.returncode == 0, inserted.stdout + inserted.stderr
+    assert _event_row(fresh_initdb_container, event_id).startswith("ACTUATED|none|none|")
+    captured = _must_succeed(
+        fresh_initdb_container,
+        "SELECT (registered_at IS NULL)::TEXT || '|' "
+        "|| (registration_marker IS NULL)::TEXT "
+        "FROM public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    )
+    assert captured == "true|true"
 
 
 def test_pre_restart_and_server_stale_snapshots_cannot_establish_baseline(
@@ -194,7 +279,8 @@ def test_pre_restart_and_server_stale_snapshots_cannot_establish_baseline(
             event_id,
             correlation_id,
             expires="pg_catalog.statement_timestamp() + INTERVAL '2 hours'",
-            registered="pg_catalog.statement_timestamp() + INTERVAL '1 hour'",
+            restart_succeeded="pg_catalog.statement_timestamp() + INTERVAL '1 hour'",
+            registered="pg_catalog.statement_timestamp() + INTERVAL '1 hour 1 second'",
         ),
     )
     stale = _insert_snapshot(fresh_initdb_container, strategy_id, "901", 1)
@@ -289,6 +375,39 @@ def test_unregistered_snapshot_cannot_establish_baseline(
     assert _event_row(fresh_initdb_container, event_id).startswith("ACTUATED|none|none|")
 
 
+def test_registration_handoff_rejects_wrong_source(
+    fresh_initdb_container: str,
+) -> None:
+    strategy_id = "lifecycle-registration-wrong-source"
+    event_id, correlation_id = _unique_ids(22)
+    _must_succeed(
+        fresh_initdb_container,
+        f"INSERT INTO public.strategies (id, display_name) VALUES ('{strategy_id}', 'Wrong registration source');",
+    )
+    _insert_event(
+        fresh_initdb_container,
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            expected_client_addr="203.0.113.22",
+            registered="NULL",
+            marker="NULL",
+        ),
+    )
+
+    registration = _register_strategy(fresh_initdb_container, strategy_id)
+    assert registration.returncode == 0, registration.stdout + registration.stderr
+    captured = _must_succeed(
+        fresh_initdb_container,
+        "SELECT (registered_at IS NULL)::TEXT || '|' "
+        "|| (registration_marker IS NULL)::TEXT || '|' || version::TEXT "
+        "FROM public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    )
+    assert captured == "true|true|1"
+
+
 def test_second_snapshot_cannot_replace_established_baseline(
     fresh_initdb_container: str,
 ) -> None:
@@ -377,7 +496,8 @@ def test_newer_failed_or_expired_event_prevents_older_event_fallback(
             requested="pg_catalog.statement_timestamp() - INTERVAL '10 minutes'",
             expires="pg_catalog.statement_timestamp() + INTERVAL '10 minutes'",
             restart_succeeded="pg_catalog.statement_timestamp() - INTERVAL '9 minutes'",
-            registered="pg_catalog.statement_timestamp() - INTERVAL '8 minutes'",
+            registered="NULL",
+            marker="NULL",
         ),
     )
     _insert_event(
@@ -394,6 +514,12 @@ def test_newer_failed_or_expired_event_prevents_older_event_fallback(
             marker="NULL",
             failure_reason=f"'{newer_state.lower()} restart evidence'",
         ),
+    )
+
+    registration = _register_strategy(fresh_initdb_container, strategy_id)
+    assert registration.returncode == 0, registration.stdout + registration.stderr
+    assert _event_row(fresh_initdb_container, old_event_id).startswith(
+        "ACTUATED|none|none|"
     )
 
     inserted = _insert_snapshot(fresh_initdb_container, strategy_id, "1200", 500 + number)

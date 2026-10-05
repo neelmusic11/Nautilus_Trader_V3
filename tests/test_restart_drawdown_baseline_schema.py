@@ -77,11 +77,36 @@ def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     assert "equity_peak" not in sql
 
 
+def test_registration_handoff_is_captured_from_the_replacement_runtime() -> None:
+    sql = _sql()
+    assert (
+        "CREATE OR REPLACE FUNCTION "
+        "public.capture_restart_registration_from_strategy()"
+    ) in sql
+    assert "SECURITY DEFINER" in sql
+    assert "registration_statement_at TIMESTAMPTZ := pg_catalog.statement_timestamp()" in sql
+    assert "registration_client_addr INET := pg_catalog.inet_client_addr()" in sql
+    assert "registration_client_addr IS NULL" in sql
+    assert "registration_client_addr IS DISTINCT FROM restart_event.expected_client_addr" in sql
+    assert "restart_event.state <> 'ACTUATED'" in sql
+    assert "restart_event.registered_at IS NOT NULL" in sql
+    assert "registration_statement_at <= restart_event.restart_succeeded_at" in sql
+    assert "registration_statement_at >= restart_event.expires_at" in sql
+    assert "registered_at = registration_statement_at" in sql
+    assert "registration_marker = pg_catalog.gen_random_uuid()" in sql
+    assert "version = version + 1" in sql
+    assert "CREATE TRIGGER trg_capture_restart_registration" in sql
+    assert "AFTER INSERT OR UPDATE ON public.strategies" in sql
+    assert "NEW.registered_at IS NOT DISTINCT FROM OLD.registered_at" in sql
+    assert "FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy()" in sql
+
+
 def test_restart_baseline_mutations_are_trusted_only_and_ledgered() -> None:
     sql = _sql()
     assert f"REVOKE ALL ON TABLE public.{TABLE} FROM strategy_user" in sql
     assert f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.{TABLE} TO nt_trading_ops" in sql
     assert "REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM PUBLIC" in sql
+    assert "REVOKE ALL ON FUNCTION public.capture_restart_registration_from_strategy() FROM PUBLIC" in sql
     assert (
         "INSERT INTO public.schema_migrations(filename, checksum) VALUES "
         "('57_restart_drawdown_baselines.sql'"
@@ -138,3 +163,5 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert not re.search(r"obj_description\([^)]*\)\s*<>", rollback, re.S)
     assert "DROP TABLE public.strategy_restart_drawdown_events;" in rollback
     assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" not in rollback
+    assert "DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;" in rollback
+    assert "DROP FUNCTION IF EXISTS public.capture_restart_registration_from_strategy();" in rollback

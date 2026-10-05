@@ -78,6 +78,66 @@ def _restore_trigger_marker(container: str) -> None:
     )
 
 
+def _replace_registration_trigger_without_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DROP TRIGGER trg_capture_restart_registration ON public.strategies;
+        CREATE TRIGGER trg_capture_restart_registration
+        AFTER INSERT OR UPDATE ON public.strategies
+        FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy();
+        """,
+    )
+
+
+def _tamper_registration_function_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        "COMMENT ON FUNCTION public.capture_restart_registration_from_strategy() "
+        "IS 'unowned-registration-function';",
+    )
+
+
+def _restore_registration_function_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DO $$
+        DECLARE function_oid pg_catalog.oid;
+        BEGIN
+          function_oid := pg_catalog.to_regprocedure(
+            'public.capture_restart_registration_from_strategy()'
+          )::pg_catalog.oid;
+          EXECUTE 'COMMENT ON FUNCTION public.capture_restart_registration_from_strategy() IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:registration-function:' || function_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_functiondef(function_oid))
+            );
+        END $$;
+        """,
+    )
+
+
+def _restore_registration_trigger_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DO $$
+        DECLARE trigger_oid pg_catalog.oid;
+        BEGIN
+          SELECT oid INTO trigger_oid FROM pg_catalog.pg_trigger
+           WHERE tgrelid = 'public.strategies'::pg_catalog.regclass
+             AND tgname = 'trg_capture_restart_registration';
+          EXECUTE 'COMMENT ON TRIGGER trg_capture_restart_registration ON public.strategies IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:registration-trigger:' || trigger_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid))
+            );
+        END $$;
+        """,
+    )
+
+
 def _replace_index_without_marker(container: str) -> None:
     _must_succeed(
         container,
@@ -277,6 +337,18 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     assert rerun.returncode != 0
     assert "migration-57 object provenance mismatch" in (rerun.stdout + rerun.stderr)
     _restore_trigger_marker(fresh_initdb_container)
+
+    _tamper_registration_function_marker(fresh_initdb_container)
+    rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
+    assert rerun.returncode != 0
+    assert "migration-57 object provenance mismatch" in (rerun.stdout + rerun.stderr)
+    _restore_registration_function_marker(fresh_initdb_container)
+
+    _replace_registration_trigger_without_marker(fresh_initdb_container)
+    rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
+    assert rerun.returncode != 0
+    assert "migration-57 object provenance mismatch" in (rerun.stdout + rerun.stderr)
+    _restore_registration_trigger_marker(fresh_initdb_container)
 
     _replace_index_without_marker(fresh_initdb_container)
     rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))

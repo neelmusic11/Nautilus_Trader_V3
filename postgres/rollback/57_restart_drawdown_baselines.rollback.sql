@@ -12,6 +12,8 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    registration_function_oid pg_catalog.oid;
+    registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
     expected_marker TEXT;
 BEGIN
@@ -27,11 +29,21 @@ BEGIN
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
        AND NOT t.tgisinternal;
+    registration_function_oid := pg_catalog.to_regprocedure(
+        'public.capture_restart_registration_from_strategy()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO registration_trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.strategies'::pg_catalog.regclass
+       AND t.tgname = 'trg_capture_restart_registration'
+       AND NOT t.tgisinternal;
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
     )::pg_catalog.oid;
 
     IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
+       OR registration_function_oid IS NULL OR registration_trigger_oid IS NULL
        OR pg_catalog.obj_description(table_oid, 'pg_class')
           IS DISTINCT FROM ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
         RAISE EXCEPTION
@@ -48,6 +60,24 @@ BEGIN
     expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
         || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
     IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') IS DISTINCT FROM expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 object provenance mismatch';
+    END IF;
+
+    expected_marker := 'restart-drawdown-57:registration-function:'
+        || registration_function_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_functiondef(registration_function_oid));
+    IF pg_catalog.obj_description(registration_function_oid, 'pg_proc')
+       IS DISTINCT FROM expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 object provenance mismatch';
+    END IF;
+
+    expected_marker := 'restart-drawdown-57:registration-trigger:'
+        || registration_trigger_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_triggerdef(registration_trigger_oid));
+    IF pg_catalog.obj_description(registration_trigger_oid, 'pg_trigger')
+       IS DISTINCT FROM expected_marker THEN
         RAISE EXCEPTION
             'rollback refused: migration-57 object provenance mismatch';
     END IF;
@@ -74,7 +104,9 @@ BEGIN
     END IF;
 END $$;
 
+DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;
 DROP TRIGGER IF EXISTS trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
+DROP FUNCTION IF EXISTS public.capture_restart_registration_from_strategy();
 DROP FUNCTION IF EXISTS public.finalize_restart_drawdown_baseline_from_snapshot();
 DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
 DROP TABLE public.strategy_restart_drawdown_events;

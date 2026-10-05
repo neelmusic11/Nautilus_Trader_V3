@@ -17,6 +17,8 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    registration_function_oid pg_catalog.oid;
+    registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
     objects_present BOOLEAN;
     expected_marker TEXT;
@@ -33,6 +35,15 @@ BEGIN
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
        AND NOT t.tgisinternal;
+    registration_function_oid := pg_catalog.to_regprocedure(
+        'public.capture_restart_registration_from_strategy()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO registration_trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.strategies'::pg_catalog.regclass
+       AND t.tgname = 'trg_capture_restart_registration'
+       AND NOT t.tgisinternal;
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
     )::pg_catalog.oid;
@@ -43,13 +54,15 @@ BEGIN
     ) INTO has_ledger_marker;
 
     objects_present := table_oid IS NOT NULL OR function_oid IS NOT NULL
-        OR trigger_oid IS NOT NULL OR index_oid IS NOT NULL;
+        OR trigger_oid IS NOT NULL OR registration_function_oid IS NOT NULL
+        OR registration_trigger_oid IS NOT NULL OR index_oid IS NOT NULL;
 
     -- Object comments bind identity+definition within the same transaction as
     -- the DDL.  They therefore recover the small post-COMMIT/pre-ledger window
     -- without adopting a partial or unmarked lookalike.
     IF has_ledger_marker OR objects_present THEN
-        IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL THEN
+        IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
+           OR registration_function_oid IS NULL OR registration_trigger_oid IS NULL THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
@@ -70,6 +83,24 @@ BEGIN
         expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
             || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
         IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') IS DISTINCT FROM expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        expected_marker := 'restart-drawdown-57:registration-function:'
+            || registration_function_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_functiondef(registration_function_oid));
+        IF pg_catalog.obj_description(registration_function_oid, 'pg_proc')
+           IS DISTINCT FROM expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        expected_marker := 'restart-drawdown-57:registration-trigger:'
+            || registration_trigger_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_triggerdef(registration_trigger_oid));
+        IF pg_catalog.obj_description(registration_trigger_oid, 'pg_trigger')
+           IS DISTINCT FROM expected_marker THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
@@ -242,6 +273,95 @@ BEGIN
     END IF;
 END $$;
 
+-- Replacement registration is captured from the real strategy connection,
+-- never pre-populated by the trusted lifecycle writer.  The strategy DML has
+-- already locked its parent row; the explicit lock below documents and
+-- preserves the parent-row -> restart-event ordering shared by the snapshot
+-- finalizer and terminal-latch writers.
+CREATE OR REPLACE FUNCTION public.capture_restart_registration_from_strategy()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    restart_event public.strategy_restart_drawdown_events%ROWTYPE;
+    registration_statement_at TIMESTAMPTZ := pg_catalog.statement_timestamp();
+    registration_client_addr INET := pg_catalog.inet_client_addr();
+BEGIN
+    IF NEW.registered_at IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.registered_at IS NOT DISTINCT FROM OLD.registered_at THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+
+    PERFORM 1
+      FROM public.strategies
+     WHERE id = NEW.id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'strategy % is not registered', NEW.id;
+    END IF;
+
+    -- Select newest-first across every state so terminal evidence blocks any
+    -- older ACTUATED event from becoming a registration fallback.
+    SELECT *
+      INTO restart_event
+      FROM public.strategy_restart_drawdown_events
+     WHERE strategy_id = NEW.id
+     ORDER BY requested_at DESC, id DESC
+     LIMIT 1
+     FOR UPDATE;
+    IF NOT FOUND
+       OR restart_event.state <> 'ACTUATED'
+       OR restart_event.restart_succeeded_at IS NULL
+       OR restart_event.registered_at IS NOT NULL
+       OR restart_event.registration_marker IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+
+    IF registration_statement_at >= restart_event.expires_at THEN
+        UPDATE public.strategy_restart_drawdown_events
+           SET state = 'EXPIRED',
+               failure_reason = 'restart baseline expiry reached before replacement registration',
+               version = version + 1
+         WHERE id = restart_event.id
+           AND state = 'ACTUATED'
+           AND version = restart_event.version;
+        RETURN NEW;
+    END IF;
+
+    IF registration_client_addr IS NULL
+       OR registration_client_addr IS DISTINCT FROM restart_event.expected_client_addr THEN
+        RETURN NEW;
+    END IF;
+
+    IF registration_statement_at <= restart_event.restart_succeeded_at THEN
+        RETURN NEW;
+    END IF;
+
+    UPDATE public.strategy_restart_drawdown_events
+       SET registered_at = registration_statement_at,
+           registration_marker = pg_catalog.gen_random_uuid(),
+           version = version + 1
+     WHERE id = restart_event.id
+       AND state = 'ACTUATED'
+       AND registered_at IS NULL
+       AND registration_marker IS NULL
+       AND version = restart_event.version;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;
+CREATE TRIGGER trg_capture_restart_registration
+AFTER INSERT OR UPDATE ON public.strategies
+FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy();
+
 -- The trigger runs in the inserting snapshot transaction.  It first serializes
 -- with any concurrent trusted restart/latch writer through the parent strategy
 -- row, then locks the sole actionable event before changing it once.
@@ -355,6 +475,8 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    registration_function_oid pg_catalog.oid;
+    registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
 BEGIN
     table_oid := pg_catalog.to_regclass(
@@ -368,6 +490,15 @@ BEGIN
       FROM pg_catalog.pg_trigger AS t
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
+       AND NOT t.tgisinternal;
+    registration_function_oid := pg_catalog.to_regprocedure(
+        'public.capture_restart_registration_from_strategy()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO registration_trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.strategies'::pg_catalog.regclass
+       AND t.tgname = 'trg_capture_restart_registration'
        AND NOT t.tgisinternal;
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
@@ -388,6 +519,21 @@ BEGIN
                 pg_catalog.pg_get_triggerdef(trigger_oid)
             )
         );
+    EXECUTE 'COMMENT ON FUNCTION public.capture_restart_registration_from_strategy() IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:registration-function:'
+            || registration_function_oid::TEXT || ':' || pg_catalog.md5(
+                pg_catalog.pg_get_functiondef(registration_function_oid)
+            )
+        );
+    EXECUTE 'COMMENT ON TRIGGER trg_capture_restart_registration '
+        || 'ON public.strategies IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:registration-trigger:'
+            || registration_trigger_oid::TEXT || ':' || pg_catalog.md5(
+                pg_catalog.pg_get_triggerdef(registration_trigger_oid)
+            )
+        );
     EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_one_actionable IS '
         || pg_catalog.quote_literal(
             'restart-drawdown-57:index:' || index_oid::TEXT || ':' || pg_catalog.md5(
@@ -405,7 +551,9 @@ REVOKE ALL ON TABLE public.strategy_restart_drawdown_events FROM strategy_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.strategy_restart_drawdown_events TO nt_trading_ops;
 REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM strategy_user;
+REVOKE ALL ON FUNCTION public.capture_restart_registration_from_strategy() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.capture_restart_registration_from_strategy() FROM strategy_user;
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '9aed2d312c19f00488f31bdf91e0a823') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '195c4bd9f92ca51f14f72f2f3e8e5879') ON CONFLICT DO NOTHING;
