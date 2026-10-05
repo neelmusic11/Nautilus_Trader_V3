@@ -81,9 +81,20 @@ def test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects()
     sql = _sql()
     assert "pre-existing migration-57 object without ledger ownership marker" in sql
     assert "FROM public.schema_migrations" in sql
-    assert "pg_catalog.to_regclass('public.strategy_restart_drawdown_events')" in sql
+    assert "pg_catalog.to_regclass(" in sql
+    assert "'public.strategy_restart_drawdown_events'" in sql
     assert "pg_catalog.to_regprocedure(" in sql
     assert "pg_catalog.pg_trigger" in sql
+    assert "pg_catalog.obj_description" in sql
+    assert "pg_catalog.pg_get_functiondef" in sql
+    assert "pg_catalog.pg_get_triggerdef" in sql
+    assert "restart-drawdown-57:function:" in sql
+    assert "restart-drawdown-57:trigger:" in sql
+    assert "restart-drawdown-57:table:" in sql
+    assert "table_oid::TEXT" in sql
+    assert "function_oid::TEXT" in sql
+    assert "trigger_oid::TEXT" in sql
+    assert "migration-57 object provenance mismatch" in sql
 
 
 def test_rollback_requires_explicit_record_deletion_consent_and_migration_ownership() -> None:
@@ -97,5 +108,12 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert "rollback refused: restart drawdown event records exist" in rollback
     assert "FROM public.schema_migrations" in rollback
     assert "rollback refused: migration 57 ownership marker is absent" in rollback
+    assert "pg_catalog.obj_description" in rollback
+    assert "pg_catalog.pg_get_functiondef" in rollback
+    assert "pg_catalog.pg_get_triggerdef" in rollback
+    assert "table_oid::TEXT" in rollback
+    assert "function_oid::TEXT" in rollback
+    assert "trigger_oid::TEXT" in rollback
+    assert "rollback refused: migration-57 object provenance mismatch" in rollback
     assert "DROP TABLE public.strategy_restart_drawdown_events;" in rollback
     assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" not in rollback

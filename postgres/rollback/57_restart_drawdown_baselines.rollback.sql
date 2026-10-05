@@ -8,6 +8,11 @@
 BEGIN;
 
 DO $$
+DECLARE
+    table_oid pg_catalog.oid;
+    function_oid pg_catalog.oid;
+    trigger_oid pg_catalog.oid;
+    expected_marker TEXT;
 BEGIN
     IF NOT EXISTS (
         SELECT 1
@@ -16,6 +21,40 @@ BEGIN
     ) THEN
         RAISE EXCEPTION
             'rollback refused: migration 57 ownership marker is absent';
+    END IF;
+
+    table_oid := pg_catalog.to_regclass(
+        'public.strategy_restart_drawdown_events'
+    )::pg_catalog.oid;
+    function_oid := pg_catalog.to_regprocedure(
+        'public.finalize_restart_drawdown_baseline_from_snapshot()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
+       AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
+       AND NOT t.tgisinternal;
+
+    IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
+       OR pg_catalog.obj_description(table_oid, 'pg_class')
+          <> ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 object provenance mismatch';
+    END IF;
+
+    expected_marker := 'restart-drawdown-57:function:' || function_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_functiondef(function_oid));
+    IF pg_catalog.obj_description(function_oid, 'pg_proc') <> expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 object provenance mismatch';
+    END IF;
+
+    expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
+    IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') <> expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 object provenance mismatch';
     END IF;
 
     IF EXISTS (

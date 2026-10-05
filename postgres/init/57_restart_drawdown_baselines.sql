@@ -12,24 +12,57 @@ BEGIN;
 -- operator-created table/function/trigger by name: a later rollback could
 -- otherwise erase an object this migration did not create.
 DO $$
+DECLARE
+    has_ledger_marker BOOLEAN;
+    table_oid pg_catalog.oid;
+    function_oid pg_catalog.oid;
+    trigger_oid pg_catalog.oid;
+    expected_marker TEXT;
 BEGIN
-    IF (
-        pg_catalog.to_regclass('public.strategy_restart_drawdown_events') IS NOT NULL
-        OR pg_catalog.to_regprocedure(
-            'public.finalize_restart_drawdown_baseline_from_snapshot()'
-        ) IS NOT NULL
-        OR EXISTS (
-            SELECT 1
-              FROM pg_catalog.pg_trigger AS t
-             WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
-               AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
-               AND NOT t.tgisinternal
-        )
-    ) AND NOT EXISTS (
+    table_oid := pg_catalog.to_regclass(
+        'public.strategy_restart_drawdown_events'
+    )::pg_catalog.oid;
+    function_oid := pg_catalog.to_regprocedure(
+        'public.finalize_restart_drawdown_baseline_from_snapshot()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
+       AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
+       AND NOT t.tgisinternal;
+    SELECT EXISTS (
         SELECT 1
           FROM public.schema_migrations
          WHERE filename = '57_restart_drawdown_baselines.sql'
-    ) THEN
+    ) INTO has_ledger_marker;
+
+    IF has_ledger_marker THEN
+        IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        IF pg_catalog.obj_description(table_oid, 'pg_class')
+           <> ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        expected_marker := 'restart-drawdown-57:function:' || function_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_functiondef(function_oid));
+        IF pg_catalog.obj_description(function_oid, 'pg_proc') <> expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
+        IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') <> expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 object provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+    ELSIF table_oid IS NOT NULL OR function_oid IS NOT NULL OR trigger_oid IS NOT NULL THEN
         RAISE EXCEPTION
             'pre-existing migration-57 object without ledger ownership marker; refusing arbitrary overwrite';
     END IF;
@@ -260,6 +293,45 @@ CREATE TRIGGER trg_finalize_restart_drawdown_baseline
 AFTER INSERT ON public.equity_snapshots
 FOR EACH ROW EXECUTE FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot();
 
+-- A definition fingerprint makes provenance verifiable even when
+-- CREATE OR REPLACE FUNCTION preserves a pre-existing COMMENT.  The table
+-- marker prevents a same-named drop/recreate from being adopted on rerun.
+DO $$
+DECLARE
+    table_oid pg_catalog.oid;
+    function_oid pg_catalog.oid;
+    trigger_oid pg_catalog.oid;
+BEGIN
+    table_oid := pg_catalog.to_regclass(
+        'public.strategy_restart_drawdown_events'
+    )::pg_catalog.oid;
+    function_oid := pg_catalog.to_regprocedure(
+        'public.finalize_restart_drawdown_baseline_from_snapshot()'
+    )::pg_catalog.oid;
+    SELECT t.oid
+      INTO trigger_oid
+      FROM pg_catalog.pg_trigger AS t
+     WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
+       AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
+       AND NOT t.tgisinternal;
+
+    EXECUTE 'COMMENT ON TABLE public.strategy_restart_drawdown_events IS '
+        || pg_catalog.quote_literal('restart-drawdown-57:table:' || table_oid::TEXT);
+    EXECUTE 'COMMENT ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:function:' || function_oid::TEXT || ':' || pg_catalog.md5(
+                pg_catalog.pg_get_functiondef(function_oid)
+            )
+        );
+    EXECUTE 'COMMENT ON TRIGGER trg_finalize_restart_drawdown_baseline '
+        || 'ON public.equity_snapshots IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':' || pg_catalog.md5(
+                pg_catalog.pg_get_triggerdef(trigger_oid)
+            )
+        );
+END $$;
+
 -- Later migrations grant broad strategy_user rights on historical tables.
 -- This table is deliberately excluded: only the trusted relay/manager writer
 -- may create or transition restart evidence; snapshots finalise through the
@@ -272,4 +344,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'aab2e920d9f7252185c971e7904e91af') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '0238028ecb47fb1a9da1b072059ee131') ON CONFLICT DO NOTHING;
