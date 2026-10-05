@@ -29,7 +29,9 @@ def _tcp_psql_script(container: str, script: str) -> subprocess.CompletedProcess
     """Connect over TCP from the replacement container network namespace."""
     return subprocess.run(
         [
-            "docker", "run", "--rm", "-i", "--network", f"container:{container}",
+            "docker", "run", "--rm", "-i",
+            "--tmpfs", "/var/lib/postgresql/data",
+            "--network", f"container:{container}",
             "-e", f"PGPASSWORD={_PG_PASSWORD}", IMAGE,
             "psql", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
             "-U", "nt_trading_ops", "-d", "nt_trading",
@@ -84,7 +86,7 @@ def _replace_registration_trigger_without_marker(container: str) -> None:
         """
         DROP TRIGGER trg_capture_restart_registration ON public.strategies;
         CREATE TRIGGER trg_capture_restart_registration
-        AFTER INSERT OR UPDATE ON public.strategies
+        AFTER INSERT OR UPDATE OF registered_at ON public.strategies
         FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy();
         """,
     )
@@ -166,6 +168,54 @@ def _restore_index_marker(container: str) -> None:
           EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_one_actionable IS '
             || pg_catalog.quote_literal(
               'restart-drawdown-57:index:' || index_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid))
+            );
+        END $$;
+        """,
+    )
+
+
+def _replace_newest_index_with_wrong_owned_shape(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DROP INDEX public.idx_strategy_restart_drawdown_events_newest;
+        CREATE INDEX idx_strategy_restart_drawdown_events_newest
+          ON public.strategy_restart_drawdown_events (strategy_id, requested_at DESC);
+        DO $$
+        DECLARE index_oid pg_catalog.oid;
+        BEGIN
+          index_oid := pg_catalog.to_regclass(
+            'public.idx_strategy_restart_drawdown_events_newest'
+          )::pg_catalog.oid;
+          EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_newest IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:newest-index:' || index_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid))
+            );
+        END $$;
+        """,
+    )
+
+
+def _restore_newest_index(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DROP INDEX public.idx_strategy_restart_drawdown_events_newest;
+        CREATE INDEX idx_strategy_restart_drawdown_events_newest
+          ON public.strategy_restart_drawdown_events (
+            strategy_id, requested_at DESC, id DESC
+          );
+        DO $$
+        DECLARE index_oid pg_catalog.oid;
+        BEGIN
+          index_oid := pg_catalog.to_regclass(
+            'public.idx_strategy_restart_drawdown_events_newest'
+          )::pg_catalog.oid;
+          EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_newest IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:newest-index:' || index_oid::TEXT || ':'
               || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid))
             );
         END $$;
@@ -355,6 +405,16 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     assert rerun.returncode != 0
     assert "migration-57 index provenance mismatch" in (rerun.stdout + rerun.stderr)
     _restore_index_marker(fresh_initdb_container)
+
+    # A forged ownership marker cannot make a wrong non-partial newest-event
+    # index satisfy the expected-shape guard.
+    _replace_newest_index_with_wrong_owned_shape(fresh_initdb_container)
+    rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
+    assert rerun.returncode != 0
+    assert "migration-57 newest-event index shape mismatch" in (
+        rerun.stdout + rerun.stderr
+    )
+    _restore_newest_index(fresh_initdb_container)
 
     # Simulate the small pre-tail crash window: committed objects/markers but
     # no ledger row. Rerun deterministically adopts only the verified objects.

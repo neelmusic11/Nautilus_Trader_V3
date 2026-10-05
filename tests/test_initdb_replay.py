@@ -33,6 +33,7 @@ pass — feedback_skip_in_acceptance_gates_is_silent_failure.md).
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -52,6 +53,7 @@ _INIT_DONE_MARKER = "PostgreSQL init process complete"
 _BOOT_TIMEOUT_S = 90
 _PG_PASSWORD = "replay-gate"
 _ALEMBIC_VERSIONS = pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions"
+_ALEMBIC_ROOT = _ALEMBIC_VERSIONS.parent
 
 
 def _docker(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -125,6 +127,7 @@ def _alembic_upgrade_head(name: str) -> subprocess.CompletedProcess:
         "-e", f"TRADING_OPS_DSN={dsn}",
         "-e", "TRADING_OPS_DSN_FILE=",
         "-e", "POSTGRES_DSN_FILE=",
+        "-v", f"{_ALEMBIC_ROOT}:/app/alembic:ro",
         "--entrypoint", "sh", MANAGER_IMAGE,
         "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
         timeout=120,
@@ -147,6 +150,7 @@ def fresh_initdb_container():
             "-e", "POSTGRES_USER=nt_trading_ops",
             "-e", f"POSTGRES_PASSWORD={_PG_PASSWORD}",
             "-e", "PGDATA=/var/lib/postgresql/data/pgdata",  # container-internal
+            "--tmpfs", "/var/lib/postgresql/data",
             "-v", f"{INIT_DIR}:/docker-entrypoint-initdb.d:ro",
             IMAGE, "postgres", "-c", "wal_level=replica",
         )
@@ -223,6 +227,14 @@ def test_fresh_initdb_replays_clean(fresh_initdb_container) -> None:
         f"only on disk:   {sorted(disk_names - ledger_names)}"
     )
 
+    tmpfs_config = json.loads(
+        _docker("inspect", "-f", "{{json .HostConfig.Tmpfs}}", name).stdout
+    )
+    assert "/var/lib/postgresql/data" in tmpfs_config, (
+        "disposable PostgreSQL must override the image VOLUME with tmpfs; "
+        f"got tmpfs configuration {tmpfs_config!r}"
+    )
+
 
 def test_alembic_upgrades_to_head_on_fresh_initdb(fresh_initdb_container) -> None:
     """T-P2-13: alembic must upgrade cleanly to head against the FRESH-initdb
@@ -245,6 +257,22 @@ def test_alembic_upgrades_to_head_on_fresh_initdb(fresh_initdb_container) -> Non
     version = _psql(name, "SELECT version_num FROM alembic_version;")
     assert version == head, (
         f"alembic_version is {version!r} after upgrade head, expected {head!r}."
+    )
+
+    registration_trigger = _psql(
+        name,
+        "SELECT count(*) FROM pg_catalog.pg_trigger AS t "
+        "WHERE t.tgrelid = 'public.strategies'::pg_catalog.regclass "
+        "AND t.tgname = 'trg_capture_restart_registration' "
+        "AND NOT t.tgisinternal "
+        "AND pg_catalog.pg_get_triggerdef(t.oid) LIKE '%UPDATE OF registered_at%' "
+        "AND pg_catalog.obj_description(t.oid, 'pg_trigger') = "
+        "'restart-drawdown-57:registration-trigger:' || t.oid::TEXT || ':' || "
+        "pg_catalog.md5(pg_catalog.pg_get_triggerdef(t.oid));",
+    )
+    assert registration_trigger == "1", (
+        "Alembic 005 must recreate the owned registration trigger and its "
+        "definition fingerprint after converting strategies.registered_at"
     )
 
     # T-P2-04 (behavioral column-type gate): after `alembic upgrade head` the five

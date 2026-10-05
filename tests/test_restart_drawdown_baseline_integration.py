@@ -1,6 +1,8 @@
 """Disposable-PostgreSQL coverage for restart-baseline lifecycle semantics."""
 from __future__ import annotations
 
+import os
+import selectors
 import subprocess
 import time
 
@@ -38,6 +40,8 @@ def _tcp_psql_command(container: str) -> list[str]:
         "run",
         "--rm",
         "-i",
+        "--tmpfs",
+        "/var/lib/postgresql/data",
         "--network",
         f"container:{container}",
         "-e",
@@ -782,11 +786,25 @@ def test_snapshot_finalizer_serializes_against_terminal_kill_latch_writer(
         )
         holder.stdin.flush()
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if holder.stdout.readline().strip() == "LOCK_ACQUIRED":
-                break
-        else:
-            pytest.fail("terminal-latch writer did not acquire the parent strategy lock")
+        holder_output = ""
+        with selectors.DefaultSelector() as selector:
+            selector.register(holder.stdout, selectors.EVENT_READ)
+            while "LOCK_ACQUIRED\n" not in holder_output:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    pytest.fail(
+                        "terminal-latch writer did not acquire the parent strategy lock"
+                    )
+                if not selector.select(timeout=remaining):
+                    pytest.fail(
+                        "terminal-latch writer did not acquire the parent strategy lock"
+                    )
+                chunk = os.read(holder.stdout.fileno(), 4096).decode()
+                if not chunk:
+                    pytest.fail(
+                        "terminal-latch writer exited before acquiring the parent strategy lock"
+                    )
+                holder_output += chunk
 
         waiter = subprocess.Popen(
             _tcp_psql_command(fresh_initdb_container),

@@ -20,8 +20,13 @@ DECLARE
     registration_function_oid pg_catalog.oid;
     registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
+    newest_index_oid pg_catalog.oid;
     objects_present BOOLEAN;
     expected_marker TEXT;
+    expected_newest_index_definition TEXT :=
+        'CREATE INDEX idx_strategy_restart_drawdown_events_newest ON '
+        'public.strategy_restart_drawdown_events USING btree '
+        '(strategy_id, requested_at DESC, id DESC)';
 BEGIN
     table_oid := pg_catalog.to_regclass(
         'public.strategy_restart_drawdown_events'
@@ -47,6 +52,9 @@ BEGIN
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
     )::pg_catalog.oid;
+    newest_index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_newest'
+    )::pg_catalog.oid;
     SELECT EXISTS (
         SELECT 1
           FROM public.schema_migrations
@@ -55,7 +63,8 @@ BEGIN
 
     objects_present := table_oid IS NOT NULL OR function_oid IS NOT NULL
         OR trigger_oid IS NOT NULL OR registration_function_oid IS NOT NULL
-        OR registration_trigger_oid IS NOT NULL OR index_oid IS NOT NULL;
+        OR registration_trigger_oid IS NOT NULL OR index_oid IS NOT NULL
+        OR newest_index_oid IS NOT NULL;
 
     -- Object comments bind identity+definition within the same transaction as
     -- the DDL.  They therefore recover the small post-COMMIT/pre-ledger window
@@ -114,6 +123,23 @@ BEGIN
         IF pg_catalog.obj_description(index_oid, 'pg_class') IS DISTINCT FROM expected_marker THEN
             RAISE EXCEPTION
                 'migration-57 index provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+
+        IF newest_index_oid IS NULL THEN
+            RAISE EXCEPTION
+                'migration-57 newest-event index provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+        expected_marker := 'restart-drawdown-57:newest-index:' || newest_index_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_indexdef(newest_index_oid));
+        IF pg_catalog.obj_description(newest_index_oid, 'pg_class')
+           IS DISTINCT FROM expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 newest-event index provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+        IF pg_catalog.pg_get_indexdef(newest_index_oid) IS DISTINCT FROM
+           expected_newest_index_definition THEN
+            RAISE EXCEPTION
+                'migration-57 newest-event index shape mismatch; refusing arbitrary overwrite';
         END IF;
     END IF;
 END $$;
@@ -271,6 +297,13 @@ BEGIN
             || 'ON public.strategy_restart_drawdown_events (strategy_id) '
             || 'WHERE state IN (''PENDING'', ''ACTUATED'')';
     END IF;
+    IF pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_newest'
+    ) IS NULL THEN
+        EXECUTE 'CREATE INDEX idx_strategy_restart_drawdown_events_newest '
+            || 'ON public.strategy_restart_drawdown_events '
+            || '(strategy_id, requested_at DESC, id DESC)';
+    END IF;
 END $$;
 
 -- Replacement registration is captured from the real strategy connection,
@@ -359,7 +392,7 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;
 CREATE TRIGGER trg_capture_restart_registration
-AFTER INSERT OR UPDATE ON public.strategies
+AFTER INSERT OR UPDATE OF registered_at ON public.strategies
 FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy();
 
 -- The trigger runs in the inserting snapshot transaction.  It first serializes
@@ -480,6 +513,7 @@ DECLARE
     registration_function_oid pg_catalog.oid;
     registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
+    newest_index_oid pg_catalog.oid;
 BEGIN
     table_oid := pg_catalog.to_regclass(
         'public.strategy_restart_drawdown_events'
@@ -504,6 +538,9 @@ BEGIN
        AND NOT t.tgisinternal;
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
+    )::pg_catalog.oid;
+    newest_index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_newest'
     )::pg_catalog.oid;
 
     EXECUTE 'COMMENT ON TABLE public.strategy_restart_drawdown_events IS '
@@ -542,6 +579,11 @@ BEGIN
                 pg_catalog.pg_get_indexdef(index_oid)
             )
         );
+    EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_newest IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:newest-index:' || newest_index_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_indexdef(newest_index_oid))
+        );
 END $$;
 
 -- Later migrations grant broad strategy_user rights on historical tables.
@@ -558,4 +600,4 @@ REVOKE ALL ON FUNCTION public.capture_restart_registration_from_strategy() FROM 
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'a530e126eb117d6aa29543f42006da23') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '96e76ea1efb4f0a23e7df08447b52595') ON CONFLICT DO NOTHING;

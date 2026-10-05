@@ -15,7 +15,12 @@ DECLARE
     registration_function_oid pg_catalog.oid;
     registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
+    newest_index_oid pg_catalog.oid;
     expected_marker TEXT;
+    expected_newest_index_definition TEXT :=
+        'CREATE INDEX idx_strategy_restart_drawdown_events_newest ON '
+        'public.strategy_restart_drawdown_events USING btree '
+        '(strategy_id, requested_at DESC, id DESC)';
 BEGIN
     table_oid := pg_catalog.to_regclass(
         'public.strategy_restart_drawdown_events'
@@ -40,6 +45,9 @@ BEGIN
        AND NOT t.tgisinternal;
     index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_one_actionable'
+    )::pg_catalog.oid;
+    newest_index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_newest'
     )::pg_catalog.oid;
 
     IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
@@ -93,6 +101,23 @@ BEGIN
             'rollback refused: migration-57 index provenance mismatch';
     END IF;
 
+    IF newest_index_oid IS NULL THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 newest-event index provenance mismatch';
+    END IF;
+    expected_marker := 'restart-drawdown-57:newest-index:' || newest_index_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_indexdef(newest_index_oid));
+    IF pg_catalog.obj_description(newest_index_oid, 'pg_class')
+       IS DISTINCT FROM expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 newest-event index provenance mismatch';
+    END IF;
+    IF pg_catalog.pg_get_indexdef(newest_index_oid) IS DISTINCT FROM
+       expected_newest_index_definition THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 newest-event index shape mismatch';
+    END IF;
+
     IF EXISTS (
         SELECT 1
           FROM public.strategy_restart_drawdown_events
@@ -108,6 +133,7 @@ DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;
 DROP TRIGGER IF EXISTS trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
 DROP FUNCTION IF EXISTS public.capture_restart_registration_from_strategy();
 DROP FUNCTION IF EXISTS public.finalize_restart_drawdown_baseline_from_snapshot();
+DROP INDEX public.idx_strategy_restart_drawdown_events_newest;
 DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
 DROP TABLE public.strategy_restart_drawdown_events;
 DELETE FROM public.schema_migrations

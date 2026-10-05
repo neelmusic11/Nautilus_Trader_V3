@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "postgres" / "init" / "57_restart_drawdown_baselines.sql"
 ROLLBACK = ROOT / "postgres" / "rollback" / "57_restart_drawdown_baselines.rollback.sql"
+TIMESTAMP_MIGRATION = ROOT / "alembic" / "versions" / "005_timestamp_convention.py"
 TABLE = "strategy_restart_drawdown_events"
 
 
@@ -56,6 +57,23 @@ def test_restart_baseline_migration_has_safety_invariants_and_active_uniqueness(
     assert "restart-drawdown-57:index:" in sql
 
 
+def test_newest_event_queries_have_an_owned_non_partial_covering_index() -> None:
+    sql = _sql()
+    index_name = "idx_strategy_restart_drawdown_events_newest"
+    assert sql.count("ORDER BY requested_at DESC, id DESC") == 2
+    create_block = sql.split(
+        f"'public.{index_name}'", maxsplit=2
+    )[2].split("END IF;", maxsplit=1)[0]
+    assert f"'CREATE INDEX {index_name} '" in create_block
+    assert "'ON public.strategy_restart_drawdown_events '" in create_block
+    assert "'(strategy_id, requested_at DESC, id DESC)'" in create_block
+    assert "WHERE" not in create_block
+    assert f"public.{index_name}" in sql
+    assert "restart-drawdown-57:newest-index:" in sql
+    assert "pg_catalog.pg_get_indexdef(newest_index_oid) IS DISTINCT FROM" in sql
+    assert f"DROP INDEX public.{index_name};" in ROLLBACK.read_text(encoding="utf-8")
+
+
 def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     sql = _sql()
     assert "CREATE OR REPLACE FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()" in sql
@@ -98,9 +116,27 @@ def test_registration_handoff_is_captured_from_the_replacement_runtime() -> None
     assert "registration_marker = pg_catalog.gen_random_uuid()" in sql
     assert "version = version + 1" in sql
     assert "CREATE TRIGGER trg_capture_restart_registration" in sql
-    assert "AFTER INSERT OR UPDATE ON public.strategies" in sql
+    assert "AFTER INSERT OR UPDATE OF registered_at ON public.strategies" in sql
+    assert "AFTER INSERT OR UPDATE ON public.strategies" not in sql
     assert "NEW.registered_at IS NOT DISTINCT FROM OLD.registered_at" in sql
     assert "FOR EACH ROW EXECUTE FUNCTION public.capture_restart_registration_from_strategy()" in sql
+
+
+def test_timestamp_migration_temporarily_removes_and_restores_registration_trigger() -> None:
+    migration = TIMESTAMP_MIGRATION.read_text(encoding="utf-8")
+    assert migration.count("op.execute(_DROP_RESTART_REGISTRATION_TRIGGER)") == 2
+    assert migration.count("op.execute(_RECREATE_RESTART_REGISTRATION_TRIGGER)") == 2
+    for function_name in (
+        "def upgrade() -> None:",
+        "def downgrade() -> None:",
+    ):
+        body = migration.split(function_name, maxsplit=1)[1].split("\ndef ", maxsplit=1)[0]
+        drop_at = body.index("op.execute(_DROP_RESTART_REGISTRATION_TRIGGER)")
+        alter_at = body.index('"ALTER TABLE strategies "')
+        recreate_at = body.index("op.execute(_RECREATE_RESTART_REGISTRATION_TRIGGER)")
+        assert drop_at < alter_at < recreate_at
+    assert "AFTER INSERT OR UPDATE OF registered_at ON public.strategies" in migration
+    assert "restart-drawdown-57:registration-trigger:" in migration
 
 
 def test_restart_baseline_mutations_are_trusted_only_and_ledgered() -> None:
