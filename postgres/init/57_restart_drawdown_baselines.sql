@@ -44,21 +44,21 @@ BEGIN
         END IF;
 
         IF pg_catalog.obj_description(table_oid, 'pg_class')
-           <> ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
+           IS DISTINCT FROM ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
 
         expected_marker := 'restart-drawdown-57:function:' || function_oid::TEXT || ':'
             || pg_catalog.md5(pg_catalog.pg_get_functiondef(function_oid));
-        IF pg_catalog.obj_description(function_oid, 'pg_proc') <> expected_marker THEN
+        IF pg_catalog.obj_description(function_oid, 'pg_proc') IS DISTINCT FROM expected_marker THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
 
         expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
             || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
-        IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') <> expected_marker THEN
+        IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') IS DISTINCT FROM expected_marker THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
@@ -344,4 +344,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '0238028ecb47fb1a9da1b072059ee131') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'fd03ec6df462c81b6048474356bd193e') ON CONFLICT DO NOTHING;

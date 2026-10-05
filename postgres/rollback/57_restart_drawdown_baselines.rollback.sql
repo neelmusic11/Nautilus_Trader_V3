@@ -38,21 +38,21 @@ BEGIN
 
     IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
        OR pg_catalog.obj_description(table_oid, 'pg_class')
-          <> ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
+          IS DISTINCT FROM ('restart-drawdown-57:table:' || table_oid::TEXT) THEN
         RAISE EXCEPTION
             'rollback refused: migration-57 object provenance mismatch';
     END IF;
 
     expected_marker := 'restart-drawdown-57:function:' || function_oid::TEXT || ':'
         || pg_catalog.md5(pg_catalog.pg_get_functiondef(function_oid));
-    IF pg_catalog.obj_description(function_oid, 'pg_proc') <> expected_marker THEN
+    IF pg_catalog.obj_description(function_oid, 'pg_proc') IS DISTINCT FROM expected_marker THEN
         RAISE EXCEPTION
             'rollback refused: migration-57 object provenance mismatch';
     END IF;
 
     expected_marker := 'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
         || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid));
-    IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') <> expected_marker THEN
+    IF pg_catalog.obj_description(trigger_oid, 'pg_trigger') IS DISTINCT FROM expected_marker THEN
         RAISE EXCEPTION
             'rollback refused: migration-57 object provenance mismatch';
     END IF;

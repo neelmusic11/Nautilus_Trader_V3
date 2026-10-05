@@ -95,6 +95,9 @@ def test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects()
     assert "function_oid::TEXT" in sql
     assert "trigger_oid::TEXT" in sql
     assert "migration-57 object provenance mismatch" in sql
+    assert "IS DISTINCT FROM expected_marker" in sql
+    assert "IS DISTINCT FROM (" in sql
+    assert not re.search(r"obj_description\([^)]*\)\s*<>", sql, re.S)
 
 
 def test_rollback_requires_explicit_record_deletion_consent_and_migration_ownership() -> None:
@@ -115,5 +118,8 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert "function_oid::TEXT" in rollback
     assert "trigger_oid::TEXT" in rollback
     assert "rollback refused: migration-57 object provenance mismatch" in rollback
+    assert "IS DISTINCT FROM expected_marker" in rollback
+    assert "IS DISTINCT FROM (" in rollback
+    assert not re.search(r"obj_description\([^)]*\)\s*<>", rollback, re.S)
     assert "DROP TABLE public.strategy_restart_drawdown_events;" in rollback
     assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" not in rollback
