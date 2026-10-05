@@ -64,6 +64,8 @@ def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     assert "NEW.equity <= 0" in sql
     assert "NEW.equity::numeric >= 'Infinity'::numeric" in sql
     assert "pg_catalog.statement_timestamp()" in sql
+    assert "snapshot_statement_at <= restart_event.registered_at" in sql
+    assert "snapshot_statement_at <= restart_event.restart_succeeded_at" not in sql
     assert "NEW.ts_ns" not in sql
     assert "registration_marker IS NULL" in sql
     assert "pg_catalog.inet_client_addr()" in sql

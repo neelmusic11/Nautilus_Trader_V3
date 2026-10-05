@@ -131,13 +131,15 @@ def _insert_snapshot(
 def _register_strategy(
     container: str,
     strategy_id: str,
+    *,
+    registered_at_sql: str = "EXTRACT(EPOCH FROM pg_catalog.statement_timestamp())",
 ) -> subprocess.CompletedProcess[str]:
     return _tcp_psql_script(
         container,
         f"""
         SET ROLE strategy_user;
         UPDATE public.strategies
-           SET registered_at = EXTRACT(EPOCH FROM pg_catalog.statement_timestamp()),
+           SET registered_at = {registered_at_sql},
                status = 'online'
          WHERE id = '{strategy_id}';
         """,
@@ -257,6 +259,140 @@ def test_registration_before_pending_or_actuation_does_not_qualify(
         f"WHERE id = '{event_id}';",
     )
     assert captured == "true|true"
+
+
+def test_registration_while_pending_does_not_qualify_after_later_actuation(
+    fresh_initdb_container: str,
+) -> None:
+    strategy_id = "lifecycle-registration-while-pending"
+    event_id, correlation_id = _unique_ids(4)
+    _must_succeed(
+        fresh_initdb_container,
+        f"INSERT INTO public.strategies (id, display_name) VALUES ('{strategy_id}', 'Pending registration');",
+    )
+    _insert_event(
+        fresh_initdb_container,
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            state="PENDING",
+            restart_succeeded="NULL",
+            registered="NULL",
+            marker="NULL",
+        ),
+    )
+
+    registration = _register_strategy(fresh_initdb_container, strategy_id)
+    assert registration.returncode == 0, registration.stdout + registration.stderr
+    assert _event_row(fresh_initdb_container, event_id).startswith("PENDING|none|none|")
+    _must_succeed(
+        fresh_initdb_container,
+        f"""
+        UPDATE public.strategy_restart_drawdown_events
+           SET state = 'ACTUATED',
+               restart_succeeded_at = pg_catalog.statement_timestamp()
+         WHERE id = '{event_id}';
+        """,
+    )
+
+    inserted = _insert_snapshot(fresh_initdb_container, strategy_id, "903", 204)
+    assert inserted.returncode == 0, inserted.stdout + inserted.stderr
+    assert _event_row(fresh_initdb_container, event_id).startswith("ACTUATED|none|none|")
+    assert _must_succeed(
+        fresh_initdb_container,
+        "SELECT (registered_at IS NULL)::TEXT || '|' "
+        "|| (registration_marker IS NULL)::TEXT || '|' || version::TEXT "
+        "FROM public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    ) == "true|true|1"
+
+
+def test_status_only_update_does_not_capture_existing_registration_value(
+    fresh_initdb_container: str,
+) -> None:
+    strategy_id = "lifecycle-status-only-registration"
+    event_id, correlation_id = _unique_ids(5)
+    _must_succeed(
+        fresh_initdb_container,
+        f"""
+        INSERT INTO public.strategies (id, display_name, registered_at)
+        VALUES ('{strategy_id}', 'Status only', 1);
+        """,
+    )
+    _insert_event(
+        fresh_initdb_container,
+        _event_values(
+            strategy_id,
+            event_id,
+            correlation_id,
+            registered="NULL",
+            marker="NULL",
+        ),
+    )
+
+    status_only = _tcp_psql_script(
+        fresh_initdb_container,
+        f"""
+        SET ROLE strategy_user;
+        UPDATE public.strategies SET status = 'online' WHERE id = '{strategy_id}';
+        """,
+    )
+    assert status_only.returncode == 0, status_only.stdout + status_only.stderr
+    assert _must_succeed(
+        fresh_initdb_container,
+        "SELECT (registered_at IS NULL)::TEXT || '|' "
+        "|| (registration_marker IS NULL)::TEXT || '|' || version::TEXT "
+        "FROM public.strategy_restart_drawdown_events "
+        f"WHERE id = '{event_id}';",
+    ) == "true|true|1"
+
+
+def test_registration_uses_server_time_and_distinct_database_markers(
+    fresh_initdb_container: str,
+) -> None:
+    markers: list[str] = []
+    for number in (6, 7):
+        strategy_id = f"lifecycle-server-registration-{number}"
+        event_id, correlation_id = _unique_ids(number)
+        _must_succeed(
+            fresh_initdb_container,
+            f"INSERT INTO public.strategies (id, display_name) VALUES ('{strategy_id}', 'Server registration');",
+        )
+        _insert_event(
+            fresh_initdb_container,
+            _event_values(
+                strategy_id,
+                event_id,
+                correlation_id,
+                registered="NULL",
+                marker="NULL",
+            ),
+        )
+
+        registration = _register_strategy(
+            fresh_initdb_container,
+            strategy_id,
+            registered_at_sql="1",
+        )
+        assert registration.returncode == 0, registration.stdout + registration.stderr
+        captured = _must_succeed(
+            fresh_initdb_container,
+            "SELECT (registered_at > pg_catalog.statement_timestamp() - INTERVAL '1 minute')::TEXT "
+            "|| '|' || registration_marker::TEXT FROM "
+            "public.strategy_restart_drawdown_events "
+            f"WHERE id = '{event_id}';",
+        )
+        is_current, marker = captured.split("|", maxsplit=1)
+        assert is_current == "true"
+        assert marker
+        markers.append(marker)
+        assert _must_succeed(
+            fresh_initdb_container,
+            f"SELECT registered_at::TEXT FROM public.strategies WHERE id = '{strategy_id}';",
+        ) == "1"
+
+    assert markers[0] != markers[1]
 
 
 def test_pre_restart_and_server_stale_snapshots_cannot_establish_baseline(

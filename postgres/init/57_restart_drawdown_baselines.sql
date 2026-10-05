@@ -443,8 +443,10 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    IF snapshot_statement_at <= restart_event.restart_succeeded_at
-       OR snapshot_statement_at <= restart_event.registered_at THEN
+    -- The lifecycle constraint guarantees registered_at >=
+    -- restart_succeeded_at, so requiring a statement after registration also
+    -- proves it occurred after actuation without a redundant branch.
+    IF snapshot_statement_at <= restart_event.registered_at THEN
         RETURN NEW;
     END IF;
 
@@ -556,4 +558,4 @@ REVOKE ALL ON FUNCTION public.capture_restart_registration_from_strategy() FROM 
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '195c4bd9f92ca51f14f72f2f3e8e5879') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'a530e126eb117d6aa29543f42006da23') ON CONFLICT DO NOTHING;
