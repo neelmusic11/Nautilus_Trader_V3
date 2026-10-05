@@ -12,17 +12,9 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    index_oid pg_catalog.oid;
     expected_marker TEXT;
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.schema_migrations
-         WHERE filename = '57_restart_drawdown_baselines.sql'
-    ) THEN
-        RAISE EXCEPTION
-            'rollback refused: migration 57 ownership marker is absent';
-    END IF;
-
     table_oid := pg_catalog.to_regclass(
         'public.strategy_restart_drawdown_events'
     )::pg_catalog.oid;
@@ -35,6 +27,9 @@ BEGIN
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
        AND NOT t.tgisinternal;
+    index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_one_actionable'
+    )::pg_catalog.oid;
 
     IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
        OR pg_catalog.obj_description(table_oid, 'pg_class')
@@ -57,6 +52,17 @@ BEGIN
             'rollback refused: migration-57 object provenance mismatch';
     END IF;
 
+    IF index_oid IS NULL THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 index provenance mismatch';
+    END IF;
+    expected_marker := 'restart-drawdown-57:index:' || index_oid::TEXT || ':'
+        || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid));
+    IF pg_catalog.obj_description(index_oid, 'pg_class') IS DISTINCT FROM expected_marker THEN
+        RAISE EXCEPTION
+            'rollback refused: migration-57 index provenance mismatch';
+    END IF;
+
     IF EXISTS (
         SELECT 1
           FROM public.strategy_restart_drawdown_events
@@ -70,6 +76,7 @@ END $$;
 
 DROP TRIGGER IF EXISTS trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
 DROP FUNCTION IF EXISTS public.finalize_restart_drawdown_baseline_from_snapshot();
+DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
 DROP TABLE public.strategy_restart_drawdown_events;
 DELETE FROM public.schema_migrations
  WHERE filename = '57_restart_drawdown_baselines.sql';

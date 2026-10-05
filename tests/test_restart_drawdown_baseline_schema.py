@@ -26,6 +26,7 @@ def test_restart_baseline_migration_owns_one_typed_event_table() -> None:
         r"\brequested_at\s+TIMESTAMPTZ\s+NOT NULL",
         r"\brestart_succeeded_at\s+TIMESTAMPTZ",
         r"\bregistered_at\s+TIMESTAMPTZ",
+        r"\bregistration_marker\s+UUID",
         r"\bfirst_snapshot_id\s+BIGINT",
         r"\bbaseline_equity\s+NUMERIC\(20,\s*8\)",
         r"\bstate\s+TEXT\s+NOT NULL",
@@ -46,8 +47,12 @@ def test_restart_baseline_migration_has_safety_invariants_and_active_uniqueness(
     assert "restart_succeeded_at IS NOT NULL" in sql
     assert "registered_at IS NOT NULL" in sql
     assert "first_snapshot_id IS NOT NULL" in sql
-    assert "WHERE state IN ('PENDING', 'ACTUATED')" in sql
-    assert "CREATE UNIQUE INDEX IF NOT EXISTS" in sql
+    assert "WHERE state IN (''PENDING'', ''ACTUATED'')" in sql
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS" not in sql
+    assert "CREATE UNIQUE INDEX idx_strategy_restart_drawdown_events_one_actionable" in sql
+    assert "idx_strategy_restart_drawdown_events_one_actionable" in sql
+    assert "pg_catalog.pg_get_indexdef" in sql
+    assert "restart-drawdown-57:index:" in sql
 
 
 def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
@@ -57,7 +62,9 @@ def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     assert "PERFORM 1\n      FROM public.strategies" in sql
     assert "NEW.equity <= 0" in sql
     assert "NEW.equity::numeric >= 'Infinity'::numeric" in sql
-    assert "NEW.ts_ns" in sql
+    assert "pg_catalog.statement_timestamp()" in sql
+    assert "NEW.ts_ns" not in sql
+    assert "registration_marker IS NULL" in sql
     assert "state = 'ESTABLISHED'" in sql
     assert "first_snapshot_id = NEW.id" in sql
     assert "baseline_equity = NEW.equity::numeric" in sql
@@ -79,7 +86,7 @@ def test_restart_baseline_mutations_are_trusted_only_and_ledgered() -> None:
 
 def test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects() -> None:
     sql = _sql()
-    assert "pre-existing migration-57 object without ledger ownership marker" in sql
+    assert "pre-existing migration-57 object without ledger ownership marker" not in sql
     assert "FROM public.schema_migrations" in sql
     assert "pg_catalog.to_regclass(" in sql
     assert "'public.strategy_restart_drawdown_events'" in sql
@@ -95,6 +102,8 @@ def test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects()
     assert "function_oid::TEXT" in sql
     assert "trigger_oid::TEXT" in sql
     assert "migration-57 object provenance mismatch" in sql
+    assert "migration-57 index provenance mismatch" in sql
+    assert "has_ledger_marker OR objects_present" in sql
     assert "IS DISTINCT FROM expected_marker" in sql
     assert "IS DISTINCT FROM (" in sql
     assert not re.search(r"obj_description\([^)]*\)\s*<>", sql, re.S)
@@ -110,7 +119,7 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert "FROM public.strategy_restart_drawdown_events" in rollback
     assert "rollback refused: restart drawdown event records exist" in rollback
     assert "FROM public.schema_migrations" in rollback
-    assert "rollback refused: migration 57 ownership marker is absent" in rollback
+    assert "rollback refused: migration 57 ownership marker is absent" not in rollback
     assert "pg_catalog.obj_description" in rollback
     assert "pg_catalog.pg_get_functiondef" in rollback
     assert "pg_catalog.pg_get_triggerdef" in rollback
@@ -118,6 +127,7 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert "function_oid::TEXT" in rollback
     assert "trigger_oid::TEXT" in rollback
     assert "rollback refused: migration-57 object provenance mismatch" in rollback
+    assert "rollback refused: migration-57 index provenance mismatch" in rollback
     assert "IS DISTINCT FROM expected_marker" in rollback
     assert "IS DISTINCT FROM (" in rollback
     assert not re.search(r"obj_description\([^)]*\)\s*<>", rollback, re.S)

@@ -17,6 +17,8 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    index_oid pg_catalog.oid;
+    objects_present BOOLEAN;
     expected_marker TEXT;
 BEGIN
     table_oid := pg_catalog.to_regclass(
@@ -31,13 +33,22 @@ BEGIN
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
        AND NOT t.tgisinternal;
+    index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_one_actionable'
+    )::pg_catalog.oid;
     SELECT EXISTS (
         SELECT 1
           FROM public.schema_migrations
          WHERE filename = '57_restart_drawdown_baselines.sql'
     ) INTO has_ledger_marker;
 
-    IF has_ledger_marker THEN
+    objects_present := table_oid IS NOT NULL OR function_oid IS NOT NULL
+        OR trigger_oid IS NOT NULL OR index_oid IS NOT NULL;
+
+    -- Object comments bind identity+definition within the same transaction as
+    -- the DDL.  They therefore recover the small post-COMMIT/pre-ledger window
+    -- without adopting a partial or unmarked lookalike.
+    IF has_ledger_marker OR objects_present THEN
         IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL THEN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
@@ -62,9 +73,17 @@ BEGIN
             RAISE EXCEPTION
                 'migration-57 object provenance mismatch; refusing arbitrary overwrite';
         END IF;
-    ELSIF table_oid IS NOT NULL OR function_oid IS NOT NULL OR trigger_oid IS NOT NULL THEN
-        RAISE EXCEPTION
-            'pre-existing migration-57 object without ledger ownership marker; refusing arbitrary overwrite';
+
+        IF index_oid IS NULL THEN
+            RAISE EXCEPTION
+                'migration-57 index provenance mismatch; refusing arbitrary overwrite';
+        END IF;
+        expected_marker := 'restart-drawdown-57:index:' || index_oid::TEXT || ':'
+            || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid));
+        IF pg_catalog.obj_description(index_oid, 'pg_class') IS DISTINCT FROM expected_marker THEN
+            RAISE EXCEPTION
+                'migration-57 index provenance mismatch; refusing arbitrary overwrite';
+        END IF;
     END IF;
 END $$;
 
@@ -78,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
     expires_at           TIMESTAMPTZ NOT NULL DEFAULT (pg_catalog.now() + INTERVAL '15 minutes'),
     restart_succeeded_at TIMESTAMPTZ,
     registered_at        TIMESTAMPTZ,
+    registration_marker  UUID,
     first_snapshot_id    BIGINT REFERENCES public.equity_snapshots(id) ON DELETE RESTRICT,
     baseline_equity      NUMERIC(20,8),
     state                TEXT NOT NULL DEFAULT 'PENDING',
@@ -99,6 +119,7 @@ CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
             (state = 'PENDING'
              AND restart_succeeded_at IS NULL
              AND registered_at IS NULL
+             AND registration_marker IS NULL
              AND first_snapshot_id IS NULL
              AND baseline_equity IS NULL)
             OR
@@ -110,6 +131,7 @@ CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
             (state = 'ESTABLISHED'
              AND restart_succeeded_at IS NOT NULL
              AND registered_at IS NOT NULL
+             AND registration_marker IS NOT NULL
              AND first_snapshot_id IS NOT NULL
              AND baseline_equity IS NOT NULL)
             OR
@@ -125,6 +147,8 @@ CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
                 restart_succeeded_at IS NOT NULL AND registered_at >= restart_succeeded_at
             ))
         ),
+    CONSTRAINT chk_strategy_restart_drawdown_events_registration_marker
+        CHECK ((registered_at IS NULL) = (registration_marker IS NULL)),
     CONSTRAINT chk_strategy_restart_drawdown_events_failure_reason
         CHECK (
             (state IN ('FAILED', 'EXPIRED')) = (failure_reason IS NOT NULL)
@@ -150,6 +174,7 @@ BEGIN
             ('expires_at',           'timestamp with time zone', 'NO'),
             ('restart_succeeded_at', 'timestamp with time zone', 'YES'),
             ('registered_at',        'timestamp with time zone', 'YES'),
+            ('registration_marker',  'uuid',                     'YES'),
             ('first_snapshot_id',    'bigint',                   'YES'),
             ('baseline_equity',      'numeric',                  'YES'),
             ('state',                'text',                     'NO'),
@@ -204,9 +229,16 @@ BEGIN
     END IF;
 END $$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_strategy_restart_drawdown_events_one_actionable
-    ON public.strategy_restart_drawdown_events (strategy_id)
-    WHERE state IN ('PENDING', 'ACTUATED');
+DO $$
+BEGIN
+    IF pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_one_actionable'
+    ) IS NULL THEN
+        EXECUTE 'CREATE UNIQUE INDEX idx_strategy_restart_drawdown_events_one_actionable '
+            || 'ON public.strategy_restart_drawdown_events (strategy_id) '
+            || 'WHERE state IN (''PENDING'', ''ACTUATED'')';
+    END IF;
+END $$;
 
 -- The trigger runs in the inserting snapshot transaction.  It first serializes
 -- with any concurrent trusted restart/latch writer through the parent strategy
@@ -219,7 +251,7 @@ SET search_path = pg_catalog, public
 AS $$
 DECLARE
     restart_event public.strategy_restart_drawdown_events%ROWTYPE;
-    snapshot_at TIMESTAMPTZ;
+    snapshot_statement_at TIMESTAMPTZ := pg_catalog.statement_timestamp();
 BEGIN
     PERFORM 1
       FROM public.strategies
@@ -259,18 +291,22 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    -- Only a trusted actuation followed by replacement registration can make
-    -- a snapshot eligible.  ts_ns ordering rejects pre-restart/stale writers.
+    -- Only trusted lifecycle writes can set registered_at/registration_marker.
+    -- Snapshot timestamps and strategy IDs are strategy_user-controlled, so
+    -- eligibility is based only on PostgreSQL's server statement timestamp.
+    -- With the current shared strategy_user credential, PostgreSQL cannot
+    -- cryptographically distinguish an old process or another strategy writer
+    -- that submits after registration; replacement-process identity must be
+    -- bound by the trusted relay/manager lifecycle before this trigger runs.
     IF restart_event.state <> 'ACTUATED'
        OR restart_event.restart_succeeded_at IS NULL
        OR restart_event.registered_at IS NULL
-       OR NEW.ts_ns IS NULL THEN
+       OR restart_event.registration_marker IS NULL THEN
         RETURN NEW;
     END IF;
 
-    snapshot_at := pg_catalog.to_timestamp(NEW.ts_ns::numeric / 1000000000);
-    IF snapshot_at <= restart_event.restart_succeeded_at
-       OR snapshot_at <= restart_event.registered_at THEN
+    IF snapshot_statement_at <= restart_event.restart_succeeded_at
+       OR snapshot_statement_at <= restart_event.registered_at THEN
         RETURN NEW;
     END IF;
 
@@ -301,6 +337,7 @@ DECLARE
     table_oid pg_catalog.oid;
     function_oid pg_catalog.oid;
     trigger_oid pg_catalog.oid;
+    index_oid pg_catalog.oid;
 BEGIN
     table_oid := pg_catalog.to_regclass(
         'public.strategy_restart_drawdown_events'
@@ -314,6 +351,9 @@ BEGIN
      WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
        AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
        AND NOT t.tgisinternal;
+    index_oid := pg_catalog.to_regclass(
+        'public.idx_strategy_restart_drawdown_events_one_actionable'
+    )::pg_catalog.oid;
 
     EXECUTE 'COMMENT ON TABLE public.strategy_restart_drawdown_events IS '
         || pg_catalog.quote_literal('restart-drawdown-57:table:' || table_oid::TEXT);
@@ -330,6 +370,12 @@ BEGIN
                 pg_catalog.pg_get_triggerdef(trigger_oid)
             )
         );
+    EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_one_actionable IS '
+        || pg_catalog.quote_literal(
+            'restart-drawdown-57:index:' || index_oid::TEXT || ':' || pg_catalog.md5(
+                pg_catalog.pg_get_indexdef(index_oid)
+            )
+        );
 END $$;
 
 -- Later migrations grant broad strategy_user rights on historical tables.
@@ -344,4 +390,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'fd03ec6df462c81b6048474356bd193e') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '9539d09a4e26a8cdf261483a901895f3') ON CONFLICT DO NOTHING;

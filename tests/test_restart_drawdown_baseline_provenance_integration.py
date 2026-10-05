@@ -1,4 +1,4 @@
-"""Disposable-PostgreSQL regression tests for migration-57 object provenance."""
+"""Disposable-PostgreSQL regression tests for migration-57 trust/provenance."""
 from __future__ import annotations
 
 import pathlib
@@ -25,8 +25,13 @@ def _psql_script(container: str, script: str) -> subprocess.CompletedProcess[str
     )
 
 
+def _must_succeed(container: str, script: str) -> None:
+    result = _psql_script(container, script)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def _replace_trigger_without_marker(container: str) -> None:
-    replacement = _psql_script(
+    _must_succeed(
         container,
         """
         DROP TRIGGER trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
@@ -35,24 +40,131 @@ def _replace_trigger_without_marker(container: str) -> None:
         FOR EACH ROW EXECUTE FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot();
         """,
     )
-    assert replacement.returncode == 0, replacement.stderr
 
 
-def test_trigger_replacement_without_marker_is_refused_by_rerun_and_rollback(
+def _restore_trigger_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DO $$
+        DECLARE trigger_oid pg_catalog.oid;
+        BEGIN
+          SELECT oid INTO trigger_oid FROM pg_catalog.pg_trigger
+           WHERE tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
+             AND tgname = 'trg_finalize_restart_drawdown_baseline';
+          EXECUTE 'COMMENT ON TRIGGER trg_finalize_restart_drawdown_baseline ON public.equity_snapshots IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:trigger:' || trigger_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid))
+            );
+        END $$;
+        """,
+    )
+
+
+def _replace_index_without_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
+        CREATE INDEX idx_strategy_restart_drawdown_events_one_actionable
+          ON public.strategy_restart_drawdown_events (strategy_id);
+        """,
+    )
+
+
+def _restore_index_marker(container: str) -> None:
+    _must_succeed(
+        container,
+        """
+        DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
+        CREATE UNIQUE INDEX idx_strategy_restart_drawdown_events_one_actionable
+          ON public.strategy_restart_drawdown_events (strategy_id)
+          WHERE state IN ('PENDING', 'ACTUATED');
+        DO $$
+        DECLARE index_oid pg_catalog.oid;
+        BEGIN
+          index_oid := pg_catalog.to_regclass(
+            'public.idx_strategy_restart_drawdown_events_one_actionable'
+          )::pg_catalog.oid;
+          EXECUTE 'COMMENT ON INDEX public.idx_strategy_restart_drawdown_events_one_actionable IS '
+            || pg_catalog.quote_literal(
+              'restart-drawdown-57:index:' || index_oid::TEXT || ':'
+              || pg_catalog.md5(pg_catalog.pg_get_indexdef(index_oid))
+            );
+        END $$;
+        """,
+    )
+
+
+def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     fresh_initdb_container: str,
 ) -> None:
-    """A ledger row must not let a replacement trigger be adopted or dropped."""
-    _replace_trigger_without_marker(fresh_initdb_container)
+    """Server insertion time, object markers, and atomic recovery stay fail-closed."""
+    # `ts_ns` is caller-provided.  A future value in the same statement as the
+    # trusted registration marker cannot establish a baseline: the trigger
+    # compares server statement time, which is not after the registration.
+    _must_succeed(
+        fresh_initdb_container,
+        """
+        INSERT INTO public.strategies (id, display_name)
+        VALUES ('provenance-target', 'Provenance target');
+        WITH registered_event AS (
+          INSERT INTO public.strategy_restart_drawdown_events (
+            id, strategy_id, container_id, restart_source, correlation_id,
+            requested_at, expires_at, restart_succeeded_at, registered_at,
+            registration_marker, state
+          ) VALUES (
+            '00000000-0000-0000-0000-000000000057', 'provenance-target', 'exact-container',
+            'auto_remediation', '10000000-0000-0000-0000-000000000057',
+            pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
+            pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
+            pg_catalog.statement_timestamp() - INTERVAL '1 second',
+            pg_catalog.statement_timestamp(), '20000000-0000-0000-0000-000000000057', 'ACTUATED'
+          ) RETURNING strategy_id
+        )
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        SELECT strategy_id, 0, 999999999999999999, 1000, 0, 0 FROM registered_event;
+        """,
+    )
+    state = _psql_script(
+        fresh_initdb_container,
+        "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
+        "FROM public.strategy_restart_drawdown_events "
+        "WHERE id = '00000000-0000-0000-0000-000000000057';",
+    )
+    assert state.returncode == 0, state.stderr
+    assert "ACTUATED:none" in state.stdout
 
+    _replace_trigger_without_marker(fresh_initdb_container)
     rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
     assert rerun.returncode != 0
     assert "migration-57 object provenance mismatch" in (rerun.stdout + rerun.stderr)
+    _restore_trigger_marker(fresh_initdb_container)
 
-    # Recreate the unmarked replacement in case an unsafe rerun repaired it;
-    # rollback must independently reject the same provenance loss.
-    _replace_trigger_without_marker(fresh_initdb_container)
-    rollback = _psql_script(fresh_initdb_container, ROLLBACK.read_text(encoding="utf-8"))
-    assert rollback.returncode != 0
-    assert "rollback refused: migration-57 object provenance mismatch" in (
-        rollback.stdout + rollback.stderr
+    _replace_index_without_marker(fresh_initdb_container)
+    rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
+    assert rerun.returncode != 0
+    assert "migration-57 index provenance mismatch" in (rerun.stdout + rerun.stderr)
+    _restore_index_marker(fresh_initdb_container)
+
+    # Simulate the small pre-tail crash window: committed objects/markers but
+    # no ledger row. Rerun deterministically adopts only the verified objects.
+    _must_succeed(
+        fresh_initdb_container,
+        "DELETE FROM public.schema_migrations WHERE filename = '57_restart_drawdown_baselines.sql';",
     )
+    recovered = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+
+    # Marker ownership also makes an empty-table rollback deterministic before
+    # the ledger tail is restored (the interruption path must not strand DDL).
+    _must_succeed(
+        fresh_initdb_container,
+        """
+        DELETE FROM public.strategy_restart_drawdown_events;
+        DELETE FROM public.schema_migrations WHERE filename = '57_restart_drawdown_baselines.sql';
+        """,
+    )
+    rollback = _psql_script(fresh_initdb_container, ROLLBACK.read_text(encoding="utf-8"))
+    assert rollback.returncode == 0, rollback.stdout + rollback.stderr
