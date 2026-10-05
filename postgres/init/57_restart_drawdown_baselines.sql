@@ -271,15 +271,21 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    -- Select the newest lifecycle record before considering its state.  A
+    -- newer terminal record is authoritative evidence that must block an
+    -- older actionable record from becoming a fallback baseline.
     SELECT *
       INTO restart_event
       FROM public.strategy_restart_drawdown_events
      WHERE strategy_id = NEW.strategy_id
-       AND state IN ('PENDING', 'ACTUATED')
      ORDER BY requested_at DESC, id DESC
      LIMIT 1
      FOR UPDATE;
     IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+
+    IF restart_event.state NOT IN ('PENDING', 'ACTUATED') THEN
         RETURN NEW;
     END IF;
 
@@ -402,4 +408,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '7c774f256844aef6cc83af1559920478') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '9aed2d312c19f00488f31bdf91e0a823') ON CONFLICT DO NOTHING;
