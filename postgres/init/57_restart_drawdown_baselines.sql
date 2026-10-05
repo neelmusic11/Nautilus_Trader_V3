@@ -1,0 +1,248 @@
+-- 57_restart_drawdown_baselines.sql
+-- Durable, trusted lifecycle for a post-container-restart drawdown baseline.
+--
+-- A lifecycle row is created only by the relay/manager after its exact-target
+-- terminal-latch guarded restart workflow.  This migration intentionally owns
+-- no presentation value: callers must treat every state other than ESTABLISHED
+-- as unavailable.
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
+    id                   UUID PRIMARY KEY,
+    strategy_id          TEXT NOT NULL REFERENCES public.strategies(id) ON DELETE RESTRICT,
+    container_id         TEXT NOT NULL,
+    restart_source       TEXT NOT NULL,
+    correlation_id       UUID NOT NULL,
+    requested_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at           TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '15 minutes'),
+    restart_succeeded_at TIMESTAMPTZ,
+    registered_at        TIMESTAMPTZ,
+    first_snapshot_id    BIGINT REFERENCES public.equity_snapshots(id) ON DELETE RESTRICT,
+    baseline_equity      NUMERIC(20,8),
+    state                TEXT NOT NULL DEFAULT 'PENDING',
+    failure_reason       TEXT,
+    version              BIGINT NOT NULL DEFAULT 1,
+    CONSTRAINT chk_strategy_restart_drawdown_events_source
+        CHECK (restart_source IN ('auto_remediation', 'operator')),
+    CONSTRAINT chk_strategy_restart_drawdown_events_state
+        CHECK (state IN ('PENDING', 'ACTUATED', 'ESTABLISHED', 'FAILED', 'EXPIRED')),
+    CONSTRAINT chk_strategy_restart_drawdown_events_version
+        CHECK (version > 0),
+    CONSTRAINT chk_strategy_restart_drawdown_events_finite_baseline
+        CHECK (
+            baseline_equity IS NULL
+            OR (baseline_equity > 0 AND baseline_equity < 'Infinity'::numeric)
+        ),
+    CONSTRAINT chk_strategy_restart_drawdown_events_lifecycle
+        CHECK (
+            (state = 'PENDING'
+             AND restart_succeeded_at IS NULL
+             AND registered_at IS NULL
+             AND first_snapshot_id IS NULL
+             AND baseline_equity IS NULL)
+            OR
+            (state = 'ACTUATED'
+             AND restart_succeeded_at IS NOT NULL
+             AND first_snapshot_id IS NULL
+             AND baseline_equity IS NULL)
+            OR
+            (state = 'ESTABLISHED'
+             AND restart_succeeded_at IS NOT NULL
+             AND registered_at IS NOT NULL
+             AND first_snapshot_id IS NOT NULL
+             AND baseline_equity IS NOT NULL)
+            OR
+            (state IN ('FAILED', 'EXPIRED')
+             AND first_snapshot_id IS NULL
+             AND baseline_equity IS NULL)
+        ),
+    CONSTRAINT chk_strategy_restart_drawdown_events_timestamps
+        CHECK (
+            expires_at > requested_at
+            AND (restart_succeeded_at IS NULL OR restart_succeeded_at >= requested_at)
+            AND (registered_at IS NULL OR (
+                restart_succeeded_at IS NOT NULL AND registered_at >= restart_succeeded_at
+            ))
+        ),
+    CONSTRAINT chk_strategy_restart_drawdown_events_failure_reason
+        CHECK (
+            (state IN ('FAILED', 'EXPIRED')) = (failure_reason IS NOT NULL)
+        ),
+    CONSTRAINT uq_strategy_restart_drawdown_events_correlation UNIQUE (correlation_id)
+);
+
+-- Refuse an operator-created or stale lookalike table.  A safety decision
+-- cannot tolerate an unknown state vocabulary, parent relationship, or a
+-- nullable lifecycle field masquerading as this contract.
+DO $$
+DECLARE
+    expected RECORD;
+BEGIN
+    FOR expected IN
+        SELECT * FROM (VALUES
+            ('id',                   'uuid',                     'NO'),
+            ('strategy_id',          'text',                     'NO'),
+            ('container_id',         'text',                     'NO'),
+            ('restart_source',       'text',                     'NO'),
+            ('correlation_id',       'uuid',                     'NO'),
+            ('requested_at',         'timestamp with time zone', 'NO'),
+            ('expires_at',           'timestamp with time zone', 'NO'),
+            ('restart_succeeded_at', 'timestamp with time zone', 'YES'),
+            ('registered_at',        'timestamp with time zone', 'YES'),
+            ('first_snapshot_id',    'bigint',                   'YES'),
+            ('baseline_equity',      'numeric',                  'YES'),
+            ('state',                'text',                     'NO'),
+            ('failure_reason',       'text',                     'YES'),
+            ('version',              'bigint',                   'NO')
+        ) AS required(column_name, data_type, is_nullable)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+              FROM information_schema.columns AS c
+             WHERE c.table_schema = 'public'
+               AND c.table_name = 'strategy_restart_drawdown_events'
+               AND c.column_name = expected.column_name
+               AND c.data_type = expected.data_type
+               AND c.is_nullable = expected.is_nullable
+        ) THEN
+            RAISE EXCEPTION
+                'strategy_restart_drawdown_events has unexpected shape; refusing arbitrary overwrite';
+        END IF;
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+           AND c.contype = 'f'
+           AND c.confrelid = 'public.strategies'::regclass
+           AND c.confdeltype = 'r'
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+           AND c.contype = 'f'
+           AND c.confrelid = 'public.equity_snapshots'::regclass
+           AND c.confdeltype = 'r'
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+           AND c.contype = 'c'
+           AND pg_get_constraintdef(c.oid) =
+               'CHECK ((state = ANY (ARRAY[''PENDING''::text, ''ACTUATED''::text, ''ESTABLISHED''::text, ''FAILED''::text, ''EXPIRED''::text])))'
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+           AND c.contype = 'c'
+           AND pg_get_constraintdef(c.oid) = 'CHECK ((version > 0))'
+    ) THEN
+        RAISE EXCEPTION
+            'strategy_restart_drawdown_events has unexpected safety contract; refusing arbitrary overwrite';
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_strategy_restart_drawdown_events_one_actionable
+    ON public.strategy_restart_drawdown_events (strategy_id)
+    WHERE state IN ('PENDING', 'ACTUATED');
+
+-- The trigger runs in the inserting snapshot transaction.  It first serializes
+-- with any concurrent trusted restart/latch writer through the parent strategy
+-- row, then locks the sole actionable event before changing it once.
+CREATE OR REPLACE FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    restart_event public.strategy_restart_drawdown_events%ROWTYPE;
+    snapshot_at TIMESTAMPTZ;
+BEGIN
+    PERFORM 1
+      FROM public.strategies
+     WHERE id = NEW.strategy_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'strategy % is not registered', NEW.strategy_id;
+    END IF;
+
+    -- Do not let an unusable value consume the one permitted baseline.
+    IF NEW.equity IS NULL
+       OR NEW.equity <= 0
+       OR NEW.equity::numeric >= 'Infinity'::numeric THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT *
+      INTO restart_event
+      FROM public.strategy_restart_drawdown_events
+     WHERE strategy_id = NEW.strategy_id
+       AND state IN ('PENDING', 'ACTUATED')
+     ORDER BY requested_at DESC, id DESC
+     LIMIT 1
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+
+    IF clock_timestamp() >= restart_event.expires_at THEN
+        UPDATE public.strategy_restart_drawdown_events
+           SET state = 'EXPIRED',
+               failure_reason = 'restart baseline expiry reached before first valid registered snapshot',
+               version = version + 1
+         WHERE id = restart_event.id
+           AND state IN ('PENDING', 'ACTUATED')
+           AND version = restart_event.version;
+        RETURN NEW;
+    END IF;
+
+    -- Only a trusted actuation followed by replacement registration can make
+    -- a snapshot eligible.  ts_ns ordering rejects pre-restart/stale writers.
+    IF restart_event.state <> 'ACTUATED'
+       OR restart_event.restart_succeeded_at IS NULL
+       OR restart_event.registered_at IS NULL
+       OR NEW.ts_ns IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    snapshot_at := to_timestamp(NEW.ts_ns::numeric / 1000000000);
+    IF snapshot_at <= restart_event.restart_succeeded_at
+       OR snapshot_at <= restart_event.registered_at THEN
+        RETURN NEW;
+    END IF;
+
+    UPDATE public.strategy_restart_drawdown_events
+       SET state = 'ESTABLISHED',
+           first_snapshot_id = NEW.id,
+           baseline_equity = NEW.equity::numeric,
+           failure_reason = NULL,
+           version = version + 1
+     WHERE id = restart_event.id
+       AND state = 'ACTUATED'
+       AND version = restart_event.version;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
+CREATE TRIGGER trg_finalize_restart_drawdown_baseline
+AFTER INSERT ON public.equity_snapshots
+FOR EACH ROW EXECUTE FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot();
+
+-- Later migrations grant broad strategy_user rights on historical tables.
+-- This table is deliberately excluded: only the trusted relay/manager writer
+-- may create or transition restart evidence; snapshots finalise through the
+-- narrowly scoped trigger above.
+REVOKE ALL ON TABLE public.strategy_restart_drawdown_events FROM PUBLIC;
+REVOKE ALL ON TABLE public.strategy_restart_drawdown_events FROM strategy_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.strategy_restart_drawdown_events TO nt_trading_ops;
+REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM strategy_user;
+
+COMMIT;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'f000f8918b42dfdeb50af2e71fd9c696') ON CONFLICT DO NOTHING;
