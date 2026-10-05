@@ -24,6 +24,7 @@ from __future__ import annotations
 import ast
 import datetime
 import http.client
+import ipaddress
 import json
 import logging
 import os
@@ -125,6 +126,16 @@ def _pg(connect_timeout: int = 5, statement_timeout_ms: int = 10_000) -> Iterato
 
 def _dict_cursor(conn: psycopg2.extensions.connection):
     return conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+
+
+@contextmanager
+def trusted_pg_transaction(
+    connect_timeout: int = 5,
+    statement_timeout_ms: int = 10_000,
+) -> Iterator[psycopg2.extensions.connection]:
+    """Public transaction boundary for cross-module trusted ops workflows."""
+    with _pg(connect_timeout, statement_timeout_ms) as conn:
+        yield conn
 
 
 # ── Strategy name resolution (cached) ────────────────────────────────────────
@@ -889,7 +900,7 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
     containers = _docker_get(f"/containers/json?all=1&filters={params}", sock) or []
     out: list[dict] = []
     for c in containers:
-        cid    = (c.get("Id") or "")[:12]
+        cid    = c.get("Id") or ""
         name   = (c.get("Names") or ["?"])[0].lstrip("/")
         state  = c.get("State", "unknown")
         labels = c.get("Labels") or {}
@@ -919,6 +930,7 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
             # A display fallback must not turn infrastructure containers into
             # strategies for terminal-latch decisions.
             "is_strategy":   bool(strategy_label),
+            "postgres_client_addr": _postgres_client_addr(info),
             "image":         image,
             "cpu_pct":       round(cpu_pct, 1),
             "mem_mb":        round(mem_mb, 1),
@@ -1004,6 +1016,19 @@ def get_container_image(cid: str, sock: str = DOCKER_SOCK) -> dict:
 _SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
+def _postgres_client_addr(info: dict[str, Any]) -> str:
+    """Return the exact container IP PostgreSQL sees on nt-v3-nautilus-net."""
+    networks = ((info.get("NetworkSettings") or {}).get("Networks") or {})
+    network = networks.get("nt-v3-nautilus-net")
+    if not isinstance(network, dict):
+        return ""
+    raw = str(network.get("IPAddress") or "").strip()
+    try:
+        return str(ipaddress.ip_address(raw)) if raw else ""
+    except ValueError:
+        return ""
+
+
 def _resolve_container_id(name_or_alias: str) -> str | None:
     alias = name_or_alias.strip().lower()
     if not alias or not _SAFE_CONTAINER_NAME_RE.fullmatch(alias):
@@ -1038,14 +1063,18 @@ def resolve_container_info(name_or_alias: str) -> dict | None:
         return None
     for c in containers:
         if c["name"].lower() == alias:
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
+            return {**c, "match_kind": "name"}
+    for c in containers:
+        sid = c.get("strategy_id", "").lower()
+        if alias == sid:
+            return {**c, "match_kind": "strategy_id"}
     for c in containers:
         sid = c.get("strategy_id", "").lower()
         if alias in sid or sid.startswith(alias):
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
+            return {**c, "match_kind": "fuzzy_strategy"}
     for c in containers:
         if alias in c["name"].lower():
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", ""), "is_strategy": bool(c.get("is_strategy"))}
+            return {**c, "match_kind": "fuzzy_name"}
     return None
 
 
@@ -1065,6 +1094,9 @@ def restart_container_exact(
     container_id: str,
     expected_strategy_id: str,
     timeout: int = 30,
+    *,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
 ) -> tuple[bool, str]:
     """Restart one already-resolved container only if its identity still matches.
 
@@ -1077,7 +1109,14 @@ def restart_container_exact(
     strategy_id = _normalize_strategy_id(expected_strategy_id)
     if not cid or not strategy_id:
         return False, "Invalid exact container or strategy identity"
-    return _strategy_container_action_exact(cid, strategy_id, "restart", timeout=timeout)
+    return _strategy_container_action_exact(
+        cid,
+        strategy_id,
+        "restart",
+        timeout=timeout,
+        connection=connection,
+        expected_client_addr=expected_client_addr,
+    )
 
 
 def start_container_exact(container_id: str, expected_strategy_id: str) -> tuple[bool, str]:
@@ -1095,6 +1134,8 @@ def _strategy_container_action_exact(
     action: str,
     *,
     timeout: int = 30,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
 ) -> tuple[bool, str]:
     """Serialize terminal-latch authorization with an exact Docker action.
 
@@ -1106,32 +1147,42 @@ def _strategy_container_action_exact(
     strategy_id = _normalize_strategy_id(strategy_id)
     if not cid or not strategy_id or action not in {"restart", "start"}:
         return False, "Invalid exact container or strategy identity"
+
+    def _act(conn: Any) -> tuple[bool, str]:
+        with _dict_cursor(conn) as cur:
+            cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
+            if cur.fetchone() is None:
+                return False, "Strategy lookup failed; restart blocked"
+            cur.execute(
+                "SELECT state, version FROM strategy_terminal_kill_latch "
+                "WHERE strategy_id=%s FOR UPDATE",
+                (strategy_id,),
+            )
+            latch = cur.fetchone()
+            if latch is not None:
+                state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
+                version = latch[1] if not isinstance(latch, dict) else latch.get("version")
+                if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                    return False, "Terminal KILLED/UNKNOWN state; restart blocked"
+            info = _docker_get(f"/containers/{cid}/json")
+            if not isinstance(info, dict):
+                return False, "Container identity lookup failed"
+            labels = (info.get("Config") or {}).get("Labels") or {}
+            actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
+            if actual_strategy_id != strategy_id:
+                return False, "Container strategy mapping changed; restart blocked"
+            actual_client_addr = _postgres_client_addr(info)
+            if expected_client_addr is not None and actual_client_addr != expected_client_addr:
+                return False, "Container PostgreSQL network mapping changed; restart blocked"
+            suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
+            return _docker_post(f"/containers/{cid}{suffix}")
+
     try:
-        with _pg() as conn:
-            with _dict_cursor(conn) as cur:
-                cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
-                if cur.fetchone() is None:
-                    return False, "Strategy lookup failed; restart blocked"
-                cur.execute(
-                    "SELECT state, version FROM strategy_terminal_kill_latch "
-                    "WHERE strategy_id=%s FOR UPDATE",
-                    (strategy_id,),
-                )
-                latch = cur.fetchone()
-                if latch is not None:
-                    state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
-                    version = latch[1] if not isinstance(latch, dict) else latch.get("version")
-                    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
-                        return False, "Terminal KILLED/UNKNOWN state; restart blocked"
-                info = _docker_get(f"/containers/{cid}/json")
-                if not isinstance(info, dict):
-                    return False, "Container identity lookup failed"
-                labels = (info.get("Config") or {}).get("Labels") or {}
-                actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
-                if actual_strategy_id != strategy_id:
-                    return False, "Container strategy mapping changed; restart blocked"
-                suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
-                ok, detail = _docker_post(f"/containers/{cid}{suffix}")
+        if connection is not None:
+            ok, detail = _act(connection)
+        else:
+            with _pg() as conn:
+                ok, detail = _act(conn)
     except Exception as exc:
         log.warning("[queries] terminal latch guard failed for strategy=%s: %s", strategy_id, exc)
         return False, "Terminal state unavailable; restart blocked"

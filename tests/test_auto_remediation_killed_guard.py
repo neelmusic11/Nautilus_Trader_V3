@@ -5,6 +5,7 @@ import asyncio
 import importlib
 import sys
 import types
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 
@@ -23,14 +24,30 @@ class TerminalKilledState(str, Enum):
 
 def _auto(monkeypatch, terminal_state, mapping):
     calls = []
+    if isinstance(mapping, dict) and mapping.get("strategy_id") and mapping.get("id"):
+        mapping = {
+            "is_strategy": True,
+            "postgres_client_addr": "172.30.0.17",
+            **mapping,
+        }
     queries = types.ModuleType("queries")
     queries.resolve_container_info = lambda target: mapping
-    queries.restart_container_exact = lambda cid, sid: (calls.append((cid, sid)) or (True, "ok"))
+    queries.restart_container_exact = lambda cid, sid, **_kwargs: (calls.append((cid, sid)) or (True, "ok"))
+    @contextmanager
+    def transaction():
+        yield object()
+    queries.trusted_pg_transaction = transaction
+    baselines = types.ModuleType("restart_baselines")
+    event = types.SimpleNamespace(id="00000000-0000-0000-0000-000000000057")
+    baselines.create_pending_restart = lambda **_kwargs: event
+    baselines.mark_actuated = lambda *_args: event
+    baselines.mark_failed = lambda *_args: event
     daemon = types.ModuleType("kill_switch_daemon")
     daemon.TerminalKilledState = TerminalKilledState
     daemon.get_terminal_killed_state = lambda sid: terminal_state
     monkeypatch.setitem(sys.modules, "queries", queries)
     monkeypatch.setitem(sys.modules, "kill_switch_daemon", daemon)
+    monkeypatch.setitem(sys.modules, "restart_baselines", baselines)
     sys.modules.pop("auto_remediation", None)
     return importlib.import_module("auto_remediation"), calls
 
