@@ -110,8 +110,7 @@ def test_bot_restart_paths_use_exact_guarded_strategy_actions():
     # A mutable alias must never be passed to a post-confirmation restart/start.
     assert "_q.restart_container, target" not in source
     assert "_q.start_container, container_name" not in source
-    assert "_q.restart_container_exact, container_id, strategy_id" in source
-    assert "_q.start_container_exact, container_id, strategy_id" in source
+    assert source.count("_q.restart_strategy_with_baseline") >= 2
     assert "_q.container_action_exact" in source
 
 
@@ -154,6 +153,7 @@ def test_manager_guard_blocks_killed_strategy_but_keeps_exact_infra_restart(monk
     monkeypatch.setattr(recovery_ops, "inspect_container", lambda _name: {
         "Name": "/strategy-container", "Id": "a" * 64,
         "Config": {"Labels": {"nautilus.strategy_id": "strategy_1"}},
+        "NetworkSettings": {"Networks": {"nt-v3-nautilus-net": {"IPAddress": "172.30.0.17"}}},
     })
     with pytest.raises(RuntimeError, match="KILLED"):
         recovery_ops.restart_container_guarded("strategy-container")
@@ -195,6 +195,7 @@ def test_manager_docker_start_is_exact_and_latch_guarded(monkeypatch):
     monkeypatch.setattr(recovery_ops, "inspect_container", lambda _name: {
         "Name": "/strategy-container", "Id": "a" * 64,
         "Config": {"Labels": {"nautilus.strategy_id": "strategy_1"}},
+        "NetworkSettings": {"Networks": {"nt-v3-nautilus-net": {"IPAddress": "172.30.0.17"}}},
     })
     with pytest.raises(RuntimeError, match="KILLED"):
         recovery_ops.docker_start("strategy-container")

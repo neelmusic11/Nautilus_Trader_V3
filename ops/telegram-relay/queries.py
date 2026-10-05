@@ -1119,13 +1119,96 @@ def restart_container_exact(
     )
 
 
-def start_container_exact(container_id: str, expected_strategy_id: str) -> tuple[bool, str]:
+def start_container_exact(
+    container_id: str,
+    expected_strategy_id: str,
+    *,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
+) -> tuple[bool, str]:
     """Start an exact strategy container only while its latch permits it."""
     cid = _normalize_container_id(container_id)
     strategy_id = _normalize_strategy_id(expected_strategy_id)
     if not cid or not strategy_id:
         return False, "Invalid exact container or strategy identity"
-    return _strategy_container_action_exact(cid, strategy_id, "start")
+    return _strategy_container_action_exact(
+        cid,
+        strategy_id,
+        "start",
+        connection=connection,
+        expected_client_addr=expected_client_addr,
+    )
+
+
+def restart_strategy_with_baseline(
+    container_id: str,
+    strategy_id: str,
+    expected_client_addr: str,
+    source: str = "operator",
+    action: str = "restart",
+) -> tuple[bool, str, str]:
+    """Actuate a trusted strategy restart/start and persist its typed evidence.
+
+    PENDING commits before Docker is called.  The strategy row/latch lock is
+    then held across the exact Docker POST and the ACTUATED/FAILED transition,
+    preventing replacement registration from observing an unsafe PENDING gap.
+    """
+    import restart_baselines
+
+    cid = _normalize_container_id(container_id)
+    sid = _normalize_strategy_id(strategy_id)
+    addr = str(expected_client_addr or "").strip()
+    if not cid or not sid or not addr or action not in {"restart", "start"}:
+        return False, "Invalid exact strategy restart identity", ""
+
+    allowed, reason = _precheck_strategy_restart(sid)
+    if not allowed:
+        return False, reason, ""
+
+    pending = restart_baselines.create_pending_restart(
+        strategy_id=sid,
+        container_id=cid,
+        expected_client_addr=addr,
+        source=source,
+    )
+    with trusted_pg_transaction() as conn:
+        exact_action = restart_container_exact if action == "restart" else start_container_exact
+        ok, detail = exact_action(
+            cid,
+            sid,
+            connection=conn,
+            expected_client_addr=addr,
+        )
+        if ok:
+            restart_baselines.mark_actuated(conn, pending.id)
+        else:
+            restart_baselines.mark_failed(conn, pending.id, detail)
+    return bool(ok), str(detail), str(pending.id)
+
+
+def _precheck_strategy_restart(strategy_id: str) -> tuple[bool, str]:
+    """Fail closed on terminal state before creating durable restart evidence."""
+    try:
+        with trusted_pg_transaction() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute("SELECT id FROM strategies WHERE id=%s", (strategy_id,))
+                if cur.fetchone() is None:
+                    return False, "Strategy lookup failed; restart blocked"
+                cur.execute(
+                    "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=%s",
+                    (strategy_id,),
+                )
+                latch = cur.fetchone()
+        if latch is None:
+            return True, "ok"
+        state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
+        version = latch[1] if not isinstance(latch, dict) else latch.get("version")
+        if state == "NOT_KILLED" and isinstance(version, int) and not isinstance(version, bool) and version > 0:
+            return True, "ok"
+        return False, "Terminal KILLED/UNKNOWN state; restart blocked"
+    except Exception as exc:
+        log.warning("[queries] terminal precheck failed for strategy=%s: %s", strategy_id, exc)
+        return False, "Terminal state unavailable; restart blocked"
 
 
 def _strategy_container_action_exact(

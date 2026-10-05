@@ -463,7 +463,7 @@ def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,1
     except RuntimeError as exc:
         raise HTTPException(409, str(exc))
     _mgr._audit_v3("restart_container", target=name, actor=_.get("sub", "web_ui"))
-    return {"result": "restarted", "container": name, "http_status": result.get("http_status")}
+    return {"result": "restarted", **result}
 
 
 @router.post("/container/{name}/stop")

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Any
 from urllib.parse import quote
 import json
+import ipaddress
 import os
 import re
 import threading
@@ -358,6 +359,62 @@ def inspect_container(name: str) -> dict[str, Any]:
     return _docker_json("GET", _container_path(name, "/json"), timeout=10)
 
 
+def _postgres_client_addr(inspected: dict[str, Any]) -> str:
+    networks = ((inspected.get("NetworkSettings") or {}).get("Networks") or {})
+    network = networks.get("nt-v3-nautilus-net")
+    raw = str(network.get("IPAddress") or "").strip() if isinstance(network, dict) else ""
+    try:
+        return str(ipaddress.ip_address(raw)) if raw else ""
+    except ValueError:
+        return ""
+
+
+def _create_pending_restart_event(
+    strategy_id: str,
+    container_id: str,
+    expected_client_addr: str,
+) -> str:
+    """Commit PENDING evidence before any operator Docker actuation."""
+    from nui.manager import manager as _mgr
+
+    event_id = str(uuid.uuid4())
+    correlation_id = str(uuid.uuid4())
+    with _mgr.get_db() as db:
+        db.execute(
+            """
+            INSERT INTO strategy_restart_drawdown_events (
+                id, strategy_id, container_id, expected_client_addr,
+                restart_source, correlation_id, expires_at, state
+            ) VALUES (?, ?, ?, ?::inet, 'operator', ?,
+                      statement_timestamp() + (15 * INTERVAL '1 minute'), 'PENDING')
+            RETURNING id
+            """,
+            (event_id, strategy_id, container_id, expected_client_addr, correlation_id),
+        )
+    return event_id
+
+
+def _terminal_restart_block_reason(db: Any, strategy_id: str, action: str, *, lock: bool) -> str:
+    strategy_sql = (
+        "SELECT id FROM strategies WHERE id=? FOR UPDATE"
+        if lock else "SELECT id FROM strategies WHERE id=?"
+    )
+    latch_sql = (
+        "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=? FOR UPDATE"
+        if lock else "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=?"
+    )
+    if db.execute(strategy_sql, (strategy_id,)).fetchone() is None:
+        return f"strategy lookup failed; {action} blocked"
+    latch = db.execute(latch_sql, (strategy_id,)).fetchone()
+    if latch is None:
+        return ""
+    state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
+    version = latch["version"] if hasattr(latch, "keys") else latch[1]
+    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+        return f"terminal KILLED/UNKNOWN state; {action} blocked"
+    return ""
+
+
 def _container_action_guarded(name: str, action: str, timeout: int = 30) -> dict[str, Any]:
     """Act on one exact container, blocking strategy latch bypasses.
 
@@ -377,6 +434,17 @@ def _container_action_guarded(name: str, action: str, timeout: int = 30) -> dict
     strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
     if actual_name != name or not container_id:
         raise RuntimeError(f"container mapping changed; {action} blocked")
+    if strategy_id:
+        try:
+            with _mgr.get_db() as db:
+                precheck_reason = _terminal_restart_block_reason(db, strategy_id, action, lock=False)
+        except Exception as exc:
+            raise RuntimeError(f"terminal state unavailable; {action} blocked") from exc
+        if precheck_reason:
+            raise RuntimeError(precheck_reason)
+    expected_client_addr = _postgres_client_addr(inspected) if strategy_id else ""
+    if strategy_id and not expected_client_addr:
+        raise RuntimeError(f"exact PostgreSQL network address unavailable; {action} blocked")
 
     def _post() -> tuple[int, bytes]:
         suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
@@ -384,24 +452,67 @@ def _container_action_guarded(name: str, action: str, timeout: int = 30) -> dict
             "POST", _container_path(container_id, suffix), timeout=45,
         )
 
+    event_id = ""
+    baseline_state = ""
+    docker_error = ""
     if strategy_id:
+        event_id = _create_pending_restart_event(strategy_id, container_id, expected_client_addr)
         # Keep this transaction open through the POST. A concurrent terminal
         # kill writer locks the same strategies row before updating its latch.
         try:
             with _mgr.get_db() as db:
-                if db.execute("SELECT id FROM strategies WHERE id=? FOR UPDATE", (strategy_id,)).fetchone() is None:
-                    raise RuntimeError(f"strategy lookup failed; {action} blocked")
-                latch = db.execute(
-                    "SELECT state, version FROM strategy_terminal_kill_latch "
-                    "WHERE strategy_id=? FOR UPDATE",
-                    (strategy_id,),
-                ).fetchone()
-                if latch is not None:
-                    state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
-                    version = latch["version"] if hasattr(latch, "keys") else latch[1]
-                    if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
-                        raise RuntimeError(f"terminal KILLED/UNKNOWN state; {action} blocked")
-                code, body = _post()
+                blocked_reason = _terminal_restart_block_reason(db, strategy_id, action, lock=True)
+                # Re-inspect the immutable target while the parent/latch lock is
+                # held.  Both the strategy label and the exact PostgreSQL source
+                # address must still match the durable event.
+                if not blocked_reason:
+                    current = inspect_container(container_id)
+                    current_labels = (current.get("Config") or {}).get("Labels") or {}
+                    if str(current.get("Id") or "").strip() != container_id:
+                        blocked_reason = f"container mapping changed; {action} blocked"
+                    elif str(current_labels.get("nautilus.strategy_id") or "").strip() != strategy_id:
+                        blocked_reason = f"container strategy mapping changed; {action} blocked"
+                    elif _postgres_client_addr(current) != expected_client_addr:
+                        blocked_reason = f"container PostgreSQL network mapping changed; {action} blocked"
+                if blocked_reason:
+                    code, body = 0, b""
+                    docker_error = blocked_reason
+                else:
+                    try:
+                        code, body = _post()
+                    except Exception as exc:
+                        code, body = 0, b""
+                        docker_error = str(exc)[:1000]
+                if code in (204, 304):
+                    updated = db.execute(
+                        """
+                        UPDATE strategy_restart_drawdown_events
+                           SET state = 'ACTUATED',
+                               restart_succeeded_at = statement_timestamp(),
+                               failure_reason = NULL,
+                               version = version + 1
+                         WHERE id = ? AND state = 'PENDING'
+                        RETURNING id
+                        """,
+                        (event_id,),
+                    ).fetchone()
+                    if updated is None:
+                        raise RuntimeError("restart event transition to ACTUATED was refused")
+                    baseline_state = "ACTUATED"
+                else:
+                    reason = docker_error or f"docker {action} failed HTTP {code}"
+                    updated = db.execute(
+                        """
+                        UPDATE strategy_restart_drawdown_events
+                           SET state = 'FAILED', failure_reason = ?, version = version + 1
+                         WHERE id = ? AND state = 'PENDING'
+                        RETURNING id
+                        """,
+                        (reason[:1000], event_id),
+                    ).fetchone()
+                    if updated is None:
+                        raise RuntimeError("restart event transition to FAILED was refused")
+                    baseline_state = "FAILED"
         except RuntimeError:
             raise
         except Exception as exc:
@@ -417,8 +528,12 @@ def _container_action_guarded(name: str, action: str, timeout: int = 30) -> dict
             state = inspect_container(name).get("State") or {}
         except Exception:
             pass
-        raise RuntimeError(f"docker {action} failed HTTP {code}; state={state.get('Status') or 'unknown'}")
-    return {"container": name, "http_status": code}
+        detail = docker_error or f"docker {action} failed HTTP {code}"
+        raise RuntimeError(f"{detail}; state={state.get('Status') or 'unknown'}")
+    result = {"container": name, "http_status": code}
+    if event_id:
+        result.update({"restart_event_id": event_id, "baseline_state": baseline_state})
+    return result
 
 
 def restart_container_guarded(name: str, timeout: int = 30) -> dict[str, Any]:

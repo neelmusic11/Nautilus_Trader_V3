@@ -1877,6 +1877,15 @@ class BotHandler:
         container_id = info["id"]
         strategy_id = info.get("strategy_id", "")
         is_strategy = bool(info.get("is_strategy", strategy_id))
+        expected_client_addr = str(info.get("postgres_client_addr") or "").strip()
+
+        if is_strategy and not expected_client_addr:
+            self._send(
+                chat_id,
+                f"Blocked: <b>{_html.escape(resolved)}</b> has no exact PostgreSQL "
+                "network address; no lifecycle action was attempted.",
+            )
+            return
 
         # F17.5: Block lifecycle ops on infrastructure containers
         _INFRA_BLOCKED = {"nautilus-postgres", "docker-socket-proxy"}
@@ -1894,8 +1903,12 @@ class BotHandler:
         async def _do_action():
             if action == "restart":
                 if is_strategy:
-                    ok, detail = await loop.run_in_executor(
-                        self._relay._executor, _q.restart_container_exact, container_id, strategy_id
+                    ok, detail, event_id = await loop.run_in_executor(
+                        self._relay._executor,
+                        _q.restart_strategy_with_baseline,
+                        container_id,
+                        strategy_id,
+                        expected_client_addr,
                     )
                 else:
                     ok, detail = await loop.run_in_executor(
@@ -1907,15 +1920,26 @@ class BotHandler:
                 )
             else:  # start
                 if is_strategy:
-                    ok, detail = await loop.run_in_executor(
-                        self._relay._executor, _q.start_container_exact, container_id, strategy_id
+                    ok, detail, event_id = await loop.run_in_executor(
+                        self._relay._executor,
+                        _q.restart_strategy_with_baseline,
+                        container_id,
+                        strategy_id,
+                        expected_client_addr,
+                        "operator",
+                        "start",
                     )
                 else:
                     ok, detail = await loop.run_in_executor(
                         self._relay._executor, _q.container_action_exact, container_id, resolved, "start"
                     )
             if ok:
-                self._send(chat_id, f"[OK] {label}ed <b>{_html.escape(resolved)}</b>")
+                suffix = (
+                    f"; event <code>{_html.escape(event_id)}</code> ACTUATED — "
+                    "awaiting first post-restart equity"
+                    if is_strategy else ""
+                )
+                self._send(chat_id, f"[OK] {label}ed <b>{_html.escape(resolved)}</b>{suffix}")
             else:
                 self._send(chat_id, f"[FAIL] {label} failed: {_html.escape(detail)}")
 
@@ -1957,6 +1981,15 @@ class BotHandler:
         strategy_id = info["strategy_id"]
         container_id = info["id"]
         is_strategy = bool(info.get("is_strategy", strategy_id))
+        expected_client_addr = str(info.get("postgres_client_addr") or "").strip()
+
+        if is_strategy and not expected_client_addr:
+            self._send(
+                chat_id,
+                f"Blocked: <b>{_html.escape(container_name)}</b> has no exact PostgreSQL "
+                "network address; no restart was attempted.",
+            )
+            return
 
         # Block infra containers
         _INFRA_BLOCKED = {"nautilus-postgres", "docker-socket-proxy"}
@@ -1991,11 +2024,20 @@ class BotHandler:
                 f"Graceful stop is disabled for strategy <b>{_html.escape(container_name)}</b>; "
                 "performing a terminal-latch-guarded restart...",
             )
-            ok, detail = await loop.run_in_executor(
-                self._relay._executor, _q.restart_container_exact, container_id, strategy_id
+            ok, detail, event_id = await loop.run_in_executor(
+                self._relay._executor,
+                _q.restart_strategy_with_baseline,
+                container_id,
+                strategy_id,
+                expected_client_addr,
             )
             if ok:
-                self._send(chat_id, f"[OK] Restarted <b>{_html.escape(container_name)}</b>")
+                self._send(
+                    chat_id,
+                    f"[OK] Restarted <b>{_html.escape(container_name)}</b>; event "
+                    f"<code>{_html.escape(event_id)}</code> ACTUATED — awaiting first "
+                    "post-restart equity",
+                )
             else:
                 self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
             return

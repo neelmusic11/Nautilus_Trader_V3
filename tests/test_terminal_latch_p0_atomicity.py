@@ -41,7 +41,7 @@ def test_graceful_strategy_restart_never_queues_an_unguarded_stop() -> None:
     bot = (ROOT / "ops" / "telegram-relay" / "bot_handler.py").read_text(encoding="utf-8")
 
     assert "_cw.write_command, strategy_id, \"stop\"" not in bot
-    assert "_q.restart_container_exact, container_id, strategy_id" in bot
+    assert "_q.restart_strategy_with_baseline" in bot
 
 
 def test_terminal_latch_state_constraint_is_exact_not_substring_matched() -> None:
