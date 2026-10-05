@@ -308,9 +308,10 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    -- Docker's exact-container inspection supplies expected_client_addr to the
-    -- trusted lifecycle writer. Unix sockets have NULL inet_client_addr() and
-    -- are deliberately unavailable rather than treated as a trusted default.
+    -- Docker's exact-container inspection supplies expected_client_addr from
+    -- nt-v3-nautilus-net (never strategy-net) to the trusted lifecycle writer.
+    -- Unix sockets have NULL inet_client_addr() and are deliberately
+    -- unavailable rather than treated as a trusted default.
     IF snapshot_client_addr IS NULL
        OR snapshot_client_addr IS DISTINCT FROM restart_event.expected_client_addr THEN
         RETURN NEW;
@@ -401,4 +402,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '08fe01644712ebeafbfd14210a0753b4') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '7c774f256844aef6cc83af1559920478') ON CONFLICT DO NOTHING;

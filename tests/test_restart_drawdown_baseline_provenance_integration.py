@@ -117,32 +117,37 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     fresh_initdb_container: str,
 ) -> None:
     """Server insertion time, object markers, and atomic recovery stay fail-closed."""
-    # `ts_ns` is caller-provided.  A future value in the same statement as the
-    # trusted registration marker cannot establish a baseline: the trigger
-    # compares server statement time, which is not after the registration.
+    # The trusted lifecycle must persist the exact address from Docker inspect
+    # on nt-v3-nautilus-net, not an address from strategy-net. Both spoof cases
+    # below use non-NULL TCP sources and SET ROLE strategy_user.
     _must_succeed(
         fresh_initdb_container,
         """
         INSERT INTO public.strategies (id, display_name)
         VALUES ('provenance-target', 'Provenance target');
-        WITH registered_event AS (
-          INSERT INTO public.strategy_restart_drawdown_events (
-            id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
-            requested_at, expires_at, restart_succeeded_at, registered_at,
-            registration_marker, state
-          ) VALUES (
-            '00000000-0000-0000-0000-000000000057', 'provenance-target', 'exact-container', '203.0.113.57',
-            'auto_remediation', '10000000-0000-0000-0000-000000000057',
-            pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
-            pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
-            pg_catalog.statement_timestamp() - INTERVAL '1 second',
-            pg_catalog.statement_timestamp(), '20000000-0000-0000-0000-000000000057', 'ACTUATED'
-          ) RETURNING strategy_id
-        )
-        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
-        SELECT strategy_id, 0, 999999999999999999, 1000, 0, 0 FROM registered_event;
+        INSERT INTO public.strategy_restart_drawdown_events (
+          id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
+          requested_at, expires_at, restart_succeeded_at, registered_at, registration_marker, state
+        ) VALUES (
+          '00000000-0000-0000-0000-000000000057', 'provenance-target', 'exact-container', '127.0.0.1',
+          'auto_remediation', '10000000-0000-0000-0000-000000000057',
+          pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
+          pg_catalog.statement_timestamp() + INTERVAL '2 hours',
+          pg_catalog.statement_timestamp() - INTERVAL '1 second',
+          pg_catalog.statement_timestamp() + INTERVAL '1 hour',
+          '20000000-0000-0000-0000-000000000057', 'ACTUATED'
+        );
         """,
     )
+    spoofed_ts = _tcp_psql_script(
+        fresh_initdb_container,
+        """
+        SET ROLE strategy_user;
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        VALUES ('provenance-target', 0, 999999999999999999, 1000, 0, 0);
+        """,
+    )
+    assert spoofed_ts.returncode == 0, spoofed_ts.stdout + spoofed_ts.stderr
     state = _psql_script(
         fresh_initdb_container,
         "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
@@ -158,12 +163,12 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
         fresh_initdb_container,
         """
         INSERT INTO public.strategies (id, display_name)
-        VALUES ('network-target', 'Network target');
+        VALUES ('unix-target', 'Unix target');
         INSERT INTO public.strategy_restart_drawdown_events (
           id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
           requested_at, expires_at, restart_succeeded_at, registered_at, registration_marker, state
         ) VALUES (
-          '00000000-0000-0000-0000-000000000058', 'network-target', 'exact-container', '203.0.113.58',
+          '00000000-0000-0000-0000-000000000058', 'unix-target', 'exact-container', '127.0.0.1',
           'operator', '10000000-0000-0000-0000-000000000058',
           pg_catalog.statement_timestamp() - INTERVAL '3 seconds',
           pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
@@ -171,18 +176,62 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
           pg_catalog.statement_timestamp() - INTERVAL '1 second',
           '20000000-0000-0000-0000-000000000058', 'ACTUATED'
         );
-        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
-        VALUES ('network-target', 0, 1, 1000, 0, 0);
         """,
     )
-    mismatch = _psql_script(
+    unix_source = _psql_script(
+        fresh_initdb_container,
+        """
+        SET ROLE strategy_user;
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        VALUES ('unix-target', 0, 1, 1000, 0, 0);
+        """,
+    )
+    assert unix_source.returncode == 0, unix_source.stdout + unix_source.stderr
+    unix_state = _psql_script(
         fresh_initdb_container,
         "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
         "FROM public.strategy_restart_drawdown_events "
         "WHERE id = '00000000-0000-0000-0000-000000000058';",
     )
-    assert mismatch.returncode == 0, mismatch.stderr
-    assert "ACTUATED:none" in mismatch.stdout
+    assert unix_state.returncode == 0, unix_state.stderr
+    assert "ACTUATED:none" in unix_state.stdout
+
+    _must_succeed(
+        fresh_initdb_container,
+        """
+        INSERT INTO public.strategies (id, display_name)
+        VALUES ('mismatch-target', 'Mismatch target');
+        INSERT INTO public.strategy_restart_drawdown_events (
+          id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
+          requested_at, expires_at, restart_succeeded_at, registered_at, registration_marker, state
+        ) VALUES (
+          '00000000-0000-0000-0000-000000000060', 'mismatch-target', 'exact-container', '203.0.113.60',
+          'operator', '10000000-0000-0000-0000-000000000060',
+          pg_catalog.statement_timestamp() - INTERVAL '3 seconds',
+          pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
+          pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
+          pg_catalog.statement_timestamp() - INTERVAL '1 second',
+          '20000000-0000-0000-0000-000000000060', 'ACTUATED'
+        );
+        """,
+    )
+    mismatch_source = _tcp_psql_script(
+        fresh_initdb_container,
+        """
+        SET ROLE strategy_user;
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        VALUES ('mismatch-target', 0, 1, 1000, 0, 0);
+        """,
+    )
+    assert mismatch_source.returncode == 0, mismatch_source.stdout + mismatch_source.stderr
+    mismatch_state = _psql_script(
+        fresh_initdb_container,
+        "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
+        "FROM public.strategy_restart_drawdown_events "
+        "WHERE id = '00000000-0000-0000-0000-000000000060';",
+    )
+    assert mismatch_state.returncode == 0, mismatch_state.stderr
+    assert "ACTUATED:none" in mismatch_state.stdout
 
     # The same trusted lifecycle state establishes only when PostgreSQL sees
     # the exact expected TCP source address from the container namespace.
@@ -208,6 +257,7 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     established = _tcp_psql_script(
         fresh_initdb_container,
         """
+        SET ROLE strategy_user;
         INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
         VALUES ('tcp-target', 0, 1, 1000, 0, 0);
         """,

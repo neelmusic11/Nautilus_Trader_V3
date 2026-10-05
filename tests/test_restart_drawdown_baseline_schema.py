@@ -68,6 +68,8 @@ def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     assert "registration_marker IS NULL" in sql
     assert "pg_catalog.inet_client_addr()" in sql
     assert "expected_client_addr" in sql
+    assert "nt-v3-nautilus-net" in sql
+    assert "strategy-net" in sql
     assert "state = 'ESTABLISHED'" in sql
     assert "first_snapshot_id = NEW.id" in sql
     assert "baseline_equity = NEW.equity::numeric" in sql
