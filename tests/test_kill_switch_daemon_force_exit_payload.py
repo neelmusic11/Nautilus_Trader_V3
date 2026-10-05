@@ -346,14 +346,12 @@ def _make_queries_fake() -> MagicMock:
 def _isolate_thresholds(monkeypatch, daemon) -> None:
     """R1 audit TF-F1 — make `_check_thresholds` tests independent of
     env-var configuration. Default the daemon's runtime constants to
-    values the test fixtures expect so a sysadmin tightening
-    INITIAL_SANITY_PCT to 0.25 (or any other env shift) doesn't flip
+    values the test fixtures expect so an environment shift doesn't flip
     test outcomes without anyone touching test code."""
     monkeypatch.setattr(daemon, "DAILY_LOSS_THRESHOLD",   -0.05, raising=True)
     monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
     monkeypatch.setattr(daemon, "CONSEC_LOSSES",          5,     raising=True)
     monkeypatch.setattr(daemon, "SEED_GRACE_S",           600,   raising=True)
-    monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT",     0.10,  raising=True)
 
 
 def test_check_thresholds_daily_loss_breach_returns_reason(monkeypatch):

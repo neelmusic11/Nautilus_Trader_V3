@@ -456,7 +456,6 @@ def _make_daemon(monkeypatch, *, pnl_usdt_map, capital):
     monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
     monkeypatch.setattr(daemon, "CONSEC_LOSSES", 5, raising=True)
     monkeypatch.setattr(daemon, "SEED_GRACE_S", 600, raising=True)
-    monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT", 0.10, raising=True)
     return daemon
 
 

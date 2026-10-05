@@ -27,6 +27,7 @@ import http.client
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -368,6 +369,81 @@ def get_nui_equity(**_legacy) -> dict[str, float]:
                     out[r["strategy_id"]] = round(float(eq), 2) if eq is not None else 0.0
     except Exception as exc:
         log.debug(f"[queries] nui_equity error: {exc}")
+    return out
+
+
+def get_restart_drawdown_states(**_legacy) -> dict[str, dict[str, Any]]:
+    """Return the newest typed restart event for every strategy.
+
+    Selection intentionally includes terminal FAILED/EXPIRED events. Filtering
+    to actionable/established rows first would allow an older baseline to
+    masquerade as the latest restart evidence.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    valid_states = {"PENDING", "ACTUATED", "ESTABLISHED", "FAILED", "EXPIRED"}
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute(
+                    """
+                    WITH latest AS (
+                        SELECT DISTINCT ON (strategy_id)
+                               id, strategy_id, restart_source, state,
+                               requested_at, restart_succeeded_at, registered_at,
+                               first_snapshot_id, baseline_equity, failure_reason,
+                               expires_at
+                          FROM strategy_restart_drawdown_events
+                         ORDER BY strategy_id, requested_at DESC, id DESC
+                    )
+                    SELECT l.*, es.ts_ns AS established_ts_ns
+                      FROM latest l
+                      LEFT JOIN equity_snapshots es ON es.id = l.first_snapshot_id
+                    """
+                )
+                for row in cur.fetchall():
+                    sid = str(row["strategy_id"] or "").strip()
+                    if not sid:
+                        continue
+                    raw_state = str(row["state"] or "").strip()
+                    raw_baseline = row["baseline_equity"]
+                    baseline: float | None = None
+                    if raw_baseline is not None:
+                        try:
+                            candidate = float(raw_baseline)
+                            if math.isfinite(candidate) and candidate > 0:
+                                baseline = candidate
+                        except (TypeError, ValueError, OverflowError):
+                            pass
+
+                    def _epoch(value: Any) -> float | None:
+                        if value is None:
+                            return None
+                        if hasattr(value, "timestamp"):
+                            return float(value.timestamp())
+                        try:
+                            result = float(value)
+                            return result if math.isfinite(result) else None
+                        except (TypeError, ValueError, OverflowError):
+                            return None
+
+                    established_ns = row["established_ts_ns"]
+                    out[sid] = {
+                        "event_id": str(row["id"]),
+                        "state": raw_state if raw_state in valid_states else "MALFORMED",
+                        "source": str(row["restart_source"] or ""),
+                        "baseline_equity": baseline,
+                        "requested_at": _epoch(row["requested_at"]),
+                        "restart_succeeded_at": _epoch(row["restart_succeeded_at"]),
+                        "registered_at": _epoch(row["registered_at"]),
+                        "established_at": (
+                            float(established_ns) / 1_000_000_000
+                            if established_ns is not None else None
+                        ),
+                        "expires_at": _epoch(row["expires_at"]),
+                        "failure_reason": str(row["failure_reason"] or "") or None,
+                    }
+    except Exception as exc:
+        log.warning("[queries] restart baseline state read failed: %s", exc)
     return out
 
 

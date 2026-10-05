@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import time
 from enum import Enum
@@ -36,11 +37,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 # No in-memory equity state — peaks are authoritative in NUI DB (strategies.equity_peak).
-# SDK updates peak atomically on each report_equity(). When a strategy's
-# config-declared initial_equity changes, SDK.register() resets equity_peak to
-# NULL and clears peak_seeded_at; the next report_equity() re-seeds both.
-# The daemon grants a SEED_GRACE_S window after reseed before re-applying the
-# drawdown check, so a freshly-seeded peak can settle without false fires.
+# SDK updates peak atomically on each report_equity(). Registration/restart
+# never clears it: this is the continuous lifetime high-water safety basis.
 
 POLL_INTERVAL_S  = int(os.environ.get("KILL_SWITCH_POLL_S", "60"))
 COOLDOWN_SECONDS = int(os.environ.get("KILL_SWITCH_COOLDOWN_S", "3600"))
@@ -73,13 +71,13 @@ if abs(DAILY_LOSS_THRESHOLD) > 1.0 or abs(MAX_DRAWDOWN_THRESHOLD) > 1.0:
         "disable the kill switch."
     )
 # Grace window (seconds) after equity_peak is first seeded by report_equity().
-# During this window the drawdown check is skipped for that strategy so the
-# baseline can settle after a config reconcile or first-boot seed.
+# During this window the drawdown check is skipped only after first-boot seed.
 SEED_GRACE_S           = int(os.environ.get("KILL_SEED_GRACE_S",   "600"))  # 10 min
-# When stored initial_equity is known, skip the drawdown check entirely if the
-# current equity is within INITIAL_SANITY_PCT of it. Prevents false fires when
-# a new config lands but report_equity hasn't seeded the peak yet (short race).
-INITIAL_SANITY_PCT     = float(os.environ.get("KILL_INITIAL_SANITY_PCT", "0.10"))  # 10%
+
+RESTART_BASELINE_WARN_INTERVAL_S = int(
+    os.environ.get("KILL_RESTART_BASELINE_WARN_INTERVAL_S", "900")
+)
+_restart_baseline_warned_at: dict[tuple[str, str, str], float] = {}
 
 CONSEC_WATERMARK_KEY = "auto_pause_loss_guard_consec_watermark_trade_id"
 DAILY_WATERMARK_KEY = "auto_pause_loss_guard_daily_watermark_trade_id"
@@ -153,6 +151,105 @@ class KillSwitchState:
         self._resume_ack_reason = ""
 
 
+def build_drawdown_evidence(
+    strategy_id: str,
+    capital_state: dict[str, Any],
+    restart_state: dict[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    """Calculate each drawdown only against its explicitly declared basis."""
+    current_raw = capital_state.get("equity")
+    peak_raw = capital_state.get("peak")
+    try:
+        current = float(current_raw)
+    except (TypeError, ValueError, OverflowError):
+        current = math.nan
+    try:
+        peak = float(peak_raw)
+    except (TypeError, ValueError, OverflowError):
+        peak = math.nan
+
+    lifetime_available = (
+        math.isfinite(current) and current > 0 and math.isfinite(peak) and peak > 0
+    )
+    lifetime = {
+        "basis": "lifetime_high_water",
+        "available": lifetime_available,
+        "drawdown": ((current - peak) / peak) if lifetime_available else None,
+        "baseline_equity": peak if lifetime_available else None,
+        "current_equity": current if math.isfinite(current) else None,
+        "state": "AVAILABLE" if lifetime_available else "UNAVAILABLE",
+    }
+
+    restart = restart_state or {}
+    event_state = str(restart.get("state") or "MISSING")
+    baseline_raw = restart.get("baseline_equity")
+    try:
+        restart_baseline = float(baseline_raw)
+    except (TypeError, ValueError, OverflowError):
+        restart_baseline = math.nan
+    restart_available = (
+        event_state == "ESTABLISHED"
+        and math.isfinite(current)
+        and current > 0
+        and math.isfinite(restart_baseline)
+        and restart_baseline > 0
+    )
+    restart_reason = None
+    if not restart_available:
+        restart_reason = (
+            "malformed_baseline" if event_state == "ESTABLISHED"
+            else "missing_event" if event_state == "MISSING"
+            else "baseline_not_established"
+        )
+    container_restart = {
+        "basis": "container_restart",
+        "available": restart_available,
+        "drawdown": (
+            (current - restart_baseline) / restart_baseline
+            if restart_available else None
+        ),
+        "baseline_equity": restart_baseline if restart_available else None,
+        "current_equity": current if math.isfinite(current) else None,
+        "event_id": restart.get("event_id"),
+        "state": event_state,
+        "source": restart.get("source"),
+        "established_at": restart.get("established_at"),
+        "reason": restart_reason,
+    }
+    return {
+        "strategy_id": strategy_id,
+        "lifetime_high_water": lifetime,
+        # Generic legacy metadata is intentionally not an authority. A future
+        # typed approval workflow can populate this independent basis.
+        "operator_approval": {
+            "basis": "operator_approval",
+            "available": False,
+            "drawdown": None,
+            "state": "UNAVAILABLE",
+            "reason": "no_typed_operator_baseline",
+        },
+        "container_restart": container_restart,
+    }
+
+
+def _warn_unavailable_restart_baseline(strategy_id: str, restart: dict[str, Any]) -> None:
+    if restart.get("available"):
+        return
+    state = str(restart.get("state") or "MISSING")
+    event_id = str(restart.get("event_id") or "none")
+    key = (strategy_id, event_id, state)
+    now = time.time()
+    if now - _restart_baseline_warned_at.get(key, 0.0) < RESTART_BASELINE_WARN_INTERVAL_S:
+        return
+    _restart_baseline_warned_at[key] = now
+    log.warning(
+        "[kill_switch] %s: container-restart drawdown unavailable "
+        "(event_id=%s state=%s reason=%s). Lifetime high-water policy remains active.",
+        strategy_id,
+        event_id,
+        state,
+        restart.get("reason") or "unknown",
+    )
 class TerminalKilledState(str, Enum):
     """Authoritative terminal status used to gate restart and resume actuation."""
 
@@ -804,12 +901,8 @@ def _check_thresholds() -> ThresholdBreach | None:
 
         # ── 3. Max drawdown ───────────────────────────────────────────────────
         # Peaks are authoritative in NUI DB (strategies.equity_peak column).
-        # SDK.register() resets peak to NULL when the config-declared
-        # initial_equity changes; SDK.report_equity() reseeds it atomically
-        # and stamps peak_seeded_at so we can grant a grace window.
-        # Capital-state query returns initial_equity as an additional truth
-        # source — a large gap between initial_equity and peak suggests drift
-        # that the daemon should not punish with a false fire.
+        # SDK registration and container restarts never clear the lifetime
+        # high-water mark; report_equity() only raises it atomically.
         now = time.time()
         # R2 audit R2-F2 follow-up — per-branch try/except isolation. An
         # unexpected exception from `get_nui_capital_state` (or the
@@ -854,18 +947,29 @@ def _check_thresholds() -> ThresholdBreach | None:
             )
             cap = {}
 
+        try:
+            restart_states = q.get_restart_drawdown_states()
+        except Exception:
+            log.exception(
+                "[kill_switch] Restart-baseline state read raised; restart-basis "
+                "telemetry is unavailable this cycle. Lifetime drawdown remains active."
+            )
+            restart_states = {}
+
         for sid, state in cap.items():
             current_equity = state["equity"]
             peak           = state["peak"]
             initial        = state["initial_equity"]
             seeded_at      = state["peak_seeded_at"]
+            evidence = build_drawdown_evidence(sid, state, restart_states.get(sid))
+            restart_evidence = evidence["container_restart"]
+            _warn_unavailable_restart_baseline(sid, restart_evidence)
 
             if current_equity <= 0:
                 continue
 
-            # Case A: peak not seeded yet. This is the post-reconcile /
-            # first-boot state. Kill switch cannot compute drawdown without
-            # a baseline — skip until report_equity seeds the peak.
+            # Case A: peak not seeded yet (first boot). Kill switch cannot
+            # compute drawdown without a basis — skip until report_equity seeds it.
             if peak is None or peak <= 0:
                 log.debug(f"[kill_switch] {sid}: peak unseeded, skipping DD check")
                 continue
@@ -889,8 +993,8 @@ def _check_thresholds() -> ThresholdBreach | None:
                 )
                 continue
 
-            # Case B: peak was seeded very recently. Grant the grace window so
-            # the first-post-reset snapshots don't trip on transient MtM noise.
+            # Case B: peak was seeded very recently on first boot. Grant the
+            # original grace window; restarts never reset the seed timestamp.
             if seeded_at is not None and (now - float(seeded_at)) < SEED_GRACE_S:
                 log.debug(
                     f"[kill_switch] {sid}: seed grace "
@@ -898,43 +1002,14 @@ def _check_thresholds() -> ThresholdBreach | None:
                 )
                 continue
 
-            # Case C: config-declared initial_equity is known AND current
-            # equity is within INITIAL_SANITY_PCT of it → this is a freshly
-            # reconciled strategy that hasn't drifted yet. Skip DD check even
-            # if the stored peak somehow survived (belt + suspenders).
-            if initial is not None and initial > 0:
-                try:
-                    drift_vs_initial = (current_equity - float(initial)) / float(initial)
-                    if abs(drift_vs_initial) <= INITIAL_SANITY_PCT:
-                        log.debug(
-                            f"[kill_switch] {sid}: current {current_equity:.2f} "
-                            f"within {INITIAL_SANITY_PCT:.0%} of config initial "
-                            f"{float(initial):.2f}, skipping DD check"
-                        )
-                        continue
-                except Exception:
-                    pass
-
-                # Case D: peak >> initial_equity by more than a credible amount.
-                # This implies the stored peak is stale (pre-reconcile) and
-                # the reconciliation path did not run (e.g. strategy did not
-                # pass initial_equity to NautilusUIClient). Log loudly and
-                # skip rather than fire — operator must investigate.
-                peak_vs_initial = peak / float(initial)
-                if peak_vs_initial > 2.0:
-                    log.warning(
-                        f"[kill_switch] {sid}: peak {peak:.2f} is {peak_vs_initial:.1f}x "
-                        f"the config initial_equity {float(initial):.2f}. "
-                        f"Likely stale peak — strategy should be re-registered with "
-                        f"initial_equity to reconcile. Skipping DD check."
-                    )
-                    continue
-
             dd = (current_equity - peak) / peak   # negative when below peak
             if dd < MAX_DRAWDOWN_THRESHOLD:
+                restart_state = restart_evidence["state"]
+                restart_event = restart_evidence.get("event_id") or "none"
                 return ThresholdBreach(
-                    f"max_drawdown {dd:.2%} < {MAX_DRAWDOWN_THRESHOLD:.0%} "
-                    f"(strategy: {sid}, peak: {peak:.2f}, current: {current_equity:.2f})",
+                    f"lifetime_high_water_drawdown {dd:.2%} < {MAX_DRAWDOWN_THRESHOLD:.0%} "
+                    f"(strategy: {sid}, peak: {peak:.2f}, current: {current_equity:.2f}, "
+                    f"restart_event: {restart_event}, restart_state: {restart_state})",
                     strategy_id=sid,
                     kind="max_drawdown",
                     auto_pause=False,
