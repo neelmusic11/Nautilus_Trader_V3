@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sync_schema_migrations_checksums.sh — auto-regenerate the trailing
-# `INSERT INTO schema_migrations(filename, checksum) VALUES ('NN_*.sql',
+# `INSERT INTO [public.]schema_migrations(filename, checksum) VALUES ('NN_*.sql',
 # 'MD5HEX') ON CONFLICT DO NOTHING;` line in every postgres/init/*.sql.
 #
 # AUD-021 + AUD-023 closure (A2.T3 Commit 1/5). Mirrors A2.T2's
@@ -10,7 +10,7 @@
 # Checksum semantics
 # ──────────────────
 # The md5 is computed over the file contents *excluding* the trailing
-# INSERT INTO schema_migrations(...) line itself, so the checksum is
+# INSERT INTO [public.]schema_migrations(...) line itself, so the checksum is
 # stable across recomputation. Adding the INSERT line at the tail does
 # NOT change the file's "logical" content hash.
 #
@@ -52,9 +52,10 @@ drift_count=0
 for f in "$INIT_DIR"/*.sql; do
   basename="$(basename "$f")"
   # Strip the trailing tail INSERT (and any blank lines after it) for md5.
-  # The tail line pattern: INSERT INTO schema_migrations(filename, checksum) VALUES ('<basename>', '<hex>') ON CONFLICT DO NOTHING;
+  # The tail line pattern permits the canonical legacy unqualified form and
+  # the schema-qualified `public.schema_migrations` form used by migration 57.
   body="$(awk -v fname="$basename" '
-    BEGIN { tail_re = "^INSERT INTO schema_migrations\\(filename, checksum\\) VALUES \\('\''" fname "'\'', '\''[^'\'']*'\''\\) ON CONFLICT DO NOTHING;[[:space:]]*$" }
+    BEGIN { tail_re = "^INSERT INTO (public\\.)?schema_migrations\\(filename, checksum\\) VALUES \\('\''" fname "'\'', '\''[^'\'']*'\''\\) ON CONFLICT DO NOTHING;[[:space:]]*$" }
     { lines[NR] = $0 }
     END {
       # Find the LAST non-blank line. If it matches the tail pattern, drop it.
@@ -72,9 +73,9 @@ for f in "$INIT_DIR"/*.sql; do
   # Extract current literal from the tail INSERT, if present. grep exits 1
   # when the file has no tail INSERT yet (first-run state), and under
   # `set -o pipefail` that aborts the whole script — `|| true` guards it.
-  # Format: INSERT INTO schema_migrations(filename, checksum) VALUES ('NN_*.sql', 'HEX32') ON CONFLICT DO NOTHING;
+  # Format: INSERT INTO [public.]schema_migrations(filename, checksum) VALUES ('NN_*.sql', 'HEX32') ON CONFLICT DO NOTHING;
   # awk -F"'" fields: $2=filename, $4=checksum.
-  current="$({ grep -F "INSERT INTO schema_migrations(filename, checksum) VALUES ('${basename}'" "$f" 2>/dev/null || true; } \
+  current="$({ grep -E "^INSERT INTO (public\\.)?schema_migrations\\(filename, checksum\\) VALUES \\('${basename}'," "$f" 2>/dev/null || true; } \
     | awk -F"'" '{print $4}' | head -1)"
 
   if [[ "$current" == "$computed" ]]; then
@@ -90,7 +91,7 @@ for f in "$INIT_DIR"/*.sql; do
   # Rewrite: strip any existing tail INSERT for this filename, then append the new one.
   tmp="$(mktemp)"
   awk -v fname="$basename" '
-    BEGIN { tail_re = "^INSERT INTO schema_migrations\\(filename, checksum\\) VALUES \\('\''" fname "'\'', '\''[^'\'']*'\''\\) ON CONFLICT DO NOTHING;[[:space:]]*$" }
+    BEGIN { tail_re = "^INSERT INTO (public\\.)?schema_migrations\\(filename, checksum\\) VALUES \\('\''" fname "'\'', '\''[^'\'']*'\''\\) ON CONFLICT DO NOTHING;[[:space:]]*$" }
     { lines[NR] = $0 }
     END {
       end = NR
@@ -101,7 +102,11 @@ for f in "$INIT_DIR"/*.sql; do
     }
   ' "$f" > "$tmp"
   echo "" >> "$tmp"
-  echo "INSERT INTO schema_migrations(filename, checksum) VALUES ('$basename', '$computed') ON CONFLICT DO NOTHING;" >> "$tmp"
+  ledger_relation="schema_migrations"
+  if grep -Fq "INSERT INTO public.schema_migrations(filename, checksum) VALUES ('${basename}'" "$f"; then
+    ledger_relation="public.schema_migrations"
+  fi
+  echo "INSERT INTO ${ledger_relation}(filename, checksum) VALUES ('$basename', '$computed') ON CONFLICT DO NOTHING;" >> "$tmp"
   mv "$tmp" "$f"
   # mktemp creates 600; init files MUST be world-readable (644) or the
   # container postgres user cannot read the bind-mounted file at

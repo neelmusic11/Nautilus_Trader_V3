@@ -27,7 +27,7 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # Pattern of the tail INSERT — captures the literal filename + checksum
 # from the file's last non-blank line.
 _TAIL_RE = re.compile(
-    r"^INSERT INTO schema_migrations\(filename, checksum\) VALUES "
+    r"^INSERT INTO (?:(public)\.)?schema_migrations\(filename, checksum\) VALUES "
     r"\('([^']+)', '([a-f0-9]{32})'\) ON CONFLICT DO NOTHING;\s*$",
 )
 
@@ -51,7 +51,7 @@ def _body_and_tail(path: pathlib.Path) -> tuple[str, tuple[str, str] | None]:
     if end > 0:
         match = _TAIL_RE.match(lines[end - 1])
         if match is not None:
-            tail = (match.group(1), match.group(2))
+            tail = (match.group(2), match.group(3))
             end -= 1
             while end > 0 and lines[end - 1].strip() == "":
                 end -= 1
@@ -88,3 +88,14 @@ def test_schema_migrations_drift(init_file: pathlib.Path) -> None:
         f"but md5(body) is {expected!r}. Run "
         f"scripts/sync_schema_migrations_checksums.sh to refresh."
     )
+
+
+def test_tail_parser_accepts_schema_qualified_public_ledger() -> None:
+    match = _TAIL_RE.match(
+        "INSERT INTO public.schema_migrations(filename, checksum) VALUES "
+        "('57_restart_drawdown_baselines.sql', '0123456789abcdef0123456789abcdef') "
+        "ON CONFLICT DO NOTHING;"
+    )
+    assert match is not None
+    assert match.group(1) == "public"
+    assert match.group(2) == "57_restart_drawdown_baselines.sql"

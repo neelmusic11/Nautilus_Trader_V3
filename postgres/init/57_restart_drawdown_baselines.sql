@@ -8,14 +8,41 @@
 
 BEGIN;
 
+-- The migration ledger is the durable ownership marker.  Do not adopt an
+-- operator-created table/function/trigger by name: a later rollback could
+-- otherwise erase an object this migration did not create.
+DO $$
+BEGIN
+    IF (
+        pg_catalog.to_regclass('public.strategy_restart_drawdown_events') IS NOT NULL
+        OR pg_catalog.to_regprocedure(
+            'public.finalize_restart_drawdown_baseline_from_snapshot()'
+        ) IS NOT NULL
+        OR EXISTS (
+            SELECT 1
+              FROM pg_catalog.pg_trigger AS t
+             WHERE t.tgrelid = 'public.equity_snapshots'::pg_catalog.regclass
+               AND t.tgname = 'trg_finalize_restart_drawdown_baseline'
+               AND NOT t.tgisinternal
+        )
+    ) AND NOT EXISTS (
+        SELECT 1
+          FROM public.schema_migrations
+         WHERE filename = '57_restart_drawdown_baselines.sql'
+    ) THEN
+        RAISE EXCEPTION
+            'pre-existing migration-57 object without ledger ownership marker; refusing arbitrary overwrite';
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
     id                   UUID PRIMARY KEY,
     strategy_id          TEXT NOT NULL REFERENCES public.strategies(id) ON DELETE RESTRICT,
     container_id         TEXT NOT NULL,
     restart_source       TEXT NOT NULL,
     correlation_id       UUID NOT NULL,
-    requested_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    expires_at           TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '15 minutes'),
+    requested_at         TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.now(),
+    expires_at           TIMESTAMPTZ NOT NULL DEFAULT (pg_catalog.now() + INTERVAL '15 minutes'),
     restart_succeeded_at TIMESTAMPTZ,
     registered_at        TIMESTAMPTZ,
     first_snapshot_id    BIGINT REFERENCES public.equity_snapshots(id) ON DELETE RESTRICT,
@@ -113,31 +140,31 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1
-          FROM pg_constraint AS c
-         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+          FROM pg_catalog.pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::pg_catalog.regclass
            AND c.contype = 'f'
-           AND c.confrelid = 'public.strategies'::regclass
+           AND c.confrelid = 'public.strategies'::pg_catalog.regclass
            AND c.confdeltype = 'r'
     ) OR NOT EXISTS (
         SELECT 1
-          FROM pg_constraint AS c
-         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+          FROM pg_catalog.pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::pg_catalog.regclass
            AND c.contype = 'f'
-           AND c.confrelid = 'public.equity_snapshots'::regclass
+           AND c.confrelid = 'public.equity_snapshots'::pg_catalog.regclass
            AND c.confdeltype = 'r'
     ) OR NOT EXISTS (
         SELECT 1
-          FROM pg_constraint AS c
-         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+          FROM pg_catalog.pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::pg_catalog.regclass
            AND c.contype = 'c'
-           AND pg_get_constraintdef(c.oid) =
+           AND pg_catalog.pg_get_constraintdef(c.oid) =
                'CHECK ((state = ANY (ARRAY[''PENDING''::text, ''ACTUATED''::text, ''ESTABLISHED''::text, ''FAILED''::text, ''EXPIRED''::text])))'
     ) OR NOT EXISTS (
         SELECT 1
-          FROM pg_constraint AS c
-         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::regclass
+          FROM pg_catalog.pg_constraint AS c
+         WHERE c.conrelid = 'public.strategy_restart_drawdown_events'::pg_catalog.regclass
            AND c.contype = 'c'
-           AND pg_get_constraintdef(c.oid) = 'CHECK ((version > 0))'
+           AND pg_catalog.pg_get_constraintdef(c.oid) = 'CHECK ((version > 0))'
     ) THEN
         RAISE EXCEPTION
             'strategy_restart_drawdown_events has unexpected safety contract; refusing arbitrary overwrite';
@@ -188,7 +215,7 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    IF clock_timestamp() >= restart_event.expires_at THEN
+    IF pg_catalog.clock_timestamp() >= restart_event.expires_at THEN
         UPDATE public.strategy_restart_drawdown_events
            SET state = 'EXPIRED',
                failure_reason = 'restart baseline expiry reached before first valid registered snapshot',
@@ -208,7 +235,7 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    snapshot_at := to_timestamp(NEW.ts_ns::numeric / 1000000000);
+    snapshot_at := pg_catalog.to_timestamp(NEW.ts_ns::numeric / 1000000000);
     IF snapshot_at <= restart_event.restart_succeeded_at
        OR snapshot_at <= restart_event.registered_at THEN
         RETURN NEW;
@@ -245,4 +272,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'f000f8918b42dfdeb50af2e71fd9c696') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', 'aab2e920d9f7252185c971e7904e91af') ON CONFLICT DO NOTHING;

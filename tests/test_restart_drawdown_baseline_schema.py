@@ -70,5 +70,32 @@ def test_restart_baseline_mutations_are_trusted_only_and_ledgered() -> None:
     assert f"REVOKE ALL ON TABLE public.{TABLE} FROM strategy_user" in sql
     assert f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.{TABLE} TO nt_trading_ops" in sql
     assert "REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot() FROM PUBLIC" in sql
-    assert "57_restart_drawdown_baselines.sql" in sql
+    assert (
+        "INSERT INTO public.schema_migrations(filename, checksum) VALUES "
+        "('57_restart_drawdown_baselines.sql'"
+    ) in sql
     assert ROLLBACK.exists()
+
+
+def test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects() -> None:
+    sql = _sql()
+    assert "pre-existing migration-57 object without ledger ownership marker" in sql
+    assert "FROM public.schema_migrations" in sql
+    assert "pg_catalog.to_regclass('public.strategy_restart_drawdown_events')" in sql
+    assert "pg_catalog.to_regprocedure(" in sql
+    assert "pg_catalog.pg_trigger" in sql
+
+
+def test_rollback_requires_explicit_record_deletion_consent_and_migration_ownership() -> None:
+    rollback = ROLLBACK.read_text(encoding="utf-8")
+    assert re.search(
+        r"pg_catalog\.current_setting\(\s*'nt_v3\.allow_restart_drawdown_record_deletion', true\s*\)",
+        rollback,
+    )
+    assert "SET LOCAL nt_v3.allow_restart_drawdown_record_deletion = 'on'" in rollback
+    assert "FROM public.strategy_restart_drawdown_events" in rollback
+    assert "rollback refused: restart drawdown event records exist" in rollback
+    assert "FROM public.schema_migrations" in rollback
+    assert "rollback refused: migration 57 ownership marker is absent" in rollback
+    assert "DROP TABLE public.strategy_restart_drawdown_events;" in rollback
+    assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" not in rollback
