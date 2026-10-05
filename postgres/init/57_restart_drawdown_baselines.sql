@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS public.strategy_restart_drawdown_events (
     id                   UUID PRIMARY KEY,
     strategy_id          TEXT NOT NULL REFERENCES public.strategies(id) ON DELETE RESTRICT,
     container_id         TEXT NOT NULL,
+    expected_client_addr INET NOT NULL,
     restart_source       TEXT NOT NULL,
     correlation_id       UUID NOT NULL,
     requested_at         TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.now(),
@@ -168,6 +169,7 @@ BEGIN
             ('id',                   'uuid',                     'NO'),
             ('strategy_id',          'text',                     'NO'),
             ('container_id',         'text',                     'NO'),
+            ('expected_client_addr', 'inet',                     'NO'),
             ('restart_source',       'text',                     'NO'),
             ('correlation_id',       'uuid',                     'NO'),
             ('requested_at',         'timestamp with time zone', 'NO'),
@@ -252,6 +254,7 @@ AS $$
 DECLARE
     restart_event public.strategy_restart_drawdown_events%ROWTYPE;
     snapshot_statement_at TIMESTAMPTZ := pg_catalog.statement_timestamp();
+    snapshot_client_addr INET := pg_catalog.inet_client_addr();
 BEGIN
     PERFORM 1
       FROM public.strategies
@@ -294,14 +297,22 @@ BEGIN
     -- Only trusted lifecycle writes can set registered_at/registration_marker.
     -- Snapshot timestamps and strategy IDs are strategy_user-controlled, so
     -- eligibility is based only on PostgreSQL's server statement timestamp.
-    -- With the current shared strategy_user credential, PostgreSQL cannot
-    -- cryptographically distinguish an old process or another strategy writer
-    -- that submits after registration; replacement-process identity must be
-    -- bound by the trusted relay/manager lifecycle before this trigger runs.
+    -- This exact-container IP binding rejects another strategy container even
+    -- though strategy_user is shared. PostgreSQL cannot distinguish another
+    -- process inside the same restarted container/network namespace; that is
+    -- the remaining exact-container trust boundary.
     IF restart_event.state <> 'ACTUATED'
        OR restart_event.restart_succeeded_at IS NULL
        OR restart_event.registered_at IS NULL
        OR restart_event.registration_marker IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    -- Docker's exact-container inspection supplies expected_client_addr to the
+    -- trusted lifecycle writer. Unix sockets have NULL inet_client_addr() and
+    -- are deliberately unavailable rather than treated as a trusted default.
+    IF snapshot_client_addr IS NULL
+       OR snapshot_client_addr IS DISTINCT FROM restart_event.expected_client_addr THEN
         RETURN NEW;
     END IF;
 
@@ -390,4 +401,4 @@ REVOKE ALL ON FUNCTION public.finalize_restart_drawdown_baseline_from_snapshot()
 
 COMMIT;
 
-INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '9539d09a4e26a8cdf261483a901895f3') ON CONFLICT DO NOTHING;
+INSERT INTO public.schema_migrations(filename, checksum) VALUES ('57_restart_drawdown_baselines.sql', '08fe01644712ebeafbfd14210a0753b4') ON CONFLICT DO NOTHING;

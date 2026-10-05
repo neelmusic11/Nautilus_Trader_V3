@@ -4,7 +4,7 @@ from __future__ import annotations
 import pathlib
 import subprocess
 
-from tests.test_initdb_replay import fresh_initdb_container
+from tests.test_initdb_replay import IMAGE, _PG_PASSWORD, fresh_initdb_container
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -17,6 +17,22 @@ def _psql_script(container: str, script: str) -> subprocess.CompletedProcess[str
         [
             "docker", "exec", "-i", container,
             "psql", "-v", "ON_ERROR_STOP=1", "-U", "nt_trading_ops", "-d", "nt_trading",
+        ],
+        input=script,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _tcp_psql_script(container: str, script: str) -> subprocess.CompletedProcess[str]:
+    """Connect over TCP from the replacement container network namespace."""
+    return subprocess.run(
+        [
+            "docker", "run", "--rm", "-i", "--network", f"container:{container}",
+            "-e", f"PGPASSWORD={_PG_PASSWORD}", IMAGE,
+            "psql", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+            "-U", "nt_trading_ops", "-d", "nt_trading",
         ],
         input=script,
         text=True,
@@ -111,11 +127,11 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
         VALUES ('provenance-target', 'Provenance target');
         WITH registered_event AS (
           INSERT INTO public.strategy_restart_drawdown_events (
-            id, strategy_id, container_id, restart_source, correlation_id,
+            id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
             requested_at, expires_at, restart_succeeded_at, registered_at,
             registration_marker, state
           ) VALUES (
-            '00000000-0000-0000-0000-000000000057', 'provenance-target', 'exact-container',
+            '00000000-0000-0000-0000-000000000057', 'provenance-target', 'exact-container', '203.0.113.57',
             'auto_remediation', '10000000-0000-0000-0000-000000000057',
             pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
             pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
@@ -135,6 +151,76 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     )
     assert state.returncode == 0, state.stderr
     assert "ACTUATED:none" in state.stdout
+
+    # A socket client reports NULL inet_client_addr() and must not consume a
+    # baseline even after a trusted registration marker is old enough.
+    _must_succeed(
+        fresh_initdb_container,
+        """
+        INSERT INTO public.strategies (id, display_name)
+        VALUES ('network-target', 'Network target');
+        INSERT INTO public.strategy_restart_drawdown_events (
+          id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
+          requested_at, expires_at, restart_succeeded_at, registered_at, registration_marker, state
+        ) VALUES (
+          '00000000-0000-0000-0000-000000000058', 'network-target', 'exact-container', '203.0.113.58',
+          'operator', '10000000-0000-0000-0000-000000000058',
+          pg_catalog.statement_timestamp() - INTERVAL '3 seconds',
+          pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
+          pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
+          pg_catalog.statement_timestamp() - INTERVAL '1 second',
+          '20000000-0000-0000-0000-000000000058', 'ACTUATED'
+        );
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        VALUES ('network-target', 0, 1, 1000, 0, 0);
+        """,
+    )
+    mismatch = _psql_script(
+        fresh_initdb_container,
+        "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
+        "FROM public.strategy_restart_drawdown_events "
+        "WHERE id = '00000000-0000-0000-0000-000000000058';",
+    )
+    assert mismatch.returncode == 0, mismatch.stderr
+    assert "ACTUATED:none" in mismatch.stdout
+
+    # The same trusted lifecycle state establishes only when PostgreSQL sees
+    # the exact expected TCP source address from the container namespace.
+    _must_succeed(
+        fresh_initdb_container,
+        """
+        INSERT INTO public.strategies (id, display_name)
+        VALUES ('tcp-target', 'TCP target');
+        INSERT INTO public.strategy_restart_drawdown_events (
+          id, strategy_id, container_id, expected_client_addr, restart_source, correlation_id,
+          requested_at, expires_at, restart_succeeded_at, registered_at, registration_marker, state
+        ) VALUES (
+          '00000000-0000-0000-0000-000000000059', 'tcp-target', 'exact-container', '127.0.0.1',
+          'operator', '10000000-0000-0000-0000-000000000059',
+          pg_catalog.statement_timestamp() - INTERVAL '3 seconds',
+          pg_catalog.statement_timestamp() + INTERVAL '10 minutes',
+          pg_catalog.statement_timestamp() - INTERVAL '2 seconds',
+          pg_catalog.statement_timestamp() - INTERVAL '1 second',
+          '20000000-0000-0000-0000-000000000059', 'ACTUATED'
+        );
+        """,
+    )
+    established = _tcp_psql_script(
+        fresh_initdb_container,
+        """
+        INSERT INTO public.equity_snapshots (strategy_id, ts, ts_ns, equity, open_pnl, open_positions)
+        VALUES ('tcp-target', 0, 1, 1000, 0, 0);
+        """,
+    )
+    assert established.returncode == 0, established.stdout + established.stderr
+    matching = _psql_script(
+        fresh_initdb_container,
+        "SELECT state || ':' || COALESCE(first_snapshot_id::TEXT, 'none') "
+        "FROM public.strategy_restart_drawdown_events "
+        "WHERE id = '00000000-0000-0000-0000-000000000059';",
+    )
+    assert matching.returncode == 0, matching.stderr
+    assert "ESTABLISHED:" in matching.stdout
 
     _replace_trigger_without_marker(fresh_initdb_container)
     rerun = _psql_script(fresh_initdb_container, MIGRATION.read_text(encoding="utf-8"))

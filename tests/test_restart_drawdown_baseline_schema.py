@@ -22,6 +22,7 @@ def test_restart_baseline_migration_owns_one_typed_event_table() -> None:
         r"\bid\s+UUID\s+PRIMARY KEY",
         r"\bstrategy_id\s+TEXT\s+NOT NULL",
         r"\bcontainer_id\s+TEXT\s+NOT NULL",
+        r"\bexpected_client_addr\s+INET\s+NOT NULL",
         r"\brestart_source\s+TEXT\s+NOT NULL",
         r"\brequested_at\s+TIMESTAMPTZ\s+NOT NULL",
         r"\brestart_succeeded_at\s+TIMESTAMPTZ",
@@ -65,6 +66,8 @@ def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
     assert "pg_catalog.statement_timestamp()" in sql
     assert "NEW.ts_ns" not in sql
     assert "registration_marker IS NULL" in sql
+    assert "pg_catalog.inet_client_addr()" in sql
+    assert "expected_client_addr" in sql
     assert "state = 'ESTABLISHED'" in sql
     assert "first_snapshot_id = NEW.id" in sql
     assert "baseline_equity = NEW.equity::numeric" in sql
