@@ -402,30 +402,6 @@ class NautilusUIClient:
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
-    def _reconcile_equity_peak(
-        self, conn, cfg_initial: Optional[float]
-    ) -> bool:
-        """Return True if config-declared ``initial_equity`` differs from stored.
-
-        When True, the caller must clear ``equity_peak`` and ``peak_seeded_at``
-        so ``report_equity()`` re-seeds the high-water mark from the new
-        baseline (kill-switch grants a grace window while seeded_at is NULL).
-        Returns False when the caller did not supply a truth source or the
-        stored value already matches.
-        """
-        if cfg_initial is None:
-            return False
-        row = conn.execute(
-            "SELECT initial_equity FROM strategies WHERE id = ?",
-            (self.strategy_id,),
-        ).fetchone()
-        if row is None:
-            return True
-        stored = row["initial_equity"]
-        if stored is None:
-            return True
-        return abs(float(stored) - cfg_initial) > 1e-9
-
     def register(self, actor: "Any" = None):
         """
         Call once at strategy startup. Upserts registration row.
@@ -439,22 +415,15 @@ class NautilusUIClient:
         strategy callbacks registered with ``set_command_callback()``
         before this call are preserved.
 
-        Capital truth-source reconciliation (see ``_reconcile_equity_peak``):
-          * If the caller passes ``initial_equity`` (truth source from the
-            strategy config) and it differs from the persisted value,
-            clear ``equity_peak`` / ``peak_seeded_at`` so the next
-            ``report_equity`` re-seeds the high-water mark from the new
-            baseline.
-          * If no ``initial_equity`` is provided, preserve legacy behaviour
-            (existing peak untouched).
+        Registration may refresh config-declared ``initial_equity`` but never
+        clears the persisted lifetime ``equity_peak``. A process/container
+        restart is not authority to erase historical drawdown evidence.
         """
         cfg_initial = float(self.initial_equity) if self.initial_equity is not None else None
         now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (registered_at + last_heartbeat)
         terminal_latch_paused = False
         with self._lock:
             conn = self._conn()
-            config_changed = self._reconcile_equity_peak(conn, cfg_initial)
-
             conn.execute("""
                 INSERT INTO strategies
                     (id, display_name, version, status, mode, venue,
@@ -498,17 +467,6 @@ class NautilusUIClient:
                     (self.strategy_id, self._PAUSED_METADATA_KEY, "1", now),
                 )
 
-            if config_changed:
-                conn.execute(
-                    "UPDATE strategies SET equity_peak = NULL, peak_seeded_at = NULL "
-                    "WHERE id = ?",
-                    (self.strategy_id,),
-                )
-                _log.warning(
-                    f"[SDK] Capital reconciliation for {self.strategy_id}: "
-                    f"config initial_equity={cfg_initial:.2f} — equity_peak reset to NULL. "
-                    f"Next report_equity() will seed the high-water mark. | strategy_id={self.strategy_id} error_code=EQUITY_PEAK_RESET component=NautilusUIClient severity=WARNING"
-                )
             # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
             conn.execute("""
                 INSERT INTO events (category, type, strategy_id, payload)
@@ -700,7 +658,7 @@ class NautilusUIClient:
         equity: float = 0.0,
         open_pnl: float = 0.0,
         open_positions: int = 0,
-        drawdown_pct: float = 0.0,
+        drawdown_pct: Optional[float] = None,
         extra: str = "",
     ):
         """
@@ -713,7 +671,8 @@ class NautilusUIClient:
             equity:          Current total equity
             open_pnl:        Unrealized PnL
             open_positions:  Number of open positions
-            drawdown_pct:    Current drawdown fraction (e.g. -0.05)
+            drawdown_pct:    Optional measured drawdown fraction (e.g. -0.05).
+                             Omitted means unavailable, not zero.
             extra:           Optional info appended to log (e.g. "regime=C")
         """
         now = time.time()
@@ -1280,6 +1239,18 @@ class NautilusUIClient:
                 equity, open_pnl, self.strategy_id,
             )
             return
+        if drawdown_pct is not None:
+            try:
+                drawdown_pct = float(drawdown_pct)
+            except (TypeError, ValueError):
+                drawdown_pct = None
+            if drawdown_pct is not None and not math.isfinite(drawdown_pct):
+                _log.warning(
+                    "report_equity: non-finite drawdown_pct=%r for %s — storing NULL "
+                    "while preserving the valid equity snapshot.",
+                    drawdown_pct, self.strategy_id,
+                )
+                drawdown_pct = None
         now = time.time()
         now_ns = int(now * 1_000_000_000)
         with self._lock:
