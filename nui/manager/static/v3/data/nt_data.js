@@ -63,12 +63,15 @@ window.NTStore = {
   capitalSummary: {
     allocated_capital: 0, capital_available: 0, capital_deployed: 0,
     realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
-    current_capital: 0,
+    current_capital: 0, unknown_pnl_rows: 0,
   },
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT",
     points: [],
-    summary: { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null },
+    summary: {
+      total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null,
+      unknown_pnl_rows: 0, verified: false,
+    },
   },
 
   // ── Regime classifier ─────────────────────────────────────────────────
@@ -264,6 +267,14 @@ window.NTStore = {
   // and only commits if the counter hasn't advanced by the time the response
   // arrives (drops stale responses from slow range switches).
   var _equitySeq = 0;
+  // Live P&L report slices are fetched through one coalesced, versioned path.
+  // SSE events mark data dirty; they never fan out one capital/graph request
+  // each.  A newer request wins over a late 30-second fallback response.
+  var _pnlReportDirty = {capital: false, graph: false};
+  var _pnlReportTimer = null;
+  var _pnlReportInFlight = false;
+  var _pnlReportSequence = 0;
+  var _pnlReportAppliedSequence = {capital: 0, graph: 0};
 
   function hideLoginOverlay() {
     var o = document.getElementById("login-overlay");
@@ -706,6 +717,11 @@ window.NTStore = {
         pnlTodayPct:        0,
         pnlRealisedToday:   0,
         pnlUnrealised:      _num(eq.open_pnl) || 0,
+        pnlNet:             0,
+        pnlNetVerified:     false,
+        pnlVerifiedRealized: 0,
+        unknownPnlRows:     0,
+        pnlCurrency:        "USDT",
         pnl7d:              0,
         pnl7dPct:           0,
         pnlMtd:             0,
@@ -949,6 +965,113 @@ window.NTStore = {
     };
   }
 
+  function _mergeCapitalSummaryIntoStrategies() {
+    var rows = (window.NTData && Array.isArray(NTData._capitalSummaryByStrategy))
+      ? NTData._capitalSummaryByStrategy
+      : [];
+    if (!rows.length || !window.NTStore || !Array.isArray(window.NTStore.strategies)) return;
+    var byId = {};
+    rows.forEach(function (r) {
+      if (!r) return;
+      var sid = r.strategy_id || r.strategy_name;
+      if (sid) byId[String(sid)] = r;
+    });
+    window.NTStore.strategies.forEach(function (s) {
+      var r = byId[String(s.id)] || byId[String(s.code)];
+      if (!r) return;
+      var net = _num(r.net_pnl);
+      var realized = _firstNum(r.verified_realized_pnl, r.realized_pnl);
+      var unrealized = _num(r.unrealized_pnl) || 0;
+      if (net == null && realized != null) net = realized + unrealized;
+      if (net == null) return;
+      s.pnlNet = net;
+      s.pnlNetVerified = realized != null;
+      s.pnlVerifiedRealized = realized != null ? realized : 0;
+      s.pnlUnrealised = unrealized;
+      s.unknownPnlRows = Math.trunc(_num(r.unknown_pnl_rows) || 0);
+      s.pnlCurrency = r.report_currency || r.capital_currency || "USDT";
+    });
+  }
+
+  function _applyCapitalSummary(d) {
+    if (!d) return;
+    var summary = (d && d.summary) || window.NTStore.capitalSummary;
+    if (d.reporting_timezone) summary.reporting_timezone = d.reporting_timezone;
+    if (d.realized_period) summary.realized_period = d.realized_period;
+    if (d.as_of) summary.as_of = d.as_of;
+    window.NTStore.capitalSummary = summary;
+    NTData._capitalSummaryByStrategy = Array.isArray(d && d.strategies) ? d.strategies : [];
+    _mergeCapitalSummaryIntoStrategies();
+    if (window._ntForceUpdate) window._ntForceUpdate();
+  }
+
+  function _applyPortfolioRealizedPnl(d, sequence) {
+    if (!d) return null;
+    if (sequence != null && sequence < _pnlReportAppliedSequence.graph) return null;
+    d.points = Array.isArray(d.points) ? d.points : [];
+    d.points = d.points.map(function (p) {
+      p.unknown_pnl_rows = _num(p.unknown_pnl_rows) || 0;
+      return p;
+    });
+    d.summary = d.summary || {
+      total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null,
+      unknown_pnl_rows: 0, verified: false,
+    };
+    d.summary.unknown_pnl_rows = _num(d.summary.unknown_pnl_rows) || 0;
+    d.summary.verified = !!d.summary.verified;
+    window.NTStore.portfolioPnl = d;
+    if (sequence != null) _pnlReportAppliedSequence.graph = sequence;
+    if (window._ntForceUpdate) window._ntForceUpdate();
+    return d;
+  }
+
+  function _fetchCapitalSummary(sequence) {
+    return apiFetch("/api/v1/reports/capital-summary")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (sequence != null && sequence < _pnlReportAppliedSequence.capital) return null;
+        _applyCapitalSummary(d);
+        if (sequence != null) _pnlReportAppliedSequence.capital = sequence;
+        return d;
+      });
+  }
+
+  function _fetchPortfolioPnl(range, period, sequence) {
+    range = range || "All";
+    period = period || "day";
+    var url = "/api/v1/reports/portfolio-realized-pnl?range=" +
+              encodeURIComponent(range) + "&period=" + encodeURIComponent(period);
+    return apiFetch(url)
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return _applyPortfolioRealizedPnl(d || {}, sequence); });
+  }
+
+  function _schedulePnlReportRefresh(wantGraph) {
+    _pnlReportDirty.capital = true;
+    _pnlReportDirty.graph = _pnlReportDirty.graph || !!wantGraph;
+    if (_pnlReportTimer || _pnlReportInFlight) return;
+    _pnlReportTimer = setTimeout(_runPnlReportRefresh, 1000);
+  }
+
+  function _runPnlReportRefresh() {
+    _pnlReportTimer = null;
+    if (_pnlReportInFlight || !_pnlReportDirty.capital) return Promise.resolve();
+    _pnlReportInFlight = true;
+    var requested = {capital: _pnlReportDirty.capital, graph: _pnlReportDirty.graph};
+    _pnlReportDirty = {capital: false, graph: false};
+    var sequence = ++_pnlReportSequence;
+    return Promise.all([
+      _fetchCapitalSummary(sequence),
+      requested.graph ? _fetchPortfolioPnl("All", "day", sequence) : Promise.resolve(),
+    ]).catch(function (e) {
+      // Leave last valid reporting values visible; a later SSE/full refresh retries.
+      console.warn("[NTData] fast P&L report refresh:", (e && e.message) || e);
+    }).finally(function () {
+      _pnlReportInFlight = false;
+      if (_pnlReportDirty.capital) _schedulePnlReportRefresh(_pnlReportDirty.graph);
+    });
+  }
+
   function _transformSystemHealth(adminHealth) {
     // Backend: {ts, ok, subsystems: {sqlite, pg, pg_upnl, binance_ws, binance_rest, recon}}
     var sub = (adminHealth && adminHealth.subsystems) || {};
@@ -1000,6 +1123,7 @@ window.NTStore = {
   // Merged risk engine limits (risk-status + max-notionals + rate-utilization)
   var _riskLimits   = {};   // sid → {maxNotional, maxPosSize, maxOrdersMin, haltThresh}
   var _riskRateUtil = {};   // sid → {curOrdersMin}
+  var _riskRateRows = [];   // flat rows from /risk/rate-utilization for Health page
 
   // Shared circuit-state mapping — UI contract is {normal|armed|tripped}.
   function _circuitFromState(state) {
@@ -1025,6 +1149,7 @@ window.NTStore = {
         curPosSize:   _num(r.open_positions)    || 0,
         maxOrdersMin: _num(lim.max_orders_min)  || 0,
         curOrdersMin: _num(util.orders_min)     || 0,
+        rateUtil:      util,
         circuit:      _circuitFromState(state),
         haltThresh:   _num(lim.halt_thresh)     || -0.25,
         drawdownPct:  _num(r.drawdown_pct)      || 0,
@@ -1049,7 +1174,49 @@ window.NTStore = {
         detail: String(x.detail || x.reason || ""),
       };
     });
-    return {perStrategy: perStrategy, rejections: rejections};
+    return {perStrategy: perStrategy, rejections: rejections, rateUtilization: _riskRateRows};
+  }
+
+  function _riskRateRowsFromResponse(d) {
+    if (!d) return [];
+    if (Array.isArray(d.utilization)) return d.utilization;
+    if (Array.isArray(d.strategies)) return d.strategies;
+    if (d.strategies && typeof d.strategies === "object") return Object.values(d.strategies || {});
+    return Array.isArray(d) ? d : [];
+  }
+
+  function _applyRiskRateUtilization(d) {
+    _riskRateRows = _riskRateRowsFromResponse(d).map(function (r) {
+      var submit = (r && r.submit) || {};
+      var modify = (r && r.modify) || {};
+      var safety = (r && r.safety_backlog) || {};
+      var sid = r.strategy_id;
+      _riskRateUtil[sid] = {
+        orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || _num(submit.sent_count) || 0,
+        submit_qsize: _num(submit.qsize) || 0,
+        modify_qsize: _num(modify.qsize) || 0,
+        submit_is_limiting: !!submit.is_limiting,
+        modify_is_limiting: !!modify.is_limiting,
+        submit_limit: _num(submit.limit),
+        modify_limit: _num(modify.limit),
+        safety_backlog: safety,
+        max_order_submit_safety_rate: r.max_order_submit_safety_rate,
+      };
+      _riskLimits[sid] = _riskLimits[sid] || {};
+      _riskLimits[sid].max_orders_min = _num(r.max_orders_per_min) || _num(r.max_orders_min) || _num(submit.limit);
+      return {
+        strategy_id: sid,
+        strat: _codeForStrategy(sid),
+        submit: submit,
+        modify: modify,
+        safety_backlog: safety,
+        max_order_submit_safety_rate: r.max_order_submit_safety_rate,
+        ts_calculated: r.ts_calculated,
+      };
+    }).filter(function (r) { return !!r.strategy_id; });
+    if (window.NTStore.riskEngine) {
+      window.NTStore.riskEngine.rateUtilization = _riskRateRows;
+    }
   }
 
   function _transformLocks(locksResp, sid) {
@@ -1157,6 +1324,7 @@ window.NTStore = {
     _dbStats:       {},   // /api/v1/admin/db-stats
     _adapterConfig: {},   // /api/v1/adapter-config
     _portfolioStatsAll: {}, // /api/v1/stats (per-strategy 19+ stat_names)
+    _capitalSummaryByStrategy: [],
     _configMeta:         {},   // sid → {key: {type, runtime_safe, bounds, description}} (INT-009)
     _perStrategyFills:   {},   // sid → fills
     _perStrategyLocks:   {},   // sid → locks
@@ -1446,21 +1614,8 @@ window.NTStore = {
     refreshData: function () { return fetchAllData(); },
     refreshMarketTicker: function () { return fetchMarketTicker(); },
 
-    fetchPortfolioPnl: function (range, period) {
-      range = range || "All";
-      period = period || "day";
-      var url = "/api/v1/reports/portfolio-realized-pnl?range=" +
-                encodeURIComponent(range) + "&period=" + encodeURIComponent(period);
-      return apiFetch(url)
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          var out = d || {};
-          out.points = Array.isArray(out.points) ? out.points : [];
-          out.summary = out.summary || { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null };
-          window.NTStore.portfolioPnl = out;
-          if (window._ntForceUpdate) window._ntForceUpdate();
-          return out;
-        });
+    fetchPortfolioPnl: function (range, period, sequence) {
+      return _fetchPortfolioPnl(range, period, sequence);
     },
 
     fetchTradeJournal: function (params) {
@@ -1869,6 +2024,7 @@ window.NTStore = {
     }, {});
     var preservedKeys = [
       "pnlToday", "pnlTodayPct", "pnlRealisedToday",
+      "pnlNet", "pnlNetVerified", "pnlVerifiedRealized", "unknownPnlRows", "pnlCurrency",
       "pnl7d", "pnl7dPct", "pnlMtd",
       "sharpe", "mdd", "calmar", "trades",
     ];
@@ -1881,6 +2037,7 @@ window.NTStore = {
     });
     window.NTStore.strategies = strategies;
     window.NTStore.positions = positions;
+    _mergeCapitalSummaryIntoStrategies();
     // Summary aggregates
     var aggEq = strategies.reduce(function (a, s) { return a + (s.equity || 0); }, 0);
     // Derive the header PnL aggregates from the per-strategy values (which the
@@ -1919,7 +2076,9 @@ window.NTStore = {
     return Promise.all([
       apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {}; }),
       apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {}; }),
+      apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); }).catch(function () { return {}; }),
     ]).then(function (arr) {
+      _applyRiskRateUtilization(arr[2]);
       window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
       if (window._ntForceUpdate) window._ntForceUpdate();
     }).catch(function () {});
@@ -1927,6 +2086,10 @@ window.NTStore = {
 
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
+    // The 30-second fallback participates in the same response-order guard as
+    // the event-driven path, so an older full fetch cannot overwrite a newer
+    // fast capital/graph refresh.
+    var reportSequence = ++_pnlReportSequence;
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
         .then(_applyPortfolio)
@@ -1959,26 +2122,18 @@ window.NTStore = {
         .then(function (d) { NTData._accountState = d; window.NTStore.account = _transformAccount(d); })
         .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
 
-      apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
-        .then(function (d) {
-          window.NTStore.capitalSummary = (d && d.summary) || window.NTStore.capitalSummary;
-          NTData._capitalSummaryByStrategy = (d && d.strategies) || [];
-        })
+      _fetchCapitalSummary(reportSequence)
         .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
 
-      apiFetch("/api/v1/reports/portfolio-realized-pnl?range=All&period=day").then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!d) return;
-          d.points = Array.isArray(d.points) ? d.points : [];
-          d.summary = d.summary || { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null };
-          window.NTStore.portfolioPnl = d;
-        })
+      _fetchPortfolioPnl("All", "day", reportSequence)
         .catch(function (e) { console.warn("[NTData] portfolio-realized-pnl:", e.message); }),
 
       Promise.all([
         apiFetch("/api/v1/risk-status").then(function (r) { return r.json(); }).catch(function () { return {strategies: []}; }),
         apiFetch("/api/v1/risk/rejections?limit=50").then(function (r) { return r.json(); }).catch(function () { return {rejections: []}; }),
+        apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); }).catch(function () { return {}; }),
       ]).then(function (arr) {
+        _applyRiskRateUtilization(arr[2]);
         window.NTStore.riskEngine = _transformRiskEngine(arr[0], arr[1]);
       }).catch(function (e) { console.warn("[NTData] risk:", e.message); }),
 
@@ -1993,16 +2148,6 @@ window.NTStore = {
               max_positions: _num(r.max_positions) || _num(r.max_pos_size),
               halt_thresh:   _num(r.halt_drawdown) || _num(r.halt_thresh),
             });
-          });
-        }).catch(function () {}),
-
-      apiFetch("/api/v1/risk/rate-utilization").then(function (r) { return r.json(); })
-        .then(function (d) {
-          var rows = (d && (d.utilization || d.strategies)) || (Array.isArray(d) ? d : []);
-          rows.forEach(function (r) {
-            _riskRateUtil[r.strategy_id] = {orders_min: _num(r.orders_per_min) || _num(r.cur_orders_min) || 0};
-            _riskLimits[r.strategy_id] = _riskLimits[r.strategy_id] || {};
-            _riskLimits[r.strategy_id].max_orders_min = _num(r.max_orders_per_min) || _num(r.max_orders_min);
           });
         }).catch(function () {}),
 
@@ -2446,7 +2591,8 @@ window.NTStore = {
                   t: ts,
                   v: _firstNum(x.pnl_abs, x.profit_abs, 0),
                   label: x.date || x.day || x.week || x.month || "",
-                  trade_count: _num(x.trade_count) || 0
+                  trade_count: _num(x.trade_count) || 0,
+                  unknown_pnl_rows: _num(x.unknown_pnl_rows) || 0
                 };
               }).sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
             }).catch(function () {})
@@ -2766,10 +2912,10 @@ window.NTStore = {
     _sseSource.addEventListener("order_event",        function () { _fetchPortfolioSlice(); });
     _sseSource.addEventListener("position_changed",   function () { _fetchPortfolioSlice(); });
     _sseSource.addEventListener("position_adjusted",  function () { _fetchPortfolioSlice(); });
-    _sseSource.addEventListener("trade_update",       function () { _fetchPortfolioSlice(); });
-    _sseSource.addEventListener("trade_entry",        function () { _fetchPortfolioSlice(); });
-    _sseSource.addEventListener("trade_exit",         function () { _fetchPortfolioSlice(); });
-    _sseSource.addEventListener("equity_update",      function () { _fetchPortfolioSlice(); });
+    _sseSource.addEventListener("trade_update",       function () { _fetchPortfolioSlice(); _schedulePnlReportRefresh(false); });
+    _sseSource.addEventListener("trade_entry",        function () { _fetchPortfolioSlice(); _schedulePnlReportRefresh(false); });
+    _sseSource.addEventListener("trade_exit",         function () { _fetchPortfolioSlice(); _schedulePnlReportRefresh(true); });
+    _sseSource.addEventListener("equity_update",      function () { _fetchPortfolioSlice(); _schedulePnlReportRefresh(false); });
 
     // Component state
     _sseSource.addEventListener("component_state", function (e) {
@@ -2855,7 +3001,15 @@ window.NTStore = {
       } catch (_e) {}
     });
     _sseSource.addEventListener("reconciliation_status", function (e) {
-      try { var d = JSON.parse(e.data); NTData._reconStatus[d.strategy_id || "default"] = d; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}
+      try {
+        var d = JSON.parse(e.data);
+        NTData._reconStatus[d.strategy_id || "default"] = d;
+        if ((_num(d.venue_absent_pending_pnl_count) || 0) > 0) {
+          _fetchPortfolioSlice();
+          _schedulePnlReportRefresh(false);
+        }
+        if (window._ntForceUpdate) window._ntForceUpdate();
+      } catch (_e) {}
     });
     _sseSource.addEventListener("recon_order_event", function (e) {
       try { var d = JSON.parse(e.data); NTData._reconOrderEvents = NTData._reconOrderEvents || []; NTData._reconOrderEvents.unshift(d); if (NTData._reconOrderEvents.length > 100) NTData._reconOrderEvents.length = 100; if (window._ntForceUpdate) window._ntForceUpdate(); } catch (_e) {}

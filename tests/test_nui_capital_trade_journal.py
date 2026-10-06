@@ -23,6 +23,30 @@ def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
     assert "live_trades" in src
     assert "Content-Disposition" in src
     assert "text/csv" in src
+    assert '"pnl_currency"' in src
+    assert '"pnl_verified"' in src
+
+
+def test_trade_journal_preserves_unknown_realized_pnl_as_null() -> None:
+    from nui.manager.routers.reports import _adapt_journal_row
+
+    item = _adapt_journal_row(
+        {
+            "id": 1,
+            "strategy_id": "s1",
+            "strategy_name": "Strategy 1",
+            "symbol": "ETH",
+            "status": "closed",
+            "realized_pnl": None,
+            "unrealized_pnl": 0,
+            "pnl_verified": False,
+            "pnl_currency": "USDT",
+        }
+    )
+
+    assert item["realized_pnl"] is None
+    assert item["net_pnl"] is None
+    assert item["pnl_verified"] is False
 
 
 def test_diagnostics_exposes_dedicated_market_ticker() -> None:
@@ -67,15 +91,21 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "ageLabel" in ticker
     assert "stale" in ticker
     assert "source" in ticker
-    assert "Allocated capital" in agg
-    assert "Capital available" in agg
-    assert "Capital deployed" in agg
+    assert "Allocated equity" in agg
+    assert "Deployable capital" in agg
+    assert "Reserved entry capital" in agg
+    assert "open_mark_notional" in agg
+    assert "Net PnL" in agg
+    assert 'data-testid="portfolio-net-pnl-card"' in agg
     assert "7d rolling PnL" in agg
-    assert "Realized PnL" in agg
-    assert "Unrealized PnL" in agg
+    assert "Verified realized PnL" in agg
+    assert "Open unrealized PnL" in agg
+    assert "unknown_pnl_rows" in agg
+    assert "hasNum" in agg
+    assert 'capNum("realized_pnl") ||' not in agg
     assert "allocated_capital" in agg
     assert "capital_available" in agg
-    assert agg.count('className="kpi"') == 7
+    assert agg.count('className="kpi"') == 8
     assert "BTC regime" not in agg
     assert "regimeMain" not in agg
     assert "const allocEquity = NTStore.strategies.reduce((a,s)=>a + (s.equity || s.initEquity || 0), 0);" not in src

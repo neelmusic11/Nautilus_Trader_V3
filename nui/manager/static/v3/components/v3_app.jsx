@@ -583,11 +583,19 @@ function MarketTickerBillboard(){
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
   const cap = NTStore.capitalSummary || {};
-  const capNum = (k) => Number(cap[k]) || 0;
-  const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
-  const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
-  const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
-  const netPnl = capNum("net_pnl") || (real + unreal);
+  const hasNum = (obj, k) => obj && obj[k] !== null && obj[k] !== undefined && Number.isFinite(Number(obj[k]));
+  const capValue = (k) => hasNum(cap, k) ? Number(cap[k]) : null;
+  const capNum = (k, fallback=0) => {
+    const v = capValue(k);
+    return v === null ? fallback : v;
+  };
+  const unreal = capValue("unrealized_pnl") !== null ? capNum("unrealized_pnl") : NTStore.strategies.reduce((a,s)=>a+(Number(s.pnlUnrealised)||0),0);
+  const real = capValue("verified_realized_pnl") !== null
+    ? capNum("verified_realized_pnl")
+    : (capValue("realized_pnl") !== null ? capNum("realized_pnl") : NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0));
+  const pnl7d = capValue("pnl_7d") !== null ? capNum("pnl_7d") : agg.aggPnl7d;
+  const netPnl = capValue("net_pnl") !== null ? capNum("net_pnl") : (real + unreal);
+  const unknownPnlRows = Math.trunc(capNum("unknown_pnl_rows", 0));
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -596,7 +604,7 @@ function AggKpi({compact=false}){
   // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
-  const allocatedCapital = capNum("allocated_capital") || NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0);
+  const allocatedCapital = capValue("allocated_capital") !== null ? capNum("allocated_capital") : NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0);
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -608,9 +616,13 @@ function AggKpi({compact=false}){
     const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
-  let allocUsed = capNum("capital_deployed");
-  let allocFree = capNum("capital_available");
-  if (!allocUsed && !allocFree) {
+  let allocUsed = capValue("open_reserved_entry_capital") !== null
+    ? capNum("open_reserved_entry_capital")
+    : (capValue("capital_deployed") !== null ? capNum("capital_deployed") : null);
+  let allocFree = capValue("capital_available");
+  if (allocUsed === null && allocFree === null) {
+    allocUsed = 0;
+    allocFree = 0;
     NTStore.strategies.forEach(s => {
       const slice = s.initEquity || 0;
       const used  = usedByStrat[s.code] || 0;
@@ -618,6 +630,9 @@ function AggKpi({compact=false}){
       allocFree += Math.max(0, slice - used);
     });
   }
+  allocUsed = allocUsed || 0;
+  allocFree = allocFree || 0;
+  const openMarkedNotional = capValue("open_mark_notional") !== null ? capNum("open_mark_notional") : allocUsed;
   // Wallet truth deduplicated by account_source — kept as a sub-line for
   // per-account margin ratio context (futures uses leveraged margin so
   // wallet's "used" is far smaller than position notional).
@@ -640,36 +655,37 @@ function AggKpi({compact=false}){
     : "Wallet truth not yet published — waiting on first heartbeat";
   return (<>
     <MarketTickerBillboard/>
-    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns:"repeat(7, minmax(118px, 1fr))",overflowX:"auto"}} aria-live="polite" aria-atomic="false">
+    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns:"repeat(8, minmax(118px, 1fr))",overflowX:"auto"}} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
           by exactly the over-leveraged amount. Surface that delta as an
           OVER-LEVERAGED badge on the In Positions tile so the operator
           sees the breach instead of just a math inconsistency. */}
       {(() => {
-        const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
+        const overLeveraged = Math.max(0, openMarkedNotional - allocatedCapital);
         return (<>
+          <div className="kpi" data-testid="portfolio-net-pnl-card" title={"Portfolio net PnL = verified realized PnL plus open unrealized PnL. Unknown realized rows are excluded from verified realized PnL."}><div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>Net PnL{unknownPnlRows > 0 && <span className="chip warn" title={"Closed rows with missing or unconverted realized PnL are excluded from the realized part of net PnL."}>{unknownPnlRows} unknown</span>}</div><div className="k-v tnum" style={{color:netPnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(netPnl)}</div><div className="k-s">realized {$fmt.signedUsd(real)} · open {$fmt.signedUsd(unreal)}</div></div>
           {/* INT-019: Portfolio cards show ALLOCATED capital (per-strategy
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
           <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
-          <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
+          <div className="kpi" title={"Realized-only strategy capital available for new entries. Open unrealized PnL is excluded."}><div className="k-l">Deployable capital</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · realized only</div></div>
+          <div className="kpi" title={"Reserved entry capital: capital committed at entry for open positions. Marked notional is shown underneath."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
-              Capital deployed
+              Reserved entry capital
               {overLeveraged > 0 && <span className="chip neg" style={{fontSize:9,padding:"1px 5px",letterSpacing:"0.04em"}}
-                title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.`}
+                title={`Open marked notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. Entry-reserved capital still drives deployable capital.`}
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
             </div>
             <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
-            <div className="k-s">{allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
+            <div className="k-s">marked {$fmt.usd(openMarkedNotional,0)}</div>
           </div>
         </>);
       })()}
       <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
-      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">closed trades · net {$fmt.signedUsd(netPnl)}</div></div>
-      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes this value."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
+      <div className="kpi" title={"Verified realized PnL from closed live_trades in the report currency. Unknown rows are excluded from this number."}><div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>Verified realized PnL{unknownPnlRows > 0 && <span className="chip warn" title={"Closed rows with missing or unconverted realized PnL are excluded from verified totals."}>{unknownPnlRows} PnL unknown</span>}</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">closed trades · net {$fmt.signedUsd(netPnl)}</div></div>
+      <div className="kpi" title={"Open unrealized PnL from open live_trades or NT core marks. This is display-only and excluded from deployable capital."}><div className="k-l">Open unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"} · display only</div></div>
       {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
           when we have venue wallet data; otherwise we'd be showing a metric
           derived from allocated capital that the operator might confuse
@@ -740,6 +756,48 @@ function PortfolioPnlChart({points, w=920, h=300}){
   );
 }
 
+function StrategyNetPnlBars({rows, w=920}){
+  const clean = (rows || [])
+    .filter(r => r && r.strategy_id)
+    .map(r => ({
+      id: String(r.strategy_id),
+      name: String(r.strategy_name || r.strategy_id),
+      realized: Number(r.verified_realized_pnl ?? r.realized_pnl ?? 0) || 0,
+      open: Number(r.unrealized_pnl) || 0,
+      net: Number(r.net_pnl) || 0,
+      unknown: Math.trunc(Number(r.unknown_pnl_rows) || 0),
+    }))
+    .sort((a,b) => Math.abs(b.net) - Math.abs(a.net));
+  if (!clean.length) {
+    return <div className="dim" style={{padding:18,textAlign:"center",fontFamily:"var(--font-mono)",fontSize:12}}>No strategy net PnL rows available.</div>;
+  }
+  const h = Math.max(190, 44 + clean.length * 34);
+  const padL = 210, padR = 96, padT = 24, rowH = 34;
+  const iw = Math.max(120, w - padL - padR);
+  const axisX = padL + iw / 2;
+  const maxAbs = Math.max(1, ...clean.map(r => Math.abs(r.net)));
+  const scale = v => axisX + (v / maxAbs) * (iw / 2);
+  return (
+    <svg data-testid="strategy-net-pnl-bars" width={w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{display:"block",width:"100%",height:h,overflow:"visible"}}>
+      <line x1={axisX} x2={axisX} y1={padT-8} y2={padT + clean.length * rowH + 4} stroke="var(--line-2)" strokeWidth="1"/>
+      {clean.map((r,i)=>{
+        const y = padT + i * rowH + 8;
+        const end = scale(r.net);
+        const x = Math.min(axisX, end);
+        const width = Math.max(2, Math.abs(end - axisX));
+        return (
+          <g key={r.id}>
+            <text x={padL-12} y={y+5} textAnchor="end" style={{fontSize:11,fontFamily:"var(--font-mono)",fill:"var(--text-2)"}}>{r.name}</text>
+            <rect x={x} y={y-8} width={width} height="16" rx="2" fill={r.net>=0?"var(--pos)":"var(--neg)"} opacity="0.65"/>
+            <text x={r.net>=0 ? end+8 : end-8} y={y+5} textAnchor={r.net>=0?"start":"end"} style={{fontSize:11,fontFamily:"var(--font-mono)",fill:r.net>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(r.net)}</text>
+            <text x={padL + iw + 16} y={y+5} style={{fontSize:10,fontFamily:"var(--font-mono)",fill:"var(--text-3)"}}>R {$fmt.signedUsd(r.realized)} · O {$fmt.signedUsd(r.open)}{r.unknown ? ` · ${r.unknown} unknown` : ""}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 function PortfolioPnlPage({setRoute}){
   const [range,setRange] = useState("All");
   const [period,setPeriod] = useState("day");
@@ -757,7 +815,18 @@ function PortfolioPnlPage({setRoute}){
   const pnl = NTStore.portfolioPnl || {};
   const points = Array.isArray(pnl.points) ? pnl.points : [];
   const summary = pnl.summary || {};
+  const cap = NTStore.capitalSummary || {};
+  const reportingTimezone = pnl.reporting_timezone || cap.reporting_timezone || "Asia/Dubai";
+  const hasCap = k => cap && cap[k] !== null && cap[k] !== undefined && Number.isFinite(Number(cap[k]));
+  const capNum = (k, fallback=0) => hasCap(k) ? Number(cap[k]) : fallback;
+  const capitalRows = (window.NTData && Array.isArray(NTData._capitalSummaryByStrategy)) ? NTData._capitalSummaryByStrategy : [];
+  const rowSum = k => capitalRows.reduce((a,r)=>a+(Number(r && r[k])||0),0);
+  const portfolioRealized = hasCap("verified_realized_pnl") ? capNum("verified_realized_pnl") : capNum("realized_pnl", rowSum("realized_pnl"));
+  const portfolioOpen = capNum("unrealized_pnl", rowSum("unrealized_pnl"));
+  const portfolioNet = capNum("net_pnl", rowSum("net_pnl"));
+  const capitalUnknownRows = Math.trunc(capNum("unknown_pnl_rows", rowSum("unknown_pnl_rows")));
   const total = Number(summary.total_realized_pnl) || 0;
+  const unknownPnlRows = Math.trunc(Number(summary.unknown_pnl_rows) || 0);
   const wins = points.filter(p => (Number(p.pnl)||0) > 0).length;
   const losses = points.filter(p => (Number(p.pnl)||0) < 0).length;
   const trades = points.reduce((a,p)=>a + (Number(p.trade_count)||0), 0);
@@ -766,6 +835,7 @@ function PortfolioPnlPage({setRoute}){
       <div>
         <div className="page-crumb"><a onClick={()=>setRoute("portfolio")}>Portfolio</a> · PnL</div>
         <div className="page-title">Portfolio realized PnL</div>
+        <div className="page-sub">Calendar ranges use {reportingTimezone}</div>
       </div>
       <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         <div className="view-seg">
@@ -777,17 +847,48 @@ function PortfolioPnlPage({setRoute}){
         <button className="ibtn" disabled={loading} onClick={()=>NTBus.fetchPortfolioPnl(range, period)}>{loading?"...":"Refresh"}</button>
       </div>
     </div>
-    <div className="kpi-strip compact" style={{gridTemplateColumns:"repeat(4, minmax(150px, 1fr))",marginBottom:16}}>
-      <div className="kpi"><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:total>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(total,0)}</div><div className="k-s">closed/reconciled trades</div></div>
-      <div className="kpi"><div className="k-l">Buckets</div><div className="k-v tnum">{points.length}</div><div className="k-s">{period} · {range}</div></div>
+    <div className="kpi-strip compact" data-testid="portfolio-pnl-page-net-summary" style={{gridTemplateColumns:"repeat(6, minmax(150px, 1fr))",marginBottom:16}}>
+      <div className="kpi"><div className="k-l">Portfolio net PnL</div><div className="k-v tnum" style={{color:portfolioNet>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(portfolioNet)}</div><div className="k-s">realized {$fmt.signedUsd(portfolioRealized)} · open {$fmt.signedUsd(portfolioOpen)}</div></div>
+      <div className="kpi"><div className="k-l">Verified realized PnL</div><div className="k-v tnum" style={{color:portfolioRealized>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(portfolioRealized)}</div><div className="k-s">{capitalUnknownRows} unknown rows excluded</div></div>
+      <div className="kpi"><div className="k-l">Graph realized PnL</div><div className="k-v tnum" style={{color:total>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(total,0)}</div><div className="k-s">selected range · closed trades · {reportingTimezone}</div></div>
+      <div className="kpi"><div className="k-l">Buckets</div><div className="k-v tnum">{points.length}</div><div className="k-s">{period} · {range} · {reportingTimezone}</div></div>
       <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{trades}</div><div className="k-s">realized rows counted</div></div>
       <div className="kpi"><div className="k-l">Bucket split</div><div className="k-v tnum"><span style={{color:"var(--pos)"}}>{wins}</span><span className="dim"> / </span><span style={{color:"var(--neg)"}}>{losses}</span></div><div className="k-s">positive / negative</div></div>
     </div>
+    <div className="sect">Algo net PnL</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16,marginBottom:16}}>
+      <StrategyNetPnlBars rows={capitalRows}/>
+      <div style={{overflow:"auto",marginTop:12}}>
+        <table className="row-tbl" data-testid="strategy-net-pnl-table">
+          <thead><tr><th>Algo</th><th className="r">Net PnL</th><th className="r">Verified realized</th><th className="r">Open PnL</th><th className="r">Unknown</th></tr></thead>
+          <tbody>
+            {capitalRows.map(r => {
+              const net = Number(r.net_pnl) || 0;
+              const realized = Number(r.verified_realized_pnl ?? r.realized_pnl ?? 0) || 0;
+              const open = Number(r.unrealized_pnl) || 0;
+              const unknown = Math.trunc(Number(r.unknown_pnl_rows) || 0);
+              return (
+                <tr key={r.strategy_id}>
+                  <td><div style={{fontWeight:500}}>{r.strategy_name || r.strategy_id}</div><div className="mono dim" style={{fontSize:11}}>{r.strategy_id}</div></td>
+                  <td className="r mono tnum" style={{color:net>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(net)}</td>
+                  <td className="r mono tnum" style={{color:realized>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(realized)}</td>
+                  <td className="r mono tnum" style={{color:open>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(open)}</td>
+                  <td className="r mono" style={{color:unknown>0?"var(--warn)":"var(--text-3)"}}>{unknown}</td>
+                </tr>
+              );
+            })}
+            {capitalRows.length===0 && <tr><td colSpan="5" style={{padding:22,textAlign:"center",color:"var(--text-3)"}}>No algo-level capital summary rows loaded yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div className="sect">Realized PnL graph</div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16,color:total>=0?"var(--pos)":"var(--neg)"}}>
       <PortfolioPnlChart points={points}/>
       <div className="dim" style={{fontSize:11,marginTop:8,fontFamily:"var(--font-mono)",display:"flex",gap:14,flexWrap:"wrap"}}>
         <span>realized only</span>
         <span>{pnl.currency || "USDT"}</span>
+        <span>Unknown PnL rows: {unknownPnlRows} excluded</span>
         <span>first {summary.first_ts ? new Date(summary.first_ts*1000).toISOString().slice(0,10) : "—"}</span>
         <span>last {summary.last_ts ? new Date(summary.last_ts*1000).toISOString().slice(0,10) : "—"}</span>
       </div>
@@ -1258,10 +1359,21 @@ function StrategyLogsTab({s}){
 
 function StrategyKpi({s, view}){
   const compact = view==="compact";
+  const strategyNetFromSummary = Number(s.pnlNet);
+  const hasVerifiedRealized = s.pnlNetVerified && Number.isFinite(Number(s.pnlVerifiedRealized));
+  const strategyRealizedPnl = hasVerifiedRealized
+    ? Number(s.pnlVerifiedRealized)
+    : (Number.isFinite(Number(s.pnlNet)) ? Number(s.pnlNet) : (Number(s.pnlRealisedToday)||0));
+  const strategyOpenPnl = Number.isFinite(strategyNetFromSummary) && hasVerifiedRealized
+    ? strategyNetFromSummary - strategyRealizedPnl
+    : (Number.isFinite(Number(s.pnlUnrealised)) ? Number(s.pnlUnrealised) : 0);
+  const strategyNetPnl = Number.isFinite(strategyNetFromSummary) ? strategyNetFromSummary : (strategyRealizedPnl + strategyOpenPnl);
+  const strategyUnknownPnlRows = Math.trunc(Number(s.unknownPnlRows) || 0);
   return (
-    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns: compact? "repeat(5, 1fr)" : "repeat(6, 1fr)"}}>
+    <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns: compact? "repeat(6, minmax(130px, 1fr))" : "repeat(7, minmax(130px, 1fr))"}}>
       <div className="kpi"><div className="k-l">Equity</div><div className="k-v tnum">{$fmt.usd(s.equity,0)}</div><div className="k-s">live + open uPnL</div></div>
       <div className="kpi"><div className="k-l">PnL today</div><div className="k-v tnum" style={{color:s.pnlToday>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnlToday)}</div><div className="k-s">realised {$fmt.signedUsd(s.pnlRealisedToday)} · unreal {$fmt.signedUsd(s.pnlUnrealised)}</div></div>
+      <div className="kpi" data-testid="strategy-net-pnl-card" title={"Strategy net PnL = verified realized PnL plus open unrealized PnL for this strategy. Unknown realized rows are excluded from the verified realized leg."}><div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>Strategy net PnL{strategyUnknownPnlRows > 0 && <span className="chip warn" title={"Closed rows with missing or unconverted realized PnL are excluded from verified totals."}>{strategyUnknownPnlRows} unknown</span>}</div><div className="k-v tnum" style={{color:strategyNetPnl>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(strategyNetPnl)}</div><div className="k-s">verified realized {$fmt.signedUsd(strategyRealizedPnl)} · open {$fmt.signedUsd(strategyOpenPnl)}</div></div>
       <div className="kpi"><div className="k-l">PnL 7d</div><div className="k-v tnum" style={{color:s.pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(s.pnl7d,0)}</div><div className="k-s">{$fmt.pct(s.pnl7dPct)}</div></div>
       <div className="kpi">{(() => {
         const stratPos = (NTStore.positions || []).filter(p => p.strat === s.code);
@@ -2376,7 +2488,8 @@ function TradeJournalTable({defaultStrat}={}){
           {rows.map((t,i)=>{
             const when = t.exit_time || t.entry_time;
             const exitOrLtp = Number(t.exit_price || t.current_price || 0);
-            const real = Number(t.realized_pnl) || 0;
+            const realKnown = t.realized_pnl != null && Number.isFinite(Number(t.realized_pnl));
+            const real = realKnown ? Number(t.realized_pnl) : 0;
             const unreal = Number(t.unrealized_pnl) || 0;
             return (
               <tr key={(t.id || i)+"-"+(t.status || "")}>
@@ -2389,7 +2502,7 @@ function TradeJournalTable({defaultStrat}={}){
                 <td className="r mono">{$fmt.qty(exitOrLtp)}</td>
                 <td className="r mono">{$fmt.qty(Number(t.qty)||0)}</td>
                 <td className="r mono">{$fmt.usd(Number(t.capital_deployed)||0,0)}</td>
-                <td className="r mono" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real,2)}</td>
+                <td className="r mono" style={{color:realKnown?(real>=0?"var(--pos)":"var(--neg)"):"var(--warn)"}}>{realKnown?$fmt.signedUsd(real,2):"UNKNOWN"}</td>
                 <td className="r mono" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal,2)}</td>
                 <td className="dim" style={{fontSize:11,maxWidth:260,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}} title={t.reason || t.entry_tag || ""}>{t.reason || t.entry_tag || "—"}</td>
               </tr>
@@ -2468,6 +2581,7 @@ function HealthPage({onAction}){
   const recoveryOp = recoveryStore.activeOp;
   const recoveryBusy = recoveryOp && (recoveryOp.status === "queued" || recoveryOp.status === "running");
   const recoveryStatusCls = (st) => st === "completed" ? "pos" : st === "partial_failed" ? "warn" : st === "failed" ? "neg" : "info";
+  const rateRows = (re && re.rateUtilization) || [];
   const recoveryRun = (opts) => onAction(Object.assign({}, opts, {
     effects: opts.effects || ["Backend validates the fixed action id", "Mutating actions take a Redis lease", "Status and sanitized logs stay visible below"],
   }));
@@ -2604,6 +2718,37 @@ function HealthPage({onAction}){
         )}
       </div>
     )}
+
+    <div className="sect">Risk engine · rate utilization</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>Strategy</th><th>Limiter</th><th className="r">Submit queue</th><th className="r">Modify queue</th><th>Safety backlog</th><th>Safety lane</th>
+        </tr></thead>
+        <tbody>
+          {rateRows.map((row,i)=>{
+            const submit = row.submit || {};
+            const modify = row.modify || {};
+            const safety = row.safety_backlog || {};
+            const limiting = !!(submit.is_limiting || modify.is_limiting);
+            const backlogTxt = safety.max_threshold != null
+              ? ((safety.warning_threshold ?? "—")+" / "+(safety.critical_threshold ?? "—")+" / "+safety.max_threshold)
+              : "—";
+            return (
+              <tr key={row.strategy_id || i}>
+                <td className="mono" style={{fontWeight:500}}>{row.strat || row.strategy_id}</td>
+                <td><span className={"chip "+(limiting?"warn":"pos")} style={{fontSize:10}}>{limiting ? "LIMITING" : "READY"}</span></td>
+                <td className="r mono">{submit.qsize ?? "—"}<span className="dim" style={{fontSize:11}}> / {submit.limit ?? "—"}</span></td>
+                <td className="r mono">{modify.qsize ?? "—"}<span className="dim" style={{fontSize:11}}> / {modify.limit ?? "—"}</span></td>
+                <td className="mono dim" style={{fontSize:11}}>{backlogTxt}</td>
+                <td className="mono dim" style={{fontSize:11}}>{row.max_order_submit_safety_rate || "—"}</td>
+              </tr>
+            );
+          })}
+          {rateRows.length===0 && <tr><td colSpan="6" style={{padding:22,textAlign:"center",color:"var(--text-3)"}}>No RiskEngine rate utilization telemetry has been published yet.</td></tr>}
+        </tbody>
+      </table>
+    </div>
 
     <div className="sect">Risk engine · per-strategy limits</div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>

@@ -33,11 +33,14 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo
 
 import psycopg2
 import psycopg2.extras
 
 log = logging.getLogger(__name__)
+REPORTING_TIMEZONE = "Asia/Dubai"
+_REPORTING_TZ = ZoneInfo(REPORTING_TIMEZONE)
 
 # ── Paths / config ───────────────────────────────────────────────────────────
 
@@ -125,6 +128,24 @@ def _pg(connect_timeout: int = 5, statement_timeout_ms: int = 10_000) -> Iterato
 
 def _dict_cursor(conn: psycopg2.extensions.connection):
     return conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+
+
+def _to_float(value: Any) -> float:
+    try:
+        if value is None:
+            return 0.0
+        return float(value)
+    except Exception:
+        return 0.0
+
+
+def _to_int(value: Any) -> int:
+    try:
+        if value is None:
+            return 0
+        return int(value)
+    except Exception:
+        return 0
 
 
 # ── Strategy name resolution (cached) ────────────────────────────────────────
@@ -420,7 +441,10 @@ def get_nui_capital_state(**_legacy) -> dict[str, dict]:
                       s.peak_seeded_at,
                       (SELECT equity FROM equity_snapshots
                        WHERE strategy_id = s.id
-                       ORDER BY id DESC LIMIT 1) AS equity
+                       ORDER BY id DESC LIMIT 1) AS equity,
+                      (SELECT open_pnl FROM equity_snapshots
+                       WHERE strategy_id = s.id
+                       ORDER BY id DESC LIMIT 1) AS open_pnl
                     FROM strategies s
                     """
                 )
@@ -434,8 +458,11 @@ def get_nui_capital_state(**_legacy) -> dict[str, dict]:
                     # after the column flips. Drawdown is a ratio/threshold, not a summed
                     # money value, so a float boundary is the correct (and existing) design.
                     eq = r["equity"]
+                    op = r["open_pnl"]
                     pk = r["equity_peak"]
                     ie = r["initial_equity"]
+                    eq_f = round(float(eq), 2) if eq is not None else 0.0
+                    op_f = float(op) if op is not None else 0.0
                     # T-P2-05: peak_seeded_at is timestamptz post-migration 005 →
                     # psycopg2 returns a tz-aware datetime. The kill-switch drawdown
                     # daemon (kill_switch_daemon.py:529 grace window) does float epoch
@@ -445,7 +472,9 @@ def get_nui_capital_state(**_legacy) -> dict[str, dict]:
                     # the same pattern used for the money columns above.
                     sa = r["peak_seeded_at"]
                     out[r["id"]] = {
-                        "equity":         round(float(eq), 2) if eq is not None else 0.0,
+                        "equity":         eq_f,
+                        "open_pnl":       op_f,
+                        "realized_equity": eq_f - op_f,
                         "peak":           float(pk) if pk is not None else None,
                         "initial_equity": float(ie) if ie is not None else None,
                         # hasattr guard (mirror the sibling readers) so this SAFETY-path
@@ -626,18 +655,182 @@ def get_realized_pnl_today_usdt(**_legacy) -> dict[str, tuple[float, int, int]]:
 
 
 def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
-    """Operator-facing strategy PnL statement in absolute USDT.
+    """Backward-compatible alias for the verified Telegram period statement."""
+    return get_verified_pnl_statement(days=days)
 
-    Unlike ``get_pnl_today`` this is not a summed fractional-return display.
-    It is the Telegram/NUI money statement boundary: verified realized USDT,
-    currently known open uPnL, known net, and data-quality counts.
+
+def _dubai_reporting_range(
+    days: int,
+    now: datetime.datetime | None = None,
+) -> tuple[datetime.datetime, datetime.datetime, str]:
+    """Return inclusive-start/exclusive-end Dubai-local calendar boundaries."""
+    days_i = max(1, int(days or 1))
+    now = (now or datetime.datetime.now(_REPORTING_TZ)).astimezone(_REPORTING_TZ)
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0) + datetime.timedelta(days=1)
+    start = end - datetime.timedelta(days=days_i)
+    label = (
+        f"Today ({REPORTING_TIMEZONE})"
+        if days_i == 1
+        else f"Last {days_i} days ({REPORTING_TIMEZONE})"
+    )
+    return start, end, label
+
+
+def get_verified_pnl_statement(days: int = 1, report_currency: str = "USDT") -> dict[str, dict]:
+    """One verified-realized-P&L primitive for `/pnl` and `/pnl N`.
+
+    This deliberately queries the canonical ``verified_realized_pnl()`` SQL
+    relation for a Dubai-local period. Current open P&L is read separately from
+    the latest equity snapshot, so its combination is never presented as a
+    period return. Unknown closes remain counts, never a fabricated zero.
     """
-    if _trades_available():
-        try:
-            return pg_live_trades.get_pnl_statement_all(days=int(days or 1))
-        except Exception as exc:
-            log.warning(f"[queries] PG pnl_statement failed: {exc}")
-    return {}
+    start, end, label = _dubai_reporting_range(days)
+    currency = str(report_currency or "USDT").upper()
+    out: dict[str, dict] = {}
+    sql = """
+        WITH verified AS (
+            SELECT
+                strategy_id,
+                exit_ts,
+                verified_realized_pnl(
+                    %(currency)s, pnl_currency, pnl_usdt_num, pnl_usdt,
+                    entry_price_num, entry_price, exit_price_num, exit_price,
+                    qty_num, qty, fee_usdt_num, fee_usdt, direction, pos_dir
+                ) AS realized_pnl
+            FROM live_trades
+            WHERE status IN ('closed', 'reconciled_closed')
+              AND exit_ts >= %(range_start)s
+              AND exit_ts < %(range_end)s
+        ), period_realized AS (
+            SELECT
+                strategy_id,
+                COALESCE(SUM(realized_pnl), 0) AS realized_pnl_usdt,
+                COUNT(*) FILTER (WHERE realized_pnl IS NOT NULL) AS closed_verified_count,
+                COUNT(*) FILTER (WHERE realized_pnl IS NULL) AS closed_unknown_count,
+                COUNT(*) AS closed_total_count
+            FROM verified
+            GROUP BY strategy_id
+        ), latest_equity AS (
+            SELECT DISTINCT ON (strategy_id)
+                strategy_id, open_pnl, ts
+            FROM equity_snapshots
+            ORDER BY strategy_id, id DESC
+        ), open_rows AS (
+            SELECT
+                strategy_id,
+                COUNT(*) AS open_count,
+                COUNT(*) FILTER (
+                    WHERE current_price IS NOT NULL
+                      AND COALESCE(upnl_usdt_num, upnl_usdt::numeric) IS NOT NULL
+                ) AS open_priced_count,
+                COUNT(*) FILTER (
+                    WHERE current_price IS NULL
+                       OR COALESCE(upnl_usdt_num, upnl_usdt::numeric) IS NULL
+                ) AS open_unpriced_count,
+                COALESCE(SUM(COALESCE(upnl_usdt_num, upnl_usdt::numeric)), 0) AS fallback_open_pnl
+            FROM live_trades
+            WHERE status = 'open'
+            GROUP BY strategy_id
+        )
+        SELECT
+            s.id AS strategy_id,
+            COALESCE(p.realized_pnl_usdt, 0) AS realized_pnl_usdt,
+            COALESCE(p.closed_verified_count, 0) AS closed_verified_count,
+            COALESCE(p.closed_unknown_count, 0) AS closed_unknown_count,
+            COALESCE(p.closed_total_count, 0) AS closed_total_count,
+            COALESCE(o.open_count, 0) AS open_count,
+            COALESCE(o.open_priced_count, 0) AS open_priced_count,
+            COALESCE(o.open_unpriced_count, 0) AS open_unpriced_count,
+            COALESCE(e.open_pnl, o.fallback_open_pnl, 0) AS open_upnl_usdt,
+            e.ts AS open_pnl_as_of
+        FROM strategies s
+        LEFT JOIN period_realized p ON p.strategy_id = s.id
+        LEFT JOIN open_rows o ON o.strategy_id = s.id
+        LEFT JOIN latest_equity e ON e.strategy_id = s.id
+        WHERE p.strategy_id IS NOT NULL OR o.strategy_id IS NOT NULL
+        ORDER BY s.id
+    """
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute(sql, {
+                    "currency": currency,
+                    "range_start": start,
+                    "range_end": end,
+                })
+                for row in cur.fetchall():
+                    sid = row.get("strategy_id")
+                    if not sid:
+                        continue
+                    realized = _to_float(row.get("realized_pnl_usdt"))
+                    open_pnl = _to_float(row.get("open_upnl_usdt"))
+                    out[str(sid)] = {
+                        "realized_pnl_usdt": realized,
+                        "open_upnl_usdt": open_pnl,
+                        "known_combined_pnl_usdt": realized + open_pnl,
+                        "closed_verified_count": _to_int(row.get("closed_verified_count")),
+                        "closed_unknown_count": _to_int(row.get("closed_unknown_count")),
+                        "closed_total_count": _to_int(row.get("closed_total_count")),
+                        "open_count": _to_int(row.get("open_count")),
+                        "open_priced_count": _to_int(row.get("open_priced_count")),
+                        "open_unpriced_count": _to_int(row.get("open_unpriced_count")),
+                        "open_pnl_as_of": row.get("open_pnl_as_of"),
+                        "period_label": label,
+                        "reporting_timezone": REPORTING_TIMEZONE,
+                        "range_start": start,
+                        "range_end": end,
+                        "report_currency": currency,
+                    }
+    except Exception as exc:
+        log.warning(f"[queries] verified PnL statement failed: {exc}")
+    return out
+
+
+def get_capital_pnl_statement(report_currency: str = "USDT", **_legacy) -> dict[str, dict]:
+    """Canonical operator-facing capital/PnL statement.
+
+    This deliberately reads the same DB function used by NUI's
+    /reports/capital-summary endpoint. Telegram must not maintain its own
+    realized/open/net formula; the database projection is the single display
+    owner for current capital and PnL.
+    """
+    out: dict[str, dict] = {}
+    currency = str(report_currency or "USDT").upper()
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute(
+                    "SELECT * FROM strategy_capital_pnl_summary(%s, %s::date)",
+                    (currency, None),
+                )
+                for r in cur.fetchall():
+                    sid = r["strategy_id"]
+                    if not sid:
+                        continue
+                    realized = _to_float(r.get("realized_pnl"))
+                    upnl = _to_float(r.get("unrealized_pnl"))
+                    out[sid] = {
+                        "realized_pnl_usdt": realized,
+                        "open_upnl_usdt": upnl,
+                        "known_net_pnl_usdt": _to_float(r.get("net_pnl")),
+                        "closed_verified_count": _to_int(r.get("closed_verified_count")),
+                        "closed_unknown_count": _to_int(r.get("closed_unknown_count")),
+                        "closed_total_count": _to_int(r.get("closed_total_count")),
+                        "open_count": _to_int(r.get("open_count")),
+                        "open_priced_count": _to_int(r.get("open_priced_count")),
+                        "open_unpriced_count": _to_int(r.get("open_unpriced_count")),
+                        "allocated_capital": _to_float(r.get("allocated_capital")),
+                        "capital_available": _to_float(r.get("capital_available")),
+                        "capital_deployed": _to_float(r.get("capital_deployed")),
+                        "open_mark_notional": _to_float(r.get("open_mark_notional")),
+                        "realized_capital": _to_float(r.get("realized_capital")),
+                        "marked_equity": _to_float(r.get("marked_equity")),
+                        "accounting_source": r.get("accounting_source"),
+                        "report_currency": r.get("report_currency") or currency,
+                    }
+    except Exception as exc:
+        log.warning(f"[queries] shared capital_pnl_statement failed: {exc}")
+    return out
 
 
 def get_pnl_ndays(n: int, **_legacy) -> dict[str, dict[str, float]]:

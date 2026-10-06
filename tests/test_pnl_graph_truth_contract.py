@@ -86,13 +86,26 @@ def test_portfolio_sparkline_uses_same_realized_equity_history_as_strategy_chart
 
 def test_realized_period_queries_use_numeric_primary_closed_states():
     src = PG_TRADES.read_text()
-    derived = src[src.index("_DERIVED_PNL_SQL") : src.index("_DERIVED_PNL_PCT_SQL")]
+    migration = (ROOT / "postgres/init/54_verified_realized_pnl_function.sql").read_text()
+    derived = src[src.index("def realized_pnl_amount_sql") : src.index("_DERIVED_PNL_PCT_SQL")]
     assert "pnl_usdt_num" in derived
-    assert derived.index("pnl_usdt_num") < derived.index("pnl_usdt::numeric")
+    assert "verified_realized_pnl(" in derived
+    assert migration.index("pnl_usdt_num") < migration.index("pnl_usdt::numeric")
+    assert "ELSE NULL" in migration
 
     for name in ("daily_pnl", "weekly_pnl", "monthly_pnl"):
         block = _function_block(src, name)
         assert "status IN ('closed','reconciled_closed')" in block
+
+
+def test_realized_period_queries_return_unknown_pnl_rows():
+    src = PG_TRADES.read_text()
+
+    for name in ("daily_pnl", "weekly_pnl", "monthly_pnl"):
+        block = _function_block(src, name)
+        assert "unknown_pnl_rows" in block
+        assert "COUNT(*) FILTER" in block
+        assert "_DERIVED_PNL_SQL" in block
 
 
 def test_fallback_pnl_pct_uses_fractional_units_like_native_rows():

@@ -38,6 +38,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import psycopg2.extras
 
@@ -49,11 +50,13 @@ from nui.manager._http_errors import http_error
 from nui.manager.auth import security, _SESSION_COOKIE
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
+REPORTING_TIMEZONE = "Asia/Dubai"
+_REPORTING_TZ = ZoneInfo(REPORTING_TIMEZONE)
 _PORTFOLIO_PNL_RANGE_CUTOFFS = {
     "1W": lambda now: now - timedelta(days=7),
     "1M": lambda now: now - timedelta(days=30),
     "3M": lambda now: now - timedelta(days=90),
-    "YTD": lambda now: datetime(now.year, 1, 1, tzinfo=timezone.utc),
+    "YTD": lambda now: datetime(now.year, 1, 1, tzinfo=_REPORTING_TZ),
     "All": lambda now: None,
 }
 _PORTFOLIO_PNL_PERIODS = {
@@ -83,118 +86,74 @@ _OPEN_ORDER_RECONCILE_ACTIONS = (
 _SAFETY_ORDER_TAG = "safety"
 
 
-def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = None) -> str:
-    from nui.manager.pg_trades import _DERIVED_PNL_SQL
-
-    core_cte = ""
-    core_join = ""
-    realized_expr = "COALESCE(t.realized_pnl, 0)"
-    unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
-    deployed_expr = "COALESCE(t.capital_deployed, 0)"
-    source_expr = "'live_trades_fallback'"
-    realized_condition = "status <> 'open'"
-    unrealized_condition = "status = 'open'"
-    pnl_7d_condition = "status <> 'open' AND exit_ts >= NOW() - INTERVAL '7 days'"
+def _capital_summary_sql(
+    *,
+    use_core: bool,
+    trade_date_override: str | None = None,
+    report_currency: str = "USDT",
+) -> str:
+    report_currency = str(report_currency or "USDT").upper()
+    currency_sql = report_currency.replace("'", "''")
+    date_sql = "NULL"
     if trade_date_override:
-        # Instance-only escape hatch: keep current deployed capital from open
-        # live_trades, but display PnL from a specific Dubai-local journal day.
-        trade_date_condition = (
-            "(COALESCE(exit_ts, created_ts, entry_ts) "
-            f"AT TIME ZONE 'Asia/Dubai')::date = DATE '{trade_date_override}'"
-        )
-        realized_condition = f"status <> 'open' AND {trade_date_condition}"
-        unrealized_condition = f"status = 'open' AND {trade_date_condition}"
-        pnl_7d_condition = f"status <> 'open' AND {trade_date_condition}"
-        realized_expr = "COALESCE(t.realized_pnl, 0)"
-        unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
-        source_expr = f"'live_trades_day:{trade_date_override}:Asia/Dubai'"
-    if use_core:
-        core_cte = """
-                    latest_core AS (
-                        SELECT DISTINCT ON (strategy_id, currency)
-                            strategy_id,
-                            currency,
-                            realized_pnl,
-                            unrealized_pnl,
-                            total_pnl,
-                            net_exposure,
-                            created_at
-                        FROM nt_core_portfolio_snapshots
-                        WHERE currency = 'USDT'
-                        ORDER BY strategy_id, currency, created_at DESC
-                    ),
-        """
-        core_join = "LEFT JOIN latest_core c ON c.strategy_id = s.id"
-        if not trade_date_override:
-            realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
-            unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
-            source_expr = (
-                "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio_pnl_live_trades_deployed' "
-                "ELSE 'live_trades_fallback' END"
-            )
-
+        # Forensic-only escape hatch. Ordinary NUI and Telegram requests always
+        # pass NULL: a global metadata setting must not mix a historical
+        # realized period with current open P&L.
+        date_sql = f"DATE '{trade_date_override}'"
     return f"""
-                    WITH
-                    {core_cte}
-                    trade_pnl AS (
-                        SELECT
-                            strategy_id,
-                            SUM(CASE WHEN status = 'open'
-                                THEN abs(COALESCE(qty_num, qty::numeric, 0) *
-                                         COALESCE(
-                                             NULLIF(COALESCE(current_price_num, current_price::numeric), 0),
-                                             NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0),
-                                             0
-                                         ))
-                                ELSE 0 END) AS capital_deployed,
-                            SUM(CASE WHEN {unrealized_condition}
-                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
-                                ELSE 0 END) AS unrealized_pnl,
-                            SUM(CASE WHEN {realized_condition}
-                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS realized_pnl,
-                            SUM(CASE WHEN {pnl_7d_condition}
-                                THEN {_DERIVED_PNL_SQL} ELSE 0 END) AS pnl_7d
-                        FROM live_trades
-                        GROUP BY strategy_id
-                    )
-                    SELECT
-                        s.id AS strategy_id,
-                        s.display_name AS strategy_name,
-                        COALESCE(s.initial_equity, 0)::numeric AS allocated_capital,
-                        {deployed_expr} AS capital_deployed,
-                        {realized_expr} AS realized_pnl,
-                        {unrealized_expr} AS unrealized_pnl,
-                        COALESCE(t.pnl_7d, 0) AS pnl_7d,
-                        {source_expr} AS accounting_source
-                    FROM strategies s
-                    LEFT JOIN trade_pnl t ON t.strategy_id = s.id
-                    {core_join}
-                    ORDER BY s.display_name
+                    SELECT *
+                    FROM strategy_capital_pnl_summary('{currency_sql}', {date_sql})
+                    -- Shared owner of capital/PnL display math. NUI and
+                    -- Telegram consume this same projection; open PnL comes
+                    -- from latest equity_snapshots.open_pnl, evaluated in
+                    -- Asia/Dubai when a trade_date_override is supplied.
+                    -- accounting_source includes capital_summary_db_function.
                     """
 
 
-def _read_capital_summary_trade_date_override(cur) -> str | None:
-    cur.execute(
-        """
-        SELECT value
-        FROM metadata
-        WHERE strategy_id = '__system__'
-          AND key = 'capital_summary_trade_date_override'
-        LIMIT 1
-        """
-    )
-    row = cur.fetchone() or {}
-    raw = str(row.get("value") or "").strip().strip('"')
-    if not raw:
-        return None
-    try:
-        return datetime.strptime(raw, "%Y-%m-%d").date().isoformat()
-    except ValueError:
-        return None
+def _adapt_capital_summary_row(row: dict) -> dict:
+    allocated = _num(row.get("allocated_capital"))
+    raw_open_reserved = row.get("open_reserved_entry_capital")
+    open_reserved = _num(raw_open_reserved)
+    if raw_open_reserved is None:
+        open_reserved = _num(row.get("capital_deployed"))
+    open_mark_notional = _num(row.get("open_mark_notional"))
+    realized = _num(row.get("realized_pnl"))
+    unrealized = _num(row.get("unrealized_pnl"))
+    pnl_7d = _num(row.get("pnl_7d"))
+    net = realized + unrealized
+    realized_capital = allocated + realized
+    capital_available = realized_capital - open_reserved
+    marked_equity = realized_capital + unrealized
+    return {
+        "strategy_id": row.get("strategy_id"),
+        "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+        "allocated_capital": allocated,
+        # Backward-compatible alias: deployed means entry-reserved capital for
+        # allocation math. Marked notional is exposed separately below.
+        "capital_deployed": open_reserved,
+        "open_reserved_entry_capital": open_reserved,
+        "open_mark_notional": open_mark_notional,
+        "capital_available": capital_available,
+        "verified_realized_pnl": realized,
+        "realized_pnl": realized,
+        "unrealized_pnl": unrealized,
+        "net_pnl": net,
+        "pnl_7d": pnl_7d,
+        "realized_capital": realized_capital,
+        "current_capital": realized_capital,
+        "marked_equity": marked_equity,
+        "unknown_pnl_rows": int(row.get("unknown_pnl_rows") or 0),
+        "accounting_source": row.get("accounting_source") or "live_trades_fallback",
+        "report_currency": row.get("report_currency") or "USDT",
+        "capital_currency": row.get("capital_currency") or "USDT",
+    }
 
 
 def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
-    from nui.manager.pg_trades import _DERIVED_PNL_SQL
+    from nui.manager.pg_trades import realized_pnl_amount_sql
+
+    pnl_sql = realized_pnl_amount_sql("USDT")
 
     core_cte = """
                     latest_core AS (
@@ -255,8 +214,11 @@ def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
                                 THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
                                 ELSE 0 END) AS live_unrealized_pnl,
                             SUM(CASE WHEN status <> 'open'
-                                THEN {_DERIVED_PNL_SQL}
-                                ELSE 0 END) AS live_realized_pnl
+                                THEN {pnl_sql} END) AS live_realized_pnl,
+                            COUNT(*) FILTER (
+                                WHERE status <> 'open'
+                                  AND ({pnl_sql}) IS NULL
+                            ) AS unknown_pnl_rows
                         FROM live_trades
                         GROUP BY strategy_id
                     )
@@ -271,6 +233,7 @@ def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
                         l.closed_ledger_realized_pnl AS closed_ledger_realized_pnl,
                         t.live_realized_pnl,
                         t.live_unrealized_pnl,
+                        COALESCE(t.unknown_pnl_rows, 0) AS unknown_pnl_rows,
                         ABS(
                             COALESCE(c.realized_pnl, l.closed_ledger_realized_pnl, 0)
                             - COALESCE(t.live_realized_pnl, 0)
@@ -409,8 +372,14 @@ def _adapt_journal_row(row: dict) -> dict:
     current = _num(row.get("current_price")) or _num(row.get("entry_price"))
     status = str(row.get("status") or "").lower()
     deployed = abs(qty * current) if status == "open" else 0.0
-    realized = _num(row.get("realized_pnl")) if status != "open" else 0.0
+    pnl_verified = row.get("pnl_verified")
+    realized = (
+        None
+        if status != "open" and pnl_verified is False and row.get("realized_pnl") is None
+        else (_num(row.get("realized_pnl")) if status != "open" else 0.0)
+    )
     unrealized = _num(row.get("unrealized_pnl")) if status == "open" else 0.0
+    net_pnl = None if realized is None else realized + unrealized
     return {
         "id": row.get("id"),
         "strategy_id": row.get("strategy_id"),
@@ -430,8 +399,10 @@ def _adapt_journal_row(row: dict) -> dict:
         "capital_deployed": deployed,
         "realized_pnl": realized,
         "unrealized_pnl": unrealized,
-        "net_pnl": realized + unrealized,
+        "net_pnl": net_pnl,
         "pnl_pct": _jsonable(row.get("pnl_pct")),
+        "pnl_currency": row.get("pnl_currency") or "USDT",
+        "pnl_verified": pnl_verified,
         "fee_usdt": _jsonable(row.get("fee_usdt")),
         "reason": row.get("reason"),
         "entry_tag": row.get("entry_tag"),
@@ -446,7 +417,8 @@ _JOURNAL_COLUMNS = [
     "id", "strategy_id", "strategy_name", "symbol", "venue", "side", "direction",
     "status", "entry_time", "exit_time", "entry_price", "exit_price",
     "current_price", "qty", "stake_amount", "capital_deployed",
-    "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_pct", "fee_usdt",
+    "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_pct",
+    "pnl_currency", "pnl_verified", "fee_usdt",
     "reason", "entry_tag", "nt_position_id", "opening_order_id",
     "closing_order_id", "recon_status",
 ]
@@ -482,6 +454,12 @@ def _fetch_trade_journal(
                 ELSE 0
             END AS unrealized_pnl,
             CASE WHEN lt.status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END AS realized_pnl,
+            lt.pnl_currency,
+            CASE
+                WHEN lt.status = 'open' THEN NULL
+                WHEN ({_DERIVED_PNL_SQL}) IS NOT NULL THEN TRUE
+                ELSE FALSE
+            END AS pnl_verified,
             {_DERIVED_PNL_PCT_SQL} AS pnl_pct,
             COALESCE(lt.fee_usdt_num, lt.fee_usdt::numeric) AS fee_usdt,
             lt.reason, lt.entry_tag, lt.nt_position_id,
@@ -533,47 +511,43 @@ def get_capital_summary(
                 cur.execute("SELECT to_regclass('public.nt_core_portfolio_snapshots') AS core_table")
                 probe = cur.fetchone() or {}
                 use_core = bool(probe.get("core_table"))
-                trade_date_override = _read_capital_summary_trade_date_override(cur)
                 cur.execute(_capital_summary_sql(
                     use_core=use_core,
-                    trade_date_override=trade_date_override,
+                    trade_date_override=None,
+                    report_currency="USDT",
                 ))
                 rows = [dict(r) for r in cur.fetchall()]
         strategies = []
         totals = {
             "allocated_capital": 0.0,
             "capital_deployed": 0.0,
+            "open_reserved_entry_capital": 0.0,
+            "open_mark_notional": 0.0,
             "capital_available": 0.0,
+            "verified_realized_pnl": 0.0,
             "realized_pnl": 0.0,
             "unrealized_pnl": 0.0,
             "net_pnl": 0.0,
             "pnl_7d": 0.0,
+            "realized_capital": 0.0,
             "current_capital": 0.0,
+            "marked_equity": 0.0,
+            "unknown_pnl_rows": 0,
         }
         for row in rows:
-            allocated = _num(row.get("allocated_capital"))
-            deployed = _num(row.get("capital_deployed"))
-            realized = _num(row.get("realized_pnl"))
-            unrealized = _num(row.get("unrealized_pnl"))
-            pnl_7d = _num(row.get("pnl_7d"))
-            net = realized + unrealized
-            item = {
-                "strategy_id": row.get("strategy_id"),
-                "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
-                "allocated_capital": allocated,
-                "capital_deployed": deployed,
-                "capital_available": allocated + net - deployed,
-                "realized_pnl": realized,
-                "unrealized_pnl": unrealized,
-                "net_pnl": net,
-                "pnl_7d": pnl_7d,
-                "current_capital": allocated + net,
-                "accounting_source": row.get("accounting_source") or "live_trades_fallback",
-            }
+            item = _adapt_capital_summary_row(row)
             strategies.append(item)
             for key in totals:
                 totals[key] += item[key]
-        return {"summary": totals, "strategies": strategies}
+        return {
+            "summary": totals,
+            "strategies": strategies,
+            "report_currency": "USDT",
+            "capital_currency": "USDT",
+            "reporting_timezone": REPORTING_TIMEZONE,
+            "realized_period": "all_time",
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")
         raise HTTPException(status_code=500, detail="Capital summary failed")
@@ -620,6 +594,7 @@ def get_accounting_drift(
                         "closed_ledger_realized_pnl": _num(row.get("closed_ledger_realized_pnl")),
                         "live_trades_realized_pnl": _num(row.get("live_realized_pnl")),
                         "live_trades_unrealized_pnl": _num(row.get("live_unrealized_pnl")),
+                        "unknown_pnl_rows": int(row.get("unknown_pnl_rows") or 0),
                         "absolute_realized_drift": drift,
                         "missing_core_projection": bool(row.get("missing_core_projection")),
                         "missing_closed_ledger": bool(row.get("missing_closed_ledger")),
@@ -649,6 +624,7 @@ def get_accounting_drift(
                             json.dumps({
                                 "live_trades_realized_pnl": item["live_trades_realized_pnl"],
                                 "live_trades_unrealized_pnl": item["live_trades_unrealized_pnl"],
+                                "unknown_pnl_rows": item["unknown_pnl_rows"],
                             }, sort_keys=True),
                             json.dumps({
                                 "core_realized_pnl": item["core_realized_pnl"],
@@ -697,7 +673,7 @@ def get_portfolio_realized_pnl(
     if period_key not in _PORTFOLIO_PNL_PERIODS:
         raise HTTPException(status_code=422, detail="period must be one of: day, week, month")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(_REPORTING_TZ)
     cutoff = _PORTFOLIO_PNL_RANGE_CUTOFFS[range_key](now)
     period_sql = _PORTFOLIO_PNL_PERIODS[period_key]
     where = ["status IN ('closed','reconciled_closed')", "exit_ts IS NOT NULL"]
@@ -707,13 +683,15 @@ def get_portfolio_realized_pnl(
         params.append(cutoff)
     where_sql = " AND ".join(where)
 
-    bucket_expr = f"DATE_TRUNC('{period_sql}', exit_ts AT TIME ZONE 'UTC')"
+    bucket_expr = f"DATE_TRUNC('{period_sql}', exit_ts AT TIME ZONE '{REPORTING_TIMEZONE}')"
+    bucket_ts_expr = f"{bucket_expr} AT TIME ZONE '{REPORTING_TIMEZONE}'"
     sql = f"""
         SELECT
-            EXTRACT(EPOCH FROM {bucket_expr} AT TIME ZONE 'UTC') AS ts,
+            EXTRACT(EPOCH FROM {bucket_ts_expr}) AS ts,
             {bucket_expr}::date AS bucket,
             SUM({_DERIVED_PNL_SQL}) AS pnl,
-            COUNT(*) AS trade_count
+            COUNT(*) AS trade_count,
+            COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_pnl_rows
         FROM live_trades
         WHERE {where_sql}
         GROUP BY {bucket_expr}
@@ -730,15 +708,19 @@ def get_portfolio_realized_pnl(
 
     points = []
     cumulative = 0.0
+    total_unknown = 0
     for row in rows:
         pnl = _num(row.get("pnl"))
         cumulative += pnl
+        unknown_rows = int(row.get("unknown_pnl_rows") or 0)
+        total_unknown += unknown_rows
         points.append({
             "ts": _jsonable(row.get("ts")),
             "bucket": _jsonable(row.get("bucket")),
             "pnl": pnl,
             "cumulative_pnl": cumulative,
             "trade_count": int(row.get("trade_count") or 0),
+            "unknown_pnl_rows": unknown_rows,
         })
 
     return {
@@ -746,12 +728,16 @@ def get_portfolio_realized_pnl(
         "period": period_key,
         "realized_only": True,
         "currency": "USDT",
+        "reporting_timezone": REPORTING_TIMEZONE,
+        "as_of": datetime.now(timezone.utc).isoformat(),
         "points": points,
         "summary": {
             "total_realized_pnl": cumulative,
             "buckets": len(points),
             "first_ts": points[0]["ts"] if points else None,
             "last_ts": points[-1]["ts"] if points else None,
+            "unknown_pnl_rows": total_unknown,
+            "verified": total_unknown == 0,
         },
     }
 

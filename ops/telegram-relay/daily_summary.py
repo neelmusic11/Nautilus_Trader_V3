@@ -23,6 +23,13 @@ log = logging.getLogger(__name__)
 _SUMMARY_HOUR_UTC = int(os.environ.get("DAILY_SUMMARY_HOUR_UTC", "9"))
 
 
+def _capital_net_pnl(row: dict) -> float:
+    """Use the shared capital-summary net PnL; fall back for legacy rows."""
+    if "known_net_pnl_usdt" in row and row.get("known_net_pnl_usdt") is not None:
+        return float(row.get("known_net_pnl_usdt") or 0.0)
+    return float(row.get("realized_pnl_usdt") or 0.0) + float(row.get("open_upnl_usdt") or 0.0)
+
+
 def _seconds_until_next_summary() -> float:
     """Return seconds until the next 09:00 UTC."""
     now = datetime.datetime.utcnow()
@@ -61,7 +68,7 @@ def _build_daily_summary(relay) -> str:
 
     pnl_stmt = {}
     try:
-        pnl_stmt = queries.get_pnl_statement(1)
+        pnl_stmt = queries.get_capital_pnl_statement()
     except Exception:
         pass
 
@@ -107,7 +114,7 @@ def _build_daily_summary(relay) -> str:
             pnl_row = pnl_stmt.get(sid, {})
             pnl   = float(pnl_row.get("realized_pnl_usdt") or 0.0)
             upnl  = float(pnl_row.get("open_upnl_usdt") or upnl_open.get(sid, 0.0))
-            net   = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
+            net   = _capital_net_pnl(pnl_row)
             unknown_open = int(pnl_row.get("open_unpriced_count") or 0)
             unknown_closed = int(pnl_row.get("closed_unknown_count") or 0)
             eq    = equity_map.get(sid, 0.0)
@@ -124,7 +131,7 @@ def _build_daily_summary(relay) -> str:
             lines.append(
                 f"  {badge} <b>{display}</b>\n"
                 f"     Pos: {n_pos}  · Realized: ${pnl:+,.2f}  "
-                f"· uPnL: {upnl_str}  · Known net: {net_str}  · Eq: {eq_str}{gap}"
+                f"· uPnL: {upnl_str}  · Net PnL: {net_str}  · Eq: {eq_str}{gap}"
             )
     else:
         # Fallback to container names if no strategies registered
@@ -145,7 +152,7 @@ def _build_daily_summary(relay) -> str:
     # Portfolio totals
     total_pnl = sum(float(r.get("realized_pnl_usdt") or 0.0) for r in pnl_stmt.values())
     total_upnl = sum(float(r.get("open_upnl_usdt") or 0.0) for r in pnl_stmt.values())
-    total_net = sum(float(r.get("known_net_pnl_usdt") or 0.0) for r in pnl_stmt.values())
+    total_net = sum(_capital_net_pnl(r) for r in pnl_stmt.values())
     total_unknown_open = sum(int(r.get("open_unpriced_count") or 0) for r in pnl_stmt.values())
     total_unknown_closed = sum(int(r.get("closed_unknown_count") or 0) for r in pnl_stmt.values())
     gap = ""
@@ -154,7 +161,7 @@ def _build_daily_summary(relay) -> str:
     lines.append(
         f"\n<b>Portfolio</b>: {total_pos} positions ·  "
         f"Realized: ${total_pnl:+,.2f}  · uPnL: ${total_upnl:+,.2f}  "
-        f"· Known net: ${total_net:+,.2f}  · Equity: ${total_equity:,.0f}{gap}"
+        f"· Net PnL: ${total_net:+,.2f}  · Equity: ${total_equity:,.0f}{gap}"
     )
 
     # ── Data freshness ────────────────────────────────────────────────────────

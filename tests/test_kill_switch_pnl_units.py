@@ -266,15 +266,63 @@ def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
         resolve_name=lambda sid: {"s3": "S3 Machete", "s5": "S5 Elliot"}[sid],
     )
 
-    assert "<b>PnL — Today</b>" in msg
+    assert "<b>PnL statement — Today (Asia/Dubai)</b>" in msg
     assert "S3 Machete" in msg
-    assert "Realized: $+0.00" in msg
-    assert "uPnL: $-1.67" in msg
-    assert "Known net: $-1.67" in msg
+    assert "Realized P&L — Today (Asia/Dubai): $+0.00" in msg
+    assert "Current open P&L — as of now: $-1.67" in msg
+    assert "Known combined P&L (not a period return): $-1.67" in msg
     assert "priced 1/8" in msg
     assert "unknown closed 9" in msg
     assert "<b>Portfolio</b>" in msg
-    assert "Known net: <b>$-1.74</b>" in msg
+    assert "Known combined P&L (not a period return): <b>$-1.74</b>" in msg
+
+
+def test_build_pnl_message_labels_period_plus_open_value_as_non_period_combined():
+    """A period command must not call period realized plus current open P&L net."""
+    import bot_handler
+
+    statement = {
+        "ns4dca_ctl_binance_nt": {
+            "realized_pnl_usdt": 12.61698,
+            "open_upnl_usdt": 90.19984318,
+            "known_combined_pnl_usdt": 102.81682318,
+            "closed_verified_count": 3,
+            "closed_unknown_count": 0,
+            "closed_total_count": 3,
+            "open_count": 10,
+            "open_priced_count": 10,
+            "open_unpriced_count": 0,
+        },
+    }
+
+    msg = bot_handler._build_pnl_statement_message(
+        statement,
+        n_days=1,
+        resolve_name=lambda sid: "NS4",
+    )
+
+    assert "Realized P&L — Today (Asia/Dubai): $+12.62" in msg
+    assert "Current open P&L — as of now: $+90.20" in msg
+    assert "Known combined P&L (not a period return): $+102.82" in msg
+    assert "Net PnL" not in msg
+
+
+def test_telegram_queries_read_shared_capital_summary_function():
+    src = (ROOT / "ops/telegram-relay/queries.py").read_text()
+    handler = (ROOT / "ops/telegram-relay/bot_handler.py").read_text()
+    daily = (ROOT / "ops/telegram-relay/daily_summary.py").read_text()
+
+    assert "def get_capital_pnl_statement" in src
+    assert "strategy_capital_pnl_summary" in src
+    assert "capital_summary_trade_date_override" not in src
+    pnl_command = handler[handler.index("async def _cmd_pnl"):handler.index("async def _cmd_logs")]
+    assert "get_verified_pnl_statement" in pnl_command
+    assert "get_capital_pnl_statement" not in pnl_command
+    assert "get_capital_pnl_statement" in daily
+    assert "Known combined P&L (not a period return)" in handler
+    assert "Known net" not in daily
+    assert "Net PnL" not in pnl_command
+    assert "Net PnL" in daily
 
 
 def test_get_pnl_today_for_single_strategy_returns_fraction():

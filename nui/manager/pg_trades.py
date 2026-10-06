@@ -99,7 +99,7 @@ _PG_COLS = (
     "current_price, current_price_num, upnl_usdt, upnl_usdt_num, last_price_ts, nt_position_id, "
     "pnl_pct, hold_bars, hold_hours, reason, entry_tag, "
     "stake_amount, fee_pct, direction, recon_status, recon_ts, "
-    "entry_price_num, qty_num, "
+    "entry_price_num, qty_num, pnl_currency, "
     "opening_order_id, closing_order_id"
 )
 
@@ -155,27 +155,37 @@ def _derived_closed_pnl(
     return gross - fee
 
 
-_DERIVED_PNL_SQL = """
-CASE
-  WHEN pnl_usdt_num IS NOT NULL THEN pnl_usdt_num
-  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt::numeric
-  WHEN COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
-   AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
-   AND COALESCE(qty_num, qty::numeric) IS NOT NULL
-   AND COALESCE(entry_price_num, entry_price::numeric) > 0
-   AND COALESCE(exit_price_num, exit_price::numeric) > 0
-   AND COALESCE(qty_num, qty::numeric) > 0
-  THEN (
-    (COALESCE(exit_price_num, exit_price::numeric) - COALESCE(entry_price_num, entry_price::numeric)) *
-    COALESCE(qty_num, qty::numeric) *
-    CASE
-      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
-      THEN -1 ELSE 1
-    END
-  ) - COALESCE(fee_usdt_num, fee_usdt::numeric, 0)
-  ELSE 0
-END
+def realized_pnl_amount_sql(report_currency: str = "USDT") -> str:
+    """Return SQL for verified realized PnL in the requested report currency.
+
+    Unknown or currency-mismatched rows intentionally return NULL. Callers that
+    need display zeros should COALESCE the aggregate, not the row expression, so
+    they can also count unknown rows accurately.
+    """
+    currency = str(report_currency or "USDT").upper().replace("'", "''")
+    return f"""
+verified_realized_pnl(
+  '{currency}',
+  pnl_currency,
+  pnl_usdt_num,
+  pnl_usdt,
+  entry_price_num,
+  entry_price,
+  exit_price_num,
+  exit_price,
+  qty_num,
+  qty,
+  fee_usdt_num,
+  fee_usdt,
+  direction,
+  pos_dir
+)
 """
+
+
+# Compatibility alias for existing callers. New code should call
+# realized_pnl_amount_sql(report_currency) so the requested currency is explicit.
+_DERIVED_PNL_SQL = realized_pnl_amount_sql("USDT")
 
 
 _DERIVED_PNL_PCT_SQL = """
@@ -240,7 +250,10 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     if qty is None:
         qty = _as_float(r.get("qty"))
     qty = qty or 0.0
-    pnl_abs = _as_float(r.get("pnl_usdt_num"))
+    has_verified_realized = "verified_realized_pnl" in r
+    pnl_abs = _as_float(r.get("verified_realized_pnl")) if has_verified_realized else None
+    if pnl_abs is None and not has_verified_realized:
+        pnl_abs = _as_float(r.get("pnl_usdt_num"))
     if pnl_abs is None:
         pnl_abs = _as_float(r.get("pnl_usdt"))
     fee_usdt = _as_float(r.get("fee_usdt_num"))
@@ -277,7 +290,7 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
     # For open rows, project live uPnL into pnl_abs so the UI sees non-zero running PnL.
     if status == "open" and upnl is not None:
         pnl_abs = float(upnl)
-    elif pnl_abs is None:
+    elif pnl_abs is None and not has_verified_realized:
         pnl_abs = _derived_closed_pnl(
             direction=direction,
             entry_price=entry_price,
@@ -313,6 +326,11 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
         "exit_time": _iso(r.get("exit_ts")),
         "pnl_pct": pnl_pct,
         "pnl_abs": float(pnl_abs) if pnl_abs is not None else None,
+        "pnl_verified": (
+            None if status == "open"
+            else bool(r.get("pnl_verified")) if "pnl_verified" in r
+            else pnl_abs is not None
+        ),
         "hold_bars": r.get("hold_bars"),
         "hold_hours": hold_hours,
         "status": r.get("status"),
@@ -321,6 +339,7 @@ def _pg_row_to_sqlite_shape(r: dict) -> dict:
         "stake_amount": float(stake_amount) if stake_amount is not None else None,
         "amount": float(qty) if qty is not None else None,
         "fee_pct": fee_pct,
+        "pnl_currency": r.get("pnl_currency") or "USDT",
         "nt_position_id": r.get("nt_position_id"),
         # Operator-facing labels for the two positive open-row stamps:
         #   cache_verified → matched NT-cache truth this cycle (cache-level)
@@ -561,7 +580,10 @@ def fetch_closed_pnl_series(strategy_id: str) -> list[dict]:
     7d / MTD PnL tiles silently undercounted.
     """
     rows = _query(
-        f"SELECT {_PG_COLS} FROM live_trades "
+        f"SELECT {_PG_COLS}, "
+        f"{_DERIVED_PNL_SQL} AS verified_realized_pnl, "
+        f"({_DERIVED_PNL_SQL}) IS NOT NULL AS pnl_verified "
+        "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "ORDER BY entry_ts",
         (strategy_id,),
@@ -765,7 +787,8 @@ def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
         "SELECT date_trunc('day', exit_ts)::date AS day, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
         f"COALESCE(SUM({_DERIVED_PNL_PCT_SQL}), 0) AS profit_pct, "
-        "COUNT(*) AS trade_count "
+        "COUNT(*) AS trade_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_pnl_rows "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
@@ -778,6 +801,7 @@ def daily_pnl(strategy_id: str, since_ts: float) -> list[dict]:
             "profit_abs": float(r.get("profit_abs") or 0),
             "profit_pct": float(r.get("profit_pct") or 0),
             "trade_count": int(r.get("trade_count") or 0),
+            "unknown_pnl_rows": int(r.get("unknown_pnl_rows") or 0),
         }
         for r in rows
     ]
@@ -791,7 +815,8 @@ def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
     rows = _query(
         "SELECT to_char(exit_ts, 'IYYY-\"W\"IW') AS week, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
-        "COUNT(*) AS trade_count "
+        "COUNT(*) AS trade_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_pnl_rows "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
@@ -803,6 +828,7 @@ def weekly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
             "week": str(r["week"]),
             "profit_abs": float(r.get("profit_abs") or 0),
             "trade_count": int(r.get("trade_count") or 0),
+            "unknown_pnl_rows": int(r.get("unknown_pnl_rows") or 0),
         }
         for r in rows
     ]
@@ -816,7 +842,8 @@ def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
     rows = _query(
         "SELECT to_char(exit_ts, 'YYYY-MM') AS month, "
         f"COALESCE(SUM({_DERIVED_PNL_SQL}), 0) AS profit_abs, "
-        "COUNT(*) AS trade_count "
+        "COUNT(*) AS trade_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_PNL_SQL}) IS NULL) AS unknown_pnl_rows "
         "FROM live_trades "
         "WHERE strategy_id=%s AND status IN ('closed','reconciled_closed') "
         "AND exit_ts > to_timestamp(%s) "
@@ -828,6 +855,7 @@ def monthly_pnl(strategy_id: str, since_ts: float) -> list[dict]:
             "month": str(r["month"]),
             "profit_abs": float(r.get("profit_abs") or 0),
             "trade_count": int(r.get("trade_count") or 0),
+            "unknown_pnl_rows": int(r.get("unknown_pnl_rows") or 0),
         }
         for r in rows
     ]

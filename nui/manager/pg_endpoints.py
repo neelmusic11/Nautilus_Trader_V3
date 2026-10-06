@@ -432,31 +432,19 @@ def _fetch_realized_pnl_30d(pg_conn, strategy_id: str) -> float:
     the query does not raise ``UndefinedTable`` after the drop. Mirrors
     ``_fetch_realized_pnl_today`` (also live_trades-only).
     """
+    try:
+        from .pg_trades import realized_pnl_amount_sql  # type: ignore
+    except ImportError:
+        from pg_trades import realized_pnl_amount_sql  # type: ignore
+
+    pnl_sql = realized_pnl_amount_sql("USDT")
     with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
-            """
-            SELECT COALESCE(SUM(
-                CASE
-                  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt
-                  WHEN exit_price IS NOT NULL
-                   AND entry_price IS NOT NULL
-                   AND qty IS NOT NULL
-                   AND entry_price > 0
-                   AND exit_price > 0
-                   AND qty > 0
-                  THEN (
-                    (exit_price - entry_price) * qty *
-                    CASE
-                      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
-                      THEN -1 ELSE 1
-                    END
-                  ) - COALESCE(fee_usdt, 0)
-                  ELSE 0
-                END
-            ), 0) AS realized_pnl
+            f"""
+            SELECT COALESCE(SUM({pnl_sql}), 0) AS realized_pnl
             FROM live_trades
             WHERE strategy_id = %s
-              AND status = 'closed'
+              AND status IN ('closed','reconciled_closed')
               AND exit_ts > NOW() - INTERVAL '30 days'
             """,
             (strategy_id,),
@@ -472,31 +460,19 @@ def _fetch_realized_pnl_today(pg_conn, strategy_id: str) -> float:
     if strategy fill rows are absent, derive realized PnL from closed
     ``live_trades`` entry/exit/qty fields instead of showing zero.
     """
+    try:
+        from .pg_trades import realized_pnl_amount_sql  # type: ignore
+    except ImportError:
+        from pg_trades import realized_pnl_amount_sql  # type: ignore
+
+    pnl_sql = realized_pnl_amount_sql("USDT")
     with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
-            """
-            SELECT COALESCE(SUM(
-                CASE
-                  WHEN pnl_usdt IS NOT NULL THEN pnl_usdt
-                  WHEN exit_price IS NOT NULL
-                   AND entry_price IS NOT NULL
-                   AND qty IS NOT NULL
-                   AND entry_price > 0
-                   AND exit_price > 0
-                   AND qty > 0
-                  THEN (
-                    (exit_price - entry_price) * qty *
-                    CASE
-                      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
-                      THEN -1 ELSE 1
-                    END
-                  ) - COALESCE(fee_usdt, 0)
-                  ELSE 0
-                END
-            ), 0) AS realized_pnl
+            f"""
+            SELECT COALESCE(SUM({pnl_sql}), 0) AS realized_pnl
             FROM live_trades
             WHERE strategy_id = %s
-              AND status = 'closed'
+              AND status IN ('closed','reconciled_closed')
               AND exit_ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
             """,
             (strategy_id,),

@@ -81,6 +81,8 @@ def test_reports_exposes_realized_only_portfolio_pnl_endpoint() -> None:
     assert "status <> 'open'" not in block
     assert "cumulative_pnl" in block
     assert "realized_only" in block
+    assert "unknown_pnl_rows" in block
+    assert "COUNT(*) FILTER" in block
 
 
 def test_portfolio_pnl_query_does_not_concatenate_untrusted_params() -> None:
@@ -108,8 +110,14 @@ def test_frontend_fetches_and_routes_portfolio_realized_pnl() -> None:
 
     assert "function TopbarPortfolioPnl" in app
     assert "setRoute(\"portfolio-pnl\")" in app
+    assert "function StrategyNetPnlBars" in app
     assert "function PortfolioPnlPage" in app
     assert "Portfolio realized PnL" in app
+    assert "Portfolio net PnL" in app
+    assert "Algo net PnL" in app
+    assert 'data-testid="portfolio-pnl-page-net-summary"' in app
+    assert 'data-testid="strategy-net-pnl-bars"' in app
+    assert 'data-testid="strategy-net-pnl-table"' in app
     assert re.search(r'root==="portfolio-pnl".*<PortfolioPnlPage', app, re.DOTALL)
 
 
@@ -119,8 +127,20 @@ def test_portfolio_realized_pnl_endpoint_returns_cumulative_rows(monkeypatch) ->
     import nui.manager as manager_pkg
 
     rows = [
-        {"ts": 1_700_000_000.0, "bucket": date(2026, 1, 1), "pnl": Decimal("10.50"), "trade_count": 2},
-        {"ts": 1_700_086_400.0, "bucket": date(2026, 1, 2), "pnl": Decimal("-3.25"), "trade_count": 1},
+        {
+            "ts": 1_700_000_000.0,
+            "bucket": date(2026, 1, 1),
+            "pnl": Decimal("10.50"),
+            "trade_count": 2,
+            "unknown_pnl_rows": 1,
+        },
+        {
+            "ts": 1_700_086_400.0,
+            "bucket": date(2026, 1, 2),
+            "pnl": Decimal("-3.25"),
+            "trade_count": 1,
+            "unknown_pnl_rows": 0,
+        },
     ]
     fake_pool = _FakePool(rows)
     fake_manager = types.SimpleNamespace(_pg_conn=fake_pool, log=_FakeLog())
@@ -132,6 +152,9 @@ def test_portfolio_realized_pnl_endpoint_returns_cumulative_rows(monkeypatch) ->
     assert result["realized_only"] is True
     assert result["summary"]["total_realized_pnl"] == pytest.approx(7.25)
     assert [p["cumulative_pnl"] for p in result["points"]] == [10.5, 7.25]
+    assert [p["unknown_pnl_rows"] for p in result["points"]] == [1, 0]
+    assert result["summary"]["unknown_pnl_rows"] == 1
+    assert result["summary"]["verified"] is False
     assert "status IN ('closed','reconciled_closed')" in fake_pool.conn.cursor_obj.sql
     assert fake_pool.conn.cursor_obj.params == []
 
