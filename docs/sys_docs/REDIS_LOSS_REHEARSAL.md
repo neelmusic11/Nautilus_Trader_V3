@@ -12,6 +12,31 @@
 
 ---
 
+## Automatic AOF startup recovery
+
+Redis starts through `ops/redis/redis-safe-start.sh`. Before launching the
+server, the guard validates the complete Redis 7 multipart AOF manifest with
+the checker from the same pinned Redis image.
+
+- A valid AOF starts normally.
+- One malformed terminal tail in the final incremental AOF may be repaired
+  automatically only when Redis reports an exact last-good byte boundary and
+  the discarded tail is at most 1 MiB.
+- Before repair, every manifest-referenced AOF file is copied to
+  `data/redis/aof-recovery/<UTC>-<pid>/` with `SHA256SUMS`.
+- Base-RDB corruption, multiple invalid files, unsafe manifest paths,
+  non-terminal damage, or an oversized tail fails closed without modifying
+  the AOF.
+- Corruption that requires an operator holds the container in a stable
+  unhealthy state instead of exiting, preventing an unbounded crash-loop
+  while preserving `unless-stopped` reboot recovery.
+
+After an automatic repair, preserve the recovery directory for incident
+analysis and run the post-recovery checks in Phases 5–7 below. Do not delete
+the recovery evidence until PostgreSQL canonical state and venue state agree.
+
+---
+
 ## 1. Pre-flight
 
 Manual checklist (operator confirms each):
