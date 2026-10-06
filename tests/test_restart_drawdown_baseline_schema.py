@@ -71,7 +71,7 @@ def test_newest_event_queries_have_an_owned_non_partial_covering_index() -> None
     assert f"public.{index_name}" in sql
     assert "restart-drawdown-57:newest-index:" in sql
     assert "pg_catalog.pg_get_indexdef(newest_index_oid) IS DISTINCT FROM" in sql
-    assert f"DROP INDEX public.{index_name};" in ROLLBACK.read_text(encoding="utf-8")
+    assert f"DROP INDEX IF EXISTS public.{index_name};" in ROLLBACK.read_text(encoding="utf-8")
 
 
 def test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak() -> None:
@@ -199,7 +199,6 @@ def test_rollback_requires_explicit_record_deletion_consent_and_migration_owners
     assert "IS DISTINCT FROM expected_marker" in rollback
     assert "IS DISTINCT FROM (" in rollback
     assert not re.search(r"obj_description\([^)]*\)\s*<>", rollback, re.S)
-    assert "DROP TABLE public.strategy_restart_drawdown_events;" in rollback
-    assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" not in rollback
+    assert "DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;" in rollback
     assert "DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;" in rollback
     assert "DROP FUNCTION IF EXISTS public.capture_restart_registration_from_strategy();" in rollback

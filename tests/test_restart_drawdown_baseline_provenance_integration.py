@@ -436,3 +436,5 @@ def test_untrusted_snapshot_values_and_unowned_objects_are_refused(
     )
     rollback = _psql_script(fresh_initdb_container, ROLLBACK.read_text(encoding="utf-8"))
     assert rollback.returncode == 0, rollback.stdout + rollback.stderr
+    repeated = _psql_script(fresh_initdb_container, ROLLBACK.read_text(encoding="utf-8"))
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr

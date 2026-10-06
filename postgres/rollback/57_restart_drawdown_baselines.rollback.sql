@@ -16,6 +16,8 @@ DECLARE
     registration_trigger_oid pg_catalog.oid;
     index_oid pg_catalog.oid;
     newest_index_oid pg_catalog.oid;
+    has_ledger_marker BOOLEAN;
+    objects_present BOOLEAN;
     expected_marker TEXT;
     expected_newest_index_definition TEXT :=
         'CREATE INDEX idx_strategy_restart_drawdown_events_newest ON '
@@ -49,6 +51,26 @@ BEGIN
     newest_index_oid := pg_catalog.to_regclass(
         'public.idx_strategy_restart_drawdown_events_newest'
     )::pg_catalog.oid;
+
+    SELECT EXISTS (
+        SELECT 1
+          FROM public.schema_migrations
+         WHERE filename = '57_restart_drawdown_baselines.sql'
+    ) INTO has_ledger_marker;
+    objects_present := table_oid IS NOT NULL
+        OR function_oid IS NOT NULL
+        OR trigger_oid IS NOT NULL
+        OR registration_function_oid IS NOT NULL
+        OR registration_trigger_oid IS NOT NULL
+        OR index_oid IS NOT NULL
+        OR newest_index_oid IS NOT NULL;
+
+    -- A fully completed rollback is safe to repeat.  Any partial state still
+    -- enters the strict provenance checks below and fails closed rather than
+    -- deleting an object that migration 57 did not create.
+    IF NOT has_ledger_marker AND NOT objects_present THEN
+        RETURN;
+    END IF;
 
     IF table_oid IS NULL OR function_oid IS NULL OR trigger_oid IS NULL
        OR registration_function_oid IS NULL OR registration_trigger_oid IS NULL
@@ -133,9 +155,9 @@ DROP TRIGGER IF EXISTS trg_capture_restart_registration ON public.strategies;
 DROP TRIGGER IF EXISTS trg_finalize_restart_drawdown_baseline ON public.equity_snapshots;
 DROP FUNCTION IF EXISTS public.capture_restart_registration_from_strategy();
 DROP FUNCTION IF EXISTS public.finalize_restart_drawdown_baseline_from_snapshot();
-DROP INDEX public.idx_strategy_restart_drawdown_events_newest;
-DROP INDEX public.idx_strategy_restart_drawdown_events_one_actionable;
-DROP TABLE public.strategy_restart_drawdown_events;
+DROP INDEX IF EXISTS public.idx_strategy_restart_drawdown_events_newest;
+DROP INDEX IF EXISTS public.idx_strategy_restart_drawdown_events_one_actionable;
+DROP TABLE IF EXISTS public.strategy_restart_drawdown_events;
 DELETE FROM public.schema_migrations
  WHERE filename = '57_restart_drawdown_baselines.sql';
 
