@@ -4,6 +4,10 @@ psutil==5.9.8
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 psycopg2-binary>=2.9.9
+# The production DSN uses SQLAlchemy's ``postgresql+psycopg`` dialect for
+# the manager's Alembic head probe at startup.  Keep Psycopg v3 available in
+# the runtime image as well as the legacy Psycopg2 client used elsewhere.
+psycopg[binary]>=3.1.0
 redis>=4.6.0
 # Alembic for the schema_migrations ledger + boot-time
 # assert_alembic_at_head() check (A2.T3 / AUD-023).
