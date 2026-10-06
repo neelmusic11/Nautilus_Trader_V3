@@ -11,7 +11,7 @@
 ## Step 1 — Clone the repo (30 s)
 
 ```bash
-git clone https://github.com/neelmusic11/NT-V3.git
+git clone https://github.com/neelmusic11/Nautilus_Trader_V3.git NT-V3
 cd NT-V3
 ```
 
@@ -407,6 +407,24 @@ Total cost: ~30-60 s wheel download + ~3-5 min image builds (no Rust/Cython comp
 ```bash
 export GH_TOKEN=ghp_xxxx               # GitHub PAT with `repo:read` scope
 ./scripts/install-from-release.sh
+```
+
+### Native Windows wheel download (no Rust compile)
+
+For native Windows Python environments, use the PowerShell helper to fetch the
+`win_amd64` wheel from the same GitHub Release assets and verify it before
+install:
+
+```powershell
+gh auth login                          # one-time — release assets are private
+.\scripts\install-wheel-from-release.ps1 -Install
+```
+
+On a fresh Windows machine without `gh`:
+
+```powershell
+$env:GH_TOKEN = "ghp_xxxx"             # GitHub PAT with repo:read scope
+.\scripts\install-wheel-from-release.ps1 -Install
 ```
 
 ### Alternative: build from vendored source (developer path)

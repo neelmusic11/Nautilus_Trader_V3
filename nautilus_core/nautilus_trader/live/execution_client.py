@@ -63,6 +63,18 @@ from nautilus_trader.model.identifiers import Venue
 from nautilus_trader.model.objects import Currency
 
 
+class _FailedReconciliationReports(list):
+    def __init__(self, error: BaseException) -> None:
+        super().__init__()
+        self.report_health = {
+            "status": "FAILED",
+            "coverage": False,
+            "requested_symbols": [],
+            "affected_symbols": [],
+            "exception_type": type(error).__name__,
+        }
+
+
 class LiveExecutionClient(ExecutionClient):
     """
     The base class for all live execution clients.
@@ -510,11 +522,21 @@ class LiveExecutionClient(ExecutionClient):
                         raise result  # Preserve cancellation semantics
                     self._log.error(
                         f"Could not generate {kind} reports during reconciliation: "
-                        f"{result!r}; continuing with an empty {kind} report set",
+                        f"{result!r}; report coverage is unknown",
                     )
-                    coalesced.append([])
+                    coalesced.append(_FailedReconciliationReports(result))
                 else:
                     coalesced.append(result)
+
+            for kind, result in zip(report_kinds, coalesced, strict=True):
+                report_health = getattr(result, "report_health", None)
+                if report_health is not None and report_health.get("status") == "FAILED":
+                    self._log.error(
+                        f"Cannot reconcile execution state: {kind} report coverage failed "
+                        f"for {report_health.get('affected_symbols', [])}",
+                    )
+                    self.reconciliation_active = False
+                    return None
 
             mass_status.add_order_reports(reports=coalesced[0])
             mass_status.add_fill_reports(reports=coalesced[1])

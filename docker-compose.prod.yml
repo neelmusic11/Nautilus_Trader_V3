@@ -43,3 +43,9 @@ services:
   postgres:
     build: !reset null
     image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-postgres:${NT_V3_VERSION:-stable}
+
+  # Safety-critical restart actuation and kill-switch evaluation run here.
+  # Never fall back to a locally built :latest relay during a tagged deploy.
+  telegram-relay:
+    build: !reset null
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in .env to use this override}/nt-v3-telegram-relay:${NT_V3_VERSION:-stable}

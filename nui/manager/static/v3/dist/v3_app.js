@@ -306,23 +306,26 @@ window.NUITableSort = { SortHeader, sortRows, useTableSort };
 function TopbarPortfolioPnl({ setRoute }) {
   const pnl = NTStore.portfolioPnl || {};
   const points = Array.isArray(pnl.points) ? pnl.points : [];
-  const values = points.map((p) => Number(p.cumulative_pnl) || 0);
   const summary = pnl.summary || {};
-  const total = Number.isFinite(+summary.total_realized_pnl) ?
+  const coverageIncomplete = points.some((p) => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0));
+  const values = coverageIncomplete ? [] : points.map((p) => Number.isFinite(Number(p.cumulative_pnl)) ? Number(p.cumulative_pnl) : null).filter((v) => v != null);
+  const total = coverageIncomplete ? null : Number.isFinite(+summary.total_realized_pnl) ?
   +summary.total_realized_pnl :
   values.length ? values[values.length - 1] : 0;
-  const tone = total >= 0 ? "var(--pos)" : "var(--neg)";
+  const tone = total == null ? "var(--warn)" : total >= 0 ? "var(--pos)" : "var(--neg)";
   return (/*#__PURE__*/
     React.createElement("button", {
       className: "ibtn v2-hide-md",
-      title: "Open portfolio realized PnL graph",
+      title: coverageIncomplete ? "Open portfolio realized PnL graph — closed PnL coverage is incomplete; unknown is not zero" : "Open portfolio realized PnL graph",
       onClick: () => setRoute("portfolio-pnl"),
       style: { height: 30, padding: "0 9px", display: "inline-flex", alignItems: "center", gap: 8, borderColor: "var(--line-2)" } }, /*#__PURE__*/
 
     React.createElement("span", { className: "uc dim", style: { fontSize: 9, letterSpacing: "0.08em" } }, "Realized"), /*#__PURE__*/
-    React.createElement("span", { className: "mono tnum", style: { fontSize: 11, color: tone } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/
-    React.createElement("span", { style: { width: 64, color: tone } }, /*#__PURE__*/
+    React.createElement("span", { className: "mono tnum", style: { fontSize: 11, color: tone } }, coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total, 0)), /*#__PURE__*/
+    React.createElement("span", { style: { width: 64, color: tone } },
+    coverageIncomplete ? "!" : /*#__PURE__*/
     React.createElement(Spark, { values: values, w: 64, h: 16 })
+
     )
     ));
 
@@ -588,6 +591,12 @@ function AggKpi({ compact = false }) {
   const real = capNum("realized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
   const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const netPnl = capNum("net_pnl") || real + unreal;
+  const coverage = cap.coverage || {};
+  const closedTotal = Number(coverage.closed_total) || 0;
+  const closedVerified = Number(coverage.closed_verified) || 0;
+  const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
+  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -654,7 +663,7 @@ function AggKpi({ compact = false }) {
 
 
     React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 deployable")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 USDT only \xB7 no conversion")), /*#__PURE__*/
     React.createElement("div", { className: "kpi", title: "Capital deployed: sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
     React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "Capital deployed",
 
@@ -667,9 +676,9 @@ function AggKpi({ compact = false }) {
     )
     );
   })(), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 net ", $fmt.signedUsd(netPnl))), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes this value." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, coverageText, " \xB7 ", unknownText)), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
 
 
 
@@ -687,9 +696,14 @@ function PortfolioPnlChart({ points, w = 920, h = 300 }) {
   }
   const padL = 62,padR = 18,padT = 14,padB = 34;
   const iw = w - padL - padR,ih = h - padT - padB;
-  const cum = points.map((p) => Number(p.cumulative_pnl) || 0);
-  const deltas = points.map((p) => Number(p.pnl) || 0);
-  const finite = [0].concat(cum, deltas).filter(Number.isFinite);
+  const finiteNumber = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const bucketIncomplete = (p) => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0);
+  const cum = points.map((p) => bucketIncomplete(p) ? null : finiteNumber(p.cumulative_pnl));
+  const deltas = points.map((p) => bucketIncomplete(p) ? null : finiteNumber(p.pnl));
+  const finite = [0].concat(cum.filter((v) => v != null), deltas.filter((v) => v != null));
   const dataMin = Math.min(...finite),dataMax = Math.max(...finite);
   const rawSpan = dataMax - dataMin;
   const pad = rawSpan > 0 ? rawSpan * 0.10 : Math.max(Math.abs(dataMax) * 0.20, 1);
@@ -698,7 +712,17 @@ function PortfolioPnlChart({ points, w = 920, h = 300 }) {
   const scaleX = (i) => padL + i / (points.length - 1 || 1) * iw;
   const zeroY = scaleY(0);
   const barW = Math.max(2, Math.min(22, iw / points.length - 2));
-  const linePath = cum.map((v, i) => (i === 0 ? "M" : "L") + scaleX(i) + " " + scaleY(v)).join(" ");
+  const lineSegments = [];
+  let segment = [];
+  cum.forEach((v, i) => {
+    if (v == null) {
+      if (segment.length) lineSegments.push(segment);
+      segment = [];
+      return;
+    }
+    segment.push({ v, i });
+  });
+  if (segment.length) lineSegments.push(segment);
   const yTicks = Array.from({ length: 5 }, (_, i) => {
     const v = min + i / 4 * span;
     return { v, y: scaleY(v) };
@@ -731,11 +755,31 @@ function PortfolioPnlChart({ points, w = 920, h = 300 }) {
     )
     ),
     deltas.map((v, i) => {
+      if (v == null) {
+        const p = points[i] || {};
+        const cov = p.coverage || {};
+        const known = Number(cov.known != null ? cov.known : p.known_count) || 0;
+        const total = Number(cov.total != null ? cov.total : p.trade_count) || 0;
+        return (/*#__PURE__*/
+          React.createElement("g", { key: i }, /*#__PURE__*/
+          React.createElement("line", { x1: scaleX(i), x2: scaleX(i), y1: padT, y2: padT + ih, stroke: "var(--warn)", strokeWidth: "1.2", strokeDasharray: "3 3", opacity: "0.9" }), /*#__PURE__*/
+          React.createElement("circle", { cx: scaleX(i), cy: zeroY, r: "3", fill: "var(--bg-2)", stroke: "var(--warn)", strokeWidth: "1.4" }), /*#__PURE__*/
+          React.createElement("title", null, "Unknown bucket \xB7 closed coverage ", known, "/", total, " \xB7 not plotted as zero")
+          ));
+
+      }
       const y = scaleY(v),top = Math.min(y, zeroY),height = Math.max(1, Math.abs(zeroY - y));
       return /*#__PURE__*/React.createElement("rect", { key: i, x: scaleX(i) - barW / 2, y: top, width: barW, height: height, fill: v >= 0 ? "var(--pos)" : "var(--neg)", opacity: "0.32" });
-    }), /*#__PURE__*/
-    React.createElement("path", { d: linePath, fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }),
-    cum.length > 0 && /*#__PURE__*/React.createElement("circle", { cx: scaleX(cum.length - 1), cy: scaleY(cum[cum.length - 1]), r: "3", fill: "currentColor" })
+    }),
+    lineSegments.map((seg, idx) => /*#__PURE__*/
+    React.createElement("path", { key: idx, d: seg.map((p, j) => (j === 0 ? "M" : "L") + scaleX(p.i) + " " + scaleY(p.v)).join(" "), fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" })
+    ),
+    (() => {
+      for (let i = cum.length - 1; i >= 0; i--) {
+        if (cum[i] != null) return /*#__PURE__*/React.createElement("circle", { cx: scaleX(i), cy: scaleY(cum[i]), r: "3", fill: "currentColor" });
+      }
+      return null;
+    })()
     ));
 
 }
@@ -761,11 +805,14 @@ function PortfolioPnlPage({ setRoute }) {
   const wins = points.filter((p) => (Number(p.pnl) || 0) > 0).length;
   const losses = points.filter((p) => (Number(p.pnl) || 0) < 0).length;
   const trades = points.reduce((a, p) => a + (Number(p.trade_count) || 0), 0);
+  const unknownBuckets = Number(summary.unknown_buckets) || points.filter((p) => p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0).length;
+  const coverageIncomplete = unknownBuckets > 0;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "page-head" }, /*#__PURE__*/
   React.createElement("div", null, /*#__PURE__*/
   React.createElement("div", { className: "page-crumb" }, /*#__PURE__*/React.createElement("a", { onClick: () => setRoute("portfolio") }, "Portfolio"), " \xB7 PnL"), /*#__PURE__*/
-  React.createElement("div", { className: "page-title" }, "Portfolio realized PnL")
+  React.createElement("div", { className: "page-title" }, "Portfolio realized PnL"), /*#__PURE__*/
+  React.createElement("div", { className: "dim", style: { fontSize: 12, marginTop: 4 } }, "USDT only \xB7 no conversion \xB7 unknown buckets stay distinct from zero")
   ), /*#__PURE__*/
   React.createElement("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("div", { className: "view-seg" },
@@ -778,16 +825,17 @@ function PortfolioPnlPage({ setRoute }) {
   )
   ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip compact", style: { gridTemplateColumns: "repeat(4, minmax(150px, 1fr))", marginBottom: 16 } }, /*#__PURE__*/
-  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Portfolio realized PnL is reported in USDT only · no conversion. Incomplete closed-PnL coverage is shown as unknown, not zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: coverageIncomplete ? "var(--warn)" : total >= 0 ? "var(--pos)" : "var(--neg)" } }, coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed/reconciled trades \xB7 USDT only")), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Buckets"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, points.length), /*#__PURE__*/React.createElement("div", { className: "k-s" }, period, " \xB7 ", range)), /*#__PURE__*/
   React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, trades), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "realized rows counted")), /*#__PURE__*/
-  React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative"))
+  React.createElement("div", { className: "kpi", title: "Closed PnL coverage for graph buckets: known positive/negative plus unknown buckets. Unknown is not zero." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Bucket split"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, wins), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, losses), /*#__PURE__*/React.createElement("span", { className: "dim" }, " / "), /*#__PURE__*/React.createElement("span", null, unknownBuckets)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "positive / negative / unknown"))
   ), /*#__PURE__*/
   React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: 16, color: total >= 0 ? "var(--pos)" : "var(--neg)" } }, /*#__PURE__*/
   React.createElement(PortfolioPnlChart, { points: points }), /*#__PURE__*/
   React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", display: "flex", gap: 14, flexWrap: "wrap" } }, /*#__PURE__*/
   React.createElement("span", null, "realized only"), /*#__PURE__*/
-  React.createElement("span", null, pnl.currency || "USDT"), /*#__PURE__*/
+  React.createElement("span", null, pnl.currency || "USDT", " only \xB7 no conversion"), /*#__PURE__*/
+  React.createElement("span", null, "unknown buckets ", unknownBuckets), /*#__PURE__*/
   React.createElement("span", null, "first ", summary.first_ts ? new Date(summary.first_ts * 1000).toISOString().slice(0, 10) : "—"), /*#__PURE__*/
   React.createElement("span", null, "last ", summary.last_ts ? new Date(summary.last_ts * 1000).toISOString().slice(0, 10) : "—")
   )
@@ -1270,7 +1318,7 @@ function StrategyKpi({ s, view }) {
       return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Positions"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, stratPos.length), /*#__PURE__*/React.createElement("div", { className: "k-s" }, longN, "L / ", shortN, "S open"));
     })()), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Last signal"), /*#__PURE__*/React.createElement("div", { className: "k-v", style: { fontFamily: "var(--font-mono)", fontSize: 17 } }, $fmt.ago(s.lastSignal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, s.trades, " trades total")),
-    !compact && /*#__PURE__*/React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Sharpe / MDD"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, s.sharpe.toFixed(2), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 14 } }, "/"), " ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, s.mdd.toFixed(1), "%")), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "calmar ", s.calmar.toFixed(2)))
+    !compact && /*#__PURE__*/React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Sharpe / MDD"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, s.sharpe.toFixed(2), " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 14 } }, "/"), " ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, Number.isFinite(s.mdd) ? s.mdd.toFixed(1) + "%" : "Unavailable")), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "calmar ", s.calmar.toFixed(2)))
     ));
 
 }
@@ -1899,12 +1947,30 @@ function StrategyRisk({ s }) {
   const rej24h = re.rejections.filter((r) => r.strat === s.code && r.t > now24h).length;
   const stakeCfg = riskCfg.find((c) => ["stake_pct", "stake_fraction", "stake_amount"].includes((c.key || "").toLowerCase()));
   const stakeTxt = stakeCfg ? stakeCfg.value : "—";
+  const bases = riskRow.drawdownBases || {};
+  const life = bases.lifetime_high_water || {};
+  const approved = bases.operator_approval || {};
+  const restart = bases.container_restart || {};
+  const basisPct = (b) => b.available && Number.isFinite(+b.drawdown) ?
+  (+b.drawdown * 100).toFixed(2) + "%" : b.display || "Unavailable";
+  const restartDetail = [restart.state, restart.source,
+  restart.event_id ? "event " + restart.event_id : null,
+  restart.established_at != null && Number.isFinite(+restart.established_at) ? "established " + new Date(+restart.established_at * 1000).toISOString() : null,
+  restart.age_s != null && Number.isFinite(+restart.age_s) ? "age " + (restart.age_s < 3600 ? Math.floor(restart.age_s / 60) + "m" : (restart.age_s / 3600).toFixed(1) + "h") : null].
+  filter(Boolean).join(" · ");
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
   React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Max drawdown halt"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, haltPct !== "—" ? "−" + haltPct : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "curr ", curDdPct)), /*#__PURE__*/
   React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Stake fraction"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, stakeTxt), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "from show_config \xB7 risk-engine cap")), /*#__PURE__*/
   React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Max notional/order"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, maxNot), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "risk-engine cap")), /*#__PURE__*/
   React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Rejections (24h)"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: rej24h > 0 ? "var(--warn)" : "inherit" } }, rej24h), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "from risk engine log"))
+  ), /*#__PURE__*/
+
+  React.createElement("div", { className: "sect" }, "Drawdown bases \xB7 server-calculated"), /*#__PURE__*/
+  React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Lifetime high-water"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, basisPct(life)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "continuous across restarts \xB7 peak ", $fmt.usd(life.baseline_equity, 0))), /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Since approved resume"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, basisPct(approved)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "independent typed operator basis")), /*#__PURE__*/
+  React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Since container restart"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { fontSize: 14 } }, restart.available ? basisPct(restart) : restart.state === "PENDING" || restart.state === "ACTUATED" ? "Unavailable — awaiting first post-restart equity" : basisPct(restart)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, restartDetail || "no trusted restart event"))
   ),
 
   isFutures && (() => {
@@ -2638,7 +2704,7 @@ function HealthPage({ onAction }) {
     // -0.25 = halt at -25% drawdown). The previous `> 0` check
     // collapsed the percent-of-halt sub-line to "—" for every real
     // strategy. Compare against |haltThresh| instead.
-    const ddPct = Number.isFinite(row.haltThresh) && row.haltThresh !== 0 ?
+    const ddPct = Number.isFinite(row.drawdownPct) && Number.isFinite(row.haltThresh) && row.haltThresh !== 0 ?
     row.drawdownPct / Math.abs(row.haltThresh) * 100 : 0;
     const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
     return (/*#__PURE__*/
@@ -2655,9 +2721,10 @@ function HealthPage({ onAction }) {
       React.createElement("td", null, bar(row.curPosSize, row.maxPosSize)), /*#__PURE__*/
       React.createElement("td", { className: "r" }, pctTxt(row.curOrdersMin, row.maxOrdersMin, "")), /*#__PURE__*/
       React.createElement("td", null, bar(row.curOrdersMin, row.maxOrdersMin)), /*#__PURE__*/
-      React.createElement("td", { className: "r mono", style: { color: `var(--${ddTone === "pos" ? "pos" : ddTone === "warn" ? "warn" : "neg"})` } },
-      Number.isFinite(row.drawdownPct) ? (row.drawdownPct * 100).toFixed(2) + "%" : "—", " / ", Number.isFinite(row.haltThresh) ? (row.haltThresh * 100).toFixed(0) + "%" : "—", /*#__PURE__*/
-      React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, Number.isFinite(ddPct) && row.haltThresh !== 0 ? ddPct.toFixed(0) + "% of halt" : "—")
+      React.createElement("td", { className: "r mono", style: { color: `var(--${ddTone === "pos" ? "pos" : ddTone === "warn" ? "warn" : "neg"})` } }, /*#__PURE__*/
+      React.createElement("div", null, "Lifetime high-water: ", Number.isFinite(row.drawdownPct) ? (row.drawdownPct * 100).toFixed(2) + "%" : "Unavailable", " / ", Number.isFinite(row.haltThresh) ? (row.haltThresh * 100).toFixed(0) + "%" : "—"), /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, Number.isFinite(ddPct) && row.haltThresh !== 0 ? ddPct.toFixed(0) + "% of halt" : "—"), /*#__PURE__*/
+      React.createElement("div", { style: { fontSize: 10, opacity: .75 } }, "Since container restart: ", (() => {const b = (row.drawdownBases || {}).container_restart || {};return b.available && Number.isFinite(+b.drawdown) ? (+b.drawdown * 100).toFixed(2) + "%" : b.state === "PENDING" || b.state === "ACTUATED" ? "Unavailable — awaiting first post-restart equity" : b.display || "Unavailable";})())
       )
       ));
 

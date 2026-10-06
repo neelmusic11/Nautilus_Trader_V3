@@ -346,14 +346,12 @@ def _make_queries_fake() -> MagicMock:
 def _isolate_thresholds(monkeypatch, daemon) -> None:
     """R1 audit TF-F1 — make `_check_thresholds` tests independent of
     env-var configuration. Default the daemon's runtime constants to
-    values the test fixtures expect so a sysadmin tightening
-    INITIAL_SANITY_PCT to 0.25 (or any other env shift) doesn't flip
+    values the test fixtures expect so an environment shift doesn't flip
     test outcomes without anyone touching test code."""
     monkeypatch.setattr(daemon, "DAILY_LOSS_THRESHOLD",   -0.05, raising=True)
     monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
     monkeypatch.setattr(daemon, "CONSEC_LOSSES",          5,     raising=True)
     monkeypatch.setattr(daemon, "SEED_GRACE_S",           600,   raising=True)
-    monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT",     0.10,  raising=True)
 
 
 def test_check_thresholds_daily_loss_breach_returns_reason(monkeypatch):
@@ -1163,12 +1161,12 @@ def test_fire_kill_switch_auto_pauses_one_strategy_and_persists_watermark(monkey
     recorded_meta: list[tuple[str, str, str]] = []
     recorded_events: list[tuple[str, dict]] = []
 
-    def _record_write(strategy_id, command, payload=None, **kwargs):
-        recorded_writes.append((strategy_id, command, payload, kwargs))
+    def _record_write(strategy_id, payload=None, **kwargs):
+        recorded_writes.append((strategy_id, payload, kwargs))
         return 4242
 
     fake_cw = MagicMock()
-    fake_cw.write_command = _record_write
+    fake_cw.write_kill_latched_pause = _record_write
     monkeypatch.setitem(sys.modules, "commands_writer", fake_cw)
     monkeypatch.setattr(
         daemon,
@@ -1193,9 +1191,10 @@ def test_fire_kill_switch_auto_pauses_one_strategy_and_persists_watermark(monkey
     asyncio.run(daemon._fire_kill_switch(FakeRelay(), state, breach))
 
     assert len(recorded_writes) == 1
-    sid, command, payload, kwargs = recorded_writes[0]
+    sid, payload, kwargs = recorded_writes[0]
     assert sid == "s3_machete_v8b_binance_nt"
-    assert command == "pause"
+    assert kwargs["reason"] == str(breach)
+    assert kwargs["source"] == "kill_switch_daemon"
     assert payload["watermark_trade_id"] == 380
     assert kwargs["source"] == "kill_switch_daemon"
     assert ("s3_machete_v8b_binance_nt", daemon.CONSEC_WATERMARK_KEY, "380") in recorded_meta

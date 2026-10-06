@@ -300,11 +300,12 @@
       if (period === "monthly") return monthly;
       return [];
     }, [daily, weekly, monthly, period]);
-    const winN = daily.filter((d) => d.v > 0).length;
-    const lossN = daily.filter((d) => d.v <= 0).length;
-    const winRate = winN / Math.max(1, daily.length);
-    const avgWin = daily.filter((d) => d.v > 0).reduce((a, x) => a + x.v, 0) / Math.max(1, winN);
-    const avgLoss = daily.filter((d) => d.v <= 0).reduce((a, x) => a + x.v, 0) / Math.max(1, lossN);
+    const knownDaily = daily.filter((d) => Number.isFinite(Number(d.v)));
+    const winN = knownDaily.filter((d) => d.v > 0).length;
+    const lossN = knownDaily.filter((d) => d.v <= 0).length;
+    const winRate = winN / Math.max(1, knownDaily.length);
+    const avgWin = knownDaily.filter((d) => d.v > 0).reduce((a, x) => a + x.v, 0) / Math.max(1, winN);
+    const avgLoss = knownDaily.filter((d) => d.v <= 0).reduce((a, x) => a + x.v, 0) / Math.max(1, lossN);
     // T-P2-07: the "Execution quality" panel + its execQuality helpers were removed.
     // The /execution_quality endpoint + the execution_quality view over the dead
     // order_attempts table were dropped (Q-P2i); the source had never carried data.
@@ -313,7 +314,7 @@
 
     React.createElement("div", { className: "kpi-strip", style: { gridTemplateColumns: "repeat(6, 1fr)" } }, /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Sharpe \xB7 30d"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, Number.isFinite(+s.sharpe) ? (+s.sharpe).toFixed(2) : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "calmar ", Number.isFinite(+s.calmar) ? (+s.calmar).toFixed(2) : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Max drawdown"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: "var(--neg)" } }, Number.isFinite(+s.mdd) ? (+s.mdd).toFixed(2) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "from peak ", $fmt.usd(s.peakEquity, 0))), /*#__PURE__*/
+    React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Max drawdown"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: "var(--neg)" } }, Number.isFinite(s.mdd) ? s.mdd.toFixed(2) + "%" : "Unavailable"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "from peak ", $fmt.usd(s.peakEquity, 0))), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Win rate \xB7 daily"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, (winRate * 100).toFixed(0), "%"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, winN, " up \xB7 ", lossN, " down")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Avg win / loss"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { fontSize: 17 } }, /*#__PURE__*/React.createElement("span", { style: { color: "var(--pos)" } }, $fmt.signedUsd(avgWin, 0)), " / ", /*#__PURE__*/React.createElement("span", { style: { color: "var(--neg)" } }, $fmt.signedUsd(avgLoss, 0))), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "payoff ", (Math.abs(avgWin / avgLoss) || 0).toFixed(2), "\xD7")), /*#__PURE__*/
     React.createElement("div", { className: "kpi" }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Trades"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, Number.isFinite(+s.trades) ? s.trades : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "since deploy")), /*#__PURE__*/
@@ -355,7 +356,7 @@
         React.createElement("tr", { key: x.id, style: hilite }, /*#__PURE__*/
         React.createElement("td", { className: "mono", style: { fontWeight: 500, fontSize: 12 } }, x.code, " ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontSize: 11, fontWeight: 400 } }, "\xB7 ", x.name)), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.sharpe.toFixed(2)), /*#__PURE__*/
-        React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, x.mdd.toFixed(1), "%"), /*#__PURE__*/
+        React.createElement("td", { className: "r mono", style: { color: "var(--neg)" } }, Number.isFinite(x.mdd) ? x.mdd.toFixed(1) + "%" : "Unavailable"), /*#__PURE__*/
         React.createElement("td", { className: "r mono" }, x.calmar.toFixed(2))
         ));
 
@@ -374,7 +375,7 @@
       const d = new Date(t);
       return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : "unknown";
     };
-    const vals = rows.map((r) => r.v);
+    const vals = rows.map((r) => Number(r.v)).filter(Number.isFinite);
     const max = Math.max(...vals, 1),min = Math.min(...vals, -1);
     const range = max - min;
     const barW = (w - pad * 2) / rows.length - 1.5;
@@ -385,18 +386,26 @@
       React.createElement("line", { x1: pad, x2: w - pad, y1: zeroY, y2: zeroY, stroke: "var(--line-2)", strokeWidth: "0.5" }),
       rows.map((r, i) => {
         const x = pad + i * ((w - pad * 2) / rows.length) + 1;
-        const valFromZero = r.v;
+        const value = Number(r.v);
+        if (!Number.isFinite(value)) {
+          return /*#__PURE__*/React.createElement("g", { key: i }, /*#__PURE__*/
+          React.createElement("line", { x1: x + Math.max(1, barW) / 2, x2: x + Math.max(1, barW) / 2, y1: pad, y2: h - pad, stroke: "var(--warn)", strokeWidth: "1.2", strokeDasharray: "3 3" }), /*#__PURE__*/
+          React.createElement("circle", { cx: x + Math.max(1, barW) / 2, cy: zeroY, r: "3", fill: "var(--bg-2)", stroke: "var(--warn)", strokeWidth: "1.4" }), /*#__PURE__*/
+          React.createElement("title", null, r.label || fmtDate(r.t), " \xB7 Unknown bucket \xB7 closed coverage ", r.coverage_known || 0, "/", r.coverage_total || 0, " \xB7 not plotted as zero")
+          );
+        }
+        const valFromZero = value;
         const barH = Math.abs(valFromZero / range) * (h - pad * 2);
-        const y = r.v >= 0 ? zeroY - barH : zeroY;
-        const color = r.v >= 0 ? "var(--pos)" : "var(--neg)";
+        const y = value >= 0 ? zeroY - barH : zeroY;
+        const color = value >= 0 ? "var(--pos)" : "var(--neg)";
         return /*#__PURE__*/React.createElement("rect", { key: i, x: x, y: y, width: Math.max(1, barW), height: Math.max(1, barH), fill: color, opacity: 0.85 }, /*#__PURE__*/
-        React.createElement("title", null, r.label || fmtDate(r.t), " \xB7 ", r.v >= 0 ? "+" : "", r.v.toFixed(0), " \xB7 ", r.trade_count || 0, " trades")
+        React.createElement("title", null, r.label || fmtDate(r.t), " \xB7 ", value >= 0 ? "+" : "", value.toFixed(0), " \xB7 ", r.trade_count || 0, " trades")
         );
       })
       ), /*#__PURE__*/
       React.createElement("div", { className: "dim", style: { fontSize: 11, fontFamily: "var(--font-mono)", display: "flex", justifyContent: "space-between", marginTop: 6 } }, /*#__PURE__*/
       React.createElement("span", null, rows[0].label || fmtDate(rows[0].t)), /*#__PURE__*/
-      React.createElement("span", null, rows.length, " ", period === "daily" ? "days" : period === "weekly" ? "weeks" : "months", " \xB7 \u03A3 ", $fmt.signedUsd(rows.reduce((a, x) => a + x.v, 0), 0)), /*#__PURE__*/
+      React.createElement("span", null, rows.length, " ", period === "daily" ? "days" : period === "weekly" ? "weeks" : "months", " \xB7 \u03A3 ", $fmt.signedUsd(rows.reduce((a, x) => Number.isFinite(Number(x.v)) ? a + Number(x.v) : a, 0), 0)), /*#__PURE__*/
       React.createElement("span", null, rows[rows.length - 1].label || fmtDate(rows[rows.length - 1].t))
       )
       ));

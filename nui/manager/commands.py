@@ -203,6 +203,7 @@ def enqueue_command(
     source: str = "web_ui",
     actor: str = "",
     validate_strategy: bool = True,
+    require_terminal_latch_reset: bool = False,
 ) -> dict:
     """Canonical single ingress for ALL commands (Phase 15 M-CL1).
 
@@ -223,8 +224,23 @@ def enqueue_command(
 
     with get_db() as db:
         if validate_strategy:
-            if not db.execute("SELECT id FROM strategies WHERE id=?", (sid,)).fetchone():
+            strategy_query = (
+                "SELECT id FROM strategies WHERE id=? FOR UPDATE"
+                if require_terminal_latch_reset
+                else "SELECT id FROM strategies WHERE id=?"
+            )
+            if not db.execute(strategy_query, (sid,)).fetchone():
                 raise HTTPException(404, f"Strategy {sid} not found")
+        if require_terminal_latch_reset:
+            latch = db.execute(
+                "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=? FOR UPDATE",
+                (sid,),
+            ).fetchone()
+            if latch is not None:
+                state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
+                version = latch["version"] if hasattr(latch, "keys") else latch[1]
+                if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                    raise HTTPException(409, "terminal KILLED/UNKNOWN state; reactivation blocked")
         # Fast-path dedupe (pre-check); the UNIQUE active-idempotency index is the
         # race backstop below.
         existing = _lookup_active_command(db, idem)
@@ -269,10 +285,21 @@ def enqueue_command(
             "lifecycle_state": "queued", "deduped": False}
 
 
-def _queue_command(sid: str, command: str, payload: dict, source: str = "web_ui", actor: str = "") -> dict:
+def _queue_command(
+    sid: str,
+    command: str,
+    payload: dict,
+    source: str = "web_ui",
+    actor: str = "",
+    *,
+    require_terminal_latch_reset: bool = False,
+) -> dict:
     """Legacy shim — delegates to the canonical enqueue_command (Phase 15 M-CL1).
     Preserved return shape so existing router call sites keep working."""
-    r = enqueue_command(sid, command, payload, source=source, actor=actor)
+    r = enqueue_command(
+        sid, command, payload, source=source, actor=actor,
+        require_terminal_latch_reset=require_terminal_latch_reset,
+    )
     return {"status": "pending", "command": r["command"], "strategy": sid,
             "command_id": r["command_id"], "correlation_id": r["correlation_id"],
             "deduped": r["deduped"]}
@@ -314,6 +341,7 @@ def enqueue_durable_command(
     *,
     pg_conn=None,
     ensure_reducible: bool = False,
+    require_terminal_latch_reset: bool = False,
 ) -> dict:
     """Durable command-bus producer — Phase 15 M-CL1 delegates to enqueue_command.
 
@@ -346,7 +374,10 @@ def enqueue_durable_command(
             "tradeid",
             payload.get("trade_row_id") or payload.get("tradeid") or "all",
         )
-    r = enqueue_command(sid, action, payload, source="web_ui", actor=actor_sub)
+    r = enqueue_command(
+        sid, action, payload, source="web_ui", actor=actor_sub,
+        require_terminal_latch_reset=require_terminal_latch_reset,
+    )
     return {
         "command_id": r["command_id"],
         "state": "PENDING",

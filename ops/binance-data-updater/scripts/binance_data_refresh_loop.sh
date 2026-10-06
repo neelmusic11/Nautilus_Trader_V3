@@ -61,7 +61,7 @@ _log() {
 }
 
 _stamp_health() {
-  date +%s > /tmp/data_updater_health
+  date +%s > "${DBV3_DATA_UPDATER_HEALTH_FILE:-/tmp/data_updater_health}"
 }
 
 _load_secret_to_env() {
@@ -122,7 +122,65 @@ _run_critical() {
   exit 1
 }
 
+_wait_for_pg_ready() {
+  local timeout_s="${DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS:-60}"
+  local interval_s="${DBV3_STARTUP_PG_READY_INTERVAL_SECONDS:-2}"
+  local start_s
+  local deadline_s
+  local now_s
+  local remaining_s
+  local sleep_s
+  local attempt=1
+
+  if ! [[ "$timeout_s" =~ ^[0-9]+$ ]]; then
+    _log "ERROR: DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS must be a non-negative integer; got '${timeout_s}'."
+    return 1
+  fi
+  if ! [[ "$interval_s" =~ ^[0-9]+$ ]] || [ "$interval_s" -lt 1 ]; then
+    _log "WARN: DBV3_STARTUP_PG_READY_INTERVAL_SECONDS must be a positive integer; using 2s instead of '${interval_s}'."
+    interval_s=2
+  fi
+
+  start_s="$(date +%s)"
+  deadline_s=$((start_s + timeout_s))
+
+  while true; do
+    now_s="$(date +%s)"
+    if [ "$now_s" -ge "$deadline_s" ]; then
+      _log "ERROR: canonical PostgreSQL readiness probe failed after ${timeout_s}s (attempts=$((attempt - 1))); exiting for Docker restart."
+      return 1
+    fi
+
+    remaining_s=$((deadline_s - now_s))
+    if timeout --kill-after=1s "${remaining_s}s" python3 scripts/startup_pg_ready_probe.py; then
+      _log "Canonical PostgreSQL readiness OK"
+      return 0
+    fi
+
+    now_s="$(date +%s)"
+    if [ "$now_s" -ge "$deadline_s" ]; then
+      _log "ERROR: canonical PostgreSQL readiness probe failed after ${timeout_s}s (attempts=${attempt}); exiting for Docker restart."
+      return 1
+    fi
+
+    _log "WARN: canonical PostgreSQL readiness probe failed (attempt=${attempt}); retrying in ${interval_s}s."
+    remaining_s=$((deadline_s - now_s))
+    sleep_s="$interval_s"
+    if [ "$sleep_s" -gt "$remaining_s" ]; then
+      sleep_s="$remaining_s"
+    fi
+    if [ "$sleep_s" -gt 0 ]; then
+      sleep "$sleep_s"
+    fi
+    attempt=$((attempt + 1))
+  done
+}
+
 _log "dbv3-updater started (PG canonical, hourly cycle). scripts_dir=/app/scripts"
+_log "--- STARTUP: canonical PostgreSQL readiness check ---"
+if ! _wait_for_pg_ready; then
+  exit 1
+fi
 _stamp_health
 
 # ── One-shot initial historical backfill (fresh-deployment seeding) ────────

@@ -452,17 +452,18 @@ async def recovery_run_action(action_id: Annotated[str, FPath(pattern=r"^[a-z0-9
 
 @router.post("/container/{name}/restart")
 def restart_container(name: Annotated[str, FPath(pattern=r"^[A-Za-z0-9_.\\-]{1,128}$")], _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
-    """Restart a docker container by name."""
+    """Restart a container by exact ID after terminal-latch authorization."""
     from nui.manager import manager as _mgr
     if not re.fullmatch(r"[a-zA-Z0-9_.\-]+", name):
         raise HTTPException(400, "invalid container name")
-    code, body = _mgr._docker_request("POST", f"/containers/{name}/restart?t=10", timeout=30)
-    if code not in (204, 304):
-        _mgr.log.error("docker restart failed for %s: HTTP %s — %s",
-                       name, code, body[:200].decode("utf-8", "replace"))
-        raise HTTPException(502, f"docker restart failed (HTTP {code})")
+    try:
+        result = recovery_ops.restart_container_guarded(name, timeout=10)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
     _mgr._audit_v3("restart_container", target=name, actor=_.get("sub", "web_ui"))
-    return {"result": "restarted", "container": name}
+    return {"result": "restarted", **result}
 
 
 @router.post("/container/{name}/stop")
@@ -802,10 +803,26 @@ def pg_migrate(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_toke
 
 @router.post("/kill_switch/reset")
 def reset_kill_switch_flag(_=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
-    """Reset every strategy's risk state from HALTED/REDUCING back to ACTIVE."""
+    """Explicitly clear terminal kill latches and reset risk state to ACTIVE."""
     from nui.manager import manager as _mgr
     with _mgr.get_db() as db:
         rows = db.execute("SELECT id FROM strategies").fetchall()
+        # The terminal latch is independent of heartbeat status and may only be
+        # cleared by this explicit, authenticated reset action. The expected
+        # KILLED-state predicate prevents an arbitrary overwrite of malformed
+        # state should a schema/producer drift occur.
+        db.execute(
+            """
+            UPDATE strategy_terminal_kill_latch
+               SET state='NOT_KILLED',
+                   reason='explicit manager kill-switch reset',
+                   source='manager_kill_switch_reset',
+                   latched_at=now(),
+                   version=version + 1
+             WHERE state='KILLED'
+            """
+        )
+        db.commit()
     enqueued = []
     for r in rows:
         sid = r["id"]

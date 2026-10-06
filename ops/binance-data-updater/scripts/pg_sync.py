@@ -67,38 +67,9 @@ def read_dsn() -> tuple[str, str]:
     when the resolver succeeds; structured per-tier attribution is not
     exposed by the resolver but is available in its error message on miss.
     """
-    from dsn import resolve_dsn_or_none, DSNUnresolvedError, resolve_dsn
+    from marketdata_dsn import read_marketdata_dsn
 
-    # Security gate: strip direct env-DSN unless explicitly allowed (dev only).
-    allow_env = os.environ.get("ALLOW_PG_DSN_ENV", "").strip() == "1"
-    if not allow_env:
-        _backup = {k: os.environ.pop(k, None) for k in
-                   ("PG_MARKETDATA_DSN", "POSTGRES_DSN")}
-        try:
-            dsn = resolve_dsn_or_none("marketdata")
-        finally:
-            for k, v in _backup.items():
-                if v is not None:
-                    os.environ[k] = v
-    else:
-        dsn = resolve_dsn_or_none("marketdata")
-
-    if dsn:
-        return dsn, "canonical:marketdata"
-    # Surface a useful error including what the resolver tried. When the env
-    # gate is active, a dev who set a direct *_DSN env will have had it ignored
-    # — point them at ALLOW_PG_DSN_ENV so the failure is self-explaining.
-    hint = "" if allow_env else (
-        " (note: direct PG_MARKETDATA_DSN/POSTGRES_DSN env vars are ignored "
-        "unless ALLOW_PG_DSN_ENV=1 — dev only; production uses the pg_dsn secret)"
-    )
-    try:
-        resolve_dsn("marketdata")  # will raise with the tried-list message
-    except DSNUnresolvedError as exc:
-        raise RuntimeError(f"PG DSN not configured: {exc}{hint}") from exc
-    raise RuntimeError(
-        f"PG DSN not configured (expected /run/secrets/pg_marketdata_dsn){hint}"
-    )
+    return read_marketdata_dsn()
 
 
 class PgMarketdataSync:

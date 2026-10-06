@@ -2,7 +2,9 @@
 
 **Audience:** maintainers cutting a release; operators upgrading or rolling back a deployment.
 
-This document covers the release pipeline for the NT-V3 platform image (`nt-v3-manager`) and the strategy runner image (`nt-v3-nautilus-runner`).
+This document covers the release pipeline for the NT-V3 platform images,
+including the safety-critical `nt-v3-telegram-relay`, and the strategy runner
+image (`nt-v3-nautilus-runner`).
 
 ---
 
@@ -33,6 +35,7 @@ All images publish to **GHCR** (GitHub Container Registry):
 - `ghcr.io/neelmusic11/nt-v3-nautilus-runner:<tag>`
 - `ghcr.io/neelmusic11/nt-v3-instrument-provider:<tag>` (post-A4.T2 enablement)
 - `ghcr.io/neelmusic11/nt-v3-health-monitor:<tag>`
+- `ghcr.io/neelmusic11/nt-v3-telegram-relay:<tag>`
 
 Pull access: public for `develop` channel; org-only for `stable` releases.
 
@@ -72,6 +75,24 @@ Supply-chain controls:
    - Attaches provenance attestation
    - Writes `digests/digest_<DATE>_phase_<PHASE>_done.md` with KPI snapshot
 4. Smoke-test the published image on a staging operator host before promoting to production.
+
+### Restart-drawdown release gate
+
+Any release containing migration 57 or restart/drawdown changes must complete
+[the restart drawdown baseline rollout runbook](sys_docs/runbooks/restart-drawdown-baseline-rollout.md)
+before migration or service restart.
+
+- [ ] The reviewed checkout is clean and its full SHA equals the approved tag.
+- [ ] Manager, Postgres, Telegram relay, and runner manifests/digests are recorded.
+- [ ] The production Compose override resolves `telegram-relay` to the same
+      immutable release tag; no local or mutable `:latest` relay is permitted.
+- [ ] Migration 56 terminal-latch and migration 57 ledger/object/privilege checks
+      match the runbook.
+- [ ] The disposable end-to-end rollout test and focused safety suites pass.
+- [ ] Robustness and adversarial review evidence is attached.
+
+**Stop:** if running relay source/image identity differs from the reviewed
+release SHA, do not apply migrations and do not restart services.
 
 ---
 

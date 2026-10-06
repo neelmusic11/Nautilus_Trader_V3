@@ -30,6 +30,7 @@ import logging
 import threading
 import time
 from typing import Any
+from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ def _evaluate_event_locked(
                     )
                 return "notified"
 
-            ok = _do_restart(container)
+            ok = _do_restart(container, send_fn)
             if ok and send_fn:
                 send_fn(f"[AUTO] Restarted <b>{_esc(container)}</b> (unhealthy for {count} checks)")
                 _state.consecutive_unhealthy[container] = 0
@@ -173,7 +174,7 @@ def _evaluate_event_locked(
         # found". Updated to match the V3 deploy.
         target = "nt-v3-binance-data-updater"
         if age_h >= 0.5 and _state.can_act(target, cooldown_s=3600):
-            ok = _do_restart(target)
+            ok = _do_restart(target, send_fn)
             if ok and send_fn:
                 send_fn(
                     f"[AUTO] Restarted <b>data-updater</b> "
@@ -186,7 +187,7 @@ def _evaluate_event_locked(
         mem_pct = data.get("mem_pct", 0.0)
         restart_count = data.get("restart_count", 0)
         if mem_pct > 95 and restart_count < 3 and _state.can_act(container, cooldown_s=3600):
-            ok = _do_restart(container)
+            ok = _do_restart(container, send_fn)
             if ok and send_fn:
                 send_fn(
                     f"[AUTO] Restarted <b>{_esc(container)}</b> "
@@ -268,17 +269,109 @@ def _esc(s: str) -> str:
     return html.escape(str(s))
 
 
-def _do_restart(name_or_alias: str) -> bool:
-    """Execute a container restart. Returns True on success."""
+def _do_restart(name_or_alias: str, send_fn: Any = None) -> bool:
+    """Restart only a strategy confirmed to be in NOT_KILLED terminal state."""
+    state_name = "UNKNOWN"
+    info: dict[str, Any] | None = None
+    strategy_id = ""
+    container_id = ""
+    expected_client_addr = ""
     try:
-        from queries import restart_container
-        ok, detail = restart_container(name_or_alias)
-        if ok:
-            _state.record_action(name_or_alias)
-            log.info(f"[auto_remediation] Restarted {name_or_alias}")
-        else:
+        from kill_switch_daemon import TerminalKilledState, get_terminal_killed_state
+        from queries import resolve_container_info
+
+        info = resolve_container_info(name_or_alias)
+        strategy_id = str(info.get("strategy_id") or "").strip() if isinstance(info, dict) else ""
+        container_id = str(info.get("id") or "").strip() if isinstance(info, dict) else ""
+        expected_client_addr = str(info.get("postgres_client_addr") or "").strip() if isinstance(info, dict) else ""
+        is_strategy = bool(info.get("is_strategy")) if isinstance(info, dict) else False
+        target = str(name_or_alias or "").strip().lower()
+        exact_mapping = bool(info) and target in {
+            str(info.get("name") or "").strip().lower(),
+            strategy_id.lower(),
+        }
+        state = (
+            get_terminal_killed_state(strategy_id)
+            if strategy_id and container_id and expected_client_addr and is_strategy and exact_mapping
+            else TerminalKilledState.UNKNOWN
+        )
+        if state is TerminalKilledState.NOT_KILLED:
+            state_name = TerminalKilledState.NOT_KILLED.value
+        elif state is TerminalKilledState.KILLED:
+            state_name = TerminalKilledState.KILLED.value
+    except Exception as exc:
+        log.warning(f"[auto_remediation] Terminal kill-state lookup failed for {name_or_alias}: {exc}")
+
+    if state_name != "NOT_KILLED":
+        log.warning(
+            "[auto_remediation] Restart blocked for %s: terminal kill state is %s",
+            name_or_alias,
+            state_name,
+        )
+        if send_fn:
+            send_fn(
+                f"[AUTO] Restart blocked for <b>{_esc(name_or_alias)}</b>: "
+                f"terminal kill state is <b>{_esc(state_name)}</b>. "
+                "Manual operator review is required; no restart was attempted."
+            )
+        return False
+
+    pending = None
+    docker_succeeded = False
+    try:
+        import restart_baselines
+        from queries import restart_container_exact, trusted_pg_transaction
+
+        correlation_id = uuid4()
+        pending = restart_baselines.create_pending_restart(
+            strategy_id=strategy_id,
+            container_id=container_id,
+            expected_client_addr=expected_client_addr,
+            source="auto_remediation",
+            correlation_id=correlation_id,
+        )
+
+        # The parent row remains locked from the exact identity/latch recheck,
+        # through Docker POST, until ACTUATED/FAILED is durable. Replacement
+        # registration therefore cannot observe a still-PENDING event.
+        with trusted_pg_transaction() as conn:
+            ok, detail = restart_container_exact(
+                container_id,
+                strategy_id,
+                connection=conn,
+                expected_client_addr=expected_client_addr,
+            )
+            docker_succeeded = bool(ok)
+            if ok:
+                restart_baselines.mark_actuated(conn, pending.id)
+            else:
+                restart_baselines.mark_failed(conn, pending.id, detail)
+
+        if not ok:
             log.warning(f"[auto_remediation] Restart failed for {name_or_alias}: {detail}")
-        return ok
+            return False
+
+        _state.record_action(name_or_alias)
+        log.info("[auto_remediation] Restarted %s event=%s", name_or_alias, pending.id)
+        if send_fn:
+            send_fn(
+                f"[AUTO] Restart event <b>{_esc(pending.id)}</b> for "
+                f"<b>{_esc(name_or_alias)}</b> is ACTUATED — waiting for first "
+                "healthy equity snapshot."
+            )
+        return True
     except Exception as exc:
         log.warning(f"[auto_remediation] Restart exception for {name_or_alias}: {exc}")
+        if send_fn:
+            if docker_succeeded and pending is not None:
+                send_fn(
+                    f"[AUTO] CRITICAL: exact restart occurred for <b>{_esc(name_or_alias)}</b> "
+                    f"but event <b>{_esc(pending.id)}</b> could not transition; it remains "
+                    "PENDING/unavailable. Operator review is required."
+                )
+            else:
+                send_fn(
+                    f"[AUTO] Restart blocked for <b>{_esc(name_or_alias)}</b>: "
+                    "durable restart-baseline evidence could not be persisted."
+                )
         return False

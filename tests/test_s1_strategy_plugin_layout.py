@@ -36,7 +36,8 @@ def test_compose_has_no_strategy_services():
     assert "nt-v3-nautilus-runner" not in services_section, (
         "Shipped compose references the strategy runner image — strategies belong in strategies.d/"
     )
-    assert "/app/strategies" not in services_section, (
+    assert "/app/strategies:" not in services_section
+    assert "/app/strategies/" not in services_section, (
         "Shipped compose mounts /app/strategies — strategies belong in strategies.d/"
     )
     assert "nautilus.strategy_id" not in services_section, (

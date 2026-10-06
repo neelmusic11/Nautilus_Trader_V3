@@ -1038,9 +1038,15 @@ class BotHandler:
         loop = asyncio.get_running_loop()
         days = max(1, int(n_days or 1))
         statement = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(days))
+        drawdown_evidence = await loop.run_in_executor(None, _q.get_operator_drawdown_evidence)
         self._send(
             chat_id,
-            _build_pnl_statement_message(statement, n_days=days, resolve_name=_q.resolve_name),
+            _build_pnl_statement_message(
+                statement,
+                n_days=days,
+                resolve_name=_q.resolve_name,
+                drawdown_evidence=drawdown_evidence,
+            ),
         )
 
     async def _cmd_logs(self, chat_id: str, n: int) -> None:
@@ -1619,6 +1625,10 @@ class BotHandler:
         if not targets:
             self._send(chat_id, f"[WARN] No strategy matching <code>{_html.escape(scope)}</code>.")
             return
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
             short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
@@ -1647,10 +1657,14 @@ class BotHandler:
         self, chat_id: str, targets: list[str], ks_state, *,
         clear_kill_cooldown: bool,
     ) -> None:
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         import commands_writer as _cw
         failures: list[str] = []
         for sid in targets:
-            if _cw.write_command(sid, "resume", {}) is None:
+            if _cw.write_reactivation_command(sid, "resume", {}) is None:
                 failures.append(sid)
         if failures:
             short = ", ".join(failures[:6]) + (" ..." if len(failures) > 6 else "")
@@ -1666,6 +1680,10 @@ class BotHandler:
         import queries as _q
         monitored = getattr(self._relay, "_monitored_containers", {})
         targets = list(monitored.values())
+        killed, unknown = _resume_terminal_kill_guard(targets)
+        if killed or unknown:
+            self._send(chat_id, _resume_terminal_kill_block_message(killed, unknown))
+            return
         unsupported = [sid for sid in targets if not _q.strategy_capability_enabled(sid, "cap_pause_entries")]
         if unsupported:
             short = ", ".join(unsupported[:6]) + (" ..." if len(unsupported) > 6 else "")
@@ -1851,14 +1869,27 @@ class BotHandler:
         """Confirm and execute a container lifecycle action (restart/stop/start)."""
         import queries as _q
         loop = asyncio.get_running_loop()
-        resolved = await loop.run_in_executor(
-            self._relay._executor, _q.resolve_container_name, target
+        info = await loop.run_in_executor(
+            self._relay._executor, _q.resolve_container_info, target
         )
-        if not resolved:
+        if not info:
             self._send(
                 chat_id,
                 f"Container not found: <code>{_html.escape(target)}</code>\n"
                 f"Use /diagnose to see available containers."
+            )
+            return
+        resolved = info["name"]
+        container_id = info["id"]
+        strategy_id = info.get("strategy_id", "")
+        is_strategy = bool(info.get("is_strategy", strategy_id))
+        expected_client_addr = str(info.get("postgres_client_addr") or "").strip()
+
+        if is_strategy and not expected_client_addr:
+            self._send(
+                chat_id,
+                f"Blocked: <b>{_html.escape(resolved)}</b> has no exact PostgreSQL "
+                "network address; no lifecycle action was attempted.",
             )
             return
 
@@ -1877,19 +1908,44 @@ class BotHandler:
 
         async def _do_action():
             if action == "restart":
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
-                )
+                if is_strategy:
+                    ok, detail, event_id = await loop.run_in_executor(
+                        self._relay._executor,
+                        _q.restart_strategy_with_baseline,
+                        container_id,
+                        strategy_id,
+                        expected_client_addr,
+                    )
+                else:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.container_action_exact, container_id, resolved, "restart"
+                    )
             elif action == "stop":
                 ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.stop_container, target
+                    self._relay._executor, _q.container_action_exact, container_id, resolved, "stop"
                 )
             else:  # start
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.start_container, target
-                )
+                if is_strategy:
+                    ok, detail, event_id = await loop.run_in_executor(
+                        self._relay._executor,
+                        _q.restart_strategy_with_baseline,
+                        container_id,
+                        strategy_id,
+                        expected_client_addr,
+                        "operator",
+                        "start",
+                    )
+                else:
+                    ok, detail = await loop.run_in_executor(
+                        self._relay._executor, _q.container_action_exact, container_id, resolved, "start"
+                    )
             if ok:
-                self._send(chat_id, f"[OK] {label}ed <b>{_html.escape(resolved)}</b>")
+                suffix = (
+                    f"; event <code>{_html.escape(event_id)}</code> ACTUATED — "
+                    "awaiting first post-restart equity"
+                    if is_strategy else ""
+                )
+                self._send(chat_id, f"[OK] {label}ed <b>{_html.escape(resolved)}</b>{suffix}")
             else:
                 self._send(chat_id, f"[FAIL] {label} failed: {_html.escape(detail)}")
 
@@ -1930,6 +1986,16 @@ class BotHandler:
         container_name = info["name"]
         strategy_id = info["strategy_id"]
         container_id = info["id"]
+        is_strategy = bool(info.get("is_strategy", strategy_id))
+        expected_client_addr = str(info.get("postgres_client_addr") or "").strip()
+
+        if is_strategy and not expected_client_addr:
+            self._send(
+                chat_id,
+                f"Blocked: <b>{_html.escape(container_name)}</b> has no exact PostgreSQL "
+                "network address; no restart was attempted.",
+            )
+            return
 
         # Block infra containers
         _INFRA_BLOCKED = {"nautilus-postgres", "docker-socket-proxy"}
@@ -1942,94 +2008,45 @@ class BotHandler:
             return
 
         async def _do_graceful():
-            import commands_writer as _cw
-
-            # Step 1: Send stop command via NUI
-            self._send(
-                chat_id,
-                f"Sending graceful stop to <b>{_html.escape(container_name)}</b> "
-                f"(strategy: {_html.escape(strategy_id)})..."
-            )
-            cmd_id = await loop.run_in_executor(
-                self._relay._executor,
-                _cw.write_command, strategy_id, "stop",
-            )
-            if not cmd_id:
-                self._send(
-                    chat_id,
-                    f"Could not send NUI stop command — falling back to Docker restart."
-                )
+            # Infrastructure containers have no terminal strategy latch. Keep
+            # their explicit operator action available, but pin it to the ID
+            # resolved before confirmation.
+            if not is_strategy:
                 ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
+                    self._relay._executor, _q.container_action_exact, container_id, container_name, "restart"
                 )
                 if ok:
-                    self._send(chat_id, f"[OK] Force-restarted <b>{_html.escape(container_name)}</b>")
+                    self._send(chat_id, f"[OK] Restarted <b>{_html.escape(container_name)}</b>")
                 else:
                     self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
                 return
 
-            # Step 2: Poll for container to exit (up to 60s)
-            timeout_s = 60
-            poll_interval = 3
-            elapsed = 0
-            exited = False
-            while elapsed < timeout_s:
-                await asyncio.sleep(poll_interval)
-                elapsed += poll_interval
-                state = await loop.run_in_executor(
-                    self._relay._executor, _q.get_container_state, container_id
-                )
-                if state != "running":
-                    exited = True
-                    break
-
-            if exited:
-                # Docker restart: unless-stopped will auto-restart.
-                # Wait a moment for it to come back, then confirm.
-                await asyncio.sleep(5)
-                state = await loop.run_in_executor(
-                    self._relay._executor, _q.get_container_state, container_id
-                )
-                if state == "running":
-                    self._send(
-                        chat_id,
-                        f"[OK] <b>{_html.escape(container_name)}</b> gracefully restarted "
-                        f"(exited cleanly, auto-restarted in {elapsed}s)"
-                    )
-                else:
-                    # Container didn't auto-restart — start it manually
-                    ok, detail = await loop.run_in_executor(
-                        self._relay._executor, _q.start_container, container_name
-                    )
-                    if ok:
-                        self._send(
-                            chat_id,
-                            f"[OK] <b>{_html.escape(container_name)}</b> gracefully stopped "
-                            f"and manually restarted"
-                        )
-                    else:
-                        self._send(
-                            chat_id,
-                            f"[WARN] <b>{_html.escape(container_name)}</b> stopped but "
-                            f"failed to restart: {_html.escape(detail)}"
-                        )
-            else:
-                # Timeout — force restart
+            # A cooperative stop exits under Docker's ``unless-stopped`` policy,
+            # which can auto-start the container outside the terminal-latch lock.
+            # Use the exact guarded restart instead: it holds the strategy row
+            # lock through the only Docker actuation and serializes with a kill.
+            self._send(
+                chat_id,
+                f"Graceful stop is disabled for strategy <b>{_html.escape(container_name)}</b>; "
+                "performing a terminal-latch-guarded restart...",
+            )
+            ok, detail, event_id = await loop.run_in_executor(
+                self._relay._executor,
+                _q.restart_strategy_with_baseline,
+                container_id,
+                strategy_id,
+                expected_client_addr,
+            )
+            if ok:
                 self._send(
                     chat_id,
-                    f"Graceful stop timed out after {timeout_s}s — force restarting..."
+                    f"[OK] Restarted <b>{_html.escape(container_name)}</b>; event "
+                    f"<code>{_html.escape(event_id)}</code> ACTUATED — awaiting first "
+                    "post-restart equity",
                 )
-                ok, detail = await loop.run_in_executor(
-                    self._relay._executor, _q.restart_container, target
-                )
-                if ok:
-                    self._send(
-                        chat_id,
-                        f"[OK] Force-restarted <b>{_html.escape(container_name)}</b> "
-                        f"(graceful timed out)"
-                    )
-                else:
-                    self._send(chat_id, f"[FAIL] Force restart failed: {_html.escape(detail)}")
+            else:
+                self._send(chat_id, f"[FAIL] Restart failed: {_html.escape(detail)}")
+            return
 
         await self._cmd_confirm(
             chat_id,
@@ -2153,6 +2170,54 @@ def _get_pair_locks_simple():
     import queries as _q
     return _q.get_pair_locks()
 
+
+def _terminal_kill_state(strategy_id: str):
+    """Return a typed terminal result, treating all lookup faults as UNKNOWN."""
+    try:
+        from kill_switch_daemon import TerminalKilledState, get_terminal_killed_state
+
+        state = get_terminal_killed_state(strategy_id)
+        if state in (
+            TerminalKilledState.KILLED,
+            TerminalKilledState.NOT_KILLED,
+            TerminalKilledState.UNKNOWN,
+        ):
+            return state
+    except Exception:
+        log.exception("[bot] terminal killed-state lookup failed for %r", strategy_id)
+    try:
+        from kill_switch_daemon import TerminalKilledState
+        return TerminalKilledState.UNKNOWN
+    except Exception:
+        return "UNKNOWN"
+
+
+def _resume_terminal_kill_guard(targets: list[str]) -> tuple[list[str], list[str]]:
+    """Classify every target; only explicit NOT_KILLED permits a resume."""
+    killed: list[str] = []
+    unknown: list[str] = []
+    for strategy_id in targets:
+        state = _terminal_kill_state(strategy_id)
+        value = getattr(state, "value", state)
+        if value == "KILLED":
+            killed.append(str(strategy_id))
+        elif value != "NOT_KILLED":
+            unknown.append(str(strategy_id))
+    return killed, unknown
+
+
+def _resume_terminal_kill_block_message(killed: list[str], unknown: list[str]) -> str:
+    details: list[str] = []
+    if killed:
+        details.append("KILLED: <code>" + _html.escape(", ".join(killed[:6])) + "</code>")
+    if unknown:
+        details.append("UNKNOWN: <code>" + _html.escape(", ".join(unknown[:6])) + "</code>")
+    return (
+        "[BLOCKED] Resume was not sent because terminal kill state is "
+        + "; ".join(details)
+        + ". Resolve the kill state explicitly before resuming entries."
+    )
+
 def _is_paused(strategy_id: str) -> bool:
     """Check if entries are paused for a strategy via V3 PG metadata."""
     import psycopg2
@@ -2208,14 +2273,31 @@ def _fmt_usdt(value: float) -> str:
     return f"${v:+,.2f}"
 
 
+def _coverage_text(row: dict) -> str:
+    coverage = row.get("closed_pnl_coverage") if isinstance(row, dict) else None
+    if not isinstance(coverage, dict):
+        coverage = {
+            "verified": int(row.get("closed_verified_count") or 0),
+            "unknown": int(row.get("closed_unknown_count") or 0),
+            "total": int(row.get("closed_total_count") or 0),
+        }
+    total = int(coverage.get("total") or 0)
+    if not total:
+        return ""
+    verified = int(coverage.get("verified") or 0)
+    return f"closed coverage {verified}/{total}"
+
+
 def _build_pnl_statement_message(
     statement: dict[str, dict],
     *,
     n_days: int,
     resolve_name,
+    drawdown_evidence: dict[str, dict] | None = None,
+    server_time: float | None = None,
 ) -> str:
     title = "Today" if int(n_days or 1) <= 1 else f"Last {int(n_days)} days"
-    lines = [f"<b>PnL — {title}</b>\n"]
+    lines = [f"<b>PnL — {title}</b> — USDT only · no conversion\n"]
 
     total_realized = 0.0
     total_upnl = 0.0
@@ -2228,11 +2310,13 @@ def _build_pnl_statement_message(
     if not statement:
         return "\n".join(lines + ["No PnL rows found."])
 
+    evidence_by_strategy = drawdown_evidence or {}
+    now = time.time() if server_time is None else float(server_time)
     for sid, row in sorted(statement.items()):
         display = _html.escape(str(resolve_name(sid)))
-        realized = float(row.get("realized_pnl_usdt") or 0.0)
-        upnl = float(row.get("open_upnl_usdt") or 0.0)
-        net = float(row.get("known_net_pnl_usdt") or (realized + upnl))
+        realized = float(row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0.0)
+        upnl = float(row.get("open_unrealized_pnl", row.get("open_upnl_usdt")) or 0.0)
+        net = float(row.get("known_net_pnl", row.get("known_net_pnl_usdt")) or (realized + upnl))
         open_count = int(row.get("open_count") or 0)
         priced = int(row.get("open_priced_count") or 0)
         unpriced = int(row.get("open_unpriced_count") or 0)
@@ -2251,6 +2335,9 @@ def _build_pnl_statement_message(
             quality_bits.append(f"priced {priced}/{open_count}")
         if unpriced:
             quality_bits.append(f"unpriced open {unpriced}")
+        coverage = _coverage_text(row)
+        if coverage:
+            quality_bits.append(coverage)
         if unknown_closed:
             quality_bits.append(f"unknown closed {unknown_closed}")
         quality = " · " + " · ".join(quality_bits) if quality_bits else ""
@@ -2259,6 +2346,52 @@ def _build_pnl_statement_message(
             f"  <b>{display}</b>\n"
             f"    Realized: {_fmt_usdt(realized)}  · uPnL: {_fmt_usdt(upnl)}  "
             f"· Known net: {_fmt_usdt(net)}{quality}"
+        )
+        evidence = evidence_by_strategy.get(sid) or {}
+        lifetime = evidence.get("lifetime_high_water") or {}
+        operator = evidence.get("operator_approval") or {}
+        restart = evidence.get("container_restart") or {}
+
+        lifetime_text = (
+            f"<b>{float(lifetime['drawdown']):.2%}</b> · peak "
+            f"{_fmt_usdt(float(lifetime.get('baseline_equity') or 0.0))}"
+            if lifetime.get("available") and lifetime.get("drawdown") is not None
+            else "<b>Unavailable</b>"
+        )
+        operator_text = (
+            f"<b>{float(operator['drawdown']):.2%}</b>"
+            if operator.get("available") and operator.get("drawdown") is not None
+            else "<b>Unavailable — no typed approval baseline</b>"
+        )
+        restart_state = str(restart.get("state") or "MISSING")
+        if restart.get("available") and restart.get("drawdown") is not None:
+            restart_text = f"<b>{float(restart['drawdown']):.2%}</b>"
+        elif restart_state in {"PENDING", "ACTUATED"}:
+            restart_text = "<b>Unavailable — awaiting first post-restart equity</b>"
+        elif restart_state == "MISSING":
+            restart_text = "<b>Unavailable — no trusted restart event</b>"
+        else:
+            restart_text = f"<b>Unavailable — {restart_state.lower()}</b>"
+        details = [restart_state]
+        if restart.get("source"):
+            details.append(str(restart["source"]))
+        if restart.get("event_id"):
+            details.append(f"event {restart['event_id']}")
+        established_at = restart.get("established_at")
+        if established_at is not None:
+            established_epoch = float(established_at)
+            details.append(
+                "established "
+                + time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(established_epoch))
+            )
+            age_s = max(0, int(now - established_epoch))
+            age = f"{age_s // 60}m" if age_s < 3600 else f"{age_s / 3600:.1f}h"
+            details.append(f"age {age}")
+        lines.append(
+            f"    Lifetime high-water: {lifetime_text}\n"
+            f"    Since approved resume: {operator_text}\n"
+            f"    Since container restart: {restart_text} · "
+            + " · ".join(_html.escape(part) for part in details)
         )
 
     portfolio_quality = []
@@ -2277,14 +2410,20 @@ def _build_pnl_statement_message(
         f"Known net: <b>{_fmt_usdt(total_net)}</b>{quality}"
     )
     if total_unpriced or total_unknown_closed:
-        lines.append("\n<i>Known net excludes positions or closes whose PnL is unknown.</i>")
+        lines.append(
+            "\n<i>Coverage: closed PnL verified/total is shown above. "
+            "Known net excludes positions or closes whose PnL is unknown.</i>"
+        )
     return "\n".join(lines)
 
 
 def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
     return statement.get(sid) or {
+        "realized_pnl": 0.0,
         "realized_pnl_usdt": 0.0,
+        "open_unrealized_pnl": 0.0,
         "open_upnl_usdt": 0.0,
+        "known_net_pnl": 0.0,
         "known_net_pnl_usdt": 0.0,
         "closed_verified_count": 0,
         "closed_unknown_count": 0,
@@ -2292,6 +2431,9 @@ def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
         "open_count": 0,
         "open_priced_count": 0,
         "open_unpriced_count": 0,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 0, "unknown": 0, "total": 0},
     }
 
 def _ascii_bar(pnl: float, width: int = 8) -> str:

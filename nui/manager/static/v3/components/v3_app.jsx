@@ -306,23 +306,26 @@ window.NUITableSort = { SortHeader, sortRows, useTableSort };
 function TopbarPortfolioPnl({setRoute}){
   const pnl = NTStore.portfolioPnl || {};
   const points = Array.isArray(pnl.points) ? pnl.points : [];
-  const values = points.map(p => Number(p.cumulative_pnl) || 0);
   const summary = pnl.summary || {};
-  const total = Number.isFinite(+summary.total_realized_pnl)
+  const coverageIncomplete = points.some(p => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0));
+  const values = coverageIncomplete ? [] : points.map(p => Number.isFinite(Number(p.cumulative_pnl)) ? Number(p.cumulative_pnl) : null).filter(v => v != null);
+  const total = coverageIncomplete ? null : (Number.isFinite(+summary.total_realized_pnl)
     ? +summary.total_realized_pnl
-    : (values.length ? values[values.length-1] : 0);
-  const tone = total >= 0 ? "var(--pos)" : "var(--neg)";
+    : (values.length ? values[values.length-1] : 0));
+  const tone = total == null ? "var(--warn)" : (total >= 0 ? "var(--pos)" : "var(--neg)");
   return (
     <button
       className="ibtn v2-hide-md"
-      title="Open portfolio realized PnL graph"
+      title={coverageIncomplete ? "Open portfolio realized PnL graph — closed PnL coverage is incomplete; unknown is not zero" : "Open portfolio realized PnL graph"}
       onClick={()=>setRoute("portfolio-pnl")}
       style={{height:30,padding:"0 9px",display:"inline-flex",alignItems:"center",gap:8,borderColor:"var(--line-2)"}}
     >
       <span className="uc dim" style={{fontSize:9,letterSpacing:"0.08em"}}>Realized</span>
-      <span className="mono tnum" style={{fontSize:11,color:tone}}>{$fmt.signedUsd(total,0)}</span>
+      <span className="mono tnum" style={{fontSize:11,color:tone}}>{coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total,0)}</span>
       <span style={{width:64,color:tone}}>
-        <Spark values={values} w={64} h={16}/>
+        {coverageIncomplete ? "!" : (
+          <Spark values={values} w={64} h={16}/>
+        )}
       </span>
     </button>
   );
@@ -588,6 +591,12 @@ function AggKpi({compact=false}){
   const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
   const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
   const netPnl = capNum("net_pnl") || (real + unreal);
+  const coverage = cap.coverage || {};
+  const closedTotal = Number(coverage.closed_total) || 0;
+  const closedVerified = Number(coverage.closed_verified) || 0;
+  const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
+  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -654,7 +663,7 @@ function AggKpi({compact=false}){
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
           <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated equity available after PnL and active deployment. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · deployable</div></div>
+          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
           <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               Capital deployed
@@ -667,9 +676,9 @@ function AggKpi({compact=false}){
           </div>
         </>);
       })()}
-      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
-      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">closed trades · net {$fmt.signedUsd(netPnl)}</div></div>
-      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes this value."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
+      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
+      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
+      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
       {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
           when we have venue wallet data; otherwise we'd be showing a metric
           derived from allocated capital that the operator might confuse
@@ -687,9 +696,14 @@ function PortfolioPnlChart({points, w=920, h=300}){
   }
   const padL = 62, padR = 18, padT = 14, padB = 34;
   const iw = w - padL - padR, ih = h - padT - padB;
-  const cum = points.map(p => Number(p.cumulative_pnl) || 0);
-  const deltas = points.map(p => Number(p.pnl) || 0);
-  const finite = [0].concat(cum, deltas).filter(Number.isFinite);
+  const finiteNumber = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const bucketIncomplete = p => p && (p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0);
+  const cum = points.map(p => bucketIncomplete(p) ? null : finiteNumber(p.cumulative_pnl));
+  const deltas = points.map(p => bucketIncomplete(p) ? null : finiteNumber(p.pnl));
+  const finite = [0].concat(cum.filter(v => v != null), deltas.filter(v => v != null));
   const dataMin = Math.min(...finite), dataMax = Math.max(...finite);
   const rawSpan = dataMax - dataMin;
   const pad = rawSpan > 0 ? rawSpan * 0.10 : Math.max(Math.abs(dataMax) * 0.20, 1);
@@ -698,7 +712,17 @@ function PortfolioPnlChart({points, w=920, h=300}){
   const scaleX = i => padL + (i/(points.length-1||1)) * iw;
   const zeroY = scaleY(0);
   const barW = Math.max(2, Math.min(22, iw / points.length - 2));
-  const linePath = cum.map((v,i)=> (i===0?"M":"L")+scaleX(i)+" "+scaleY(v)).join(" ");
+  const lineSegments = [];
+  let segment = [];
+  cum.forEach((v,i)=>{
+    if (v == null) {
+      if (segment.length) lineSegments.push(segment);
+      segment = [];
+      return;
+    }
+    segment.push({v, i});
+  });
+  if (segment.length) lineSegments.push(segment);
   const yTicks = Array.from({length:5},(_,i)=>{
     const v = min + (i/4) * span;
     return {v, y:scaleY(v)};
@@ -731,11 +755,31 @@ function PortfolioPnlChart({points, w=920, h=300}){
         </g>
       ))}
       {deltas.map((v,i)=>{
+        if (v == null) {
+          const p = points[i] || {};
+          const cov = p.coverage || {};
+          const known = Number(cov.known != null ? cov.known : p.known_count) || 0;
+          const total = Number(cov.total != null ? cov.total : p.trade_count) || 0;
+          return (
+            <g key={i}>
+              <line x1={scaleX(i)} x2={scaleX(i)} y1={padT} y2={padT+ih} stroke="var(--warn)" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.9"/>
+              <circle cx={scaleX(i)} cy={zeroY} r="3" fill="var(--bg-2)" stroke="var(--warn)" strokeWidth="1.4"/>
+              <title>Unknown bucket · closed coverage {known}/{total} · not plotted as zero</title>
+            </g>
+          );
+        }
         const y = scaleY(v), top = Math.min(y, zeroY), height = Math.max(1, Math.abs(zeroY-y));
         return <rect key={i} x={scaleX(i)-barW/2} y={top} width={barW} height={height} fill={v>=0?"var(--pos)":"var(--neg)"} opacity="0.32"/>;
       })}
-      <path d={linePath} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-      {cum.length > 0 && <circle cx={scaleX(cum.length-1)} cy={scaleY(cum[cum.length-1])} r="3" fill="currentColor"/>}
+      {lineSegments.map((seg,idx)=>(
+        <path key={idx} d={seg.map((p,j)=> (j===0?"M":"L")+scaleX(p.i)+" "+scaleY(p.v)).join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+      ))}
+      {(() => {
+        for (let i=cum.length-1; i>=0; i--) {
+          if (cum[i] != null) return <circle cx={scaleX(i)} cy={scaleY(cum[i])} r="3" fill="currentColor"/>;
+        }
+        return null;
+      })()}
     </svg>
   );
 }
@@ -761,11 +805,14 @@ function PortfolioPnlPage({setRoute}){
   const wins = points.filter(p => (Number(p.pnl)||0) > 0).length;
   const losses = points.filter(p => (Number(p.pnl)||0) < 0).length;
   const trades = points.reduce((a,p)=>a + (Number(p.trade_count)||0), 0);
+  const unknownBuckets = Number(summary.unknown_buckets) || points.filter(p => p.pnl_unknown || p.coverage_degraded || ((p.coverage || {}).unknown || 0) > 0).length;
+  const coverageIncomplete = unknownBuckets > 0;
   return (<>
     <div className="page-head">
       <div>
         <div className="page-crumb"><a onClick={()=>setRoute("portfolio")}>Portfolio</a> · PnL</div>
         <div className="page-title">Portfolio realized PnL</div>
+        <div className="dim" style={{fontSize:12,marginTop:4}}>USDT only · no conversion · unknown buckets stay distinct from zero</div>
       </div>
       <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         <div className="view-seg">
@@ -778,16 +825,17 @@ function PortfolioPnlPage({setRoute}){
       </div>
     </div>
     <div className="kpi-strip compact" style={{gridTemplateColumns:"repeat(4, minmax(150px, 1fr))",marginBottom:16}}>
-      <div className="kpi"><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:total>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(total,0)}</div><div className="k-s">closed/reconciled trades</div></div>
+      <div className="kpi" title={"Portfolio realized PnL is reported in USDT only · no conversion. Incomplete closed-PnL coverage is shown as unknown, not zero."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:coverageIncomplete?"var(--warn)":(total>=0?"var(--pos)":"var(--neg)")}}>{coverageIncomplete ? "Unknown / incomplete" : $fmt.signedUsd(total,0)}</div><div className="k-s">closed/reconciled trades · USDT only</div></div>
       <div className="kpi"><div className="k-l">Buckets</div><div className="k-v tnum">{points.length}</div><div className="k-s">{period} · {range}</div></div>
       <div className="kpi"><div className="k-l">Trades</div><div className="k-v tnum">{trades}</div><div className="k-s">realized rows counted</div></div>
-      <div className="kpi"><div className="k-l">Bucket split</div><div className="k-v tnum"><span style={{color:"var(--pos)"}}>{wins}</span><span className="dim"> / </span><span style={{color:"var(--neg)"}}>{losses}</span></div><div className="k-s">positive / negative</div></div>
+      <div className="kpi" title={"Closed PnL coverage for graph buckets: known positive/negative plus unknown buckets. Unknown is not zero."}><div className="k-l">Bucket split</div><div className="k-v tnum"><span style={{color:"var(--pos)"}}>{wins}</span><span className="dim"> / </span><span style={{color:"var(--neg)"}}>{losses}</span><span className="dim"> / </span><span>{unknownBuckets}</span></div><div className="k-s">positive / negative / unknown</div></div>
     </div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:16,color:total>=0?"var(--pos)":"var(--neg)"}}>
       <PortfolioPnlChart points={points}/>
       <div className="dim" style={{fontSize:11,marginTop:8,fontFamily:"var(--font-mono)",display:"flex",gap:14,flexWrap:"wrap"}}>
         <span>realized only</span>
-        <span>{pnl.currency || "USDT"}</span>
+        <span>{pnl.currency || "USDT"} only · no conversion</span>
+        <span>unknown buckets {unknownBuckets}</span>
         <span>first {summary.first_ts ? new Date(summary.first_ts*1000).toISOString().slice(0,10) : "—"}</span>
         <span>last {summary.last_ts ? new Date(summary.last_ts*1000).toISOString().slice(0,10) : "—"}</span>
       </div>
@@ -1270,7 +1318,7 @@ function StrategyKpi({s, view}){
         return <><div className="k-l">Positions</div><div className="k-v tnum">{stratPos.length}</div><div className="k-s">{longN}L / {shortN}S open</div></>;
       })()}</div>
       <div className="kpi"><div className="k-l">Last signal</div><div className="k-v" style={{fontFamily:"var(--font-mono)",fontSize:17}}>{$fmt.ago(s.lastSignal)}</div><div className="k-s">{s.trades} trades total</div></div>
-      {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{s.mdd.toFixed(1)}%</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
+      {!compact && <div className="kpi"><div className="k-l">Sharpe / MDD</div><div className="k-v tnum">{s.sharpe.toFixed(2)} <span className="dim" style={{fontSize:14}}>/</span> <span style={{color:"var(--neg)"}}>{Number.isFinite(s.mdd)?s.mdd.toFixed(1)+"%":"Unavailable"}</span></div><div className="k-s">calmar {s.calmar.toFixed(2)}</div></div>}
     </div>
   );
 }
@@ -1899,12 +1947,30 @@ function StrategyRisk({s}){
   const rej24h = re.rejections.filter(r => r.strat === s.code && r.t > now24h).length;
   const stakeCfg = riskCfg.find(c => ["stake_pct","stake_fraction","stake_amount"].includes((c.key||"").toLowerCase()));
   const stakeTxt = stakeCfg ? stakeCfg.value : "—";
+  const bases = riskRow.drawdownBases || {};
+  const life = bases.lifetime_high_water || {};
+  const approved = bases.operator_approval || {};
+  const restart = bases.container_restart || {};
+  const basisPct = b => b.available && Number.isFinite(+b.drawdown)
+    ? ((+b.drawdown)*100).toFixed(2)+"%" : (b.display || "Unavailable");
+  const restartDetail = [restart.state, restart.source,
+    restart.event_id ? "event "+restart.event_id : null,
+    restart.established_at != null && Number.isFinite(+restart.established_at) ? "established "+new Date((+restart.established_at)*1000).toISOString() : null,
+    restart.age_s != null && Number.isFinite(+restart.age_s) ? "age "+(restart.age_s<3600?Math.floor(restart.age_s/60)+"m":(restart.age_s/3600).toFixed(1)+"h") : null,
+  ].filter(Boolean).join(" · ");
   return (<>
     <div className="hl-grid">
       <div className="hl-cell"><div className="h-l">Max drawdown halt</div><div className="h-v">{haltPct !== "—" ? "−"+haltPct : "—"}</div><div className="h-s">curr {curDdPct}</div></div>
       <div className="hl-cell"><div className="h-l">Stake fraction</div><div className="h-v">{stakeTxt}</div><div className="h-s">from show_config · risk-engine cap</div></div>
       <div className="hl-cell"><div className="h-l">Max notional/order</div><div className="h-v">{maxNot}</div><div className="h-s">risk-engine cap</div></div>
       <div className="hl-cell"><div className="h-l">Rejections (24h)</div><div className="h-v" style={{color:rej24h>0?"var(--warn)":"inherit"}}>{rej24h}</div><div className="h-s">from risk engine log</div></div>
+    </div>
+
+    <div className="sect">Drawdown bases · server-calculated</div>
+    <div className="hl-grid">
+      <div className="hl-cell"><div className="h-l">Lifetime high-water</div><div className="h-v">{basisPct(life)}</div><div className="h-s">continuous across restarts · peak {$fmt.usd(life.baseline_equity,0)}</div></div>
+      <div className="hl-cell"><div className="h-l">Since approved resume</div><div className="h-v" style={{fontSize:14}}>{basisPct(approved)}</div><div className="h-s">independent typed operator basis</div></div>
+      <div className="hl-cell"><div className="h-l">Since container restart</div><div className="h-v" style={{fontSize:14}}>{restart.available ? basisPct(restart) : (restart.state==="PENDING"||restart.state==="ACTUATED" ? "Unavailable — awaiting first post-restart equity" : basisPct(restart))}</div><div className="h-s">{restartDetail || "no trusted restart event"}</div></div>
     </div>
 
     {isFutures && (()=>{
@@ -2638,7 +2704,7 @@ function HealthPage({onAction}){
             // -0.25 = halt at -25% drawdown). The previous `> 0` check
             // collapsed the percent-of-halt sub-line to "—" for every real
             // strategy. Compare against |haltThresh| instead.
-            const ddPct = (Number.isFinite(row.haltThresh) && row.haltThresh !== 0)
+            const ddPct = (Number.isFinite(row.drawdownPct) && Number.isFinite(row.haltThresh) && row.haltThresh !== 0)
               ? (row.drawdownPct / Math.abs(row.haltThresh)) * 100 : 0;
             const ddTone = ddPct < 70 ? "pos" : ddPct < 90 ? "warn" : "neg";
             return (
@@ -2656,8 +2722,9 @@ function HealthPage({onAction}){
                 <td className="r">{pctTxt(row.curOrdersMin,row.maxOrdersMin,"")}</td>
                 <td>{bar(row.curOrdersMin,row.maxOrdersMin)}</td>
                 <td className="r mono" style={{color:`var(--${ddTone==="pos"?"pos":ddTone==="warn"?"warn":"neg"})`}}>
-                  {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"—"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}
+                  <div>Lifetime high-water: {Number.isFinite(row.drawdownPct)?(row.drawdownPct*100).toFixed(2)+"%":"Unavailable"} / {Number.isFinite(row.haltThresh)?(row.haltThresh*100).toFixed(0)+"%":"—"}</div>
                   <div style={{fontSize:10,opacity:.75}}>{Number.isFinite(ddPct)&&row.haltThresh!==0?ddPct.toFixed(0)+"% of halt":"—"}</div>
+                  <div style={{fontSize:10,opacity:.75}}>Since container restart: {(()=>{ const b=(row.drawdownBases||{}).container_restart||{}; return b.available&&Number.isFinite(+b.drawdown)?((+b.drawdown)*100).toFixed(2)+"%":(b.state==="PENDING"||b.state==="ACTUATED"?"Unavailable — awaiting first post-restart equity":(b.display||"Unavailable")); })()}</div>
                 </td>
               </tr>
             );

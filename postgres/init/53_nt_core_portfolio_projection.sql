@@ -116,4 +116,4 @@ GRANT SELECT, INSERT, UPDATE ON nt_core_portfolio_snapshots TO strategy_user;
 GRANT SELECT, INSERT, UPDATE ON nt_core_account_snapshots TO strategy_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO strategy_user;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('53_nt_core_portfolio_projection.sql', '9f89d1df7df28d310dcc564566c66b02') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('53_nt_core_portfolio_projection.sql', 'ca5ab931957137c22448415d16141b42') ON CONFLICT DO NOTHING;

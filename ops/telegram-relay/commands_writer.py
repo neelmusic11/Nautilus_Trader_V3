@@ -118,6 +118,7 @@ def write_command(
     actor:       str = "",
     *,
     ensure_reducible: bool = False,
+    require_terminal_latch_reset: bool = False,
     **_legacy,                           # tolerate V2 callers passing nui_db=
 ) -> int | None:
     """
@@ -155,6 +156,20 @@ def write_command(
     try:
         with _pg_conn() as conn:
             with conn.cursor() as cur:
+                if require_terminal_latch_reset:
+                    cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
+                    if cur.fetchone() is None:
+                        raise RuntimeError("reactivation strategy does not exist")
+                    cur.execute(
+                        "SELECT state, version FROM strategy_terminal_kill_latch "
+                        "WHERE strategy_id=%s FOR UPDATE",
+                        (strategy_id,),
+                    )
+                    latch = cur.fetchone()
+                    if latch is not None:
+                        state, version = latch[0], latch[1]
+                        if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                            raise RuntimeError("terminal KILLED/UNKNOWN state; reactivation blocked")
                 cur.execute(
                     """
                     INSERT INTO nui_commands
@@ -193,6 +208,104 @@ def write_command(
             f"[cmd_writer] Failed to write command {command!r} for "
             f"{strategy_id!r}: {exc}"
         )
+        return None
+
+
+def write_reactivation_command(
+    strategy_id: str,
+    command: str,
+    payload: dict | None = None,
+    source: str = "telegram",
+    actor: str = "",
+) -> int | None:
+    """Queue a command that may re-enable entries under the terminal latch lock."""
+    if normalize_command(command) not in {"resume", "reset_halt", "start"}:
+        log.warning("[cmd_writer] Refusing non-reactivation command on latch-guarded writer: %r", command)
+        return None
+    return write_command(
+        strategy_id, command, payload, source, actor,
+        require_terminal_latch_reset=True,
+    )
+
+
+def write_kill_latched_pause(
+    strategy_id: str,
+    payload: dict | None,
+    *,
+    reason: str,
+    source: str,
+    actor: str = "",
+) -> int | None:
+    """Atomically persist KILLED and enqueue the matching per-strategy pause.
+
+    This is intentionally separate from ``write_command``: a threshold kill
+    cannot leave a durable terminal latch without a queued pause, or vice versa.
+    The only permitted transition here is to KILLED; manager's explicit reset is
+    the sole path that can write NOT_KILLED.
+    """
+    sid = str(strategy_id or "").strip()
+    reason_text = str(reason or "").strip()
+    source_text = str(source or "").strip()
+    if not sid or not reason_text or not source_text:
+        log.warning("[cmd_writer] Refusing terminal-kill write with blank identity or evidence")
+        return None
+    command = normalize_command("pause")
+    payload_json = json.dumps(dict(payload or {}))
+    now = time.time()
+    now_dt = datetime.now(timezone.utc)
+    correlation_id = uuid.uuid4().hex
+    idem = compute_idempotency_key(sid, command, json.loads(payload_json), now)
+    try:
+        with _pg_conn() as conn:
+            with conn.cursor() as cur:
+                # Serialize with exact restart/start actuation.  This locks
+                # the parent row even before an initial latch exists.
+                cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (sid,))
+                if cur.fetchone() is None:
+                    raise RuntimeError("terminal kill strategy does not exist")
+                cur.execute(
+                    """
+                    INSERT INTO nui_commands
+                      (strategy_id, command, payload, issued_at, status,
+                       lifecycle_state, correlation_id, idempotency_key)
+                    VALUES (%s, %s, %s, %s, 'pending', 'queued', %s, %s)
+                    RETURNING id
+                    """,
+                    (sid, command, payload_json, now_dt, correlation_id, idem),
+                )
+                row = cur.fetchone()
+                row_id = int(row[0]) if row else None
+                if row_id is None:
+                    raise RuntimeError("terminal kill pause command insert returned no id")
+                cur.execute(
+                    """
+                    INSERT INTO strategy_terminal_kill_latch
+                      (strategy_id, state, reason, source, latched_at, version)
+                    VALUES (%s, 'KILLED', %s, %s, now(), 1)
+                    ON CONFLICT (strategy_id) DO UPDATE SET
+                      state = 'KILLED',
+                      reason = EXCLUDED.reason,
+                      source = EXCLUDED.source,
+                      latched_at = EXCLUDED.latched_at,
+                      version = strategy_terminal_kill_latch.version + 1
+                    WHERE strategy_terminal_kill_latch.state IN ('KILLED', 'NOT_KILLED')
+                    RETURNING version
+                    """,
+                    (sid, reason_text, source_text),
+                )
+                if cur.fetchone() is None:
+                    raise RuntimeError("terminal kill latch rejected unexpected prior state")
+                _write_audit(
+                    cur, ts=now, source=source_text, actor=actor,
+                    strategy_id=sid, action="terminal_kill_pause",
+                    payload_json=payload_json, result="queued", detail=reason_text,
+                    command_id=row_id,
+                )
+                cur.execute("SELECT pg_notify('nui_cmd_pending', %s)", (sid,))
+        log.warning("[cmd_writer] Latched KILLED and issued pause for %r (id=%s)", sid, row_id)
+        return row_id
+    except Exception as exc:
+        log.warning("[cmd_writer] Failed atomic terminal-kill pause for %r: %s", sid, exc)
         return None
 
 

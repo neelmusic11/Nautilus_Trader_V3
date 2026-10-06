@@ -24,8 +24,10 @@ from __future__ import annotations
 import ast
 import datetime
 import http.client
+import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -125,6 +127,16 @@ def _pg(connect_timeout: int = 5, statement_timeout_ms: int = 10_000) -> Iterato
 
 def _dict_cursor(conn: psycopg2.extensions.connection):
     return conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+
+
+@contextmanager
+def trusted_pg_transaction(
+    connect_timeout: int = 5,
+    statement_timeout_ms: int = 10_000,
+) -> Iterator[psycopg2.extensions.connection]:
+    """Public transaction boundary for cross-module trusted ops workflows."""
+    with _pg(connect_timeout, statement_timeout_ms) as conn:
+        yield conn
 
 
 # ── Strategy name resolution (cached) ────────────────────────────────────────
@@ -358,6 +370,93 @@ def get_nui_equity(**_legacy) -> dict[str, float]:
     except Exception as exc:
         log.debug(f"[queries] nui_equity error: {exc}")
     return out
+
+
+def get_restart_drawdown_states(**_legacy) -> dict[str, dict[str, Any]]:
+    """Return the newest typed restart event for every strategy.
+
+    Selection intentionally includes terminal FAILED/EXPIRED events. Filtering
+    to actionable/established rows first would allow an older baseline to
+    masquerade as the latest restart evidence.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    valid_states = {"PENDING", "ACTUATED", "ESTABLISHED", "FAILED", "EXPIRED"}
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute(
+                    """
+                    WITH latest AS (
+                        SELECT DISTINCT ON (strategy_id)
+                               id, strategy_id, restart_source, state,
+                               requested_at, restart_succeeded_at, registered_at,
+                               first_snapshot_id, baseline_equity, failure_reason,
+                               expires_at
+                          FROM strategy_restart_drawdown_events
+                         ORDER BY strategy_id, requested_at DESC, id DESC
+                    )
+                    SELECT l.*, es.ts_ns AS established_ts_ns
+                      FROM latest l
+                      LEFT JOIN equity_snapshots es ON es.id = l.first_snapshot_id
+                    """
+                )
+                for row in cur.fetchall():
+                    sid = str(row["strategy_id"] or "").strip()
+                    if not sid:
+                        continue
+                    raw_state = str(row["state"] or "").strip()
+                    raw_baseline = row["baseline_equity"]
+                    baseline: float | None = None
+                    if raw_baseline is not None:
+                        try:
+                            candidate = float(raw_baseline)
+                            if math.isfinite(candidate) and candidate > 0:
+                                baseline = candidate
+                        except (TypeError, ValueError, OverflowError):
+                            pass
+
+                    def _epoch(value: Any) -> float | None:
+                        if value is None:
+                            return None
+                        if hasattr(value, "timestamp"):
+                            return float(value.timestamp())
+                        try:
+                            result = float(value)
+                            return result if math.isfinite(result) else None
+                        except (TypeError, ValueError, OverflowError):
+                            return None
+
+                    established_ns = row["established_ts_ns"]
+                    out[sid] = {
+                        "event_id": str(row["id"]),
+                        "state": raw_state if raw_state in valid_states else "MALFORMED",
+                        "source": str(row["restart_source"] or ""),
+                        "baseline_equity": baseline,
+                        "requested_at": _epoch(row["requested_at"]),
+                        "restart_succeeded_at": _epoch(row["restart_succeeded_at"]),
+                        "registered_at": _epoch(row["registered_at"]),
+                        "established_at": (
+                            float(established_ns) / 1_000_000_000
+                            if established_ns is not None else None
+                        ),
+                        "expires_at": _epoch(row["expires_at"]),
+                        "failure_reason": str(row["failure_reason"] or "") or None,
+                    }
+    except Exception as exc:
+        log.warning("[queries] restart baseline state read failed: %s", exc)
+    return out
+
+
+def get_operator_drawdown_evidence(**_legacy) -> dict[str, dict[str, Any]]:
+    """Server-calculated, explicitly labelled drawdown bases for presentation."""
+    from kill_switch_daemon import build_drawdown_evidence
+
+    capital = get_nui_capital_state()
+    restart = get_restart_drawdown_states()
+    return {
+        sid: build_drawdown_evidence(sid, state, restart.get(sid))
+        for sid, state in capital.items()
+    }
 
 
 def get_strategy_mode(strategy_id: str, **_legacy) -> str:
@@ -889,11 +988,12 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
     containers = _docker_get(f"/containers/json?all=1&filters={params}", sock) or []
     out: list[dict] = []
     for c in containers:
-        cid    = (c.get("Id") or "")[:12]
+        cid    = c.get("Id") or ""
         name   = (c.get("Names") or ["?"])[0].lstrip("/")
         state  = c.get("State", "unknown")
         labels = c.get("Labels") or {}
-        sid    = labels.get("nautilus.strategy_id", name)
+        strategy_label = str(labels.get("nautilus.strategy_id") or "").strip()
+        sid    = strategy_label or name
         image  = c.get("Image", "?")
 
         info        = _docker_get(f"/containers/{cid}/json", sock) or {}
@@ -915,6 +1015,10 @@ def list_monitored_containers(sock: str = DOCKER_SOCK) -> list[dict]:
             "uptime_h":      uptime_h,
             "restart_count": restart_ct,
             "strategy_id":   sid,
+            # A display fallback must not turn infrastructure containers into
+            # strategies for terminal-latch decisions.
+            "is_strategy":   bool(strategy_label),
+            "postgres_client_addr": _postgres_client_addr(info),
             "image":         image,
             "cpu_pct":       round(cpu_pct, 1),
             "mem_mb":        round(mem_mb, 1),
@@ -1000,6 +1104,19 @@ def get_container_image(cid: str, sock: str = DOCKER_SOCK) -> dict:
 _SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
+def _postgres_client_addr(info: dict[str, Any]) -> str:
+    """Return the exact container IP PostgreSQL sees on nt-v3-nautilus-net."""
+    networks = ((info.get("NetworkSettings") or {}).get("Networks") or {})
+    network = networks.get("nt-v3-nautilus-net")
+    if not isinstance(network, dict):
+        return ""
+    raw = str(network.get("IPAddress") or "").strip()
+    try:
+        return str(ipaddress.ip_address(raw)) if raw else ""
+    except ValueError:
+        return ""
+
+
 def _resolve_container_id(name_or_alias: str) -> str | None:
     alias = name_or_alias.strip().lower()
     if not alias or not _SAFE_CONTAINER_NAME_RE.fullmatch(alias):
@@ -1034,14 +1151,18 @@ def resolve_container_info(name_or_alias: str) -> dict | None:
         return None
     for c in containers:
         if c["name"].lower() == alias:
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {**c, "match_kind": "name"}
+    for c in containers:
+        sid = c.get("strategy_id", "").lower()
+        if alias == sid:
+            return {**c, "match_kind": "strategy_id"}
     for c in containers:
         sid = c.get("strategy_id", "").lower()
         if alias in sid or sid.startswith(alias):
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {**c, "match_kind": "fuzzy_strategy"}
     for c in containers:
         if alias in c["name"].lower():
-            return {"name": c["name"], "id": c["id"], "strategy_id": c.get("strategy_id", "")}
+            return {**c, "match_kind": "fuzzy_name"}
     return None
 
 
@@ -1055,6 +1176,206 @@ def restart_container(name_or_alias: str, timeout: int = 30) -> tuple[bool, str]
     else:
         log.warning(f"[queries] Restart failed for {name_or_alias}: {detail}")
     return ok, detail
+
+
+def restart_container_exact(
+    container_id: str,
+    expected_strategy_id: str,
+    timeout: int = 30,
+    *,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
+) -> tuple[bool, str]:
+    """Restart one already-resolved container only if its identity still matches.
+
+    Auto-remediation must not resolve an operator alias twice: a changed container
+    list between lookup and restart could otherwise redirect the action. The
+    Docker ID is the actuation target; its current strategy label is revalidated
+    immediately before the POST.
+    """
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(expected_strategy_id)
+    if not cid or not strategy_id:
+        return False, "Invalid exact container or strategy identity"
+    return _strategy_container_action_exact(
+        cid,
+        strategy_id,
+        "restart",
+        timeout=timeout,
+        connection=connection,
+        expected_client_addr=expected_client_addr,
+    )
+
+
+def start_container_exact(
+    container_id: str,
+    expected_strategy_id: str,
+    *,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
+) -> tuple[bool, str]:
+    """Start an exact strategy container only while its latch permits it."""
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(expected_strategy_id)
+    if not cid or not strategy_id:
+        return False, "Invalid exact container or strategy identity"
+    return _strategy_container_action_exact(
+        cid,
+        strategy_id,
+        "start",
+        connection=connection,
+        expected_client_addr=expected_client_addr,
+    )
+
+
+def restart_strategy_with_baseline(
+    container_id: str,
+    strategy_id: str,
+    expected_client_addr: str,
+    source: str = "operator",
+    action: str = "restart",
+) -> tuple[bool, str, str]:
+    """Actuate a trusted strategy restart/start and persist its typed evidence.
+
+    PENDING commits before Docker is called.  The strategy row/latch lock is
+    then held across the exact Docker POST and the ACTUATED/FAILED transition,
+    preventing replacement registration from observing an unsafe PENDING gap.
+    """
+    import restart_baselines
+
+    cid = _normalize_container_id(container_id)
+    sid = _normalize_strategy_id(strategy_id)
+    addr = str(expected_client_addr or "").strip()
+    if not cid or not sid or not addr or action not in {"restart", "start"}:
+        return False, "Invalid exact strategy restart identity", ""
+
+    allowed, reason = _precheck_strategy_restart(sid)
+    if not allowed:
+        return False, reason, ""
+
+    pending = restart_baselines.create_pending_restart(
+        strategy_id=sid,
+        container_id=cid,
+        expected_client_addr=addr,
+        source=source,
+    )
+    with trusted_pg_transaction() as conn:
+        exact_action = restart_container_exact if action == "restart" else start_container_exact
+        ok, detail = exact_action(
+            cid,
+            sid,
+            connection=conn,
+            expected_client_addr=addr,
+        )
+        if ok:
+            restart_baselines.mark_actuated(conn, pending.id)
+        else:
+            restart_baselines.mark_failed(conn, pending.id, detail)
+    return bool(ok), str(detail), str(pending.id)
+
+
+def _precheck_strategy_restart(strategy_id: str) -> tuple[bool, str]:
+    """Fail closed on terminal state before creating durable restart evidence."""
+    try:
+        with trusted_pg_transaction() as conn:
+            with _dict_cursor(conn) as cur:
+                cur.execute("SELECT id FROM strategies WHERE id=%s", (strategy_id,))
+                if cur.fetchone() is None:
+                    return False, "Strategy lookup failed; restart blocked"
+                cur.execute(
+                    "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=%s",
+                    (strategy_id,),
+                )
+                latch = cur.fetchone()
+        if latch is None:
+            return True, "ok"
+        state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
+        version = latch[1] if not isinstance(latch, dict) else latch.get("version")
+        if state == "NOT_KILLED" and isinstance(version, int) and not isinstance(version, bool) and version > 0:
+            return True, "ok"
+        return False, "Terminal KILLED/UNKNOWN state; restart blocked"
+    except Exception as exc:
+        log.warning("[queries] terminal precheck failed for strategy=%s: %s", strategy_id, exc)
+        return False, "Terminal state unavailable; restart blocked"
+
+
+def _strategy_container_action_exact(
+    container_id: str,
+    strategy_id: str,
+    action: str,
+    *,
+    timeout: int = 30,
+    connection: Any | None = None,
+    expected_client_addr: str | None = None,
+) -> tuple[bool, str]:
+    """Serialize terminal-latch authorization with an exact Docker action.
+
+    The strategy row lock also protects the no-latch case.  The kill writer
+    takes this same lock before inserting/updating its latch, so a kill cannot
+    commit between the NOT_KILLED read and the Docker POST.
+    """
+    cid = _normalize_container_id(container_id)
+    strategy_id = _normalize_strategy_id(strategy_id)
+    if not cid or not strategy_id or action not in {"restart", "start"}:
+        return False, "Invalid exact container or strategy identity"
+
+    def _act(conn: Any) -> tuple[bool, str]:
+        with _dict_cursor(conn) as cur:
+            cur.execute("SELECT id FROM strategies WHERE id=%s FOR UPDATE", (strategy_id,))
+            if cur.fetchone() is None:
+                return False, "Strategy lookup failed; restart blocked"
+            cur.execute(
+                "SELECT state, version FROM strategy_terminal_kill_latch "
+                "WHERE strategy_id=%s FOR UPDATE",
+                (strategy_id,),
+            )
+            latch = cur.fetchone()
+            if latch is not None:
+                state = str(latch[0] if not isinstance(latch, dict) else latch.get("state") or "").strip()
+                version = latch[1] if not isinstance(latch, dict) else latch.get("version")
+                if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+                    return False, "Terminal KILLED/UNKNOWN state; restart blocked"
+            info = _docker_get(f"/containers/{cid}/json")
+            if not isinstance(info, dict):
+                return False, "Container identity lookup failed"
+            labels = (info.get("Config") or {}).get("Labels") or {}
+            actual_strategy_id = str(labels.get("nautilus.strategy_id") or "").strip()
+            if actual_strategy_id != strategy_id:
+                return False, "Container strategy mapping changed; restart blocked"
+            actual_client_addr = _postgres_client_addr(info)
+            if expected_client_addr is not None and actual_client_addr != expected_client_addr:
+                return False, "Container PostgreSQL network mapping changed; restart blocked"
+            suffix = f"/{action}" if action == "start" else f"/restart?t={timeout}"
+            return _docker_post(f"/containers/{cid}{suffix}")
+
+    try:
+        if connection is not None:
+            ok, detail = _act(connection)
+        else:
+            with _pg() as conn:
+                ok, detail = _act(conn)
+    except Exception as exc:
+        log.warning("[queries] terminal latch guard failed for strategy=%s: %s", strategy_id, exc)
+        return False, "Terminal state unavailable; restart blocked"
+    if ok:
+        log.info("[queries] %sed exact container id=%s strategy=%s", action.capitalize(), cid, strategy_id)
+    else:
+        log.warning("[queries] Exact %s failed for id=%s strategy=%s: %s", action, cid, strategy_id, detail)
+    return ok, detail
+
+
+def container_action_exact(container_id: str, expected_name: str, action: str, timeout: int = 30) -> tuple[bool, str]:
+    """Act on a non-strategy container by immutable ID after name revalidation."""
+    cid = _normalize_container_id(container_id)
+    name = str(expected_name or "").strip()
+    if not cid or not name or action not in {"restart", "stop", "start"}:
+        return False, "Invalid exact container identity"
+    info = _docker_get(f"/containers/{cid}/json")
+    actual_name = str((info or {}).get("Name") or "").lstrip("/")
+    if actual_name != name:
+        return False, "Container mapping changed; action blocked"
+    suffix = f"/{action}" if action != "restart" else f"/restart?t={timeout}"
+    return _docker_post(f"/containers/{cid}{suffix}")
 
 
 def stop_container(name_or_alias: str, timeout: int = 30) -> tuple[bool, str]:

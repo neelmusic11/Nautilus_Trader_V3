@@ -90,7 +90,17 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # initdb. Numbered 52 because 50/51 are already taken on main by the two 50_*
 # files + 51_order_events_tags.sql). Apply is operator-gated (sequence after the
 # NS bridge deploy).
-EXPECTED_COUNT = 50
+# 2026-09-27 (P1 terminal latch): +2 → 52. The previously added
+# 53_nt_core_portfolio_projection.sql was not reflected in this frozen gate;
+# 56_terminal_kill_latch.sql adds the explicit restart-authority state store.
+# 2026-09-28 (Chunk 4 capital summary checksum): +3 → 55. Added
+# 54_verified_realized_pnl_function.sql, 55_strategy_capital_pnl_summary.sql,
+# and 55a_strategy_capital_pnl_summary_checksum_repair.sql. The 55a fix-up
+# is intentionally a forward migration so existing DBs can repair the known
+# legacy 55 ledger checksum via scripts/init-db.sh without manual prod SQL.
+# 2026-10-05 (restart drawdown): +1 → 56. Added
+# 57_restart_drawdown_baselines.sql for trusted post-restart baseline state.
+EXPECTED_COUNT = 56
 
 
 def test_init_file_count_matches_expected() -> None:

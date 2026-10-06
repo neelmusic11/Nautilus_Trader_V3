@@ -156,6 +156,53 @@ def test_get_realized_pnl_today_usdt_all_returns_usdt_and_dq_counts():
     assert result["x"] == (-300.0, 5, 5)
 
 
+def test_relay_realized_pnl_coverage_uses_currency_gated_derived_semantics():
+    """Daily-loss coverage must share migration-54 semantics.
+
+    Non-USDT rows are unknown even if they carry a numeric pnl_usdt value or can
+    be entry/exit-derived. USDT rows with only entry/exit/qty are verified.
+    """
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades)
+    fn = inspect.getsource(pg_live_trades.get_realized_pnl_today_usdt_all)
+
+    assert "pnl_currency" in src
+    assert "upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'" in src
+    assert "entry_price_num" in src
+    assert "exit_price_num" in src
+    assert "qty_num" in src
+    assert "_DERIVED_REALIZED_PNL_SQL" in fn
+    assert "COUNT(" in fn and "total_pnl_usdt" in fn
+
+
+def test_relay_pnl_statement_uses_same_currency_gated_derived_semantics():
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades)
+    fn = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert "pnl_currency" in src
+    assert "upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'" in src
+    assert "entry_price_num" in src
+    assert "exit_price_num" in src
+    assert "qty_num" in src
+    assert "_DERIVED_REALIZED_PNL_SQL" in fn
+
+
+def test_relay_pnl_statement_counts_reconciled_closed_like_api_report_graph():
+    import inspect
+    import pg_live_trades
+
+    fn = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert "status IN ('closed','reconciled_closed')" in fn
+    assert "COUNT(*) AS closed_total_count" in fn
+    assert "COUNT(*) FILTER (WHERE" in fn
+
+
 def test_parameterized_pg_sql_has_no_raw_percent_in_comments():
     """psycopg2 scans the full SQL string for percent placeholders.
 
@@ -216,8 +263,11 @@ def test_get_pnl_statement_all_returns_strategy_wise_known_net_and_quality_count
         statement = pg_live_trades.get_pnl_statement_all(days=1)
 
     assert statement["s3"] == {
+        "realized_pnl": -9.5,
         "realized_pnl_usdt": -9.5,
+        "open_unrealized_pnl": -1.5,
         "open_upnl_usdt": -1.5,
+        "known_net_pnl": -11.0,
         "known_net_pnl_usdt": -11.0,
         "closed_verified_count": 2,
         "closed_unknown_count": 7,
@@ -225,10 +275,35 @@ def test_get_pnl_statement_all_returns_strategy_wise_known_net_and_quality_count
         "open_count": 8,
         "open_priced_count": 1,
         "open_unpriced_count": 7,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 2, "unknown": 7, "total": 9},
     }
     assert statement["s5"]["realized_pnl_usdt"] == 0.0
     assert statement["s5"]["known_net_pnl_usdt"] == 0.25
     assert statement["s8"]["open_unpriced_count"] == 0
+    for row in statement.values():
+        assert row["currency"] == "USDT"
+        assert row["conversion_applied"] is False
+        assert "closed_pnl_coverage" in row
+        assert "verified" in row["closed_pnl_coverage"]
+        assert "unknown" in row["closed_pnl_coverage"]
+
+
+def test_pnl_statement_payload_keeps_legacy_usdt_aliases_only_at_boundary():
+    """Neutral money names are canonical; *_usdt aliases remain compat-only."""
+    import inspect
+    import pg_live_trades
+
+    src = inspect.getsource(pg_live_trades.get_pnl_statement_all)
+
+    assert '"realized_pnl"' in src
+    assert '"open_unrealized_pnl"' in src
+    assert '"known_net_pnl"' in src
+    assert '"realized_pnl_usdt"' in src
+    assert '"open_upnl_usdt"' in src
+    assert '"known_net_pnl_usdt"' in src
+    assert "compat" in src.lower() or "legacy" in src.lower()
 
 
 def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
@@ -271,10 +346,13 @@ def test_build_pnl_message_displays_usdt_net_and_unknown_counts():
     assert "Realized: $+0.00" in msg
     assert "uPnL: $-1.67" in msg
     assert "Known net: $-1.67" in msg
+    assert "USDT" in msg
     assert "priced 1/8" in msg
+    assert "closed coverage 0/9" in msg
     assert "unknown closed 9" in msg
     assert "<b>Portfolio</b>" in msg
     assert "Known net: <b>$-1.74</b>" in msg
+    assert "Coverage:" in msg
 
 
 def test_get_pnl_today_for_single_strategy_returns_fraction():
@@ -378,7 +456,6 @@ def _make_daemon(monkeypatch, *, pnl_usdt_map, capital):
     monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
     monkeypatch.setattr(daemon, "CONSEC_LOSSES", 5, raising=True)
     monkeypatch.setattr(daemon, "SEED_GRACE_S", 600, raising=True)
-    monkeypatch.setattr(daemon, "INITIAL_SANITY_PCT", 0.10, raising=True)
     return daemon
 
 

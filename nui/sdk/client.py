@@ -402,30 +402,6 @@ class NautilusUIClient:
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
-    def _reconcile_equity_peak(
-        self, conn, cfg_initial: Optional[float]
-    ) -> bool:
-        """Return True if config-declared ``initial_equity`` differs from stored.
-
-        When True, the caller must clear ``equity_peak`` and ``peak_seeded_at``
-        so ``report_equity()`` re-seeds the high-water mark from the new
-        baseline (kill-switch grants a grace window while seeded_at is NULL).
-        Returns False when the caller did not supply a truth source or the
-        stored value already matches.
-        """
-        if cfg_initial is None:
-            return False
-        row = conn.execute(
-            "SELECT initial_equity FROM strategies WHERE id = ?",
-            (self.strategy_id,),
-        ).fetchone()
-        if row is None:
-            return True
-        stored = row["initial_equity"]
-        if stored is None:
-            return True
-        return abs(float(stored) - cfg_initial) > 1e-9
-
     def register(self, actor: "Any" = None):
         """
         Call once at strategy startup. Upserts registration row.
@@ -439,21 +415,15 @@ class NautilusUIClient:
         strategy callbacks registered with ``set_command_callback()``
         before this call are preserved.
 
-        Capital truth-source reconciliation (see ``_reconcile_equity_peak``):
-          * If the caller passes ``initial_equity`` (truth source from the
-            strategy config) and it differs from the persisted value,
-            clear ``equity_peak`` / ``peak_seeded_at`` so the next
-            ``report_equity`` re-seeds the high-water mark from the new
-            baseline.
-          * If no ``initial_equity`` is provided, preserve legacy behaviour
-            (existing peak untouched).
+        Registration may refresh config-declared ``initial_equity`` but never
+        clears the persisted lifetime ``equity_peak``. A process/container
+        restart is not authority to erase historical drawdown evidence.
         """
         cfg_initial = float(self.initial_equity) if self.initial_equity is not None else None
         now = datetime.now(timezone.utc)  # T-P2-05: timestamptz (registered_at + last_heartbeat)
+        terminal_latch_paused = False
         with self._lock:
             conn = self._conn()
-            config_changed = self._reconcile_equity_peak(conn, cfg_initial)
-
             conn.execute("""
                 INSERT INTO strategies
                     (id, display_name, version, status, mode, venue,
@@ -479,17 +449,24 @@ class NautilusUIClient:
                 self.data_interval_s or self.poll_interval_s,
             ))
 
-            if config_changed:
+            # The Docker-side restart guard serializes its POST with the kill
+            # writer, but a kill can commit before this newly booted SDK starts.
+            # Lock/read the same latch before publishing an online strategy so
+            # boot is linearized with the terminal kill transaction.
+            terminal_latch_paused = self._terminal_latch_requires_pause(conn, lock=True)
+            if terminal_latch_paused:
                 conn.execute(
-                    "UPDATE strategies SET equity_peak = NULL, peak_seeded_at = NULL "
-                    "WHERE id = ?",
+                    "UPDATE strategies SET status='paused' WHERE id=?",
                     (self.strategy_id,),
                 )
-                _log.warning(
-                    f"[SDK] Capital reconciliation for {self.strategy_id}: "
-                    f"config initial_equity={cfg_initial:.2f} — equity_peak reset to NULL. "
-                    f"Next report_equity() will seed the high-water mark. | strategy_id={self.strategy_id} error_code=EQUITY_PEAK_RESET component=NautilusUIClient severity=WARNING"
+                conn.execute(
+                    "INSERT INTO metadata (strategy_id, key, value, updated_at) "
+                    "VALUES (?,?,?,?) "
+                    "ON CONFLICT(strategy_id, key) DO UPDATE SET "
+                    "value=excluded.value, updated_at=excluded.updated_at",
+                    (self.strategy_id, self._PAUSED_METADATA_KEY, "1", now),
                 )
+
             # Plan 14 S3: nui_strategy_events → events(category='nui_strategy').
             conn.execute("""
                 INSERT INTO events (category, type, strategy_id, payload)
@@ -511,12 +488,12 @@ class NautilusUIClient:
         # explicit /resume. Read AFTER the strategies upsert (which sets
         # status='online') so the next heartbeat re-writes status='paused'
         # cleanly.
-        if self._load_persisted_paused_state():
+        if terminal_latch_paused or self._load_persisted_paused_state():
             self._paused = True
             self.log(
                 "INFO",
-                "Restored paused state from previous session: entry signals "
-                "stay suppressed until you send /resume.",
+                "Restored terminal/persisted paused state: entry signals stay "
+                "suppressed until explicit reset and /resume.",
             )
             # R2-H2 (2026-06-07): the strategies row was upserted to
             # status='online' moments ago; the dashboard's next read
@@ -649,17 +626,21 @@ class NautilusUIClient:
         self.log("INFO", f"[SHUTDOWN] {self.display_name} going offline")
         self._close_thread_connections()
 
-    def heartbeat(self, status: str = "online"):
+    def heartbeat(self, status: str = "online", *, conn=None):
         """
         Call every poll cycle to confirm the strategy is alive.
         Manager marks strategy offline after 2.5 × poll_interval_s of silence.
         """
-        self._exec(
-            "UPDATE strategies SET status=?, last_heartbeat=? WHERE id=?",
-            # T-P2-05: timestamptz (last_heartbeat)
-            (status, datetime.now(timezone.utc), self.strategy_id)
-        )
-        self._maybe_report_account_state()
+        sql = "UPDATE strategies SET status=?, last_heartbeat=? WHERE id=?"
+        params = (status, datetime.now(timezone.utc), self.strategy_id)
+        if conn is None:
+            self._exec(sql, params)
+            self._maybe_report_account_state()
+        else:
+            # A reactivation command owns a terminal-latch transaction. Its
+            # online status must be part of that transaction, not a nested
+            # _exec() commit that would release the latch locks early.
+            conn.execute(sql, params)
 
     def report_data_seen(self, ts: Optional[Any] = None):
         """
@@ -677,7 +658,7 @@ class NautilusUIClient:
         equity: float = 0.0,
         open_pnl: float = 0.0,
         open_positions: int = 0,
-        drawdown_pct: float = 0.0,
+        drawdown_pct: Optional[float] = None,
         extra: str = "",
     ):
         """
@@ -690,7 +671,8 @@ class NautilusUIClient:
             equity:          Current total equity
             open_pnl:        Unrealized PnL
             open_positions:  Number of open positions
-            drawdown_pct:    Current drawdown fraction (e.g. -0.05)
+            drawdown_pct:    Optional measured drawdown fraction (e.g. -0.05).
+                             Omitted means unavailable, not zero.
             extra:           Optional info appended to log (e.g. "regime=C")
         """
         now = time.time()
@@ -748,7 +730,92 @@ class NautilusUIClient:
     _PAUSED_PERSIST_MAX_ATTEMPTS = 3
     _PAUSED_PERSIST_BACKOFF_S = 2.0
 
-    def _persist_paused_state(self, paused: bool) -> bool:
+    def _terminal_latch_requires_pause(self, conn, *, lock: bool = False) -> bool:
+        """Return whether the authoritative terminal latch blocks boot entries.
+
+        The caller owns ``conn``. The SECURITY DEFINER reader takes the parent
+        strategy/latch locks under the migration owner's privileges, so the SDK
+        needs no table UPDATE privilege and the locks survive to the caller's
+        registration commit. A missing latch is the compatible NOT_KILLED state;
+        malformed values fail closed. Database errors deliberately propagate so
+        boot aborts rather than returning an entry-enabled strategy while the
+        kill state is unknown.
+        """
+        # ``lock`` remains a compatible call-site parameter. The database
+        # function always takes both required locks; omitting one would reopen
+        # the boot-vs-kill race for any future caller.
+        del lock
+        row = self._read_terminal_latch(conn)
+        if row is None:
+            return False
+        state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
+        version = row["version"] if hasattr(row, "keys") else row[1]
+        return (
+            state != "NOT_KILLED"
+            or not isinstance(version, int)
+            or isinstance(version, bool)
+            or version <= 0
+        )
+
+    def _read_terminal_latch(self, conn):
+        """Read the latch only through the strategy_user-safe definer function."""
+        return conn.execute(
+            "SELECT state, version FROM public.read_strategy_terminal_kill_latch_for_boot(?)",
+            (self.strategy_id,),
+        ).fetchone()
+
+    def _terminal_latch_reactivation_denial(self, conn, command: str) -> Optional[str]:
+        """Return an actionable denial unless the latch explicitly permits reactivation.
+
+        Unlike boot's backward-compatible missing-row behaviour, a command that
+        can re-enable entries is default-deny. The enclosing transaction retains
+        the parent and latch row locks acquired by the SECURITY DEFINER reader
+        until the guarded command has executed and committed or rolled back.
+        """
+        row = self._read_terminal_latch(conn)
+        if row is None:
+            return (
+                f"terminal latch state is missing; {command} blocked and "
+                "strategy remains paused"
+            )
+        state = str(row["state"] if hasattr(row, "keys") else row[0]).strip()
+        version = row["version"] if hasattr(row, "keys") else row[1]
+        if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+            return (
+                f"terminal latch state is malformed; {command} blocked and "
+                "strategy remains paused"
+            )
+        if state == "KILLED":
+            return f"terminal latch is KILLED; {command} blocked and strategy remains paused"
+        if state != "NOT_KILLED":
+            return (
+                f"terminal latch state is unknown ({state!r}); {command} blocked "
+                "and strategy remains paused"
+            )
+        return None
+
+    @staticmethod
+    def _rollback_terminal_latch_guard(conn) -> None:
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001 - denial must never leave entries enabled
+            pass
+
+    def _fail_closed_terminal_latch_command(self, detail: str) -> tuple[bool, str]:
+        """Keep local entry gates closed after an execution-time latch denial."""
+        self._paused = True
+        try:
+            self._persist_paused_state(True)
+        except Exception as exc:  # noqa: BLE001 - in-memory pause is load-bearing
+            self.log("ERROR", f"[CMD] Could not persist terminal-latch pause: {exc}")
+        try:
+            self.heartbeat(status="paused")
+        except Exception as exc:  # noqa: BLE001 - local entry gate remains closed
+            self.log("ERROR", f"[CMD] Could not publish terminal-latch paused status: {exc}")
+        self.log("ERROR", f"[CMD] {detail}")
+        return False, detail
+
+    def _persist_paused_state(self, paused: bool, *, conn=None) -> bool:
         """Upsert metadata(strategy_id, key='paused', value='1' or '0').
 
         Called from ``_execute_standard_command`` on pause / resume.
@@ -779,13 +846,14 @@ class NautilusUIClient:
         """
         value = "1" if paused else "0"
         last_exc: Optional[Exception] = None
-        for attempt in range(1, self._PAUSED_PERSIST_MAX_ATTEMPTS + 1):
+        attempts = 1 if conn is not None else self._PAUSED_PERSIST_MAX_ATTEMPTS
+        for attempt in range(1, attempts + 1):
             try:
-                self.set_metadata(self._PAUSED_METADATA_KEY, value)
+                self.set_metadata(self._PAUSED_METADATA_KEY, value, conn=conn)
                 return True
             except Exception as exc:  # noqa: BLE001 — write is best-effort
                 last_exc = exc
-                if attempt < self._PAUSED_PERSIST_MAX_ATTEMPTS:
+                if attempt < attempts:
                     time.sleep(self._PAUSED_PERSIST_BACKOFF_S)
         _log.error(
             "Could not persist paused=%s for %s after %d attempts: %s. "
@@ -794,7 +862,7 @@ class NautilusUIClient:
             "Investigate PG reachability from the strategy container. "
             "| strategy_id=%s error_code=PAUSED_PERSIST_FAILED "
             "component=NautilusUIClient severity=ERROR",
-            value, self.strategy_id, self._PAUSED_PERSIST_MAX_ATTEMPTS,
+            value, self.strategy_id, attempts,
             last_exc, self.strategy_id,
         )
         return False
@@ -1171,6 +1239,18 @@ class NautilusUIClient:
                 equity, open_pnl, self.strategy_id,
             )
             return
+        if drawdown_pct is not None:
+            try:
+                drawdown_pct = float(drawdown_pct)
+            except (TypeError, ValueError):
+                drawdown_pct = None
+            if drawdown_pct is not None and not math.isfinite(drawdown_pct):
+                _log.warning(
+                    "report_equity: non-finite drawdown_pct=%r for %s — storing NULL "
+                    "while preserving the valid equity snapshot.",
+                    drawdown_pct, self.strategy_id,
+                )
+                drawdown_pct = None
         now = time.time()
         now_ns = int(now * 1_000_000_000)
         with self._lock:
@@ -1213,15 +1293,20 @@ class NautilusUIClient:
 
     # ── Metadata ─────────────────────────────────────────────────────────────
 
-    def set_metadata(self, key: str, value: Any):
+    def set_metadata(self, key: str, value: Any, *, conn=None):
         """Store arbitrary key-value for this strategy (e.g. regime_state, atr_rank)."""
-        self._exec("""
+        sql = """
             INSERT INTO metadata (strategy_id, key, value, updated_at)
             VALUES (?,?,?,?)
             ON CONFLICT(strategy_id, key) DO UPDATE SET
                 value      = excluded.value,
                 updated_at = excluded.updated_at
-        """, (self.strategy_id, key, str(value), datetime.now(timezone.utc)))  # T-P2-05: timestamptz (metadata.updated_at)
+        """
+        params = (self.strategy_id, key, str(value), datetime.now(timezone.utc))
+        if conn is None:
+            self._exec(sql, params)
+        else:
+            conn.execute(sql, params)
 
     def report_account_state(
         self,
@@ -1523,13 +1608,56 @@ class NautilusUIClient:
                     pass
         """
         command = cmd["command"]
+        payload = cmd.get("payload") or {}
+        command_upper = str(command or "").upper()
 
-        standard_detail = self._execute_standard_command(command)
-        if standard_detail is not None:
+        # Some integrations still consume check_commands() directly instead
+        # of using _poll_and_dispatch(). Route every entry-enabling legacy
+        # command through the same execution-time terminal-latch guard.
+        if (
+            command_upper in {
+                "RESUME", "RESUME_ENTRIES", "START", "RESET_HALT",
+                "RESET_CIRCUIT_BREAKER",
+            }
+            or (
+                command_upper == "SET_RISK_STATE"
+                and str(payload.get("state", "")).upper() == "ACTIVE"
+            )
+        ):
+            success, detail = self._dispatch_command(command, payload)
+            if not success:
+                # A claimed reactivation command must become terminal here.
+                # Returning False hands it to arbitrary strategy code, which
+                # can retry/requeue the exact latch-denied command and bypass
+                # this consumer-side safety boundary.
+                command_id = cmd.get("id")
+                lease_id = cmd.get("lease_id")
+                if command_id is not None:
+                    try:
+                        self.complete_command(
+                            command_id,
+                            success=False,
+                            error=detail,
+                            lease_id=lease_id,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - reaper handles a missed terminal write
+                        self.log("ERROR", f"[CMD] Could not fail denied legacy command {command_id}: {exc}")
+                    try:
+                        self.write_audit(
+                            source="strategy",
+                            action=f"cmd_failed:{command}",
+                            payload=payload,
+                            result="failed",
+                            detail=detail,
+                            command_id=command_id,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - command failure is already fail-closed
+                        self.log("ERROR", f"[CMD] Could not audit denied legacy command {command_id}: {exc}")
+                return True
             return True
 
-        if command == "start":
-            self.log("INFO", "[CMD] start received — strategy already running, ack only")
+        standard_detail = self._execute_standard_command(command, payload)
+        if standard_detail is not None:
             return True
 
         self.log("WARN", f"[CMD] Unrecognised command reached handle_command: {command}")
@@ -3044,7 +3172,14 @@ class NautilusUIClient:
                     command_id=cmd_id,
                 )
 
-    def _execute_standard_command(self, command: str, payload: Optional[dict] = None) -> Optional[str]:
+    def _execute_standard_command(
+        self,
+        command: str,
+        payload: Optional[dict] = None,
+        *,
+        transaction_conn=None,
+        deferred_notifications: Optional[list[tuple[str, dict]]] = None,
+    ) -> Optional[str]:
         if command == "pause":
             self._paused = True
             # Phase E.2: persist BEFORE heartbeat so a crash between
@@ -3081,8 +3216,15 @@ class NautilusUIClient:
 
         if command == "resume":
             self._paused = False
-            persisted = self._persist_paused_state(False)
-            self.heartbeat(status="online")
+            if transaction_conn is None:
+                # Preserve the non-guarded command path's retry/commit
+                # semantics exactly; only latch-guarded resume opts into the
+                # supplied transaction.
+                persisted = self._persist_paused_state(False)
+                self.heartbeat(status="online")
+            else:
+                persisted = self._persist_paused_state(False, conn=transaction_conn)
+                self.heartbeat(status="online", conn=transaction_conn)
             if persisted:
                 self.log("INFO", "[CMD] Resumed — entry signals active")
                 ack_detail = "resumed"
@@ -3100,11 +3242,15 @@ class NautilusUIClient:
                     "until PG persistence catches up. Investigate now.",
                 )
                 ack_detail = "resumed (in-memory only; persistence failed)"
-            self._queue_notification("command_ack", {
+            notification = {
                 "command": "resume",
                 "strategy": self.display_name,
                 "persisted": persisted,
-            })
+            }
+            if deferred_notifications is None:
+                self._queue_notification("command_ack", notification)
+            else:
+                deferred_notifications.append(("command_ack", notification))
             return ack_detail
 
         if command == "stop":
@@ -3154,9 +3300,89 @@ class NautilusUIClient:
         }
         command = aliases.get(norm, norm.lower())
 
-        standard_detail = self._execute_standard_command(command, payload)
+        if self._command_reactivates_entries(command, payload):
+            return self._dispatch_reactivation_command(command, payload)
+        return self._dispatch_normalized_command(command, payload)
+
+    @staticmethod
+    def _command_reactivates_entries(command: str, payload: Optional[dict]) -> bool:
+        """Whether a command can reopen entries or clear the circuit breaker."""
+        if command in {"resume", "start", "reset_halt"}:
+            return True
+        return command == "set_risk_state" and str((payload or {}).get("state", "")).upper() == "ACTIVE"
+
+    def _dispatch_reactivation_command(self, command: str, payload: dict) -> tuple:
+        """Run a reactivation command while serialized with terminal kill writes."""
+        conn = None
+        deferred_notifications: list[tuple[str, dict]] = []
+        try:
+            with self._lock:
+                conn = self._conn()
+                denial = self._terminal_latch_reactivation_denial(conn, command)
+        except Exception as exc:  # noqa: BLE001 - terminal state unknown is a hard deny
+            if conn is not None:
+                self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(
+                f"terminal latch lookup failed; {command} blocked and strategy remains paused: {exc}",
+            )
+
+        if denial is not None:
+            self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(denial)
+
+        try:
+            result = self._dispatch_normalized_command(
+                command,
+                payload,
+                transaction_conn=conn,
+                deferred_notifications=deferred_notifications,
+            )
+        except Exception:
+            self._rollback_terminal_latch_guard(conn)
+            raise
+
+        # The definer reader acquired the strategy/latch locks in this
+        # transaction. Resume's metadata and online-state writes receive this
+        # connection explicitly, so they cannot release the locks through
+        # _exec(). Re-read immediately before commit as defense-in-depth for
+        # future callbacks that may perform their own transaction boundary.
+        try:
+            final_denial = self._terminal_latch_reactivation_denial(conn, command)
+            if final_denial is not None:
+                self._rollback_terminal_latch_guard(conn)
+                return self._fail_closed_terminal_latch_command(final_denial)
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 - the guard transaction is unknown
+            self._rollback_terminal_latch_guard(conn)
+            return self._fail_closed_terminal_latch_command(
+                f"terminal latch guard commit failed; {command} blocked and strategy remains paused: {exc}",
+            )
+        for event_type, notification in deferred_notifications:
+            self._queue_notification(event_type, notification)
+        return result
+
+    def _dispatch_normalized_command(
+        self,
+        command: str,
+        payload: dict,
+        *,
+        transaction_conn=None,
+        deferred_notifications: Optional[list[tuple[str, dict]]] = None,
+    ) -> tuple:
+        """Dispatch a normalized command after any required terminal-latch guard."""
+
+        standard_detail = self._execute_standard_command(
+            command,
+            payload,
+            transaction_conn=transaction_conn,
+            deferred_notifications=deferred_notifications,
+        )
         if standard_detail is not None:
             return True, standard_detail
+
+        if command == "start":
+            self.log("INFO", "[CMD] start received — strategy already running, ack only")
+            return True, "start acknowledged; strategy already running"
 
         # Pair locks are DB-resident; commands are treated as a wake-up/audit signal.
         if command in ("add_lock", "delete_lock"):

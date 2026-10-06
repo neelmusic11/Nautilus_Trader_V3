@@ -97,6 +97,31 @@ _EXCLUDE_NON_PNL_RECON_SQL: str = (
     + ") AND pnl_usdt IS NULL)"
 )
 
+_DERIVED_REALIZED_PNL_SQL = """
+CASE
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND pnl_usdt_num IS NOT NULL THEN pnl_usdt_num
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND pnl_usdt IS NOT NULL THEN pnl_usdt::numeric
+  WHEN upper(COALESCE(pnl_currency, 'USDT')) = 'USDT'
+   AND COALESCE(exit_price_num, exit_price::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) IS NOT NULL
+   AND COALESCE(qty_num, qty::numeric) IS NOT NULL
+   AND COALESCE(entry_price_num, entry_price::numeric) > 0
+   AND COALESCE(exit_price_num, exit_price::numeric) > 0
+   AND COALESCE(qty_num, qty::numeric) > 0
+  THEN (
+    (COALESCE(exit_price_num, exit_price::numeric) - COALESCE(entry_price_num, entry_price::numeric)) *
+    COALESCE(qty_num, qty::numeric) *
+    CASE
+      WHEN lower(COALESCE(direction, CASE WHEN pos_dir < 0 THEN 'short' ELSE 'long' END)) = 'short'
+      THEN -1 ELSE 1
+    END
+  ) - COALESCE(fee_usdt_num, fee_usdt::numeric, 0)
+  ELSE NULL
+END
+"""
+
 
 def _read_dsn() -> str | None:
     """Resolve PG DSN via canonical resolver (AUD-025). Returns None on miss
@@ -370,12 +395,12 @@ def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
     rows = _query(
         "SELECT strategy_id, "
         "COUNT(*) AS n_total, "
-        "COUNT(pnl_usdt) AS n_non_null, "
+        f"COUNT({_DERIVED_REALIZED_PNL_SQL}) AS n_non_null, "
         # T-P2-03: aggregate the NUMERIC(20,8) companion so the kill-switch
         # daily-loss decision sum is exact; COALESCE(pnl_usdt_num, pnl_usdt::numeric)
         # self-guards rows the writer/backfill hasn't populated yet. Cast to float
         # only at the decision boundary below (float(total_pnl_usdt)).
-        "COALESCE(SUM(COALESCE(pnl_usdt_num, pnl_usdt::numeric)), 0.0) AS total_pnl_usdt "
+        f"COALESCE(SUM({_DERIVED_REALIZED_PNL_SQL}), 0.0) AS total_pnl_usdt "
         "FROM live_trades "
         "WHERE status='closed' "
         "AND exit_ts >= date_trunc('day', now() at time zone 'utc') "
@@ -384,7 +409,7 @@ def get_realized_pnl_today_usdt_all() -> dict[str, tuple[float, int, int]]:
         # denominator and trip the daemon's >50%-NULL daily-loss skip (2026-06-21
         # S8 incident). A cleanup-status row that DOES carry a real pnl is kept
         # and summed. See _NON_PNL_RECON_CLOSE_STATUSES.
-        "AND " + _EXCLUDE_NON_PNL_RECON_SQL + " "
+        "AND (" + _EXCLUDE_NON_PNL_RECON_SQL + f" OR ({_DERIVED_REALIZED_PNL_SQL}) IS NOT NULL) "
         "GROUP BY strategy_id"
     )
     out: dict[str, tuple[float, int, int]] = {}
@@ -416,8 +441,11 @@ def _to_int(value) -> int:
 
 def _empty_pnl_statement_row() -> dict[str, float | int]:
     return {
+        "realized_pnl": 0.0,
         "realized_pnl_usdt": 0.0,
+        "open_unrealized_pnl": 0.0,
         "open_upnl_usdt": 0.0,
+        "known_net_pnl": 0.0,
         "known_net_pnl_usdt": 0.0,
         "closed_verified_count": 0,
         "closed_unknown_count": 0,
@@ -425,6 +453,9 @@ def _empty_pnl_statement_row() -> dict[str, float | int]:
         "open_count": 0,
         "open_priced_count": 0,
         "open_unpriced_count": 0,
+        "currency": "USDT",
+        "conversion_applied": False,
+        "closed_pnl_coverage": {"verified": 0, "unknown": 0, "total": 0},
     }
 
 
@@ -452,13 +483,13 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
     realized_rows = _query(
         "SELECT strategy_id, "
         "COUNT(*) AS closed_total_count, "
-        "COUNT(COALESCE(pnl_usdt_num, pnl_usdt::numeric)) AS closed_verified_count, "
-        "COUNT(*) FILTER (WHERE COALESCE(pnl_usdt_num, pnl_usdt::numeric) IS NULL) "
+        f"COUNT({_DERIVED_REALIZED_PNL_SQL}) AS closed_verified_count, "
+        f"COUNT(*) FILTER (WHERE ({_DERIVED_REALIZED_PNL_SQL}) IS NULL) "
         "  AS closed_unknown_count, "
-        "COALESCE(SUM(COALESCE(pnl_usdt_num, pnl_usdt::numeric)), 0.0) "
+        f"COALESCE(SUM({_DERIVED_REALIZED_PNL_SQL}), 0.0) "
         "  AS realized_pnl_usdt "
         "FROM live_trades "
-        "WHERE status='closed' "
+        "WHERE status IN ('closed','reconciled_closed') "
         "AND " + period_predicate + " "
         "GROUP BY strategy_id",
         params,
@@ -487,7 +518,10 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
         if not sid:
             continue
         row = out.setdefault(sid, _empty_pnl_statement_row())
-        row["realized_pnl_usdt"] = _to_float(r.get("realized_pnl_usdt"))
+        row["realized_pnl"] = _to_float(r.get("realized_pnl_usdt"))
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["realized_pnl_usdt"] = row["realized_pnl"]
         row["closed_verified_count"] = _to_int(r.get("closed_verified_count"))
         row["closed_unknown_count"] = _to_int(r.get("closed_unknown_count"))
         row["closed_total_count"] = _to_int(r.get("closed_total_count"))
@@ -497,16 +531,29 @@ def get_pnl_statement_all(days: int = 1) -> dict[str, dict[str, float | int]]:
         if not sid:
             continue
         row = out.setdefault(sid, _empty_pnl_statement_row())
-        row["open_upnl_usdt"] = _to_float(r.get("open_upnl_usdt"))
+        row["open_unrealized_pnl"] = _to_float(r.get("open_upnl_usdt"))
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["open_upnl_usdt"] = row["open_unrealized_pnl"]
         row["open_count"] = _to_int(r.get("open_count"))
         row["open_priced_count"] = _to_int(r.get("open_priced_count"))
         row["open_unpriced_count"] = _to_int(r.get("open_unpriced_count"))
 
     for row in out.values():
-        row["known_net_pnl_usdt"] = round(
-            _to_float(row.get("realized_pnl_usdt")) + _to_float(row.get("open_upnl_usdt")),
+        row["currency"] = "USDT"
+        row["conversion_applied"] = False
+        row["closed_pnl_coverage"] = {
+            "verified": _to_int(row.get("closed_verified_count")),
+            "unknown": _to_int(row.get("closed_unknown_count")),
+            "total": _to_int(row.get("closed_total_count")),
+        }
+        row["known_net_pnl"] = round(
+            _to_float(row.get("realized_pnl")) + _to_float(row.get("open_unrealized_pnl")),
             8,
         )
+        # Legacy boundary alias: keep until all Telegram callers read neutral
+        # names plus explicit row["currency"].
+        row["known_net_pnl_usdt"] = row["known_net_pnl"]
     return out
 
 
@@ -694,11 +741,11 @@ def find_consec_loss_breaches(n_required: int) -> tuple[
         return [], []
     n = int(n_required)
     rows = _query(
-        """
+        f"""
         WITH ranked AS (
             SELECT
                 strategy_id,
-                pnl_usdt,
+                {_DERIVED_REALIZED_PNL_SQL} AS pnl_usdt,
                 ROW_NUMBER() OVER (
                     PARTITION BY strategy_id
                     ORDER BY exit_ts DESC, id DESC
@@ -713,7 +760,7 @@ def find_consec_loss_breaches(n_required: int) -> tuple[
               -- NULL denominator, tripping the mostly-NULL consec-loss skip. A
               -- cleanup-status row WITH a real pnl is kept and ranked. See
               -- _NON_PNL_RECON_CLOSE_STATUSES.
-              AND """ + _EXCLUDE_NON_PNL_RECON_SQL + """
+              AND ({_EXCLUDE_NON_PNL_RECON_SQL} OR ({_DERIVED_REALIZED_PNL_SQL}) IS NOT NULL)
         )
         SELECT
             strategy_id,

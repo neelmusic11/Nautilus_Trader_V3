@@ -59,6 +59,54 @@ branch_labels = None
 depends_on = None
 
 
+_DROP_RESTART_REGISTRATION_TRIGGER = r"""
+DO $restart_registration$
+BEGIN
+    IF pg_catalog.to_regclass('public.strategy_restart_drawdown_events') IS NOT NULL
+       AND pg_catalog.to_regprocedure(
+           'public.capture_restart_registration_from_strategy()'
+       ) IS NOT NULL THEN
+        EXECUTE 'DROP TRIGGER IF EXISTS trg_capture_restart_registration '
+            || 'ON public.strategies';
+    END IF;
+END
+$restart_registration$;
+"""
+
+
+_RECREATE_RESTART_REGISTRATION_TRIGGER = r"""
+DO $restart_registration$
+DECLARE
+    trigger_oid pg_catalog.oid;
+BEGIN
+    IF pg_catalog.to_regclass('public.strategy_restart_drawdown_events') IS NOT NULL
+       AND pg_catalog.to_regprocedure(
+           'public.capture_restart_registration_from_strategy()'
+       ) IS NOT NULL THEN
+        EXECUTE 'DROP TRIGGER IF EXISTS trg_capture_restart_registration '
+            || 'ON public.strategies';
+        EXECUTE 'CREATE TRIGGER trg_capture_restart_registration '
+            || 'AFTER INSERT OR UPDATE OF registered_at ON public.strategies '
+            || 'FOR EACH ROW EXECUTE FUNCTION '
+            || 'public.capture_restart_registration_from_strategy()';
+        SELECT t.oid
+          INTO trigger_oid
+          FROM pg_catalog.pg_trigger AS t
+         WHERE t.tgrelid = 'public.strategies'::pg_catalog.regclass
+           AND t.tgname = 'trg_capture_restart_registration'
+           AND NOT t.tgisinternal;
+        EXECUTE 'COMMENT ON TRIGGER trg_capture_restart_registration '
+            || 'ON public.strategies IS '
+            || pg_catalog.quote_literal(
+                'restart-drawdown-57:registration-trigger:' || trigger_oid::TEXT || ':'
+                || pg_catalog.md5(pg_catalog.pg_get_triggerdef(trigger_oid))
+            );
+    END IF;
+END
+$restart_registration$;
+"""
+
+
 def upgrade() -> None:
     # Fail fast rather than stall the fleet behind the per-table ACCESS EXCLUSIVE
     # rewrites / the ts_ns SET-NOT-NULL scan if a live writer holds a conflicting
@@ -94,6 +142,10 @@ def upgrade() -> None:
         "ALTER TABLE pair_locks "
         "ALTER COLUMN created_at TYPE timestamptz USING to_timestamp(created_at);"
     )
+    # Migration 57 owns an UPDATE OF registered_at trigger. PostgreSQL will not
+    # alter the column's type while that trigger dependency exists, so remove
+    # and provenance-preservingly rebuild it around this one table rewrite.
+    op.execute(_DROP_RESTART_REGISTRATION_TRIGGER)
     op.execute(
         "ALTER TABLE strategies "
         "ALTER COLUMN last_heartbeat TYPE timestamptz USING to_timestamp(last_heartbeat), "
@@ -101,6 +153,7 @@ def upgrade() -> None:
         "ALTER COLUMN registered_at TYPE timestamptz USING to_timestamp(registered_at), "
         "ALTER COLUMN peak_seeded_at TYPE timestamptz USING to_timestamp(peak_seeded_at);"
     )
+    op.execute(_RECREATE_RESTART_REGISTRATION_TRIGGER)
     # equity_snapshots.ts is redundant with ts_ns (BIGINT ns-epoch) — drop it.
     # VERIFY-BEFORE-DESTROY (audit R2 H1): ts_ns becomes the SOLE surviving time column
     # after this DROP, yet it is nullable with no default while `ts` was NOT NULL. Before
@@ -158,6 +211,7 @@ def downgrade() -> None:
         "ALTER TABLE pair_locks "
         "ALTER COLUMN created_at TYPE double precision USING extract(epoch FROM created_at);"
     )
+    op.execute(_DROP_RESTART_REGISTRATION_TRIGGER)
     op.execute(
         "ALTER TABLE strategies "
         "ALTER COLUMN last_heartbeat TYPE double precision USING extract(epoch FROM last_heartbeat), "
@@ -165,6 +219,7 @@ def downgrade() -> None:
         "ALTER COLUMN registered_at TYPE double precision USING extract(epoch FROM registered_at), "
         "ALTER COLUMN peak_seeded_at TYPE double precision USING extract(epoch FROM peak_seeded_at);"
     )
+    op.execute(_RECREATE_RESTART_REGISTRATION_TRIGGER)
     # Re-add ts (nullable — pre-drop data is not restored; ts_ns retained the time)
     # and restore the frozen-init index on (strategy_id, ts DESC); drop the ts_ns index.
     op.execute("DROP INDEX IF EXISTS idx_equity_strategy_ts_ns;")

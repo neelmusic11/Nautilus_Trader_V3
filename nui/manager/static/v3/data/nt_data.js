@@ -63,12 +63,14 @@ window.NTStore = {
   capitalSummary: {
     allocated_capital: 0, capital_available: 0, capital_deployed: 0,
     realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
-    current_capital: 0,
+    current_capital: 0, currency: "USDT", conversion_applied: false,
+    coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 },
+    status: "ok", risk_capital_complete: false,
   },
   portfolioPnl: {
-    range: "All", period: "day", realized_only: true, currency: "USDT",
+    range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
-    summary: { total_realized_pnl: 0, buckets: 0, first_ts: null, last_ts: null },
+    summary: { total_realized_pnl: 0, buckets: 0, unknown_buckets: 0, first_ts: null, last_ts: null },
   },
 
   // ── Regime classifier ─────────────────────────────────────────────────
@@ -710,7 +712,7 @@ window.NTStore = {
         pnl7dPct:           0,
         pnlMtd:             0,
         sharpe:             0,
-        mdd:                _num(eq.drawdown_pct) || 0,
+        mdd:                eq.drawdown_pct == null ? null : _num(eq.drawdown_pct),
         calmar:             0,
         trades:             0,
         openPositions:      0,
@@ -1027,7 +1029,9 @@ window.NTStore = {
         curOrdersMin: _num(util.orders_min)     || 0,
         circuit:      _circuitFromState(state),
         haltThresh:   _num(lim.halt_thresh)     || -0.25,
-        drawdownPct:  _num(r.drawdown_pct)      || 0,
+        drawdownPct:  r.drawdown_pct == null ? null : _num(r.drawdown_pct),
+        drawdownBases:(r.drawdown_bases && typeof r.drawdown_bases === "object")
+          ? r.drawdown_bases : {},
       };
     });
     var rejRows = (rejectionsResp && rejectionsResp.rejections) || [];
@@ -2376,7 +2380,7 @@ window.NTStore = {
               s.trades         = _num(p.trade_count) || _num(p.total_trades) || 0;
               // DP-08: read sharpe/mdd/calmar from /profit (correct endpoint)
               s.sharpe         = _num(p.sharpe) || 0;
-              s.mdd            = _num(p.max_drawdown) || 0;
+              s.mdd            = p.max_drawdown == null ? null : _num(p.max_drawdown);
               s.calmar         = _num(p.calmar) || 0;
             })
             .catch(function () {})
@@ -2442,11 +2446,23 @@ window.NTStore = {
               window.NTStore[storeKey] = window.NTStore[storeKey] || {};
               window.NTStore[storeKey][sid] = rows.map(function (x) {
                 var ts = _periodTimestamp(x, period);
+                var pnlValue = _firstNum(x.pnl_abs, x.profit_abs);
+                var knownCount = _num(x.known_count) || 0;
+                var unknownCount = _num(x.unknown_count) || 0;
+                var tradeCount = _num(x.trade_count) || 0;
+                // A known subtotal beside unknown closed rows is incomplete, not
+                // a graph value that can safely masquerade as an exact PnL bar.
+                var pnlUnknown = unknownCount > 0;
                 return {
                   t: ts,
-                  v: _firstNum(x.pnl_abs, x.profit_abs, 0),
+                  v: pnlUnknown ? null : pnlValue,
+                  pnl_unknown: pnlUnknown,
                   label: x.date || x.day || x.week || x.month || "",
-                  trade_count: _num(x.trade_count) || 0
+                  trade_count: tradeCount,
+                  unknown_count: unknownCount,
+                  coverage_known: knownCount,
+                  coverage_total: tradeCount,
+                  coverage_degraded: !!(unknownCount > 0)
                 };
               }).sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
             }).catch(function () {})
