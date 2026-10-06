@@ -1027,9 +1027,14 @@
   }
 
   // ===== Positions table (for Reports merge) =====
+  function shouldHideDustPosition(p, hideDust) {
+    return hideDust && Number.isFinite(p.notional) && p.notional > 0 && p.notional < 1;
+  }
+
   function PositionsReport({ onJump }) {
     const [strat, setStrat] = useState("all");
     const [q, setQ] = useState("");
+    const [hideDust, setHideDust] = useState(true);
     const [expanded, setExpanded] = useState(null); // key = `${strat}|${sym}`
     const [positionSort, setPositionSort] = useTableSort("default", "asc");
     // NTStore.positions is reassigned to a new array on every fetchAllData
@@ -1038,8 +1043,9 @@
     // whatever it filtered on first mount (typically the empty initial array).
     const rows = useMemo(() => NTStore.positions.filter((p) =>
     (strat === "all" || p.strat === strat) && (
-    !q || p.sym.toLowerCase().includes(q.toLowerCase()))
-    ), [strat, q, NTStore.positions]);
+    !q || p.sym.toLowerCase().includes(q.toLowerCase())) &&
+    !shouldHideDustPosition(p, hideDust)
+    ), [strat, q, hideDust, NTStore.positions]);
     const positionRows = useMemo(function () {
       return sortRows(rows, positionSort, {
         default: function (p) {return [p.strat, p.sym, p.dir, p.entryMs, p._nt_position_id];},
@@ -1063,6 +1069,10 @@
     React.createElement("button", { key: x.id, className: "chipf" + (strat === x.code ? " on" : ""), onClick: () => setStrat(x.code) }, x.code)
     ), /*#__PURE__*/
     React.createElement("input", { className: "input search", placeholder: "symbol\u2026", value: q, onChange: (e) => setQ(e.target.value) }), /*#__PURE__*/
+    React.createElement("label", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-2)", cursor: "pointer" } }, /*#__PURE__*/
+    React.createElement("input", { type: "checkbox", checked: hideDust, onChange: (e) => setHideDust(e.target.checked), style: { margin: 0 } }),
+    "Hide < $1"
+    ), /*#__PURE__*/
     React.createElement("button", { className: "ibtn" }, "Export CSV")
     ), /*#__PURE__*/
     React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" }, "aria-live": "polite", "aria-atomic": "false" }, /*#__PURE__*/

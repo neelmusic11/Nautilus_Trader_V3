@@ -4,6 +4,9 @@ psutil==5.9.8
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 psycopg2-binary>=2.9.9
+# SQLAlchemy's ``postgresql+psycopg`` dialect is used by the manager's
+# Alembic head probe; install its Psycopg 3 driver alongside the legacy driver.
+psycopg[binary]>=3.1
 redis>=4.6.0
 # Alembic for the schema_migrations ledger + boot-time
 # assert_alembic_at_head() check (A2.T3 / AUD-023).
