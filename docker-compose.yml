@@ -112,16 +112,28 @@ services:
     image: redis:7-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
     container_name: nt-v3-redis
     restart: unless-stopped
+    stop_grace_period: 60s
     networks:
       - nautilus-net
     volumes:
       - ./data/redis:/data
+      - ./ops/redis/redis-safe-start.sh:/usr/local/bin/nt-v3-redis-safe-start:ro
+    entrypoint: ["/usr/local/bin/nt-v3-redis-safe-start"]
+    environment:
+      REDIS_AOF_AUTO_REPAIR_MAX_BYTES: "1048576"
+      REDIS_AOF_FAILURE_MODE: "hold"
     command:
       - redis-server
       - --appendonly
       - "yes"
       - --appendfsync
       - everysec
+      - --aof-load-truncated
+      - "yes"
+      - --aof-rewrite-incremental-fsync
+      - "yes"
+      - --aof-use-rdb-preamble
+      - "yes"
       - --maxmemory
       - 2gb
       - --maxmemory-policy
