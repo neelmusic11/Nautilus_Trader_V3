@@ -181,6 +181,7 @@ def test_rollback_drops_every_identity_repair_trigger_and_function_before_tables
     rollback = ROLLBACK.read_text()
     table_drop = rollback.index("DROP TABLE IF EXISTS reconciliation_identity_repairs")
     for trigger in (
+        "trg_reconciliation_identity_repair_00_scope_lock",
         "trg_reconciliation_identity_repair_transition",
         "trg_reconciliation_identity_repair_monotonic",
         "trg_reconciliation_identity_repair_immutable_fields",
@@ -191,6 +192,8 @@ def test_rollback_drops_every_identity_repair_trigger_and_function_before_tables
     ):
         assert rollback.index(f"DROP TRIGGER IF EXISTS {trigger}") < table_drop
     for function in (
+        "lock_reconciliation_identity_repair_candidate_scope",
+        "lock_reconciliation_identity_repair_scope",
         "reconciliation_identity_repair_reject_mutation",
         "enforce_reconciliation_identity_repair_terminal_immutability",
         "enforce_reconciliation_identity_repair_predecessor",
@@ -200,4 +203,14 @@ def test_rollback_drops_every_identity_repair_trigger_and_function_before_tables
         "reconciliation_identity_repair_allowed_transition",
     ):
         assert rollback.index(f"DROP FUNCTION IF EXISTS {function}") < table_drop
+    scope_guard_table_drop = rollback.index(
+        "DROP TABLE IF EXISTS reconciliation_identity_repair_scope_guards"
+    )
+    assert scope_guard_table_drop < table_drop
+    assert rollback.index(
+        "DROP FUNCTION IF EXISTS lock_reconciliation_identity_repair_candidate_scope"
+    ) < scope_guard_table_drop
+    assert rollback.index(
+        "DROP FUNCTION IF EXISTS lock_reconciliation_identity_repair_scope"
+    ) < scope_guard_table_drop
     assert "DROP CONSTRAINT IF EXISTS chk_nui_commands_rebind_identity_repair_reference" in rollback

@@ -42,6 +42,8 @@ ALTER TABLE IF EXISTS nui_commands DROP COLUMN IF EXISTS identity_repair_id;
 -- Remove every trigger before its function/table.  The predecessor function
 -- references the candidate composite row type, so dropping the table first
 -- would leave a dependency failure (or require an unsafe CASCADE).
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_00_scope_lock
+  ON reconciliation_identity_repairs;
 DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_transition
   ON reconciliation_identity_repairs;
 DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_monotonic
@@ -67,10 +69,13 @@ DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_immutable_fields(
 DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_monotonic();
 DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_transition();
 DROP FUNCTION IF EXISTS reconciliation_identity_repair_allowed_transition(TEXT, TEXT);
+DROP FUNCTION IF EXISTS lock_reconciliation_identity_repair_candidate_scope();
+DROP FUNCTION IF EXISTS lock_reconciliation_identity_repair_scope(TEXT, TEXT, TEXT, TEXT, TEXT);
 
 DROP TABLE IF EXISTS reconciliation_identity_repair_audit;
 DROP TABLE IF EXISTS reconciliation_identity_repair_observations;
 DROP TABLE IF EXISTS reconciliation_identity_repair_control;
+DROP TABLE IF EXISTS reconciliation_identity_repair_scope_guards;
 DROP TABLE IF EXISTS reconciliation_identity_repairs;
 
 DROP INDEX IF EXISTS idx_live_trades_identity_scope_open;
