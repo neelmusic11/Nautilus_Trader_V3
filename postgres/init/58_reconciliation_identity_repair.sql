@@ -193,10 +193,48 @@ CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_monotonic()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    material_proof_or_decision_changed BOOLEAN;
 BEGIN
-    IF NEW.candidate_version < OLD.candidate_version
-       OR NEW.candidate_version > OLD.candidate_version + 1
-       OR NEW.observation_sequence < OLD.observation_sequence
+    -- The candidate's first receipt is immutable (enforced below), while its
+    -- current proof/decision summary may advance only one explicit version at
+    -- a time.  Receipt changes are deliberately included here as material;
+    -- the immutable-field trigger then rejects them rather than allowing an
+    -- in-place replacement of what was first observed.
+    material_proof_or_decision_changed :=
+        NEW.native_position_id IS DISTINCT FROM OLD.native_position_id
+        OR NEW.cache_instrument_id IS DISTINCT FROM OLD.cache_instrument_id
+        OR NEW.cache_direction IS DISTINCT FROM OLD.cache_direction
+        OR NEW.cache_quantity IS DISTINCT FROM OLD.cache_quantity
+        OR NEW.cache_entry_price IS DISTINCT FROM OLD.cache_entry_price
+        OR NEW.native_observed_at IS DISTINCT FROM OLD.native_observed_at
+        OR NEW.native_evidence_received_at IS DISTINCT FROM OLD.native_evidence_received_at
+        OR NEW.journal_trade_id IS DISTINCT FROM OLD.journal_trade_id
+        OR NEW.journal_nt_position_id IS DISTINCT FROM OLD.journal_nt_position_id
+        OR NEW.journal_opening_client_order_id IS DISTINCT FROM OLD.journal_opening_client_order_id
+        OR NEW.journal_opening_venue_order_id IS DISTINCT FROM OLD.journal_opening_venue_order_id
+        OR NEW.journal_identity_revision IS DISTINCT FROM OLD.journal_identity_revision
+        OR NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot
+        OR NEW.evidence_snapshot_hash IS DISTINCT FROM OLD.evidence_snapshot_hash
+        OR NEW.candidate_fingerprint IS DISTINCT FROM OLD.candidate_fingerprint
+        OR NEW.evidence_checks IS DISTINCT FROM OLD.evidence_checks
+        OR NEW.scope_complete IS DISTINCT FROM OLD.scope_complete
+        OR NEW.automated_decision IS DISTINCT FROM OLD.automated_decision
+        OR NEW.decision_reason_codes IS DISTINCT FROM OLD.decision_reason_codes;
+
+    -- material proof/decision changes require candidate_version + 1; a
+    -- recurrence with unchanged proof/decision must retain candidate_version.
+    IF material_proof_or_decision_changed
+       AND NEW.candidate_version <> OLD.candidate_version + 1 THEN
+        RAISE EXCEPTION 'material reconciliation identity-repair proof/decision change requires candidate_version + 1'
+            USING ERRCODE = '23514';
+    ELSIF NOT material_proof_or_decision_changed
+       AND NEW.candidate_version <> OLD.candidate_version THEN
+        RAISE EXCEPTION 'unchanged reconciliation identity-repair proof/decision must retain candidate_version'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF NEW.observation_sequence < OLD.observation_sequence
        OR NEW.occurrence_count < OLD.occurrence_count THEN
         RAISE EXCEPTION 'reconciliation identity-repair version/occurrence counters must be monotonic'
             USING ERRCODE = '23514';
@@ -217,6 +255,120 @@ DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_monotonic
 CREATE TRIGGER trg_reconciliation_identity_repair_monotonic
     BEFORE UPDATE ON reconciliation_identity_repairs
     FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_monotonic();
+
+-- Stable scope and the original evidence receipt are immutable.  The durable
+-- observations/audit tables are the only record of later evidence; summary
+-- rows must never be repurposed to point at another cache position or proof.
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_immutable_fields()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.strategy_id IS DISTINCT FROM OLD.strategy_id
+       OR NEW.venue IS DISTINCT FROM OLD.venue
+       OR NEW.account_id IS DISTINCT FROM OLD.account_id
+       OR NEW.position_mode IS DISTINCT FROM OLD.position_mode
+       OR NEW.cache_position_id IS DISTINCT FROM OLD.cache_position_id
+       OR NEW.predecessor_repair_id IS DISTINCT FROM OLD.predecessor_repair_id
+       OR NEW.candidate_fingerprint IS DISTINCT FROM OLD.candidate_fingerprint
+       OR NEW.evidence_snapshot_hash IS DISTINCT FROM OLD.evidence_snapshot_hash
+       OR NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot
+       OR NEW.first_seen_at IS DISTINCT FROM OLD.first_seen_at
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+        RAISE EXCEPTION 'stable reconciliation identity-repair scope and first evidence receipt are immutable'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_immutable_fields
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_immutable_fields
+    BEFORE UPDATE ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_immutable_fields();
+
+-- A recurrence can only link to an already terminal candidate for exactly the
+-- same immutable scope.  This prevents a completed repair in one account,
+-- mode, or cache position from authorizing another candidate.
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_predecessor()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    predecessor reconciliation_identity_repairs%ROWTYPE;
+BEGIN
+    IF NEW.predecessor_repair_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT * INTO predecessor
+      FROM reconciliation_identity_repairs
+     WHERE id = NEW.predecessor_repair_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'reconciliation identity-repair predecessor % does not exist', NEW.predecessor_repair_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF predecessor.id = NEW.id THEN
+        RAISE EXCEPTION 'reconciliation identity-repair candidate cannot be its own predecessor'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF predecessor.lifecycle_state NOT IN (
+        'auto_repaired', 'operator_repaired', 'verification_failed',
+        'superseded', 'resolved_without_rebind', 'rejected_hard_blocker'
+    ) THEN
+        RAISE EXCEPTION 'reconciliation identity-repair predecessor must be terminal'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF predecessor.strategy_id IS DISTINCT FROM NEW.strategy_id
+       OR predecessor.venue IS DISTINCT FROM NEW.venue
+       OR predecessor.account_id IS DISTINCT FROM NEW.account_id
+       OR predecessor.position_mode IS DISTINCT FROM NEW.position_mode
+       OR predecessor.cache_position_id IS DISTINCT FROM NEW.cache_position_id THEN
+        RAISE EXCEPTION 'reconciliation identity-repair predecessor must share the exact stable scope'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_predecessor
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_predecessor
+    BEFORE INSERT OR UPDATE OF predecessor_repair_id ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_predecessor();
+
+-- Once terminal, the complete candidate is a durable proof record.  The only
+-- tolerated no-op is the automatic timestamp touch performed by the monotonic
+-- trigger, which is normalised back to the existing value here.
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_terminal_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.lifecycle_state IN (
+        'auto_repaired', 'operator_repaired', 'verification_failed',
+        'superseded', 'resolved_without_rebind', 'rejected_hard_blocker'
+    ) THEN
+        NEW.updated_at := OLD.updated_at;
+        IF NEW IS DISTINCT FROM OLD THEN
+            RAISE EXCEPTION 'terminal reconciliation identity-repair candidate is immutable'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_terminal_immutability
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_terminal_immutability
+    BEFORE UPDATE ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_terminal_immutability();
 
 -- Immutable receipts retain every observation and every decision/command event.
 CREATE TABLE IF NOT EXISTS reconciliation_identity_repair_observations (

@@ -54,6 +54,55 @@ def test_version_occurrence_observation_and_notification_contract_is_durable() -
     assert "trg_reconciliation_identity_repair_monotonic" in sql
 
 
+def test_candidate_stable_key_and_first_receipt_proof_are_immutable() -> None:
+    """A recurrence gets a receipt/audit row; it never rewrites its first proof."""
+    sql = _sql()
+    assert "enforce_reconciliation_identity_repair_immutable_fields" in sql
+    assert "trg_reconciliation_identity_repair_immutable_fields" in sql
+    for field in (
+        "strategy_id", "venue", "account_id", "position_mode",
+        "cache_position_id", "predecessor_repair_id", "candidate_fingerprint",
+        "evidence_snapshot_hash",
+    ):
+        assert re.search(
+            rf"NEW\.{field}\s+IS DISTINCT FROM\s+OLD\.{field}", sql
+        ), field
+    # A hash is only meaningful when the initial evidence it identifies cannot
+    # be swapped underneath it.
+    assert "NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot" in sql
+
+
+def test_predecessor_must_be_terminal_and_share_the_exact_stable_key() -> None:
+    sql = _sql()
+    assert "enforce_reconciliation_identity_repair_predecessor" in sql
+    assert "trg_reconciliation_identity_repair_predecessor" in sql
+    assert "predecessor.lifecycle_state NOT IN" in sql
+    for field in (
+        "strategy_id", "venue", "account_id", "position_mode", "cache_position_id",
+    ):
+        assert re.search(rf"predecessor\.{field}\s+IS DISTINCT FROM\s+NEW\.{field}", sql), field
+
+
+def test_only_material_mutations_advance_candidate_version_once() -> None:
+    sql = _sql()
+    assert "material proof/decision changes require candidate_version + 1" in sql
+    assert "unchanged proof/decision must retain candidate_version" in sql
+    for field in (
+        "evidence_checks", "automated_decision", "decision_reason_codes", "scope_complete",
+    ):
+        assert re.search(rf"NEW\.{field}\s+IS DISTINCT FROM\s+OLD\.{field}", sql), field
+    assert "NEW.candidate_version <> OLD.candidate_version + 1" in sql
+    assert "NEW.candidate_version <> OLD.candidate_version" in sql
+
+
+def test_terminal_candidate_proof_is_frozen_after_reaching_a_terminal_state() -> None:
+    sql = _sql()
+    assert "enforce_reconciliation_identity_repair_terminal_immutability" in sql
+    assert "trg_reconciliation_identity_repair_terminal_immutability" in sql
+    assert "OLD.lifecycle_state IN" in sql
+    assert "terminal reconciliation identity-repair candidate is immutable" in sql
+
+
 def test_observations_and_audits_are_database_enforced_append_only() -> None:
     sql = _sql()
     for table in (
