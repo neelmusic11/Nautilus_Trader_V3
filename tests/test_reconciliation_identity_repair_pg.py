@@ -9,6 +9,7 @@ terminal resolution without leaving dependent functions/triggers behind.
 from __future__ import annotations
 
 import os
+import threading
 import time
 import uuid
 
@@ -196,3 +197,80 @@ def test_recurrence_material_version_and_rollback_replay(pg_conn) -> None:
             "SELECT count(*) FROM pg_proc WHERE proname = 'enforce_reconciliation_identity_repair_predecessor'"
         )
         assert cur.fetchone()[0] == 0
+
+
+def test_terminal_transition_serializes_null_predecessor_successor_insert(pg_conn) -> None:
+    """A successor cannot observe a scope before its prior row is terminal.
+
+    This reproduces the dangerous interleaving directly with two PostgreSQL
+    connections.  The terminal update holds the exact scope lock until commit;
+    a concurrent NULL-predecessor insert must then re-read the committed scope
+    and be rejected, rather than slipping through after the active partial key
+    releases.
+    """
+    psycopg2 = pytest.importorskip("psycopg2")
+    repair_id = _insert_candidate(pg_conn)
+    terminal_conn = psycopg2.connect(pg_conn.dsn)
+    terminal_conn.autocommit = False
+    result: dict[str, object] = {}
+    started = threading.Event()
+    finished = threading.Event()
+
+    def _insert_without_predecessor() -> None:
+        successor_conn = psycopg2.connect(pg_conn.dsn)
+        successor_conn.autocommit = False
+        try:
+            with successor_conn.cursor() as cur:
+                started.set()
+                cur.execute(
+                    """
+                    INSERT INTO reconciliation_identity_repairs (
+                        strategy_id, venue, account_id, position_mode, cache_position_id,
+                        native_position_id, native_evidence_received_at,
+                        evidence_snapshot, evidence_snapshot_hash, candidate_fingerprint,
+                        first_evidence_snapshot, first_evidence_snapshot_hash,
+                        first_candidate_fingerprint, first_evidence_received_at,
+                        lifecycle_state
+                    ) VALUES (
+                        'S8', 'BINANCE', 'acct-a', 'NET', 'cache-1',
+                        'native-2', '2026-10-07T00:01:00Z',
+                        '{"native_position_id":"native-2"}', 'hash-2', 'fingerprint-2',
+                        '{"native_position_id":"native-2"}', 'hash-2', 'fingerprint-2',
+                        '2026-10-07T00:01:00Z', 'needs_decision'
+                    )
+                    """
+                )
+                successor_conn.commit()
+                result["outcome"] = "unexpectedly_inserted"
+        except Exception as exc:  # expected integrity rejection after re-read
+            successor_conn.rollback()
+            result["error"] = exc
+        finally:
+            successor_conn.close()
+            finished.set()
+
+    try:
+        with terminal_conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE reconciliation_identity_repairs
+                   SET lifecycle_state = 'resolved_without_rebind'
+                 WHERE id = %s
+                """,
+                (repair_id,),
+            )
+
+        worker = threading.Thread(target=_insert_without_predecessor, daemon=True)
+        worker.start()
+        assert started.wait(timeout=2), "concurrent insert did not start"
+        # It must be blocked by the terminal transition's scope serialization,
+        # rather than checking predecessor state before the transition commits.
+        assert not finished.wait(timeout=0.25)
+        terminal_conn.commit()
+        assert finished.wait(timeout=5), "concurrent insert did not finish"
+        worker.join(timeout=1)
+        assert "error" in result
+        assert "unexpectedly_inserted" not in result
+    finally:
+        terminal_conn.rollback()
+        terminal_conn.close()

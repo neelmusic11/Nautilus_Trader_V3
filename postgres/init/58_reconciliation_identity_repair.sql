@@ -45,6 +45,26 @@ CREATE INDEX IF NOT EXISTS idx_live_trades_identity_scope_open
 -- current cache position in an immutable strategy/venue/account/mode scope.
 -- A post-terminal recurrence creates a new row linked to its predecessor.
 -- ---------------------------------------------------------------------------
+--
+-- The partial active-candidate index below is necessary but insufficient for
+-- concurrent terminal transitions and successor creation: an INSERT could
+-- otherwise check for a terminal predecessor before a concurrent transition
+-- commits, then wait only at the partial index and insert with NULL after the
+-- transition commits.  This exact-key guard table is the transaction lock
+-- namespace.  It uses the complete immutable scope as its primary key (not a
+-- hash/advisory key), so unrelated scopes cannot collide.
+CREATE TABLE IF NOT EXISTS reconciliation_identity_repair_scope_guards (
+    strategy_id                TEXT NOT NULL,
+    venue                      TEXT NOT NULL,
+    account_id                 TEXT NOT NULL,
+    position_mode              TEXT NOT NULL,
+    cache_position_id          TEXT NOT NULL,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (
+        strategy_id, venue, account_id, position_mode, cache_position_id
+    )
+);
+
 CREATE TABLE IF NOT EXISTS reconciliation_identity_repairs (
     id                         BIGSERIAL PRIMARY KEY,
     strategy_id                TEXT NOT NULL,
@@ -140,6 +160,64 @@ CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repairs_strategy_seen
 CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repairs_predecessor
     ON reconciliation_identity_repairs (predecessor_repair_id)
     WHERE predecessor_repair_id IS NOT NULL;
+
+-- Acquire a transaction-scoped row lock for the complete immutable scope.
+-- The INSERT makes the guard durable for an otherwise empty/fully terminal
+-- scope; the row lock then serializes every candidate INSERT and lifecycle
+-- transition in that scope.  The later predecessor check consequently reads
+-- the latest committed terminal record rather than a pre-transition snapshot.
+CREATE OR REPLACE FUNCTION lock_reconciliation_identity_repair_scope(
+    p_strategy_id TEXT,
+    p_venue TEXT,
+    p_account_id TEXT,
+    p_position_mode TEXT,
+    p_cache_position_id TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO reconciliation_identity_repair_scope_guards (
+        strategy_id, venue, account_id, position_mode, cache_position_id
+    ) VALUES (
+        p_strategy_id, p_venue, p_account_id, p_position_mode,
+        p_cache_position_id
+    )
+    ON CONFLICT (strategy_id, venue, account_id, position_mode, cache_position_id)
+    DO NOTHING;
+
+    PERFORM 1
+      FROM reconciliation_identity_repair_scope_guards
+     WHERE strategy_id = p_strategy_id
+       AND venue = p_venue
+       AND account_id = p_account_id
+       AND position_mode = p_position_mode
+       AND cache_position_id = p_cache_position_id
+     FOR UPDATE;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION lock_reconciliation_identity_repair_candidate_scope()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    PERFORM lock_reconciliation_identity_repair_scope(
+        NEW.strategy_id, NEW.venue, NEW.account_id, NEW.position_mode,
+        NEW.cache_position_id
+    );
+    RETURN NEW;
+END;
+$$;
+
+-- The numeric prefix is intentional: PostgreSQL executes same-timing
+-- triggers alphabetically.  Scope serialization must happen before every
+-- other INSERT/lifecycle validator that reads candidate state.
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_00_scope_lock
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_00_scope_lock
+    BEFORE INSERT OR UPDATE OF lifecycle_state ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION lock_reconciliation_identity_repair_candidate_scope();
 
 -- Explicit lifecycle transition enforcement.  Same-state updates are allowed
 -- for new evidence/observations; terminal rows can never transition again.
@@ -352,6 +430,14 @@ DECLARE
     predecessor reconciliation_identity_repairs%ROWTYPE;
     latest_terminal_predecessor reconciliation_identity_repairs%ROWTYPE;
 BEGIN
+    -- Defensive duplicate acquisition: the dedicated scope trigger runs
+    -- first, and this keeps the predecessor invariant safe if trigger naming
+    -- is changed in a later migration.
+    PERFORM lock_reconciliation_identity_repair_scope(
+        NEW.strategy_id, NEW.venue, NEW.account_id, NEW.position_mode,
+        NEW.cache_position_id
+    );
+
     -- A successor is linked to the *latest* terminal record in this exact
     -- scope.  NULL is valid only for the first candidate ever seen in scope.
     IF TG_OP = 'INSERT' THEN
