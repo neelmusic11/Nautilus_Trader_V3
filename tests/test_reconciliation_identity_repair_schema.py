@@ -55,21 +55,26 @@ def test_version_occurrence_observation_and_notification_contract_is_durable() -
 
 
 def test_candidate_stable_key_and_first_receipt_proof_are_immutable() -> None:
-    """A recurrence gets a receipt/audit row; it never rewrites its first proof."""
+    """The first receipt is retained independently from the mutable current proof."""
     sql = _sql()
     assert "enforce_reconciliation_identity_repair_immutable_fields" in sql
     assert "trg_reconciliation_identity_repair_immutable_fields" in sql
     for field in (
         "strategy_id", "venue", "account_id", "position_mode",
-        "cache_position_id", "predecessor_repair_id", "candidate_fingerprint",
-        "evidence_snapshot_hash",
+        "cache_position_id", "predecessor_repair_id", "first_candidate_fingerprint",
+        "first_evidence_snapshot_hash", "first_evidence_snapshot",
     ):
         assert re.search(
             rf"NEW\.{field}\s+IS DISTINCT FROM\s+OLD\.{field}", sql
         ), field
-    # A hash is only meaningful when the initial evidence it identifies cannot
-    # be swapped underneath it.
-    assert "NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot" in sql
+    for current_field in (
+        "candidate_fingerprint", "evidence_snapshot_hash", "evidence_snapshot",
+    ):
+        assert not re.search(
+            rf"NEW\.{current_field}\s+IS DISTINCT FROM\s+OLD\.{current_field}"
+            rf"[\s\S]{{0,120}}stable reconciliation identity-repair scope",
+            sql,
+        ), current_field
 
 
 def test_predecessor_must_be_terminal_and_share_the_exact_stable_key() -> None:
@@ -81,6 +86,9 @@ def test_predecessor_must_be_terminal_and_share_the_exact_stable_key() -> None:
         "strategy_id", "venue", "account_id", "position_mode", "cache_position_id",
     ):
         assert re.search(rf"predecessor\.{field}\s+IS DISTINCT FROM\s+NEW\.{field}", sql), field
+    assert "latest_terminal_predecessor" in sql
+    assert "new candidate must link to latest terminal predecessor" in sql
+    assert "first reconciliation identity-repair candidate must not have a predecessor" in sql
 
 
 def test_only_material_mutations_advance_candidate_version_once() -> None:
@@ -93,6 +101,18 @@ def test_only_material_mutations_advance_candidate_version_once() -> None:
         assert re.search(rf"NEW\.{field}\s+IS DISTINCT FROM\s+OLD\.{field}", sql), field
     assert "NEW.candidate_version <> OLD.candidate_version + 1" in sql
     assert "NEW.candidate_version <> OLD.candidate_version" in sql
+    # Receipt/observation timestamps change on each receipt but are not new
+    # material proof.  They drive recurrence counters, not candidate versions.
+    material_block = re.search(
+        r"material_identity_changed\s*:=([\s\S]+?);\n\n\s*current_evidence_changed",
+        sql,
+    )
+    assert material_block, "material-change predicate missing"
+    assert "native_observed_at" not in material_block.group(1)
+    assert "native_evidence_received_at" not in material_block.group(1)
+    assert "receipt_changed" in sql
+    assert "recurrence receipt must increment observation_sequence and occurrence_count exactly once" in sql
+    assert "non-receipt update must not change observation_sequence or occurrence_count" in sql
 
 
 def test_terminal_candidate_proof_is_frozen_after_reaching_a_terminal_state() -> None:
@@ -124,6 +144,8 @@ def test_live_trade_scope_and_revision_and_command_idempotency_are_added() -> No
     assert "identity_repair_version" in sql
     assert "uq_nui_commands_rebind_identity_repair" in sql
     assert "command = 'rebind_position_identity'" in sql
+    assert "chk_nui_commands_rebind_identity_repair_reference" in sql
+    assert "rebind_position_identity commands require identity_repair_id and identity_repair_version" in sql
 
 
 def test_control_is_default_off_and_cannot_enable_without_reviewed_dry_run() -> None:
@@ -153,3 +175,29 @@ def test_rollback_fails_closed_for_nonterminal_work_and_never_rebinds_a_journal(
     assert "RAISE EXCEPTION" in sql
     assert "UPDATE live_trades SET nt_position_id" not in sql
     assert "DROP TABLE IF EXISTS reconciliation_identity_repairs" in sql
+
+
+def test_rollback_drops_every_identity_repair_trigger_and_function_before_tables() -> None:
+    rollback = ROLLBACK.read_text()
+    table_drop = rollback.index("DROP TABLE IF EXISTS reconciliation_identity_repairs")
+    for trigger in (
+        "trg_reconciliation_identity_repair_transition",
+        "trg_reconciliation_identity_repair_monotonic",
+        "trg_reconciliation_identity_repair_immutable_fields",
+        "trg_reconciliation_identity_repair_predecessor",
+        "trg_reconciliation_identity_repair_terminal_immutability",
+        "trg_reconciliation_identity_repair_observations_append_only",
+        "trg_reconciliation_identity_repair_audit_append_only",
+    ):
+        assert rollback.index(f"DROP TRIGGER IF EXISTS {trigger}") < table_drop
+    for function in (
+        "reconciliation_identity_repair_reject_mutation",
+        "enforce_reconciliation_identity_repair_terminal_immutability",
+        "enforce_reconciliation_identity_repair_predecessor",
+        "enforce_reconciliation_identity_repair_immutable_fields",
+        "enforce_reconciliation_identity_repair_monotonic",
+        "enforce_reconciliation_identity_repair_transition",
+        "reconciliation_identity_repair_allowed_transition",
+    ):
+        assert rollback.index(f"DROP FUNCTION IF EXISTS {function}") < table_drop
+    assert "DROP CONSTRAINT IF EXISTS chk_nui_commands_rebind_identity_repair_reference" in rollback

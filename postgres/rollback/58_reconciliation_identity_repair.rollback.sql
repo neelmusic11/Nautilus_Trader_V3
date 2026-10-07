@@ -34,18 +34,44 @@ $$;
 DROP INDEX IF EXISTS uq_nui_commands_rebind_identity_repair;
 ALTER TABLE IF EXISTS nui_commands
   DROP CONSTRAINT IF EXISTS fk_nui_commands_identity_repair;
+ALTER TABLE IF EXISTS nui_commands
+  DROP CONSTRAINT IF EXISTS chk_nui_commands_rebind_identity_repair_reference;
 ALTER TABLE IF EXISTS nui_commands DROP COLUMN IF EXISTS identity_repair_version;
 ALTER TABLE IF EXISTS nui_commands DROP COLUMN IF EXISTS identity_repair_id;
+
+-- Remove every trigger before its function/table.  The predecessor function
+-- references the candidate composite row type, so dropping the table first
+-- would leave a dependency failure (or require an unsafe CASCADE).
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_transition
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_monotonic
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_immutable_fields
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_initial_receipt
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_predecessor
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_terminal_immutability
+  ON reconciliation_identity_repairs;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_observations_append_only
+  ON reconciliation_identity_repair_observations;
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_audit_append_only
+  ON reconciliation_identity_repair_audit;
+
+DROP FUNCTION IF EXISTS reconciliation_identity_repair_reject_mutation();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_terminal_immutability();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_predecessor();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_initial_receipt();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_immutable_fields();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_monotonic();
+DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_transition();
+DROP FUNCTION IF EXISTS reconciliation_identity_repair_allowed_transition(TEXT, TEXT);
 
 DROP TABLE IF EXISTS reconciliation_identity_repair_audit;
 DROP TABLE IF EXISTS reconciliation_identity_repair_observations;
 DROP TABLE IF EXISTS reconciliation_identity_repair_control;
 DROP TABLE IF EXISTS reconciliation_identity_repairs;
-
-DROP FUNCTION IF EXISTS reconciliation_identity_repair_reject_mutation();
-DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_monotonic();
-DROP FUNCTION IF EXISTS enforce_reconciliation_identity_repair_transition();
-DROP FUNCTION IF EXISTS reconciliation_identity_repair_allowed_transition(TEXT, TEXT);
 
 DROP INDEX IF EXISTS idx_live_trades_identity_scope_open;
 DROP TRIGGER IF EXISTS trg_live_trades_identity_revision ON live_trades;

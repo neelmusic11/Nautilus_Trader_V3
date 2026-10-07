@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS reconciliation_identity_repairs (
     cache_quantity             NUMERIC(30, 12),
     cache_entry_price          NUMERIC(30, 12),
     native_observed_at         TIMESTAMPTZ,
-    native_evidence_received_at TIMESTAMPTZ,
+    native_evidence_received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     journal_trade_id           BIGINT REFERENCES live_trades(id) ON DELETE RESTRICT,
     journal_nt_position_id     TEXT,
     journal_opening_client_order_id TEXT,
@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS reconciliation_identity_repairs (
     evidence_snapshot          JSONB NOT NULL DEFAULT '{}'::jsonb,
     evidence_snapshot_hash     TEXT NOT NULL,
     candidate_fingerprint      TEXT NOT NULL,
+    -- The first receipt is an immutable provenance record.  The three
+    -- similarly named columns above are deliberately the *current* material
+    -- evidence and advance with candidate_version on a proven material change.
+    first_evidence_snapshot    JSONB NOT NULL,
+    first_evidence_snapshot_hash TEXT NOT NULL,
+    first_candidate_fingerprint TEXT NOT NULL,
+    first_evidence_received_at TIMESTAMPTZ NOT NULL,
     evidence_checks            JSONB NOT NULL DEFAULT '{}'::jsonb,
     scope_complete             BOOLEAN NOT NULL DEFAULT TRUE,
     automated_decision         TEXT NOT NULL DEFAULT 'needs_decision',
@@ -195,32 +202,49 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     material_proof_or_decision_changed BOOLEAN;
+    material_identity_changed BOOLEAN;
+    current_evidence_changed BOOLEAN;
+    receipt_changed BOOLEAN;
 BEGIN
-    -- The candidate's first receipt is immutable (enforced below), while its
-    -- current proof/decision summary may advance only one explicit version at
-    -- a time.  Receipt changes are deliberately included here as material;
-    -- the immutable-field trigger then rejects them rather than allowing an
-    -- in-place replacement of what was first observed.
-    material_proof_or_decision_changed :=
+    -- Receipt timestamps are recurrence metadata, never material proof.
+    -- The immutable first_* fields retain the original receipt while these
+    -- current fields may advance once per changed proof/decision.
+    material_identity_changed :=
         NEW.native_position_id IS DISTINCT FROM OLD.native_position_id
         OR NEW.cache_instrument_id IS DISTINCT FROM OLD.cache_instrument_id
         OR NEW.cache_direction IS DISTINCT FROM OLD.cache_direction
         OR NEW.cache_quantity IS DISTINCT FROM OLD.cache_quantity
         OR NEW.cache_entry_price IS DISTINCT FROM OLD.cache_entry_price
-        OR NEW.native_observed_at IS DISTINCT FROM OLD.native_observed_at
-        OR NEW.native_evidence_received_at IS DISTINCT FROM OLD.native_evidence_received_at
         OR NEW.journal_trade_id IS DISTINCT FROM OLD.journal_trade_id
         OR NEW.journal_nt_position_id IS DISTINCT FROM OLD.journal_nt_position_id
         OR NEW.journal_opening_client_order_id IS DISTINCT FROM OLD.journal_opening_client_order_id
         OR NEW.journal_opening_venue_order_id IS DISTINCT FROM OLD.journal_opening_venue_order_id
         OR NEW.journal_identity_revision IS DISTINCT FROM OLD.journal_identity_revision
-        OR NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot
-        OR NEW.evidence_snapshot_hash IS DISTINCT FROM OLD.evidence_snapshot_hash
-        OR NEW.candidate_fingerprint IS DISTINCT FROM OLD.candidate_fingerprint
         OR NEW.evidence_checks IS DISTINCT FROM OLD.evidence_checks
         OR NEW.scope_complete IS DISTINCT FROM OLD.scope_complete
         OR NEW.automated_decision IS DISTINCT FROM OLD.automated_decision
         OR NEW.decision_reason_codes IS DISTINCT FROM OLD.decision_reason_codes;
+
+    current_evidence_changed :=
+        NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot
+        OR NEW.evidence_snapshot_hash IS DISTINCT FROM OLD.evidence_snapshot_hash
+        OR NEW.candidate_fingerprint IS DISTINCT FROM OLD.candidate_fingerprint;
+
+    material_proof_or_decision_changed :=
+        material_identity_changed OR current_evidence_changed;
+    receipt_changed := NEW.native_evidence_received_at IS DISTINCT FROM OLD.native_evidence_received_at;
+
+    -- A changed proof/decision must replace each current evidence identity;
+    -- otherwise a stale command fingerprint could be reused for new facts.
+    IF material_identity_changed
+       AND (
+            NEW.evidence_snapshot IS NOT DISTINCT FROM OLD.evidence_snapshot
+            OR NEW.evidence_snapshot_hash IS NOT DISTINCT FROM OLD.evidence_snapshot_hash
+            OR NEW.candidate_fingerprint IS NOT DISTINCT FROM OLD.candidate_fingerprint
+       ) THEN
+        RAISE EXCEPTION 'material reconciliation identity-repair change must update current candidate fingerprint and evidence snapshot/hash'
+            USING ERRCODE = '23514';
+    END IF;
 
     -- material proof/decision changes require candidate_version + 1; a
     -- recurrence with unchanged proof/decision must retain candidate_version.
@@ -234,9 +258,15 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    IF NEW.observation_sequence < OLD.observation_sequence
-       OR NEW.occurrence_count < OLD.occurrence_count THEN
-        RAISE EXCEPTION 'reconciliation identity-repair version/occurrence counters must be monotonic'
+    IF receipt_changed THEN
+        IF NEW.observation_sequence <> OLD.observation_sequence + 1
+           OR NEW.occurrence_count <> OLD.occurrence_count + 1 THEN
+            RAISE EXCEPTION 'recurrence receipt must increment observation_sequence and occurrence_count exactly once'
+                USING ERRCODE = '23514';
+        END IF;
+    ELSIF NEW.observation_sequence <> OLD.observation_sequence
+       OR NEW.occurrence_count <> OLD.occurrence_count THEN
+        RAISE EXCEPTION 'non-receipt update must not change observation_sequence or occurrence_count'
             USING ERRCODE = '23514';
     END IF;
     NEW.updated_at := now();
@@ -257,8 +287,8 @@ CREATE TRIGGER trg_reconciliation_identity_repair_monotonic
     FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_monotonic();
 
 -- Stable scope and the original evidence receipt are immutable.  The durable
--- observations/audit tables are the only record of later evidence; summary
--- rows must never be repurposed to point at another cache position or proof.
+-- observations/audit tables retain every later receipt while the candidate
+-- summary carries the latest material proof for its current version.
 CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_immutable_fields()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -270,9 +300,10 @@ BEGIN
        OR NEW.position_mode IS DISTINCT FROM OLD.position_mode
        OR NEW.cache_position_id IS DISTINCT FROM OLD.cache_position_id
        OR NEW.predecessor_repair_id IS DISTINCT FROM OLD.predecessor_repair_id
-       OR NEW.candidate_fingerprint IS DISTINCT FROM OLD.candidate_fingerprint
-       OR NEW.evidence_snapshot_hash IS DISTINCT FROM OLD.evidence_snapshot_hash
-       OR NEW.evidence_snapshot IS DISTINCT FROM OLD.evidence_snapshot
+       OR NEW.first_candidate_fingerprint IS DISTINCT FROM OLD.first_candidate_fingerprint
+       OR NEW.first_evidence_snapshot_hash IS DISTINCT FROM OLD.first_evidence_snapshot_hash
+       OR NEW.first_evidence_snapshot IS DISTINCT FROM OLD.first_evidence_snapshot
+       OR NEW.first_evidence_received_at IS DISTINCT FROM OLD.first_evidence_received_at
        OR NEW.first_seen_at IS DISTINCT FROM OLD.first_seen_at
        OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
         RAISE EXCEPTION 'stable reconciliation identity-repair scope and first evidence receipt are immutable'
@@ -281,6 +312,28 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_initial_receipt()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.first_candidate_fingerprint IS DISTINCT FROM NEW.candidate_fingerprint
+       OR NEW.first_evidence_snapshot_hash IS DISTINCT FROM NEW.evidence_snapshot_hash
+       OR NEW.first_evidence_snapshot IS DISTINCT FROM NEW.evidence_snapshot
+       OR NEW.first_evidence_received_at IS DISTINCT FROM NEW.native_evidence_received_at THEN
+        RAISE EXCEPTION 'first reconciliation identity-repair receipt must equal the initial current evidence'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_initial_receipt
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_initial_receipt
+    BEFORE INSERT ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_initial_receipt();
 
 DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_immutable_fields
     ON reconciliation_identity_repairs;
@@ -297,7 +350,36 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     predecessor reconciliation_identity_repairs%ROWTYPE;
+    latest_terminal_predecessor reconciliation_identity_repairs%ROWTYPE;
 BEGIN
+    -- A successor is linked to the *latest* terminal record in this exact
+    -- scope.  NULL is valid only for the first candidate ever seen in scope.
+    IF TG_OP = 'INSERT' THEN
+        SELECT * INTO latest_terminal_predecessor
+          FROM reconciliation_identity_repairs
+         WHERE strategy_id = NEW.strategy_id
+           AND venue = NEW.venue
+           AND account_id = NEW.account_id
+           AND position_mode = NEW.position_mode
+           AND cache_position_id = NEW.cache_position_id
+           AND lifecycle_state IN (
+                'auto_repaired', 'operator_repaired', 'verification_failed',
+                'superseded', 'resolved_without_rebind', 'rejected_hard_blocker'
+           )
+         ORDER BY id DESC
+         LIMIT 1;
+
+        IF FOUND THEN
+            IF NEW.predecessor_repair_id IS DISTINCT FROM latest_terminal_predecessor.id THEN
+                RAISE EXCEPTION 'new candidate must link to latest terminal predecessor %', latest_terminal_predecessor.id
+                    USING ERRCODE = '23514';
+            END IF;
+        ELSIF NEW.predecessor_repair_id IS NOT NULL THEN
+            RAISE EXCEPTION 'first reconciliation identity-repair candidate must not have a predecessor'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
     IF NEW.predecessor_repair_id IS NULL THEN
         RETURN NEW;
     END IF;
@@ -467,6 +549,8 @@ ALTER TABLE nui_commands ADD COLUMN IF NOT EXISTS identity_repair_id BIGINT;
 ALTER TABLE nui_commands ADD COLUMN IF NOT EXISTS identity_repair_version BIGINT;
 DO $$
 BEGIN
+    -- rebind_position_identity commands require identity_repair_id and identity_repair_version;
+    -- other commands must not smuggle those idempotency fields.
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
          WHERE conname = 'fk_nui_commands_identity_repair'
@@ -485,6 +569,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_nui_commands_rebind_identity_repair
     WHERE command = 'rebind_position_identity'
       AND identity_repair_id IS NOT NULL
       AND identity_repair_version IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'chk_nui_commands_rebind_identity_repair_reference'
+           AND conrelid = 'nui_commands'::regclass
+    ) THEN
+        ALTER TABLE nui_commands
+          ADD CONSTRAINT chk_nui_commands_rebind_identity_repair_reference
+          CHECK (
+              (command = 'rebind_position_identity'
+               AND identity_repair_id IS NOT NULL
+               AND identity_repair_version IS NOT NULL)
+              OR
+              (command <> 'rebind_position_identity'
+               AND identity_repair_id IS NULL
+               AND identity_repair_version IS NULL)
+          );
+    END IF;
+END;
+$$;
 
 -- Least privilege: the bridge can append/read the ledger and advance candidate
 -- state, but no application role can alter or erase observation/audit history.
