@@ -1,0 +1,367 @@
+-- 58_reconciliation_identity_repair.sql
+-- Durable, evidence-driven ledger for exact live_trades.nt_position_id repairs.
+--
+-- Safety boundary: this migration creates durable proof/audit/control surfaces;
+-- it does NOT enable automatic enqueue and does NOT change a journal identity.
+-- A bridge command must still re-read fresh authoritative proof and perform the
+-- only permitted compare-and-swap update.  Legacy rows with incomplete scope
+-- are represented only as hard-blocked candidates using __unknown__ sentinels.
+--
+-- Additive and replay-safe.  Apply to a populated production DB only under the
+-- separately approved rollout runbook: the live_trades revision trigger changes
+-- every future UPDATE and therefore requires all writers to be compatibility
+-- verified before automatic repair is ever enabled.
+
+BEGIN;
+
+-- ---------------------------------------------------------------------------
+-- Journal scope and optimistic-concurrency revision.
+-- ---------------------------------------------------------------------------
+ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS account_id TEXT;
+ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS position_mode TEXT;
+ALTER TABLE live_trades ADD COLUMN IF NOT EXISTS identity_revision BIGINT NOT NULL DEFAULT 1;
+
+CREATE OR REPLACE FUNCTION increment_live_trade_identity_revision()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.identity_revision := COALESCE(OLD.identity_revision, 0) + 1;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_live_trades_identity_revision ON live_trades;
+CREATE TRIGGER trg_live_trades_identity_revision
+    BEFORE UPDATE ON live_trades
+    FOR EACH ROW EXECUTE FUNCTION increment_live_trade_identity_revision();
+
+CREATE INDEX IF NOT EXISTS idx_live_trades_identity_scope_open
+    ON live_trades (strategy_id, venue, account_id, position_mode, nt_position_id)
+    WHERE status = 'open' AND nt_position_id IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- Repair candidate.  There is at most one *nonterminal* candidate for a
+-- current cache position in an immutable strategy/venue/account/mode scope.
+-- A post-terminal recurrence creates a new row linked to its predecessor.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS reconciliation_identity_repairs (
+    id                         BIGSERIAL PRIMARY KEY,
+    strategy_id                TEXT NOT NULL,
+    venue                      TEXT NOT NULL,
+    account_id                 TEXT NOT NULL,
+    position_mode              TEXT NOT NULL,
+    cache_position_id          TEXT NOT NULL,
+    native_position_id         TEXT,
+    cache_instrument_id        TEXT,
+    cache_direction            TEXT,
+    cache_quantity             NUMERIC(30, 12),
+    cache_entry_price          NUMERIC(30, 12),
+    native_observed_at         TIMESTAMPTZ,
+    native_evidence_received_at TIMESTAMPTZ,
+    journal_trade_id           BIGINT REFERENCES live_trades(id) ON DELETE RESTRICT,
+    journal_nt_position_id     TEXT,
+    journal_opening_client_order_id TEXT,
+    journal_opening_venue_order_id  TEXT,
+    journal_identity_revision  BIGINT,
+    evidence_snapshot          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_snapshot_hash     TEXT NOT NULL,
+    candidate_fingerprint      TEXT NOT NULL,
+    evidence_checks            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    scope_complete             BOOLEAN NOT NULL DEFAULT TRUE,
+    automated_decision         TEXT NOT NULL DEFAULT 'needs_decision',
+    decision_reason_codes      TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+    lifecycle_state            TEXT NOT NULL DEFAULT 'detected',
+    predecessor_repair_id      BIGINT REFERENCES reconciliation_identity_repairs(id) ON DELETE RESTRICT,
+    candidate_version          BIGINT NOT NULL DEFAULT 1,
+    observation_sequence       BIGINT NOT NULL DEFAULT 1,
+    occurrence_count           BIGINT NOT NULL DEFAULT 1,
+    first_seen_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+    notification_fingerprint   TEXT,
+    notification_suppressed_until TIMESTAMPTZ,
+    notification_last_sent_at  TIMESTAMPTZ,
+    notification_resolved_at   TIMESTAMPTZ,
+    notification_resolution_sent_at TIMESTAMPTZ,
+    repair_actor               TEXT,
+    repair_started_at          TIMESTAMPTZ,
+    repair_committed_at        TIMESTAMPTZ,
+    repair_before_snapshot     JSONB,
+    repair_after_snapshot      JSONB,
+    verification_outcome       TEXT,
+    verification_checked_at    TIMESTAMPTZ,
+    verification_failure_reason TEXT,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_reconciliation_identity_repair_decision
+        CHECK (automated_decision IN ('auto_repair', 'needs_decision', 'hard_block')),
+    CONSTRAINT chk_reconciliation_identity_repair_lifecycle
+        CHECK (lifecycle_state IN (
+            'detected', 'queued_auto', 'needs_decision', 'repairing',
+            'pending_verification', 'auto_repaired', 'operator_repaired',
+            'verification_failed', 'superseded', 'resolved_without_rebind',
+            'rejected_hard_blocker'
+        )),
+    CONSTRAINT chk_reconciliation_identity_repair_versions
+        CHECK (candidate_version >= 1 AND observation_sequence >= 1 AND occurrence_count >= 1),
+    CONSTRAINT chk_reconciliation_identity_repair_scope_completeness
+        CHECK (
+            (scope_complete
+             AND account_id <> '__unknown__'
+             AND position_mode <> '__unknown__')
+            OR
+            (NOT scope_complete
+             AND account_id = '__unknown__'
+             AND position_mode = '__unknown__'
+             AND automated_decision = 'hard_block'
+             AND 'legacy_scope_incomplete' = ANY(decision_reason_codes))
+        )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reconciliation_identity_repairs_active_scope
+    ON reconciliation_identity_repairs
+       (strategy_id, venue, account_id, position_mode, cache_position_id)
+    WHERE lifecycle_state NOT IN (
+        'auto_repaired', 'operator_repaired', 'verification_failed',
+        'superseded', 'resolved_without_rebind', 'rejected_hard_blocker'
+    );
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repairs_state_seen
+    ON reconciliation_identity_repairs (lifecycle_state, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repairs_strategy_seen
+    ON reconciliation_identity_repairs (strategy_id, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repairs_predecessor
+    ON reconciliation_identity_repairs (predecessor_repair_id)
+    WHERE predecessor_repair_id IS NOT NULL;
+
+-- Explicit lifecycle transition enforcement.  Same-state updates are allowed
+-- for new evidence/observations; terminal rows can never transition again.
+CREATE OR REPLACE FUNCTION reconciliation_identity_repair_allowed_transition(
+    old_state TEXT,
+    new_state TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE
+        WHEN old_state = new_state THEN TRUE
+        WHEN old_state IN (
+            'auto_repaired', 'operator_repaired', 'verification_failed',
+            'superseded', 'resolved_without_rebind', 'rejected_hard_blocker'
+        ) THEN FALSE
+        WHEN old_state = 'detected' THEN new_state IN (
+            'queued_auto', 'needs_decision', 'rejected_hard_blocker',
+            'superseded', 'resolved_without_rebind'
+        )
+        WHEN old_state = 'queued_auto' THEN new_state IN (
+            'repairing', 'needs_decision', 'rejected_hard_blocker',
+            'superseded', 'resolved_without_rebind'
+        )
+        WHEN old_state = 'needs_decision' THEN new_state IN (
+            'repairing', 'rejected_hard_blocker', 'superseded',
+            'resolved_without_rebind'
+        )
+        WHEN old_state = 'repairing' THEN new_state IN (
+            'pending_verification', 'needs_decision', 'rejected_hard_blocker',
+            'verification_failed'
+        )
+        WHEN old_state = 'pending_verification' THEN new_state IN (
+            'auto_repaired', 'operator_repaired', 'verification_failed'
+        )
+        ELSE FALSE
+    END;
+$$;
+
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_transition()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT reconciliation_identity_repair_allowed_transition(
+        OLD.lifecycle_state, NEW.lifecycle_state
+    ) THEN
+        RAISE EXCEPTION 'invalid reconciliation identity-repair lifecycle transition: % -> %',
+            OLD.lifecycle_state, NEW.lifecycle_state
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION enforce_reconciliation_identity_repair_monotonic()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.candidate_version < OLD.candidate_version
+       OR NEW.candidate_version > OLD.candidate_version + 1
+       OR NEW.observation_sequence < OLD.observation_sequence
+       OR NEW.occurrence_count < OLD.occurrence_count THEN
+        RAISE EXCEPTION 'reconciliation identity-repair version/occurrence counters must be monotonic'
+            USING ERRCODE = '23514';
+    END IF;
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_transition
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_transition
+    BEFORE UPDATE OF lifecycle_state ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_transition();
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_monotonic
+    ON reconciliation_identity_repairs;
+CREATE TRIGGER trg_reconciliation_identity_repair_monotonic
+    BEFORE UPDATE ON reconciliation_identity_repairs
+    FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_identity_repair_monotonic();
+
+-- Immutable receipts retain every observation and every decision/command event.
+CREATE TABLE IF NOT EXISTS reconciliation_identity_repair_observations (
+    id                         BIGSERIAL PRIMARY KEY,
+    repair_id                  BIGINT NOT NULL REFERENCES reconciliation_identity_repairs(id) ON DELETE RESTRICT,
+    observation_sequence       BIGINT NOT NULL,
+    candidate_version          BIGINT NOT NULL,
+    observed_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
+    evidence_snapshot          JSONB NOT NULL,
+    evidence_snapshot_hash     TEXT NOT NULL,
+    candidate_fingerprint      TEXT NOT NULL,
+    decision                   TEXT NOT NULL,
+    reason_codes               TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+    notification_fingerprint   TEXT,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_reconciliation_identity_repair_observation_sequence
+        UNIQUE (repair_id, observation_sequence)
+);
+
+CREATE TABLE IF NOT EXISTS reconciliation_identity_repair_audit (
+    id                         BIGSERIAL PRIMARY KEY,
+    repair_id                  BIGINT NOT NULL REFERENCES reconciliation_identity_repairs(id) ON DELETE RESTRICT,
+    event_type                 TEXT NOT NULL,
+    actor                      TEXT,
+    candidate_version          BIGINT,
+    from_lifecycle_state       TEXT,
+    to_lifecycle_state         TEXT,
+    command_id                 BIGINT,
+    detail                     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    before_snapshot            JSONB,
+    after_snapshot             JSONB,
+    evidence_snapshot_hash     TEXT,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repair_observations_repair
+    ON reconciliation_identity_repair_observations (repair_id, observation_sequence DESC);
+CREATE INDEX IF NOT EXISTS idx_reconciliation_identity_repair_audit_repair
+    ON reconciliation_identity_repair_audit (repair_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION reconciliation_identity_repair_reject_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'reconciliation identity-repair evidence is append-only; % is not permitted on %',
+        TG_OP, TG_TABLE_NAME
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_observations_append_only
+    ON reconciliation_identity_repair_observations;
+CREATE TRIGGER trg_reconciliation_identity_repair_observations_append_only
+    BEFORE UPDATE OR DELETE ON reconciliation_identity_repair_observations
+    FOR EACH ROW EXECUTE FUNCTION reconciliation_identity_repair_reject_mutation();
+
+DROP TRIGGER IF EXISTS trg_reconciliation_identity_repair_audit_append_only
+    ON reconciliation_identity_repair_audit;
+CREATE TRIGGER trg_reconciliation_identity_repair_audit_append_only
+    BEFORE UPDATE OR DELETE ON reconciliation_identity_repair_audit
+    FOR EACH ROW EXECUTE FUNCTION reconciliation_identity_repair_reject_mutation();
+
+-- Automatic repair starts disabled.  Enabling it requires a separately
+-- reviewed, approved dry-run digest and attributable enable action.  Runtime
+-- code must additionally compare the current dry-run digest before enqueue.
+CREATE TABLE IF NOT EXISTS reconciliation_identity_repair_control (
+    singleton                   BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    auto_enqueue_enabled        BOOLEAN NOT NULL DEFAULT FALSE,
+    approved_dry_run_digest     TEXT,
+    reviewed_by                 TEXT,
+    reviewed_at                 TIMESTAMPTZ,
+    enabled_by                  TEXT,
+    enabled_at                  TIMESTAMPTZ,
+    updated_at                  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_reconciliation_identity_repair_control_enable_proof
+        CHECK (
+            NOT auto_enqueue_enabled OR (
+                approved_dry_run_digest IS NOT NULL
+                AND length(trim(approved_dry_run_digest)) > 0
+                AND reviewed_by IS NOT NULL
+                AND reviewed_at IS NOT NULL
+                AND enabled_by IS NOT NULL
+                AND enabled_at IS NOT NULL
+            )
+        )
+);
+INSERT INTO reconciliation_identity_repair_control (singleton)
+VALUES (TRUE)
+ON CONFLICT (singleton) DO NOTHING;
+
+-- Dedicated command identity.  This permanent partial uniqueness key prevents
+-- a retry after completion from creating another rebind command for the same
+-- candidate evidence version.
+ALTER TABLE nui_commands ADD COLUMN IF NOT EXISTS identity_repair_id BIGINT;
+ALTER TABLE nui_commands ADD COLUMN IF NOT EXISTS identity_repair_version BIGINT;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'fk_nui_commands_identity_repair'
+           AND conrelid = 'nui_commands'::regclass
+    ) THEN
+        ALTER TABLE nui_commands
+          ADD CONSTRAINT fk_nui_commands_identity_repair
+          FOREIGN KEY (identity_repair_id)
+          REFERENCES reconciliation_identity_repairs(id)
+          ON DELETE RESTRICT;
+    END IF;
+END;
+$$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_nui_commands_rebind_identity_repair
+    ON nui_commands (identity_repair_id, identity_repair_version)
+    WHERE command = 'rebind_position_identity'
+      AND identity_repair_id IS NOT NULL
+      AND identity_repair_version IS NOT NULL;
+
+-- Least privilege: the bridge can append/read the ledger and advance candidate
+-- state, but no application role can alter or erase observation/audit history.
+GRANT SELECT, INSERT, UPDATE ON reconciliation_identity_repairs TO strategy_user;
+GRANT SELECT, INSERT ON reconciliation_identity_repair_observations TO strategy_user;
+GRANT SELECT, INSERT ON reconciliation_identity_repair_audit TO strategy_user;
+GRANT SELECT ON reconciliation_identity_repair_control TO strategy_user;
+GRANT USAGE, SELECT ON SEQUENCE reconciliation_identity_repairs_id_seq,
+    reconciliation_identity_repair_observations_id_seq,
+    reconciliation_identity_repair_audit_id_seq TO strategy_user;
+REVOKE UPDATE, DELETE ON reconciliation_identity_repair_observations FROM strategy_user;
+REVOKE UPDATE, DELETE ON reconciliation_identity_repair_audit FROM strategy_user;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nt_trading_ops') THEN
+        GRANT SELECT ON reconciliation_identity_repairs,
+            reconciliation_identity_repair_observations,
+            reconciliation_identity_repair_audit,
+            reconciliation_identity_repair_control TO nt_trading_ops;
+        GRANT INSERT ON reconciliation_identity_repair_audit TO nt_trading_ops;
+        GRANT USAGE, SELECT ON SEQUENCE reconciliation_identity_repair_audit_id_seq
+            TO nt_trading_ops;
+        REVOKE UPDATE, DELETE ON reconciliation_identity_repair_observations,
+            reconciliation_identity_repair_audit FROM nt_trading_ops;
+    END IF;
+END;
+$$;
+
+COMMIT;
+
+INSERT INTO schema_migrations(filename, checksum) VALUES ('58_reconciliation_identity_repair.sql', 'PENDING') ON CONFLICT DO NOTHING;
