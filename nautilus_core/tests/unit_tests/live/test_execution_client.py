@@ -21,9 +21,13 @@ import pytest
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.common.providers import InstrumentProvider
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.live.execution_client import LiveExecutionClient
 from nautilus_trader.model.enums import AccountType
 from nautilus_trader.model.enums import OmsType
+from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientId
 from nautilus_trader.model.identifiers import Venue
 from nautilus_trader.model.objects import Currency
@@ -139,6 +143,23 @@ class TestLiveExecutionClient:
 
         # Cleanup
         await self.client.cancel_pending_tasks(timeout_secs=1.0)
+
+    @pytest.mark.asyncio
+    async def test_unknown_mode_client_returns_non_actionable_empty_envelope(self):
+        request = PositionReadinessRequest(
+            client_id=ClientId("TEST-EXEC"),
+            account_id=AccountId("TEST-001"),
+            instrument_id=TestIdStubs.audusd_id(),
+            request_id="request-1",
+            generation=1,
+        )
+
+        envelope = await self.client.generate_position_readiness(request)
+
+        assert envelope.request == request
+        assert envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
+        assert envelope.health is PositionReadinessHealth.UNSUPPORTED_MODE
+        assert not envelope.is_native_identity_proof
 
     @pytest.mark.asyncio
     async def test_cancel_pending_tasks_cancels_all_tasks(self):

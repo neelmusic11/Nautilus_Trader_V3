@@ -15,8 +15,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Any
 
 import pandas as pd
@@ -70,6 +72,180 @@ from nautilus_trader.model.objects import Money
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
 from nautilus_trader.model.orders import Order
+
+
+class PositionReadinessHealth(str, Enum):
+    """Health of the core-owned position-readiness retrieval."""
+
+    HEALTHY = "HEALTHY"
+    DEGRADED = "DEGRADED"
+    UNSUPPORTED_MODE = "UNSUPPORTED_MODE"
+
+
+class PositionReadinessOutcome(str, Enum):
+    """Terminal outcome for a position-readiness request."""
+
+    COMPLETE = "COMPLETE"
+    COMPLETE_EMPTY = "COMPLETE_EMPTY"
+    FAILED = "FAILED"
+    TIMEOUT = "TIMEOUT"
+    CANCELLED = "CANCELLED"
+    LATE_RESPONSE = "LATE_RESPONSE"
+
+
+class PositionReportProvenance(str, Enum):
+    """The origin of a position report supplied in a readiness response."""
+
+    NATIVE = "NATIVE"
+    DERIVED = "DERIVED"
+    SYNTHETIC = "SYNTHETIC"
+
+
+@dataclass(frozen=True)
+class PositionReadinessRequest:
+    """Versioned, account-pinned request for one instrument's raw venue state."""
+
+    client_id: ClientId
+    account_id: AccountId
+    instrument_id: InstrumentId
+    request_id: str
+    generation: int
+    contract_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.contract_version != 1:
+            raise ValueError(
+                f"Unsupported position-readiness contract version: {self.contract_version}",
+            )
+        if not self.request_id:
+            raise ValueError("request_id was empty")
+        if self.generation < 1:
+            raise ValueError("generation must be positive")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": type(self).__name__,
+            "contract_version": self.contract_version,
+            "client_id": self.client_id.value,
+            "account_id": self.account_id.value,
+            "instrument_id": self.instrument_id.value,
+            "request_id": self.request_id,
+            "generation": self.generation,
+        }
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> PositionReadinessRequest:
+        return cls(
+            client_id=ClientId(values["client_id"]),
+            account_id=AccountId(values["account_id"]),
+            instrument_id=InstrumentId.from_str(values["instrument_id"]),
+            request_id=values["request_id"],
+            generation=values["generation"],
+            contract_version=values.get("contract_version", 0),
+        )
+
+
+@dataclass(frozen=True)
+class PositionReadinessEnvelope:
+    """The only terminal response identity-repair consumers may trust.
+
+    An empty completion means only that the venue transport completed with zero
+    raw reports. It never represents venue FLAT and is never identity proof.
+    """
+
+    request: PositionReadinessRequest
+    outcome: PositionReadinessOutcome
+    health: PositionReadinessHealth
+    position_mode: str
+    mode_source_timestamp_ns: int | None
+    mode_source_generation: int | None
+    completed_at_ns: int
+    raw_reports: tuple[PositionStatusReport, ...] = ()
+    report_provenance: tuple[PositionReportProvenance, ...] = ()
+    detail: str | None = None
+    contract_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.contract_version != 1:
+            raise ValueError(
+                f"Unsupported position-readiness contract version: {self.contract_version}",
+            )
+        if len(self.raw_reports) != len(self.report_provenance):
+            raise ValueError("Each raw report requires explicit provenance")
+        if self.outcome is PositionReadinessOutcome.COMPLETE and not self.raw_reports:
+            raise ValueError("COMPLETE requires at least one raw report")
+        if self.outcome is PositionReadinessOutcome.COMPLETE_EMPTY and self.raw_reports:
+            raise ValueError("COMPLETE_EMPTY must not contain reports")
+        for report in self.raw_reports:
+            if report.account_id != self.request.account_id:
+                raise ValueError("Readiness report account did not match request")
+            if report.instrument_id != self.request.instrument_id:
+                raise ValueError("Readiness report instrument did not match request")
+
+    @classmethod
+    def complete_empty(
+        cls,
+        *,
+        request: PositionReadinessRequest,
+        position_mode: str,
+        mode_source_timestamp_ns: int | None,
+        mode_source_generation: int | None,
+        completed_at_ns: int,
+    ) -> PositionReadinessEnvelope:
+        return cls(
+            request=request,
+            outcome=PositionReadinessOutcome.COMPLETE_EMPTY,
+            health=PositionReadinessHealth.HEALTHY,
+            position_mode=position_mode,
+            mode_source_timestamp_ns=mode_source_timestamp_ns,
+            mode_source_generation=mode_source_generation,
+            completed_at_ns=completed_at_ns,
+        )
+
+    @property
+    def is_native_identity_proof(self) -> bool:
+        """Return whether this can prove a non-flat native venue position."""
+        return (
+            self.outcome is PositionReadinessOutcome.COMPLETE
+            and self.health is PositionReadinessHealth.HEALTHY
+            and bool(self.raw_reports)
+            and all(value is PositionReportProvenance.NATIVE for value in self.report_provenance)
+            and all(report.position_side is not PositionSide.FLAT for report in self.raw_reports)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": type(self).__name__,
+            "contract_version": self.contract_version,
+            "request": self.request.to_dict(),
+            "outcome": self.outcome.value,
+            "health": self.health.value,
+            "position_mode": self.position_mode,
+            "mode_source_timestamp_ns": self.mode_source_timestamp_ns,
+            "mode_source_generation": self.mode_source_generation,
+            "completed_at_ns": self.completed_at_ns,
+            "raw_reports": [report.to_dict() for report in self.raw_reports],
+            "report_provenance": [value.value for value in self.report_provenance],
+            "detail": self.detail,
+        }
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> PositionReadinessEnvelope:
+        return cls(
+            request=PositionReadinessRequest.from_dict(values["request"]),
+            outcome=PositionReadinessOutcome(values["outcome"]),
+            health=PositionReadinessHealth(values["health"]),
+            position_mode=values["position_mode"],
+            mode_source_timestamp_ns=values.get("mode_source_timestamp_ns"),
+            mode_source_generation=values.get("mode_source_generation"),
+            completed_at_ns=values["completed_at_ns"],
+            raw_reports=tuple(PositionStatusReport.from_dict(value) for value in values["raw_reports"]),
+            report_provenance=tuple(
+                PositionReportProvenance(value) for value in values["report_provenance"]
+            ),
+            detail=values.get("detail"),
+            contract_version=values.get("contract_version", 0),
+        )
 
 
 class ExecutionReport(Document):

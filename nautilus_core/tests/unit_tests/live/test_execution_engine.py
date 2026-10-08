@@ -28,10 +28,15 @@ from nautilus_trader.common.providers import InstrumentProvider
 from nautilus_trader.config import LiveExecEngineConfig
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.execution.emulator import OrderEmulator
+from nautilus_trader.execution.messages import GeneratePositionReadiness
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.execution.reports import PositionReadinessEnvelope
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.live.data_engine import LiveDataEngine
 from nautilus_trader.live.execution_engine import LiveExecutionEngine
@@ -213,6 +218,203 @@ class TestLiveExecutionEngine:
         for engine in self._engines_to_cleanup:
             if hasattr(engine, "stop") and not engine.is_stopped:
                 engine.stop()
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_coalesces_same_account_instrument_query(self):
+        first = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="first",
+            command_id=UUID4(),
+            ts_init=1,
+        )
+        second = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="second",
+            command_id=UUID4(),
+            ts_init=2,
+        )
+
+        first_envelope, second_envelope = await asyncio.gather(
+            self.exec_engine.request_position_readiness(first),
+            self.exec_engine.request_position_readiness(second),
+        )
+
+        assert first_envelope.request.request_id == "first"
+        assert second_envelope.request.request_id == "second"
+        assert first_envelope.request.generation == second_envelope.request.generation == 1
+        assert first_envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
+        assert self.client.calls.count("generate_position_status_reports") == 1
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_command_publishes_one_correlated_terminal_envelope(self):
+        received = []
+        self.msgbus.subscribe(
+            topic="reports.position_readiness.*",
+            handler=received.append,
+        )
+        command = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="request-1",
+            command_id=UUID4(),
+            ts_init=1,
+        )
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=command)
+
+        await eventually(lambda: len(received) == 1)
+        envelope = received[0]
+        assert envelope.request.request_id == "request-1"
+        assert envelope.request.client_id == command.client_id
+        assert envelope.request.account_id == command.account_id
+        assert envelope.request.instrument_id == command.instrument_id
+        assert envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_capacity_rejection_still_allocates_generations(self, monkeypatch):
+        monkeypatch.setattr(self.exec_engine, "_position_readiness_registry_limit", 0)
+        first = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="first",
+            command_id=UUID4(),
+            ts_init=1,
+        )
+        second = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="second",
+            command_id=UUID4(),
+            ts_init=2,
+        )
+
+        first_envelope = await self.exec_engine.request_position_readiness(first)
+        second_envelope = await self.exec_engine.request_position_readiness(second)
+
+        assert first_envelope.outcome is PositionReadinessOutcome.FAILED
+        assert second_envelope.outcome is PositionReadinessOutcome.FAILED
+        assert first_envelope.request.generation == 1
+        assert second_envelope.request.generation == 2
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_timeout_returns_one_degraded_terminal_envelope(self, monkeypatch):
+        command = self._position_readiness_command("timeout")
+
+        async def wait_forever(request):
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(self.client, "generate_position_readiness", wait_forever)
+
+        envelope = await self.exec_engine.request_position_readiness(command, timeout_secs=0.001)
+
+        assert envelope.request.request_id == "timeout"
+        assert envelope.outcome is PositionReadinessOutcome.TIMEOUT
+        assert envelope.health is PositionReadinessHealth.DEGRADED
+        assert envelope.raw_reports == ()
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_cancellation_returns_one_terminal_envelope(self, monkeypatch):
+        command = self._position_readiness_command("cancelled")
+        started = asyncio.Event()
+
+        async def wait_forever(request):
+            started.set()
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(self.client, "generate_position_readiness", wait_forever)
+        task = asyncio.create_task(self.exec_engine.request_position_readiness(command))
+        await started.wait()
+
+        task.cancel()
+        envelope = await task
+
+        assert envelope.request.request_id == "cancelled"
+        assert envelope.outcome is PositionReadinessOutcome.CANCELLED
+        assert envelope.health is PositionReadinessHealth.DEGRADED
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_failure_returns_one_degraded_terminal_envelope(self, monkeypatch):
+        command = self._position_readiness_command("failed")
+
+        async def fail(request):
+            raise RuntimeError("venue unavailable")
+
+        monkeypatch.setattr(self.client, "generate_position_readiness", fail)
+
+        envelope = await self.exec_engine.request_position_readiness(command)
+
+        assert envelope.request.request_id == "failed"
+        assert envelope.outcome is PositionReadinessOutcome.FAILED
+        assert envelope.health is PositionReadinessHealth.DEGRADED
+        assert envelope.detail == "venue unavailable"
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_mismatched_completion_becomes_late_terminal_envelope(
+        self,
+        monkeypatch,
+    ):
+        command = self._position_readiness_command("expected")
+
+        async def mismatched(request):
+            wrong_request = PositionReadinessRequest(
+                client_id=request.client_id,
+                account_id=request.account_id,
+                instrument_id=request.instrument_id,
+                request_id="wrong",
+                generation=request.generation,
+            )
+            return PositionReadinessEnvelope.complete_empty(
+                request=wrong_request,
+                position_mode="HEDGING",
+                mode_source_timestamp_ns=1,
+                mode_source_generation=1,
+                completed_at_ns=2,
+            )
+
+        monkeypatch.setattr(self.client, "generate_position_readiness", mismatched)
+
+        envelope = await self.exec_engine.request_position_readiness(command)
+
+        assert envelope.request.request_id == "expected"
+        assert envelope.outcome is PositionReadinessOutcome.LATE_RESPONSE
+        assert envelope.health is PositionReadinessHealth.DEGRADED
+        assert envelope.raw_reports == ()
+
+    @pytest.mark.asyncio
+    async def test_duplicate_position_readiness_command_publishes_exactly_one_terminal_envelope(self):
+        received = []
+        self.msgbus.subscribe(
+            topic="reports.position_readiness.*",
+            handler=received.append,
+        )
+        command = self._position_readiness_command("duplicate")
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=command)
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=command)
+
+        await eventually(lambda: len(received) >= 1)
+        await asyncio.sleep(0)
+
+        assert len(received) == 1
+        assert received[0].request.request_id == "duplicate"
+
+    @staticmethod
+    def _position_readiness_command(request_id: str) -> GeneratePositionReadiness:
+        return GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id=request_id,
+            command_id=UUID4(),
+            ts_init=1,
+        )
 
     @pytest.mark.asyncio
     async def test_start_when_loop_not_running_logs(self):

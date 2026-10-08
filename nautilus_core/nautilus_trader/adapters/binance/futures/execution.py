@@ -67,6 +67,11 @@ from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.execution.reports import PositionReadinessEnvelope
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
+from nautilus_trader.execution.reports import PositionReportProvenance
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.model.enums import OrderType
 from nautilus_trader.model.enums import order_type_to_str
@@ -182,6 +187,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # repeated REST calls on the hot submit path). Populated at connect and on
         # first-touch. Values are the enum `.value` string (e.g. "ISOLATED"/"CROSSED").
         self._symbol_margin_types: dict[str, str] = {}
+        self._position_readiness_mode_generation = 0
         # Symbols that could NOT be switched (open position/order → -4048, or a venue
         # rejection). Never retried on the submit path; they stay on their current type
         # until truly flat+orderless (operator-gated migration, G0-C).
@@ -432,6 +438,55 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             self._log.debug(f"Received {report}")
             reports.append(report)
         return reports
+
+    async def generate_position_readiness(
+        self,
+        request: PositionReadinessRequest,
+    ) -> PositionReadinessEnvelope:
+        """Return only native Futures reports with a freshly verified position mode."""
+        if request.client_id != self.id:
+            raise ValueError("Position readiness request client did not match this client")
+        if request.account_id != self.account_id:
+            raise ValueError("Position readiness request account did not match this client")
+
+        try:
+            mode_response = await self._futures_http_account.query_futures_hedge_mode()
+            mode_timestamp_ns = self._clock.timestamp_ns()
+            symbol = request.instrument_id.symbol.value
+            reports = await self._get_binance_position_status_reports(symbol)
+        except Exception as exc:
+            return PositionReadinessEnvelope(
+                request=request,
+                outcome=PositionReadinessOutcome.FAILED,
+                health=PositionReadinessHealth.DEGRADED,
+                position_mode="UNKNOWN",
+                mode_source_timestamp_ns=None,
+                mode_source_generation=None,
+                completed_at_ns=self._clock.timestamp_ns(),
+                detail=str(exc),
+            )
+
+        self._position_readiness_mode_generation += 1
+        position_mode = "HEDGING" if mode_response.dualSidePosition else "ONE_WAY"
+        common = {
+            "request": request,
+            "health": PositionReadinessHealth.HEALTHY,
+            "position_mode": position_mode,
+            "mode_source_timestamp_ns": mode_timestamp_ns,
+            "mode_source_generation": self._position_readiness_mode_generation,
+            "completed_at_ns": self._clock.timestamp_ns(),
+        }
+        if not reports:
+            return PositionReadinessEnvelope(
+                outcome=PositionReadinessOutcome.COMPLETE_EMPTY,
+                **common,
+            )
+        return PositionReadinessEnvelope(
+            outcome=PositionReadinessOutcome.COMPLETE,
+            raw_reports=tuple(reports),
+            report_provenance=(PositionReportProvenance.NATIVE,) * len(reports),
+            **common,
+        )
 
     async def _get_binance_active_position_symbols(
         self,

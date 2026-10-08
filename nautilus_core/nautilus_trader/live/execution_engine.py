@@ -19,6 +19,7 @@ import os
 from asyncio import Queue
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 from typing import Final
@@ -45,12 +46,17 @@ from nautilus_trader.execution.messages import GenerateExecutionMassStatus
 from nautilus_trader.execution.messages import GenerateFillReports
 from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
+from nautilus_trader.execution.messages import GeneratePositionReadiness
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import QueryOrder
 from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.execution.reports import ExecutionReport
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.execution.reports import PositionReadinessEnvelope
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.live.enqueue import ThrottledEnqueuer
 from nautilus_trader.live.reconciliation import adjust_fills_for_partial_window
@@ -118,6 +124,7 @@ class LiveExecutionEngine(ExecutionEngine):
     """
 
     _sentinel: Final[None] = None
+    _position_readiness_registry_limit: Final[int] = 256
 
     def __init__(
         self,
@@ -147,6 +154,12 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns: dict[ClientOrderId, int] = {}
         self._position_local_activity_ns: dict[InstrumentId, int] = {}
         self._position_recon_retries: Counter[InstrumentId] = Counter()
+        self._position_readiness_generations: dict[tuple[ClientId, AccountId, InstrumentId], int] = {}
+        self._position_readiness_flights: dict[
+            tuple[ClientId, AccountId, InstrumentId],
+            asyncio.Task[PositionReadinessEnvelope],
+        ] = {}
+        self._position_readiness_published_request_ids: set[str] = set()
         self._recent_fills_cache: dict[TradeId, int] = {}  # TradeId -> timestamp_ns (TTL cache)
         self._inferred_fill_ts: dict[ClientOrderId, int] = {}
         self._fill_application_audit: dict[ClientOrderId, list[tuple[TradeId, str, int]]] = {}
@@ -269,6 +282,10 @@ class LiveExecutionEngine(ExecutionEngine):
         self._msgbus.register(
             endpoint="ExecEngine.generate_position_report",
             handler=self.generate_position_report,
+        )
+        self._msgbus.register(
+            endpoint="ExecEngine.generate_position_readiness",
+            handler=self.generate_position_readiness,
         )
 
     @property
@@ -1813,6 +1830,147 @@ class LiveExecutionEngine(ExecutionEngine):
         """
         self._log.debug(f"Received {command!r}")
         self._loop.create_task(self._generate_and_publish_position_report(command))
+
+    def generate_position_readiness(self, command: GeneratePositionReadiness) -> None:
+        """Publish the one terminal readiness envelope correlated to ``command``."""
+        self._log.debug(f"Received {command!r}")
+        if command.request_id in self._position_readiness_published_request_ids:
+            return
+        self._position_readiness_published_request_ids.add(command.request_id)
+        self._loop.create_task(self._request_and_publish_position_readiness(command))
+
+    async def _request_and_publish_position_readiness(
+        self,
+        command: GeneratePositionReadiness,
+    ) -> None:
+        envelope = await self.request_position_readiness(command)
+        self._msgbus.publish(
+            topic=f"reports.position_readiness.{command.client_id}",
+            msg=envelope,
+        )
+
+    async def request_position_readiness(
+        self,
+        command: GeneratePositionReadiness,
+        timeout_secs: float = 5.0,
+    ) -> PositionReadinessEnvelope:
+        """
+        Return one terminal, account-pinned readiness envelope for ``command``.
+
+        Callers provide correlation and scope, never the generation. Concurrent
+        equivalent queries share one venue call while each gets its own terminal
+        envelope correlated to its request ID.
+        """
+        key = (command.client_id, command.account_id, command.instrument_id)
+        task = self._position_readiness_flights.get(key)
+        if task is None:
+            self._evict_completed_position_readiness_flights()
+            generation = self._position_readiness_generations.get(key, 0) + 1
+            self._position_readiness_generations[key] = generation
+            request = self._position_readiness_request(command, generation)
+            if len(self._position_readiness_flights) >= self._position_readiness_registry_limit:
+                return self._position_readiness_terminal(
+                    request=request,
+                    outcome=PositionReadinessOutcome.FAILED,
+                    detail="position readiness registry capacity exhausted",
+                )
+            task = self._loop.create_task(
+                self._run_position_readiness(key, request, timeout_secs),
+            )
+            self._position_readiness_flights[key] = task
+
+        try:
+            shared = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            generation = self._position_readiness_generations.get(key, 0)
+            return self._position_readiness_terminal(
+                request=self._position_readiness_request(command, generation),
+                outcome=PositionReadinessOutcome.CANCELLED,
+                detail="caller cancelled position readiness request",
+            )
+
+        return replace(
+            shared,
+            request=self._position_readiness_request(command, shared.request.generation),
+        )
+
+    def _position_readiness_request(
+        self,
+        command: GeneratePositionReadiness,
+        generation: int,
+    ) -> PositionReadinessRequest:
+        return PositionReadinessRequest(
+            client_id=command.client_id,
+            account_id=command.account_id,
+            instrument_id=command.instrument_id,
+            request_id=command.request_id,
+            generation=generation,
+        )
+
+    async def _run_position_readiness(
+        self,
+        key: tuple[ClientId, AccountId, InstrumentId],
+        request: PositionReadinessRequest,
+        timeout_secs: float,
+    ) -> PositionReadinessEnvelope:
+        try:
+            client = self._clients.get(request.client_id)
+            if client is None:
+                return self._position_readiness_terminal(
+                    request=request,
+                    outcome=PositionReadinessOutcome.FAILED,
+                    detail="execution client was not registered",
+                )
+            envelope = await asyncio.wait_for(
+                client.generate_position_readiness(request),
+                timeout=timeout_secs,
+            )
+            if envelope.request != request:
+                return self._position_readiness_terminal(
+                    request=request,
+                    outcome=PositionReadinessOutcome.LATE_RESPONSE,
+                    detail="client returned a mismatched readiness envelope",
+                )
+            return envelope
+        except TimeoutError:
+            return self._position_readiness_terminal(
+                request=request,
+                outcome=PositionReadinessOutcome.TIMEOUT,
+                detail="position readiness request timed out",
+            )
+        except Exception as exc:
+            return self._position_readiness_terminal(
+                request=request,
+                outcome=PositionReadinessOutcome.FAILED,
+                detail=str(exc),
+            )
+        finally:
+            current = self._position_readiness_flights.get(key)
+            if current is asyncio.current_task():
+                self._position_readiness_flights.pop(key, None)
+
+    def _position_readiness_terminal(
+        self,
+        *,
+        request: PositionReadinessRequest,
+        outcome: PositionReadinessOutcome,
+        detail: str,
+    ) -> PositionReadinessEnvelope:
+        return PositionReadinessEnvelope(
+            request=request,
+            outcome=outcome,
+            health=PositionReadinessHealth.DEGRADED,
+            position_mode="UNKNOWN",
+            mode_source_timestamp_ns=None,
+            mode_source_generation=None,
+            completed_at_ns=self._clock.timestamp_ns(),
+            detail=detail,
+        )
+
+    def _evict_completed_position_readiness_flights(self) -> None:
+        for key, task in tuple(self._position_readiness_flights.items()):
+            if task.done():
+                self._position_readiness_flights.pop(key, None)
 
     async def _generate_and_publish_position_report(
         self,

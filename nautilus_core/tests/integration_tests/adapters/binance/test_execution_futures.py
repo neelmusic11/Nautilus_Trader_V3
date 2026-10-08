@@ -31,6 +31,7 @@ from nautilus_trader.adapters.binance.futures.execution import BinanceFuturesExe
 from nautilus_trader.adapters.binance.futures.providers import BinanceFuturesInstrumentProvider
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAccountInfo
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAlgoOrder
+from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesDualSidePosition
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.http.error import BinanceError
@@ -50,6 +51,9 @@ from nautilus_trader.execution.messages import GenerateOrderStatusReports
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import ModifyOrder
 from nautilus_trader.execution.messages import SubmitOrder
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
@@ -185,6 +189,33 @@ class TestBinanceFuturesExecutionClient:
         assert report.instrument_id == ETHUSDT_PERP_BINANCE.id
         assert report.position_side == PositionSide.FLAT
         assert report.quantity == ETHUSDT_PERP_BINANCE.make_qty("0")
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_uses_fresh_hedge_mode_and_excludes_synthetic_flat(self):
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        self.exec_client._futures_http_account.query_futures_hedge_mode = AsyncMock(
+            return_value=BinanceFuturesDualSidePosition(dualSidePosition=True),
+        )
+        self.exec_client._futures_http_account.query_futures_position_risk = AsyncMock(
+            return_value=[],
+        )
+        request = PositionReadinessRequest(
+            client_id=self.exec_client.id,
+            account_id=self.exec_client.account_id,
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            request_id="readiness-1",
+            generation=1,
+        )
+
+        envelope = await self.exec_client.generate_position_readiness(request)
+
+        assert envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
+        assert envelope.health is PositionReadinessHealth.HEALTHY
+        assert envelope.position_mode == "HEDGING"
+        assert envelope.mode_source_timestamp_ns is not None
+        assert envelope.mode_source_generation is not None
+        assert envelope.raw_reports == ()
+        assert self.exec_client._futures_http_account.query_futures_hedge_mode.await_count == 1
 
     @pytest.mark.asyncio
     async def test_generate_fill_reports_skips_symbol_with_malformed_user_trades_response(
