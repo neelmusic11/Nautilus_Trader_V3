@@ -1843,8 +1843,10 @@ class LiveExecutionEngine(ExecutionEngine):
         self._log.debug(f"Received {command!r}")
         if command.request_id in self._position_readiness_terminal_tombstones:
             return
-        self._record_position_readiness_terminal_tombstone(command.request_id)
-        self._loop.create_task(self._request_and_publish_position_readiness(command))
+        task = self._loop.create_task(self._request_and_publish_position_readiness(command))
+        task.add_done_callback(
+            lambda task: self._publish_cancelled_position_readiness_if_needed(task, command),
+        )
 
     def _record_position_readiness_terminal_tombstone(self, request_id: str) -> None:
         """Retain a request ID exactly once for the configured bounded window."""
@@ -1858,9 +1860,41 @@ class LiveExecutionEngine(ExecutionEngine):
         command: GeneratePositionReadiness,
     ) -> None:
         envelope = await self.request_position_readiness(command)
+        self._publish_position_readiness_terminal(command, envelope)
+
+    def _publish_position_readiness_terminal(
+        self,
+        command: GeneratePositionReadiness,
+        envelope: PositionReadinessEnvelope,
+    ) -> None:
+        if command.request_id in self._position_readiness_terminal_tombstones:
+            return
         self._msgbus.publish(
             topic=f"reports.position_readiness.{command.client_id}",
             msg=envelope,
+        )
+        self._record_position_readiness_terminal_tombstone(command.request_id)
+
+    def _publish_cancelled_position_readiness_if_needed(
+        self,
+        task: asyncio.Task[None],
+        command: GeneratePositionReadiness,
+    ) -> None:
+        if not task.cancelled():
+            return
+
+        key = (command.client_id, command.account_id, command.instrument_id)
+        generation = self._position_readiness_generations.get(key, 0)
+        if generation == 0:
+            generation = 1
+            self._position_readiness_generations[key] = generation
+        self._publish_position_readiness_terminal(
+            command,
+            self._position_readiness_terminal(
+                request=self._position_readiness_request(command, generation),
+                outcome=PositionReadinessOutcome.CANCELLED,
+                detail="position readiness publication task cancelled",
+            ),
         )
 
     async def request_position_readiness(

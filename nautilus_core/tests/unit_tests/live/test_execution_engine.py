@@ -406,6 +406,88 @@ class TestLiveExecutionEngine:
         assert received[0].request.request_id == "duplicate"
 
     @pytest.mark.asyncio
+    async def test_cancelled_position_readiness_command_publishes_one_terminal_before_deduping(
+        self,
+        monkeypatch,
+    ):
+        received = []
+        self.msgbus.subscribe(
+            topic="reports.position_readiness.*",
+            handler=received.append,
+        )
+        created_tasks = []
+        create_task = self.loop.create_task
+
+        def capture_task(coro, *args, **kwargs):
+            task = create_task(coro, *args, **kwargs)
+            created_tasks.append(task)
+            return task
+
+        monkeypatch.setattr(self.loop, "create_task", capture_task)
+        command = self._position_readiness_command("cancelled-before-publication")
+
+        self.exec_engine.generate_position_readiness(command)
+        publisher_task = created_tasks[0]
+        publisher_task.cancel()
+        await asyncio.gather(publisher_task, return_exceptions=True)
+
+        await eventually(lambda: len(received) == 1)
+        assert received[0].request.request_id == command.request_id
+        assert received[0].outcome is PositionReadinessOutcome.CANCELLED
+
+        self.exec_engine.generate_position_readiness(command)
+        await asyncio.sleep(0)
+        assert len(received) == 1
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_routes_same_venue_accounts_to_matching_clients(self):
+        other_client = MockLiveExecutionClient(
+            loop=self.loop,
+            client_id=ClientId("SIMSECOND"),
+            venue=SIM,
+            account_type=AccountType.CASH,
+            base_currency=USD,
+            instrument_provider=self.instrument_provider,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=self.clock,
+        )
+        # Core registration permits one live client per venue; readiness routing is
+        # client-ID based, so populate the registry directly to verify isolation.
+        self.exec_engine._clients[other_client.id] = other_client
+        first = self._position_readiness_command("first-account")
+        second = GeneratePositionReadiness(
+            client_id=other_client.id,
+            account_id=other_client.account_id,
+            instrument_id=AUDUSD_SIM.id,
+            request_id="second-account",
+            command_id=UUID4(),
+            ts_init=2,
+        )
+
+        first_envelope, second_envelope = await asyncio.gather(
+            self.exec_engine.request_position_readiness(first),
+            self.exec_engine.request_position_readiness(second),
+        )
+
+        assert first_envelope.request == PositionReadinessRequest(
+            client_id=self.client.id,
+            account_id=self.client.account_id,
+            instrument_id=AUDUSD_SIM.id,
+            request_id="first-account",
+            generation=1,
+        )
+        assert second_envelope.request == PositionReadinessRequest(
+            client_id=other_client.id,
+            account_id=other_client.account_id,
+            instrument_id=AUDUSD_SIM.id,
+            request_id="second-account",
+            generation=1,
+        )
+        assert self.client.calls.count("generate_position_status_reports") == 1
+        assert other_client.calls.count("generate_position_status_reports") == 1
+
+    @pytest.mark.asyncio
     async def test_position_readiness_terminal_dedup_tombstones_are_bounded_and_evict_oldest(
         self,
         monkeypatch,
