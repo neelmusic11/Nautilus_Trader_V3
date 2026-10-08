@@ -103,6 +103,10 @@ class TestLiveExecutionEngine:
             endpoint="ExecEngine.generate_position_report",
             handler=self.exec_engine.generate_position_report,
         )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.generate_position_readiness",
+            handler=self.exec_engine.generate_position_readiness,
+        )
 
     @pytest.fixture(autouse=True)
     def setup(self, request):
@@ -304,6 +308,47 @@ class TestLiveExecutionEngine:
         assert second_envelope.request.generation == 2
 
     @pytest.mark.asyncio
+    async def test_position_readiness_generation_registry_evicts_old_capacity_rejections(
+        self,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(self.exec_engine, "_position_readiness_registry_limit", 0)
+        monkeypatch.setattr(
+            self.exec_engine,
+            "_position_readiness_generation_limit",
+            2,
+            raising=False,
+        )
+        first = self._position_readiness_command("first")
+        second = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-SECONDARY"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="second",
+            command_id=UUID4(),
+            ts_init=2,
+        )
+        third = GeneratePositionReadiness(
+            client_id=ClientId(SIM.value),
+            account_id=AccountId("SIM-TERTIARY"),
+            instrument_id=AUDUSD_SIM.id,
+            request_id="third",
+            command_id=UUID4(),
+            ts_init=3,
+        )
+
+        assert (await self.exec_engine.request_position_readiness(first)).request.generation == 1
+        assert (await self.exec_engine.request_position_readiness(second)).request.generation == 1
+        # Retained keys are monotonic even when every call is capacity-rejected.
+        assert (await self.exec_engine.request_position_readiness(first)).request.generation == 2
+        assert (await self.exec_engine.request_position_readiness(third)).request.generation == 1
+
+        generations = self.exec_engine._position_readiness_generations
+        assert len(generations) == 2
+        assert (second.client_id, second.account_id, second.instrument_id) not in generations
+        assert generations[(first.client_id, first.account_id, first.instrument_id)] == 2
+
+    @pytest.mark.asyncio
     async def test_position_readiness_timeout_returns_one_degraded_terminal_envelope(self, monkeypatch):
         command = self._position_readiness_command("timeout")
 
@@ -344,7 +389,7 @@ class TestLiveExecutionEngine:
         command = self._position_readiness_command("failed")
 
         async def fail(request):
-            raise RuntimeError("venue unavailable")
+            raise RuntimeError("venue unavailable: secret=top-secret")
 
         monkeypatch.setattr(self.client, "generate_position_readiness", fail)
 
@@ -353,7 +398,8 @@ class TestLiveExecutionEngine:
         assert envelope.request.request_id == "failed"
         assert envelope.outcome is PositionReadinessOutcome.FAILED
         assert envelope.health is PositionReadinessHealth.DEGRADED
-        assert envelope.detail == "venue unavailable"
+        assert envelope.detail == "position_readiness_request_failed"
+        assert "secret" not in envelope.detail
 
     @pytest.mark.asyncio
     async def test_position_readiness_mismatched_completion_becomes_late_terminal_envelope(

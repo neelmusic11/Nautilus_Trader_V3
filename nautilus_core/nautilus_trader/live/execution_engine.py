@@ -126,6 +126,7 @@ class LiveExecutionEngine(ExecutionEngine):
 
     _sentinel: Final[None] = None
     _position_readiness_registry_limit: Final[int] = 256
+    _position_readiness_generation_limit: Final[int] = 1024
     _position_readiness_terminal_tombstone_limit: Final[int] = 1024
 
     def __init__(
@@ -156,7 +157,11 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns: dict[ClientOrderId, int] = {}
         self._position_local_activity_ns: dict[InstrumentId, int] = {}
         self._position_recon_retries: Counter[InstrumentId] = Counter()
-        self._position_readiness_generations: dict[tuple[ClientId, AccountId, InstrumentId], int] = {}
+        # Retained generations are monotonic per key. Once this bounded LRU window
+        # evicts an inactive key, its next request begins a new retention epoch at 1.
+        self._position_readiness_generations: OrderedDict[
+            tuple[ClientId, AccountId, InstrumentId], int
+        ] = OrderedDict()
         self._position_readiness_flights: dict[
             tuple[ClientId, AccountId, InstrumentId],
             asyncio.Task[PositionReadinessEnvelope],
@@ -1834,7 +1839,8 @@ class LiveExecutionEngine(ExecutionEngine):
         self._loop.create_task(self._generate_and_publish_position_report(command))
 
     def generate_position_readiness(self, command: GeneratePositionReadiness) -> None:
-        """Publish one terminal envelope, deduplicated within bounded retention.
+        """
+        Publish one terminal envelope, deduplicated within bounded retention.
 
         Request IDs remain tombstoned in insertion order until the bounded core-owned
         registry reaches capacity. The oldest tombstone is then evicted, making that
@@ -1884,10 +1890,7 @@ class LiveExecutionEngine(ExecutionEngine):
             return
 
         key = (command.client_id, command.account_id, command.instrument_id)
-        generation = self._position_readiness_generations.get(key, 0)
-        if generation == 0:
-            generation = 1
-            self._position_readiness_generations[key] = generation
+        generation = self._next_position_readiness_generation(key)
         self._publish_position_readiness_terminal(
             command,
             self._position_readiness_terminal(
@@ -1913,8 +1916,7 @@ class LiveExecutionEngine(ExecutionEngine):
         task = self._position_readiness_flights.get(key)
         if task is None:
             self._evict_completed_position_readiness_flights()
-            generation = self._position_readiness_generations.get(key, 0) + 1
-            self._position_readiness_generations[key] = generation
+            generation = self._next_position_readiness_generation(key)
             request = self._position_readiness_request(command, generation)
             if len(self._position_readiness_flights) >= self._position_readiness_registry_limit:
                 return self._position_readiness_terminal(
@@ -1941,6 +1943,38 @@ class LiveExecutionEngine(ExecutionEngine):
             shared,
             request=self._position_readiness_request(command, shared.request.generation),
         )
+
+    def _next_position_readiness_generation(
+        self,
+        key: tuple[ClientId, AccountId, InstrumentId],
+    ) -> int:
+        """
+        Allocate a generation without allowing rejected scopes to grow forever.
+
+        Existing retained keys remain strictly monotonic. Inactive least-recently-used
+        keys are evicted at the configured bound; if every retained key is in flight,
+        an unretained capacity-rejected scope receives generation 1 without being kept.
+        """
+        generations = self._position_readiness_generations
+        previous = generations.pop(key, None)
+        if previous is not None:
+            generation = previous + 1
+            generations[key] = generation
+            return generation
+
+        limit = max(1, self._position_readiness_generation_limit)
+        while len(generations) >= limit:
+            evicted = False
+            for candidate in tuple(generations):
+                if candidate not in self._position_readiness_flights:
+                    generations.pop(candidate)
+                    evicted = True
+                    break
+            if not evicted:
+                return 1
+
+        generations[key] = 1
+        return 1
 
     def _position_readiness_request(
         self,
@@ -1987,10 +2021,11 @@ class LiveExecutionEngine(ExecutionEngine):
                 detail="position readiness request timed out",
             )
         except Exception as exc:
+            self._log.exception("Position readiness request failed", exc)
             return self._position_readiness_terminal(
                 request=request,
                 outcome=PositionReadinessOutcome.FAILED,
-                detail=str(exc),
+                detail="position_readiness_request_failed",
             )
         finally:
             current = self._position_readiness_flights.get(key)

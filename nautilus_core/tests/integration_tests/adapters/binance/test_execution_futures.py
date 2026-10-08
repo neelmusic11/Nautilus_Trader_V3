@@ -51,10 +51,10 @@ from nautilus_trader.execution.messages import GenerateOrderStatusReports
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import ModifyOrder
 from nautilus_trader.execution.messages import SubmitOrder
+from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.execution.reports import PositionReadinessHealth
 from nautilus_trader.execution.reports import PositionReadinessOutcome
 from nautilus_trader.execution.reports import PositionReadinessRequest
-from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import TimeInForce
@@ -216,6 +216,26 @@ class TestBinanceFuturesExecutionClient:
         assert envelope.mode_source_generation is not None
         assert envelope.raw_reports == ()
         assert self.exec_client._futures_http_account.query_futures_hedge_mode.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_failure_hides_adapter_exception_detail(self):
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        self.exec_client._futures_http_account.query_futures_hedge_mode = AsyncMock(
+            side_effect=RuntimeError("binance credential=super-secret"),
+        )
+        request = PositionReadinessRequest(
+            client_id=self.exec_client.id,
+            account_id=self.exec_client.account_id,
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            request_id="readiness-failure",
+            generation=1,
+        )
+
+        envelope = await self.exec_client.generate_position_readiness(request)
+
+        assert envelope.outcome is PositionReadinessOutcome.FAILED
+        assert envelope.detail == "position_readiness_adapter_failed"
+        assert "secret" not in envelope.detail
 
     @pytest.mark.asyncio
     async def test_generate_fill_reports_skips_symbol_with_malformed_user_trades_response(

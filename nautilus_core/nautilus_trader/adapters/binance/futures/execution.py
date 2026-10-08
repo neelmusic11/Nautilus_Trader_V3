@@ -455,6 +455,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             symbol = request.instrument_id.symbol.value
             reports = await self._get_binance_position_status_reports(symbol)
         except Exception as exc:
+            self._log.exception("Position readiness adapter request failed", exc)
             return PositionReadinessEnvelope(
                 request=request,
                 outcome=PositionReadinessOutcome.FAILED,
@@ -463,7 +464,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
                 mode_source_timestamp_ns=None,
                 mode_source_generation=None,
                 completed_at_ns=self._clock.timestamp_ns(),
-                detail=str(exc),
+                detail="position_readiness_adapter_failed",
             )
 
         self._position_readiness_mode_generation += 1
