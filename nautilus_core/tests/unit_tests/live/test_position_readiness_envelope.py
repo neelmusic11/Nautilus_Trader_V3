@@ -103,7 +103,7 @@ def test_flat_or_non_native_report_with_venue_position_id_never_proves_identity(
     assert not envelope.is_native_identity_proof
 
 
-def test_position_readiness_query_round_trips_account_scope_without_generation() -> None:
+def test_position_readiness_query_round_trips_core_owned_contract_version() -> None:
     command = GeneratePositionReadiness(
         client_id=ClientId("BINANCE-001"),
         account_id=AccountId("BINANCE-001"),
@@ -119,4 +119,24 @@ def test_position_readiness_query_round_trips_account_scope_without_generation()
     assert restored.account_id == command.account_id
     assert restored.instrument_id == command.instrument_id
     assert restored.request_id == "request-1"
+    assert command.contract_version == 1
+    assert restored.contract_version == 1
+    assert command.to_dict(command)["contract_version"] == 1
     assert "generation" not in command.to_dict(command)
+
+
+def test_position_readiness_query_rejects_an_unsupported_contract_version() -> None:
+    values = {
+        "type": "GeneratePositionReadiness",
+        "contract_version": 2,
+        "client_id": "BINANCE-001",
+        "account_id": "BINANCE-001",
+        "instrument_id": TestIdStubs.audusd_id().value,
+        "request_id": "request-1",
+        "command_id": str(UUID4()),
+        "ts_init": 100,
+        "correlation_id": None,
+    }
+
+    with pytest.raises(ValueError, match="Unsupported position-readiness contract version"):
+        GeneratePositionReadiness.from_dict(values)

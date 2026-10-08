@@ -18,6 +18,7 @@ import math
 import os
 from asyncio import Queue
 from collections import Counter
+from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import replace
 from decimal import Decimal
@@ -125,6 +126,7 @@ class LiveExecutionEngine(ExecutionEngine):
 
     _sentinel: Final[None] = None
     _position_readiness_registry_limit: Final[int] = 256
+    _position_readiness_terminal_tombstone_limit: Final[int] = 1024
 
     def __init__(
         self,
@@ -159,7 +161,7 @@ class LiveExecutionEngine(ExecutionEngine):
             tuple[ClientId, AccountId, InstrumentId],
             asyncio.Task[PositionReadinessEnvelope],
         ] = {}
-        self._position_readiness_published_request_ids: set[str] = set()
+        self._position_readiness_terminal_tombstones: OrderedDict[str, None] = OrderedDict()
         self._recent_fills_cache: dict[TradeId, int] = {}  # TradeId -> timestamp_ns (TTL cache)
         self._inferred_fill_ts: dict[ClientOrderId, int] = {}
         self._fill_application_audit: dict[ClientOrderId, list[tuple[TradeId, str, int]]] = {}
@@ -1832,12 +1834,24 @@ class LiveExecutionEngine(ExecutionEngine):
         self._loop.create_task(self._generate_and_publish_position_report(command))
 
     def generate_position_readiness(self, command: GeneratePositionReadiness) -> None:
-        """Publish the one terminal readiness envelope correlated to ``command``."""
+        """Publish one terminal envelope, deduplicated within bounded retention.
+
+        Request IDs remain tombstoned in insertion order until the bounded core-owned
+        registry reaches capacity. The oldest tombstone is then evicted, making that
+        ID eligible for a new terminal request while bounding process memory.
+        """
         self._log.debug(f"Received {command!r}")
-        if command.request_id in self._position_readiness_published_request_ids:
+        if command.request_id in self._position_readiness_terminal_tombstones:
             return
-        self._position_readiness_published_request_ids.add(command.request_id)
+        self._record_position_readiness_terminal_tombstone(command.request_id)
         self._loop.create_task(self._request_and_publish_position_readiness(command))
+
+    def _record_position_readiness_terminal_tombstone(self, request_id: str) -> None:
+        """Retain a request ID exactly once for the configured bounded window."""
+        tombstones = self._position_readiness_terminal_tombstones
+        tombstones[request_id] = None
+        while len(tombstones) > self._position_readiness_terminal_tombstone_limit:
+            tombstones.popitem(last=False)
 
     async def _request_and_publish_position_readiness(
         self,

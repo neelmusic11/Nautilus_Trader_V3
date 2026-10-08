@@ -597,10 +597,17 @@ cdef class GeneratePositionReadiness(ExecutionReportCommand):
         self.client_id = client_id
         self.account_id = account_id
         self.request_id = request_id
+        # This is a public request contract, but its supported version is owned
+        # by core rather than selectable by the caller.
+        self.contract_version = 1
 
     @staticmethod
     cdef GeneratePositionReadiness from_dict_c(dict values):
         Condition.not_none(values, "values")
+        if values.get("contract_version") != 1:
+            raise ValueError(
+                f"Unsupported position-readiness contract version: {values.get('contract_version')}",
+            )
         cdef str corr = values.get("correlation_id")
         return GeneratePositionReadiness(
             client_id=ClientId(values["client_id"]),
@@ -617,6 +624,7 @@ cdef class GeneratePositionReadiness(ExecutionReportCommand):
         Condition.not_none(obj, "obj")
         return {
             "type": "GeneratePositionReadiness",
+            "contract_version": obj.contract_version,
             "client_id": obj.client_id.to_str(),
             "account_id": obj.account_id.to_str(),
             "instrument_id": obj.instrument_id.to_str(),

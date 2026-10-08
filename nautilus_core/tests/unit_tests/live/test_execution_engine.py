@@ -405,6 +405,49 @@ class TestLiveExecutionEngine:
         assert len(received) == 1
         assert received[0].request.request_id == "duplicate"
 
+    @pytest.mark.asyncio
+    async def test_position_readiness_terminal_dedup_tombstones_are_bounded_and_evict_oldest(
+        self,
+        monkeypatch,
+    ):
+        received = []
+        self.msgbus.subscribe(
+            topic="reports.position_readiness.*",
+            handler=received.append,
+        )
+        monkeypatch.setattr(
+            self.exec_engine,
+            "_position_readiness_terminal_tombstone_limit",
+            2,
+            raising=False,
+        )
+        first = self._position_readiness_command("first")
+        second = self._position_readiness_command("second")
+        third = self._position_readiness_command("third")
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=first)
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=second)
+        await eventually(lambda: len(received) == 2)
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=first)
+        await asyncio.sleep(0)
+        assert len(received) == 2  # Retained tombstone suppresses a duplicate.
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=third)
+        await eventually(lambda: len(received) == 3)
+        assert len(
+            getattr(self.exec_engine, "_position_readiness_terminal_tombstones", ())
+        ) == 2
+
+        self.msgbus.send(endpoint="ExecEngine.generate_position_readiness", msg=first)
+        await eventually(lambda: len(received) == 4)
+        assert [envelope.request.request_id for envelope in received] == [
+            "first",
+            "second",
+            "third",
+            "first",
+        ]
+
     @staticmethod
     def _position_readiness_command(request_id: str) -> GeneratePositionReadiness:
         return GeneratePositionReadiness(
