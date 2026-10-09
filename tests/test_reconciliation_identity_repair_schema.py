@@ -1,4 +1,4 @@
-"""Static contract tests for migration 56 identity-repair ledger.
+"""Static contract tests for migration 58 identity-repair ledger.
 
 The deployment migration is intentionally tested without a database: these
 assertions pin the safety-critical schema objects and constraints so a later

@@ -85,6 +85,6 @@ ALTER TABLE IF EXISTS live_trades DROP COLUMN IF EXISTS identity_revision;
 ALTER TABLE IF EXISTS live_trades DROP COLUMN IF EXISTS position_mode;
 ALTER TABLE IF EXISTS live_trades DROP COLUMN IF EXISTS account_id;
 
-DELETE FROM schema_migrations WHERE filename = '56_reconciliation_identity_repair.sql';
+DELETE FROM schema_migrations WHERE filename = '58_reconciliation_identity_repair.sql';
 
 COMMIT;

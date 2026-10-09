@@ -189,7 +189,7 @@ def test_recurrence_material_version_and_rollback_replay(pg_conn) -> None:
             (repair_id,),
         )
         cur.execute(
-            (INIT_DIR.parent / "rollback" / "56_reconciliation_identity_repair.rollback.sql").read_text()
+            (INIT_DIR.parent / "rollback" / "58_reconciliation_identity_repair.rollback.sql").read_text()
         )
         cur.execute("SELECT to_regclass('reconciliation_identity_repairs')")
         assert cur.fetchone()[0] is None
@@ -209,15 +209,19 @@ def test_terminal_transition_serializes_null_predecessor_successor_insert(pg_con
     releases.
     """
     psycopg2 = pytest.importorskip("psycopg2")
+    connection_dsn = (
+        f"postgresql://{_USER}:{_PW}@{pg_conn.info.host}:"
+        f"{pg_conn.info.port}/{pg_conn.info.dbname}"
+    )
     repair_id = _insert_candidate(pg_conn)
-    terminal_conn = psycopg2.connect(pg_conn.dsn)
+    terminal_conn = psycopg2.connect(connection_dsn, connect_timeout=10)
     terminal_conn.autocommit = False
     result: dict[str, object] = {}
     started = threading.Event()
     finished = threading.Event()
 
     def _insert_without_predecessor() -> None:
-        successor_conn = psycopg2.connect(pg_conn.dsn)
+        successor_conn = psycopg2.connect(connection_dsn, connect_timeout=10)
         successor_conn.autocommit = False
         try:
             with successor_conn.cursor() as cur:

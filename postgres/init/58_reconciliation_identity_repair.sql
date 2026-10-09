@@ -708,4 +708,4 @@ $$;
 
 COMMIT;
 
-INSERT INTO schema_migrations(filename, checksum) VALUES ('58_reconciliation_identity_repair.sql', 'PENDING') ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(filename, checksum) VALUES ('58_reconciliation_identity_repair.sql', '09eb1cc5b694d793fd99031c9d67804a') ON CONFLICT DO NOTHING;
