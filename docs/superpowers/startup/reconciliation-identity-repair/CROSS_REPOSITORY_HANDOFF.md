@@ -69,3 +69,49 @@ No implementation action in either worktree authorizes production deployment,
 container rebuild/restart, live repair, command enqueue, or production data
 mutation. Those require the documented verification, read-only dry run, rollout
 plan, and explicit operator approval.
+
+## Current Task 0 pre-edit handoff — 2026-10-10
+
+This entry supersedes only the stale worktree/status observations above. It does
+not supersede the approved scope, mutation boundary, or safe editing rule.
+
+- Integration worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration`
+- Integration branch: `codex/universal-reconciliation-identity-repair-integration`
+- Pre-edit HEAD: `c87b33dc5ea343710176545223fede1fab41312b`
+- Current `origin/main` and merge base: `82c903c940788573a5a4fbfd79d31b1a532bffe2`
+- Divergence at inspection: 13 commits ahead, 0 behind.
+- Dirty-hunk inspection: no unstaged or staged paths; `git diff --check`
+  passed. There are no overlapping edits to resolve before Task 0 validation.
+- Named owner approval: `neelesh` (`neelmusic11@gmail.com`), repository owner
+  and requesting operator, explicitly approved the constrained Task 0 sequence
+  in the 2026-10-10 continuation request. This approval is limited to isolated
+  build/test, audit, and TDD corrections on the review branches.
+- Ownership amendment source: no standalone 2026-10-09 amendment file or commit
+  was found in this integration branch/history. The explicit amendment in the
+  2026-10-10 operator request controls: legacy orphan-close sends only bare
+  `GeneratePositionStatusReports`; identity mismatch sends only the readiness
+  query and consumes only its envelope; neither trigger may issue both requests;
+  readiness must not enter orphan-close or core reconciliation handling.
+- Preserved boundaries: no deployment, production-data mutation, live repair,
+  container rebuild/restart, schema application, automatic repair, or merge to
+  `main` is authorized. Both canonical roots and all protected recovery assets
+  remain outside the edit boundary.
+
+### Task 0 validation outcome
+
+- The isolated core build completed from `nautilus_core/` with
+  `make VERBOSE=true build-debug`; both required extension imports resolved from
+  this integration worktree.
+- The final four-file readiness suite passed with `221 passed`. The command used
+  `-o addopts=''` only because the isolated environment lacks the provider for
+  stale `--new-first --failed-first` ordering options; assertions and selected
+  tests were unchanged.
+- Independent audit confirmed that readiness publishes only its terminal
+  envelope and does not invoke legacy report publication, mass status, or core
+  reconciliation helpers. PR #146 contains no bridge dual-request routing.
+- Audit-discovered monotonic-generation, verified-mode-proof, and
+  canceled-flight cleanup defects were corrected through TDD and then approved
+  by independent spec-compliance and code-quality reviews.
+- Task 0 validation does not authorize repair-writer/migration execution,
+  automatic enqueue, deployment, or merge. The Strategies routing split remains
+  a separate fresh-current-main worktree task.

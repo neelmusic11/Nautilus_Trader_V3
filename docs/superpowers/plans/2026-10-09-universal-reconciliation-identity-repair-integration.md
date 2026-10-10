@@ -28,7 +28,7 @@
 - Test: `nautilus_core/tests/unit_tests/live/test_position_readiness_envelope.py`
 - Test: `nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py`
 
-- [ ] Run the Task 0 focused readiness tests (blocked locally: this clean worktree has no compiled `nautilus_pyo3` extension).
+- [x] Build the branch-local core runtime and run the Task 0 focused readiness tests.
 - [x] Run the schema/init static checks affected by the feature’s migration-count changes.
 - [x] Record failures as integration blockers; do not weaken tests or alter deployment configuration to force a pass.
 
@@ -37,8 +37,8 @@
 **Files:**
 - Modify: this plan’s checklist status only after command evidence is available.
 
-- [ ] Commit only the rebased feature and integration plan after verification evidence is captured.
-- [ ] Push the integration branch to GitHub and open a pull request targeting `main`.
+- [x] Commit only the rebased feature and integration plan after verification evidence is captured.
+- [x] Push the integration branch to GitHub and open a draft pull request targeting `main`.
 - [ ] Report branch/PR status, exact test results, merge conflicts resolved, and remaining no-go deployment gates.
 
 ## Integration evidence
@@ -47,4 +47,7 @@
 - Preserved current-main migrations `56_terminal_kill_latch.sql` and `57_restart_drawdown_baselines.sql`; the feature migration is renumbered to `58_reconciliation_identity_repair.sql` with matching rollback and test references.
 - Static schema and real throwaway-PostgreSQL verification passed: `82 passed` in `10.87s`.
 - Python syntax validation passed for the changed Python files; Cython parsed `messages.pyx` successfully (with pre-existing deprecation warnings from `model.pxd`).
-- The focused Nautilus readiness unit/integration suite remains required before merge: running it from this clean worktree fails at import because no compiled `nautilus_pyo3` extension is present. No runtime behaviour was changed to bypass that prerequisite.
+- A branch-local runtime was built from `nautilus_core/` with `make VERBOSE=true build-debug`; smoke imports for `nautilus_trader.core.data` and `nautilus_trader.core.nautilus_pyo3` resolved inside this worktree. Generated ignored build artifacts were preserved.
+- The final focused Task 0 suite passed: `221 passed` across execution client, execution engine, readiness-envelope, and Binance Futures integration coverage.
+- The isolated core pytest environment lacks the provider for the repository's stale `--new-first --failed-first` addopts. Focused validation therefore used `-o addopts=''`, removing only those ordering options without suppressing assertions or changing test selection.
+- Independent audit found and the branch corrected three readiness defects through recorded RED -> GREEN cycles: generation reset after bounded eviction, actionable native proof without verified mode metadata, and a canceled-before-first-step flight poisoning its key. Independent spec-compliance and code-quality re-reviews approved the corrected boundary.
