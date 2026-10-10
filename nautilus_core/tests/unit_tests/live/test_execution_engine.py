@@ -308,17 +308,24 @@ class TestLiveExecutionEngine:
         assert second_envelope.request.generation == first_envelope.request.generation + 1
 
     @pytest.mark.asyncio
-    async def test_position_readiness_generation_never_resets_after_scope_eviction(
+    async def test_position_readiness_generation_is_process_wide_across_engines(
         self,
         monkeypatch,
     ):
         monkeypatch.setattr(self.exec_engine, "_position_readiness_registry_limit", 0)
-        monkeypatch.setattr(
-            self.exec_engine,
-            "_position_readiness_generation_limit",
-            2,
-            raising=False,
+        other_msgbus = MessageBus(
+            trader_id=self.trader_id,
+            clock=self.clock,
         )
+        other_engine = LiveExecutionEngine(
+            loop=self.loop,
+            msgbus=other_msgbus,
+            cache=TestComponentStubs.cache(),
+            clock=self.clock,
+            config=LiveExecEngineConfig(debug=True),
+        )
+        self._engines_to_cleanup.append(other_engine)
+        monkeypatch.setattr(other_engine, "_position_readiness_registry_limit", 0)
         first = self._position_readiness_command("first")
         second = GeneratePositionReadiness(
             client_id=ClientId(SIM.value),
@@ -340,18 +347,19 @@ class TestLiveExecutionEngine:
         initial_first = await self.exec_engine.request_position_readiness(first)
         initial_second = await self.exec_engine.request_position_readiness(second)
         repeated_first = await self.exec_engine.request_position_readiness(first)
-        displaced_by_third = await self.exec_engine.request_position_readiness(third)
+        allocated_by_other_engine = await other_engine.request_position_readiness(third)
         returning_second = await self.exec_engine.request_position_readiness(second)
 
         generations = [
             initial_first.request.generation,
             initial_second.request.generation,
             repeated_first.request.generation,
-            displaced_by_third.request.generation,
+            allocated_by_other_engine.request.generation,
             returning_second.request.generation,
         ]
         assert generations == sorted(generations)
         assert len(set(generations)) == len(generations)
+        assert allocated_by_other_engine.request.generation > repeated_first.request.generation
         assert returning_second.request.generation > initial_second.request.generation
 
     @pytest.mark.asyncio

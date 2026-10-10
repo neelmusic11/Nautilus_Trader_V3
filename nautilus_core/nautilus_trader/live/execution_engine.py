@@ -1890,7 +1890,6 @@ class LiveExecutionEngine(ExecutionEngine):
         if not task.cancelled():
             return
 
-        key = (command.client_id, command.account_id, command.instrument_id)
         generation = self._next_position_readiness_generation()
         self._publish_position_readiness_terminal(
             command,

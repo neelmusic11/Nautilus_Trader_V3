@@ -91,6 +91,8 @@ def test_complete_readiness_envelope_rejects_an_empty_raw_report_set() -> None:
         ({"position_mode": ""}, "position mode"),
         ({"position_mode": "UNKNOWN"}, "position mode"),
         ({"mode_source_timestamp_ns": None}, "mode source timestamp"),
+        ({"mode_source_timestamp_ns": -1}, "mode source timestamp"),
+        ({"mode_source_timestamp_ns": 1.5}, "mode source timestamp"),
         ({"mode_source_generation": None}, "mode source generation"),
         ({"mode_source_generation": 0}, "mode source generation"),
         ({"mode_source_timestamp_ns": 102}, "mode source timestamp"),
@@ -133,7 +135,14 @@ def test_non_healthy_terminal_readiness_allows_unknown_mode_metadata(health) -> 
     assert not envelope.is_native_identity_proof
 
 
-def test_native_identity_proof_defensively_requires_valid_mode_metadata() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("mode_source_timestamp_ns", -1),
+        ("mode_source_generation", None),
+    ],
+)
+def test_native_identity_proof_defensively_requires_valid_mode_metadata(field, value) -> None:
     request = _readiness_request()
     report = _native_open_report(request)
     envelope = PositionReadinessEnvelope(
@@ -147,7 +156,7 @@ def test_native_identity_proof_defensively_requires_valid_mode_metadata() -> Non
         raw_reports=(report,),
         report_provenance=(PositionReportProvenance.NATIVE,),
     )
-    object.__setattr__(envelope, "mode_source_generation", None)
+    object.__setattr__(envelope, field, value)
 
     assert not envelope.is_native_identity_proof
 

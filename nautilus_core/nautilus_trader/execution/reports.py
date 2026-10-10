@@ -147,7 +147,8 @@ class PositionReadinessRequest:
 
 @dataclass(frozen=True)
 class PositionReadinessEnvelope:
-    """The only terminal response identity-repair consumers may trust.
+    """
+    The only terminal response identity-repair consumers may trust.
 
     An empty completion means only that the venue transport completed with zero
     raw reports. It never represents venue FLAT and is never identity proof.
@@ -177,17 +178,9 @@ class PositionReadinessEnvelope:
         if self.outcome is PositionReadinessOutcome.COMPLETE_EMPTY and self.raw_reports:
             raise ValueError("COMPLETE_EMPTY must not contain reports")
         if self.health is PositionReadinessHealth.HEALTHY:
-            if not isinstance(self.position_mode, str) or not self.position_mode.strip():
-                raise ValueError("HEALTHY readiness requires a verified position mode")
-            if self.position_mode.strip().upper() == "UNKNOWN":
-                raise ValueError("HEALTHY readiness requires a verified position mode")
-            if (
-                self.mode_source_timestamp_ns is None
-                or self.mode_source_timestamp_ns > self.completed_at_ns
-            ):
-                raise ValueError("HEALTHY readiness requires a valid mode source timestamp")
-            if self.mode_source_generation is None or self.mode_source_generation < 1:
-                raise ValueError("HEALTHY readiness requires a positive mode source generation")
+            metadata_error = self._position_mode_metadata_error()
+            if metadata_error is not None:
+                raise ValueError(metadata_error)
         for report in self.raw_reports:
             if report.account_id != self.request.account_id:
                 raise ValueError("Readiness report account did not match request")
@@ -228,15 +221,32 @@ class PositionReadinessEnvelope:
 
     @property
     def _has_verified_position_mode(self) -> bool:
-        return (
-            isinstance(self.position_mode, str)
-            and bool(self.position_mode.strip())
-            and self.position_mode.strip().upper() != "UNKNOWN"
-            and self.mode_source_timestamp_ns is not None
-            and self.mode_source_timestamp_ns <= self.completed_at_ns
-            and self.mode_source_generation is not None
-            and self.mode_source_generation > 0
-        )
+        return self._position_mode_metadata_error() is None
+
+    def _position_mode_metadata_error(self) -> str | None:
+        if (
+            not isinstance(self.position_mode, str)
+            or not self.position_mode.strip()
+            or self.position_mode.strip().upper() == "UNKNOWN"
+        ):
+            return "HEALTHY readiness requires a verified position mode"
+        if (
+            not self._is_nonnegative_timestamp(self.mode_source_timestamp_ns)
+            or not self._is_nonnegative_timestamp(self.completed_at_ns)
+            or self.mode_source_timestamp_ns > self.completed_at_ns
+        ):
+            return "HEALTHY readiness requires a valid mode source timestamp"
+        if (
+            not isinstance(self.mode_source_generation, int)
+            or isinstance(self.mode_source_generation, bool)
+            or self.mode_source_generation < 1
+        ):
+            return "HEALTHY readiness requires a positive mode source generation"
+        return None
+
+    @staticmethod
+    def _is_nonnegative_timestamp(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
