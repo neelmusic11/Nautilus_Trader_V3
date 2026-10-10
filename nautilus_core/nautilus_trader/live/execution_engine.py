@@ -22,6 +22,7 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import replace
 from decimal import Decimal
+from itertools import count
 from typing import Any
 from typing import Final
 from typing import cast
@@ -100,6 +101,9 @@ from nautilus_trader.model.orders import OrderUnpacker
 from nautilus_trader.model.position import Position
 
 
+_POSITION_READINESS_GENERATIONS = count(1)
+
+
 class LiveExecutionEngine(ExecutionEngine):
     """
     Provides a high-performance asynchronous live execution engine.
@@ -126,7 +130,6 @@ class LiveExecutionEngine(ExecutionEngine):
 
     _sentinel: Final[None] = None
     _position_readiness_registry_limit: Final[int] = 256
-    _position_readiness_generation_limit: Final[int] = 1024
     _position_readiness_terminal_tombstone_limit: Final[int] = 1024
 
     def __init__(
@@ -157,14 +160,12 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns: dict[ClientOrderId, int] = {}
         self._position_local_activity_ns: dict[InstrumentId, int] = {}
         self._position_recon_retries: Counter[InstrumentId] = Counter()
-        # Retained generations are monotonic per key. Once this bounded LRU window
-        # evicts an inactive key, its next request begins a new retention epoch at 1.
-        self._position_readiness_generations: OrderedDict[
-            tuple[ClientId, AccountId, InstrumentId], int
-        ] = OrderedDict()
         self._position_readiness_flights: dict[
             tuple[ClientId, AccountId, InstrumentId],
             asyncio.Task[PositionReadinessEnvelope],
+        ] = {}
+        self._position_readiness_flight_generations: dict[
+            tuple[ClientId, AccountId, InstrumentId], int
         ] = {}
         self._position_readiness_terminal_tombstones: OrderedDict[str, None] = OrderedDict()
         self._recent_fills_cache: dict[TradeId, int] = {}  # TradeId -> timestamp_ns (TTL cache)
@@ -1890,7 +1891,7 @@ class LiveExecutionEngine(ExecutionEngine):
             return
 
         key = (command.client_id, command.account_id, command.instrument_id)
-        generation = self._next_position_readiness_generation(key)
+        generation = self._next_position_readiness_generation()
         self._publish_position_readiness_terminal(
             command,
             self._position_readiness_terminal(
@@ -1916,7 +1917,7 @@ class LiveExecutionEngine(ExecutionEngine):
         task = self._position_readiness_flights.get(key)
         if task is None:
             self._evict_completed_position_readiness_flights()
-            generation = self._next_position_readiness_generation(key)
+            generation = self._next_position_readiness_generation()
             request = self._position_readiness_request(command, generation)
             if len(self._position_readiness_flights) >= self._position_readiness_registry_limit:
                 return self._position_readiness_terminal(
@@ -1928,11 +1929,13 @@ class LiveExecutionEngine(ExecutionEngine):
                 self._run_position_readiness(key, request, timeout_secs),
             )
             self._position_readiness_flights[key] = task
+            self._position_readiness_flight_generations[key] = generation
+        else:
+            generation = self._position_readiness_flight_generations[key]
 
         try:
             shared = await asyncio.shield(task)
         except asyncio.CancelledError:
-            generation = self._position_readiness_generations.get(key, 0)
             return self._position_readiness_terminal(
                 request=self._position_readiness_request(command, generation),
                 outcome=PositionReadinessOutcome.CANCELLED,
@@ -1944,37 +1947,9 @@ class LiveExecutionEngine(ExecutionEngine):
             request=self._position_readiness_request(command, shared.request.generation),
         )
 
-    def _next_position_readiness_generation(
-        self,
-        key: tuple[ClientId, AccountId, InstrumentId],
-    ) -> int:
-        """
-        Allocate a generation without allowing rejected scopes to grow forever.
-
-        Existing retained keys remain strictly monotonic. Inactive least-recently-used
-        keys are evicted at the configured bound; if every retained key is in flight,
-        an unretained capacity-rejected scope receives generation 1 without being kept.
-        """
-        generations = self._position_readiness_generations
-        previous = generations.pop(key, None)
-        if previous is not None:
-            generation = previous + 1
-            generations[key] = generation
-            return generation
-
-        limit = max(1, self._position_readiness_generation_limit)
-        while len(generations) >= limit:
-            evicted = False
-            for candidate in tuple(generations):
-                if candidate not in self._position_readiness_flights:
-                    generations.pop(candidate)
-                    evicted = True
-                    break
-            if not evicted:
-                return 1
-
-        generations[key] = 1
-        return 1
+    def _next_position_readiness_generation(self) -> int:
+        """Allocate a strictly increasing process-wide generation."""
+        return next(_POSITION_READINESS_GENERATIONS)
 
     def _position_readiness_request(
         self,
@@ -2031,6 +2006,7 @@ class LiveExecutionEngine(ExecutionEngine):
             current = self._position_readiness_flights.get(key)
             if current is asyncio.current_task():
                 self._position_readiness_flights.pop(key, None)
+                self._position_readiness_flight_generations.pop(key, None)
 
     def _position_readiness_terminal(
         self,
@@ -2054,6 +2030,7 @@ class LiveExecutionEngine(ExecutionEngine):
         for key, task in tuple(self._position_readiness_flights.items()):
             if task.done():
                 self._position_readiness_flights.pop(key, None)
+                self._position_readiness_flight_generations.pop(key, None)
 
     async def _generate_and_publish_position_report(
         self,

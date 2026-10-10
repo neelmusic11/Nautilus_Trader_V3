@@ -16,6 +16,29 @@ from nautilus_trader.model.objects import Quantity
 from nautilus_trader.test_kit.stubs.identifiers import TestIdStubs
 
 
+def _readiness_request() -> PositionReadinessRequest:
+    return PositionReadinessRequest(
+        client_id=ClientId("BINANCE-001"),
+        account_id=AccountId("BINANCE-001"),
+        instrument_id=TestIdStubs.audusd_id(),
+        request_id="request-1",
+        generation=7,
+    )
+
+
+def _native_open_report(request: PositionReadinessRequest) -> PositionStatusReport:
+    return PositionStatusReport(
+        account_id=request.account_id,
+        instrument_id=request.instrument_id,
+        venue_position_id=PositionId("venue-position-id"),
+        position_side=PositionSide.LONG,
+        quantity=Quantity.from_int(1),
+        report_id=UUID4(),
+        ts_last=100,
+        ts_init=100,
+    )
+
+
 def test_complete_empty_readiness_envelope_round_trips_without_flat_proof() -> None:
     request = PositionReadinessRequest(
         client_id=ClientId("BINANCE-001"),
@@ -60,6 +83,73 @@ def test_complete_readiness_envelope_rejects_an_empty_raw_report_set() -> None:
             mode_source_generation=7,
             completed_at_ns=101,
         )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_error"),
+    [
+        ({"position_mode": ""}, "position mode"),
+        ({"position_mode": "UNKNOWN"}, "position mode"),
+        ({"mode_source_timestamp_ns": None}, "mode source timestamp"),
+        ({"mode_source_generation": None}, "mode source generation"),
+        ({"mode_source_generation": 0}, "mode source generation"),
+        ({"mode_source_timestamp_ns": 102}, "mode source timestamp"),
+    ],
+)
+def test_healthy_readiness_requires_verified_fresh_position_mode_metadata(
+    overrides,
+    expected_error,
+) -> None:
+    values = {
+        "request": _readiness_request(),
+        "outcome": PositionReadinessOutcome.COMPLETE_EMPTY,
+        "health": PositionReadinessHealth.HEALTHY,
+        "position_mode": "HEDGING",
+        "mode_source_timestamp_ns": 100,
+        "mode_source_generation": 7,
+        "completed_at_ns": 101,
+    }
+    values.update(overrides)
+
+    with pytest.raises(ValueError, match=expected_error):
+        PositionReadinessEnvelope(**values)
+
+
+@pytest.mark.parametrize(
+    "health",
+    [PositionReadinessHealth.DEGRADED, PositionReadinessHealth.UNSUPPORTED_MODE],
+)
+def test_non_healthy_terminal_readiness_allows_unknown_mode_metadata(health) -> None:
+    envelope = PositionReadinessEnvelope(
+        request=_readiness_request(),
+        outcome=PositionReadinessOutcome.FAILED,
+        health=health,
+        position_mode="UNKNOWN",
+        mode_source_timestamp_ns=None,
+        mode_source_generation=None,
+        completed_at_ns=101,
+    )
+
+    assert not envelope.is_native_identity_proof
+
+
+def test_native_identity_proof_defensively_requires_valid_mode_metadata() -> None:
+    request = _readiness_request()
+    report = _native_open_report(request)
+    envelope = PositionReadinessEnvelope(
+        request=request,
+        outcome=PositionReadinessOutcome.COMPLETE,
+        health=PositionReadinessHealth.HEALTHY,
+        position_mode="HEDGING",
+        mode_source_timestamp_ns=100,
+        mode_source_generation=7,
+        completed_at_ns=101,
+        raw_reports=(report,),
+        report_provenance=(PositionReportProvenance.NATIVE,),
+    )
+    object.__setattr__(envelope, "mode_source_generation", None)
+
+    assert not envelope.is_native_identity_proof
 
 
 @pytest.mark.parametrize(

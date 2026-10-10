@@ -176,6 +176,18 @@ class PositionReadinessEnvelope:
             raise ValueError("COMPLETE requires at least one raw report")
         if self.outcome is PositionReadinessOutcome.COMPLETE_EMPTY and self.raw_reports:
             raise ValueError("COMPLETE_EMPTY must not contain reports")
+        if self.health is PositionReadinessHealth.HEALTHY:
+            if not isinstance(self.position_mode, str) or not self.position_mode.strip():
+                raise ValueError("HEALTHY readiness requires a verified position mode")
+            if self.position_mode.strip().upper() == "UNKNOWN":
+                raise ValueError("HEALTHY readiness requires a verified position mode")
+            if (
+                self.mode_source_timestamp_ns is None
+                or self.mode_source_timestamp_ns > self.completed_at_ns
+            ):
+                raise ValueError("HEALTHY readiness requires a valid mode source timestamp")
+            if self.mode_source_generation is None or self.mode_source_generation < 1:
+                raise ValueError("HEALTHY readiness requires a positive mode source generation")
         for report in self.raw_reports:
             if report.account_id != self.request.account_id:
                 raise ValueError("Readiness report account did not match request")
@@ -208,9 +220,22 @@ class PositionReadinessEnvelope:
         return (
             self.outcome is PositionReadinessOutcome.COMPLETE
             and self.health is PositionReadinessHealth.HEALTHY
+            and self._has_verified_position_mode
             and bool(self.raw_reports)
             and all(value is PositionReportProvenance.NATIVE for value in self.report_provenance)
             and all(report.position_side is not PositionSide.FLAT for report in self.raw_reports)
+        )
+
+    @property
+    def _has_verified_position_mode(self) -> bool:
+        return (
+            isinstance(self.position_mode, str)
+            and bool(self.position_mode.strip())
+            and self.position_mode.strip().upper() != "UNKNOWN"
+            and self.mode_source_timestamp_ns is not None
+            and self.mode_source_timestamp_ns <= self.completed_at_ns
+            and self.mode_source_generation is not None
+            and self.mode_source_generation > 0
         )
 
     def to_dict(self) -> dict[str, Any]:

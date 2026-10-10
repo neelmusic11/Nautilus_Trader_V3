@@ -249,7 +249,8 @@ class TestLiveExecutionEngine:
 
         assert first_envelope.request.request_id == "first"
         assert second_envelope.request.request_id == "second"
-        assert first_envelope.request.generation == second_envelope.request.generation == 1
+        assert first_envelope.request.generation == second_envelope.request.generation
+        assert first_envelope.request.generation > 0
         assert first_envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
         assert self.client.calls.count("generate_position_status_reports") == 1
 
@@ -304,11 +305,10 @@ class TestLiveExecutionEngine:
 
         assert first_envelope.outcome is PositionReadinessOutcome.FAILED
         assert second_envelope.outcome is PositionReadinessOutcome.FAILED
-        assert first_envelope.request.generation == 1
-        assert second_envelope.request.generation == 2
+        assert second_envelope.request.generation == first_envelope.request.generation + 1
 
     @pytest.mark.asyncio
-    async def test_position_readiness_generation_registry_evicts_old_capacity_rejections(
+    async def test_position_readiness_generation_never_resets_after_scope_eviction(
         self,
         monkeypatch,
     ):
@@ -337,16 +337,22 @@ class TestLiveExecutionEngine:
             ts_init=3,
         )
 
-        assert (await self.exec_engine.request_position_readiness(first)).request.generation == 1
-        assert (await self.exec_engine.request_position_readiness(second)).request.generation == 1
-        # Retained keys are monotonic even when every call is capacity-rejected.
-        assert (await self.exec_engine.request_position_readiness(first)).request.generation == 2
-        assert (await self.exec_engine.request_position_readiness(third)).request.generation == 1
+        initial_first = await self.exec_engine.request_position_readiness(first)
+        initial_second = await self.exec_engine.request_position_readiness(second)
+        repeated_first = await self.exec_engine.request_position_readiness(first)
+        displaced_by_third = await self.exec_engine.request_position_readiness(third)
+        returning_second = await self.exec_engine.request_position_readiness(second)
 
-        generations = self.exec_engine._position_readiness_generations
-        assert len(generations) == 2
-        assert (second.client_id, second.account_id, second.instrument_id) not in generations
-        assert generations[(first.client_id, first.account_id, first.instrument_id)] == 2
+        generations = [
+            initial_first.request.generation,
+            initial_second.request.generation,
+            repeated_first.request.generation,
+            displaced_by_third.request.generation,
+            returning_second.request.generation,
+        ]
+        assert generations == sorted(generations)
+        assert len(set(generations)) == len(generations)
+        assert returning_second.request.generation > initial_second.request.generation
 
     @pytest.mark.asyncio
     async def test_position_readiness_timeout_returns_one_degraded_terminal_envelope(self, monkeypatch):
@@ -516,20 +522,15 @@ class TestLiveExecutionEngine:
             self.exec_engine.request_position_readiness(second),
         )
 
-        assert first_envelope.request == PositionReadinessRequest(
-            client_id=self.client.id,
-            account_id=self.client.account_id,
-            instrument_id=AUDUSD_SIM.id,
-            request_id="first-account",
-            generation=1,
-        )
-        assert second_envelope.request == PositionReadinessRequest(
-            client_id=other_client.id,
-            account_id=other_client.account_id,
-            instrument_id=AUDUSD_SIM.id,
-            request_id="second-account",
-            generation=1,
-        )
+        assert first_envelope.request.client_id == self.client.id
+        assert first_envelope.request.account_id == self.client.account_id
+        assert first_envelope.request.instrument_id == AUDUSD_SIM.id
+        assert first_envelope.request.request_id == "first-account"
+        assert second_envelope.request.client_id == other_client.id
+        assert second_envelope.request.account_id == other_client.account_id
+        assert second_envelope.request.instrument_id == AUDUSD_SIM.id
+        assert second_envelope.request.request_id == "second-account"
+        assert second_envelope.request.generation > first_envelope.request.generation
         assert self.client.calls.count("generate_position_status_reports") == 1
         assert other_client.calls.count("generate_position_status_reports") == 1
 
