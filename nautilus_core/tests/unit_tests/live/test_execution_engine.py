@@ -399,6 +399,44 @@ class TestLiveExecutionEngine:
         assert envelope.health is PositionReadinessHealth.DEGRADED
 
     @pytest.mark.asyncio
+    async def test_position_readiness_replaces_flight_cancelled_before_first_step(self, monkeypatch):
+        first = self._position_readiness_command("cancelled-before-flight-start")
+        second = self._position_readiness_command("replacement-flight")
+        original_generate = self.client.generate_position_readiness
+        flight_started = asyncio.Event()
+
+        async def track_flight_start(request):
+            flight_started.set()
+            return await original_generate(request)
+
+        monkeypatch.setattr(self.client, "generate_position_readiness", track_flight_start)
+        created_flights = []
+        create_task = self.loop.create_task
+
+        def capture_flight(coro, *args, **kwargs):
+            task = create_task(coro, *args, **kwargs)
+            created_flights.append(task)
+            return task
+
+        monkeypatch.setattr(self.loop, "create_task", capture_flight)
+        first_request = create_task(self.exec_engine.request_position_readiness(first))
+        await asyncio.sleep(0)
+
+        assert len(created_flights) == 1
+        assert not flight_started.is_set()
+        created_flights[0].cancel()
+        first_envelope = await first_request
+
+        second_envelope = await self.exec_engine.request_position_readiness(second)
+        key = (second.client_id, second.account_id, second.instrument_id)
+
+        assert first_envelope.outcome is PositionReadinessOutcome.CANCELLED
+        assert second_envelope.outcome is PositionReadinessOutcome.COMPLETE_EMPTY
+        assert second_envelope.request.generation > first_envelope.request.generation
+        assert key not in self.exec_engine._position_readiness_flights
+        assert key not in self.exec_engine._position_readiness_flight_generations
+
+    @pytest.mark.asyncio
     async def test_position_readiness_failure_returns_one_degraded_terminal_envelope(self, monkeypatch):
         command = self._position_readiness_command("failed")
 

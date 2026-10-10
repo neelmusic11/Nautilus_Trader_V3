@@ -93,8 +93,14 @@ def test_complete_readiness_envelope_rejects_an_empty_raw_report_set() -> None:
         ({"mode_source_timestamp_ns": None}, "mode source timestamp"),
         ({"mode_source_timestamp_ns": -1}, "mode source timestamp"),
         ({"mode_source_timestamp_ns": 1.5}, "mode source timestamp"),
+        ({"mode_source_timestamp_ns": True}, "mode source timestamp"),
+        ({"completed_at_ns": -1}, "mode source timestamp"),
+        ({"completed_at_ns": 1.5}, "mode source timestamp"),
+        ({"completed_at_ns": True}, "mode source timestamp"),
         ({"mode_source_generation": None}, "mode source generation"),
         ({"mode_source_generation": 0}, "mode source generation"),
+        ({"mode_source_generation": 1.5}, "mode source generation"),
+        ({"mode_source_generation": True}, "mode source generation"),
         ({"mode_source_timestamp_ns": 102}, "mode source timestamp"),
     ],
 )
@@ -139,7 +145,13 @@ def test_non_healthy_terminal_readiness_allows_unknown_mode_metadata(health) -> 
     ("field", "value"),
     [
         ("mode_source_timestamp_ns", -1),
+        ("mode_source_timestamp_ns", True),
+        ("completed_at_ns", -1),
+        ("completed_at_ns", 1.5),
+        ("completed_at_ns", True),
         ("mode_source_generation", None),
+        ("mode_source_generation", 1.5),
+        ("mode_source_generation", True),
     ],
 )
 def test_native_identity_proof_defensively_requires_valid_mode_metadata(field, value) -> None:

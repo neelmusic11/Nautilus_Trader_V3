@@ -1913,9 +1913,9 @@ class LiveExecutionEngine(ExecutionEngine):
         envelope correlated to its request ID.
         """
         key = (command.client_id, command.account_id, command.instrument_id)
+        self._evict_completed_position_readiness_flights()
         task = self._position_readiness_flights.get(key)
         if task is None:
-            self._evict_completed_position_readiness_flights()
             generation = self._next_position_readiness_generation()
             request = self._position_readiness_request(command, generation)
             if len(self._position_readiness_flights) >= self._position_readiness_registry_limit:
