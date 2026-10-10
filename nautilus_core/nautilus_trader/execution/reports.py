@@ -92,6 +92,20 @@ class ExecutionReport(Document):
         self.instrument_id = instrument_id
 
 
+class ExecutionReportList(list):
+    """
+    List of execution reports with report-generation health metadata.
+    """
+
+    def __init__(
+        self,
+        reports: list[Any],
+        report_health: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(reports)
+        self.report_health = dict(report_health or {})
+
+
 class OrderStatusReport(ExecutionReport):
     """
     Represents an order status at a point in time.
@@ -1066,6 +1080,7 @@ class ExecutionMassStatus(Document):
         self._order_reports: dict[VenueOrderId, OrderStatusReport] = {}
         self._fill_reports: dict[VenueOrderId, list[FillReport]] = {}
         self._position_reports: dict[InstrumentId, list[PositionStatusReport]] = {}
+        self._report_health: dict[str, Any] = {}
 
     def __repr__(self) -> str:
         return (
@@ -1115,6 +1130,20 @@ class ExecutionMassStatus(Document):
 
         """
         return self._position_reports.copy()
+
+    @property
+    def report_health(self) -> dict[str, Any]:
+        """
+        Per-report-kind generation health for this mass status.
+        """
+        return self._report_health.copy()
+
+    def set_report_health(self, report_health: dict[str, Any]) -> None:
+        """
+        Set per-report-kind generation health metadata.
+        """
+        PyCondition.not_none(report_health, "report_health")
+        self._report_health = dict(report_health)
 
     def add_order_reports(self, reports: list[OrderStatusReport]) -> None:
         """
@@ -1205,6 +1234,7 @@ class ExecutionMassStatus(Document):
                 instrument_id.value: [report.to_dict() for report in reports]
                 for instrument_id, reports in self._position_reports.items()
             },
+            "report_health": self.report_health,
         }
 
     def to_pyo3(self) -> nautilus_pyo3.ExecutionMassStatus:
@@ -1284,5 +1314,7 @@ class ExecutionMassStatus(Document):
             instrument_id = InstrumentId.from_str(instrument_id_str)
             reports = [PositionStatusReport.from_dict(report_dict) for report_dict in report_dicts]
             mass_status._position_reports[instrument_id] = reports
+
+        mass_status.set_report_health(values.get("report_health", {}))
 
         return mass_status

@@ -67,6 +67,7 @@ from nautilus_trader.execution.messages import ModifyOrder
 from nautilus_trader.execution.messages import QueryAccount
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.messages import SubmitOrderList
+from nautilus_trader.execution.reports import ExecutionReportList
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
 from nautilus_trader.execution.reports import PositionStatusReport
@@ -99,6 +100,54 @@ from nautilus_trader.model.orders import StopLimitOrder
 from nautilus_trader.model.orders import StopMarketOrder
 from nautilus_trader.model.orders import TrailingStopMarketOrder
 from nautilus_trader.model.position import Position
+
+
+_BINANCE_RECON_REPORT_PAGE_LIMIT = 1_000
+_BINANCE_RECON_REPORT_PAGE_BUDGET = 50
+
+
+def _report_health(
+    kind: str,
+    status: str,
+    returned_count: int,
+    generated_ns: int,
+    affected_symbols: list[str] | None = None,
+    exception: BaseException | None = None,
+    requested_symbols: list[str] | None = None,
+    coverage: dict[str, dict[str, object]] | None = None,
+) -> dict[str, object]:
+    return {
+        "kind": kind,
+        "status": status,
+        "mandatory": True,
+        "exception_type": type(exception).__name__ if exception is not None else None,
+        "exception": (
+            str(exception.message)
+            if isinstance(exception, BinanceError)
+            else (str(exception) if exception is not None else None)
+        ),
+        "affected_symbols": sorted(affected_symbols or []),
+        "requested_symbols": sorted(requested_symbols or []),
+        "returned_count": returned_count,
+        "coverage": coverage or {},
+        "source_timestamps_ns": {"generated": generated_ns},
+    }
+
+
+def _coverage_status(
+    requested_symbols: list[str],
+    affected_symbols: list[str],
+    exception: BaseException | None,
+) -> str:
+    if not affected_symbols:
+        return "OK"
+    if (
+        requested_symbols
+        and set(affected_symbols) == set(requested_symbols)
+        and isinstance(exception, BinanceError)
+    ):
+        return "FAILED"
+    return "PARTIAL"
 
 
 class BinanceCommonExecutionClient(LiveExecutionClient):
@@ -273,6 +322,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._active_symbols_cache: tuple[str | None, set[str], list[BinanceOrder]] | None = None
         self._generate_order_status_retries: dict[ClientOrderId, int] = {}
         self._triggered_algo_order_ids: set[ClientOrderId] = set()
+        self._recon_report_page_budget = _BINANCE_RECON_REPORT_PAGE_BUDGET
 
         self._retry_manager_pool = RetryManagerPool[None](
             pool_size=100,
@@ -475,6 +525,144 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._log.debug(f"Received {report}")
         return report
 
+    async def _query_all_orders_paginated(
+        self,
+        symbol: str,
+    ) -> tuple[list[BinanceOrder], dict[str, object]]:
+        """
+        Query all order pages for a symbol with a finite reconciliation page budget.
+        """
+        orders: list[BinanceOrder] = []
+        seen_order_ids: set[int] = set()
+        pages = 0
+        order_id: int | None = None
+        pagination_complete = False
+        truncated = False
+        reason: str | None = None
+
+        while pages < self._recon_report_page_budget:
+            kwargs: dict[str, object] = {
+                "symbol": symbol,
+                "limit": _BINANCE_RECON_REPORT_PAGE_LIMIT,
+            }
+            if order_id is not None:
+                kwargs["order_id"] = order_id
+
+            page = await self._http_account.query_all_orders(**kwargs)
+            pages += 1
+
+            page_order_ids: list[int] = []
+            for order in page:
+                current_order_id = getattr(order, "orderId", None)
+                if current_order_id is None:
+                    continue
+                page_order_ids.append(current_order_id)
+                if current_order_id in seen_order_ids:
+                    continue
+                seen_order_ids.add(current_order_id)
+                orders.append(order)
+
+            if len(page) < _BINANCE_RECON_REPORT_PAGE_LIMIT:
+                pagination_complete = True
+                break
+            if not page_order_ids:
+                reason = "missing_order_id_cursor"
+                break
+
+            next_order_id = max(page_order_ids) + 1
+            if order_id is not None and next_order_id <= order_id:
+                reason = "non_advancing_order_id_cursor"
+                break
+            order_id = next_order_id
+        else:
+            truncated = True
+            reason = "page_budget_exhausted"
+
+        return orders, {
+            "pages": pages,
+            "rows": len(orders),
+            "pagination_complete": pagination_complete,
+            "truncated": truncated,
+            "reason": reason,
+            "next_order_id": order_id,
+            "page_limit": _BINANCE_RECON_REPORT_PAGE_LIMIT,
+            "page_budget": self._recon_report_page_budget,
+        }
+
+    async def _query_user_trades_paginated(
+        self,
+        symbol: str,
+        start_ms: int | None,
+        end_ms: int | None,
+    ) -> tuple[list[BinanceUserTrade], dict[str, object]]:
+        """
+        Query user trade pages for a symbol with a finite reconciliation page budget.
+        """
+        trades: list[BinanceUserTrade] = []
+        seen_trade_ids: set[int] = set()
+        pages = 0
+        from_id: int | None = None
+        pagination_complete = False
+        truncated = False
+        reason: str | None = None
+
+        while pages < self._recon_report_page_budget:
+            kwargs: dict[str, object] = {
+                "symbol": symbol,
+                "limit": _BINANCE_RECON_REPORT_PAGE_LIMIT,
+            }
+            if from_id is None:
+                kwargs["start_time"] = start_ms
+                kwargs["end_time"] = end_ms
+            else:
+                kwargs["from_id"] = from_id
+
+            page = await self._http_account.query_user_trades(**kwargs)
+            pages += 1
+
+            page_trade_ids: list[int] = []
+            for trade in page:
+                trade_id = getattr(trade, "id", None)
+                if trade_id is None:
+                    continue
+                page_trade_ids.append(trade_id)
+                if trade_id in seen_trade_ids:
+                    continue
+                trade_time = getattr(trade, "time", None)
+                if start_ms is not None and trade_time is not None and trade_time < start_ms:
+                    continue
+                if end_ms is not None and trade_time is not None and trade_time > end_ms:
+                    continue
+                seen_trade_ids.add(trade_id)
+                trades.append(trade)
+
+            if len(page) < _BINANCE_RECON_REPORT_PAGE_LIMIT:
+                pagination_complete = True
+                break
+            if not page_trade_ids:
+                reason = "missing_trade_id_cursor"
+                break
+
+            next_from_id = max(page_trade_ids) + 1
+            if from_id is not None and next_from_id <= from_id:
+                reason = "non_advancing_trade_id_cursor"
+                break
+            from_id = next_from_id
+        else:
+            truncated = True
+            reason = "page_budget_exhausted"
+
+        return trades, {
+            "pages": pages,
+            "rows": len(trades),
+            "pagination_complete": pagination_complete,
+            "truncated": truncated,
+            "reason": reason,
+            "next_from_id": from_id,
+            "page_limit": _BINANCE_RECON_REPORT_PAGE_LIMIT,
+            "page_budget": self._recon_report_page_budget,
+        }
+
     def _get_cache_active_symbols(self) -> set[str]:
         # Check cache for all active symbols
         open_orders: list[Order] = self._cache.orders_open(venue=self.venue)
@@ -524,48 +712,89 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
     ) -> list[OrderStatusReport]:
         self._log.debug("Requesting OrderStatusReports...")
         self._active_symbols_cache = None
+        requested_symbols: list[str] = []
+        affected_symbols: list[str] = []
+        partial_exception: BaseException | None = None
+        coverage: dict[str, dict[str, object]] = {}
 
         try:
             symbol = (
                 command.instrument_id.symbol.value if command.instrument_id is not None else None
             )
             active_symbols, binance_open_orders = await self._build_active_symbols(symbol)
+            requested_symbols = list(active_symbols)
 
             # Get all orders for those active symbols
             binance_orders: list[BinanceOrder] = []
 
             if command.open_only:
                 binance_orders = binance_open_orders
+                coverage = {
+                    active_symbol: {
+                        "pages": 1,
+                        "rows": len(
+                            [
+                                order
+                                for order in binance_open_orders
+                                if order.symbol == active_symbol
+                            ],
+                        ),
+                        "pagination_complete": True,
+                        "truncated": False,
+                        "reason": "open_only",
+                    }
+                    for active_symbol in active_symbols
+                }
             else:
                 for active_symbol in active_symbols:
-                    # Here we don't pass a `start_time` or `end_time` as order reports appear to go
-                    # randomly missing when these are specified. We filter on the Nautilus side below.
-                    # Explicitly setting limit to the max lookback of 1000, in the future we should
-                    # add pagination.
                     try:
-                        response = await self._http_account.query_all_orders(
-                            symbol=active_symbol,
-                            limit=1_000,
+                        response, symbol_coverage = await self._query_all_orders_paginated(
+                            active_symbol,
                         )
-                    except msgspec.DecodeError as e:
+                    except (BinanceError, msgspec.DecodeError) as e:
                         # NT-V3 resilience patch (mirrors generate_fill_reports): a single
                         # symbol's allOrders query can return a malformed/empty body (Binance
                         # testnet returns an empty payload that decodes to a null byte ->
-                        # DecodeError). This generator shares the startup reconciliation
+                        # DecodeError), or a venue/API error. This generator shares the startup
+                        # reconciliation
                         # asyncio.gather with generate_fill_reports, so an unguarded DecodeError
                         # here aborts execution-state reconciliation for the ENTIRE node just the
                         # same. Skip this symbol's orders and carry on for the remaining symbols;
                         # the startup gather (generate_mass_status) is also hardened to tolerate a
                         # whole-generator failure, and continuous reconciliation re-checks orders.
                         self._log.warning(
-                            f"Skipping order reports for {active_symbol}: malformed allOrders "
+                            f"Skipping order reports for {active_symbol}: failed allOrders "
                             f"response ({e}); continuing reconciliation for remaining symbols",
                         )
+                        affected_symbols.append(active_symbol)
+                        partial_exception = e
+                        coverage[active_symbol] = {
+                            "pages": 0,
+                            "rows": 0,
+                            "pagination_complete": False,
+                            "truncated": False,
+                            "reason": type(e).__name__,
+                        }
                         continue
+                    coverage[active_symbol] = symbol_coverage
+                    if not symbol_coverage.get("pagination_complete"):
+                        affected_symbols.append(active_symbol)
                     binance_orders.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate OrderStatusReport: {e.message}", e)
-            return []
+            return ExecutionReportList(
+                [],
+                _report_health(
+                    kind="order",
+                    status="FAILED",
+                    returned_count=0,
+                    generated_ns=self._clock.timestamp_ns(),
+                    affected_symbols=requested_symbols,
+                    exception=e,
+                    requested_symbols=requested_symbols,
+                    coverage=coverage,
+                ),
+            )
 
         start_ms = secs_to_millis(command.start.timestamp()) if command.start is not None else None
         end_ms = secs_to_millis(command.end.timestamp()) if command.end is not None else None
@@ -578,7 +807,19 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             command.log_receipt_level,
         )
 
-        return reports
+        return ExecutionReportList(
+            reports,
+            _report_health(
+                kind="order",
+                status=_coverage_status(requested_symbols, affected_symbols, partial_exception),
+                returned_count=len(reports),
+                generated_ns=self._clock.timestamp_ns(),
+                affected_symbols=affected_symbols,
+                exception=partial_exception,
+                requested_symbols=requested_symbols,
+                coverage=coverage,
+            ),
+        )
 
     def _parse_order_status_reports(
         self,
@@ -611,6 +852,10 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         command: GenerateFillReports,
     ) -> list[FillReport]:
         self._log.debug("Requesting FillReports...")
+        requested_symbols: list[str] = []
+        affected_symbols: list[str] = []
+        partial_exception: BaseException | None = None
+        coverage: dict[str, dict[str, object]] = {}
 
         try:
             # Check Binance for all trades on active symbols
@@ -619,28 +864,24 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             )
             active_symbols = self._get_cache_active_symbols()
             active_symbols.update(await self._get_binance_active_position_symbols(symbol))
+            requested_symbols = list(active_symbols)
             binance_trades: list[BinanceUserTrade] = []
+            start_ms = secs_to_millis(command.start.timestamp()) if command.start is not None else None
+            end_ms = secs_to_millis(command.end.timestamp()) if command.end is not None else None
 
             for symbol in active_symbols:
                 try:
-                    response = await self._http_account.query_user_trades(
+                    response, symbol_coverage = await self._query_user_trades_paginated(
                         symbol=symbol,
-                        start_time=(
-                            secs_to_millis(command.start.timestamp())
-                            if command.start is not None
-                            else None
-                        ),
-                        end_time=(
-                            secs_to_millis(command.end.timestamp())
-                            if command.end is not None
-                            else None
-                        ),
+                        start_ms=start_ms,
+                        end_ms=end_ms,
                     )
-                except msgspec.DecodeError as e:
+                except (BinanceError, msgspec.DecodeError) as e:
                     # NT-V3 resilience patch: a single symbol's user-trades query can
                     # return a malformed/empty body (observed on Binance testnet, which
                     # may reply with an empty payload that decodes to a null byte ->
-                    # `DecodeError(JSON is malformed: invalid character (byte 0))`).
+                    # `DecodeError(JSON is malformed: invalid character (byte 0))`) or
+                    # a venue/API error.
                     # Without this guard the DecodeError propagates out of the per-symbol
                     # loop, through the asyncio.gather in generate_mass_status, and aborts
                     # execution-state reconciliation for the ENTIRE node ("Execution state
@@ -651,11 +892,35 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                         f"Skipping fill reports for {symbol}: malformed user-trades "
                         f"response ({e}); continuing reconciliation for remaining symbols",
                     )
+                    affected_symbols.append(symbol)
+                    partial_exception = e
+                    coverage[symbol] = {
+                        "pages": 0,
+                        "rows": 0,
+                        "pagination_complete": False,
+                        "truncated": False,
+                        "reason": type(e).__name__,
+                    }
                     continue
+                coverage[symbol] = symbol_coverage
+                if not symbol_coverage.get("pagination_complete"):
+                    affected_symbols.append(symbol)
                 binance_trades.extend(response)
         except BinanceError as e:
             self._log.exception(f"Cannot generate FillReport: {e.message}", e)
-            return []
+            return ExecutionReportList(
+                [],
+                _report_health(
+                    kind="fill",
+                    status="FAILED",
+                    returned_count=0,
+                    generated_ns=self._clock.timestamp_ns(),
+                    affected_symbols=requested_symbols,
+                    exception=e,
+                    requested_symbols=requested_symbols,
+                    coverage=coverage,
+                ),
+            )
 
         # Parse all Binance trades
         reports: list[FillReport] = []
@@ -678,16 +943,30 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
 
         self._log_report_receipt(len(reports), "FillReport", LogLevel.INFO)
 
-        return reports
+        return ExecutionReportList(
+            reports,
+            _report_health(
+                kind="fill",
+                status=_coverage_status(requested_symbols, affected_symbols, partial_exception),
+                returned_count=len(reports),
+                generated_ns=self._clock.timestamp_ns(),
+                affected_symbols=affected_symbols,
+                exception=partial_exception,
+                requested_symbols=requested_symbols,
+                coverage=coverage,
+            ),
+        )
 
     async def generate_position_status_reports(
         self,
         command: GeneratePositionStatusReports,
     ) -> list[PositionStatusReport]:
+        requested_symbols: list[str] = []
         try:
             if command.instrument_id:
                 self._log.info(f"Requesting PositionStatusReport for {command.instrument_id}")
                 symbol = command.instrument_id.symbol.value
+                requested_symbols = [symbol]
                 reports = await self._get_binance_position_status_reports(symbol)
                 if not reports:
                     now = self._clock.timestamp_ns()
@@ -706,7 +985,18 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                 reports = await self._get_binance_position_status_reports()
         except BinanceError as e:
             self._log.exception(f"Cannot generate PositionStatusReport: {e.message}", e)
-            return []
+            return ExecutionReportList(
+                [],
+                _report_health(
+                    kind="position",
+                    status="FAILED",
+                    returned_count=0,
+                    generated_ns=self._clock.timestamp_ns(),
+                    affected_symbols=requested_symbols,
+                    exception=e,
+                    requested_symbols=requested_symbols,
+                ),
+            )
 
         self._log_report_receipt(
             len(reports),
@@ -714,7 +1004,16 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             command.log_receipt_level,
         )
 
-        return reports
+        return ExecutionReportList(
+            reports,
+            _report_health(
+                kind="position",
+                status="OK",
+                returned_count=len(reports),
+                generated_ns=self._clock.timestamp_ns(),
+                requested_symbols=requested_symbols,
+            ),
+        )
 
     def _check_order_validity(self, order: Order) -> str | None:
         # Implement in child class

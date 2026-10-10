@@ -14,11 +14,14 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+import hashlib
 import math
 import os
+import uuid
 from asyncio import Queue
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 from typing import Final
@@ -91,6 +94,58 @@ from nautilus_trader.model.objects import Quantity
 from nautilus_trader.model.orders import Order
 from nautilus_trader.model.orders import OrderUnpacker
 from nautilus_trader.model.position import Position
+
+
+@dataclass(frozen=True)
+class SyntheticReconciliationIds:
+    venue_order_id: VenueOrderId
+    report_id: UUID4
+    seed: str
+
+
+def _uuid4_from_seed(seed: str) -> UUID4:
+    digest = bytearray(hashlib.sha256(seed.encode("utf-8")).digest()[:16])
+    digest[6] = (digest[6] & 0x0F) | 0x40
+    digest[8] = (digest[8] & 0x3F) | 0x80
+    return UUID4.from_str(str(uuid.UUID(bytes=bytes(digest))))
+
+
+def _canonical_decimal(value: Decimal | None) -> str:
+    if value is None:
+        return ""
+    return format(value.normalize(), "f")
+
+
+def deterministic_synthetic_reconciliation_ids(
+    action_type: str,
+    account_id: AccountId,
+    instrument_id: InstrumentId,
+    order_side: OrderSide,
+    quantity: Quantity,
+    avg_px: Decimal | None,
+    venue_position_id: PositionId | None,
+    source_ts_ns: int | None,
+) -> SyntheticReconciliationIds:
+    seed = "|".join(
+        [
+            action_type,
+            instrument_id.venue.value,
+            account_id.value,
+            instrument_id.value,
+            order_side.name,
+            str(quantity),
+            _canonical_decimal(avg_px),
+            venue_position_id.value if venue_position_id is not None else "",
+            str(source_ts_ns or ""),
+        ],
+    )
+    venue_uuid = _uuid4_from_seed(f"venue_order_id|{seed}")
+    report_uuid = _uuid4_from_seed(f"report_id|{seed}")
+    return SyntheticReconciliationIds(
+        venue_order_id=VenueOrderId(venue_uuid.value),
+        report_id=report_uuid,
+        seed=seed,
+    )
 
 
 class LiveExecutionEngine(ExecutionEngine):
@@ -1894,7 +1949,11 @@ class LiveExecutionEngine(ExecutionEngine):
             mass_status_all = await asyncio.gather(*mass_status_coros, return_exceptions=True)
 
             # Reconcile each mass status with the execution engine
-            for mass_status_or_exception in mass_status_all:
+            for client, mass_status_or_exception in zip(
+                self._clients.values(),
+                mass_status_all,
+                strict=True,
+            ):
                 if isinstance(mass_status_or_exception, BaseException):
                     self._log.error(f"Failed to generate mass status: {mass_status_or_exception}")
                     results.append(False)
@@ -1905,6 +1964,12 @@ class LiveExecutionEngine(ExecutionEngine):
                         "No execution mass status available for reconciliation "
                         "(likely due to an adapter client error when generating reports)",
                     )
+                    failed_mass_status = getattr(client, "_last_reconciliation_mass_status", None)
+                    if isinstance(failed_mass_status, ExecutionMassStatus):
+                        self._msgbus.publish(
+                            topic=f"reports.execution.{failed_mass_status.venue}",
+                            msg=failed_mass_status,
+                        )
                     results.append(False)
                     continue
 
@@ -2823,10 +2888,20 @@ class LiveExecutionEngine(ExecutionEngine):
                     venue_position_id=report.venue_position_id,
                 )
             else:
+                synthetic_ids = deterministic_synthetic_reconciliation_ids(
+                    action_type="cross_zero_close",
+                    account_id=report.account_id,
+                    instrument_id=report.instrument_id,
+                    order_side=close_side,
+                    quantity=close_quantity,
+                    avg_px=close_avg_px,
+                    venue_position_id=report.venue_position_id,
+                    source_ts_ns=report.ts_last,
+                )
                 close_report = OrderStatusReport(
                     instrument_id=report.instrument_id,
                     account_id=report.account_id,
-                    venue_order_id=VenueOrderId(str(UUID4())),
+                    venue_order_id=synthetic_ids.venue_order_id,
                     venue_position_id=report.venue_position_id,
                     order_side=close_side,
                     order_type=OrderType.LIMIT,
@@ -2836,7 +2911,7 @@ class LiveExecutionEngine(ExecutionEngine):
                     quantity=close_quantity,
                     filled_qty=close_quantity,
                     avg_px=close_avg_px,
-                    report_id=UUID4(),
+                    report_id=synthetic_ids.report_id,
                     ts_accepted=now,
                     ts_last=now,
                     ts_init=now,
@@ -2914,10 +2989,20 @@ class LiveExecutionEngine(ExecutionEngine):
                     venue_position_id=report.venue_position_id,
                 )
             else:
+                synthetic_ids = deterministic_synthetic_reconciliation_ids(
+                    action_type="cross_zero_open",
+                    account_id=report.account_id,
+                    instrument_id=report.instrument_id,
+                    order_side=open_side,
+                    quantity=open_quantity,
+                    avg_px=open_avg_px,
+                    venue_position_id=report.venue_position_id,
+                    source_ts_ns=report.ts_last,
+                )
                 open_report = OrderStatusReport(
                     instrument_id=report.instrument_id,
                     account_id=report.account_id,
-                    venue_order_id=VenueOrderId(str(UUID4())),
+                    venue_order_id=synthetic_ids.venue_order_id,
                     venue_position_id=report.venue_position_id,
                     order_side=open_side,
                     order_type=OrderType.LIMIT,
@@ -2927,7 +3012,7 @@ class LiveExecutionEngine(ExecutionEngine):
                     quantity=open_quantity,
                     filled_qty=open_quantity,
                     avg_px=open_avg_px,
-                    report_id=UUID4(),
+                    report_id=synthetic_ids.report_id,
                     ts_accepted=now,
                     ts_last=now,
                     ts_init=now,
@@ -3028,10 +3113,20 @@ class LiveExecutionEngine(ExecutionEngine):
                     venue_position_id=report.venue_position_id,
                 )
             else:
+                synthetic_ids = deterministic_synthetic_reconciliation_ids(
+                    action_type="position_reconciliation_limit",
+                    account_id=report.account_id,
+                    instrument_id=report.instrument_id,
+                    order_side=order_side,
+                    quantity=diff_quantity,
+                    avg_px=avg_px,
+                    venue_position_id=report.venue_position_id,
+                    source_ts_ns=report.ts_last,
+                )
                 return OrderStatusReport(
                     instrument_id=report.instrument_id,
                     account_id=report.account_id,
-                    venue_order_id=VenueOrderId(str(UUID4())),
+                    venue_order_id=synthetic_ids.venue_order_id,
                     venue_position_id=report.venue_position_id,
                     order_side=order_side,
                     order_type=OrderType.LIMIT,
@@ -3041,7 +3136,7 @@ class LiveExecutionEngine(ExecutionEngine):
                     quantity=diff_quantity,
                     filled_qty=diff_quantity,
                     avg_px=avg_px,
-                    report_id=UUID4(),
+                    report_id=synthetic_ids.report_id,
                     ts_accepted=now,
                     ts_last=now,
                     ts_init=now,
@@ -3084,10 +3179,20 @@ class LiveExecutionEngine(ExecutionEngine):
                     venue_position_id=report.venue_position_id,
                 )
             else:
+                synthetic_ids = deterministic_synthetic_reconciliation_ids(
+                    action_type="position_reconciliation_market",
+                    account_id=report.account_id,
+                    instrument_id=report.instrument_id,
+                    order_side=order_side,
+                    quantity=diff_quantity,
+                    avg_px=avg_px,
+                    venue_position_id=report.venue_position_id,
+                    source_ts_ns=report.ts_last,
+                )
                 return OrderStatusReport(
                     instrument_id=report.instrument_id,
                     account_id=report.account_id,
-                    venue_order_id=VenueOrderId(str(UUID4())),
+                    venue_order_id=synthetic_ids.venue_order_id,
                     venue_position_id=report.venue_position_id,
                     order_side=order_side,
                     order_type=OrderType.MARKET,
@@ -3096,7 +3201,7 @@ class LiveExecutionEngine(ExecutionEngine):
                     quantity=diff_quantity,
                     filled_qty=diff_quantity,
                     avg_px=avg_px,
-                    report_id=UUID4(),
+                    report_id=synthetic_ids.report_id,
                     ts_accepted=now,
                     ts_last=now,
                     ts_init=now,

@@ -34,6 +34,7 @@ from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.live.data_engine import LiveDataEngine
+from nautilus_trader.live.execution_engine import deterministic_synthetic_reconciliation_ids
 from nautilus_trader.live.execution_engine import LiveExecutionEngine
 from nautilus_trader.live.reconciliation import is_within_single_unit_tolerance
 from nautilus_trader.live.risk_engine import LiveRiskEngine
@@ -810,6 +811,87 @@ class TestLiveExecutionEngine:
             engine.stop()
             await eventually(lambda: engine.evt_qsize() == 0)
 
+    def test_deterministic_synthetic_reconciliation_ids_are_stable_and_distinct(self):
+        first = deterministic_synthetic_reconciliation_ids(
+            action_type="position_reconciliation",
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_int(1000),
+            avg_px=Decimal("1.25000"),
+            venue_position_id=None,
+            source_ts_ns=123456789,
+        )
+        second = deterministic_synthetic_reconciliation_ids(
+            action_type="position_reconciliation",
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_int(1000),
+            avg_px=Decimal("1.25000"),
+            venue_position_id=None,
+            source_ts_ns=123456789,
+        )
+        different_account = deterministic_synthetic_reconciliation_ids(
+            action_type="position_reconciliation",
+            account_id=AccountId("SIM-002"),
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_int(1000),
+            avg_px=Decimal("1.25000"),
+            venue_position_id=None,
+            source_ts_ns=123456789,
+        )
+        cross_zero_open = deterministic_synthetic_reconciliation_ids(
+            action_type="cross_zero_open",
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_int(1000),
+            avg_px=Decimal("1.25000"),
+            venue_position_id=None,
+            source_ts_ns=123456789,
+        )
+
+        assert first == second
+        assert first.venue_order_id != different_account.venue_order_id
+        assert first.report_id != different_account.report_id
+        assert first.venue_order_id != cross_zero_open.venue_order_id
+        assert first.seed.startswith("position_reconciliation|")
+
+    def test_position_reconciliation_report_uses_deterministic_synthetic_ids(self):
+        report = PositionStatusReport(
+            account_id=AccountId("SIM-001"),
+            instrument_id=AUDUSD_SIM.id,
+            venue_position_id=None,
+            position_side=PositionSide.LONG,
+            quantity=Quantity.from_int(1000),
+            avg_px_open=Decimal("1.25000"),
+            report_id=UUID4(),
+            ts_last=123456789,
+            ts_init=123456789,
+        )
+
+        first = self.exec_engine._create_position_reconciliation_report(
+            report=report,
+            instrument=AUDUSD_SIM,
+            position_signed_decimal_qty=Decimal(0),
+            diff_quantity=Quantity.from_int(1000),
+            current_avg_px=None,
+        )
+        second = self.exec_engine._create_position_reconciliation_report(
+            report=report,
+            instrument=AUDUSD_SIM,
+            position_signed_decimal_qty=Decimal(0),
+            diff_quantity=Quantity.from_int(1000),
+            current_avg_px=None,
+        )
+
+        assert first is not None
+        assert second is not None
+        assert first.venue_order_id == second.venue_order_id
+        assert first.id == second.id
+
     @pytest.mark.asyncio
     async def test_reconciliation_with_none_mass_status_returns_false(self):
         """
@@ -831,6 +913,42 @@ class TestLiveExecutionEngine:
 
         # Cleanup
         self.exec_engine.stop()
+
+    @pytest.mark.asyncio
+    async def test_reconciliation_publishes_failed_mass_status_snapshot_when_client_returns_none(self):
+        mass_status = ExecutionMassStatus(
+            client_id=self.client.id,
+            account_id=self.client.account_id,
+            venue=self.client.venue,
+            report_id=UUID4(),
+            ts_init=self.clock.timestamp_ns(),
+        )
+        mass_status.set_report_health(
+            {
+                "order": {
+                    "kind": "order",
+                    "status": "FAILED",
+                    "mandatory": True,
+                    "exception_type": "BinanceError",
+                    "exception": "<html>",
+                    "returned_count": 0,
+                },
+            },
+        )
+        self.client._last_reconciliation_mass_status = mass_status
+
+        async def mock_generate_mass_status(lookback_mins):
+            return None
+
+        received = []
+        self.msgbus.subscribe(topic="reports.execution.SIM", handler=received.append)
+        self.client.generate_mass_status = mock_generate_mass_status
+
+        result = await self.exec_engine.reconcile_execution_state()
+
+        assert result is False
+        assert received == [mass_status]
+        assert received[0].report_health["order"]["status"] == "FAILED"
 
     @pytest.mark.asyncio
     async def test_filled_qty_mismatch_with_zero_report(self):

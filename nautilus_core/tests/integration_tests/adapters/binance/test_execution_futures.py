@@ -16,6 +16,7 @@
 import asyncio
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import msgspec
@@ -33,6 +34,7 @@ from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFutu
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAlgoOrder
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
+from nautilus_trader.adapters.binance.http.error import BinanceError
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.config import InstrumentProviderConfig
@@ -227,6 +229,9 @@ class TestBinanceFuturesExecutionClient:
 
         # Did not raise; the bad symbol was skipped and both symbols were attempted.
         assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+        assert reports.report_health["exception_type"] == "DecodeError"
         assert self.exec_client._http_account.query_user_trades.await_count == 2
 
     @pytest.mark.asyncio
@@ -264,6 +269,9 @@ class TestBinanceFuturesExecutionClient:
         )
 
         assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert set(reports.report_health["affected_symbols"]) == {"ETHUSDT", "BTCUSDT"}
+        assert reports.report_health["exception_type"] == "DecodeError"
         assert self.exec_client._http_account.query_user_trades.await_count == 2
 
     @pytest.mark.asyncio
@@ -322,6 +330,8 @@ class TestBinanceFuturesExecutionClient:
         assert len(reports) == 1
         assert reports[0].instrument_id == ETHUSDT_PERP_BINANCE.id
         assert str(reports[0].trade_id) == "111"
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["affected_symbols"] == ["BTCUSDT"]
 
     @pytest.mark.asyncio
     async def test_generate_order_status_reports_skips_symbol_with_malformed_response(
@@ -357,17 +367,304 @@ class TestBinanceFuturesExecutionClient:
 
         # Did not raise; the bad symbol was skipped and both symbols were attempted.
         assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+        assert reports.report_health["exception_type"] == "DecodeError"
         assert self.exec_client._http_account.query_all_orders.await_count == 2
 
     @pytest.mark.asyncio
-    async def test_generate_mass_status_tolerates_one_failed_report_generator(
+    async def test_generate_order_status_reports_marks_binance_error_failed(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({"ETHUSDT"}, [])),
+        )
+        self.exec_client._http_account.query_all_orders = AsyncMock(
+            side_effect=BinanceError(status=418, message="<html>", headers={}),
+        )
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "FAILED"
+        assert reports.report_health["exception_type"] == "BinanceError"
+        assert reports.report_health["exception"] == "<html>"
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+
+    @pytest.mark.asyncio
+    async def test_generate_order_status_reports_exposes_paginated_coverage(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({"ETHUSDT"}, [])),
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_parse_order_status_reports",
+            return_value=[object() for _ in range(1001)],
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_generate_algo_order_status_reports",
+            new=AsyncMock(return_value=[]),
+        )
+        first_page = [SimpleNamespace(orderId=i) for i in range(1, 1001)]
+        second_page = [SimpleNamespace(orderId=1001)]
+        self.exec_client._http_account.query_all_orders = AsyncMock(
+            side_effect=[first_page, second_page],
+        )
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1001
+        assert reports.report_health["status"] == "OK"
+        assert reports.report_health["coverage"]["ETHUSDT"]["pages"] == 2
+        assert reports.report_health["coverage"]["ETHUSDT"]["rows"] == 1001
+        assert reports.report_health["coverage"]["ETHUSDT"]["pagination_complete"] is True
+
+    @pytest.mark.asyncio
+    async def test_generate_order_status_reports_one_symbol_binance_error_is_partial(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_build_active_symbols",
+            new=AsyncMock(return_value=({"ETHUSDT", "BTCUSDT"}, [])),
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_parse_order_status_reports",
+            return_value=[],
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_generate_algo_order_status_reports",
+            new=AsyncMock(return_value=[]),
+        )
+
+        async def _query(symbol, **kwargs):
+            if symbol == "ETHUSDT":
+                raise BinanceError(status=429, message="<html>", headers={})
+            return []
+
+        self.exec_client._http_account.query_all_orders = AsyncMock(side_effect=_query)
+
+        reports = await self.exec_client.generate_order_status_reports(
+            command=GenerateOrderStatusReports(
+                instrument_id=None,
+                start=None,
+                end=None,
+                open_only=False,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "PARTIAL"
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+        assert reports.report_health["coverage"]["ETHUSDT"]["reason"] == "BinanceError"
+
+    @pytest.mark.asyncio
+    async def test_query_all_orders_paginated_retrieves_more_than_one_page(self):
+        first_page = [SimpleNamespace(orderId=i) for i in range(1, 1001)]
+        second_page = [SimpleNamespace(orderId=1001)]
+        self.exec_client._http_account.query_all_orders = AsyncMock(
+            side_effect=[first_page, second_page],
+        )
+
+        orders, coverage = await self.exec_client._query_all_orders_paginated("ETHUSDT")
+
+        assert len(orders) == 1001
+        assert coverage["pages"] == 2
+        assert coverage["rows"] == 1001
+        assert coverage["pagination_complete"] is True
+        assert coverage["truncated"] is False
+        assert self.exec_client._http_account.query_all_orders.await_args_list[0].kwargs == {
+            "symbol": "ETHUSDT",
+            "limit": 1_000,
+        }
+        assert self.exec_client._http_account.query_all_orders.await_args_list[1].kwargs == {
+            "symbol": "ETHUSDT",
+            "order_id": 1001,
+            "limit": 1_000,
+        }
+
+    @pytest.mark.asyncio
+    async def test_query_all_orders_paginated_marks_incomplete_at_page_budget(self):
+        self.exec_client._recon_report_page_budget = 1
+        self.exec_client._http_account.query_all_orders = AsyncMock(
+            return_value=[SimpleNamespace(orderId=i) for i in range(1, 1001)],
+        )
+
+        orders, coverage = await self.exec_client._query_all_orders_paginated("ETHUSDT")
+
+        assert len(orders) == 1000
+        assert coverage["pages"] == 1
+        assert coverage["pagination_complete"] is False
+        assert coverage["truncated"] is True
+        assert coverage["reason"] == "page_budget_exhausted"
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_marks_binance_error_failed(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+        self.exec_client._http_account.query_user_trades = AsyncMock(
+            side_effect=BinanceError(
+                status=429,
+                message={"code": -1003, "msg": "too many requests"},
+                headers={},
+            ),
+        )
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert reports == []
+        assert reports.report_health["status"] == "FAILED"
+        assert reports.report_health["exception_type"] == "BinanceError"
+        assert "too many requests" in reports.report_health["exception"]
+        assert reports.report_health["affected_symbols"] == ["ETHUSDT"]
+
+    @pytest.mark.asyncio
+    async def test_query_user_trades_paginated_retrieves_more_than_one_page(self):
+        first_page = [SimpleNamespace(id=i) for i in range(1, 1001)]
+        second_page = [SimpleNamespace(id=1001)]
+        self.exec_client._http_account.query_user_trades = AsyncMock(
+            side_effect=[first_page, second_page],
+        )
+
+        trades, coverage = await self.exec_client._query_user_trades_paginated(
+            symbol="ETHUSDT",
+            start_ms=None,
+            end_ms=None,
+        )
+
+        assert len(trades) == 1001
+        assert coverage["pages"] == 2
+        assert coverage["rows"] == 1001
+        assert coverage["pagination_complete"] is True
+        assert coverage["truncated"] is False
+        assert self.exec_client._http_account.query_user_trades.await_args_list[0].kwargs == {
+            "symbol": "ETHUSDT",
+            "start_time": None,
+            "end_time": None,
+            "limit": 1_000,
+        }
+        assert self.exec_client._http_account.query_user_trades.await_args_list[1].kwargs == {
+            "symbol": "ETHUSDT",
+            "from_id": 1001,
+            "limit": 1_000,
+        }
+
+    @pytest.mark.asyncio
+    async def test_generate_fill_reports_exposes_paginated_coverage(self, mocker):
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cache_active_symbols",
+            return_value={"ETHUSDT"},
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            new=AsyncMock(return_value=set()),
+        )
+        mocker.patch.object(
+            BinanceUserTrade,
+            "parse_to_fill_report",
+            autospec=True,
+            side_effect=lambda trade, **kwargs: SimpleNamespace(trade_id=trade.id),
+        )
+        first_page = [
+            BinanceUserTrade(
+                commission="0",
+                commissionAsset="USDT",
+                price="2500.00",
+                qty="0.100",
+                symbol="ETHUSDT",
+                id=i,
+                orderId=i,
+                time=1_700_000_000_000,
+                buyer=True,
+                maker=False,
+                side=BinanceOrderSide.BUY,
+                positionSide="LONG",
+            )
+            for i in range(1, 1001)
+        ]
+        second_page = [
+            BinanceUserTrade(
+                commission="0",
+                commissionAsset="USDT",
+                price="2500.00",
+                qty="0.100",
+                symbol="ETHUSDT",
+                id=1001,
+                orderId=1001,
+                time=1_700_000_000_001,
+                buyer=True,
+                maker=False,
+                side=BinanceOrderSide.BUY,
+                positionSide="LONG",
+            ),
+        ]
+        self.exec_client._http_account.query_user_trades = AsyncMock(
+            side_effect=[first_page, second_page],
+        )
+
+        reports = await self.exec_client.generate_fill_reports(
+            command=GenerateFillReports(
+                instrument_id=None,
+                venue_order_id=None,
+                start=None,
+                end=None,
+                command_id=TestIdStubs.uuid(),
+                ts_init=0,
+            ),
+        )
+
+        assert len(reports) == 1001
+        assert reports.report_health["status"] == "OK"
+        assert reports.report_health["coverage"]["ETHUSDT"]["pages"] == 2
+        assert reports.report_health["coverage"]["ETHUSDT"]["rows"] == 1001
+        assert reports.report_health["coverage"]["ETHUSDT"]["pagination_complete"] is True
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_fails_closed_for_one_failed_report_generator(
         self,
     ):
-        # F3: startup reconciliation must not abort the whole node when a single report
-        # generator raises (e.g. a DecodeError on a malformed venue response). Pre-fix, the
-        # startup asyncio.gather had no return_exceptions=True, so any one generator raising
-        # made generate_mass_status return None -> "Execution state could not be reconciled".
-        # The failed report type must be coalesced to empty and a mass status still produced.
         self.exec_client.generate_order_status_reports = AsyncMock(
             side_effect=msgspec.DecodeError("JSON is malformed: invalid character (byte 0)"),
         )
@@ -376,11 +673,27 @@ class TestBinanceFuturesExecutionClient:
 
         mass_status = await self.exec_client.generate_mass_status()
 
-        # A mass status is still produced (pre-fix this returned None), and the failed
-        # order-status generator is coalesced to an empty set rather than aborting recon.
+        assert mass_status is None
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_degraded_mode_surfaces_one_failed_report_generator(
+        self,
+        monkeypatch,
+    ):
+        monkeypatch.setenv("NTV3_RECON_ALLOW_DEGRADED_STARTUP", "true")
+        self.exec_client.generate_order_status_reports = AsyncMock(
+            side_effect=msgspec.DecodeError("JSON is malformed: invalid character (byte 0)"),
+        )
+        self.exec_client.generate_fill_reports = AsyncMock(return_value=[])
+        self.exec_client.generate_position_status_reports = AsyncMock(return_value=[])
+
+        mass_status = await self.exec_client.generate_mass_status()
+
         assert mass_status is not None
         assert mass_status.order_reports == {}
         assert mass_status.fill_reports == {}
+        assert mass_status.report_health["order"]["status"] == "FAILED"
+        assert mass_status.report_health["order"]["exception_type"] == "DecodeError"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

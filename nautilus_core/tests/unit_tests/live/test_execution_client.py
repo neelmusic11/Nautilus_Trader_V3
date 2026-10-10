@@ -20,6 +20,8 @@ import pytest
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.common.providers import InstrumentProvider
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.live.execution_client import LiveExecutionClient
 from nautilus_trader.model.enums import AccountType
 from nautilus_trader.model.enums import OmsType
@@ -85,6 +87,16 @@ class TestExecutionClientImpl(LiveExecutionClient):
     async def generate_mass_status(self, command):
         await asyncio.sleep(0.01)
         return None
+
+
+class ReportList(list):
+    """
+    List subclass used to model adapter-returned reconciliation health metadata.
+    """
+
+    def __init__(self, reports, report_health):
+        super().__init__(reports)
+        self.report_health = report_health
 
 
 class TestLiveExecutionClient:
@@ -257,3 +269,117 @@ class TestLiveExecutionClient:
 
         for task in tasks:
             assert task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_fails_closed_on_mandatory_report_failure(self):
+        async def fail_order_reports(command):
+            raise RuntimeError("binance returned html")
+
+        self.client.generate_order_status_reports = fail_order_reports
+
+        mass_status = await LiveExecutionClient.generate_mass_status(self.client, lookback_mins=None)
+
+        assert mass_status is None
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_degraded_mode_keeps_failed_report_health(self, monkeypatch):
+        monkeypatch.setenv("NTV3_RECON_ALLOW_DEGRADED_STARTUP", "true")
+
+        async def fail_order_reports(command):
+            raise RuntimeError("binance returned html")
+
+        self.client.generate_order_status_reports = fail_order_reports
+
+        mass_status = await LiveExecutionClient.generate_mass_status(self.client, lookback_mins=None)
+
+        assert mass_status is not None
+        report_health = mass_status.report_health
+        assert report_health["order"]["status"] == "FAILED"
+        assert report_health["order"]["mandatory"] is True
+        assert report_health["order"]["degraded_startup_allowed"] is True
+        assert report_health["order"]["exception_type"] == "RuntimeError"
+        assert report_health["order"]["exception"] == "binance returned html"
+        assert report_health["order"]["returned_count"] == 0
+        assert report_health["fill"]["status"] == "OK"
+        assert report_health["position"]["status"] == "OK"
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_fails_closed_on_adapter_report_health_failure(self):
+        async def failed_order_reports(command):
+            return ReportList(
+                [],
+                {
+                    "kind": "order",
+                    "status": "FAILED",
+                    "mandatory": True,
+                    "exception_type": "BinanceError",
+                    "exception": "<html>",
+                    "affected_symbols": ["ETHUSDT"],
+                    "returned_count": 0,
+                },
+            )
+
+        self.client.generate_order_status_reports = failed_order_reports
+
+        mass_status = await LiveExecutionClient.generate_mass_status(self.client, lookback_mins=None)
+
+        assert mass_status is None
+
+    @pytest.mark.asyncio
+    async def test_generate_mass_status_preserves_adapter_partial_report_health(self):
+        async def partial_order_reports(command):
+            return ReportList(
+                [],
+                {
+                    "kind": "order",
+                    "status": "PARTIAL",
+                    "mandatory": True,
+                    "exception_type": "DecodeError",
+                    "exception": "malformed allOrders response",
+                    "affected_symbols": ["ETHUSDT"],
+                    "returned_count": 0,
+                },
+            )
+
+        self.client.generate_order_status_reports = partial_order_reports
+
+        mass_status = await LiveExecutionClient.generate_mass_status(self.client, lookback_mins=None)
+
+        assert mass_status is not None
+        assert mass_status.report_health["order"]["status"] == "PARTIAL"
+        assert mass_status.report_health["order"]["exception_type"] == "DecodeError"
+        assert mass_status.report_health["order"]["affected_symbols"] == ["ETHUSDT"]
+        assert mass_status.report_health["fill"]["status"] == "OK"
+
+    def test_execution_mass_status_report_health_round_trips_through_dict(self):
+        mass_status = ExecutionMassStatus(
+            client_id=self.client.id,
+            account_id=TestIdStubs.account_id(),
+            venue=self.client.venue,
+            report_id=UUID4(),
+            ts_init=self.client._clock.timestamp_ns(),
+        )
+        mass_status.set_report_health(
+            {
+                "order": {
+                    "kind": "order",
+                    "status": "FAILED",
+                    "mandatory": True,
+                    "returned_count": 0,
+                    "exception_type": "RuntimeError",
+                    "exception": "binance returned html",
+                },
+                "fill": {
+                    "kind": "fill",
+                    "status": "OK",
+                    "mandatory": True,
+                    "returned_count": 0,
+                },
+            },
+        )
+
+        restored = ExecutionMassStatus.from_dict(mass_status.to_dict())
+
+        assert restored.report_health["order"]["status"] == "FAILED"
+        assert restored.report_health["order"]["exception"] == "binance returned html"
+        assert restored.report_health["fill"]["status"] == "OK"

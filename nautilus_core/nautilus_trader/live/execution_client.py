@@ -19,6 +19,7 @@ which may be presented directly by a venue, or through a broker intermediary.
 
 import asyncio
 import functools
+import os
 from asyncio import Task
 from collections.abc import Callable
 from collections.abc import Coroutine
@@ -134,6 +135,7 @@ class LiveExecutionClient(ExecutionClient):
         self._instrument_provider = instrument_provider
 
         self.reconciliation_active = False
+        self._last_reconciliation_mass_status: ExecutionMassStatus | None = None
 
     async def run_after_delay(
         self,
@@ -449,6 +451,7 @@ class LiveExecutionClient(ExecutionClient):
         self._log.info("Generating ExecutionMassStatus...")
 
         self.reconciliation_active = True
+        self._last_reconciliation_mass_status = None
 
         mass_status = ExecutionMassStatus(
             client_id=self.id,
@@ -487,14 +490,6 @@ class LiveExecutionClient(ExecutionClient):
         )
 
         try:
-            # NT-V3 resilience patch: gather with return_exceptions=True so that a single
-            # report generator failing (e.g. a malformed/empty venue response that raises on
-            # decode -- observed as DecodeError on Binance testnet) does NOT abort startup
-            # reconciliation for the whole node. Previously any one generator raising returned
-            # None here -> "Execution state could not be reconciled" -> on_start never ran. The
-            # continuous reconciliation loop already gathers with return_exceptions=True; this
-            # brings startup reconciliation in line with it. A failed generator is coalesced to
-            # an empty report set and logged loudly; the remaining report types still reconcile.
             reports = await asyncio.gather(
                 self.generate_order_status_reports(order_status_command),
                 self.generate_fill_reports(fill_reports_command),
@@ -502,28 +497,87 @@ class LiveExecutionClient(ExecutionClient):
                 return_exceptions=True,
             )
 
-            report_kinds = ("order status", "fill", "position status")
+            report_kinds = ("order", "fill", "position")
             coalesced: list = []
+            report_health: dict[str, dict] = {}
+            degraded_startup_allowed = str(
+                os.environ.get("NTV3_RECON_ALLOW_DEGRADED_STARTUP", ""),
+            ).strip().lower() in {"1", "true", "yes", "on"}
             for kind, result in zip(report_kinds, reports, strict=True):
                 if isinstance(result, BaseException):
                     if isinstance(result, asyncio.CancelledError):
                         raise result  # Preserve cancellation semantics
                     self._log.error(
-                        f"Could not generate {kind} reports during reconciliation: "
-                        f"{result!r}; continuing with an empty {kind} report set",
+                        f"Could not generate {kind} reports during reconciliation: {result!r}",
                     )
+                    report_health[kind] = {
+                        "kind": kind,
+                        "status": "FAILED",
+                        "mandatory": True,
+                        "degraded_startup_allowed": degraded_startup_allowed,
+                        "exception_type": type(result).__name__,
+                        "exception": str(result),
+                        "affected_symbols": [],
+                        "returned_count": 0,
+                        "source_timestamps_ns": {"generated": self._clock.timestamp_ns()},
+                    }
                     coalesced.append([])
                 else:
+                    adapter_health = getattr(result, "report_health", None)
+                    if isinstance(adapter_health, dict) and adapter_health:
+                        health = dict(adapter_health)
+                        health.setdefault("kind", kind)
+                        health["status"] = str(health.get("status", "OK")).upper()
+                        health.setdefault("mandatory", True)
+                        health["degraded_startup_allowed"] = degraded_startup_allowed
+                        health.setdefault("exception_type", None)
+                        health.setdefault("exception", None)
+                        health.setdefault("affected_symbols", [])
+                        health.setdefault("returned_count", len(result))
+                        health.setdefault(
+                            "source_timestamps_ns",
+                            {"generated": self._clock.timestamp_ns()},
+                        )
+                        report_health[kind] = health
+                    else:
+                        report_health[kind] = {
+                            "kind": kind,
+                            "status": "OK",
+                            "mandatory": True,
+                            "degraded_startup_allowed": degraded_startup_allowed,
+                            "exception_type": None,
+                            "exception": None,
+                            "affected_symbols": [],
+                            "returned_count": len(result),
+                            "source_timestamps_ns": {"generated": self._clock.timestamp_ns()},
+                        }
                     coalesced.append(result)
+
+            mass_status.set_report_health(report_health)
+            failed_mandatory = [
+                kind
+                for kind, health in report_health.items()
+                if health.get("mandatory") and health.get("status") == "FAILED"
+            ]
+            if failed_mandatory and not degraded_startup_allowed:
+                self._log.error(
+                    "Execution state reconciliation failed closed because mandatory "
+                    f"report generation failed for: {', '.join(failed_mandatory)}",
+                )
+                self._last_reconciliation_mass_status = mass_status
+                self.reconciliation_active = False
+                return None
 
             mass_status.add_order_reports(reports=coalesced[0])
             mass_status.add_fill_reports(reports=coalesced[1])
             mass_status.add_position_reports(reports=coalesced[2])
 
             self.reconciliation_active = False
+            self._last_reconciliation_mass_status = mass_status
 
             return mass_status
         except Exception as e:
+            self.reconciliation_active = False
             self._log.exception("Cannot reconcile execution state", e)
         return None
 
