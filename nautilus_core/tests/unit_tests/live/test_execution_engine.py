@@ -222,6 +222,10 @@ class TestLiveExecutionEngine:
             endpoint="ExecEngine.reconcile_execution_mass_status",
             handler=self.exec_engine.reconcile_execution_mass_status,
         )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.generate_position_report",
+            handler=self.exec_engine.generate_position_report,
+        )
 
         new_engine = LiveExecutionEngine(
             loop=self.loop,
@@ -287,6 +291,10 @@ class TestLiveExecutionEngine:
         self.msgbus.deregister(
             endpoint="ExecEngine.reconcile_execution_mass_status",
             handler=self.exec_engine.reconcile_execution_mass_status,
+        )
+        self.msgbus.deregister(
+            endpoint="ExecEngine.generate_position_report",
+            handler=self.exec_engine.generate_position_report,
         )
 
         new_engine = LiveExecutionEngine(
