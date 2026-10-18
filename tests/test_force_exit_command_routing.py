@@ -30,7 +30,7 @@ def _func_body(path: Path, sig: str) -> str:
 
 def test_sdk_check_commands_excludes_force_exit():
     body = _func_body(CLIENT, "def check_commands(")
-    assert "NOT IN ('recon_adopt', 'force_exit')" in body, (
+    assert "NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')" in body, (
         "SDK check_commands must exclude force_exit so the bridge is the sole "
         "claimer (the SDK daemon thread is the wrong place to submit exits)"
     )

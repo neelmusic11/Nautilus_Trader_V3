@@ -113,14 +113,18 @@ class PositionReadinessRequest:
     contract_version: int = 1
 
     def __post_init__(self) -> None:
-        if self.contract_version != 1:
+        if type(self.contract_version) is not int or self.contract_version != 1:
             raise ValueError(
                 f"Unsupported position-readiness contract version: {self.contract_version}",
             )
-        if not self.request_id:
-            raise ValueError("request_id was empty")
-        if self.generation < 1:
-            raise ValueError("generation must be positive")
+        if type(self.request_id) is not str or not self.request_id:
+            raise ValueError("request_id must be an exact non-empty string")
+        if (
+            not isinstance(self.generation, int)
+            or isinstance(self.generation, bool)
+            or self.generation < 1
+        ):
+            raise ValueError("generation must be a positive integer")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,7 +171,7 @@ class PositionReadinessEnvelope:
     contract_version: int = 1
 
     def __post_init__(self) -> None:
-        if self.contract_version != 1:
+        if type(self.contract_version) is not int or self.contract_version != 1:
             raise ValueError(
                 f"Unsupported position-readiness contract version: {self.contract_version}",
             )
@@ -210,13 +214,57 @@ class PositionReadinessEnvelope:
     @property
     def is_native_identity_proof(self) -> bool:
         """Return whether this can prove a non-flat native venue position."""
+        try:
+            return self._is_native_identity_proof()
+        except Exception:
+            return False
+
+    def _is_native_identity_proof(self) -> bool:
+        """Evaluate native proof under the public property's totality boundary."""
         return (
             self.outcome is PositionReadinessOutcome.COMPLETE
             and self.health is PositionReadinessHealth.HEALTHY
             and self._has_verified_position_mode
             and bool(self.raw_reports)
-            and all(value is PositionReportProvenance.NATIVE for value in self.report_provenance)
-            and all(report.position_side is not PositionSide.FLAT for report in self.raw_reports)
+            and len(self.raw_reports) == len(self.report_provenance)
+            and all(
+                value is PositionReportProvenance.NATIVE
+                for value in self.report_provenance
+            )
+            and self._has_native_identity_reports()
+        )
+
+    def _has_native_identity_reports(self) -> bool:
+        """Return whether all raw reports carry distinct native position identity."""
+        reported_position_ids: set[PositionId] = set()
+        try:
+            for report in self.raw_reports:
+                if not self._is_native_identity_report(report):
+                    return False
+                if report.venue_position_id in reported_position_ids:
+                    return False
+                reported_position_ids.add(report.venue_position_id)
+        except Exception:
+            return False
+
+        return True
+
+    def _is_native_identity_report(self, report: object) -> bool:
+        """Return whether one exact report carries valid native identity."""
+        return (
+            type(report) is PositionStatusReport
+            and type(report.account_id) is AccountId
+            and type(report.instrument_id) is InstrumentId
+            and type(report.position_side) is PositionSide
+            and type(report.quantity) is Quantity
+            and type(report.venue_position_id) is PositionId
+            and report.account_id == self.request.account_id
+            and report.instrument_id == self.request.instrument_id
+            and (
+                report.position_side is PositionSide.LONG
+                or report.position_side is PositionSide.SHORT
+            )
+            and report.quantity.as_decimal() > Decimal(0)
         )
 
     @property

@@ -86,6 +86,13 @@ class NautilusUIClient:
     account_summary_interval_s: int = 60       # Binance account-summary refresh cadence
     # Config-declared starting capital — the truth source for the drawdown baseline.
     initial_equity:  Optional[float] = None
+    # Exact core/runner-owned identity context for generic operator retry.
+    # If any field is absent, the default retry path refuses the entry before
+    # journaling or submission; it never infers account/mode/NT StrategyId.
+    runtime_account_id: str = ""
+    runtime_declared_position_mode: str = ""
+    runtime_position_mode_source: str = ""
+    runtime_nt_strategy_id: str = ""
 
     _lock:            threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _paused:          bool           = field(default=False,                  init=False, repr=False)
@@ -1007,6 +1014,11 @@ class NautilusUIClient:
         nt_position_id:  Optional[str]   = None,   # RR-W2-001: NT PositionId for cache correlation
         reason:          Optional[str]   = None,
         opening_order_id: Optional[str]  = None,
+        account_id:      Optional[str]   = None,
+        declared_position_mode: Optional[str] = None,
+        position_mode_source: Optional[str] = None,
+        instrument_id:   Optional[str]   = None,
+        nt_strategy_id:  Optional[str]   = None,
     ) -> int:
         """
         W2-004: Insert an open trade row into PG live_trades via PgTradeWriter.
@@ -1039,6 +1051,11 @@ class NautilusUIClient:
                     stake_amount=stake_amount,
                     reason=reason,
                     opening_order_id=opening_order_id,
+                    account_id=account_id,
+                    declared_position_mode=declared_position_mode,
+                    position_mode_source=position_mode_source,
+                    instrument_id=instrument_id,
+                    nt_strategy_id=nt_strategy_id,
                 )
                 if pg_id is not None:
                     trade_id = pg_id
@@ -1075,6 +1092,9 @@ class NautilusUIClient:
         pnl_abs:     Optional[float] = None,
         hold_hours:  Optional[float] = None,
         entry_tag:   Optional[str]  = None,
+        nt_position_id: Optional[str] = None,
+        instrument_id: Optional[str] = None,
+        opening_order_id: Optional[str] = None,
     ):
         """
         W2-004: Close an open trade in PG live_trades via PgTradeWriter.
@@ -1097,6 +1117,13 @@ class NautilusUIClient:
                     pnl_abs=pnl_abs,
                     hold_bars=hold_bars,
                     hold_hours=hold_hours,
+                    nt_position_id=nt_position_id,
+                    account_id=self.runtime_account_id,
+                    declared_position_mode=self.runtime_declared_position_mode,
+                    position_mode_source=self.runtime_position_mode_source,
+                    instrument_id=instrument_id,
+                    nt_strategy_id=self.runtime_nt_strategy_id,
+                    opening_order_id=opening_order_id,
                 )
             except Exception as exc:
                 _log.warning(f"[SDK] PG report_closed_trade({symbol}): {exc}")
@@ -1455,10 +1482,12 @@ class NautilusUIClient:
                 # claimer → no SDK-vs-bridge race, no silent no-op, and force_exit
                 # availability depends only on the node being alive.
                 #
-                # recon_adopt stays excluded — the bridge (with NT cache access)
-                # owns it. The remaining commands the SDK claims (pause/resume/
-                # set_risk_state/reload_config/…) are not order-submitting, so the
-                # daemon-thread executor is fine for them. The CAS (UPDATE …
+                # recon_adopt and rebind_position_identity stay excluded — the
+                # bridge proof orchestrator owns both because they require NT
+                # cache/readiness access. The remaining commands the SDK claims
+                # (pause/resume/set_risk_state/reload_config/…) are not
+                # order-submitting, so the daemon-thread executor is fine for
+                # them. The CAS (UPDATE …
                 # WHERE status='pending' … RETURNING) still guards reaper-requeue /
                 # restart-overlap double-claim within the SDK's own polling.
                 rows = conn.execute("""
@@ -1473,7 +1502,7 @@ class NautilusUIClient:
                        -- 'FORCE_EXIT'/'RECON_ADOPT' is still EXCLUDED here and the
                        -- bridge stays the sole force_exit claimer (else the SDK
                        -- grabs it and rejects with "no handler registered").
-                       AND lower(command) NOT IN ('recon_adopt', 'force_exit')
+                       AND lower(command) NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')
                     RETURNING id, command, payload, lease_id, issued_at
                 """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()
@@ -2824,6 +2853,27 @@ class NautilusUIClient:
         if instrument is None:
             raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
 
+        account_id = self.runtime_account_id
+        declared_position_mode = self.runtime_declared_position_mode
+        position_mode_source = self.runtime_position_mode_source
+        nt_strategy_id = self.runtime_nt_strategy_id
+        if (
+            type(account_id) is not str
+            or not account_id.strip()
+            or type(declared_position_mode) is not str
+            or declared_position_mode not in {"HEDGING", "NETTING"}
+            or type(position_mode_source) is not str
+            or position_mode_source != "runner_config"
+            or type(nt_strategy_id) is not str
+            or not nt_strategy_id.strip()
+            or nt_strategy_id != str(actor.id)
+        ):
+            raise RuntimeError(
+                "resubmit_order: complete runtime identity context is required; "
+                "refusing to infer account, position mode, or NT StrategyId"
+            )
+        instrument_id = str(instrument.id)
+
         # Floor to size_increment + min_quantity / min_notional gates.
         # Operator retries are entries; same LOT_SIZE-step contract as
         # strategy entry sites (commit 63c2d49 + 748248a).
@@ -2882,6 +2932,11 @@ class NautilusUIClient:
             nt_position_id=str(operator_position_id),
             reason="operator_retry",
             opening_order_id=str(order.client_order_id),
+            account_id=account_id,
+            declared_position_mode=declared_position_mode,
+            position_mode_source=position_mode_source,
+            instrument_id=instrument_id,
+            nt_strategy_id=nt_strategy_id,
         )
         if not managed_trade_id:
             raise RuntimeError(

@@ -36,7 +36,7 @@ is neither durable nor sufficient for a position-identity repair workflow.
 Add a PostgreSQL-backed identity-repair ledger. One row represents one active
 cache position within its immutable trading scope. Its stable candidate key is:
 
-`strategy_id + venue + account_id + position_mode + cache_position_id`
+`manager_strategy_id + venue + account_id + position_mode + cache_position_id`
 
 The proposed journal trade ID and expected revision are versioned fields, not
 key fields. A later observation refreshes the same active candidate and retains
@@ -63,7 +63,9 @@ repair:
 - repair actor, repair timestamp, before/after snapshots, verification outcome,
   and failure reason when applicable.
 
-The bridge upserts this record whenever exact identity reconciliation fails. The
+The bridge submits a complete evidence observation whenever exact identity
+reconciliation fails; the dedicated identity-repair persistence API upserts the
+record. The
 unique stable key makes repeated scheduled cycles refresh a single candidate
 instead of creating a stream of new work items. Each observation records the
 full cache/venue/journal proof set and deterministic evidence hash. The hash
@@ -117,11 +119,14 @@ condition, initially quantity/entry-price tolerance (for example a partial
 fill). Manual confirmation never overrides an ownership or freshness blocker.
 
 The operator repair action takes the ledger ID and displayed candidate version,
-not free-form symbols or IDs. The bridge reloads the current cache,
-venue evidence, journal row, and ownership proof before committing. It rejects
-any stale, missing, duplicate, or changed candidate. The same atomic rebind and
-post-commit verification apply; the audit actor is recorded as the authenticated
-operator rather than `system`.
+not free-form symbols or IDs. The bridge reloads the current cache, venue
+evidence, journal row, and ownership proof, then submits the exact proof receipt
+to the dedicated database command function. It rejects any stale, missing,
+duplicate, or changed candidate. The database function—not the bridge or
+manager—owns the row locks, compare-and-swap mutation, lifecycle transition,
+and immutable audit insert. The same atomic rebind and post-commit verification
+apply; the audit actor is recorded as the authenticated operator rather than
+`system`.
 
 Candidate lifecycle is durable and explicit:
 
@@ -178,9 +183,18 @@ command can be issued.
   (for example, `rebind_position_identity`) and the same command-claim path.
   Automatic enqueue follows candidate persistence; manual enqueue follows the
   manager's before-action audit record.
-- `NUIBridgeActor` is the sole mutation owner. It atomically claims the command,
-  locks the candidate and journal row, repeats all proof checks, performs the
-  transaction, writes outcome/audit state, and schedules verification.
+- `NUIBridgeActor` is the proof orchestrator only. It consumes readiness
+  envelopes, repeats cache/native ownership checks, and submits an exact proof
+  receipt; it never issues `UPDATE live_trades ... nt_position_id`.
+- A single versioned `SECURITY DEFINER` database command function is the sole
+  journal identity mutation owner. It locks candidate then journal row in a
+  fixed order, verifies complete immutable scope, lifecycle, candidate version,
+  evidence hash, journal row ID, current identity, and `identity_revision`,
+  performs the one-column compare-and-swap, inserts immutable before/after
+  audit data, and moves the candidate to `pending_verification` atomically.
+- The manager may enqueue only a repair ID plus expected candidate version. It
+  cannot supply a free-form old/new PositionId and cannot update journal
+  identity directly. Automatic enqueue remains disabled.
 - A command idempotency key of `candidate_id + candidate_version` allows only
   one actionable command. Repeated delivery after completion returns the same
   durable result without a second mutation.
@@ -202,6 +216,8 @@ and must not reach Telegram directly for an unchanged fingerprint.
 ## Safety, Audit, and Recovery
 
 - Journal identity rebinding is transactional and row-lock protected.
+- Feature code outside the dedicated database command function must not assign
+  `live_trades.nt_position_id`; static inventory tests enforce this boundary.
 - Compare-and-swap revision checks prevent preview/commit races.
 - Before/after snapshots and proof inputs are immutable audit data.
 - Every candidate state transition is append-audited.

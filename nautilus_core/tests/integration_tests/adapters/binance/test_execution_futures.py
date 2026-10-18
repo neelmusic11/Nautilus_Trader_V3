@@ -24,6 +24,7 @@ import pytest
 from nautilus_trader.adapters.binance.common.constants import BINANCE_VENUE
 from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
+from nautilus_trader.adapters.binance.common.enums import BinanceFuturesPositionSide
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderSide
 from nautilus_trader.adapters.binance.common.schemas.account import BinanceUserTrade
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
@@ -32,6 +33,7 @@ from nautilus_trader.adapters.binance.futures.providers import BinanceFuturesIns
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAccountInfo
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAlgoOrder
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesDualSidePosition
+from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesPositionRisk
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.http.error import BinanceError
@@ -55,6 +57,7 @@ from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.execution.reports import PositionReadinessHealth
 from nautilus_trader.execution.reports import PositionReadinessOutcome
 from nautilus_trader.execution.reports import PositionReadinessRequest
+from nautilus_trader.execution.reports import PositionReportProvenance
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import TimeInForce
@@ -204,7 +207,7 @@ class TestBinanceFuturesExecutionClient:
             account_id=self.exec_client.account_id,
             instrument_id=ETHUSDT_PERP_BINANCE.id,
             request_id="readiness-1",
-            generation=1,
+            generation=7,
         )
 
         envelope = await self.exec_client.generate_position_readiness(request)
@@ -213,9 +216,62 @@ class TestBinanceFuturesExecutionClient:
         assert envelope.health is PositionReadinessHealth.HEALTHY
         assert envelope.position_mode == "HEDGING"
         assert envelope.mode_source_timestamp_ns is not None
-        assert envelope.mode_source_generation is not None
+        assert envelope.mode_source_generation == request.generation
         assert envelope.raw_reports == ()
         assert self.exec_client._futures_http_account.query_futures_hedge_mode.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_position_readiness_preserves_distinct_adapter_reported_hedge_identities(self):
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        self.exec_client._futures_http_account.query_futures_hedge_mode = AsyncMock(
+            return_value=BinanceFuturesDualSidePosition(dualSidePosition=True),
+        )
+        positions = [
+            BinanceFuturesPositionRisk(
+                symbol="ETHUSDT",
+                positionSide=side,
+                positionAmt=quantity,
+                entryPrice="2500.00",
+                markPrice="2510.00",
+                unRealizedProfit="1.00",
+                liquidationPrice="1000.00",
+                isolatedMargin="0",
+                updateTime=1_700_000_000_000,
+            )
+            for side, quantity in (
+                (BinanceFuturesPositionSide.LONG, "1.25"),
+                (BinanceFuturesPositionSide.SHORT, "-0.50"),
+            )
+        ]
+        self.exec_client._futures_http_account.query_futures_position_risk = AsyncMock(
+            return_value=positions,
+        )
+        request = PositionReadinessRequest(
+            client_id=self.exec_client.id,
+            account_id=self.exec_client.account_id,
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            request_id="readiness-hedge-identities",
+            generation=11,
+        )
+
+        envelope = await self.exec_client.generate_position_readiness(request)
+
+        assert envelope.outcome is PositionReadinessOutcome.COMPLETE
+        assert envelope.position_mode == "HEDGING"
+        assert envelope.mode_source_generation == request.generation
+        assert envelope.report_provenance == (
+            PositionReportProvenance.NATIVE,
+            PositionReportProvenance.NATIVE,
+        )
+        assert {report.position_side for report in envelope.raw_reports} == {
+            PositionSide.LONG,
+            PositionSide.SHORT,
+        }
+        assert {str(report.venue_position_id) for report in envelope.raw_reports} == {
+            f"{ETHUSDT_PERP_BINANCE.id}-LONG",
+            f"{ETHUSDT_PERP_BINANCE.id}-SHORT",
+        }
+        assert envelope.is_native_identity_proof
 
     @pytest.mark.asyncio
     async def test_position_readiness_failure_hides_adapter_exception_detail(self):

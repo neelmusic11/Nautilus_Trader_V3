@@ -187,7 +187,6 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # repeated REST calls on the hot submit path). Populated at connect and on
         # first-touch. Values are the enum `.value` string (e.g. "ISOLATED"/"CROSSED").
         self._symbol_margin_types: dict[str, str] = {}
-        self._position_readiness_mode_generation = 0
         # Symbols that could NOT be switched (open position/order → -4048, or a venue
         # rejection). Never retried on the submit path; they stay on their current type
         # until truly flat+orderless (operator-gated migration, G0-C).
@@ -467,14 +466,13 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
                 detail="position_readiness_adapter_failed",
             )
 
-        self._position_readiness_mode_generation += 1
         position_mode = "HEDGING" if mode_response.dualSidePosition else "ONE_WAY"
         common = {
             "request": request,
             "health": PositionReadinessHealth.HEALTHY,
             "position_mode": position_mode,
             "mode_source_timestamp_ns": mode_timestamp_ns,
-            "mode_source_generation": self._position_readiness_mode_generation,
+            "mode_source_generation": request.generation,
             "completed_at_ns": self._clock.timestamp_ns(),
         }
         if not reports:

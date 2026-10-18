@@ -115,3 +115,54 @@ not supersede the approved scope, mutation boundary, or safe editing rule.
 - Task 0 validation does not authorize repair-writer/migration execution,
   automatic enqueue, deployment, or merge. The Strategies routing split remains
   a separate fresh-current-main worktree task.
+
+## Bridge execution-client routing decision — 2026-10-11
+
+The operator approved the following Task 0 bridge boundary after the first
+adversarial audit found that `MessageBus.topics()` exposes subscriber topics,
+not the normal execution clients registered directly with the execution
+engine. Topic discovery is therefore not an admissible source of the readiness
+`client_id`.
+
+- `GeneratePositionReadiness` keeps its explicit, core-versioned `client_id`,
+  `account_id`, `request_id`, and instrument contract. Core continues to own
+  the registry, single-flight key, generation, timeout, and terminal envelope.
+- The composition root passes the exact configured execution-client ID into
+  `NUIBridgeConfig` only when the node has exactly one execution client. The
+  bridge does not infer it from venue names, account prefixes, symbols, or
+  message-bus topics.
+- The configuration is broker-neutral: a future single-client Bybit, Kraken,
+  or other adapter supplies its configured client ID through the same field;
+  no `BINANCE` constant or adapter-specific identity rule belongs in the
+  bridge.
+- Zero-client, dry-run, and multi-client/dual nodes fail closed and emit no
+  readiness request. Supporting a multi-client node later requires an explicit
+  reviewed account-to-client mapping; it must not be guessed from position
+  data.
+- When the cache has an authoritative opening-order-to-client mapping, the
+  bridge may use it only as a consistency check against the configured value.
+  A conflict rejects the request; absence does not weaken the explicit
+  composition-root binding.
+- This routing value is transport scope, not ownership proof. Only the strict,
+  fresh, raw-native readiness envelope may become identity-repair evidence.
+
+The operator also approved gating the Task-0-only strategy test module when the
+installed vendor wheel lacks the new public contracts, paired with a separate
+always-runnable compatibility test proving the bridge imports and fails closed
+without readiness support. This decision does not enable automatic repair or
+authorize any runtime, deployment, database, or production-state change.
+
+## Repair mutation ownership amendment — 2026-10-13
+
+This later operator-approved boundary supersedes the earlier statement that
+`NUIBridgeActor` directly updates `live_trades.nt_position_id`:
+
+- the bridge is the readiness/cache proof orchestrator and never issues direct
+  journal identity SQL;
+- the manager submits authenticated intent as repair ID plus expected candidate
+  version and never supplies or directly writes free-form identity values;
+- one versioned `SECURITY DEFINER` database command function owns candidate and
+  journal locking, exact-scope/version/hash/revision checks, the one-column CAS,
+  immutable audit insertion, and the `pending_verification` transition;
+- automatic enqueue, migration application, live repair, and deployment remain
+  disabled and outside the current authorization.

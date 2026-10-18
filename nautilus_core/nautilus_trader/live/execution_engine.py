@@ -1845,7 +1845,9 @@ class LiveExecutionEngine(ExecutionEngine):
 
         Request IDs remain tombstoned in insertion order until the bounded core-owned
         registry reaches capacity. The oldest tombstone is then evicted, making that
-        ID eligible for a new terminal request while bounding process memory.
+        ID eligible for a new terminal request while bounding process memory. This is
+        duplicate-suppression QoS only: unique request IDs, exact consumer correlation,
+        and monotonic generations remain the safety boundary.
         """
         self._log.debug(f"Received {command!r}")
         if command.request_id in self._position_readiness_terminal_tombstones:

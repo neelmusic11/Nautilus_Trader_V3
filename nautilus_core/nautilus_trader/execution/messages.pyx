@@ -604,7 +604,7 @@ cdef class GeneratePositionReadiness(ExecutionReportCommand):
     @staticmethod
     cdef GeneratePositionReadiness from_dict_c(dict values):
         Condition.not_none(values, "values")
-        if values.get("contract_version") != 1:
+        if type(values.get("contract_version")) is not int or values.get("contract_version") != 1:
             raise ValueError(
                 f"Unsupported position-readiness contract version: {values.get('contract_version')}",
             )

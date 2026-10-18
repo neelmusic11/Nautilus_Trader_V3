@@ -30,9 +30,8 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -188,6 +187,13 @@ class PgTradeWriter:
         trade_id: Optional[str] = None,
         # AL-P3-SCHEMA-001: NT ClientOrderId that opened the position
         opening_order_id: Optional[str] = None,
+        # Identity-repair scope. Legacy callers may omit these fields; such
+        # rows remain visible but are hard-blocked from repair eligibility.
+        account_id: Optional[str] = None,
+        declared_position_mode: Optional[str] = None,
+        position_mode_source: Optional[str] = None,
+        instrument_id: Optional[str] = None,
+        nt_strategy_id: Optional[str] = None,
     ) -> Optional[int]:
         """INSERT a new open row into live_trades. Returns PG row id or None.
 
@@ -238,49 +244,85 @@ class PgTradeWriter:
             stake_amount = float(qty) * float(entry_price)
 
         pg_id = None
+        complete_identity = (
+            declared_position_mode in {"HEDGING", "NETTING"}
+            and position_mode_source == "runner_config"
+            and all(
+            type(value) is str and bool(value.strip())
+            for value in (
+                nt_position_id,
+                opening_order_id,
+                account_id,
+                declared_position_mode,
+                position_mode_source,
+                instrument_id,
+                nt_strategy_id,
+            )
+            )
+        )
         try:
             with self._conn.cursor() as cur:
                 if nt_position_id:
-                    lock_key = f"{self._strategy_id}:{nt_position_id}"
-                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lock_key,))
-                    cur.execute(
-                        """
-                        SELECT id
-                        FROM live_trades
-                        WHERE strategy_id = %s
-                          AND nt_position_id = %s
-                          AND status = 'open'
-                        ORDER BY id DESC
-                        LIMIT 1
-                        """,
-                        (self._strategy_id, nt_position_id),
+                    lock_scope = (
+                        (
+                            self._strategy_id,
+                            self._venue,
+                            account_id,
+                            declared_position_mode,
+                            position_mode_source,
+                            instrument_id,
+                            nt_strategy_id,
+                            opening_order_id,
+                            nt_position_id,
+                        )
+                        if complete_identity
+                        else (
+                            self._strategy_id,
+                            self._venue,
+                            account_id,
+                            declared_position_mode,
+                            nt_position_id,
+                        )
                     )
-                    row = cur.fetchone()
-                    if row:
-                        if opening_order_id:
-                            cur.execute(
-                                """
-                                UPDATE live_trades
-                                   SET opening_order_id = COALESCE(
-                                           NULLIF(opening_order_id, ''),
-                                           %s
-                                       )
-                                 WHERE strategy_id = %s
-                                   AND nt_position_id = %s
-                                   AND status = 'open'
-                                   AND (
-                                       opening_order_id IS NULL
-                                       OR opening_order_id = ''
-                                   )
-                                """,
-                                (
-                                    opening_order_id,
-                                    self._strategy_id,
-                                    nt_position_id,
-                                ),
-                            )
-                        self._conn.commit()
-                        return row[0]
+                    lock_key = ":".join(
+                        str(value or "")
+                        for value in lock_scope
+                    )
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lock_key,))
+                    if complete_identity:
+                        cur.execute(
+                            """
+                            SELECT id
+                              FROM live_trades
+                             WHERE strategy_id = %s
+                               AND venue = %s
+                               AND account_id = %s
+                               AND declared_position_mode = %s
+                               AND position_mode_source = %s
+                               AND nt_position_id = %s
+                               AND opening_order_id = %s
+                               AND instrument_id = %s
+                               AND nt_strategy_id = %s
+                               AND status = 'open'
+                             ORDER BY id DESC
+                             LIMIT 1
+                            """,
+                            (
+                                self._strategy_id,
+                                self._venue,
+                                account_id,
+                                declared_position_mode,
+                                position_mode_source,
+                                nt_position_id,
+                                opening_order_id,
+                                instrument_id,
+                                nt_strategy_id,
+                            ),
+                        )
+                        row = cur.fetchone()
+                        if row:
+                            self._conn.commit()
+                            return row[0]
 
                 # SLBT §6.1 Phase 2.5: ON CONFLICT DO NOTHING + re-query
                 # gracefully handles the race against NUIBridgeActor.
@@ -306,14 +348,15 @@ class PgTradeWriter:
                          entry_price, qty, entry_ts, entry_ts_ns, status,
                          nt_position_id, direction, entry_tag, stake_amount,
                          reason, fee_pct, venue_order_id, trade_id,
-                         opening_order_id,
+                         opening_order_id, account_id, declared_position_mode,
+                         position_mode_source,
+                         instrument_id, nt_strategy_id,
                          entry_price_num, qty_num, stake_amount_num)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open',
                             %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
                             %s, %s, %s)
-                    ON CONFLICT (strategy_id, symbol, pos_dir)
-                        WHERE status = 'open'
-                    DO NOTHING
+                    ON CONFLICT DO NOTHING
                     RETURNING id
                     """,
                     (
@@ -323,6 +366,8 @@ class PgTradeWriter:
                         nt_position_id,
                         direction, entry_tag, stake_amount, reason, fee_pct,
                         venue_order_id, trade_id, opening_order_id,
+                        account_id, declared_position_mode, position_mode_source,
+                        instrument_id, nt_strategy_id,
                         # T-P2-03: NUMERIC(20,8) companions — same values, PG
                         # assignment-casts float→numeric(20,8) on insert.
                         entry_price, qty, stake_amount,
@@ -332,124 +377,77 @@ class PgTradeWriter:
                 if row:
                     pg_id = row[0]
                 else:
-                    # Conflict fired — bridge (or a sibling fill on a
-                    # weird race) inserted first. Re-query for the id AND
-                    # nt_position_id of the row PG kept, then reconcile.
-                    # Returning the row id blindly can hand the SDK caller
-                    # someone else's pid, which then makes later
-                    # log_trade_close UPDATE by SDK-pid match 0 rows. See
-                    # test_log_trade_open_race_recovery_* for the contract:
-                    #   - NULL pid + SDK has pid    → UPDATE pid to SDK's
-                    #   - both NULL                 → return id (no pid yet)
-                    #   - pid matches SDK's         → return id (no-op)
-                    #   - SDK pid None, existing pid populated → return id
-                    #     (legacy caller; row has a pid from another writer)
-                    #   - pid populated and differs → RECONCILE_NEEDED;
-                    #     return None so caller does not capture a
-                    #     mismatched trade_row_id.
-                    cur.execute(
-                        """
-                        SELECT id, nt_position_id
-                        FROM live_trades
-                        WHERE strategy_id = %s
-                          AND symbol = %s
-                          AND pos_dir = %s
-                          AND status = 'open'
-                        ORDER BY id DESC
-                        LIMIT 1
-                        """,
-                        (self._strategy_id, logical_symbol, pos_dir),
-                    )
+                    # A conflict never authorizes an identity mutation. Re-read
+                    # the winner using the exact complete identity, or the
+                    # explicit legacy quarantine scope when identity is absent.
+                    if complete_identity:
+                        cur.execute(
+                            """
+                            SELECT id
+                              FROM live_trades
+                             WHERE strategy_id = %s
+                               AND venue = %s
+                               AND account_id = %s
+                               AND declared_position_mode = %s
+                               AND position_mode_source = %s
+                               AND nt_position_id = %s
+                               AND opening_order_id = %s
+                               AND instrument_id = %s
+                               AND nt_strategy_id = %s
+                               AND status = 'open'
+                             ORDER BY id DESC
+                             LIMIT 1
+                            """,
+                            (
+                                self._strategy_id,
+                                self._venue,
+                                account_id,
+                                declared_position_mode,
+                                position_mode_source,
+                                nt_position_id,
+                                opening_order_id,
+                                instrument_id,
+                                nt_strategy_id,
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT id, nt_position_id
+                              FROM live_trades
+                             WHERE strategy_id = %s
+                               AND venue = %s
+                               AND account_id IS NOT DISTINCT FROM %s
+                               AND declared_position_mode IS NOT DISTINCT FROM %s
+                               AND symbol = %s
+                               AND pos_dir = %s
+                               AND status = 'open'
+                             ORDER BY id DESC
+                             LIMIT 1
+                            """,
+                            (
+                                self._strategy_id,
+                                self._venue,
+                                account_id,
+                                declared_position_mode,
+                                logical_symbol,
+                                pos_dir,
+                            ),
+                        )
                     existing = cur.fetchone()
                     if existing:
-                        existing_id, existing_pid = existing[0], existing[1]
-                        if existing_pid is None and nt_position_id:
-                            # NULL pid + SDK has pid → backfill the row's
-                            # pid before adopting it. Race-recovery UPDATE
-                            # must also gate `status = 'open'` so a row
-                            # that closed between SELECT and UPDATE is not
-                            # silently pid-poisoned (then mismatching the
-                            # close path later). Assign pg_id only AFTER
-                            # the UPDATE succeeds — if it raises, the outer
-                            # except rolls back and pg_id stays None so
-                            # the caller does not capture an unreconciled
-                            # row id. Additionally guard rowcount=0 so the
-                            # SDK does not return a closed row's id (the
-                            # row closed between SELECT and UPDATE — narrow
-                            # race window but possible under hard-stop hits
-                            # on tight spreads). See
-                            # test_log_trade_open_race_recovery_rowcount_zero_returns_none.
-                            cur.execute(
-                                """
-                                UPDATE live_trades
-                                   SET nt_position_id = %s
-                                 WHERE id = %s
-                                   AND status = 'open'
-                                """,
-                                (nt_position_id, existing_id),
-                            )
-                            if cur.rowcount == 0:
-                                log.warning(
-                                    f"[PG] log_trade_open({symbol}): race "
-                                    f"recovery UPDATE matched 0 rows — "
-                                    f"existing row id={existing_id} likely "
-                                    f"closed between SELECT and UPDATE. "
-                                    f"Returning None so caller does not "
-                                    f"capture a closed row's id"
-                                )
-                                pg_id = None
-                            else:
-                                pg_id = existing_id
-                                log.info(
-                                    f"[PG] log_trade_open({symbol}): race "
-                                    f"recovered via ON CONFLICT — adopted "
-                                    f"id={pg_id}, backfilled "
-                                    f"nt_position_id={nt_position_id!r}"
-                                )
-                        elif existing_pid is None and nt_position_id is None:
-                            # Both NULL — legacy non-pid caller, no prior
-                            # writer recorded a pid yet. Safe to adopt.
+                        existing_id = existing[0]
+                        existing_pid = nt_position_id if complete_identity else existing[1]
+                        if complete_identity or existing_pid == nt_position_id:
                             pg_id = existing_id
-                            log.info(
-                                f"[PG] log_trade_open({symbol}): race "
-                                f"recovered via ON CONFLICT — returning "
-                                f"existing id={pg_id} (both pids NULL)"
-                            )
-                        elif existing_pid == nt_position_id:
-                            # Pids match — idempotent retry or same-pid race.
-                            pg_id = existing_id
-                            log.info(
-                                f"[PG] log_trade_open({symbol}): race "
-                                f"recovered via ON CONFLICT — returning "
-                                f"existing id={pg_id} "
-                                f"(nt_position_id={existing_pid!r} matches)"
-                            )
-                        elif nt_position_id is None:
-                            # SDK caller has no pid; existing row has one
-                            # from another writer. Caller chain currently
-                            # discards the return (see record_open in
-                            # strategies/shared/trade_logging.py) so the
-                            # mismatch is observable only via this log.
-                            pg_id = existing_id
-                            log.info(
-                                f"[PG] log_trade_open({symbol}): race "
-                                f"recovered via ON CONFLICT — returning "
-                                f"existing id={pg_id}, existing row has "
-                                f"nt_position_id={existing_pid!r}; SDK "
-                                f"caller passed no pid (legacy path)"
-                            )
                         else:
-                            # Pids populated on both sides AND they differ.
-                            # Refuse to hand the caller a mismatched id.
                             log.warning(
                                 f"[PG] log_trade_open({symbol}): "
-                                f"RECONCILE_NEEDED — ON CONFLICT winner "
+                                f"RECONCILE_NEEDED — legacy conflict winner "
                                 f"id={existing_id} has "
                                 f"nt_position_id={existing_pid!r}, SDK "
                                 f"caller has nt_position_id="
-                                f"{nt_position_id!r}; returning None so "
-                                f"caller does not capture a mismatched "
-                                f"trade_row_id"
+                                f"{nt_position_id!r}; immutable identity was not changed"
                             )
                             pg_id = None
             self._conn.commit()
@@ -479,16 +477,21 @@ class PgTradeWriter:
         trade_id_close: Optional[str] = None,
         # AL-P3-SCHEMA-001: NT ClientOrderId that closed the position
         closing_order_id: Optional[str] = None,
+        # Exact immutable route. A close without every field is quarantined;
+        # symbol/time fallbacks are never identity authority.
+        account_id: Optional[str] = None,
+        declared_position_mode: Optional[str] = None,
+        position_mode_source: Optional[str] = None,
+        instrument_id: Optional[str] = None,
+        nt_strategy_id: Optional[str] = None,
+        opening_order_id: Optional[str] = None,
     ) -> None:
         """UPDATE the open live_trades row -> closed.
 
-        Matching strategy:
-          1. If ``nt_position_id`` supplied, try ID-match first
-             (unambiguous -- a strategy never reuses a PositionId).
-          2. If ID-match affects 0 rows (pre-migration NULL row), fall
-             back to the legacy ``(strategy_id, symbol, entry_ts)`` match
-             so those rows still drain on natural close.
-          3. If no ID supplied, go straight to legacy match.
+        The target must match the complete immutable runtime route. PositionIds
+        are adapter-scoped and may repeat across accounts or venues, while
+        symbol/time matches are not identity. Incomplete legacy rows therefore
+        remain open/quarantined for exact event projection or reviewed repair.
         """
         if not self.connected:
             return
@@ -505,6 +508,28 @@ class PgTradeWriter:
             )
             return
 
+        account_id = str(account_id or "").strip()
+        declared_position_mode = str(declared_position_mode or "").strip().upper()
+        position_mode_source = str(position_mode_source or "").strip()
+        instrument_id = str(instrument_id or "").strip()
+        nt_strategy_id = str(nt_strategy_id or "").strip()
+        nt_position_id = str(nt_position_id or "").strip()
+        opening_order_id = str(opening_order_id or "").strip() or None
+        if (
+            not nt_position_id
+            or not account_id
+            or declared_position_mode not in {"HEDGING", "NETTING"}
+            or position_mode_source != "runner_config"
+            or not instrument_id
+            or not nt_strategy_id
+        ):
+            log.warning(
+                "[PG] log_trade_close(%s): incomplete immutable route; "
+                "refusing symbol/time/PositionId-only close",
+                symbol,
+            )
+            return
+
         entry_ts = _ns_to_timestamptz(entry_time_ns)
         exit_ts  = _ns_to_timestamptz(exit_time_ns)
 
@@ -517,7 +542,6 @@ class PgTradeWriter:
 
         try:
             with self._conn.cursor() as cur:
-                rowcount = 0
                 _close_vals = (
                     exit_price, exit_ts, exit_time_ns, pnl_pct, pnl_abs,
                     hold_bars, hold_hours, exit_reason,
@@ -525,29 +549,32 @@ class PgTradeWriter:
                     # T-P2-03: NUMERIC(20,8) companions (exit_price_num, pnl_usdt_num)
                     exit_price, pnl_abs,
                 )
-                if nt_position_id:
-                    cur.execute(
-                        f"UPDATE live_trades SET {_CLOSE_SET} WHERE strategy_id = %s AND nt_position_id = %s AND status = 'open'",
-                        _close_vals + (self._strategy_id, nt_position_id),
-                    )
-                    rowcount = cur.rowcount or 0
-                if rowcount == 0:
-                    cur.execute(
-                        f"UPDATE live_trades SET {_CLOSE_SET} WHERE strategy_id = %s AND symbol = %s AND entry_ts = %s AND status = 'open'",
-                        _close_vals + (self._strategy_id, logical_symbol, entry_ts),
-                    )
-                    rowcount = cur.rowcount or 0
-                if rowcount == 0 and not nt_position_id:
-                    cur.execute(
-                        "SELECT COUNT(*) FROM live_trades WHERE strategy_id = %s AND symbol = %s AND status = 'open' AND nt_position_id IS NULL",
-                        (self._strategy_id, logical_symbol),
-                    )
-                    row = cur.fetchone()
-                    if row and int(row[0]) == 1:
-                        cur.execute(
-                            f"UPDATE live_trades SET {_CLOSE_SET} WHERE strategy_id = %s AND symbol = %s AND status = 'open' AND nt_position_id IS NULL",
-                            _close_vals + (self._strategy_id, logical_symbol),
+                cur.execute(
+                    f"""WITH exact_target AS (
+                            SELECT min(id) AS id
+                            FROM live_trades
+                            WHERE strategy_id = %s
+                              AND venue = %s
+                              AND account_id = %s
+                              AND declared_position_mode = %s
+                              AND position_mode_source = %s
+                              AND instrument_id = %s
+                              AND nt_strategy_id = %s
+                              AND nt_position_id = %s
+                              AND NULLIF(BTRIM(opening_order_id), '') IS NOT NULL
+                              AND (%s IS NULL OR opening_order_id = %s)
+                              AND status = 'open'
+                            HAVING count(*) = 1
                         )
+                        UPDATE live_trades SET {_CLOSE_SET}
+                        WHERE id = (SELECT id FROM exact_target)""",
+                    (
+                        self._strategy_id, self._venue, account_id,
+                        declared_position_mode, position_mode_source,
+                        instrument_id, nt_strategy_id, nt_position_id,
+                        opening_order_id, opening_order_id,
+                    ) + _close_vals,
+                )
             self._conn.commit()
         except Exception as exc:
             log.warning(f"[PG] log_trade_close({symbol}): {exc}")
@@ -560,18 +587,13 @@ class PgTradeWriter:
 
     def update_open_upnl(
         self,
-        updates: list[tuple[str, float, float, str, str]],
+        updates: list[Mapping[str, object]],
     ) -> None:
         """Batch-update open live_trades rows with current price + uPnL.
 
-        ``updates`` is a list of tuples:
-            (nt_position_id, current_price, upnl_usdt, symbol, side)
-
-        Primary match: (strategy_id, nt_position_id). Fallback: if the primary
-        affects 0 rows AND there is exactly one NULL-pid open row for
-        (strategy_id, symbol, side), backfill that row's nt_position_id and
-        update it. This drains pre-C9.7 rows on first heartbeat after restart
-        without spoofing duplicates.
+        Every update must carry the complete immutable runtime route. Legacy
+        tuples and incomplete mappings are rejected; telemetry is never
+        authority to select a same-PositionId row in another account/broker.
 
         Quantity is intentionally not updated here. `live_trades.qty` is
         venue/reconciliation owned; mark-to-market refresh only updates price
@@ -584,87 +606,77 @@ class PgTradeWriter:
         now_ts = datetime.now(timezone.utc)
         try:
             with self._conn.cursor() as cur:
-                for nt_pid, current_price, upnl_usdt, symbol, side in updates:
-                    if not nt_pid:
+                for update in updates:
+                    if not isinstance(update, Mapping):
                         continue
-                    # P7-D-1: SDK-boundary symbol normalisation so the
-                    # NULL-pid backfill SELECT/UPDATE matches the bare form
-                    # stored at open. Use distinct name `logical_symbol`
-                    # (per R1 F9) to avoid silently mutating loop-state
-                    # should the primary UPDATE later grow a symbol clause.
-                    logical_symbol = normalize_logical_symbol(symbol)
-                    if not logical_symbol:
-                        # Per R2-F4: warn loudly on first occurrence per
-                        # broken-symbol value, then suppress for the rest
-                        # of the writer's lifetime so we don't spam the
-                        # heartbeat log. Operators see the row stop
-                        # updating; this is their grep-target.
-                        key = repr(symbol)
-                        if key not in self._warned_empty_symbols:
-                            self._warned_empty_symbols.add(key)
-                            log.warning(
-                                f"[PG] update_open_upnl: row with "
-                                f"symbol={symbol!r} normalises to empty; "
-                                f"dropping every heartbeat for this row "
-                                f"until restart"
-                            )
+                    nt_pid = str(update.get("nt_position_id") or "").strip()
+                    account_id = str(update.get("account_id") or "").strip()
+                    position_mode = str(
+                        update.get("declared_position_mode") or "",
+                    ).strip().upper()
+                    position_mode_source = str(
+                        update.get("position_mode_source") or "",
+                    ).strip()
+                    instrument_id = str(update.get("instrument_id") or "").strip()
+                    nt_strategy_id = str(update.get("nt_strategy_id") or "").strip()
+                    opening_order_id = str(
+                        update.get("opening_order_id") or "",
+                    ).strip() or None
+                    if (
+                        not nt_pid
+                        or not account_id
+                        or position_mode not in {"HEDGING", "NETTING"}
+                        or position_mode_source != "runner_config"
+                        or not instrument_id
+                        or not nt_strategy_id
+                    ):
                         continue
-                    # Normalize caller's side to PG's order-side convention.
-                    s = (side or "").lower()
-                    pg_side = "buy" if s in ("long", "buy") else "sell"
-                    pos_dir = 1 if pg_side == "buy" else -1
+                    current_price = update.get("current_price")
+                    upnl_usdt = update.get("upnl_usdt")
                     cur.execute(
                         """
+                        WITH exact_target AS (
+                            SELECT min(id) AS id
+                            FROM live_trades
+                            WHERE strategy_id = %s
+                              AND venue = %s
+                              AND account_id = %s
+                              AND declared_position_mode = %s
+                              AND position_mode_source = %s
+                              AND instrument_id = %s
+                              AND nt_strategy_id = %s
+                              AND nt_position_id = %s
+                              AND NULLIF(BTRIM(opening_order_id), '') IS NOT NULL
+                              AND (%s IS NULL OR opening_order_id = %s)
+                              AND status = 'open'
+                            HAVING count(*) = 1
+                        )
                         UPDATE live_trades
                            SET current_price     = %s,
                                upnl_usdt         = %s,
                                current_price_num = %s,
                                upnl_usdt_num     = %s,
                                last_price_ts     = %s
-                         WHERE strategy_id    = %s
-                           AND nt_position_id = %s
-                           AND status         = 'open'
+                         WHERE id = (SELECT id FROM exact_target)
                         """,
                         # T-P2-03: current_price/upnl_usdt _num companions (float→numeric).
-                        (current_price, upnl_usdt, current_price, upnl_usdt, now_ts,
-                         self._strategy_id, nt_pid),
-                    )
-                    if cur.rowcount > 0:
-                        continue
-                    # Legacy NULL-pid backfill: only when there's exactly one
-                    # candidate row so we never spoof the wrong duplicate.
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM live_trades
-                         WHERE strategy_id    = %s
-                           AND symbol         = %s
-                           AND pos_dir        = %s
-                           AND status         = 'open'
-                           AND nt_position_id IS NULL
-                        """,
-                        (self._strategy_id, logical_symbol, pos_dir),
-                    )
-                    row = cur.fetchone()
-                    if not row or int(row[0]) != 1:
-                        continue
-                    cur.execute(
-                        """
-                        UPDATE live_trades
-                           SET nt_position_id    = %s,
-                               current_price     = %s,
-                               upnl_usdt         = %s,
-                               current_price_num = %s,
-                               upnl_usdt_num     = %s,
-                               last_price_ts     = %s
-                         WHERE strategy_id    = %s
-                           AND symbol         = %s
-                           AND pos_dir        = %s
-                           AND status         = 'open'
-                           AND nt_position_id IS NULL
-                        """,
-                        # T-P2-03: current_price/upnl_usdt _num companions.
-                        (nt_pid, current_price, upnl_usdt, current_price, upnl_usdt, now_ts,
-                         self._strategy_id, logical_symbol, pos_dir),
+                        (
+                            self._strategy_id,
+                            self._venue,
+                            account_id,
+                            position_mode,
+                            position_mode_source,
+                            instrument_id,
+                            nt_strategy_id,
+                            nt_pid,
+                            opening_order_id,
+                            opening_order_id,
+                            current_price,
+                            upnl_usdt,
+                            current_price,
+                            upnl_usdt,
+                            now_ts,
+                        ),
                     )
             self._conn.commit()
         except Exception as exc:
@@ -676,125 +688,85 @@ class PgTradeWriter:
 
     def ensure_open_row_completeness(
         self,
-        rows: list[tuple[str, str, str, float, float, float | None]],
+        rows: list[Mapping[str, object]],
     ) -> None:
         """Backfill critical open-row fields for live position truth.
 
-        Row tuple shape:
-            (nt_position_id, symbol, direction, entry_price, qty, upnl_usdt)
-
         Guarantees on matched rows:
-          - ``direction`` / ``side`` / ``pos_dir`` are normalized
+          - immutable identity fields are never rewritten
           - ``entry_price`` / ``entry_price_num`` follow the current cache aggregate
           - ``qty`` / ``qty_num`` follow the current cache aggregate
           - ``upnl_usdt`` / ``upnl_usdt_num`` are refreshed when caller provides a value
 
-        Matching strategy:
-          1) by ``(strategy_id, nt_position_id, status='open')``
-          2) fallback (legacy NULL-pid rows): exactly one open row for
-             ``(strategy_id, symbol, pos_dir, nt_position_id IS NULL)``
+        Matching requires the complete immutable route. Cache aggregation is
+        not identity authority and therefore never selects a legacy tuple,
+        incomplete row, or same-PositionId row in another broker account.
         """
         if not self.connected or not rows:
             return
         now_ts = datetime.now(timezone.utc)
         try:
             with self._conn.cursor() as cur:
-                for nt_pid, symbol, direction, entry_price, qty, upnl_usdt in rows:
-                    # P7-D-1: SDK-boundary normalisation. Was previously
-                    # half-baked at `.upper().strip()` only — which kept
-                    # the `-PERP`/`USDT` suffix and 1000-prefix intact, so
-                    # the legacy NULL-pid fallback SELECT could not match
-                    # bare-form rows written by log_trade_open.
-                    sym = normalize_logical_symbol(symbol)
-                    if not sym:
+                for row in rows:
+                    if not isinstance(row, Mapping):
                         continue
-                    d = str(direction or "").lower().strip()
-                    if d in ("buy", "long"):
-                        norm_dir = "long"
-                        pg_side = "buy"
-                        pos_dir = 1
-                    elif d in ("sell", "short"):
-                        norm_dir = "short"
-                        pg_side = "sell"
-                        pos_dir = -1
-                    else:
+                    nt_pid = str(row.get("nt_position_id") or "").strip()
+                    account_id = str(row.get("account_id") or "").strip()
+                    position_mode = str(
+                        row.get("declared_position_mode") or "",
+                    ).strip().upper()
+                    position_mode_source = str(
+                        row.get("position_mode_source") or "",
+                    ).strip()
+                    instrument_id = str(row.get("instrument_id") or "").strip()
+                    nt_strategy_id = str(row.get("nt_strategy_id") or "").strip()
+                    opening_order_id = str(
+                        row.get("opening_order_id") or "",
+                    ).strip() or None
+                    if (
+                        not nt_pid
+                        or not account_id
+                        or position_mode not in {"HEDGING", "NETTING"}
+                        or position_mode_source != "runner_config"
+                        or not instrument_id
+                        or not nt_strategy_id
+                    ):
                         continue
                     try:
-                        ep = float(entry_price)
+                        ep = float(row.get("entry_price") or 0.0)
                     except Exception:
                         ep = 0.0
                     try:
-                        q = abs(float(qty))
+                        q = abs(float(row.get("qty") or 0.0))
                     except Exception:
                         q = 0.0
                     upnl = None
-                    if upnl_usdt is not None:
+                    if row.get("upnl_usdt") is not None:
                         try:
-                            upnl = float(upnl_usdt)
+                            upnl = float(row.get("upnl_usdt"))
                         except Exception:
                             upnl = None
 
-                    if nt_pid:
-                        cur.execute(
-                            """
-                            UPDATE live_trades
-                               SET direction = COALESCE(NULLIF(direction, ''), %s),
-                                   side      = COALESCE(NULLIF(side, ''), %s),
-                                   pos_dir   = COALESCE(pos_dir, %s),
-                                   entry_price = CASE
-                                       WHEN %s > 0 THEN %s ELSE entry_price END,
-                                   entry_price_num = CASE
-                                       WHEN %s > 0 THEN %s ELSE entry_price_num END,
-                                   qty = CASE
-                                       WHEN %s > 0 THEN %s ELSE qty END,
-                                   qty_num = CASE
-                                       WHEN %s > 0 THEN %s ELSE qty_num END,
-                                   upnl_usdt = CASE
-                                       WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt END,
-                                   upnl_usdt_num = CASE
-                                       WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt_num END,
-                                   last_price_ts = %s
-                             WHERE strategy_id    = %s
-                               AND nt_position_id = %s
-                               AND status         = 'open'
-                            """,
-                            (
-                                norm_dir, pg_side, pos_dir,
-                                ep, ep,
-                                ep, ep,
-                                q, q,
-                                q, q,
-                                upnl, upnl,
-                                upnl, upnl,
-                                now_ts,
-                                self._strategy_id, nt_pid,
-                            ),
+                    cur.execute(
+                        """
+                        WITH exact_target AS (
+                            SELECT min(id) AS id
+                            FROM live_trades
+                            WHERE strategy_id = %s
+                              AND venue = %s
+                              AND account_id = %s
+                              AND declared_position_mode = %s
+                              AND position_mode_source = %s
+                              AND instrument_id = %s
+                              AND nt_strategy_id = %s
+                              AND nt_position_id = %s
+                              AND NULLIF(BTRIM(opening_order_id), '') IS NOT NULL
+                              AND (%s IS NULL OR opening_order_id = %s)
+                              AND status = 'open'
+                            HAVING count(*) = 1
                         )
-                        if cur.rowcount > 0:
-                            continue
-
-                    cur.execute(
-                        """
-                        SELECT COUNT(*) FROM live_trades
-                         WHERE strategy_id    = %s
-                           AND symbol         = %s
-                           AND pos_dir        = %s
-                           AND status         = 'open'
-                           AND nt_position_id IS NULL
-                        """,
-                        (self._strategy_id, sym, pos_dir),
-                    )
-                    row = cur.fetchone()
-                    if not row or int(row[0]) != 1:
-                        continue
-                    cur.execute(
-                        """
                         UPDATE live_trades
-                           SET nt_position_id = %s,
-                               direction = COALESCE(NULLIF(direction, ''), %s),
-                               side      = COALESCE(NULLIF(side, ''), %s),
-                               pos_dir   = COALESCE(pos_dir, %s),
-                               entry_price = CASE
+                           SET entry_price = CASE
                                    WHEN %s > 0 THEN %s ELSE entry_price END,
                                entry_price_num = CASE
                                    WHEN %s > 0 THEN %s ELSE entry_price_num END,
@@ -807,15 +779,19 @@ class PgTradeWriter:
                                upnl_usdt_num = CASE
                                    WHEN %s IS NOT NULL THEN %s ELSE upnl_usdt_num END,
                                last_price_ts = %s
-                         WHERE strategy_id    = %s
-                           AND symbol         = %s
-                           AND pos_dir        = %s
-                           AND status         = 'open'
-                           AND nt_position_id IS NULL
+                         WHERE id = (SELECT id FROM exact_target)
                         """,
                         (
-                            nt_pid or None,
-                            norm_dir, pg_side, pos_dir,
+                            self._strategy_id,
+                            self._venue,
+                            account_id,
+                            position_mode,
+                            position_mode_source,
+                            instrument_id,
+                            nt_strategy_id,
+                            nt_pid,
+                            opening_order_id,
+                            opening_order_id,
                             ep, ep,
                             ep, ep,
                             q, q,
@@ -823,7 +799,6 @@ class PgTradeWriter:
                             upnl, upnl,
                             upnl, upnl,
                             now_ts,
-                            self._strategy_id, sym, pos_dir,
                         ),
                     )
             self._conn.commit()
