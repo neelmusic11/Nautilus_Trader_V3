@@ -86,8 +86,9 @@ true at detection *and again inside the commit transaction*:
 3. Instrument and direction match exactly after canonical normalization.
 4. Both sides carry the same immutable opening client-order or venue-order
    provenance; the owner strategy marker is also valid for that strategy.
-5. Quantity and entry price agree within explicit, conservative configuration
-   tolerances.
+5. Quantity and entry price agree exactly for this release boundary. A future
+   non-zero tolerance requires an explicit, conservative policy persisted and
+   enforced by the database across observation, eligibility, intent, and apply.
 6. Native venue/cache evidence is fresh and no sibling strategy owns a
    conflicting candidate in the same venue/account/mode scope.
 7. Neither the locked journal row nor the freshly re-read native/cache/venue
@@ -114,9 +115,11 @@ or stale native truth; non-unique cache or journal identity; missing or
 conflicting immutable opening-order provenance; strategy, venue, account, or
 position-mode disagreement; and a changed candidate revision/evidence hash.
 An operator may approve only a candidate with one proven owner and fresh,
-scope-correct evidence where automation was blocked by a documented soft
-condition, initially quantity/entry-price tolerance (for example a partial
-fill). Manual confirmation never overrides an ownership or freshness blocker.
+scope-correct evidence where automation was blocked solely because automatic
+enqueue is disabled. Quantity or entry-price disagreement is a hard blocker
+until a separately reviewed database-enforced tolerance policy exists. Manual
+confirmation never overrides an ownership, freshness, quantity, or price
+blocker.
 
 The operator repair action takes the ledger ID and displayed candidate version,
 not free-form symbols or IDs. The bridge reloads the current cache, venue

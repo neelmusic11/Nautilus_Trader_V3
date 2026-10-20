@@ -8,8 +8,9 @@
 ## Required Controls
 
 - Repair must require immutable evidence: strategy ownership marker plus a matching
-  opening client/venue order identity, and matching instrument, direction, quantity,
-  and entry-price tolerance.
+  opening client/venue order identity, and exactly matching instrument, direction,
+  quantity, and entry price. Non-zero tolerance is deferred until the database can
+  persist and enforce a separately reviewed policy.
 - A repair must be one position at a time, previewed, explicitly confirmed, atomic,
   idempotent, and fully audited with before/after snapshots.
 - Ambiguous, missing, stale, or conflicting evidence must be read-only and escalated.
