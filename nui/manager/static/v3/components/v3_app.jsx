@@ -2595,6 +2595,8 @@ function HealthPage({onAction}){
       ))}
     </div>
 
+    <V3.IdentityRepairPanel onAction={onAction}/>
+
     <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
       <span>Manual recovery <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{strategyTargets.length} strategy target{strategyTargets.length===1?"":"s"} validated by backend</span></span>
       {recoveryBusy && <span className="chip warn" style={{fontSize:10}}>RECOVERY RUNNING</span>}
@@ -3198,6 +3200,14 @@ function _dispatchAction(action) {
     }
     if (action._orphanAction === "purge" && Array.isArray(action._orphanIds)) {
       return NTBus.purgeOrphans(action._orphanIds);
+    }
+
+    // ── Identity repair: queue fresh proof only; never present as repaired ──
+    if (title === "queue identity repair") {
+      return NTBus.queueIdentityRepair(
+        action._identityRepairId,
+        action._identityRepairVersion
+      );
     }
 
     // ── Manual recovery controls (Health page) ───────────────────────────

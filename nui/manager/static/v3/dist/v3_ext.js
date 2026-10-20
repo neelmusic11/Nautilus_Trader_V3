@@ -1375,6 +1375,220 @@
     );
   }
 
+  // ===== Task 19 · Reconciliation identity repair (Health page) =====
+  const IDENTITY_REPAIR_REQUIRED_CHECKS = Object.freeze([
+  "native_readiness",
+  "identity_mismatch",
+  "position_mode_matches",
+  "position_mode_source",
+  "opening_order_matches",
+  "direction_matches",
+  "quantity_matches",
+  "entry_price_matches",
+  "no_conflicting_candidate",
+  "freshness_validated_at_observation"]
+  );
+  const IDENTITY_REPAIR_REQUIRED_SCOPE = Object.freeze([
+  "manager_strategy_id",
+  "nt_strategy_id",
+  "venue",
+  "account_id",
+  "position_mode",
+  "journal_position_mode_source",
+  "readiness_client_id",
+  "instrument_id",
+  "journal_cache_position_id",
+  "cache_position_id",
+  "reported_position_id",
+  "opening_client_order_id",
+  "direction"]
+  );
+  function identityRepairEvidenceReady(row, detail) {
+    if (!row || !detail || !detail.repair ||
+    detail.repair.repair_id !== row.repair_id ||
+    detail.repair.candidate_version !== row.candidate_version) return false;
+    if (row.command_eligible !== true || detail.repair.command_eligible !== true) return false;
+    for (const key of IDENTITY_REPAIR_REQUIRED_SCOPE) {
+      const detailValue = detail.repair[key];
+      if (typeof detailValue !== "string" || !detailValue || detailValue.trim() !== detailValue ||
+      detailValue !== row[key]) return false;
+    }
+    if (detail.repair.journal_position_mode_source !== "runner_config" ||
+    !["HEDGING", "NETTING"].includes(detail.repair.position_mode) ||
+    !["LONG", "SHORT"].includes(detail.repair.direction) ||
+    detail.repair.cache_position_id !== detail.repair.reported_position_id ||
+    detail.repair.journal_cache_position_id === detail.repair.cache_position_id) return false;
+    const checks = detail.repair.evidence_checks;
+    if (!checks || typeof checks !== "object" || Array.isArray(checks)) return false;
+    const keys = Object.keys(checks);
+    return keys.length === IDENTITY_REPAIR_REQUIRED_CHECKS.length &&
+    IDENTITY_REPAIR_REQUIRED_CHECKS.every((key) =>
+    Object.prototype.hasOwnProperty.call(checks, key) && checks[key] === true
+    );
+  }
+  function IdentityRepairPanel({ onAction }) {
+    const store = NTStore.identityRepairs || {};
+    const rows = Array.isArray(store.rows) ? store.rows : [];
+    const [selected, setSelected] = useState(null);
+    const selectedId = selected ? selected.repairId : null;
+    const selectedVersion = selected ? selected.candidateVersion : null;
+    const revokeDetail = () => {
+      if (window.NTBus && NTBus.revokeIdentityRepairDetail) {
+        NTBus.revokeIdentityRepairDetail();
+      }
+    };
+    const detail = store.detail && store.detail.repair &&
+    store.detail.repair.repair_id === selectedId &&
+    store.detail.repair.candidate_version === selectedVersion ? store.detail : null;
+    const stateLabel = (row) => {
+      if (row.automated_decision === "hard_block" || row.scope_complete === false) return "Hard blocked";
+      if (row.command_status === "pending" || row.command_status === "processing") return "Fresh proof queued";
+      if (row.lifecycle_state === "repairing") return "Fresh proof queued";
+      if (row.verification_state === "manual_review_required") return "Manual review required";
+      if (row.lifecycle_state === "pending_verification") return "Pending verification";
+      if (row.lifecycle_state === "verification_failed") return "Verification failed";
+      if (row.lifecycle_state === "operator_repaired") return "Operator repaired";
+      if (row.lifecycle_state === "auto_repaired") return "Auto repaired";
+      return row.command_eligible ? "Needs decision" : String(row.lifecycle_state || "Unavailable");
+    };
+    const stateTone = (label) => {
+      if (label === "Operator repaired" || label === "Auto repaired") return "pos";
+      if (label === "Hard blocked" || label === "Verification failed") return "neg";
+      return "warn";
+    };
+    useEffect(() => () => revokeDetail(), []);
+    useEffect(() => {
+      if (selectedId === null) return;
+      const row = rows.find((item) => item.repair_id === selectedId);
+      if (!row) {
+        revokeDetail();
+        setSelected(null);
+        return;
+      }
+      if (row.candidate_version !== selectedVersion) {
+        setSelected({ repairId: row.repair_id, candidateVersion: row.candidate_version });
+        if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
+          NTBus.fetchIdentityRepairDetail(row.repair_id, row.candidate_version).catch(function (e) {
+            NTBus.toast("Identity repair detail", e && e.message || "Unavailable", "neg");
+          });
+        }
+      }
+    }, [rows, selectedId, selectedVersion]);
+    const review = (row) => {
+      const same = selectedId === row.repair_id && selectedVersion === row.candidate_version;
+      if (same) {
+        revokeDetail();
+        setSelected(null);
+        return;
+      }
+      setSelected({ repairId: row.repair_id, candidateVersion: row.candidate_version });
+      if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
+        NTBus.fetchIdentityRepairDetail(row.repair_id, row.candidate_version).catch(function (e) {
+          NTBus.toast("Identity repair detail", e && e.message || "Unavailable", "neg");
+        });
+      }
+    };
+
+    return (/*#__PURE__*/
+      React.createElement("section", { "data-testid": "identity-repair-panel", style: { marginTop: 18 } }, /*#__PURE__*/
+      React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } }, /*#__PURE__*/
+      React.createElement("span", null, "Position identity repair ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, "exact account \xB7 mode \xB7 instrument \xB7 opening order")), /*#__PURE__*/
+      React.createElement("span", { className: "chip " + (store.autoEnqueueEnabled ? "neg" : "pos"), style: { fontSize: 9 } },
+      store.autoEnqueueEnabled ? "AUTO ENQUEUE ON · RELEASE BLOCKED" : "AUTO ENQUEUE OFF"
+      )
+      ),
+
+      store.loading && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "16px 14px", border: "1px solid var(--line)" } }, "Loading identity-repair candidates\u2026"),
+      store.available === false && /*#__PURE__*/React.createElement("div", { role: "alert", style: { padding: "14px", border: "1px solid var(--warn)", background: "var(--bg-2)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 600 } }, "Identity-repair capability unavailable"), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 4 } }, "No repair action is possible. Check the dedicated manager secret, role, and migration before retrying.")
+      ),
+      store.available === true && rows.length === 0 && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "16px 14px", border: "1px solid var(--line)" } }, "No identity mismatches need review."),
+
+      store.available === true && rows.length > 0 && /*#__PURE__*/React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflowX: "auto" } }, /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl", style: { fontSize: 11 } }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Scope"), /*#__PURE__*/React.createElement("th", null, "Journal \u2192 native identity"), /*#__PURE__*/React.createElement("th", null, "Evidence"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Operator action"))), /*#__PURE__*/
+      React.createElement("tbody", null,
+      rows.map((row) => {
+        const label = stateLabel(row);
+        const reasons = Array.isArray(row.decision_reason_codes) ? row.decision_reason_codes : [];
+        const open = selectedId === row.repair_id && selectedVersion === row.candidate_version;
+        const evidenceReady = identityRepairEvidenceReady(row, detail);
+        return /*#__PURE__*/React.createElement(React.Fragment, { key: row.repair_id }, /*#__PURE__*/
+        React.createElement("tr", { "data-testid": "identity-repair-row-" + row.repair_id }, /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/
+        React.createElement("div", { style: { fontWeight: 600 } }, row.manager_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, [row.venue, row.account_id, row.position_mode].filter(Boolean).join(" · ")), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, row.instrument_id || "—", " \xB7 ", row.direction || "—")
+        ), /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontSize: 10 } }, /*#__PURE__*/
+        React.createElement("div", null, row.journal_cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { style: { color: "var(--accent)" } }, "\u2192 ", row.reported_position_id || row.cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "dim" }, "opening ", row.opening_client_order_id || "—")
+        ), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/
+        React.createElement("div", null, "version ", /*#__PURE__*/React.createElement("span", { className: "mono" }, row.candidate_version), " \xB7 seen ", row.occurrence_count || 1, "\xD7"), /*#__PURE__*/
+        React.createElement("div", { className: "dim" }, "qty ", row.cache_quantity || "—", " / ", row.reported_quantity || "—"), /*#__PURE__*/
+        React.createElement("div", { style: { display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 } },
+        reasons.map((reason) => /*#__PURE__*/React.createElement("span", { key: reason, className: "chip info", style: { fontSize: 8 } }, String(reason).replaceAll("_", " ")))
+        )
+        ), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stateTone(label), style: { fontSize: 9 } }, label)), /*#__PURE__*/
+        React.createElement("td", { className: "r" }, /*#__PURE__*/
+        React.createElement("div", { style: { display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" } }, /*#__PURE__*/
+        React.createElement("button", { className: "ibtn", onClick: () => review(row) }, open ? "Hide" : "Review"), /*#__PURE__*/
+        React.createElement("button", { "data-testid": "identity-repair-confirm", className: "ibtn warn",
+          disabled: !row.command_eligible || store.autoEnqueueEnabled || !evidenceReady,
+          onClick: () => onAction({
+            title: "Queue identity repair",
+            scope: "Repair #" + row.repair_id + " · candidate version " + row.candidate_version,
+            severity: "high",
+            description: "Approve this displayed candidate version and queue a fresh Core readiness proof. The database will still reject stale or changed ownership evidence.",
+            effects: ["Record authenticated operator approval", "Queue one idempotent command for candidate version " + row.candidate_version, "Acquire fresh raw-native proof", "Commit only by database compare-and-swap", "Run separate post-commit verification", "This does not mark the position repaired"],
+            confirmWord: "REPAIR " + row.repair_id,
+            confirmLabel: "Queue fresh proof",
+            _identityRepairId: row.repair_id,
+            _identityRepairVersion: row.candidate_version
+          }) }, "Queue fresh proof")
+        )
+        )
+        ),
+        open && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "5", style: { background: "var(--bg-3)", padding: 12 } },
+        !detail && /*#__PURE__*/React.createElement("span", { className: "dim" }, "Loading exact evidence and audit timeline\u2026"),
+        detail && /*#__PURE__*/React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(260px,1fr) minmax(260px,1fr)", gap: 14 } }, /*#__PURE__*/
+        React.createElement("div", null, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "immutable identity"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "manager StrategyId ", detail.repair.manager_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "NT StrategyId ", detail.repair.nt_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "mode source ", detail.repair.journal_position_mode_source || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10, marginTop: 4 } }, "journal PositionId ", detail.repair.journal_cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "current cache PositionId ", detail.repair.cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10, marginBottom: 10 } }, "native reported PositionId ", detail.repair.reported_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "cache / native / journal"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "qty ", detail.repair.cache_quantity || "—", " / ", detail.repair.reported_quantity || "—", " / ", detail.repair.journal_quantity || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "entry price ", detail.repair.cache_entry_price || "—", " / ", detail.repair.reported_entry_price || "—", " / ", detail.repair.journal_entry_price || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10, marginTop: 4 } }, "native observed ", detail.repair.reported_observed_at || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, "receipt accepted ", detail.repair.readiness_evidence_received_at || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10, marginBottom: 10 } }, "fresh when recorded ", (detail.repair.evidence_checks || {}).freshness_validated_at_observation ? "pass" : "fail", " \xB7 journal revision ", detail.repair.journal_identity_revision || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "Evidence checks"),
+        Object.entries(detail.repair.evidence_checks || {}).map(([key, value]) => /*#__PURE__*/React.createElement("div", { key: key, style: { display: "flex", justifyContent: "space-between", gap: 12, borderBottom: "1px solid var(--line)", padding: "3px 0" } }, /*#__PURE__*/React.createElement("span", null, key.replaceAll("_", " ")), /*#__PURE__*/React.createElement("span", { className: value ? "pos" : "neg" }, value ? "pass" : "fail")))
+        ), /*#__PURE__*/
+        React.createElement("div", null, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "Audit timeline"),
+        (detail.audit || []).slice(0, 8).map((event) => /*#__PURE__*/React.createElement("div", { key: event.audit_id, style: { borderBottom: "1px solid var(--line)", padding: "4px 0" } }, /*#__PURE__*/React.createElement("span", { className: "mono" }, event.event_type), /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", event.actor || "system", " \xB7 v", event.candidate_version || "—"))),
+        (!detail.audit || detail.audit.length === 0) && /*#__PURE__*/React.createElement("span", { className: "dim" }, "No audit events.")
+        )
+        )
+        ))
+        );
+      })
+      )
+      )
+      )
+      ));
+
+  }
+
   // ===== P2-5 · Runbooks page (Logs & Reports → Runbooks sub-tab) =====
   function RunbooksPage() {
     const [open, setOpen] = useState(null); // expanded RB code
@@ -1425,7 +1639,7 @@
   window.V3 = {
     SSEDot, CompStatesChips, SystemStatus,
     PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
-    DataPipelineSection, ReconPanel, OrphanPanel,
+    DataPipelineSection, ReconPanel, OrphanPanel, IdentityRepairPanel,
     RunbooksPage,
     BellPopover, SessionChip,
     AuditLog, PositionsReport, AccountReport,

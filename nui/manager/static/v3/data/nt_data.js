@@ -131,6 +131,10 @@ window.NTStore = {
   // ── Operator controls ─────────────────────────────────────────────────
   manager: { killSwitch: false, staleHeartbeats: [] },
   recovery: { actions: [], targets: [], activeOp: null, lastOps: [] },
+  identityRepairs: {
+    available: null, loading: true, error: "", autoEnqueueEnabled: false,
+    total: 0, rows: [], detail: null,
+  },
 
   // ── Session + metadata ────────────────────────────────────────────────
   session: {
@@ -262,6 +266,9 @@ window.NTStore = {
   // ─── Login state + access token ───────────────────────────────────────────
   var _accessToken = null;
   var _refreshToken = null;
+  var _identityRepairDetailSeq = 0;
+  var _identityRepairDetailOwner = null;
+  var _identityRepairListSeq = 0;
   // DP-10: monotonic counter; each fetchEquity call increments before fetch,
   // and only commits if the counter hasn't advanced by the time the response
   // arrives (drops stale responses from slow range switches).
@@ -1225,6 +1232,20 @@ window.NTStore = {
       .catch(function (e) { console.warn("[NTData] market-ticker:", e.message); });
   }
 
+  function _identityRepairDetailIsOwned(owner) {
+    return !!owner && _identityRepairDetailOwner === owner &&
+      owner.epoch === _identityRepairDetailSeq;
+  }
+
+  function _revokeIdentityRepairDetail(notify) {
+    _identityRepairDetailSeq += 1;
+    _identityRepairDetailOwner = null;
+    if (window.NTStore && window.NTStore.identityRepairs) {
+      window.NTStore.identityRepairs.detail = null;
+    }
+    if (notify !== false && window._ntForceUpdate) window._ntForceUpdate();
+  }
+
   // ─── NTBus: command + lifecycle helpers for components ────────────────────
   // This is what action buttons call. Every write operation goes through here.
   window.NTBus = {
@@ -1449,6 +1470,60 @@ window.NTStore = {
 
     refreshData: function () { return fetchAllData(); },
     refreshMarketTicker: function () { return fetchMarketTicker(); },
+
+    revokeIdentityRepairDetail: function () {
+      _revokeIdentityRepairDetail(true);
+    },
+
+    fetchIdentityRepairDetail: function (repairId, candidateVersion) {
+      var owner = {
+        repairId: repairId,
+        candidateVersion: candidateVersion,
+        epoch: ++_identityRepairDetailSeq,
+      };
+      _identityRepairDetailOwner = owner;
+      if (window.NTStore && window.NTStore.identityRepairs) {
+        window.NTStore.identityRepairs.detail = null;
+      }
+      if (window._ntForceUpdate) window._ntForceUpdate();
+      return apiFetch("/api/v1/identity-repairs/" + encodeURIComponent(repairId))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!_identityRepairDetailIsOwned(owner) ||
+              !d || !d.repair ||
+              d.repair.repair_id !== owner.repairId ||
+              d.repair.candidate_version !== owner.candidateVersion) {
+            return null;
+          }
+          window.NTStore.identityRepairs.detail = d || null;
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d;
+        })
+        .catch(function (error) {
+          if (!_identityRepairDetailIsOwned(owner)) return null;
+          throw error;
+        });
+    },
+
+    queueIdentityRepair: function (repairId, candidateVersion) {
+      return apiFetch("/api/v1/identity-repairs/commands", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          repair_id: repairId,
+          expected_candidate_version: candidateVersion,
+        }),
+      }).then(function (r) { return r.json(); })
+        .then(function (d) {
+          _toast(
+            "Identity repair queued",
+            "Fresh venue proof and post-commit verification are still required.",
+            "warn",
+            9000
+          );
+          return fetchAllData().then(function () { return d; });
+        });
+    },
 
     fetchPortfolioPnl: function (range, period) {
       range = range || "All";
@@ -1931,6 +2006,7 @@ window.NTStore = {
 
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
+    var identityRepairListSeq = ++_identityRepairListSeq;
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
         .then(_applyPortfolio)
@@ -1943,6 +2019,47 @@ window.NTStore = {
       apiFetch("/api/v1/admin/health").then(function (r) { return r.json(); })
         .then(function (d) { NTData._adminHealth = d; window.NTStore.systemHealth = _transformSystemHealth(d); })
         .catch(function (e) { console.warn("[NTData] admin/health:", e.message); }),
+
+      apiFetch("/api/v1/identity-repairs?limit=50&offset=0").then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (identityRepairListSeq !== _identityRepairListSeq) return;
+          var nextRows = d && Array.isArray(d.repairs) ? d.repairs : [];
+          if (_identityRepairDetailOwner && !nextRows.some(function (row) {
+            return row.repair_id === _identityRepairDetailOwner.repairId &&
+                   row.candidate_version === _identityRepairDetailOwner.candidateVersion;
+          })) {
+            _revokeIdentityRepairDetail(false);
+          }
+          var previousDetail = window.NTStore.identityRepairs.detail;
+          var detailRepair = previousDetail && previousDetail.repair;
+          var keepDetail = detailRepair && nextRows.some(function (row) {
+            return row.repair_id === detailRepair.repair_id &&
+                   row.candidate_version === detailRepair.candidate_version;
+          });
+          window.NTStore.identityRepairs = {
+            available: true,
+            loading: false,
+            error: "",
+            autoEnqueueEnabled: d && d.auto_enqueue_enabled === true,
+            total: d && Number.isInteger(d.total) ? d.total : 0,
+            rows: nextRows,
+            detail: keepDetail ? previousDetail : null,
+          };
+        })
+        .catch(function (e) {
+          if (identityRepairListSeq !== _identityRepairListSeq) return;
+          _revokeIdentityRepairDetail(false);
+          window.NTStore.identityRepairs = {
+            available: false,
+            loading: false,
+            error: (e && e.message) || "unavailable",
+            autoEnqueueEnabled: false,
+            total: 0,
+            rows: [],
+            detail: null,
+          };
+          console.warn("[NTData] identity-repairs:", e.message);
+        }),
 
       apiFetch("/api/v1/audit?limit=100").then(function (r) { return r.json(); })
         .then(function (d) { window.NTStore.audit = _transformAudit(d); })
