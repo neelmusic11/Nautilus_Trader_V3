@@ -47,6 +47,46 @@ def _repair_command_claim_function_sql() -> str:
     return function.group(1)
 
 
+def _task18_retention_override_sql() -> str:
+    function = re.search(
+        r"CREATE OR REPLACE FUNCTION prune_operational_logs\("
+        r"([\s\S]+?)\n\$identity_repair_retention\$;",
+        _sql(),
+    )
+    assert function, "Task 18 retention override missing"
+    return function.group(1)
+
+
+def _verification_claim_function_sql() -> str:
+    match = re.search(
+        r"CREATE OR REPLACE FUNCTION claim_reconciliation_identity_repair_verification\("
+        r"[\s\S]+?\n\$\$;",
+        _sql(),
+    )
+    assert match, "Task 18 verification claim function missing"
+    return match.group(0)
+
+
+def _verification_finalize_function_sql() -> str:
+    match = re.search(
+        r"CREATE OR REPLACE FUNCTION finalize_reconciliation_identity_repair_verification\("
+        r"[\s\S]+?\n\$\$;",
+        _sql(),
+    )
+    assert match, "Task 18 verification finalizer missing"
+    return match.group(0)
+
+
+def _identity_repair_recovery_function_sql() -> str:
+    match = re.search(
+        r"CREATE OR REPLACE FUNCTION recover_reconciliation_identity_repair_command\("
+        r"[\s\S]+?\n\$\$;",
+        _sql(),
+    )
+    assert match, "Task 18 command recovery function missing"
+    return match.group(0)
+
+
 def test_candidate_ledger_has_a_single_nonterminal_scoped_owner_key() -> None:
     sql = _sql()
     assert "CREATE TABLE IF NOT EXISTS reconciliation_identity_repairs" in sql
@@ -592,7 +632,47 @@ def test_candidate_insert_starts_only_at_detected_and_hard_blocks_cannot_repair(
     assert "candidate.automated_decision = 'hard_block'" in function
     assert "hard-blocked reconciliation identity repair cannot be applied" in function
     assert "candidate.automated_decision <> 'auto_repair'" in function
-    assert "operator_approved_soft_block" in function
+    assert "approval.event_type = 'operator_repair_approved'" in function
+    assert "approval.candidate_version = candidate.candidate_version" in function
+
+
+def test_observation_reason_arrays_append_scalars_without_array_literal_coercion() -> None:
+    function = _observation_function_sql()
+    assert "reasons := reasons || '" not in function
+    for reason in (
+        "position_mode_conflict",
+        "position_mode_provenance_conflict",
+        "opening_order_conflict",
+        "quantity_conflict",
+        "entry_price_conflict",
+    ):
+        assert f"reasons := array_append(reasons, '{reason}')" in function
+
+
+def test_quantity_and_entry_price_mismatches_fail_closed_without_threshold_policy() -> None:
+    sql = _sql()
+    function = _observation_function_sql()
+    assert "quantity_tolerance_review" not in sql
+    assert "entry_price_tolerance_review" not in sql
+    mismatch = function.index(
+        "ELSIF NOT (checks->>'quantity_matches')::BOOLEAN"
+    )
+    hard_block = function.index("decision := 'hard_block'", mismatch)
+    exact_only = function.index("reasons := ARRAY['automatic_enqueue_disabled']", hard_block)
+    assert mismatch < hard_block < exact_only
+
+
+def test_observation_persists_successful_freshness_validation_in_evidence_checks() -> None:
+    function = _observation_function_sql()
+    temporal_validation = function.index(
+        "malformed reconciliation identity-repair readiness receipt"
+    )
+    stored_check = function.index(
+        "'freshness_validated_at_observation', TRUE",
+        temporal_validation,
+    )
+    upsert = function.index("INSERT INTO reconciliation_identity_repairs", stored_check)
+    assert temporal_validation < stored_check < upsert
 
 
 def test_dedicated_repair_function_performs_only_exact_one_column_identity_cas() -> None:
@@ -700,6 +780,187 @@ def test_repair_command_claim_bounds_executor_lease_to_five_minutes() -> None:
     ), "executor claim boundary must cap leases at five minutes"
 
 
+def test_task18_retention_preserves_nonterminal_verification_work() -> None:
+    function = _task18_retention_override_sql()
+    assert "DELETE FROM nui_commands" in function
+    assert "lower(command) <> 'rebind_position_identity'" in function
+    assert "identity_repair_verification_state IN (" in function
+    for state in ("'pending'", "'claimed'", "'manual_review_required'"):
+        assert state in function
+    assert "identity_repair_verification_state IN ('verified', 'failed')" in function
+    rollback = ROLLBACK.read_text()
+    assert "Task 18 rollback restores the migration-42 retention contract" in rollback
+
+
+def test_task18_command_verification_state_is_separate_and_owner_protected() -> None:
+    sql = _sql()
+    for column in (
+        "identity_repair_verification_state",
+        "identity_repair_verification_lease_id",
+        "identity_repair_verification_lease_expires_ts",
+        "identity_repair_verification_attempts",
+        "identity_repair_verification_next_attempt_ts",
+        "identity_repair_verification_last_error",
+    ):
+        assert f"ADD COLUMN IF NOT EXISTS {column}" in sql
+    assert "chk_nui_commands_identity_repair_verification_state" in sql
+    assert "identity_repair_verification_state IS NULL" in sql
+    assert "identity_repair_verification_state IS NOT NULL" in sql
+    assert "identity_repair_verification_attempts IS NOT NULL" in sql
+    assert "identity_repair_verification_next_attempt_ts IS NOT NULL" in sql
+    assert "identity_repair_verification_next_attempt_ts IS NULL" in sql
+    assert "OLD.identity_repair_verification_state IS DISTINCT FROM NEW.identity_repair_verification_state" in sql
+
+
+def test_apply_initializes_durable_verification_without_reusing_execution_lease() -> None:
+    function = _repair_apply_function_sql()
+    completion = function.split("UPDATE nui_commands", 1)[1]
+    assert "identity_repair_verification_state = 'pending'" in completion
+    assert "identity_repair_verification_attempts = 0" in completion
+    assert "identity_repair_verification_next_attempt_ts = repair_now_epoch" in completion
+    assert "identity_repair_verification_lease_id = NULL" in completion
+    assert "identity_repair_verification_lease_expires_ts = NULL" in completion
+
+
+def test_verification_claim_is_exact_id_executor_only_and_scope_first() -> None:
+    sql = _sql()
+    function = _verification_claim_function_sql()
+    assert "SECURITY DEFINER" in function
+    assert "SET search_path = pg_catalog, public" in function
+    assert "p_command_id BIGINT" in function
+    assert "p_lease_seconds <= 300" in function
+    scope = function.index("PERFORM lock_reconciliation_identity_repair_scope(")
+    candidate = function.index("SELECT * INTO candidate")
+    command = function.index("SELECT * INTO verification_command")
+    journal = function.index("SELECT * INTO journal")
+    assert scope < candidate < command < journal
+    assert "identity_repair_verification_attempts < 5" in function
+    assert "identity_repair_verification_next_attempt_ts > claim_epoch" in function
+    assert "identity_repair_verification_attempts = identity_repair_verification_attempts + 1" in function
+    assert "WHEN 5 THEN p_lease_seconds" in function
+    assert "GRANT EXECUTE ON FUNCTION claim_reconciliation_identity_repair_verification(" in sql
+    assert "TO identity_repair_executor" in sql
+
+
+def test_verification_finalizer_owns_backoff_truth_table_and_terminal_states() -> None:
+    sql = _sql()
+    function = _verification_finalize_function_sql()
+    assert "SECURITY DEFINER" in function
+    assert "p_outcome NOT IN ('verified', 'failed', 'unproven')" in function
+    assert "identity_repair_verification_lease_id = p_lease_id" in function
+    assert "identity_repair_verification_attempts = p_verification_attempt" in function
+    assert "identity_repair_verification_lease_expires_ts > finalize_epoch" in function
+    assert "jsonb_array_length(p_readiness_receipt->'same_side_report_ids') <> 1" in function
+    assert "p_readiness_receipt->>'committed_position_id'" in function
+    for delay in (120, 300, 600, 900):
+        assert str(delay) in function
+    for state in ("operator_repaired", "auto_repaired", "verification_failed"):
+        assert state in function
+    assert "manual_review_required" in function
+    assert "GRANT EXECUTE ON FUNCTION finalize_reconciliation_identity_repair_verification(" in sql
+
+
+def test_verification_finalizer_accepts_correlated_unproven_without_native_proof() -> None:
+    function = _verification_finalize_function_sql()
+    common_scope = function.index("verification receipt scope is invalid")
+    terminal_native = function.index("terminal identity-repair verification receipt")
+    outcome_guard = function.index("IF p_outcome IN ('verified', 'failed') THEN")
+
+    assert common_scope < outcome_guard < terminal_native
+    assert "p_readiness_receipt->>'request_id'" in function
+    assert "jsonb_typeof(p_readiness_receipt->'same_side_report_ids') <> 'array'" in function
+
+
+def test_terminal_verification_requires_complete_core_timing_and_mode_receipt() -> None:
+    function = _verification_finalize_function_sql()
+    terminal = function[function.index("IF p_outcome IN ('verified', 'failed') THEN"):]
+
+    for field in (
+        "reported_position_mode",
+        "request_generation",
+        "mode_source_generation",
+        "mode_source_timestamp_ns",
+        "completed_at_ns",
+        "freshness_ns",
+    ):
+        assert f"p_readiness_receipt->'{field}'" in terminal
+    assert "p_readiness_receipt->>'reported_position_mode'" in terminal
+    assert "p_readiness_receipt->>'position_mode'" in terminal
+    assert "mode_source_timestamp_ns')::NUMERIC" in terminal
+    assert "completed_at_ns')::NUMERIC" in terminal
+    assert "p_readiness_receipt ?& ARRAY[" in terminal
+    assert "jsonb_array_elements(p_readiness_receipt->'raw_reports')" in terminal
+    assert "raw_report.value->>'position_side'" in terminal
+    assert "raw_report.value->>'quantity'" in terminal
+    assert "raw_report.value->>'venue_position_id'" in terminal
+    assert "committed PositionId remains present in raw reports" in terminal
+
+
+def test_verification_finalizer_replays_exact_durable_result_before_lease_validation() -> None:
+    function = _verification_finalize_function_sql()
+    replay = function.index("verification_result_replayed")
+    lease_validation = function.index(
+        "verification_command.identity_repair_verification_state <> 'claimed'"
+    )
+
+    assert replay < lease_validation
+    assert "existing_verification.detail->'verification_result'" in function
+    assert "existing_verification.detail->>'verification_outcome'" in function
+    assert "existing_verification.detail->'readiness_receipt'" in function
+    assert "existing_verification.detail->>'error_detail'" in function
+    assert "existing_verification.detail->>'verification_attempt'" in function
+    assert "p_verification_attempt::TEXT" in function
+
+
+def test_initial_claim_atomic_update_enforces_five_attempt_cap() -> None:
+    function = _repair_command_claim_function_sql()
+    update = function[function.index("UPDATE nui_commands"):]
+    assert "retry_count < 5" in update
+
+
+def test_first_verification_requires_exact_committed_apply_audit_snapshot() -> None:
+    function = _verification_finalize_function_sql()
+    replay_end = function.index("IF candidate.id IS NULL")
+    first_time = function[:replay_end]
+    assert "event_type = 'identity_rebind_committed'" in first_time
+    assert "committed_audit.after_snapshot->>'journal_trade_id'" in first_time
+    assert "committed_audit.after_snapshot->>'cache_position_id'" in first_time
+    assert "committed_audit.after_snapshot->>'identity_revision'" in first_time
+    assert "committed_audit.evidence_snapshot_hash" in first_time
+
+
+def test_identity_repair_owner_can_update_every_protected_verification_column() -> None:
+    sql = _sql()
+    grant = sql[sql.index("GRANT UPDATE (\n    status"):]
+    for column in (
+        "identity_repair_verification_state",
+        "identity_repair_verification_lease_id",
+        "identity_repair_verification_lease_expires_ts",
+        "identity_repair_verification_attempts",
+        "identity_repair_verification_next_attempt_ts",
+        "identity_repair_verification_last_error",
+    ):
+        assert column in grant
+
+
+def test_dedicated_recovery_handles_only_exhausted_apply_or_verification_leases() -> None:
+    sql = _sql()
+    function = _identity_repair_recovery_function_sql()
+    assert "SECURITY DEFINER" in function
+    assert function.index("PERFORM lock_reconciliation_identity_repair_scope(") < function.index(
+        "SELECT * INTO candidate"
+    ) < function.index("SELECT * INTO recovery_command")
+    assert "retry_count >= 5" in function
+    assert "lease_expires_ts <= recovery_epoch" in function
+    assert "identity_repair_claim_attempts_exhausted" in function
+    assert "identity_repair_verification_attempts >= 5" in function
+    assert "identity_repair_verification_next_attempt_ts <= recovery_epoch" in function
+    assert "identity_repair_verification_state = 'manual_review_required'" in function
+    assert "candidate.lifecycle_state = 'pending_verification'" in function
+    assert "UPDATE reconciliation_identity_repairs" not in function
+    assert "GRANT EXECUTE ON FUNCTION recover_reconciliation_identity_repair_command(" in sql
+
+
 def test_repair_command_claim_validates_linked_candidate_after_atomic_claim_without_locking_it() -> None:
     function = _repair_command_claim_function_sql()
     update = function.index("UPDATE nui_commands")
@@ -770,10 +1031,18 @@ def test_manager_lifecycle_transition_is_scope_first_and_excludes_repair_states(
     assert "candidate.lifecycle_state IS DISTINCT FROM p_expected_state" in function
     assert "'repairing'" not in function
     assert "'pending_verification'" not in function
-    assert re.search(
+    assert not re.search(
         r"GRANT EXECUTE ON FUNCTION transition_reconciliation_identity_repair_lifecycle\("
         r"[\s\S]+?\) TO identity_repair_intent;",
         sql,
+    )
+
+
+def test_every_security_definer_places_pg_temp_last() -> None:
+    sql = _sql()
+    assert "SECURITY DEFINER\nSET search_path = pg_catalog, public\n" not in sql
+    assert sql.count("\nSECURITY DEFINER\n") == sql.count(
+        "SECURITY DEFINER\nSET search_path = pg_catalog, public, pg_temp"
     )
 
 
@@ -839,7 +1108,8 @@ def test_live_trade_scope_and_revision_and_command_idempotency_are_added() -> No
 
 def test_open_journal_uniqueness_uses_complete_identity_scope_and_legacy_quarantine() -> None:
     sql = _sql()
-    assert "DROP INDEX IF EXISTS uniq_live_trades_open" in sql
+    assert "DROP INDEX uniq_live_trades_open" in sql
+    assert "DROP INDEX IF EXISTS uniq_live_trades_open" not in sql
     assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_live_trades_complete_identity_open" in sql
     complete_index = re.search(
         r"CREATE UNIQUE INDEX IF NOT EXISTS uq_live_trades_complete_identity_open"
@@ -893,6 +1163,104 @@ def test_control_is_default_off_and_cannot_enable_without_reviewed_dry_run() -> 
     ):
         assert field in sql
     assert "chk_reconciliation_identity_repair_control_enable_proof" in sql
+
+
+def test_migration_58_is_fresh_only_and_refuses_preexisting_feature_ownership() -> None:
+    sql = _sql()
+    preflight = sql.split("-- Journal scope and optimistic-concurrency revision.", 1)[0]
+    assert "migration 58 requires a fresh identity-repair schema" in preflight
+    assert "identity_repair_owner" in preflight
+    assert "c.relname LIKE '%identity_repair%'" in preflight
+    assert "account_id" in preflight
+    assert "identity_repair_verification_state" in preflight
+    assert "increment_live_trade_identity_revision" in preflight
+    assert "trg_live_trades_identity_revision" in preflight
+    assert "CREATE ROLE identity_repair_owner NOLOGIN NOINHERIT NOSUPERUSER" in preflight
+    assert "CREATE ROLE identity_repair_executor NOLOGIN NOINHERIT NOSUPERUSER" in preflight
+    assert "CREATE ROLE identity_repair_intent NOLOGIN NOINHERIT NOSUPERUSER" in preflight
+    assert "CREATE ROLE identity_repair_manager NOLOGIN INHERIT NOSUPERUSER" in preflight
+    assert "IF NOT EXISTS (SELECT 1 FROM pg_roles" not in preflight
+
+
+def test_forward_migration_proves_legacy_index_before_replacing_it() -> None:
+    sql = _sql()
+    preflight = sql.split("-- Journal scope and optimistic-concurrency revision.", 1)[0]
+    assert "refusing migration 58: legacy open-trade index is absent or mismatched" in preflight
+    assert "i.indnatts = 3" in preflight
+    assert "i.indnkeyatts = 3" in preflight
+    assert "NOT i.indisprimary" in preflight
+    assert "am.amname = 'btree'" in preflight
+    assert "i.indoption[0] = 0" in preflight
+    assert "i.indoption[1] = 0" in preflight
+    assert "i.indoption[2] = 0" in preflight
+    assert "opc_strategy.opcname = 'text_ops'" in preflight
+    assert "opc_symbol.opcname = 'text_ops'" in preflight
+    assert "opc_pos_dir.opcname = 'int4_ops'" in preflight
+    assert "pg_get_indexdef(i.indexrelid, 1, TRUE) = 'strategy_id'" in preflight
+    assert "pg_get_indexdef(i.indexrelid, 2, TRUE) = 'symbol'" in preflight
+    assert "pg_get_indexdef(i.indexrelid, 3, TRUE) = 'pos_dir'" in preflight
+    assert "pg_get_expr(i.indpred, i.indrelid, TRUE)" in preflight
+    assert "refusing migration 58: unsupported identity-scope legacy index exists" in preflight
+    assert "DROP INDEX uniq_live_trades_open;" in sql
+    assert "DROP INDEX IF EXISTS uniq_live_trades_open;" not in sql
+    assert "DROP INDEX IF EXISTS idx_live_trades_identity_scope_open;" not in sql
+
+
+def test_default_off_control_insert_cannot_preserve_a_preexisting_enabled_row() -> None:
+    sql = _sql()
+    assert (
+        "INSERT INTO reconciliation_identity_repair_control "
+        "(singleton, auto_enqueue_enabled)\nVALUES (TRUE, FALSE);"
+    ) in sql
+    control_insert = sql.split(
+        "INSERT INTO reconciliation_identity_repair_control",
+        1,
+    )[1].split("-- Dedicated command identity.", 1)[0]
+    assert "ON CONFLICT" not in control_insert
+
+
+def test_rollback_requires_exact_migration_ledger_and_absent_legacy_index() -> None:
+    sql = _sql()
+    rollback = ROLLBACK.read_text()
+    checksum = re.search(
+        r"58_reconciliation_identity_repair\.sql', '([0-9a-f]{32})'",
+        sql,
+    )
+    assert checksum
+    assert f"expected_migration_checksum CONSTANT TEXT := '{checksum.group(1)}'" in rollback
+    assert "refusing rollback: migration 58 ledger ownership is absent or mismatched" in rollback
+    assert "refusing rollback: legacy index name is already occupied" in rollback
+    assert "CREATE UNIQUE INDEX uniq_live_trades_open" in rollback
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uniq_live_trades_open" not in rollback
+
+
+def test_rollback_requires_exact_terminal_repair_audit_chain() -> None:
+    rollback = ROLLBACK.read_text()
+    assert "broken_terminal_audit_chain" in rollback
+    assert "identity_rebind_committed" in rollback
+    assert "verification_verified" in rollback
+    assert "a.candidate_version = r.candidate_version" in rollback
+    assert "a.command_id = r.repair_command_id" in rollback
+    assert "a.evidence_snapshot_hash = r.evidence_snapshot_hash" in rollback
+    assert "a.after_snapshot IS NOT DISTINCT FROM r.repair_after_snapshot" in rollback
+    assert "verification.created_at >= committed.created_at" in rollback
+    assert "verification.created_at >= r.repair_committed_at" in rollback
+    assert "verification.id > committed.id" in rollback
+    assert "verification.detail->>'verification_state' = 'verified'" in rollback
+    assert "verification.detail->>'verification_outcome' = 'verified'" in rollback
+    assert (
+        "verification.detail->'readiness_receipt'->>'committed_position_id'\n"
+        "                                    = committed.after_snapshot->>'cache_position_id'"
+    ) in rollback
+    assert (
+        "verification.detail->'verification_result'->>'repair_id'\n"
+        "                                    = r.id::TEXT"
+    ) in rollback
+    assert (
+        "verification.detail->'verification_result'->>'candidate_version'\n"
+        "                                    = r.candidate_version::TEXT"
+    ) in rollback
+    assert "refusing rollback: repaired candidate audit chain is incomplete or ambiguous" in rollback
 
 
 def test_legacy_scope_unknown_is_hard_blocked_and_feature_tables_have_least_privilege() -> None:

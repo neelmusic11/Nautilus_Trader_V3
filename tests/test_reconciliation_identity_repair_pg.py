@@ -195,7 +195,7 @@ def _insert_candidate(
                 '{"reported_position_id":"reported-1"}', %s, %s,
                 '{"request_id":"fixture-1"}',
                 '2026-10-07T00:00:00Z', '{"raw_native":true}', TRUE,
-                'needs_decision', ARRAY['operator_approved_soft_block'], 'detected'
+                'needs_decision', ARRAY['automatic_enqueue_disabled'], 'detected'
             ) RETURNING id
             """,
             (
@@ -205,7 +205,7 @@ def _insert_candidate(
                 opening_order_id,
                 proposed_position_id,
                 instrument_id,
-                "long",
+                "LONG",
                 trade_id,
                 current_position_id,
                 position_mode_source,
@@ -330,7 +330,13 @@ def test_observation_api_upserts_recurrence_and_material_change_without_enqueuin
                 "FROM reconciliation_identity_repairs WHERE id = %s",
                 (first["repair_id"],),
             )
-            assert cur.fetchone() == (1, "needs_decision")
+            assert cur.fetchone() == (1, "hard_block")
+            cur.execute(
+                "SELECT decision_reason_codes "
+                "FROM reconciliation_identity_repairs WHERE id = %s",
+                (first["repair_id"],),
+            )
+            assert cur.fetchone()[0] == ["quantity_conflict"]
             cur.execute(
                 "SELECT count(*) FROM reconciliation_identity_repair_observations "
                 "WHERE repair_id = %s",
@@ -522,6 +528,7 @@ def _fresh_receipt(
         "reported_position_id": proposed_position_id,
         "position_side": "LONG",
         "quantity": "1.0",
+        "reported_entry_price": "100.0",
         "request_generation": 7,
         "mode_source_generation": 11,
         "mode_source_timestamp_ns": now_ns - 500_000_000,
@@ -612,6 +619,98 @@ def _apply_case(conn, case: dict[str, object]) -> dict[str, object]:
                     case["command_id"],
                     case["lease_id"],
                     json.dumps(case["receipt"], sort_keys=True),
+                ),
+            )
+            return cur.fetchone()[0]
+        finally:
+            cur.execute("RESET ROLE")
+
+
+def _verified_receipt(case: dict[str, object]) -> dict[str, object]:
+    """Return one fresh, exact native receipt for the applied identity."""
+    now_ns = time.time_ns()
+    mode_timestamp_ns = now_ns - 6_000_000
+    report_timestamp_ns = now_ns - 4_000_000
+    return {
+        "request_id": str(uuid.uuid4()),
+        "client_id": "BINANCE",
+        "account_id": "acct-a",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "manager_strategy_id": "S8",
+        "nt_strategy_id": "S8-NT",
+        "venue": "BINANCE",
+        "opening_order_id": "O-20261015-000001-NT-S8-1",
+        "position_mode": "HEDGING",
+        "reported_position_mode": "HEDGING",
+        "position_side": "LONG",
+        "outcome": "COMPLETE",
+        "health": "HEALTHY",
+        "provenance": ["NATIVE"],
+        "raw_reports": [{
+            "account_id": "acct-a",
+            "instrument_id": "BTCUSDT-PERP.BINANCE",
+            "position_side": "LONG",
+            "quantity": "1.0",
+            "venue_position_id": case["proposed_position_id"],
+            "ts_last": report_timestamp_ns,
+            "ts_init": now_ns - 3_000_000,
+        }],
+        "reported_position_id": case["proposed_position_id"],
+        "quantity": "1.0",
+        "same_side_report_ids": [case["proposed_position_id"]],
+        "committed_position_id": case["proposed_position_id"],
+        "request_generation": 1,
+        "mode_source_generation": 1,
+        "mode_source_timestamp_ns": mode_timestamp_ns,
+        "report_observed_at_ns": report_timestamp_ns,
+        "completed_at_ns": now_ns - 2_000_000,
+        "received_at_ns": now_ns - 1_000_000,
+        "requested_at_ns": now_ns - 5_000_000,
+        "deadline_ns": now_ns + 5_000_000_000,
+        "freshness_ns": 5_000_000_000,
+    }
+
+
+def _claim_verification(
+    conn,
+    command_id: int,
+    lease_id: str,
+    lease_seconds: float,
+) -> dict[str, object]:
+    with conn.cursor() as cur:
+        cur.execute("SET ROLE identity_repair_executor")
+        try:
+            cur.execute(
+                "SELECT claim_reconciliation_identity_repair_verification(%s, %s, %s)",
+                (command_id, lease_id, lease_seconds),
+            )
+            return cur.fetchone()[0]
+        finally:
+            cur.execute("RESET ROLE")
+
+
+def _finalize_verified_verification(
+    conn,
+    *,
+    command_id: int,
+    lease_id: str,
+    verification_attempt: int,
+    receipt: dict[str, object],
+) -> dict[str, object]:
+    with conn.cursor() as cur:
+        cur.execute("SET ROLE identity_repair_executor")
+        try:
+            cur.execute(
+                """
+                SELECT finalize_reconciliation_identity_repair_verification(
+                    %s, %s, %s, 'verified', '', %s::jsonb
+                )
+                """,
+                (
+                    command_id,
+                    lease_id,
+                    verification_attempt,
+                    json.dumps(receipt, sort_keys=True),
                 ),
             )
             return cur.fetchone()[0]
@@ -795,7 +894,7 @@ def test_apply_is_db_owned_exactly_once_and_replayable(pg_conn) -> None:
         cur.execute("SET ROLE strategy_user")
         try:
             cur.execute(
-                "UPDATE live_trades SET qty = qty + 1 WHERE nt_position_id = %s",
+                "UPDATE live_trades SET current_price = 101 WHERE nt_position_id = %s",
                 (case["current_position_id"],),
             )
             assert cur.rowcount == 1
@@ -847,7 +946,7 @@ def test_apply_is_db_owned_exactly_once_and_replayable(pg_conn) -> None:
             """,
             (first["journal_trade_id"],),
         )
-        assert cur.fetchone() == (case["proposed_position_id"], 2, 2.0)
+        assert cur.fetchone() == (case["proposed_position_id"], 2, 1.0)
         cur.execute(
             """
             SELECT lifecycle_state, repair_readiness_receipt
@@ -1032,6 +1131,270 @@ def test_committed_result_replays_after_database_reconnect(pg_conn) -> None:
         reconnected.close()
 
 
+def test_verified_repair_finalizes_once_and_replays_exactly_after_reconnect(pg_conn) -> None:
+    """The post-commit verifier owns one durable, exact terminal decision."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    case = _prepare_apply_case(pg_conn)
+    _apply_case(pg_conn, case)
+
+    verification_lease = uuid.uuid4().hex
+    claim = _claim_verification(
+        pg_conn,
+        case["command_id"],
+        verification_lease,
+        30,
+    )
+    assert claim["verification_attempt"] == 1
+    assert claim["lease_id"] == verification_lease
+
+    receipt = _verified_receipt(case)
+    first = _finalize_verified_verification(
+        pg_conn,
+        command_id=case["command_id"],
+        lease_id=verification_lease,
+        verification_attempt=claim["verification_attempt"],
+        receipt=receipt,
+    )
+    assert first["lifecycle_state"] == "operator_repaired"
+    assert first["verification_state"] == "verified"
+
+    reconnected = psycopg2.connect(_connection_dsn(pg_conn), connect_timeout=10)
+    reconnected.autocommit = True
+    try:
+        assert _finalize_verified_verification(
+            reconnected,
+            command_id=case["command_id"],
+            lease_id=verification_lease,
+            verification_attempt=claim["verification_attempt"],
+            receipt=receipt,
+        ) == first
+    finally:
+        reconnected.close()
+
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            "SELECT lifecycle_state FROM reconciliation_identity_repairs WHERE id = %s",
+            (case["repair_id"],),
+        )
+        assert cur.fetchone()[0] == "operator_repaired"
+        cur.execute(
+            """
+            SELECT status, lifecycle_state, identity_repair_verification_state
+              FROM nui_commands
+             WHERE id = %s
+            """,
+            (case["command_id"],),
+        )
+        assert cur.fetchone() == ("done", "completed", "verified")
+        cur.execute(
+            """
+            SELECT event_type, count(*)
+              FROM reconciliation_identity_repair_audit
+             WHERE repair_id = %s
+               AND event_type IN ('identity_rebind_committed', 'verification_verified')
+             GROUP BY event_type
+             ORDER BY event_type
+            """,
+            (case["repair_id"],),
+        )
+        assert cur.fetchall() == [
+            ("identity_rebind_committed", 1),
+            ("verification_verified", 1),
+        ]
+
+
+def test_expired_verification_lease_is_reclaimed_and_old_finalizer_is_rejected(pg_conn) -> None:
+    """A reclaimed verification keeps its durable command/outbox linkage intact."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    case = _prepare_apply_case(pg_conn)
+    _apply_case(pg_conn, case)
+    old_lease = uuid.uuid4().hex
+    first_claim = _claim_verification(pg_conn, case["command_id"], old_lease, 0.05)
+
+    # The retry scheduler normally waits before retrying.  Move only the
+    # disposable row's retry eligibility into the past so this test exercises
+    # lease reclamation without sleeping through the production backoff.
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            "ALTER TABLE nui_commands DISABLE TRIGGER "
+            "trg_nui_commands_00_identity_repair_owner",
+        )
+        cur.execute(
+            """
+            UPDATE nui_commands
+               SET identity_repair_verification_next_attempt_ts =
+                   extract(epoch FROM clock_timestamp()) - 1
+             WHERE id = %s
+            """,
+            (case["command_id"],),
+        )
+        cur.execute(
+            "ALTER TABLE nui_commands ENABLE TRIGGER "
+            "trg_nui_commands_00_identity_repair_owner",
+        )
+    time.sleep(0.1)
+
+    replacement_lease = uuid.uuid4().hex
+    replacement_claim = _claim_verification(
+        pg_conn,
+        case["command_id"],
+        replacement_lease,
+        30,
+    )
+    assert replacement_claim["verification_attempt"] == 2
+    assert replacement_claim["lease_id"] == replacement_lease
+
+    with pytest.raises(psycopg2.Error, match="lease or scope changed"):
+        _finalize_verified_verification(
+            pg_conn,
+            command_id=case["command_id"],
+            lease_id=old_lease,
+            verification_attempt=first_claim["verification_attempt"],
+            receipt=_verified_receipt(case),
+        )
+
+    reconnected = psycopg2.connect(_connection_dsn(pg_conn), connect_timeout=10)
+    reconnected.autocommit = True
+    try:
+        with reconnected.cursor() as cur:
+            cur.execute(
+                """
+                SELECT status, lifecycle_state, identity_repair_id,
+                       identity_repair_version, identity_repair_verification_state,
+                       identity_repair_verification_lease_id,
+                       identity_repair_verification_attempts
+                  FROM nui_commands
+                 WHERE id = %s
+                """,
+                (case["command_id"],),
+            )
+            assert cur.fetchone() == (
+                "done", "completed", case["repair_id"], 1, "claimed",
+                replacement_lease, 2,
+            )
+            cur.execute(
+                """
+                SELECT lifecycle_state
+                  FROM reconciliation_identity_repairs
+                 WHERE id = %s
+                """,
+                (case["repair_id"],),
+            )
+            assert cur.fetchone()[0] == "pending_verification"
+            cur.execute(
+                """
+                SELECT count(*)
+                  FROM nui_commands
+                 WHERE command = 'rebind_position_identity'
+                   AND identity_repair_id = %s
+                """,
+                (case["repair_id"],),
+            )
+            assert cur.fetchone()[0] == 1
+    finally:
+        reconnected.close()
+
+
+def test_identity_repair_manager_login_is_limited_to_read_model_and_versioned_intent(pg_conn) -> None:
+    """The provisioned manager principal gets no ambient table or executor access."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    repair_id = _insert_candidate(pg_conn)
+    password = "manager-login-gate-password"
+    with pg_conn.cursor() as cur:
+        cur.execute("ALTER ROLE identity_repair_manager LOGIN PASSWORD %s", (password,))
+
+    manager = psycopg2.connect(
+        host=pg_conn.info.host,
+        port=pg_conn.info.port,
+        dbname=pg_conn.info.dbname,
+        user="identity_repair_manager",
+        password=password,
+        connect_timeout=10,
+    )
+    manager.autocommit = True
+    try:
+        with manager.cursor() as cur:
+            cur.execute(
+                "SELECT read_reconciliation_identity_repair_model(%s, 10, 0)",
+                (repair_id,),
+            )
+            model = cur.fetchone()[0]
+            assert model["contract_version"] == 1
+            assert model["auto_enqueue_enabled"] is False
+            assert model["repair"]["repair_id"] == repair_id
+            assert model["command"] is None
+
+            for protected_relation in (
+                "reconciliation_identity_repairs",
+                "reconciliation_identity_repair_audit",
+                "live_trades",
+                "nui_commands",
+            ):
+                with pytest.raises(psycopg2.Error, match="permission denied"):
+                    cur.execute(f"SELECT count(*) FROM {protected_relation}")
+
+            with pytest.raises(psycopg2.Error, match="permission denied"):
+                cur.execute(
+                    "SELECT claim_reconciliation_identity_repair_command(1, 'forged', 30)",
+                )
+
+            cur.execute(
+                "SELECT create_reconciliation_identity_repair_command(%s, 1, %s)",
+                (repair_id, "operator:alice"),
+            )
+            command_id = cur.fetchone()[0]
+            assert isinstance(command_id, int) and command_id > 0
+    finally:
+        manager.close()
+        with pg_conn.cursor() as cur:
+            cur.execute("ALTER ROLE identity_repair_manager NOLOGIN PASSWORD NULL")
+
+
+def test_rollback_refuses_repaired_candidate_without_verified_terminal_audit(pg_conn) -> None:
+    """Rollback must not discard a rebind commit whose verification proof is absent."""
+    case = _prepare_apply_case(pg_conn)
+    _apply_case(pg_conn, case)
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE reconciliation_identity_repairs
+               SET lifecycle_state = 'operator_repaired'
+             WHERE id = %s
+            """,
+            (case["repair_id"],),
+        )
+
+    with pytest.raises(Exception, match="repaired candidate audit chain is incomplete or ambiguous"):
+        with pg_conn.cursor() as cur:
+            cur.execute(
+                (INIT_DIR.parent / "rollback" / "58_reconciliation_identity_repair.rollback.sql").read_text(),
+            )
+    with pg_conn.cursor() as cur:
+        cur.execute("ROLLBACK")
+
+
+def test_rollback_accepts_fully_verified_operator_repair_audit_chain(pg_conn) -> None:
+    """A real committed-and-verified terminal chain remains rollback-safe."""
+    case = _prepare_apply_case(pg_conn)
+    _apply_case(pg_conn, case)
+    claim = _claim_verification(pg_conn, case["command_id"], uuid.uuid4().hex, 30)
+    result = _finalize_verified_verification(
+        pg_conn,
+        command_id=case["command_id"],
+        lease_id=claim["lease_id"],
+        verification_attempt=claim["verification_attempt"],
+        receipt=_verified_receipt(case),
+    )
+    assert result["lifecycle_state"] == "operator_repaired"
+
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            (INIT_DIR.parent / "rollback" / "58_reconciliation_identity_repair.rollback.sql").read_text(),
+        )
+        cur.execute("SELECT to_regclass('reconciliation_identity_repairs')")
+        assert cur.fetchone()[0] is None
+
+
 def test_rollback_refuses_legacy_open_scope_collision_then_succeeds(pg_conn) -> None:
     first_id = _insert_live_trade(
         pg_conn,
@@ -1078,6 +1441,7 @@ def test_recurrence_material_version_and_rollback_replay(pg_conn) -> None:
             """
             UPDATE reconciliation_identity_repairs
                SET readiness_evidence_received_at = '2026-10-07T00:01:00Z',
+                   readiness_receipt = '{"request_id":"fixture-2"}',
                    observation_sequence = 2,
                    occurrence_count = 2,
                    last_seen_at = '2026-10-07T00:01:00Z'
@@ -1095,6 +1459,7 @@ def test_recurrence_material_version_and_rollback_replay(pg_conn) -> None:
             UPDATE reconciliation_identity_repairs
                SET reported_position_id = 'reported-2',
                    readiness_evidence_received_at = '2026-10-07T00:02:00Z',
+                   readiness_receipt = '{"request_id":"fixture-3"}',
                    evidence_snapshot = '{"reported_position_id":"reported-2"}',
                    evidence_snapshot_hash = 'hash-2',
                    candidate_fingerprint = 'fingerprint-2',
@@ -1253,7 +1618,7 @@ def test_terminal_transition_serializes_null_predecessor_successor_insert(pg_con
         terminal_conn.close()
 
 
-def test_manager_disposition_rejects_an_active_repair_command(pg_conn) -> None:
+def test_manager_intent_cannot_disposition_an_active_repair_command(pg_conn) -> None:
     repair_id = _insert_candidate(pg_conn)
     with pg_conn.cursor() as cur:
         cur.execute("SET ROLE identity_repair_intent")
@@ -1265,7 +1630,7 @@ def test_manager_disposition_rejects_an_active_repair_command(pg_conn) -> None:
             command_id = cur.fetchone()[0]
             with pytest.raises(
                 Exception,
-                match="active reconciliation identity-repair command",
+                match="permission denied",
             ):
                 cur.execute(
                     """
@@ -1290,7 +1655,7 @@ def test_manager_disposition_rejects_an_active_repair_command(pg_conn) -> None:
         assert cur.fetchone() == ("pending", "queued")
 
 
-def test_concurrent_command_creation_blocks_manager_disposition(pg_conn) -> None:
+def test_concurrent_command_creation_blocks_owner_disposition(pg_conn) -> None:
     psycopg2 = pytest.importorskip("psycopg2")
     connection_dsn = (
         f"postgresql://{_USER}:{_PW}@{pg_conn.info.host}:"
@@ -1308,7 +1673,6 @@ def test_concurrent_command_creation_blocks_manager_disposition(pg_conn) -> None
         manager.autocommit = False
         try:
             with manager.cursor() as cur:
-                cur.execute("SET ROLE identity_repair_intent")
                 started.set()
                 cur.execute(
                     """

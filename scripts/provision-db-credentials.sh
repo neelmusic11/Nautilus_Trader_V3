@@ -62,6 +62,7 @@ ROLES=(
   "marketdata_writer|pg_marketdata_dsn|binance-data-updater (PG_MARKETDATA_DSN_FILE)"
   "marketdata_reader|pg_reader_dsn|health-monitor (read-only)"
   "relay_rw|pg_relay_dsn|telegram-relay (scoped read + relay_state/command writes)"
+  "identity_repair_manager|identity_repair_manager_dsn|manager identity-repair read + intent capability only"
 )
 
 role_known() {  # is $1 a role in the ROLES table?

@@ -7,7 +7,13 @@ import pytest
 from nui.sdk.identity_repair_executor import IdentityRepairApplyRequest
 from nui.sdk.identity_repair_executor import apply_identity_repair
 from nui.sdk.identity_repair_executor import ClaimIdentityRepairCommandRequest
+from nui.sdk.identity_repair_executor import ClaimIdentityRepairVerificationRequest
+from nui.sdk.identity_repair_executor import FinalizeIdentityRepairVerificationRequest
 from nui.sdk.identity_repair_executor import claim_identity_repair_command
+from nui.sdk.identity_repair_executor import claim_identity_repair_verification
+from nui.sdk.identity_repair_executor import finalize_identity_repair_verification
+from nui.sdk.identity_repair_executor import RecoverIdentityRepairCommandRequest
+from nui.sdk.identity_repair_executor import recover_identity_repair_command
 
 
 class _Cursor:
@@ -464,3 +470,351 @@ def test_claim_identity_repair_command_rolls_back_and_reraises_database_failure(
         claim_identity_repair_command(conn, _claim_request())
     assert conn.commits == 0
     assert conn.rollbacks == 1
+
+
+def _verification_claim_result(**overrides):
+    values = {
+        "command_id": 912,
+        "lease_id": "verify-7fbc9f5f7d314bc1",
+        "lease_expires_ts": 4_000_000_000.0,
+        "verification_attempt": 1,
+        "repair_id": 41,
+        "candidate_version": 3,
+        "actor": "operator:alice",
+        "manager_strategy_id": "manager-strategy",
+        "nt_strategy_id": "strategy-1",
+        "venue": "BINANCE",
+        "client_id": "BINANCE",
+        "account_id": "BINANCE-001",
+        "position_mode": "HEDGING",
+        "position_side": "LONG",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "cache_position_id": "NEW-POSITION-ID",
+        "opening_order_id": "O-123",
+        "identity_revision": 8,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_claim_identity_repair_verification_uses_exact_executor_function():
+    request = ClaimIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        lease_seconds=30,
+    )
+    conn = _Conn(result=(_verification_claim_result(),))
+
+    result = claim_identity_repair_verification(conn, request)
+
+    assert result.command_id == 912
+    assert result.verification_attempt == 1
+    assert result.cache_position_id == "NEW-POSITION-ID"
+    assert result.identity_revision == 8
+    assert conn.commits == 1
+    sql, params = conn.cursor_obj.calls[0]
+    assert "SELECT public.claim_reconciliation_identity_repair_verification(" in sql
+    assert params == (912, "verify-7fbc9f5f7d314bc1", 30)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("contract_version", True),
+        ("contract_version", 2),
+        ("command_id", 0),
+        ("lease_id", ""),
+        ("lease_seconds", 0),
+        ("lease_seconds", 301),
+    ),
+)
+def test_verification_claim_request_is_exact_and_bounded(field, value):
+    values = {
+        "command_id": 912,
+        "lease_id": "verify-7fbc9f5f7d314bc1",
+        "lease_seconds": 30,
+    }
+    values[field] = value
+    with pytest.raises((TypeError, ValueError)):
+        ClaimIdentityRepairVerificationRequest(**values)
+
+
+def _verification_receipt(**overrides):
+    values = _receipt(
+        evidence_snapshot_hash="sha256:postcommit",
+        reported_position_id="NEW-POSITION-ID",
+    )
+    values.update(
+        {
+            "committed_position_id": "NEW-POSITION-ID",
+            "same_side_report_ids": ["NEW-POSITION-ID"],
+            "reported_position_mode": "HEDGING",
+            "manager_strategy_id": "S8",
+            "nt_strategy_id": "Strategy-S8",
+            "venue": "BINANCE",
+            "opening_order_id": "O-20261010-040008-NT-S8-1",
+            "raw_reports": [
+                {
+                    "account_id": "BINANCE-001",
+                    "instrument_id": "BTCUSDT-PERP.BINANCE",
+                    "position_side": "LONG",
+                    "quantity": "0.010",
+                    "venue_position_id": "NEW-POSITION-ID",
+                    "ts_last": 1_760_000_000_000_200_000,
+                    "ts_init": 1_760_000_000_000_250_000,
+                },
+            ],
+        },
+    )
+    values.update(overrides)
+    return values
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_state"),
+    (("verified", "verified"), ("failed", "failed"), ("unproven", "pending")),
+)
+def test_finalize_identity_repair_verification_uses_dedicated_function(outcome, expected_state):
+    reported_id = "OTHER-POSITION-ID" if outcome == "failed" else "NEW-POSITION-ID"
+    request = FinalizeIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        verification_attempt=1,
+        outcome=outcome,
+        readiness_receipt=_verification_receipt(
+            same_side_report_ids=[reported_id],
+            reported_position_id=reported_id,
+            raw_reports=[
+                {
+                    **_verification_receipt()["raw_reports"][0],
+                    "venue_position_id": reported_id,
+                },
+            ],
+        ),
+        error_detail="inconclusive" if outcome == "unproven" else "",
+    )
+    expected = {
+        "command_id": 912,
+        "repair_id": 41,
+        "candidate_version": 3,
+        "verification_state": expected_state,
+        "verification_attempts": 1,
+        "lifecycle_state": (
+            "pending_verification" if outcome == "unproven" else
+            "operator_repaired" if outcome == "verified" else
+            "verification_failed"
+        ),
+    }
+    conn = _Conn(result=(expected,))
+
+    result = finalize_identity_repair_verification(conn, request)
+
+    assert result == expected
+    assert conn.commits == 1
+    sql, params = conn.cursor_obj.calls[0]
+    assert "SELECT public.finalize_reconciliation_identity_repair_verification(" in sql
+    assert params[:5] == (
+        912,
+        "verify-7fbc9f5f7d314bc1",
+        1,
+        outcome,
+        request.error_detail,
+    )
+    assert json.loads(params[5]) == request.readiness_receipt
+
+
+def test_finalize_verification_rejects_ambiguous_terminal_evidence_before_sql():
+    with pytest.raises(ValueError, match="exactly one same-side report"):
+        FinalizeIdentityRepairVerificationRequest(
+            command_id=912,
+            lease_id="verify-7fbc9f5f7d314bc1",
+            verification_attempt=1,
+            outcome="verified",
+            readiness_receipt=_verification_receipt(
+                same_side_report_ids=["NEW-POSITION-ID", "OTHER-POSITION-ID"],
+            ),
+        )
+
+
+def test_finalize_failed_verification_rejects_committed_id_on_opposite_side():
+    receipt = _verification_receipt(
+        reported_position_id="OTHER-POSITION-ID",
+        same_side_report_ids=["OTHER-POSITION-ID"],
+        raw_reports=[
+            {
+                **_verification_receipt()["raw_reports"][0],
+                "venue_position_id": "OTHER-POSITION-ID",
+            },
+            {
+                **_verification_receipt()["raw_reports"][0],
+                "position_side": "SHORT",
+                "venue_position_id": "NEW-POSITION-ID",
+            },
+        ],
+        provenance=["NATIVE", "NATIVE"],
+    )
+
+    with pytest.raises(ValueError, match="committed identity remains present"):
+        FinalizeIdentityRepairVerificationRequest(
+            command_id=912,
+            lease_id="verify-7fbc9f5f7d314bc1",
+            verification_attempt=1,
+            outcome="failed",
+            readiness_receipt=receipt,
+        )
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    (
+        (lambda receipt: receipt.pop("request_generation"), "incomplete"),
+        (lambda receipt: receipt.__setitem__("request_generation", 1.5), "positive"),
+        (lambda receipt: receipt.__setitem__("raw_reports", []), "raw report"),
+        (
+            lambda receipt: receipt["raw_reports"][0].__setitem__("quantity", "0"),
+            "positive",
+        ),
+        (
+            lambda receipt: receipt["raw_reports"][0].__setitem__(
+                "venue_position_id",
+                "OTHER-POSITION-ID",
+            ),
+            "same-side",
+        ),
+    ),
+)
+def test_finalize_terminal_verification_rejects_sparse_or_forged_native_receipt(
+    mutate,
+    expected,
+):
+    receipt = _verification_receipt()
+    mutate(receipt)
+
+    with pytest.raises((TypeError, ValueError), match=expected):
+        FinalizeIdentityRepairVerificationRequest(
+            command_id=912,
+            lease_id="verify-7fbc9f5f7d314bc1",
+            verification_attempt=1,
+            outcome="verified",
+            readiness_receipt=receipt,
+        )
+
+
+def test_finalize_verification_allows_ambiguous_evidence_only_as_unproven():
+    request = FinalizeIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        verification_attempt=1,
+        outcome="unproven",
+        readiness_receipt=_verification_receipt(
+            same_side_report_ids=["NEW-POSITION-ID", "OTHER-POSITION-ID"],
+        ),
+        error_detail="ambiguous_same_side_identity",
+    )
+    assert request.outcome == "unproven"
+
+
+def test_finalize_verification_allows_correlated_degraded_terminal_as_unproven():
+    request = FinalizeIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        verification_attempt=1,
+        outcome="unproven",
+        readiness_receipt=_verification_receipt(
+            outcome="DEGRADED",
+            health="UNHEALTHY",
+            provenance=[],
+            reported_position_id="",
+            same_side_report_ids=[],
+        ),
+        error_detail="degraded_core_terminal",
+    )
+
+    assert request.outcome == "unproven"
+    assert request.readiness_receipt["same_side_report_ids"] == []
+
+
+def test_finalize_fifth_unproven_attempt_accepts_manual_review_result():
+    request = FinalizeIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        verification_attempt=5,
+        outcome="unproven",
+        readiness_receipt=_verification_receipt(same_side_report_ids=[]),
+        error_detail="still_unproven",
+    )
+    expected = {
+        "command_id": 912,
+        "repair_id": 41,
+        "candidate_version": 3,
+        "verification_state": "manual_review_required",
+        "verification_attempts": 5,
+        "lifecycle_state": "pending_verification",
+    }
+    conn = _Conn(result=(expected,))
+
+    assert finalize_identity_repair_verification(conn, request) == expected
+    assert conn.commits == 1
+
+
+def test_finalize_verification_rejects_wrong_attempt_result_before_commit():
+    request = FinalizeIdentityRepairVerificationRequest(
+        command_id=912,
+        lease_id="verify-7fbc9f5f7d314bc1",
+        verification_attempt=2,
+        outcome="unproven",
+        readiness_receipt=_verification_receipt(same_side_report_ids=[]),
+        error_detail="still_unproven",
+    )
+    conn = _Conn(result=({
+        "command_id": 912,
+        "repair_id": 41,
+        "candidate_version": 3,
+        "verification_state": "pending",
+        "verification_attempts": 1,
+        "lifecycle_state": "pending_verification",
+    },))
+
+    with pytest.raises(RuntimeError, match="invalid verification result"):
+        finalize_identity_repair_verification(conn, request)
+
+    assert conn.commits == 0
+    assert conn.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    ("stage", "command_status", "verification_state", "candidate_lifecycle"),
+    (
+        ("apply", "failed", None, "needs_decision"),
+        ("verification", "done", "manual_review_required", "pending_verification"),
+    ),
+)
+def test_recover_identity_repair_command_uses_one_exact_owner_function(
+    stage, command_status, verification_state, candidate_lifecycle
+):
+    expected = {
+        "command_id": 912,
+        "repair_id": 41,
+        "recovery_stage": stage,
+        "command_status": command_status,
+        "verification_state": verification_state,
+        "candidate_lifecycle": candidate_lifecycle,
+    }
+    conn = _Conn(result=(expected,))
+
+    result = recover_identity_repair_command(
+        conn,
+        RecoverIdentityRepairCommandRequest(command_id=912),
+    )
+
+    assert result == expected
+    assert conn.commits == 1
+    sql, params = conn.cursor_obj.calls[0]
+    assert "SELECT public.recover_reconciliation_identity_repair_command(%s)" in sql
+    assert params == (912,)
+
+
+@pytest.mark.parametrize("command_id", (True, 0, -1))
+def test_recovery_request_rejects_nonpositive_exact_ids(command_id):
+    with pytest.raises(TypeError):
+        RecoverIdentityRepairCommandRequest(command_id=command_id)

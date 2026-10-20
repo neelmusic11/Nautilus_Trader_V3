@@ -62,6 +62,8 @@ secrets:
     file: ./secrets/telegram_chat_id.secret
   trading_ops_dsn:
     file: ./secrets/trading_ops_dsn.secret
+  identity_repair_manager_dsn:
+    file: ./secrets/identity_repair_manager_dsn.secret
   pg_password:
     file: ./secrets/pg_password.secret
   # Strategy secrets — pg_strategy_dsn points to V3 postgres (same DB as manager)
@@ -292,6 +294,7 @@ services:
       - telegram_bot_token
       - telegram_chat_id
       - trading_ops_dsn
+      - identity_repair_manager_dsn
       - source: binance_demo_api_key
         target: binance_api_key
       - source: binance_demo_api_secret
@@ -306,6 +309,7 @@ services:
       TELEGRAM_TOKEN_FILE:       /run/secrets/telegram_bot_token
       TELEGRAM_CHAT_ID_FILE:     /run/secrets/telegram_chat_id
       TRADING_OPS_DSN_FILE:      /run/secrets/trading_ops_dsn
+      IDENTITY_REPAIR_MANAGER_DSN_FILE: /run/secrets/identity_repair_manager_dsn
       NAUTILUS_UI_UPNL_STREAM_ENABLED: "true"
       NAUTILUS_UI_UPNL_SSE_HZ:   "1"
       REDIS_HOST:                nt-v3-redis

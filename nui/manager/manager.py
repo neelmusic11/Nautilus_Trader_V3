@@ -936,6 +936,12 @@ app.include_router(_dashboard_root_router)
 from .routers.risk import router as _risk_router  # type: ignore
 app.include_router(_risk_router)
 
+# Task 19 — authenticated identity-repair read model + manual intent.  The
+# router uses a dedicated capability DSN and never reuses the manager admin
+# pool or the generic durable-command helper.
+from .routers.identity_repairs import router as _identity_repairs_router  # type: ignore
+app.include_router(_identity_repairs_router)
+
 # A3.T1.7+ chunk 5 — diagnostics router owns 8 read-only endpoints:
 # /account-state, /adapter-config, /component-state, /component-health,
 # /quotes, /regime, /instrument-status, /stats.
