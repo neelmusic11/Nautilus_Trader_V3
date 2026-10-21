@@ -73,6 +73,28 @@ def test_operator_runbook_requires_exact_quantity_and_price_until_policy_exists(
     assert "Confirm every displayed evidence check passes" not in text
 
 
+def test_operator_runbook_records_live_stack_no_go_and_ordered_rollout_gates():
+    text = RUNBOOK.read_text(encoding="utf-8")
+    for required in (
+        "highest applied migration is 55",
+        "56_terminal_kill_latch.sql",
+        "57_restart_drawdown_baselines.sql",
+        "58_reconciliation_identity_repair.sql",
+        "`nt-v3-redis` is stopped",
+        "Do not restart or recreate it as part of this feature",
+        "39 open `live_trades` rows",
+        "no automatic backfill",
+        "Current decision: **NO-GO**",
+        "Phase A — platform recovery",
+        "Phase B — schema catch-up rehearsal",
+        "Phase C — migration-58 maintenance window",
+        "Phase D — application rollout",
+        "Phase E — read-only observation",
+        "Automatic enqueue remains `FALSE`",
+    ):
+        assert required in text
+
+
 def test_manager_surface_has_no_auto_enqueue_mutation_endpoint_or_payload():
     router = ROUTER.read_text(encoding="utf-8")
     data = UI_DATA.read_text(encoding="utf-8")

@@ -134,6 +134,35 @@ The 2026-10-21 operator-authorized release-gate extension used only uniquely nam
 
 The database-backed browser flow passed with the full Playwright suite at `14 passed`. Its thirteen-frame auto-screenshot trail is under `tmp/screenshots/IdentityRepairDB/restricted_role_operator_flow/`. The fixture uses a per-run loopback port and token-authenticated readiness endpoint; teardown force-reaps only disposable containers carrying that exact run token. These disposable results do not authorize running the same operations against a deployed database.
 
+## Read-only live-stack validation — 2026-10-21
+
+This observation used Docker inspection, health endpoints, and one PostgreSQL `READ ONLY` transaction. It did not start, stop, recreate, or rebuild a container; apply a migration; write a secret; change a role; enqueue a command; or mutate application data.
+
+Observed state:
+
+- Every strategy-runner container is stopped and no strategy process is present. PostgreSQL, manager, backup services, data updater, instrument provider, health monitor, Telegram relay, and socket proxies are running and healthy.
+- `nt-v3-redis` is stopped. Its existing container cannot start because the bind-mount source `ops/redis/redis-safe-start.sh` is a directory while the container expects a file. Do not restart or recreate it as part of this feature. Platform recovery requires its own approved maintenance action and verification.
+- PostgreSQL and manager are healthy with zero recorded restarts since their current start. The manager ping returns HTTP 200. The deployed manager has no identity-repair router and returns HTTP 404 for the identity-repair list endpoint, which confirms this feature is not deployed.
+- The highest applied migration is 55. Ledger rows and owned objects for `56_terminal_kill_latch.sql`, `57_restart_drawdown_baselines.sql`, and `58_reconciliation_identity_repair.sql` are all absent. Migration 58 therefore cannot be applied as an isolated next migration.
+- The migration-58 fresh-install preflight otherwise passes: no identity-repair roles, relations, functions, `live_trades` columns, or `nui_commands` columns exist; the unsupported identity-scope index is absent; and the canonical legacy `uniq_live_trades_open(strategy_id, symbol, pos_dir) WHERE status = 'open'` index is present.
+- The database contains 2,988 journal rows, including 39 open `live_trades` rows. Those legacy open rows have none of migration 58's complete identity tuple. They must remain incomplete and non-repairable unless a separately reviewed evidence workflow handles them; there is no automatic backfill.
+- There are no nonterminal commands and no `rebind_position_identity` commands. Automatic enqueue remains `FALSE` as a release invariant; on this pre-migration stack the control table does not exist and no feature path is deployed.
+- The deployed manager image has no traceable source revision label. A release must use immutable, reviewable image identifiers rather than the current `unknown` revision metadata.
+
+Current decision: **NO-GO**. Read-only validation is complete, but it does not pass the release gate. Redis recovery, migrations 56/57, the legacy-open-row disposition, immutable image provenance, and named rollout approval remain unresolved.
+
+## Proposed rollout sequence — not approved for execution
+
+The phases below are ordering constraints for a later maintenance plan. Each phase requires its own named operator approval and evidence before the next phase. Failure at any gate stops the rollout; no phase may silently skip or repair an unexpected state.
+
+1. **Phase A — platform recovery.** In a separate platform-maintenance change, reconcile the stale Redis container's file bind mount with the reviewed current Compose definition, preserve the AOF data volume, recreate only the Redis service from that approved definition, verify AOF integrity and health, and confirm all non-strategy platform services are healthy. Do not couple this recovery to identity-repair deployment.
+2. **Phase B — schema catch-up rehearsal.** Restore a current production backup into a disposable environment, prove it is at migration 55, then apply 56 and 57 in order. Exercise their role, trigger, restart-latch, drawdown-baseline, backup, and failure/rollback procedures before authorizing any live schema catch-up. Repeat the migration-58 preflight afterward and require no prerelease identity-repair objects.
+3. **Phase C — migration-58 maintenance window.** Keep every strategy stopped; capture a named backup/restore point; verify the exact release commits, migration checksums, legacy index, absence of 58-owned objects, and completion of 56/57; then apply migration 58 only through the approved migration process. Verify role topology, function grants, immutable control row, and `auto_enqueue_enabled = FALSE`. Do not create a repair command or backfill legacy identity.
+4. **Phase D — application rollout.** Deploy immutable manager and strategy images built from the paired reviewed commits, provision the manager/executor credentials through the existing secret workflow, and verify image digests and source revisions. Keep strategy execution stopped until manager health, restricted-role access, feature-default-off behavior, and database compatibility are proven.
+5. **Phase E — read-only observation.** With automatic enqueue still `FALSE` and strategies stopped, run manager/API checks and inspect legacy hard blocks without queueing a command. A later comparison of journal/cache/native identities requires separate approval to start one audited Binance Futures canary. Starting that canary, queueing a manual repair, or enabling automatic enqueue is not part of this rollout sequence.
+
+Rollback is also phased and separately approved. Stop feature consumers before running the checked-in migration-58 rollback; satisfy every rollback-refusal predicate and retain the audit chain; verify the exact legacy index after rollback; then return to the previously proven application images. Do not roll back migrations 56/57 as an implicit part of migration-58 rollback, and do not use identity rollback as a substitute for Redis platform recovery.
+
 ## Gates that remain open
 
-Read-only live-stack validation, reviewed rollout/rollback approval, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory separate gates. No production migration or live repair has been rehearsed or authorized. Passing isolated runtime tests or reviewing screenshots does not establish deployment readiness.
+Redis platform recovery, production-shaped 55 → 56 → 57 rehearsal, legacy-open-row disposition, immutable release images, reviewed rollout/rollback approval, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory separate gates. No production migration or live repair has been rehearsed or authorized. Passing isolated runtime tests or reviewing screenshots does not establish deployment readiness.

@@ -65,7 +65,7 @@ Uniformity means one authority per semantic identifier, not one overloaded unive
 
 - [x] Commit only the rebased feature and integration plan after verification evidence is captured.
 - [x] Push the integration branch to GitHub and open a draft pull request targeting `main`.
-- [ ] Report branch/PR status, exact test results, merge conflicts resolved, and remaining no-go deployment gates.
+- [x] Report branch/PR status, exact test results, merge conflicts resolved, and remaining no-go deployment gates.
 
 ### Task 4: Capture live evidence and stop only strategy execution
 
@@ -477,6 +477,8 @@ A production-shaped disposable database was initialized through migrations 01–
 
 This extension closes only the isolated runtime evidence named above. Read-only production/live-stack validation, reviewed rollout/rollback approval, automatic-enqueue approval, deployment, live migration application, and explicit operator release approval remain open. Both pull requests remain draft and must not be merged in this session.
 
+Task 19 read-only live-stack checkpoint (2026-10-21): observation-only inspection completed without a container or database mutation and produced a **NO-GO** decision. All strategy runners remain stopped; PostgreSQL, manager, backup, data, instrument, health, Telegram, and socket-proxy services are healthy. Redis is stopped because its existing container expects a file bind mount where the canonical host path is currently a directory; this requires a separate platform-maintenance recovery and no restart/recreate was attempted. The live migration ledger stops at 55, with migrations 56, 57, and 58 and all of their owned objects absent. Migration 58's fresh-only ownership preflight otherwise passes, the canonical legacy open-row index is present, and no identity-repair command exists. The journal has 39 open legacy rows which would remain incomplete and hard-blocked; no automatic backfill is authorized. The deployed manager is healthy but does not contain the identity-repair router and its image revision metadata is `unknown`. The operator runbook now records a proposed five-phase order—platform recovery, production-shaped 55 → 56 → 57 rehearsal, migration-58 maintenance, immutable application rollout, then read-only observation—with automatic enqueue fixed off. This completes the observation task, not the release gate; every remediation and rollout action remains separately approval-gated.
+
 Generic terminal-command retention must exclude `rebind_position_identity` while verification state is `pending`, `claimed`, or `manual_review_required`. Once verification is `verified` or `failed`, the normal retention window may apply. Static tests must cover both the manager reaper and retention exclusions, including a transaction containing unrelated expired commands, so repair protection cannot impede ordinary command recovery.
 
 Phase 3B adversarial audit checkpoint (2026-10-13): the first database-owned CAS draft and its uncalled SDK executor reached `37 passed` in focused static/unit tests, but independent reviews correctly returned **NOT CLEAN**. No bridge handler or enqueue surface was added. The following remediation order is locked before integration:
@@ -591,5 +593,5 @@ Compact independent review gate (2026-10-17): after the final provenance, audite
 
 - Task 0 core readiness, bridge routing/orchestration, database-owned apply/verification, manager intent, and the unapplied migration-58 contract are committed and pushed only to the paired draft integration branches recorded in PRs #146 and #95. Canonical roots remain untouched.
 - Automatic enqueue remains absent/default-off. Migration 58 remains unapplied in every supported/live environment; its only applications were to newly created disposable test databases which were removed with their anonymous storage.
-- The two-consecutive-clean compact review gate is satisfied for the committed feature heads. The 2026-10-21 additions are test harness and evidence documentation only and require their own final focused verification/review before another commit.
-- Actual-process restart/outbox recovery, production-shaped disposable forward/rollback, and restricted-role DB-backed UI/API evidence are now complete in isolation. Read-only live-stack validation, reviewed rollout/rollback, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory. No deployment-readiness claim is permitted in this session.
+- The two-consecutive-clean compact review gate is satisfied for the committed feature heads and the 2026-10-21 isolated-release test harness/evidence commit.
+- Actual-process restart/outbox recovery, production-shaped disposable forward/rollback, restricted-role DB-backed UI/API evidence, and read-only live-stack observation are complete. The live-stack result is NO-GO: Redis recovery, production-shaped 55 → 56 → 57 rehearsal, legacy-open-row disposition, immutable image provenance, reviewed rollout/rollback, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory. No deployment-readiness claim is permitted in this session.
