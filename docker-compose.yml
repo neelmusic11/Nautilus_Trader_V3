@@ -64,6 +64,11 @@ secrets:
     file: ./secrets/trading_ops_dsn.secret
   identity_repair_manager_dsn:
     file: ./secrets/identity_repair_manager_dsn.secret
+  # Dedicated write capability for the audited Futures bridge executor.
+  # Deliberately not mounted by any platform service; an operator overlay may
+  # mount it only into a strategy admitted by the runner's readiness allowlist.
+  pg_identity_repair_executor_dsn:
+    file: ./secrets/pg_identity_repair_executor_dsn.secret
   pg_password:
     file: ./secrets/pg_password.secret
   # Strategy secrets — pg_strategy_dsn points to V3 postgres (same DB as manager)
@@ -267,6 +272,11 @@ services:
       #    a host bind-mount.
       context: .
       dockerfile: nui/manager/Dockerfile
+      args:
+        NTV3_BUILD_COMMIT: ${NTV3_BUILD_COMMIT:-unknown}
+        NTV3_BUILD_BRANCH: ${NTV3_BUILD_BRANCH:-unknown}
+        NTV3_BUILD_DATE: ${NTV3_BUILD_DATE:-unknown}
+        NTV3_BUILD_SOURCE: ${NTV3_BUILD_SOURCE:-local}
     image: nt-v3-manager:latest
     container_name: nt-v3-manager
     restart: unless-stopped

@@ -3,9 +3,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "postgres/init/58_reconciliation_identity_repair.sql"
+STRATEGY_TEMPLATE = ROOT / "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example"
+STRATEGY_README = ROOT / "strategies.d/README.md"
 ROLLBACK = ROOT / "postgres/rollback/58_reconciliation_identity_repair.rollback.sql"
 COMPOSE = ROOT / "docker-compose.yml"
 PROVISION = ROOT / "scripts/provision-db-credentials.sh"
@@ -103,6 +107,36 @@ def test_manager_secret_and_role_are_staged_but_not_shared_with_admin_pool():
     assert "trading_ops_dsn" not in next(
         line for line in provision.splitlines() if line.strip().startswith('"identity_repair_manager|')
     )
+
+
+def test_executor_secret_is_provisioned_as_a_distinct_unmounted_capability():
+    compose = COMPOSE.read_text(encoding="utf-8")
+    provision = PROVISION.read_text(encoding="utf-8")
+    assert "pg_identity_repair_executor_dsn:" in compose
+    assert (
+        "file: ./secrets/pg_identity_repair_executor_dsn.secret"
+        in compose
+    )
+    executor = next(
+        line for line in provision.splitlines()
+        if line.strip().startswith('"identity_repair_executor|')
+    )
+    assert "|pg_identity_repair_executor_dsn|" in executor
+    assert "trading_ops_dsn" not in executor
+
+    manager = yaml.safe_load(compose)["services"]["manager"]
+    assert "pg_identity_repair_executor_dsn" not in manager["secrets"]
+    assert "IDENTITY_REPAIR_EXECUTOR_DSN_FILE" not in manager["environment"]
+
+
+def test_executor_secret_is_documented_as_a_futures_only_overlay_opt_in():
+    template = STRATEGY_TEMPLATE.read_text(encoding="utf-8")
+    readme = STRATEGY_README.read_text(encoding="utf-8")
+
+    assert "# IDENTITY_REPAIR_EXECUTOR_DSN_FILE:" in template
+    assert "# - pg_identity_repair_executor_dsn" in template
+    assert "audited Binance Futures overlays only" in readme
+    assert "fail closed" in readme
 
 
 def test_manager_intent_role_has_no_candidate_disposition_capability():

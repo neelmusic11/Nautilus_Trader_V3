@@ -595,3 +595,78 @@ Compact independent review gate (2026-10-17): after the final provenance, audite
 - Automatic enqueue remains absent/default-off. Migration 58 remains unapplied in every supported/live environment; its only applications were to newly created disposable test databases which were removed with their anonymous storage.
 - The two-consecutive-clean compact review gate is satisfied for the committed feature heads and the 2026-10-21 isolated-release test harness/evidence commit.
 - Actual-process restart/outbox recovery, production-shaped disposable forward/rollback, restricted-role DB-backed UI/API evidence, and read-only live-stack observation are complete. The live-stack result is NO-GO: Redis recovery, production-shaped 55 → 56 → 57 rehearsal, legacy-open-row disposition, immutable image provenance, reviewed rollout/rollback, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory. No deployment-readiness claim is permitted in this session.
+
+## Demo greenfield redeployment amendment — operator approved 2026-10-21
+
+The operator confirmed that this deployment and Binance account are demo-only and authorized
+a full reset of demo venue exposure, strategy state, PostgreSQL, and Redis. This replaces the
+legacy-row disposition and in-place 55-to-58 production upgrade with a recoverable greenfield
+demo initialization. It does not authorize mainnet access, automatic repair, automatic enqueue,
+or a merge to main.
+
+Execute this sequence strictly in order:
+
+1. **Correct deployment capability.** With TDD, add the dedicated
+   `identity_repair_executor` credential to the provisioning table and Compose secret contract,
+   then mount it only into audited Futures strategy overlays that may run the executor. Preserve
+   fail-closed startup when the secret is absent. Recreate Redis from the reviewed integration
+   Compose definition; never reuse the stale container's invalid bind metadata.
+2. **Capture a recovery point.** Keep all strategies stopped. Create and verify a named
+   PostgreSQL logical backup, a byte-preserving Redis-data archive, a Compose/config manifest,
+   exact branch commits, image digests, and a secret-file presence/mode manifest that contains
+   no secret values.
+3. **Reset the demo venue.** Prove the exact demo Spot and USD-M Futures base URLs with signed
+   read-only calls. Cancel all regular/algo orders, flatten Futures positions using exact
+   `positionSide`, and re-query until zero. Sell supported non-cash demo Spot balances only after
+   symbol-filter validation; record unsupported dust for operator/UI cleanup.
+4. **Reset platform state.** Stop writer services, archive then replace the demo PostgreSQL and
+   Redis bind-mount contents without touching Git or protected forensics. Initialize a fresh
+   database through migrations 01–58 and provision the scoped roles and secrets.
+5. **Deploy stopped.** Build immutable local images from the two integration worktrees, deploy
+   PostgreSQL, Redis, manager, and supporting services, but leave all strategy runners stopped.
+   Verify schema/checksum, grants, manager API/UI, Redis AOF health, empty journal/command state,
+   zero venue exposure, and `auto_enqueue_enabled = FALSE`.
+6. **Canary restart.** Start one audited strategy at a time. Require healthy runtime identity,
+   correct demo endpoints, clean cache/journal initialization, and no unexpected order or
+   readiness activity before continuing. Any failure stops the rollout and preserves evidence.
+7. **Record and publish.** Append exact evidence and remaining exceptions, commit/push only the
+   deployment corrections to the existing draft branches, and keep both PRs draft. Do not merge.
+
+Rollback for this demo redeployment restores the named PostgreSQL and Redis archives with all
+strategies stopped, restores the recorded prior images/config manifest, and independently
+re-verifies the demo venue. A venue flatten/cancel action is not reversible and is recorded as
+an intentional demo-account reset.
+
+### Stopped-stack execution evidence — 2026-10-21
+
+- Recovery artifacts were captured before venue or platform mutation under
+  `/home/neelesh/worktree-consolidation-preservation/2026-10-21/demo-reset-predeploy/`.
+  The verified SHA-256 values are `8e446a56003610adbba556290460996eeb93c000d21dfc81411da027473ac688`
+  for the PostgreSQL logical backup, `793c66d11e36b3298b8903b330e8f477cf4991cb9c6938df253fdedf19f28d26`
+  for the Redis archive, and `695596b6623d623573519649eac6becf561d0712c1c33f6513633a58f264b516`
+  for the deployment-config archive. Gzip and tar integrity checks passed.
+- Signed inventory and reset calls used only `https://demo-fapi.binance.com` and
+  `https://demo-api.binance.com`. Nine Futures algo orders were cancelled, 22 side-aware
+  Futures LONG positions were closed with filled reduce-only market orders, and nine supported
+  Spot assets were sold through exchange-filtered quantities. Independent re-query found zero
+  Futures positions, zero Futures orders, zero Spot orders, and zero material non-cash Spot
+  residuals at or above 1 USDT. Forty-eight sub-minimum dust assets remain recorded as a demo
+  exchange limitation.
+- Fresh isolated PostgreSQL and Redis bind roots were initialized without deleting the archived
+  predecessor roots. PostgreSQL applied all 57 init files through migration 58; migration 58's
+  ledger checksum is `e53761ad6a64b202962a8ec7966e1d1d`. Alembic is at
+  `010_drop_order_attempts_cluster`. Redis reports PONG, AOF enabled, loading false, and last
+  write/rewrite status `ok`.
+- Scoped SCRAM credentials authenticate for `strategy_user`, the market-data roles, `relay_rw`,
+  `identity_repair_manager`, and `identity_repair_executor`. Manager and executor have no direct
+  table grants; runtime function grants are exactly read/create-intent for the manager capability
+  and claim/apply/verify/recover for the executor capability.
+- With every strategy stopped, the deployed database contained zero `live_trades`, zero
+  `nui_commands`, zero repair candidates, and zero repair-audit rows. Automatic enqueue remained
+  false. Authenticated manager API returned contract v1, an empty repair list, and the expected
+  integration branch/image provenance.
+- Fresh verification passed: 378 NT static/API/schema tests, 245 Core readiness tests, 381
+  Strategies bridge/orchestration tests, 23 isolated real-PostgreSQL lifecycle tests, and 14
+  Playwright UI tests with 113 stepwise screenshots. The runner image independently imported
+  its Python 3.12 native Core extensions and public readiness request/envelope. Strategies remain
+  stopped pending commit/push and the sequential canary gate.
