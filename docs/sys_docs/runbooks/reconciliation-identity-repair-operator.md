@@ -122,6 +122,18 @@ NODE_PATH=/tmp/ntv3-playwright-deps/node_modules \
 
 The screenshot evidence is under `tmp/screenshots/identity-repair/manager-flow/`. The deterministic fixture server serves the checked-in built assets and validates the exact two-field POST; it is not shipped fallback data.
 
+## Isolated runtime evidence
+
+The 2026-10-21 operator-authorized release-gate extension used only uniquely named containers labeled `codex.identity-repair-test=true`, loopback ephemeral ports, and anonymous storage. It proved:
+
+- an actual fresh actor process can reclaim an expired durable command after the first process loses its in-memory Core request, advancing `retry_count` exactly from 1 to 2 and emitting a distinct request ID;
+- a committed apply whose child process returns no response is replayed by a new process from one durable commit audit rather than applying again;
+- the exact migration-58 file applies to a production-shaped 01–57 schema at checksum `e53761ad6a64b202962a8ec7966e1d1d`, remains default-off, and the checked-in rollback removes its owned objects and restores the canonical legacy open-row index;
+- the checked-in manager UI can authenticate, review exact evidence, and queue one versioned intent through the actual restricted `identity_repair_manager` PostgreSQL login, with no direct repair-table access; and
+- Automatic enqueue remained false before and after every isolated gate.
+
+The database-backed browser flow passed with the full Playwright suite at `14 passed`. Its thirteen-frame auto-screenshot trail is under `tmp/screenshots/IdentityRepairDB/restricted_role_operator_flow/`. The fixture uses a per-run loopback port and token-authenticated readiness endpoint; teardown force-reaps only disposable containers carrying that exact run token. These disposable results do not authorize running the same operations against a deployed database.
+
 ## Gates that remain open
 
-Real PostgreSQL role/lock/restart/outbox execution, read-only live-stack validation, migration and rollback rehearsal, reviewed rollout/rollback approval, and explicit operator release approval remain mandatory separate gates. Passing offline tests or reviewing screenshots does not establish deployment readiness.
+Read-only live-stack validation, reviewed rollout/rollback approval, automatic-enqueue approval, deployment approval, and explicit operator release approval remain mandatory separate gates. No production migration or live repair has been rehearsed or authorized. Passing isolated runtime tests or reviewing screenshots does not establish deployment readiness.

@@ -7,7 +7,7 @@ ROUTER = ROOT / "nui/manager/routers/identity_repairs.py"
 UI_DATA = ROOT / "nui/manager/static/v3/data/nt_data.js"
 
 
-def test_operator_runbook_records_fail_closed_preflight_and_open_runtime_gates():
+def test_operator_runbook_records_isolated_runtime_evidence_and_remaining_gates():
     text = RUNBOOK.read_text(encoding="utf-8")
     for required in (
         "Automatic enqueue remains off",
@@ -15,9 +15,12 @@ def test_operator_runbook_records_fail_closed_preflight_and_open_runtime_gates()
         "identity_repair_manager_dsn.secret",
         "read_reconciliation_identity_repair_model",
         "create_reconciliation_identity_repair_command",
-        "Real PostgreSQL role/lock/restart/outbox execution",
-        "read-only live-stack validation",
-        "migration and rollback rehearsal",
+        "actual fresh actor process",
+        "production-shaped 01–57 schema",
+        "`identity_repair_manager` PostgreSQL login",
+        "Automatic enqueue remained false",
+        "Read-only live-stack validation",
+        "reviewed rollout/rollback approval",
         "explicit operator release approval",
     ):
         assert required in text
