@@ -26,5 +26,5 @@
   - [x] All five Futures strategies passed sequential canaries; S8 later opened two ordinary demo
     positions with exact complete journal identity matches and protective algo orders.
   - [x] Spot `ns4dca-ctl` passed after its account-scoped 5m seed completed.
-- [ ] Deployment evidence is recorded and corrections are committed/pushed to the draft
+- [x] Deployment evidence is recorded and corrections are committed/pushed to the draft
   integration branches without merging to main.
