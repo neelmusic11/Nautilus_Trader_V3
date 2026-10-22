@@ -59,8 +59,8 @@ def _required_privileges_values_sql() -> tuple[str, tuple[str, ...]]:
         SELECT
             table_name,
             privilege,
-            to_regclass(format('%I', table_name)) AS unqualified_relation,
-            to_regclass(format('public.%I', table_name)) AS public_relation
+            to_regclass(format('%%I', table_name)) AS unqualified_relation,
+            to_regclass(format('public.%%I', table_name)) AS public_relation
         FROM required
     )
     SELECT

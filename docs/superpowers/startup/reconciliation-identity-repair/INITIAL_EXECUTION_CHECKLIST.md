@@ -22,6 +22,9 @@
 - [x] PostgreSQL/Redis are reset from archived demo state and initialized through migration 58.
 - [x] Manager/API/UI, restricted roles, schema checksum, Redis health, empty state, and
   `auto_enqueue_enabled = FALSE` pass while every strategy remains stopped.
-- [ ] Strategies restart sequentially with a stop-on-failure canary gate.
+- [x] Strategies restart sequentially with a stop-on-failure canary gate.
+  - [x] All five Futures strategies passed sequential canaries; S8 later opened two ordinary demo
+    positions with exact complete journal identity matches and protective algo orders.
+  - [x] Spot `ns4dca-ctl` passed after its account-scoped 5m seed completed.
 - [ ] Deployment evidence is recorded and corrections are committed/pushed to the draft
   integration branches without merging to main.

@@ -670,3 +670,55 @@ an intentional demo-account reset.
   Playwright UI tests with 113 stepwise screenshots. The runner image independently imported
   its Python 3.12 native Core extensions and public readiness request/envelope. Strategies remain
   stopped pending commit/push and the sequential canary gate.
+
+### Sequential canary evidence — 2026-10-22
+
+- The first `at-v11-ho` attempt fail-closed before engine startup because the fresh database had
+  no candle history. The attempt was stopped and removed without orders or exposure. This exposed
+  two deployment prerequisites rather than an identity-repair failure: psycopg2 was interpreting
+  PostgreSQL `format('%I', ...)` markers in the updater readiness query as client placeholders,
+  and the already-reviewed scoped-role grant top-ups had not yet been applied after the reset.
+  The query now escapes the literal percent markers, its RED/GREEN regression passes, and the
+  idempotent least-privilege grant script was applied unchanged.
+- Rebuilding all venue history would have taken hours and would still have reproduced a false
+  cross-account gate: the verified pre-reset archive contained 5,778,730 canonical Futures
+  candles but zero Spot `candles_5m` rows. In one PostgreSQL transaction, only `candles`,
+  `funding_rates`, `market_caps`, and `instruments` were restored from that verified archive;
+  trade, command, repair, audit, Redis, and strategy state remained fresh. The durable backfill
+  sentinel records the selective restore. Updater catch-up then refreshed all 519 Futures symbols,
+  including 1h through `2026-10-22 02:00:00+00` and 6h through
+  `2026-10-21 18:00:00+00`.
+- The runner's DBV3 freshness gate is now account-scoped: Futures and dual routes require the
+  Futures 6h/1h history; Spot and dual routes require Spot 5m history. Schema-table existence
+  remains globally fail-closed. This prevents a Futures strategy from being blocked by an
+  unrelated empty Spot table without weakening any data dependency of its own route. The focused
+  runner suite passes 86 tests.
+- `at-v11-ho`, `s5-elliot-v5ho-30m`, `s8-elliotv5ho-5m`, `s3-machete-v8b`, and
+  `s4-ralli-v1` were then started one at a time behind the 150-second fleet throttle. Each used
+  runner image `sha256:8e180f95d16d430a86295b6dd67f63e6b950a9a7d8a4885e248491fceb48a24c`,
+  passed the account-scoped DB gate and Core startup reconciliation, enabled readiness contract v1
+  for `BINANCE`, registered its exact NT StrategyId, and reached a running state. Post-canary
+  signed venue checks remained at zero Futures positions and zero orders; `live_trades`,
+  `nui_commands`, and repair candidates remained empty, with automatic enqueue false. `s4` also
+  retained its independent per-symbol indicator warmup block.
+- The isolated Spot seed completed with 4,330,290 `candles_5m` rows across 514 symbols, from
+  `2026-09-22 03:35:00+00` through `2026-10-22 03:35:00+00`. `ns4dca-ctl` then started as the
+  final canary on the same runner image. Its startup report queried only `candles_5m`, measured a
+  9-minute age against the 4-hour bound, returned `DECISION=ALLOW_START`, completed Core startup
+  reconciliation, registered exact NT StrategyId `Newstrategy4dcaCTL_NTStrategy-N4`, and reached
+  `TradingNode: RUNNING`. Readiness disabled non-blockingly for the unsupported Spot adapter
+  capability, and the overlay has no identity-repair executor secret. The container is healthy
+  with zero restarts.
+- The final signed demo check found zero Futures regular open orders, two protective Futures algo
+  orders, zero Spot open orders, and no material non-cash Spot asset at or above 1 USDT; 48
+  exchange-minimum dust assets remain and the largest was approximately 0.243 USDT. After the
+  restart gate completed, S8 opened ordinary demo LONG positions in `LAUSDT` (702.6 at 0.0571,
+  `O-20261022-034500-NT-S8-1`) and `CHZUSDT` (2,897 at 0.0138,
+  `O-20261022-035000-NT-S8-3`). The journal contains exactly one matching complete identity tuple
+  for each position under `ElliotV5HO_NT-S8`; sibling bridges reject them as foreign ownership.
+  These are new post-reset strategy actions, not restored state or identity repair. There are
+  still zero repair commands, zero repair candidates, zero repair-audit rows, and automatic
+  enqueue remains false.
+- All six strategy canaries and supporting services are healthy on the demo deployment. The
+  invalid/new-symbol margin-mode warnings are an existing demo exchange-universe limitation and
+  did not create unmatched exposure. Both integration PRs remain draft and unmerged.

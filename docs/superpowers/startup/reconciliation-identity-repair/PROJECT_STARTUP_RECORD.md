@@ -41,6 +41,27 @@
   and `auto_enqueue_enabled = FALSE` have been verified.
 - Restart one strategy at a time; a failed canary stops the fleet rollout.
 
+## 2026-10-22 Canary checkpoint
+
+- The first Futures canary correctly failed closed on empty market data and was stopped before
+  engine startup. The updater readiness placeholder bug and the omitted scoped-role grant step
+  were corrected and verified before retry.
+- Only canonical market-data tables were restored from the verified pre-reset PostgreSQL archive;
+  no trading, command, repair, audit, Redis, or strategy state was restored.
+- The DBV3 data gate is account-scoped so Futures cannot be blocked by unrelated Spot history;
+  dual-account routes still require both histories.
+- All five Futures overlays passed sequential startup reconciliation and are online with readiness
+  v1 enabled. Their immediate post-canary signed checks remained flat.
+- The dedicated Spot seed completed with 4,330,290 rows across 514 symbols. The Spot overlay then
+  passed its account-scoped 5m gate, completed Core reconciliation, registered exact NT StrategyId
+  `Newstrategy4dcaCTL_NTStrategy-N4`, and reached a healthy running state with readiness disabled
+  non-blockingly for the unsupported adapter capability and no executor secret mounted.
+- A later signed check found ordinary post-restart S8 LONG positions in `LAUSDT` and `CHZUSDT`,
+  each exactly matched by one complete journal identity row and protected by an algo order. They
+  are new demo trading activity, not reset residue or a repair. Spot and Futures regular open
+  orders remain zero; Spot has no material non-cash asset at or above 1 USDT. Repair commands,
+  candidates, and audit rows remain empty, and automatic repair/enqueue remains disabled.
+
 ## 2026-10-21 Stopped-Stack Status
 
 - Pre-reset PostgreSQL, Redis, and deployment-config recovery artifacts are verified and retained.
