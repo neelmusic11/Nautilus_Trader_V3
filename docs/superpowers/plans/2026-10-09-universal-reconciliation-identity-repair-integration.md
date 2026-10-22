@@ -722,3 +722,56 @@ an intentional demo-account reset.
 - All six strategy canaries and supporting services are healthy on the demo deployment. The
   invalid/new-symbol margin-mode warnings are an existing demo exchange-universe limitation and
   did not create unmatched exposure. Both integration PRs remain draft and unmerged.
+
+### Superseding demo reset and restart evidence — 2026-10-22
+
+The operator subsequently cleared the demo venue and authorized a new-deployment restart from an
+empty trading state. This checkpoint supersedes the post-canary positions and protective orders
+recorded immediately above; it does not supersede their historical audit value.
+
+- Before the second platform reset, recoverable PostgreSQL and Redis snapshots were written under
+  `/home/neelesh/worktree-consolidation-preservation/2026-10-22/demo-observation-reset/`.
+  The PostgreSQL dump SHA-256 is
+  `e8082d6cb33001e0e1138de29dad643bf75feb4117f8591b0386b7acfb2c94e6`; the Redis archive SHA-256
+  is `7b4f04421532f499392644143cecd0a3b56222f808551f0eca634885f109c719`. The dump catalog, archive
+  listing, and both hashes were verified before reset.
+- All six strategy runners and the writer-facing support services were stopped before runtime
+  trading state was truncated. Only runtime strategy/trading tables and Redis message-bus state
+  were reset; migrations, roles, market data, protected forensic artifacts, and Git roots were
+  preserved. The identity-repair control row was explicitly reset to
+  `auto_enqueue_enabled = FALSE`.
+- Signed read-only checks against `https://demo-fapi.binance.com` and
+  `https://demo-api.binance.com` established the restart baseline and final checkpoint: zero
+  Futures positions, zero Futures regular orders, zero Futures algo orders, zero Spot orders, and
+  zero locked Spot assets. The remaining 5,000 USDT and 5,000 USDC Spot balances are unlocked demo
+  funding, not restored exposure.
+- The first stopped-stack canary exposed a Binance demo-reset edge case: `symbolConfig` returned
+  leverage zero for unset/inactive symbols, and the adapter passed that invalid value to
+  `MarginAccount.set_leverage`. A focused regression first failed on that call; Core now ignores
+  values below one and retains Nautilus's 1x default. The focused leverage tests passed `2 passed`,
+  the complete four-file Task-0/Binance gate passed `246 passed`, and Ruff, byte compilation, and
+  `git diff --check` passed. Commit `7de5225961d513b26a257a120bf2bb162217988d` is pushed to the
+  draft PR #146 branch, whose lint, migration, and CodeRabbit checks are green.
+- The previous runner is retained as `nt-v3-nautilus-runner:pre-zero-leverage-reset` at
+  `sha256:8e180f95d16d430a86295b6dd67f63e6b950a9a7d8a4885e248491fceb48a24c`. The replacement local-Core
+  runner is `sha256:36d3fb4a3e97b2da9fe34db743afdec9a731b42a8a2e9dea0df3b3427333263b`, labeled with exact Core
+  commit `7de5225961d513b26a257a120bf2bb162217988d`. Container smoke checks resolved
+  `nautilus_trader.core.data`, `nautilus_trader.core.nautilus_pyo3`, the public readiness-v1 types,
+  and the embedded zero-leverage guard before `latest` was moved.
+- Sequential restart completed in the audited order: `at-v11-ho`, `s5-elliot-v5ho-30m`,
+  `s8-elliotv5ho-5m`, `s3-machete-v8b`, `s4-ralli-v1`, then `ns4dca-ctl`. Every runner is healthy,
+  has restart count zero, and uses the replacement image. Each passed the account-scoped DBV3
+  gate, registered its exact NT StrategyId, connected its execution client, and completed Core
+  startup reconciliation. Futures runners enabled readiness contract v1 for exact client
+  `BINANCE`; Spot disabled it non-blockingly as `unsupported_adapter_capability` and has no
+  identity-repair executor secret. The 150-second fleet throttle was preserved throughout.
+- At the observation-window baseline (`2026-10-22T19:56:53Z`), PostgreSQL contained six strategy
+  registrations, zero open `live_trades`, zero commands, zero repair candidates, and zero repair
+  audit rows. Automatic enqueue remained false. Manager health returned `status=ok`; all six
+  runners and manager/health/relay services were healthy. Both integration PRs remain draft and
+  unmerged, and no automatic repair was enabled or executed.
+
+The demo observation window ends no earlier than `2026-10-23T19:56:53Z` (`23:56:53` Asia/Dubai).
+At that point, collect container/restart state, signed venue positions and both order classes,
+exact journal identity tuples, command/candidate/audit counts, readiness/orphan/reconciliation
+warnings, and manager API/UI evidence before any final audit or further rollout decision.
