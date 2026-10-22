@@ -2140,6 +2140,48 @@ class TestBinanceFuturesExecutionClient:
         assert call_args[0][0] == ETHUSDT_PERP_BINANCE.id
         assert call_args[0][1] == Decimal(20)
 
+    @pytest.mark.asyncio
+    async def test_leverage_initialization_ignores_zero_from_fresh_demo_account(self, mocker):
+        account_info = BinanceFuturesAccountInfo(
+            feeTier=0,
+            canTrade=True,
+            canDeposit=True,
+            canWithdraw=True,
+            updateTime=1234567890000,
+            assets=[],
+        )
+        mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_account_info",
+            return_value=account_info,
+        )
+        mocker.patch.object(self.exec_client, "generate_account_state")
+        mock_account = mocker.Mock()
+        mocker.patch.object(self.exec_client, "get_account", return_value=mock_account)
+        mocker.patch.object(self.exec_client, "_await_account_registered", return_value=None)
+        mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_symbol_config",
+            return_value=[
+                BinanceFuturesSymbolConfig(
+                    symbol="ETHUSDT",
+                    marginType="CROSSED",
+                    isAutoAddMargin=False,
+                    leverage=0,
+                    maxNotionalValue="1000000",
+                ),
+            ],
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cached_instrument_id",
+            return_value=ETHUSDT_PERP_BINANCE.id,
+        )
+
+        await self.exec_client._update_account_state()
+
+        mock_account.set_leverage.assert_not_called()
+
     # -------------------------------------------------------------------------
     # Algo Order Cancellation Tests
     # -------------------------------------------------------------------------

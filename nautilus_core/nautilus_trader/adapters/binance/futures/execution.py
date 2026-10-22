@@ -251,6 +251,11 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         account: MarginAccount = self.get_account()
         symbol_configs = await self._futures_http_account.query_futures_symbol_config()
         for config in symbol_configs:
+            if config.leverage < 1:
+                # A freshly reset Binance demo account reports zero for symbols
+                # which do not yet have venue leverage configured. Zero is not a
+                # valid MarginAccount leverage; retain Nautilus's 1x default.
+                continue
             try:
                 instrument_id: InstrumentId = self._get_cached_instrument_id(config.symbol)
                 leverage = Decimal(config.leverage)
