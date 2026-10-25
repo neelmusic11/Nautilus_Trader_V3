@@ -236,6 +236,18 @@ def enqueue_command(
                 "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=? FOR UPDATE",
                 (sid,),
             ).fetchone()
+            if latch is None:
+                db.execute(
+                    "INSERT INTO strategy_terminal_kill_latch "
+                    "(strategy_id,state,reason,source,latched_at,version) "
+                    "VALUES (?,'NOT_KILLED',?,'reactivation_baseline',?,1)",
+                    (
+                        sid,
+                        "initial trusted reactivation baseline",
+                        now_dt,
+                    ),
+                )
+                latch = ("NOT_KILLED", 1)
             if latch is not None:
                 state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
                 version = latch["version"] if hasattr(latch, "keys") else latch[1]
