@@ -10,6 +10,10 @@
 
 **Approved design:** [`docs/superpowers/specs/2026-10-25-binance-pnl-rolling-virtual-wallet-design.md`](../specs/2026-10-25-binance-pnl-rolling-virtual-wallet-design.md)
 
+**Next-session execution handoff:** [`docs/superpowers/plans/2026-10-26-binance-pnl-rolling-wallet-development-handoff.md`](2026-10-26-binance-pnl-rolling-wallet-development-handoff.md)
+
+**Copy-ready development prompt:** [`docs/superpowers/startup/binance-pnl-rolling-wallet/NEXT_SESSION_PROMPT.md`](../startup/binance-pnl-rolling-wallet/NEXT_SESSION_PROMPT.md)
+
 ---
 
 ## Chunk 1: Audited Five-Phase Delivery Plan
