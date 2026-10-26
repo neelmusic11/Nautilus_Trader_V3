@@ -1,6 +1,6 @@
 module.exports = {
   testDir: __dirname,
-  testMatch: "identity_repair*_manager.spec.js",
+  testMatch: ["identity_repair*_manager.spec.js", "accounting_*.spec.js"],
   timeout: 30000,
   fullyParallel: false,
   workers: 1,

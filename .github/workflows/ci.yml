@@ -2,7 +2,7 @@ name: CI — lint + migration test suite
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/binance-accounting-phase*"]
   pull_request:
     branches: [main]
 
@@ -76,3 +76,42 @@ jobs:
             tests/test_h_schema_rollbacks.py \
             tests/test_i_installer_and_docs.py \
             tests/test_nt004_no_v1_imports.py
+
+  accounting-contract:
+    name: Accounting release contract
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
+
+      - name: Install Playwright test dependencies
+        run: |
+          npm install --no-save @playwright/test
+          npx playwright install --with-deps chrome
+
+      - name: Assert accounting source and schema reuse boundaries
+        run: |
+          python -m pytest -q tests/accounting/test_release_lane.py \
+            -k 'hard_do_not_create_registry or designated_reuse_seams_remain_canonical'
+
+      - name: Run the accounting release lane
+        run: ./scripts/test-accounting-release.sh phase1
+
+      - name: Retain revision-labelled accounting evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounting-release-evidence-${{ github.sha }}
+          path: docs/sys_docs/_forensics/accounting/phase1/*.md
+          if-no-files-found: error

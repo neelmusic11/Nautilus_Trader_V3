@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s nullglob
+
+ORIGINAL_ARGS=("$@")
+PROCESS_ARGS=()
+if [[ -r "/proc/$$/cmdline" ]]; then
+  while IFS= read -r -d '' arg; do
+    PROCESS_ARGS+=("$arg")
+  done < "/proc/$$/cmdline"
+fi
+if [[ ${#PROCESS_ARGS[@]} -eq 0 ]]; then
+  PROCESS_ARGS=("$0" "${ORIGINAL_ARGS[@]}")
+fi
+printf -v ACTUAL_COMMAND '%q ' "${PROCESS_ARGS[@]}"
+ACTUAL_COMMAND="${ACTUAL_COMMAND% }"
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+MANAGER_SDK_SCHEMA_TESTS=(
+  tests/accounting
+  tests/test_account_state_core_projection.py
+  tests/test_accounting_drift_report.py
+  tests/test_capital_summary_core_projection.py
+  tests/test_dsn_resolver.py
+  tests/test_sdk_settings.py
+  tests/test_strategy_capital_pnl_migrations.py
+  tests/test_venue_binance_signing.py
+)
+
+SAFETY_TESTS=(
+  tests/test_identity_repair_executor.py
+  tests/test_identity_repair_manager_api.py
+  tests/test_identity_repair_manager_schema.py
+  tests/test_identity_repair_observation.py
+  tests/test_reconciliation_identity_repair_pg.py
+  tests/test_reconciliation_identity_repair_schema.py
+  tests/test_terminal_kill_latch_remediation.py
+  tests/test_terminal_kill_latch_schema.py
+  tests/test_terminal_latch_boot_guard.py
+  tests/test_terminal_latch_command_consumption.py
+  tests/test_terminal_latch_p0_atomicity.py
+  tests/test_terminal_latch_restart_hardening.py
+)
+
+CORE_TESTS=(
+  nautilus_core/tests/unit_tests/accounting
+  nautilus_core/tests/integration_tests/test_option_accounting.py
+  nautilus_core/tests/unit_tests/live/test_position_readiness_envelope.py
+)
+
+STRATEGY_TESTS=(
+  tests/test_btc_regime.py
+  tests/test_futures_risk.py
+  tests/test_s8_health_startup_regression.py
+  tests/test_s8_pause_entry_guard_regressions.py
+)
+
+UI_TESTS=(
+  tests/ui/identity_repair_manager.spec.js
+  tests/ui/identity_repair_db_manager.spec.js
+  tests/ui/accounting_*.spec.js
+)
+
+usage() {
+  echo "usage: $0 [--list] phase1" >&2
+}
+
+print_command() {
+  printf '  '
+  printf '%q ' "$@"
+  printf '\n'
+}
+
+list_phase1() {
+  echo "manager-sdk-schema"
+  print_command python3 -m pytest -q "${MANAGER_SDK_SCHEMA_TESTS[@]}"
+  echo "source-schema-reuse"
+  print_command python3 -m pytest -q tests/accounting/test_release_lane.py -k \
+    "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
+  echo "safety-regressions"
+  print_command python3 -m pytest -q "${SAFETY_TESTS[@]}" \
+    --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+  echo "strategy-safety-regressions (when STRATEGIES_REPO is set)"
+  print_command python3 -m pytest -q "${STRATEGY_TESTS[@]}"
+  echo "vendored-core (runner build: NT_CORE_BUILD_MODE=local)"
+  print_command docker build --build-arg NT_CORE_BUILD_MODE=local \
+    -f runner/Dockerfile .
+  print_command python -m pytest -q --import-mode=importlib "${CORE_TESTS[@]}"
+  echo "selected-ui"
+  print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
+  print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
+}
+
+LIST_ONLY=0
+if [[ "${1:-}" == "--list" ]]; then
+  LIST_ONLY=1
+  shift
+fi
+
+PHASE="${1:-}"
+if [[ $# -ne 1 ]]; then
+  usage
+  exit 2
+fi
+if [[ "$PHASE" != "phase1" ]]; then
+  echo "unknown accounting release phase: $PHASE" >&2
+  exit 2
+fi
+if [[ "$LIST_ONLY" -eq 1 ]]; then
+  list_phase1
+  exit 0
+fi
+
+NT_COMMIT="$(git rev-parse HEAD)"
+SHORT_COMMIT="$(git rev-parse --short=12 HEAD)"
+RUN_UTC="${ACCOUNTING_RELEASE_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+FILE_UTC="${RUN_UTC//:/-}"
+EVIDENCE_ROOT="${ACCOUNTING_EVIDENCE_ROOT:-$ROOT_DIR/docs/sys_docs/_forensics/accounting}"
+EVIDENCE_DIR="$EVIDENCE_ROOT/$PHASE"
+EVIDENCE_FILE="$EVIDENCE_DIR/${FILE_UTC}-${SHORT_COMMIT}.md"
+STRATEGIES_REFERENCE_SHA=""
+STRATEGIES_TESTED_SHA="not-exercised"
+STRATEGY_SECTION_RESULT="SKIP (reference-only; STRATEGIES_REPO not set)"
+if [[ -n "${STRATEGIES_REPO:-}" ]]; then
+  if ! STRATEGIES_REFERENCE_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD 2>/dev/null)"; then
+    echo "STRATEGIES_REPO is not a readable git checkout: $STRATEGIES_REPO" >&2
+    exit 3
+  fi
+  if [[ -n "${STRATEGIES_COMMIT:-}" && "$STRATEGIES_COMMIT" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+    echo "STRATEGIES_COMMIT $STRATEGIES_COMMIT does not match checkout HEAD $STRATEGIES_REFERENCE_SHA" >&2
+    exit 3
+  fi
+  STRATEGY_SECTION_RESULT="NOT EXERCISED (lane ended before section)"
+fi
+IMAGE_REVISION="not-participating"
+
+mkdir -p "$EVIDENCE_DIR"
+{
+  echo "# Accounting release evidence — $PHASE"
+  echo
+  echo "- NT-V3 commit: \`$NT_COMMIT\`"
+  if [[ -n "$STRATEGIES_REFERENCE_SHA" ]]; then
+    echo "- Strategies initial reference commit: \`$STRATEGIES_REFERENCE_SHA\` (not yet tested)"
+  else
+    echo "- Strategies reference-only commit: \`${STRATEGIES_COMMIT:-not-provided}\` (not exercised)"
+    echo "- Strategy section: \`$STRATEGY_SECTION_RESULT\`"
+  fi
+  echo "- UTC run time: \`$RUN_UTC\`"
+  echo "- Exact command: \`$ACTUAL_COMMAND\`"
+  echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
+  echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (stale expected-count assertion, deselected only here)"
+  echo
+  echo "## Output"
+  echo
+  echo '```text'
+} > "$EVIDENCE_FILE"
+
+TEE_PID=""
+finish_evidence() {
+  local status=$?
+  local tee_status=0
+  trap - EXIT
+  set +e
+  if [[ -n "$TEE_PID" ]]; then
+    exec 1>&3 2>&4
+    if wait "$TEE_PID"; then
+      tee_status=0
+    else
+      tee_status=$?
+    fi
+  fi
+  if [[ "$status" -eq 0 && "$tee_status" -ne 0 ]]; then
+    status=$tee_status
+  fi
+  {
+    echo '```'
+    echo
+    if [[ "$status" -eq 0 ]]; then
+      echo "- Result: \`PASS\`"
+    else
+      echo "- Result: \`FAIL (exit $status)\`"
+    fi
+    echo "- Strategies tested commit: \`$STRATEGIES_TESTED_SHA\`"
+    echo "- Strategy section: \`$STRATEGY_SECTION_RESULT\`"
+    echo "- Image revision: \`$IMAGE_REVISION\`"
+  } >> "$EVIDENCE_FILE"
+  echo "accounting release evidence: $EVIDENCE_FILE"
+  exec 3>&- 4>&-
+  exit "$status"
+}
+trap finish_evidence EXIT
+exec 3>&1 4>&2
+exec > >(tee -a "$EVIDENCE_FILE") 2>&1
+TEE_PID=$!
+
+run_child() {
+  local section=$1
+  shift
+  echo
+  echo "== $section =="
+  print_command "$@"
+  if [[ "${ACCOUNTING_RELEASE_INJECT_FAIL_SECTION:-}" == "$section" ]]; then
+    echo "injecting deliberate test failure in $section"
+    local trailing_lines="${ACCOUNTING_RELEASE_INJECT_TRAILING_LINES:-0}"
+    if [[ ! "$trailing_lines" =~ ^[0-9]+$ ]]; then
+      echo "ACCOUNTING_RELEASE_INJECT_TRAILING_LINES must be numeric"
+      return 2
+    fi
+    local line_number
+    for ((line_number = 1; line_number <= trailing_lines; line_number++)); do
+      printf 'trailing-child-line-%04d\n' "$line_number"
+    done
+    return 97
+  fi
+  "$@"
+}
+
+run_child manager-sdk-schema \
+  python3 -m pytest -q "${MANAGER_SDK_SCHEMA_TESTS[@]}"
+
+run_child source-schema-reuse \
+  python3 -m pytest -q tests/accounting/test_release_lane.py -k \
+  "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
+
+run_child safety-regressions \
+  python3 -m pytest -q "${SAFETY_TESTS[@]}" \
+  --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+
+if [[ -n "${STRATEGIES_REPO:-}" ]]; then
+  if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+    STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
+    echo "Unable to verify Strategies checkout HEAD before tests: $STRATEGIES_REPO" >&2
+    exit 4
+  fi
+  STRATEGIES_PRETEST_STATUS=""
+  if STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+    STRATEGIES_PRETEST_STATUS_CODE=0
+  else
+    STRATEGIES_PRETEST_STATUS_CODE=$?
+  fi
+  if [[ "$STRATEGIES_PRETEST_STATUS_CODE" -ne 0 ]]; then
+    STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test status unreadable)"
+    echo "Unable to verify Strategies checkout status before tests: $STRATEGIES_REPO" >&2
+    exit 4
+  fi
+  if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
+    STRATEGY_SECTION_RESULT="DIRTY (checkout dirty before tests)"
+    echo "Strategies checkout must be clean before tests: $STRATEGIES_REPO" >&2
+    exit 4
+  fi
+  if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+    STRATEGY_SECTION_RESULT="UNSTABLE (HEAD changed before tests)"
+    echo "Strategies checkout HEAD changed before tests: $STRATEGIES_REFERENCE_SHA -> $STRATEGIES_PRETEST_SHA" >&2
+    exit 4
+  fi
+  if [[ -n "${STRATEGIES_COMMIT:-}" && "$STRATEGIES_COMMIT" != "$STRATEGIES_PRETEST_SHA" ]]; then
+    STRATEGY_SECTION_RESULT="UNVERIFIED (STRATEGIES_COMMIT mismatch before tests)"
+    echo "STRATEGIES_COMMIT $STRATEGIES_COMMIT does not match pre-test checkout HEAD $STRATEGIES_PRETEST_SHA" >&2
+    exit 4
+  fi
+  pushd "$STRATEGIES_REPO" >/dev/null
+  STRATEGY_SECTION_RESULT="STARTED (see section output and lane result)"
+  if run_child strategy-safety-regressions \
+    env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q "${STRATEGY_TESTS[@]}"; then
+    STRATEGY_TEST_STATUS=0
+  else
+    STRATEGY_TEST_STATUS=$?
+  fi
+  popd >/dev/null
+  if ! STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+    STRATEGIES_TESTED_SHA="unverified (post-test HEAD unreadable)"
+    STRATEGY_SECTION_RESULT="UNVERIFIED (post-test HEAD unreadable; test exit $STRATEGY_TEST_STATUS)"
+    exit 4
+  fi
+  if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]]; then
+    STRATEGIES_TESTED_SHA="unverified (started $STRATEGIES_PRETEST_SHA; ended $STRATEGIES_POSTTEST_SHA)"
+    STRATEGY_SECTION_RESULT="UNSTABLE (HEAD changed during tests; test exit $STRATEGY_TEST_STATUS)"
+    echo "Strategies checkout HEAD changed during tests: $STRATEGIES_PRETEST_SHA -> $STRATEGIES_POSTTEST_SHA" >&2
+    exit 4
+  fi
+  if STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+    STRATEGIES_POSTTEST_STATUS_CODE=0
+  else
+    STRATEGIES_POSTTEST_STATUS_CODE=$?
+  fi
+  if [[ "$STRATEGIES_POSTTEST_STATUS_CODE" -ne 0 ]]; then
+    STRATEGIES_TESTED_SHA="unverified ($STRATEGIES_POSTTEST_SHA; post-test status unreadable)"
+    STRATEGY_SECTION_RESULT="UNVERIFIED (post-test status unreadable; test exit $STRATEGY_TEST_STATUS)"
+    exit 4
+  fi
+  if [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
+    STRATEGIES_TESTED_SHA="unverified ($STRATEGIES_POSTTEST_SHA; checkout dirty after tests)"
+    STRATEGY_SECTION_RESULT="DIRTY (checkout changed during tests; test exit $STRATEGY_TEST_STATUS)"
+    echo "Strategies checkout became dirty during tests: $STRATEGIES_REPO" >&2
+    exit 4
+  fi
+  STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
+  if [[ "$STRATEGY_TEST_STATUS" -eq 0 ]]; then
+    STRATEGY_SECTION_RESULT="PASSED (clean, stable checkout verified)"
+  else
+    STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS; clean, stable checkout verified)"
+    exit "$STRATEGY_TEST_STATUS"
+  fi
+else
+  echo
+  echo "== strategy-safety-regressions =="
+  echo "SKIP: set STRATEGIES_REPO to run the reference-repository gate"
+fi
+
+CORE_IMAGE="nt-v3-accounting-core-test:$SHORT_COMMIT"
+IMAGE_REVISION="pending:$CORE_IMAGE"
+run_child vendored-core-build \
+  docker build \
+  --build-arg NT_CORE_BUILD_MODE=local \
+  --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+  --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+  --build-arg NTV3_BUILD_SOURCE=accounting-release \
+  --tag "$CORE_IMAGE" \
+  --file runner/Dockerfile \
+  .
+IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+
+CORE_TEST_PATHS=()
+for test_path in "${CORE_TESTS[@]}"; do
+  CORE_TEST_PATHS+=("/work/$test_path")
+done
+run_child vendored-core-tests \
+  docker run --rm --user 0 \
+  --volume "$ROOT_DIR:/work:ro" \
+  --volume "$ROOT_DIR/nautilus_core/tests/test_data:/opt/ntv3-venv/lib/python3.12/site-packages/tests/test_data:ro" \
+  --workdir /tmp \
+  --entrypoint /bin/sh \
+  "$CORE_IMAGE" \
+  -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout && exec python -m pytest -q --import-mode=importlib "$@"' \
+  accounting-core-tests "${CORE_TEST_PATHS[@]}"
+
+PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
+run_child selected-ui-postgres-build \
+  docker build \
+  --tag "$PG_IMAGE" \
+  --file postgres/Dockerfile \
+  .
+PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
+IMAGE_REVISION="runner=$IMAGE_REVISION; postgres=$PG_IMAGE_REVISION"
+
+run_child selected-ui \
+  env NT_V3_PG_IMAGE="$PG_IMAGE" \
+  npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
