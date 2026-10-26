@@ -16,7 +16,7 @@
 
 ## 1. Scope, Safety and Release Rules
 
-This plan implements the approved design without reopening its settled accounting decisions. In particular:
+This plan preserves the approved design's settled accounting decisions while applying a reuse-first implementation audit. Where the design named a prospective table/module, this plan may extend an existing equivalent instead. The audit found that core's existing `external_order_claims` registry is instrument-wide, while the approved design requires independent LONG/SHORT Hedge Mode ownership. The implementation therefore extends that registry and the existing durable claim table in place with an exact native-position key; it does not create a parallel ownership subsystem. In particular:
 
 - Binance is account authority; the system never hard-codes a live/demo wallet such as 400 or 5000 USDT.
 - Every explicit reset reads the current Binance wallet and creates a new accounting epoch. A container restart resumes the current epoch.
@@ -24,7 +24,7 @@ This plan implements the approved design without reopening its settled accountin
 - Strategy deployable capital compounds realized economics only. Positive unrealized PnL cannot fund entries; negative unrealized PnL reduces headroom.
 - All amounts use decimal arithmetic. Raw venue events retain full exchange precision, strategy postings are three-decimal values, and the exact sub-0.001 residual remains at full precision in `HOUSE/ROUNDING`.
 - New/increasing exposure fails closed when accounting or reservations are unavailable. Exit/reduction paths remain available.
-- The first release retains exclusive ownership per `(pool, symbol, position_side)`. Opposite LONG/SHORT legs may belong to different strategies.
+- One strategy may own each `(pool, instrument, position_side)` claim. Same-side sharing remains prohibited, while opposite LONG and SHORT legs may have different owners as approved. Existing instrument-wide core claims remain supported as backward-compatible wildcards and conflict with every side-specific claim for that instrument.
 - Live/demo sizing cannot switch to rolling wallets until account reconciliation, strategy attribution and the reservation gate are all active.
 
 Each phase below is a complete releasable unit. A phase may add dormant schema used by later phases, but it must not depend on undeployed later code to remain safe. Rollback means disabling the new read/write path and restoring the preceding release behavior; append-only financial records must never be erased merely to roll code back.
@@ -53,7 +53,7 @@ The plan is based on a fresh source, runtime, database and test-system audit on 
 | Trading environment | All six active runners have `STRATEGY_MODE=demo` and demo Binance secrets mounted | The deployed fleet is the demo/test deployment; no separate staging fleet was found. |
 | Active fleet | Futures S3/S4/S5/S6/S8 and Spot S11; all containers healthy at audit time | Tests and rollout must cover both pool types and all six entry paths. |
 | PostgreSQL | Schema ledger through `58_reconciliation_identity_repair.sql` | New schema uses post-baseline Alembic revisions, not more `postgres/init/*.sql` files. |
-| Edit checkout | `/home/neelesh/NT-V3` revision `8945acc` contains the approved design but is not deployed | Documentation may live here; deployment evidence must continue to name the image/worktree revision. |
+| Edit checkout | `/home/neelesh/NT-V3` plan baseline `213b23c` contains the approved design/phase plan but is not deployed | Documentation may live here; deployment evidence must continue to name the image/worktree revision. |
 
 ### Latest pull-request delta — 2026-10-26
 
@@ -93,30 +93,72 @@ The distinction between **reuse**, **diagnostic only**, **extend**, and **replac
 | Per-strategy position selection | Cache APIs accept `strategy_id` for open/closed positions | Strategies use scoped cache positions and external claims | Reuse for ownership/exposure evidence. | 3 |
 | Per-strategy Portfolio PnL | Portfolio `realized_pnls()` and `unrealized_pnls()` explicitly query with `strategy_id=None` | Bridge stamps those account totals with its local strategy ID; manager sums latest rows | Replace as headline/strategy source. Preserve snapshots under diagnostics only. | 1 |
 | Account state projection | Core emits balance/margin state | `nt_core_account_snapshots` exists but is incomplete/stale/zero in the live DB | Diagnostic liveness only. Never baseline an epoch or authorize capital from it. | 1 |
-| External-order ownership recovery | Core execution engine supports one `external_order_claims` owner per instrument | Runner derives claims from PG and migration 50 adds durable claims | Reuse as restart evidence, not as money ownership proof. Strengthen to pool/symbol/position-side claims in the accounting book. | 3 |
+| External-order ownership recovery | Core execution engine already owns the `external_order_claims` registry and lookup; Binance position reports construct native IDs such as `<instrument>-LONG`, but three current order-report parsers carry `positionSide`/`ps` without assigning `venue_position_id` | Runner derives claims from PG and migration 50 adds durable `strategy_instrument_claims` | Extend the existing registry lookup to prefer `(instrument_id, venue_position_id)` and fall back to the instrument wildcard. Reuse one canonical adapter helper in all parsers and pre-submit intent construction, add runtime register/unregister, and extend the existing table. Do not add `strategy_position_claims` or another registry. | 3–4 |
 | PR #146 position-readiness proof | Account-pinned request, generation, verified mode metadata, native report provenance and exact position identity | Identity-repair observation/executor persists and verifies exact manager/NT/account/instrument/side/order identities | Reuse its correlation vocabulary and non-flat native proof. Never treat `COMPLETE_EMPTY` as flat proof and never treat a repair candidate as financial ownership. | 2–4 |
 | PR #146 identity-repair ledger/UI | Core/manager/SDK/PG workflow is durable, least-privilege, default-off and operator reviewed | Migration 58 and Playwright operator flows exist | Preserve as an independent safety system. New accounting roles/tables/functions are post-58 and cannot mutate or consume repair audit rows. | all |
-| Same-side shared-symbol handling | Binance Hedge Mode distinguishes LONG/SHORT but aggregates same-side account positions | Bridge closes an older duplicate owner and only applies venue uPnL when one row exactly matches the aggregate | Replace “newest owner wins” with a pre-entry exclusive claim. Existing behavior demonstrates why shared same-side lots cannot be enabled initially. | 3–4 |
+| Shared-symbol handling | Binance Hedge Mode distinguishes LONG/SHORT through `venue_position_id`; core currently indexes only by instrument | Bridge closes an older duplicate same-side owner and only applies venue uPnL when one row exactly matches the aggregate | Reuse and minimally extend the core registry so exact side claims precede its legacy wildcard. Enforce one owner per `(pool, instrument, side)`, permit different opposite-side owners, and continue rejecting shared same-side lots. | 3–4 |
 | Exit-only fail-safe | Risk engine has `ACTIVE`, `REDUCING`, `HALTED`; shared circuit breaker can request `REDUCING` | Existing safety-tag/reduce-only lanes preserve protective exits | Reuse as a secondary containment state. It is not the primary capital gate because net-position logic is insufficient by itself for all Hedge Mode cases. | 4 |
 | Local notional/rate controls | Risk engine has max notional and throttles | Live/demo configs vary; these are local to each process | Preserve as independent upper bounds after central authorization. They do not prevent cross-runner over-allocation. | 4–5 |
 | Durable reset epoch | None | None; restart drawdown baseline records first post-restart equity only | Add accounting epochs. Keep restart drawdown events as a separate risk control. | 1–2 |
 | Immutable economic ledger | Position events are replayable locally | `live_trades`, closed-position ledger, equity snapshots and order events exist but are projections/journals with different semantics | Add raw venue events and balanced postings. Use existing tables as evidence and migration inputs, not as the new ledger. | 2 |
-| Rolling strategy wallet | No cross-process capital allocator | No common wallet. Strategies use fixed config, local tallies, current marks or daily PG PnL depending on strategy | Add rebuildable strategy capital accounts from attributed postings. | 3 |
+| Rolling strategy wallet | No cross-process capital allocator | `strategy_capital_pnl_summary(...)`, `/reports/capital-summary`, and an unmerged `strategy_capital.py` helper exist, but all currently start from fixed `initial_equity`/`live_trades` | Keep those public interfaces, replace their internals with epoch-scoped journal/allocation projections, and refactor the existing helper from commit `cb8b6be`. Do not add a second wallet projection table or a parallel capital-summary endpoint. | 3 |
+| Spot strategy inventory ownership/cost basis | Core positions expose current strategy-local state | `live_trades` is a mutable operational trade row with float quantity/price and no epoch, asset ledger, remaining-lot quantity or native-asset conservation | Add `strategy_inventory_lots` only for post-epoch Spot base-asset ownership, Decimal cost basis and deterministic sale consumption. Keep `live_trades` as operational compatibility evidence; do not duplicate Futures positions into inventory lots. | 3–4 |
 | Atomic capital reservation | No account-wide cross-process reservation | Absent | Add PostgreSQL row-lock functions and idempotent reservation lifecycle. | 4 |
 | Reconciliation block | Execution reconciliation exists | Open-order reconciliation every 300 seconds, identity repair, and warning-only accounting drift exist | Reuse operational/audit patterns. Add account-to-ledger reconciliation with a 0.001 USDT hard entry gate. | 2–4 |
 | Explicit reset safety | Execution reports can prove positions/orders | No accounting reset workflow | Reuse signed venue state and open-order/position reports for a flat/no-pending precondition. Baseline always comes from Binance at reset time. | 2 |
 | Local risk day | Core timestamps are UTC | Runner daily services and Telegram use UTC; SQL/report paths include hard-coded `Asia/Dubai` | Add one persisted IANA timezone and one shared UTC-boundary calculation. | 2 and 5 |
 | Operator safety latches | Risk state, pause, terminal latch, audit log and command lifecycle exist | Terminal latch is active and restart flow is guarded | Preserve. Accounting health may add an entry block but must not rewrite or bypass these controls. | all |
-| S8 independent regime leverage | Core supports account-symbol leverage; no capital coordinator | Tested mounted Strategies head confirms current S8 target leverage against Binance immediately before entry and blocks on stale/unconfirmed state | Binance leverage is account-symbol scoped, so authorize a provisional symbol-risk configuration lease before any venue mutation. Reject mutation while another strategy owns exposure/order on either side; reserve worst-case margin, confirm the venue setting, then atomically adjust/commit the entry reservation before order creation. | 4–5 |
-| NUI/Telegram distribution | Message bus/SSE and standard APIs exist | Capital summary, PnL graph, strategy profit routes and Telegram each calculate independently | Replace with one account/strategy accounting read model; leave diagnostics clearly labelled. | 1, 3, 5 |
+| Account-symbol leverage mutation (S6/S8) | Core supports account-symbol leverage; no capital coordinator | S8 performs foreground and background mutation through its controller; S6 calls shared `set_symbol_leverage` during startup/monthly calibration and catches failure | Binance leverage is account-symbol scoped. Reuse the current controller/client and guard the shared signed-POST boundary with a fenced lease. In enforcement mode S8 background plus S6 startup/calibration are read/confirm-only; only a foreground entry flow may mutate and failure blocks that entry. | 4–5 |
+| NUI/Telegram distribution | Message bus/SSE and standard APIs exist | `/api/v1/account-state`, `/api/v1/reports/capital-summary`, per-strategy profit routes, event/SSE plumbing and Telegram query modules already exist, although they calculate independently | Preserve these read contracts and distribution plumbing, delegating them to one account/strategy accounting read model. Add only reset/reconciliation/allocation/reservation operations under `/api/v1/accounting`. Leave diagnostics clearly labelled. | 1, 3, 5 |
 | Three-decimal accounting | Core Money has instrument/currency precision | PG operational columns are NUMERIC but current display/domain code frequently converts to float | New accounting code is Decimal-only; quantize strategy postings to 0.001 and retain the exact full-precision remainder in HOUSE/ROUNDING. | 2 |
 
-### Features that look reusable but are not the approved solution
+### Reuse-first duplicate-development audit
 
-1. `strategy_capital_pnl_summary(...)` is installed but still starts from fixed `strategies.initial_equity`, reads all historical matching `live_trades`, and embeds `Asia/Dubai`. The active manager/relay does not consume it.
-2. Commit `090ad67` on the separate NT-V3 PnL-integrity branch improves display verification but is not in the deployed manager lineage.
-3. Commit `cb8b6be` on the separate strategies branch adds `strategy_capital.py`, but no live strategy calls it; it still starts from fixed `initial_equity` and lacks account epochs, HOUSE, funding/cash-flow completeness and atomic reservations.
-4. `strategy_restart_drawdown_events` is a restart-risk baseline, not an accounting reset or wallet opening balance.
+This is the implementation inventory for the latest tested line: NT-V3 PR #146 (`843d686`, with local tested commit `64fe936`) and paired Strategies PR #95 (`1615e151`, with mounted tested head `b087979`). PR #147 is numerically newer but older by update time and is an isolated recovery branch, so it is not the accounting base. Every implementation task must re-run this inventory against its actual merge base before adding a module, table, route or client.
+
+| Planned capability/artifact | Existing code or schema | Audit verdict | Required plan action |
+|---|---|---|---|
+| Binance credentials, signing and signed REST transport | `nui/sdk/venue_binance.py::{load_credentials,_make_signer,_signed_get,_signed_delete,_public_get}` | **Reuse unchanged** | All new account, income, cash-flow and trade-history methods live in `venue_binance.py`; the coordinator imports them. Delete the planned `ops/accounting-coordinator/binance_source.py`. |
+| Signed account, position, order and trade reads | `fetch_account_summary`, `fetch_position_details`, `fetch_open_orders`, `fetch_symbol_trade_history` | **Extend in place** | Add typed Decimal account/income/cash-flow pagination while retaining old telemetry return shapes. Reset/reconciliation calls these functions; no second exchange adapter. |
+| DSN resolution and rotation | `nui/sdk/dsn.py`, its generated mirrors, and drift tests | **Extend in place** | Add an `accounting` kind and dedicated secret/role to the canonical resolver, run the existing sync script, and add resolver tests. Do not implement DSN parsing in the coordinator. |
+| PostgreSQL connection/transaction conventions | `nui/sdk/db.py`, `nui/manager/db.py`, `NautilusUIClient._conn`, `PgTradeWriter` and its advisory-lock pattern | **Reuse patterns; no new framework** | Coordinator repository code contains domain queries only and uses psycopg transactions/advisory locks consistently. No generic database abstraction is added. |
+| Periodic signed reconciliation loop | manager `background.py::_broker_open_order_reconciler` already polls positions/orders every 300 seconds | **Reuse venue methods, not the loop** | Keep this operational reconciler unchanged. It is too slow, manager-coupled and intentionally order/position-scoped, so it cannot own five-second financial ingestion or a durable income cursor. The new coordinator is justified but imports the same venue functions and publishes through existing health/events. |
+| Runtime non-secret configuration | immutable `nui/sdk/settings.py::Settings` | **Extend in place** | Add accounting modes and `risk_timezone` environment validation here. Do not create another environment/config loader. |
+| Persisted system settings and audit | `metadata(strategy_id='__system__', ...)`, admin metadata/audit flow | **Reuse with guarded keys** | Persist the confirmed `accounting.risk_timezone` and feature-mode metadata here through a typed/validated accounting operation. Remove the proposed `accounting_settings` table. |
+| Account headline/report routes | `/api/v1/account-state`, `/api/v1/reports/capital-summary`, `routers/diagnostics.py`, `routers/reports.py` | **Keep compatibility routes; replace internals** | The current frontend/Telegram contracts delegate to the new read model. `/account-state` becomes pool/account truth; `/reports/capital-summary` remains strategy allocation/PnL. New `/api/v1/accounting` routes are write/administrative workflows and do not duplicate either read surface. |
+| Strategy capital summary function | `strategy_capital_pnl_summary(...)` | **Upgrade in place** | Replace fixed-equity/live-trade internals with epoch/allocation/journal reads and a persisted local-day boundary. Remove the manager's duplicate inline `_capital_summary_sql` after parity. Do not retire the function or add `strategy_capital_accounts`. |
+| Strategy capital helper | unmerged commit `cb8b6be::strategies/shared/strategy_capital.py` | **Integrate then refactor** | Reuse its `StrategyCapitalSnapshot`/call interface and tests, but replace float/fixed-equity/live-trades internals with the strict accounting API. Do not create parallel `strategies/shared/strategy_accounting.py`. |
+| Strategy policy configuration | existing per-strategy YAML/dataclass hydration, `strategies/run.py`, canonical config superset and validation tests | **Extend in place** | Add one `capital` policy block through the current parser/validation path. The database allocation row is the immutable activated snapshot/hash of that config, not a second independently editable percentage source. |
+| Strategy-side PG client and reconnect behavior | `nui/sdk/client.py::NautilusUIClient`, `nui/sdk/db.py` | **Extend in place** | Add strict intent/reservation/read methods to the existing client. Do not create a second `nui/sdk/strategy_accounting.py` connection client. |
+| Order lifecycle and exact fill identity | `order_events`, `PgTradeWriter.log_order_event`, `NUIBridgeActor`, core `OrderFilled` | **Extend in place** | Add `ENTRY_INTENT` fields/event plus a partial idempotency constraint to `order_events`; continue using native lifecycle events. Do not add `strategy_order_intents` or another order state machine. |
+| Durable instrument/leg ownership | `strategy_instrument_claims`, runner `_pg_explicit_claim_instrument_ids_for_strategy`, and core `ExecutionEngine._external_order_claims` | **Extend in place** | Add pool, epoch, position side, native position ID and lifecycle to the existing table. Extend the existing core registry with exact native-position claims plus runtime register/unregister; retain instrument-only claims as wildcard compatibility. Do not add `strategy_position_claims`, another registry or another runner ownership lookup. |
+| Funding/commission corroboration | `funding_adjustments`, order fill commissions and core `PositionAdjusted` | **Reuse as evidence** | Correlate these rows with signed Binance income and the new journal. Do not create another bridge adjustment table; signed venue events remain the pool-economic authority. |
+| Operator pair locks | `pair_locks` and `/strategies/{sid}/locks` | **Do not overload** | Keep for operator strategy/pair controls. A short transactional account-symbol configuration lease is genuinely new because it locks cross-strategy venue mutation and physical margin. |
+| Restart drawdown baseline | `strategy_restart_drawdown_events` | **Do not overload** | Keep as a risk control. It cannot represent a signed Binance epoch baseline or allocation opening. |
+| Core account/portfolio projections | `nt_core_account_snapshots`, `nt_core_portfolio_snapshots`, `nt_core_closed_position_ledger` | **Diagnostics only** | Preserve for comparison/liveness. Their per-runner/account-wide semantics and current staleness prevent reuse as accounting authority. |
+| Reconciliation logs and PR #146 identity repair | `reconciliation_log`, migration 58 workflow, readiness envelopes | **Reuse evidence/vocabulary; keep authority separate** | Reuse exact identity, freshness and audit patterns. A pool-level immutable reconciliation run remains new because existing rows are mutable strategy-scoped operational diagnostics. |
+| Component health/event distribution | canonical `events` component-state categories, SSE broadcaster and health surfaces | **Reuse** | Publish coordinator health through existing event/SSE conventions and add fields to existing health responses. Do not add another notification bus. |
+| Operator authorization, CSRF and audit | existing auth dependencies, `require_csrf_token`, recovery-admin allowlist pattern and `_audit_v3` hash-chained audit | **Reuse controls** | Reset/allocation/orphan-release routes reuse these controls. The accounting preview token remains durable and domain-specific because the current recovery operation registry is in-memory and cannot authorize a financial epoch transition. |
+| PG-backed manager UI fixture | `tests/ui/identity_repair_db_fixture_server.py` plus its Playwright launcher pattern | **Generalize and reuse** | Rename/generalize the fixture harness so identity-repair and accounting flows share one PG-backed manager server. Do not add an accounting-only fixture server with duplicate auth/startup/DB plumbing. |
+| Daily risk behavior | `daily_kill.py`, `DailyPnLKillService`, relay kill-switch queries | **Extend in place** | All callers import one shared `nui/sdk/risk_calendar.py` boundary calculator from the bind-mounted SDK. Do not add a second coordinator calendar implementation. |
+| Venue observations, epoch, balanced journal and allocations | No current object has signed-source, pool, epoch, append-only balanced-posting and rebuild semantics together | **New, justified** | Add the minimum new tables listed below. Existing telemetry/journals remain corroborating inputs, not parallel authorities. |
+| Atomic capital reservation and symbol-configuration lease | No account-wide transactional equivalent exists | **New, justified** | Add stored functions/tables; existing `pair_locks`, `nui_commands` leases and local risk limits have different scopes and cannot authorize shared collateral. |
+
+The reduced new-schema set is therefore:
+
+- Phase 1: `accounting_pools`, `accounting_epochs`, `venue_account_snapshots`, `venue_account_events`, `accounting_ingestion_watermarks`.
+- Phase 2: `accounting_journal_events`, `accounting_postings`, `account_reconciliation_runs`, `accounting_daily_baselines`. Cash movements are journal event types sourced from `venue_account_events`; there is no separate `accounting_cash_movements` table. Persisted settings reuse `metadata`.
+- Phase 3: new `strategy_capital_allocations` and `strategy_inventory_lots`; extend `order_events` and `strategy_instrument_claims`; wallet output reuses `strategy_capital_pnl_summary(...)`, `/reports/capital-summary` and existing per-strategy profit routes.
+- Phase 4: new `capital_reservations`, `symbol_risk_configuration_leases` and their transactional functions.
+
+The following names are a hard **do-not-create registry** unless a new audit proves the referenced existing capability has been removed: `ops/accounting-coordinator/binance_source.py`, `ops/accounting-coordinator/calendar.py`, `accounting_settings`, `accounting_cash_movements`, `strategy_order_intents`, `strategy_position_claims`, `strategy_capital_accounts`, a second external-order claim registry, `nui/sdk/strategy_accounting.py`, `strategies/shared/strategy_accounting.py`, `tests/ui/accounting_fixture_server.py`, a second account-state/capital-summary/profit read endpoint, or a second notification/event bus. CI source/schema assertions should enforce this registry during all five phases.
+
+### Existing partial implementations that must be preserved but not treated as complete
+
+1. `strategy_capital_pnl_summary(...)` already defines the compatibility output, but currently starts from fixed `strategies.initial_equity`, reads historical `live_trades`, and embeds `Asia/Dubai`. It is upgraded rather than replaced.
+2. Commit `090ad67` on the separate NT-V3 PnL-integrity branch contains display-verification work worth mining, but it is not in the deployed manager lineage.
+3. Commit `cb8b6be` contains a reusable strategy-capital interface and tests. Its current fixed-equity/float/live-trades implementation is not authoritative and must be refactored after integration.
+4. `strategy_restart_drawdown_events` remains a restart-risk baseline, not an accounting reset or wallet opening balance.
 5. `funding_adjustments` has a writer but no live upstream Futures funding events. Schema presence is not data coverage.
 
 ---
@@ -215,6 +257,7 @@ flowchart LR
 - [ ] **Step 3:** Pin the current relevant baseline: NT-V3 100 passing; strategies 99 passing plus the known stale assertion; record full-suite collection failures as existing debt.
 - [ ] **Step 4:** Fix only the stale NUMERIC-primary assertion when its owning strategies change is integrated; do not weaken the production SQL.
 - [ ] **Step 5:** Add CI and local commands; verify failure propagation and evidence revision stamping.
+- [ ] **Step 6:** Add a source/schema reuse gate for the hard do-not-create registry in Section 3, plus assertions that new callers import the designated existing modules/functions.
 
 ### Task 1.2 — Add Decimal signed Binance sources
 
@@ -232,6 +275,7 @@ flowchart LR
 - [ ] **Step 3:** Add Spot USDT free/locked and raw non-USDT inventory reads; do not mark non-USDT assets as deployable cash.
 - [ ] **Step 4:** Return typed Decimal/string values to callers. Keep the old telemetry helper backward-compatible during this phase.
 - [ ] **Step 5:** Add rate-limit, timeout, partial-page and duplicate-page tests.
+- [ ] **Step 6:** Prove by import/source tests that the coordinator uses `nui.sdk.venue_binance` directly and that no second Binance signer, credential reader or REST transport exists.
 
 ### Task 1.3 — Add observation schema through Alembic
 
@@ -265,8 +309,9 @@ flowchart LR
 - Create `ops/accounting-coordinator/requirements.txt`
 - Create `ops/accounting-coordinator/main.py`
 - Create `ops/accounting-coordinator/repository.py`
-- Create `ops/accounting-coordinator/binance_source.py`
 - Create `tests/accounting/test_observation_coordinator.py`
+- Modify `nui/sdk/dsn.py`
+- Run `scripts/sync_dsn_resolver.sh` and update its drift tests/mirrors
 - Modify `docker-compose.yml`
 - Modify `.env.example`
 - Modify `scripts/preflight.sh`
@@ -277,19 +322,19 @@ flowchart LR
 **Steps:**
 
 - [ ] **Step 1:** Test PostgreSQL advisory-lock leader election and a second coordinator remaining passive.
-- [ ] **Step 2:** Poll account snapshots at a five-second target and income with an overlap window; deduplicate before advancing the watermark.
+- [ ] **Step 2:** Import the extended `nui.sdk.venue_binance` methods, poll account snapshots at a five-second target and income with an overlap window, and deduplicate before advancing the watermark. The service owns no signer or endpoint wrapper.
 - [ ] **Step 3:** Persist source timestamp, fetch timestamp and coordinator revision on every observation.
 - [ ] **Step 4:** Verify Futures Single-Asset Mode. Mark the pool ineligible for activation when the mode or USDT asset row is unprovable.
-- [ ] **Step 5:** Expose health containing leader state, last successful account read, last income watermark, lag and current epoch.
-- [ ] **Step 6:** Provision a dedicated coordinator DB login/DSN through the existing credential-provisioning and secret-generation scripts; do not reuse the manager superuser DSN.
+- [ ] **Step 5:** Publish leader state, last successful account read, last income watermark, lag and current epoch through the existing component-state event/SSE and health-monitor conventions; do not create another health/event transport.
+- [ ] **Step 6:** Extend the canonical `nui/sdk/dsn.py` resolver with an `accounting` kind, sync its existing mirrors, and provision that dedicated coordinator DB login/DSN through the existing credential-provisioning and secret-generation scripts. Do not reuse the manager DSN and do not add coordinator-local DSN resolution.
 - [ ] **Step 7:** Add Compose healthcheck and least-privilege DSN secret. A coordinator failure must not stop manager/exits; it must produce stale state for future reservation enforcement.
 
 ### Task 1.5 — Replace only the account headline read path
 
 **Files:**
 
-- Create `nui/manager/routers/accounting.py`
-- Modify `nui/manager/manager.py`
+- Modify `nui/manager/routers/diagnostics.py`
+- Modify `nui/manager/routers/reports.py`
 - Modify `nui/manager/static/v3/data/nt_data.js`
 - Modify `nui/manager/static/v3/components/v3_app.jsx`
 - Rebuild `nui/manager/static/v3/dist/v3_app.js`
@@ -297,22 +342,24 @@ flowchart LR
 - Modify `ops/telegram-relay/bot_handler.py`
 - Create `tests/accounting/test_accounting_account_api.py`
 - Create `tests/ui/accounting_headline_manager.spec.js`
-- Create `tests/ui/accounting_fixture_server.py`
+- Rename/generalize `tests/ui/identity_repair_db_fixture_server.py` to `tests/ui/manager_db_fixture_server.py` and update the existing identity-repair DB spec to use it
 
 **API contract:**
 
-- `GET /api/v1/accounting/pools`
-- `GET /api/v1/accounting/pools/{pool_id}/account`
+- Existing `GET /api/v1/account-state` becomes the canonical pool/account headline and adds pool, source, epoch, status and freshness fields while preserving an explicitly diagnostic legacy strategy section during canary.
+- Existing `GET /api/v1/reports/capital-summary` remains the strategy-capital compatibility response; in Phase 1 it clearly marks legacy strategy figures non-authoritative and carries the account status link/source metadata.
 - Fields include source, epoch, status, wallet, margin, available, realized, unrealized, event time, fetch time, age and reconstruction flag.
 
 **Steps:**
 
 - [ ] **Step 1:** Write failing API tests for fresh, stale, reconstructing, missing and mode-invalid states.
 - [ ] **Step 2:** Compute Futures headline realized strictly from epoch-filtered income event types; commission remains signed.
-- [ ] **Step 3:** Change account headline cards and Telegram account summary to this API/read model. Never silently fall back to summed core strategy snapshots.
+- [ ] **Step 3:** Change the existing account-state/capital-summary implementations, account headline cards and Telegram account summary to this read model. Never silently fall back to summed core strategy snapshots and do not add a competing read endpoint.
 - [ ] **Step 4:** Label legacy strategy rows `legacy journal estimate — not account authority` until Phase 3.
 - [ ] **Step 5:** Preserve `nt_core_*` endpoints under diagnostics/accounting drift.
 - [ ] **Step 6:** Run Playwright with the mandated screenshot chain for fresh/stale/missing data.
+- [ ] **Step 7:** Remove the frontend's truthiness fallbacks (`canonicalValue || legacySum`) for realized, unrealized and capital values. A legitimate Decimal zero must display as zero; only explicit missing/stale status may select a clearly labelled diagnostic value, never silently.
+- [ ] **Step 8:** Parameterize and reuse the existing PG-backed manager fixture for identity repair and accounting. Rerun the identity-repair UI flow to prove the harness generalization did not reduce its coverage.
 
 ### Phase 1 release gate
 
@@ -347,10 +394,9 @@ flowchart LR
 
 - `accounting_journal_events`
 - `accounting_postings`
-- `accounting_cash_movements`
 - `account_reconciliation_runs`
 - `accounting_daily_baselines`
-- `accounting_settings`
+- a narrow trigger/function guard on existing `metadata` rows where `strategy_id='__system__' AND key LIKE 'accounting.%'`
 
 **Steps:**
 
@@ -359,6 +405,7 @@ flowchart LR
 - [ ] **Step 3:** Enforce separate pool/currency/asset domains. Never net Spot inventory into Futures collateral.
 - [ ] **Step 4:** Add reconciliation status vocabulary: `RECONSTRUCTING`, `HEALTHY`, `STALE`, `BROKEN`, `BLOCKED_EXTERNAL`.
 - [ ] **Step 5:** Grant projection reads broadly but journal writes only through coordinator-owned functions/role.
+- [ ] **Step 6:** Model deposits, withdrawals and transfers as typed `accounting_journal_events` sourced from immutable `venue_account_events`; do not add a parallel cash-movement ledger table.
 
 ### Task 2.2 — Implement account and HOUSE posting rules
 
@@ -366,7 +413,6 @@ flowchart LR
 
 - Create `ops/accounting-coordinator/ledger.py`
 - Create `ops/accounting-coordinator/reconciliation.py`
-- Create `ops/accounting-coordinator/calendar.py`
 - Extend `nui/sdk/venue_binance.py`
 - Create `tests/accounting/test_futures_ledger.py`
 - Create `tests/accounting/test_spot_ledger.py`
@@ -386,7 +432,8 @@ flowchart LR
 
 **Files:**
 
-- Extend `nui/manager/routers/accounting.py`
+- Create `nui/manager/routers/accounting.py` for reset/reconciliation administrative operations
+- Modify `nui/manager/manager.py` to register that router
 - Create `nui/manager/accounting_admin.py`
 - Create `tests/accounting/test_accounting_reset_api.py`
 - Create `tests/accounting/test_restart_same_epoch.py`
@@ -403,7 +450,7 @@ flowchart LR
 
 - [ ] **Step 1:** Test rejection unless fresh signed Binance position and open-order responses prove flat/orderless for that pool. PR #146 native readiness may corroborate non-flat identity, but `COMPLETE_EMPTY` alone must never prove flat.
 - [ ] **Step 2:** Preview returns the exact current Binance baseline, mode, inventory, proposed opening HOUSE amount and preconditions; it performs no mutation.
-- [ ] **Step 3:** Reset requires a short-lived preview token, operator confirmation and audit identity. Re-fetch Binance before epoch creation; reject drift from the preview beyond tolerance. After creating the candidate epoch, take a final signed account/position/order snapshot and reconcile it before changing the epoch to active; abort/compensate and keep entries blocked on any mismatch.
+- [ ] **Step 3:** Reset reuses existing authenticated-local, CSRF, recovery-admin allowlist and `_audit_v3` controls, then requires a durable short-lived accounting preview token, operator confirmation and audit identity. Do not use the existing in-memory recovery-operation registry as financial authorization. Re-fetch Binance before epoch creation; reject drift from the preview beyond tolerance. After creating the candidate epoch, take a final signed account/position/order snapshot and reconcile it before changing the epoch to active; abort/compensate and keep entries blocked on any mismatch.
 - [ ] **Step 4:** Futures baseline is the current USDT `assets[].walletBalance`, never config. Spot baseline is current USDT free+locked with other assets booked to HOUSE inventory.
 - [ ] **Step 5:** Normal process/container restart reacquires the advisory lock, resumes the same epoch and replays overlap windows. It never creates a new epoch.
 - [ ] **Step 6:** Keep the current reconstructed epoch blocked from capital activation until the full tie-out passes.
@@ -415,16 +462,17 @@ flowchart LR
 - Modify `.env.example`
 - Modify `installer/install.sh`, `installer/linux-debian.sh`, `installer/linux-fedora.sh`, `installer/macos.sh`, and `installer/windows.ps1`
 - Modify `scripts/preflight.sh`
+- Modify `nui/sdk/settings.py`
 - Create `nui/sdk/risk_calendar.py`
+- Modify `nui/manager/routers/accounting.py`
 - Create `tests/accounting/test_risk_calendar.py`
-- Modify `ops/accounting-coordinator/calendar.py`
 
 **Steps:**
 
 - [ ] **Step 1:** Detect the server IANA timezone during setup and require confirmation/override as `RISK_TIMEZONE`.
-- [ ] **Step 2:** Persist the confirmed setting in `accounting_settings`; environment mismatch becomes a warning, not an implicit day change.
+- [ ] **Step 2:** Add validated `risk_timezone` loading to the existing immutable `Settings`, then persist the confirmed value as guarded system metadata key `accounting.risk_timezone` through the audited accounting API. Add role/trigger tests proving `strategy_user` cannot insert/update/delete protected `accounting.*` system keys even though strategies still retain their existing metadata writes. Environment mismatch becomes a warning, not an implicit day change; do not add `accounting_settings` or another config loader.
 - [ ] **Step 3:** Test UTC, Asia/Dubai and DST 23/25-hour days using `[local midnight, next local midnight)` converted to UTC.
-- [ ] **Step 4:** Persist daily baselines from journal state. Do not yet switch every strategy kill decision; that happens in Phase 5.
+- [ ] **Step 4:** Make `nui/sdk/risk_calendar.py` the single boundary calculator imported by the coordinator, manager, relay and bind-mounted strategy SDK. Persist daily baselines from journal state. Do not yet switch every strategy kill decision; that happens in Phase 5.
 
 ### Phase 2 release gate
 
@@ -448,12 +496,22 @@ flowchart LR
 
 **Activation prerequisite:** Before wallet display is declared complete, the operator supplies allocation percentages for every active strategy in each pool. Futures and Spot totals must each be `<=100%`; any remainder stays `HOUSE/RESERVE`. Phase 3 code may deploy in shadow with allocations missing, but Phase 4 enforcement may not start.
 
-### Task 3.1 — Add allocation, ownership, intent, lot and wallet contracts
+### Task 3.1 — Extend existing order/ownership contracts and add only allocation/lot state
 
 **Files:**
 
-- Create `alembic/versions/013_strategy_accounting.py`
+- Create `alembic/versions/013_extend_strategy_accounting.py`
 - Create `tests/accounting/test_013_strategy_accounting.py`
+- Modify `nautilus_core/nautilus_trader/execution/engine.pxd`
+- Modify `nautilus_core/nautilus_trader/execution/engine.pyx`
+- Modify `nautilus_core/nautilus_trader/live/execution_engine.py`
+- Modify `nautilus_core/nautilus_trader/trading/trader.py`
+- Modify `nautilus_core/nautilus_trader/adapters/binance/common/schemas/account.py`
+- Modify `nautilus_core/nautilus_trader/adapters/binance/futures/schemas/user.py`
+- Modify `nautilus_core/nautilus_trader/adapters/binance/futures/schemas/account.py`
+- Extend `nautilus_core/tests/unit_tests/execution/test_engine.py`
+- Extend Binance common/REST/WebSocket/algo order-report parser tests
+- Create core reconciliation tests for exact native-position claim precedence and wildcard compatibility
 - Modify `.env.example`, `docs/QUICKSTART.md`, `docs/USER_GUIDE.md`
 - Extend `scripts/preflight.sh`
 - Create `tests/accounting/test_fleet_allocation_config.py`
@@ -464,12 +522,11 @@ flowchart LR
 
 **Schema responsibilities:**
 
-- `strategy_order_intents`
-- `strategy_position_claims`
+- extend `order_events` with immutable `ENTRY_INTENT` request, pool, side, desired-capital and risk-configuration fields plus a partial idempotency constraint
+- extend `strategy_instrument_claims` with pool, epoch, `position_side`, exact `venue_position_id`, request/reservation identity and claim lifecycle; enforce one non-terminal owner per `(pool, instrument, position_side)`
 - `strategy_inventory_lots`
 - `strategy_capital_allocations`
-- `strategy_capital_accounts`
-- strategy/House ownership fields on journal projections where needed
+- strategy/House ownership fields on journal projections where needed; strategy wallet output remains a rebuildable function/view over postings, not a second truth table
 
 **Configuration:**
 
@@ -484,25 +541,31 @@ capital:
 
 **Steps:**
 
-- [ ] **Step 1:** Test immutable intent identity from pool, strategy, client order ID and request ID.
-- [ ] **Step 2:** Enforce one active same-side claim per `(pool, instrument, position_side)` while allowing the opposite side.
+- [ ] **Step 1:** Test immutable `ENTRY_INTENT` identity in `order_events` from pool, strategy, client order ID and request ID. Add a narrow trigger preventing update/delete of intent rows while preserving existing lifecycle-event permissions, and prove existing NT order-event insert paths remain backward-compatible.
+- [ ] **Step 2:** Migrate and test `strategy_instrument_claims` so it enforces one non-terminal strategy owner per `(pool, instrument, position_side)`. Map existing active rows to a `BOTH` wildcard with `venue_position_id=NULL`, derive their pool from current account type/venue, and preserve their notes/source/timestamps. Use the existing table with a stable claim identity plus transactional conflict checks so a `BOTH` row conflicts with both exact sides; update the existing runner query and do not add another ownership lookup or table.
 - [ ] **Step 3:** Add explicit `HOUSE/UNATTRIBUTED`, `HOUSE/RESERVE`, `HOUSE/ROUNDING`, and `HOUSE/UNALLOCATED_ASSETS` accounts.
-- [ ] **Step 4:** Make wallet projections rebuildable from postings; projections are caches, not new accounting truth.
+- [ ] **Step 4:** Upgrade `strategy_capital_pnl_summary(...)` to rebuild wallets from postings; any materialization is a refreshable cache, not a new `strategy_capital_accounts` truth table.
 - [ ] **Step 5:** Accept nullable allocations while Phase 3 is shadow-only, but reject missing, negative or over-100 pool allocations before Phase 3 display activation and before any Phase 4 enforcement.
 - [ ] **Step 6:** Create each opening allocation only through an audited, zero-sum transfer from `HOUSE/RESERVE`, calculated from `epoch.baseline_wallet * allocation_pct`; never use `initial_equity` as live/demo capital authority.
 - [ ] **Step 7:** Treat a mid-epoch percentage change as a proposed capital transfer with operator identity and effective time; never rewrite opening allocation or past PnL. Retain `initial_equity` only for backtests/simulations.
 - [ ] **Step 8:** Project `frozen_allocated_budget = opening_allocation + approved_capital_transfers` separately from the rolling realized wallet. It excludes PnL and uPnL and is the only live/demo non-compounding basis permitted during Phase 4 or a Phase 5 rollback.
+- [ ] **Step 9:** Reuse the existing YAML/dataclass/run.py hydration and validation path. Persist `strategy_capital_allocations` only as the activated, versioned configuration snapshot/hash; never allow it and YAML to become two independently editable allocation sources.
+- [ ] **Step 10:** Extend the existing core claim registry rather than replace it: resolve an exact `(instrument_id, venue_position_id)` claim first, then fall back to the current instrument-only wildcard. Add supported idempotent runtime register/unregister methods on the existing execution engine/trader facade. A wildcard conflicts with all exact claims for its instrument; LONG and SHORT exact claims may have different strategies; duplicate same-side claims fail closed.
+- [ ] **Step 11:** Consolidate the adapter's existing `<instrument>-LONG|SHORT` construction into one reusable Binance hedge-position-ID helper in the existing adapter package. At pre-submit time build the claim key from the entry's explicit intended `PositionSide`, never from BUY/SELL. Update every Binance Futures REST, WebSocket `ORDER_TRADE_UPDATE` and algo-order parser listed above to populate `OrderStatusReport.venue_position_id` from its `positionSide`/`ps` field, then verify subsequent order/fill/position reports match the intended key. `BOTH`/one-way mode maps to the existing instrument wildcard rather than a fake side key. Missing or contradictory Hedge Mode side evidence is fail-closed/`RECOVERY_REQUIRED`, not guessed.
+- [ ] **Step 12:** Preserve every existing `external_order_claims: list[InstrumentId]` configuration and unit test unchanged as wildcard behavior. Add parser/reconciliation tests for LONG, SHORT, BOTH/one-way compatibility, external orders and algo orders, and build/test the exact core wheel used by the runner image before Phase 3 release.
 
 ### Task 3.2 — Register every strategy entry intent before submission
 
 **NT-V3 files:**
 
-- Create `nui/sdk/strategy_accounting.py`
+- Modify `nui/sdk/client.py`
+- Modify `nui/sdk/db.py` only if the existing transaction wrapper needs a narrowly scoped capability
 - Create `tests/accounting/test_strategy_accounting_client.py`
 
 **Nautilus_Strategies files:**
 
-- Create `strategies/shared/strategy_accounting.py`
+- Integrate and refactor existing `strategies/shared/strategy_capital.py` from commit `cb8b6be`
+- Modify `strategies/run.py` to bootstrap exact active/recovery claims after `node.build()` and before `node.run()` using the existing claim query path
 - Modify `strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py::_open_position`
 - Modify `strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py::_open_position`
 - Modify `strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py::_open_position`
@@ -513,12 +576,14 @@ capital:
 
 **Steps:**
 
-- [ ] **Step 1:** Record desired quantity/notional, leverage, margin mode, position side, price evidence and client order ID before submit.
+- [ ] **Step 1:** Add strict accounting methods to the existing `NautilusUIClient` and record desired quantity/notional, leverage, margin mode, position side, price evidence and client order ID as `order_events.event_type='ENTRY_INTENT'` before submit.
 - [ ] **Step 2:** Shadow mode never changes the quantity and never rejects an entry solely because accounting is unavailable; it logs a comparison failure for Phase 4 readiness.
-- [ ] **Step 3:** Reuse existing pending-entry metadata and fill lifecycle; do not create a parallel order state machine.
+- [ ] **Step 3:** Reuse existing pending-entry metadata, `order_events`, `PgTradeWriter` and bridge fill lifecycle; do not create a parallel order state machine, DB client or intent table.
 - [ ] **Step 4:** Keep exits/reductions outside entry intent authorization while still recording their fills for PnL.
 - [ ] **Step 5:** Preserve PR #146/paired-PR behavior. For S8 specifically, run current regime/leverage proof first, calculate desired budget, record the shadow intent before pending-entry registration/submit, and prove failed leverage confirmation creates neither intent nor pending entry.
 - [ ] **Step 6:** Add a shadow-only capital-basis adapter that feeds `frozen_allocated_budget` into each existing strategy formula shape and compares it with the current result. It does not change submitted quantity in Phase 3, but it proves all six live/demo paths can stop reading `initial_equity` in Phase 4.
+- [ ] **Step 7:** Split the existing runner claim result into legacy wildcard rows and exact side rows. Continue passing only legacy wildcard rows through `StrategyConfig.external_order_claims`; after `node.build()` and before `node.run()`, register every non-terminal exact claim with the same execution-engine registry. Fail runner startup on a DB/core conflict so reconciliation never begins with an ambiguous owner.
+- [ ] **Step 8:** Bind the existing `strategy_capital.py` helper to the supported runtime claim-registry facade after node build, following the runner's existing post-build binding pattern. Phase 3 exercises registration in shadow and records conflicts without changing submissions; Phase 4 makes successful registration mandatory before submit.
 
 ### Task 3.3 — Attribute fills, fees, realized PnL and funding
 
@@ -546,7 +611,9 @@ capital:
 
 **Files:**
 
-- Extend `nui/manager/routers/accounting.py`
+- Extend migration `alembic/versions/013_extend_strategy_accounting.py` to transactionally replace the same-named `strategy_capital_pnl_summary(...)` function; PostgreSQL requires drop/recreate if its `RETURNS TABLE` shape changes. Preserve existing defaults/compatibility columns and keep frozen `postgres/init/55_strategy_capital_pnl_summary.sql` untouched.
+- Modify `nui/manager/routers/reports.py`
+- Modify `nui/manager/routers/strategies.py`
 - Modify `nui/manager/static/v3/data/nt_data.js`
 - Modify `nui/manager/static/v3/components/v3_app.jsx`
 - Rebuild `nui/manager/static/v3/dist/v3_app.js`
@@ -557,8 +624,8 @@ capital:
 
 **API contract:**
 
-- `GET /api/v1/accounting/pools/{pool_id}/strategies`
-- `GET /api/v1/accounting/strategies/{strategy_id}`
+- Existing `GET /api/v1/reports/capital-summary` remains the primary response, adds an optional validated pool selector, and now reads the upgraded same-named `strategy_capital_pnl_summary(...)` projection.
+- Existing `GET /api/v1/strategies/{sid}/profit` and `profit_all` delegate their overlapping wallet/PnL fields to the same projection while preserving compatible response fields.
 - Values include opening allocation, transfers, trade realized, fee, funding, correction, realized wallet, uPnL, marked equity, deployed capital, unattributed/rounding status and contribution rank.
 
 **Steps:**
@@ -566,7 +633,7 @@ capital:
 - [ ] **Step 1:** Display account truth separately from strategy allocation truth.
 - [ ] **Step 2:** Rank “loss contribution” from the strategy ledger and show the selected epoch. Do not mix Spot and Futures rankings without an explicit consolidated label.
 - [ ] **Step 3:** Continue to show the legacy live-trades/core comparison under diagnostics only.
-- [ ] **Step 4:** Require NUI and Telegram to consume the same read model and coverage/status vocabulary.
+- [ ] **Step 4:** Remove the duplicate inline `_capital_summary_sql` after compatibility parity tests pass, and require the existing account-state, reports, strategy-profit, NUI and Telegram surfaces to consume the same function/read model and coverage/status vocabulary.
 
 ### Task 3.5 — Upgrade future clean resets to create allocations atomically
 
@@ -596,7 +663,7 @@ capital:
 - [ ] Sum strategy three-decimal postings plus full-precision HOUSE/ROUNDING and all other HOUSE accounts exactly to the pool ledger.
 - [ ] Prove each venue economic event affects the pool total once after strategy reclassification.
 - [ ] Rebuild produces identical wallets/ranks; S5 remains or changes as the largest loss contributor only according to recorded attributed evidence.
-- [ ] Detect any same-side collision before the next entry and make it visible, while Phase 3 still makes no reservation-safety claim.
+- [ ] Detect any cross-strategy same-side claim collision before the next entry and make it visible; prove opposite LONG/SHORT claims resolve independently, while Phase 3 still makes no reservation-safety claim.
 - [ ] Roll back by setting strategy mode to `shadow` or `off`; retain intents/postings and keep Phase 2 account accounting active.
 
 **Phase 3 documentation:** Create `docs/sys_docs/runbooks/strategy-attribution.md` and update each live strategy architecture document with its entry-intent hook.
@@ -625,31 +692,52 @@ capital:
 - `symbol_risk_configuration_leases`
 - `reservation_asset`, native `held_quantity`, native `committed_quantity`, and separately timestamped USDT risk valuation fields
 - `reserve_strategy_capital(...)`
+- `acquire_strategy_instrument_claim(...)` (internal helper invoked by `reserve_strategy_capital(...)` in the same transaction)
+- `activate_strategy_instrument_claim(...)`
+- `begin_strategy_instrument_claim_release(...)`
+- `finalize_strategy_instrument_claim_release(...)`
+- `recover_strategy_instrument_claim(...)`
 - `authorize_symbol_risk_configuration(...)`
 - `commit_symbol_risk_configuration(...)`
 - `release_symbol_risk_configuration(...)`
-- `commit_strategy_reservation(...)`
+- `recover_symbol_risk_configuration(...)`
+- `mark_strategy_reservation_submitting(...)`
+- `mark_strategy_reservation_submitted(...)`
 - `consume_strategy_reservation(...)`
 - `release_strategy_reservation(...)`
 - `expire_strategy_reservations(...)`
 
 **Steps:**
 
-- [ ] **Step 1:** Row-lock strategy capital, pool physical headroom, claims and existing request ID in one transaction.
-- [ ] **Step 2:** Keep `held_quantity` and `committed_quantity` mutually exclusive lifecycle buckets; never subtract the same collateral twice.
+- [ ] **Step 1:** Make both reservation and lease authorization take the same transaction-scoped advisory lock keyed by `(pool, instrument)` before row locks, then use one documented row order: pool/epoch headroom → symbol lease → side/wildcard claims → orders/reservations in stable ID order → strategy capital. This serializes even an absent lease row and avoids inverse-lock deadlocks. `reserve_strategy_capital(...)` must create/reuse both the capital reservation and a `PROVISIONAL` side claim atomically; neither may exist alone after commit. It rejects a non-terminal lease for the same symbol held by another strategy/request, closing the reservation-to-lease race.
+- [ ] **Step 2:** Keep `held_quantity` and `committed_quantity` mutually exclusive monetary buckets for each unit of capital; reservation approval, `SUBMITTING` and submitted-with-no-fill all retain the full approved requirement in held and zero in committed. Transfer only the confirmed filled requirement from held to committed atomically per fill; never subtract the same collateral twice.
 - [ ] **Step 3:** Make every operation idempotent by request/order identity and monotonic by lifecycle state.
-- [ ] **Step 4:** Reject on stale snapshot, non-HEALTHY reconciliation, HOUSE deficit, wallet ≤0, insufficient strategy headroom, insufficient physical headroom or same-side ownership conflict.
+- [ ] **Step 4:** Reject on stale snapshot, non-HEALTHY reconciliation, HOUSE deficit, wallet ≤0, insufficient strategy headroom, insufficient physical headroom, another non-terminal owner of the requested side, or a conflicting legacy wildcard. An opposite-side exact owner alone is not a capital-reservation conflict; the separate symbol-risk lease may still block a symbol-wide configuration change.
 - [ ] **Step 5:** Grant runners EXECUTE on functions only; no direct reservation/journal mutation.
 - [ ] **Step 6:** Test simultaneous requests from multiple processes, deadlocks/retries, crash-after-hold, submit uncertainty, partial fill, reject/cancel/expire and replay.
 - [ ] **Step 7:** Denominate Futures and Spot-buy reservations in USDT. Lock Spot sells in the owned native base asset, preserve a separately timestamped USDT risk valuation for display/risk only, and test native inventory conservation plus concurrent oversell rejection.
-- [ ] **Step 8:** Before an account-symbol leverage or margin-mode mutation, row-lock all claims/orders/reservations for that symbol and hold worst-case physical margin under the current and proposed configurations. Reject the mutation if another strategy owns exposure or a pending order on either LONG or SHORT; opposite-side ownership remains allowed only while configuration is unchanged.
+- [ ] **Step 8:** Implement claim states `PROVISIONAL -> ACTIVE -> RELEASING -> RELEASED`, with `RECOVERY_REQUIRED` for uncertain venue outcomes. Acquisition is idempotent by request ID and rejects another non-terminal owner of the same `(pool, instrument, position_side)` or any conflicting legacy wildcard. Activation order is exactly: commit DB `PROVISIONAL` claim + `HELD` reservation; register the exact claim on the runtime engine thread; commit DB claim `ACTIVE` + reservation `SUBMITTING` while its full monetary requirement remains held; only then submit. If runtime registration fails, release the proven-unsubmitted provisional pair. If runtime registration succeeds but DB activation/status update fails, unregister runtime, submit nothing, retain the durable provisional/recovery record and block entries until recovery; if compensation unregister also fails, stop the runner before processing more entry/reconciliation work. Never silently delete the durable claim.
+- [ ] **Step 9:** Begin release only after the journal/order projection has no pending/increasing order and no reservation for the claim. Release order is exactly: DB `RELEASING`; fresh signed Binance proof of no open order and a flat matching native LONG/SHORT leg; runtime unregister on the engine thread; DB `RELEASED`. If unregister or final DB update fails, keep the durable claim non-terminal and blocked; after a final-DB failure immediately attempt runtime re-registration and stop new entries if it cannot be restored. Unknown submit/venue state moves to `RECOVERY_REQUIRED`. A normal exit never waits for claim release.
+- [ ] **Step 10:** On runner restart, load `PROVISIONAL`, `ACTIVE`, `RELEASING` and `RECOVERY_REQUIRED` rows, register their exact native-position keys in core before execution reconciliation starts, then run recovery against exact client/venue order identity plus fresh signed Binance orders/position. A crash at any activation/release boundary therefore leaves the key unavailable to another owner. Release only proven no-submit/flat cases; otherwise restore `ACTIVE` or retain `RECOVERY_REQUIRED`.
+- [ ] **Step 11:** Before an account-symbol leverage or margin-mode mutation, row-lock all claims/orders/reservations and the lease row for that symbol. Lease authorization rejects another strategy's claim, exposure, order or reservation on either side, closing the race in the lease-to-reservation direction. Deduct worst-case current/proposed margin from both the requesting strategy's headroom and pool physical headroom. Because leverage is symbol-wide, opposite-side trading ownership remains supported only when no symbol-wide mutation is in flight.
+- [ ] **Step 12:** Add process-crash/fault-injection tests after DB provisional commit, after runtime register, after DB active commit, after DB releasing, after runtime unregister and before DB released. Prove restart bootstrap restores every non-terminal claim before reconciliation and no failure window permits a second owner or an unclaimed external order.
+- [ ] **Step 13:** Give each symbol-risk lease a monotonically increasing fencing generation and states `HELD`, `MUTATING`, `RECOVERY_REQUIRED`, `RELEASED`. The mutation client validates the opaque `(lease_id, generation, owner, symbol)` token through the DB immediately before each signed POST. Expiry, loss of DB confirmation, or a partial first POST transitions to `RECOVERY_REQUIRED`; it never makes the symbol immediately leasable. Only fresh signed symbol-config readback plus reservation/claim reconciliation may release/reissue the lease and its worst-case holds.
+- [ ] **Step 14:** Concurrency tests must cover a competing reservation arriving after lease acquisition, lease acquisition racing a reservation, generation rollover/stale-token rejection, expiry before the first POST, expiry between margin-type and leverage POST, DB loss after either POST and signed recovery from a partial mutation.
+- [ ] **Step 15:** Add reservation bucket fault tests for crash before submit, crash after venue submit but before acknowledgement, submit rejection/cancel with overlapping fill backfill, partial fill and full fill. Assert `held + committed` is conserved: pre-fill/submission uncertainty remains fully held; each confirmed fill moves only its requirement to committed; terminal proven no-fill releases held; unknown outcome retains held in recovery.
 
 ### Task 4.2 — Upgrade the runner client from shadow intent to reservation
 
 **Files:**
 
-- Extend `nui/sdk/strategy_accounting.py`
-- Extend `strategies/shared/strategy_accounting.py`
+- Extend `nui/sdk/client.py`
+- Extend the integrated/refactored `strategies/shared/strategy_capital.py`
+- Extend `strategies/run.py` claim bootstrap/recovery binding
+- Extend `strategies/shared/futures_risk.py` at the actual signed margin/leverage POST boundary
+- Extend `strategies/S8/S8_ElliotV5HO_5m_Binance/core/regime_leverage.py` foreground and background controller paths
+- Extend `strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py` heartbeat, pre-entry confirmation and release paths
+- Extend `strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_leverage.py` with leased foreground and read-only background cases
+- Extend `strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py` startup, monthly calibration and `_submit_entry` leverage paths
+- Extend `tests/test_s6_calibration_fail_closed_regressions.py`, `tests/test_s6_entry_after_regressions.py` and `tests/test_s6_capital_visibility.py`
 - Extend the six Phase 3 entry-path tests
 - Extend shared order rejected/canceled/expired/fill handler tests
 
@@ -657,11 +745,14 @@ capital:
 
 - [ ] **Step 1:** In observe mode, run the existing strategy formula against `frozen_allocated_budget` and compare it with the current result without changing submission. Record any live/demo access to `initial_equity` as a release-blocking defect.
 - [ ] **Step 2:** In enforce mode, run the same existing formula shape only against `frozen_allocated_budget`, then submit only the centrally approved amount. A smaller approval must recalculate quantity from the approved budget; a rejection submits nothing.
-- [ ] **Step 3:** Commit reservation immediately before/with submit intent; consume on fills; retain uncertain commitments until reconciliation; release on terminal no-fill outcomes.
+- [ ] **Step 3:** After atomic provisional reservation/claim acquisition, register the exact claim in the already-running core registry on the strategy/engine thread. Only then atomically activate the durable claim and mark the reservation `SUBMITTING` immediately before submit intent, leaving the full requirement in `held_quantity`. Mark it `SUBMITTED` after the submit call without moving money. Each confirmed fill atomically transfers only its filled requirement from held to committed; submit uncertainty retains held and enters recovery; terminal proven no-fill releases held only through the proven-safe lifecycle.
 - [ ] **Step 4:** Ensure protective stops, forced exits, reduce-only closes, terminal-latch exits and reconciliation cleanup never require an entry reservation.
 - [ ] **Step 5:** On stale/unavailable accounting, block strategy entry paths and request the existing circuit breaker’s reducing-only state as defense in depth. Do not rely on core net exposure alone for Hedge Mode correctness.
-- [ ] **Step 6:** For S8, calculate the desired regime/configuration and frozen-allocation budget, acquire the provisional symbol-risk configuration lease, mutate/confirm Binance leverage only when authorized, atomically convert the worst-case hold into the final capital reservation using confirmed leverage, then create the approved order/pending entry and submit. On failure, create no order/pending entry, release only proven-safe holds and never issue an unleased leverage mutation.
+- [ ] **Step 6:** For S8, calculate the desired regime/configuration and frozen-allocation budget, acquire the provisional symbol-risk configuration lease, mutate/confirm Binance leverage only when authorized, atomically convert the worst-case strategy/pool hold into the final capital reservation using confirmed leverage, then create the approved order/pending entry and submit. In enforce mode `S8LeverageController` background batches may only call `get_symbol_configs` and report/stage drift; they must not call `ensure_symbol_config` or either signed POST. Foreground confirmation passes the opaque fenced lease through `FuturesRiskClient.ensure_symbol_config`, which validates it immediately before both margin-type and leverage POSTs. Expiry/validation loss or partial mutation returns recovery-required and creates no order. Guard or disable legacy `set_symbol_leverage` in enforce mode; never immediately reuse its lease/holds without signed readback.
 - [ ] **Step 7:** Add source/runtime tests for all six live/demo entry paths and rollback paths proving none reads `initial_equity`; backtests/simulations must continue to use it.
+- [ ] **Step 8:** Exercise claim acquire/register/activate, terminal release and restart recovery through the existing `NautilusUIClient`, `strategy_capital.py`, runner and core registry. Prove a newly acquired exact side claim affects external-order reconciliation immediately without a restart, a core conflict submits nothing, and a restart registers all uncertain/non-terminal claims before reconciliation.
+- [ ] **Step 9:** Add a source assertion covering every venue mutation call in S8 `core/regime_leverage.py`, S6 `AdaptiveTrendV11_NT.py` and `shared/futures_risk.py`; enforcement fails CI if a signed margin/leverage POST is reachable without the lease guard. Test heartbeat/background, startup/calibration and pre-entry/foreground paths, including a competing reservation after lease acquisition and lease expiry between the first and second POST.
+- [ ] **Step 10:** Migrate S6's current startup and monthly-calibration `set_symbol_leverage` calls to read-only desired-config/drift publication in enforce mode; their caught exceptions must never authorize continued entry. Immediately before `_submit_entry` constructs an order, use the same provisional symbol lease, fenced `ensure_symbol_config`, worst-case hold and authoritative readback flow as S8. Any unavailable/mismatched/recovery-required result blocks the S6 entry while exits remain available.
 
 ### Task 4.3 — Add reservation operations and health visibility
 
@@ -676,7 +767,7 @@ capital:
 **Steps:**
 
 - [ ] **Step 1:** Show active/held/committed/expired reservations, physical headroom, strategy headroom and exact block reason.
-- [ ] **Step 2:** Add an audited operator “release proven-orphan reservation” workflow. Never provide a generic force-release while venue outcome is unknown.
+- [ ] **Step 2:** Add an audited operator “release proven-orphan reservation” workflow using the existing authentication, CSRF, recovery-admin and `_audit_v3` controls. Never provide a generic force-release while venue outcome is unknown.
 - [ ] **Step 3:** Alert on reservation age, reconciliation block and coordinator staleness without flooding existing health channels.
 
 ### Phase 4 release gate
@@ -686,7 +777,11 @@ capital:
 - [ ] Run `pytest -q tests/accounting -k 'reservation or concurrency or intent'`; expect all selected tests to pass against disposable PostgreSQL.
 - [ ] Pause new entries on the other strategies and enable enforcement for the simple long-only S3 entry path as the first canary.
 - [ ] Run concurrent synthetic reservation attempts, rejected orders, partial fills and forced coordinator/runner/PG restarts on demo.
-- [ ] Exercise concurrent S8 configuration/entry requests against an opposite-side owner and prove leverage mutation is blocked before the signed POST; exercise the no-other-owner path and prove worst-case margin is held through confirmation and final reservation commit.
+- [ ] Exercise concurrent S8 configuration/entry requests against another strategy owning either side and prove the entry plus leverage mutation are blocked before the signed POST; exercise the no-other-owner path and prove worst-case margin stays held through confirmation and submission, moving to committed only on confirmed fill.
+- [ ] After an S8/S6 symbol lease is held, race a second strategy reservation for either side and prove it is rejected before its provisional acquisition transaction commits. Then expire the lease between its two POSTs and prove the symbol remains recovery-blocked until signed readback, with no order and no immediate generation reuse.
+- [ ] Prove S6 startup/monthly calibration cannot mutate in enforce mode, failed drift/readback cannot be swallowed into an entry, and `_submit_entry` performs the same fenced lease/confirmation sequence as S8.
+- [ ] Acquire BTC LONG for one strategy and BTC SHORT for another and prove exact core reconciliation and PnL attribution remain independent; then attempt a second LONG owner and prove the database and runtime core both reject it before submission.
+- [ ] Restart with each claim lifecycle state and prove claims are registered before reconciliation, uncertain ownership stays blocked, and only fresh signed flat/no-order proof releases a claim.
 - [ ] Keep every not-yet-enforced strategy paused for new entries, enable enforcement one strategy at a time, and unpause it only after its gate passes. Treat S11 as a separate Spot-pool canary after the Futures pool. Phase 4 is complete only when every active increasing entry path enforces; otherwise the pool-wide guarantee is not claimed.
 - [ ] Prove exits work while the coordinator is stopped and reservations reject.
 - [ ] Roll back all runners to `observe`, keep reconciled wallet/read models, and preserve reservation records. Never disable existing pause/terminal/exit controls.
@@ -707,7 +802,7 @@ capital:
 
 **Files:**
 
-- Extend `strategies/shared/strategy_accounting.py`
+- Extend the integrated/refactored `strategies/shared/strategy_capital.py`
 - Modify the same six strategy entry functions listed in Phase 3
 - Modify `strategies/shared/futures_risk.py`
 - Modify `strategies/shared/order_sizing.py` where shared helpers apply
@@ -740,7 +835,7 @@ capital:
 
 **Steps:**
 
-- [ ] **Step 1:** Use the persisted baseline/window from `risk_timezone`; remove UTC-only and hard-coded-Dubai decision logic.
+- [ ] **Step 1:** Import the bind-mounted `nui/sdk/risk_calendar.py` calculator and use the persisted baseline/window from `risk_timezone`; remove UTC-only and hard-coded-Dubai decision logic without implementing a second boundary calculator in Strategies or the relay.
 - [ ] **Step 2:** Daily risk is net economic PnL since local midnight: realized trade, fee, funding and current uPnL; exclude allocations, transfers, deposits and withdrawals.
 - [ ] **Step 3:** Test midnight restart, DST transitions, timezone mismatch warning and delayed funding ingestion.
 - [ ] **Step 4:** Keep this formula separate from entry deployability: positive uPnL may affect daily risk but still cannot fund an entry.
@@ -759,9 +854,10 @@ capital:
 **Steps:**
 
 - [ ] **Step 1:** Make the accounting read model the only source for account and strategy wallet/PnL cards.
-- [ ] **Step 2:** Move `nt_core_portfolio_snapshots`, `live_trades` derived PnL and `strategy_capital_pnl_summary(...)` to explicit diagnostics/legacy comparison; do not silently delete them during canary.
+- [ ] **Step 2:** Keep the upgraded `strategy_capital_pnl_summary(...)` and existing `/reports/capital-summary` as the canonical compatibility projection. Move only the old inline/live-trades formula and `nt_core_portfolio_snapshots` values to explicit diagnostics/legacy comparison; do not silently delete them during canary.
 - [ ] **Step 3:** Show epoch/reset time, Binance source age, reconstruction status, timezone, reconciliation state and allocation percentage.
 - [ ] **Step 4:** Verify NUI, Telegram and API present identical three-decimal values and HOUSE/rounding status.
+- [ ] **Step 5:** Repoint the existing `/reports/portfolio-realized-pnl`, per-strategy profit/daily/weekly/monthly and Telegram statement queries to the same journal projection; preserve URLs/response compatibility and delete their duplicate arithmetic only after parity tests.
 
 ### Phase 5 rollout gate
 
@@ -828,4 +924,4 @@ Required before Phase 3 wallet-display activation and before Phase 4 enforcement
 - Spot pool: S11 percentage; total `<=100%`.
 - Any unallocated percentage automatically remains `HOUSE/RESERVE`.
 
-The plan does not invent these values because they determine how real/demo wallet capital is distributed. The exclusive same-side ownership rule is already part of the approved first-release design and does not require another confirmation unless the operator wants to expand scope to virtual shared lots.
+The plan does not invent these values because they determine how real/demo wallet capital is distributed. The approved Hedge Mode behavior is retained by extending the existing core/durable claim capability in place: opposite LONG/SHORT owners are supported, while shared same-side virtual lots remain out of scope because Binance exposes one account-side aggregate basis.
