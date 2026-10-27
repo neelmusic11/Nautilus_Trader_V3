@@ -11,6 +11,7 @@ Supports HMAC, Ed25519 and RSA signers — matches the pattern in
 
 Standard library only — no requests/urllib3 dependency.
 """
+
 from __future__ import annotations
 
 import base64
@@ -28,8 +29,24 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 try:
+    from .accounting_types import (
+        FuturesAccountObservation,
+        FuturesIncomeEvent,
+        SpotAccountObservation,
+        SpotAssetBalance,
+    )
+except ImportError:  # pragma: no cover - direct SDK module import fallback
+    from accounting_types import (
+        FuturesAccountObservation,
+        FuturesIncomeEvent,
+        SpotAccountObservation,
+        SpotAssetBalance,
+    )
+
+try:
     from strategies.shared.symbol_normalization import normalize_logical_symbol
 except Exception:  # pragma: no cover - SDK fallback when strategies package absent
+
     def normalize_logical_symbol(value: str) -> str:
         raw = str(value or "").upper().strip()
         if "." in raw:
@@ -60,12 +77,17 @@ except Exception:  # pragma: no cover - SDK fallback when strategies package abs
             return raw[2:]
         return raw
 
+
 log = logging.getLogger(__name__)
 
 DEMO_BASE_URL = "https://demo-fapi.binance.com"
 LIVE_BASE_URL = "https://fapi.binance.com"
 DEMO_SPOT_BASE_URL = "https://demo-api.binance.com"
 LIVE_SPOT_BASE_URL = "https://api.binance.com"
+
+# Binance documents income history as available only for the last three months.
+# Ninety days is deliberately conservative across 90-, 91-, and 92-day spans.
+_FUTURES_INCOME_HORIZON_MS = 90 * 24 * 60 * 60 * 1000
 
 _SPOT_CASH_ASSETS = {
     "USDT",
@@ -75,6 +97,7 @@ _SPOT_CASH_ASSETS = {
     "TUSD",
     "DAI",
 }
+
 
 # Reverse map: Binance futures ticker → logical symbol used by strategies
 # (and stored in PG live_trades.symbol). Must stay in sync with each
@@ -93,7 +116,9 @@ def _normalise_account_type(account_type: str | None) -> str:
     return "futures"
 
 
-def _default_base_url(base_url: str | None = None, account_type: str | None = "futures") -> str:
+def _default_base_url(
+    base_url: str | None = None, account_type: str | None = "futures"
+) -> str:
     if base_url:
         return base_url
     account = _normalise_account_type(account_type)
@@ -138,20 +163,22 @@ def _futures_position_details(raw_positions: list) -> list[dict] | None:
             continue
         direction = "long" if amt > 0 else "short"
         position_side = str(row.get("positionSide") or "BOTH").lower()
-        out.append({
-            "venue_symbol": venue_symbol,
-            "logical_symbol": logical_symbol,
-            "direction": direction,
-            "position_side": position_side,
-            "quantity": abs(amt),
-            "entry_price": _decimal_field(row, "entryPrice"),
-            "mark_price": _decimal_field(row, "markPrice"),
-            "unrealized_pnl": _decimal_field(row, "unRealizedProfit"),
-            "leverage": _decimal_field(row, "leverage"),
-            "margin_mode": str(row.get("marginType") or "").lower() or None,
-            "account_type": "futures",
-            "update_time_ms": row.get("updateTime"),
-        })
+        out.append(
+            {
+                "venue_symbol": venue_symbol,
+                "logical_symbol": logical_symbol,
+                "direction": direction,
+                "position_side": position_side,
+                "quantity": abs(amt),
+                "entry_price": _decimal_field(row, "entryPrice"),
+                "mark_price": _decimal_field(row, "markPrice"),
+                "unrealized_pnl": _decimal_field(row, "unRealizedProfit"),
+                "leverage": _decimal_field(row, "leverage"),
+                "margin_mode": str(row.get("marginType") or "").lower() or None,
+                "account_type": "futures",
+                "update_time_ms": row.get("updateTime"),
+            }
+        )
     return out
 
 
@@ -172,20 +199,22 @@ def _spot_position_details(account: dict) -> list[dict] | None:
         quantity = _decimal_field(row, "free") + _decimal_field(row, "locked")
         if quantity == 0:
             continue
-        out.append({
-            "venue_symbol": asset,
-            "logical_symbol": asset,
-            "direction": "long",
-            "position_side": "spot",
-            "quantity": quantity,
-            "entry_price": Decimal("0"),
-            "mark_price": Decimal("0"),
-            "unrealized_pnl": Decimal("0"),
-            "leverage": Decimal("1"),
-            "margin_mode": "cash",
-            "account_type": "spot",
-            "update_time_ms": update_time_ms,
-        })
+        out.append(
+            {
+                "venue_symbol": asset,
+                "logical_symbol": asset,
+                "direction": "long",
+                "position_side": "spot",
+                "quantity": quantity,
+                "entry_price": Decimal("0"),
+                "mark_price": Decimal("0"),
+                "unrealized_pnl": Decimal("0"),
+                "leverage": Decimal("1"),
+                "margin_mode": "cash",
+                "account_type": "spot",
+                "update_time_ms": update_time_ms,
+            }
+        )
     return out
 
 
@@ -201,6 +230,7 @@ def _read_secret(path: str | None) -> str | None:
 def _make_signer(secret: str) -> tuple[str, Callable[[bytes], str]]:
     if "-----BEGIN" in secret:
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
         pk = load_pem_private_key(secret.encode(), password=None)
         cls = type(pk).__name__
         if "Ed25519" in cls:
@@ -208,6 +238,7 @@ def _make_signer(secret: str) -> tuple[str, Callable[[bytes], str]]:
         if "RSA" in cls:
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import padding
+
             return (
                 "rsa",
                 lambda data: base64.b64encode(
@@ -281,11 +312,360 @@ def load_credentials(
 ) -> tuple[str, str] | None:
     """Load api-key + api-secret from Docker secret paths or env. Returns None on miss."""
     import os
+
     key = _read_secret(api_key_path) or os.environ.get(api_key_env, "").strip()
     sec = _read_secret(api_secret_path) or os.environ.get(api_secret_env, "").strip()
     if not key or not sec:
         return None
     return key, sec
+
+
+def _canonical_payload_hash(payload: object) -> str:
+    encoded = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _strict_decimal(row: dict, key: str) -> Decimal:
+    value = row[key]
+    if not isinstance(value, str):
+        raise ValueError(f"{key} must be a JSON string")
+    parsed = Decimal(value)
+    if not parsed.is_finite():
+        raise ValueError(f"{key} must be finite")
+    return parsed
+
+
+def _strict_int(row: dict, key: str) -> int:
+    value = row[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{key} must be a non-negative integer")
+    return value
+
+
+def fetch_futures_account_observation(
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    timeout: float = 10.0,
+) -> FuturesAccountObservation | None:
+    """Return exact USD-M Futures account truth, or ``None`` when unprovable."""
+    try:
+        if api_key is None or api_secret is None:
+            creds = load_credentials()
+            if creds is None:
+                log.info(
+                    "[venue_binance] credentials missing — futures observation unavailable"
+                )
+                return None
+            api_key, api_secret = creds
+        _, sign = _make_signer(api_secret)
+        host = _default_base_url(base_url, "futures")
+        account = _signed_get(
+            host, api_key, sign, "/fapi/v2/account", {}, timeout=timeout
+        )
+        position_mode = _signed_get(
+            host,
+            api_key,
+            sign,
+            "/fapi/v1/positionSide/dual",
+            {},
+            timeout=timeout,
+        )
+        if not all(isinstance(payload, dict) for payload in (account, position_mode)):
+            raise ValueError("futures account or mode response was not an object")
+
+        multi_assets = account.get("multiAssetsMargin")
+        dual_side = position_mode.get("dualSidePosition")
+        if not isinstance(multi_assets, bool) or not isinstance(dual_side, bool):
+            raise ValueError("futures mode evidence is missing or invalid")
+
+        assets = account.get("assets")
+        if not isinstance(assets, list):
+            raise ValueError("futures account assets are missing")
+        usdt_rows = [
+            row
+            for row in assets
+            if isinstance(row, dict) and row.get("asset") == "USDT"
+        ]
+        if len(usdt_rows) != 1:
+            raise ValueError("futures account requires exactly one USDT asset row")
+
+        raw_evidence = {
+            "account": account,
+            "position_mode": position_mode,
+        }
+        return FuturesAccountObservation(
+            source="binance_fapi_v2_account",
+            asset="USDT",
+            wallet_balance=_strict_decimal(usdt_rows[0], "walletBalance"),
+            total_margin_balance=_strict_decimal(account, "totalMarginBalance"),
+            total_unrealized_profit=_strict_decimal(account, "totalUnrealizedProfit"),
+            available_balance=_strict_decimal(account, "availableBalance"),
+            account_mode="multi_assets" if multi_assets else "single_asset",
+            position_mode="hedge" if dual_side else "one_way",
+            single_asset_eligible=not multi_assets,
+            source_event_time_ms=_strict_int(usdt_rows[0], "updateTime"),
+            fetched_at_ms=int(time.time() * 1000),
+            raw_payload_hash=_canonical_payload_hash(raw_evidence),
+        )
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] futures observation fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] futures observation invalid: {exc}")
+        return None
+
+
+def fetch_spot_account_observation(
+    *,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    timeout: float = 10.0,
+) -> SpotAccountObservation | None:
+    """Return exact Spot USDT cash and unpriced non-USDT inventory."""
+    try:
+        if api_key is None or api_secret is None:
+            creds = load_credentials()
+            if creds is None:
+                log.info(
+                    "[venue_binance] credentials missing — spot observation unavailable"
+                )
+                return None
+            api_key, api_secret = creds
+        _, sign = _make_signer(api_secret)
+        account = _signed_get(
+            _default_base_url(base_url, "spot"),
+            api_key,
+            sign,
+            "/api/v3/account",
+            {},
+            timeout=timeout,
+        )
+        if not isinstance(account, dict):
+            raise ValueError("spot account response was not an object")
+        balances = account.get("balances")
+        if not isinstance(balances, list):
+            raise ValueError("spot account balances are missing")
+        usdt_rows = [
+            row
+            for row in balances
+            if isinstance(row, dict) and row.get("asset") == "USDT"
+        ]
+        if len(usdt_rows) != 1:
+            raise ValueError("spot account requires exactly one USDT balance row")
+
+        inventory: list[SpotAssetBalance] = []
+        for row in balances:
+            if not isinstance(row, dict):
+                raise ValueError("spot balance row was not an object")
+            asset = row.get("asset")
+            if not isinstance(asset, str) or not asset:
+                raise ValueError("spot balance asset is missing")
+            if asset == "USDT":
+                continue
+            inventory.append(
+                SpotAssetBalance(
+                    asset=asset,
+                    free=_strict_decimal(row, "free"),
+                    locked=_strict_decimal(row, "locked"),
+                )
+            )
+
+        return SpotAccountObservation(
+            source="binance_api_v3_account",
+            asset="USDT",
+            usdt_free=_strict_decimal(usdt_rows[0], "free"),
+            usdt_locked=_strict_decimal(usdt_rows[0], "locked"),
+            inventory=tuple(inventory),
+            source_event_time_ms=_strict_int(account, "updateTime"),
+            fetched_at_ms=int(time.time() * 1000),
+            raw_payload_hash=_canonical_payload_hash(account),
+        )
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] spot observation fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] spot observation invalid: {exc}")
+        return None
+
+
+def _parse_futures_income_event(
+    row: dict,
+    fetched_at_ms: int,
+    account_namespace: str,
+) -> FuturesIncomeEvent:
+    income_type = row["incomeType"]
+    asset = row["asset"]
+    symbol = row.get("symbol")
+    transaction_id = row["tranId"]
+    if (
+        not isinstance(income_type, str)
+        or not income_type
+        or income_type[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        or any(
+            character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+            for character in income_type
+        )
+    ):
+        raise ValueError("incomeType is missing or invalid")
+    if not isinstance(asset, str) or not asset:
+        raise ValueError("asset is missing or invalid")
+    if not isinstance(symbol, str):
+        raise ValueError("symbol is invalid")
+    if (
+        isinstance(transaction_id, bool)
+        or not isinstance(transaction_id, int)
+        or transaction_id < 0
+    ):
+        raise ValueError("tranId is missing or invalid")
+    transaction_id_text = str(transaction_id)
+    return FuturesIncomeEvent(
+        source="binance_fapi_v1_income",
+        account_namespace=account_namespace,
+        income_type=income_type,
+        asset=asset,
+        symbol=symbol or None,
+        venue_transaction_id=transaction_id_text,
+        venue_identity=(
+            "binance_futures_income:"
+            f"{account_namespace}:{income_type}:{transaction_id_text}"
+        ),
+        event_time_ms=_strict_int(row, "time"),
+        fetched_at_ms=fetched_at_ms,
+        amount=_strict_decimal(row, "income"),
+        raw_payload_hash=_canonical_payload_hash(row),
+    )
+
+
+def fetch_futures_income_events(
+    *,
+    account_namespace: str,
+    start_time_ms: int,
+    end_time_ms: int,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    limit: int = 1000,
+    timeout: float = 10.0,
+) -> list[FuturesIncomeEvent] | None:
+    """Exhaust a bounded signed Futures income window without owning a watermark.
+
+    Binance removed the ``page`` parameter from this endpoint. A full response is
+    therefore bisected into disjoint inclusive time intervals until each interval
+    is provably partial. A full single-millisecond interval fails closed because
+    no further gap-free partition is possible. Bounds are limited to a conservative
+    rolling 90-day approximation of Binance's documented last-three-month horizon.
+    """
+    if (
+        isinstance(start_time_ms, bool)
+        or isinstance(end_time_ms, bool)
+        or not isinstance(start_time_ms, int)
+        or not isinstance(end_time_ms, int)
+        or start_time_ms < 0
+        or end_time_ms < start_time_ms
+    ):
+        raise ValueError(
+            "income bounds must be non-negative integers with start <= end"
+        )
+    if (
+        not isinstance(account_namespace, str)
+        or not 1 <= len(account_namespace) <= 128
+        or not account_namespace[0].isalnum()
+        or account_namespace[0] != account_namespace[0].lower()
+        or any(
+            character not in "abcdefghijklmnopqrstuvwxyz0123456789._-"
+            for character in account_namespace
+        )
+    ):
+        log.warning("[venue_binance] income account namespace is invalid")
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        log.warning("[venue_binance] income limit must be an integer from 1 to 1000")
+        return None
+    now_ms = int(time.time() * 1000)
+    if start_time_ms < now_ms - _FUTURES_INCOME_HORIZON_MS or end_time_ms > now_ms:
+        log.warning(
+            "[venue_binance] income bounds fall outside the conservative "
+            "90-day retrievable horizon"
+        )
+        return None
+
+    try:
+        if api_key is None or api_secret is None:
+            creds = load_credentials()
+            if creds is None:
+                log.info(
+                    "[venue_binance] credentials missing — income history unavailable"
+                )
+                return None
+            api_key, api_secret = creds
+        _, sign = _make_signer(api_secret)
+        host = _default_base_url(base_url, "futures")
+        intervals = [(start_time_ms, end_time_ms)]
+        events_by_identity: dict[str, FuturesIncomeEvent] = {}
+
+        while intervals:
+            interval_start, interval_end = intervals.pop()
+            rows = _signed_get(
+                host,
+                api_key,
+                sign,
+                "/fapi/v1/income",
+                {
+                    "startTime": interval_start,
+                    "endTime": interval_end,
+                    "limit": limit,
+                },
+                timeout=timeout,
+            )
+            if not isinstance(rows, list):
+                raise ValueError("income response was not a list")
+            if len(rows) > limit:
+                raise ValueError("income response exceeded the requested limit")
+            if len(rows) == limit:
+                if interval_start == interval_end:
+                    log.warning(
+                        "[venue_binance] full single-millisecond income interval "
+                        "cannot prove completeness"
+                    )
+                    return None
+                midpoint = interval_start + (interval_end - interval_start) // 2
+                intervals.append((midpoint + 1, interval_end))
+                intervals.append((interval_start, midpoint))
+                continue
+
+            fetched_at_ms = int(time.time() * 1000)
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("income row was not an object")
+                event = _parse_futures_income_event(
+                    row, fetched_at_ms, account_namespace
+                )
+                if not interval_start <= event.event_time_ms <= interval_end:
+                    raise ValueError("income row fell outside the requested interval")
+                previous = events_by_identity.get(event.venue_identity)
+                if previous is not None:
+                    if previous.raw_payload_hash != event.raw_payload_hash:
+                        raise ValueError("conflicting rows shared an income identity")
+                    continue
+                events_by_identity[event.venue_identity] = event
+        return sorted(
+            events_by_identity.values(),
+            key=lambda event: (event.event_time_ms, event.venue_identity),
+        )
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] income history fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] income history invalid: {exc}")
+        return None
 
 
 def fetch_open_positions(
@@ -319,7 +699,9 @@ def fetch_open_positions(
         log.warning(f"[venue_binance] signer init failed: {exc}")
         return None
     try:
-        acct = _signed_get(base_url, api_key, sign, "/fapi/v2/account", {}, timeout=timeout)
+        acct = _signed_get(
+            base_url, api_key, sign, "/fapi/v2/account", {}, timeout=timeout
+        )
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         log.warning(f"[venue_binance] /fapi/v2/account failed: {exc}")
         return None
@@ -368,7 +750,9 @@ def fetch_position_details(
     if api_key is None or api_secret is None:
         creds = load_credentials()
         if creds is None:
-            log.info("[venue_binance] credentials missing — position details unavailable")
+            log.info(
+                "[venue_binance] credentials missing — position details unavailable"
+            )
             return None
         api_key, api_secret = creds
     try:
@@ -546,7 +930,9 @@ def cancel_open_order(
     if order_id not in (None, ""):
         params["algoId" if is_algo_order else "orderId"] = str(order_id)
     else:
-        params["clientAlgoId" if is_algo_order else "origClientOrderId"] = str(orig_client_order_id)
+        params["clientAlgoId" if is_algo_order else "origClientOrderId"] = str(
+            orig_client_order_id
+        )
     try:
         return _signed_delete(
             _default_base_url(base_url, host_account),
@@ -585,7 +971,9 @@ def fetch_recent_order_activity(
     if api_key is None or api_secret is None:
         creds = load_credentials()
         if creds is None:
-            log.info("[venue_binance] credentials missing — recent activity unavailable")
+            log.info(
+                "[venue_binance] credentials missing — recent activity unavailable"
+            )
             return None
         api_key, api_secret = creds
 
@@ -631,7 +1019,9 @@ def fetch_recent_order_activity(
                         timeout=timeout,
                     )
                 except HTTPError as exc:
-                    log.warning(f"[venue_binance] futures userTrades({symbol}) failed: {exc}")
+                    log.warning(
+                        f"[venue_binance] futures userTrades({symbol}) failed: {exc}"
+                    )
                     continue
                 if isinstance(raw_trades, list):
                     trades.extend([row for row in raw_trades if isinstance(row, dict)])
@@ -665,7 +1055,9 @@ def fetch_recent_order_activity(
                         timeout=timeout,
                     )
                 except HTTPError as exc:
-                    log.warning(f"[venue_binance] spot myTrades({symbol}) failed: {exc}")
+                    log.warning(
+                        f"[venue_binance] spot myTrades({symbol}) failed: {exc}"
+                    )
                     continue
                 if isinstance(raw_trades, list):
                     trades.extend([row for row in raw_trades if isinstance(row, dict)])
@@ -742,7 +1134,11 @@ def fetch_symbol_trade_history(
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             log.warning(f"[venue_binance] trade history parse failed: {exc}")
             return None
-        out[symbol] = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        out[symbol] = (
+            [row for row in rows if isinstance(row, dict)]
+            if isinstance(rows, list)
+            else []
+        )
     return out
 
 
@@ -768,7 +1164,9 @@ def fetch_account_summary(
     if api_key is None or api_secret is None:
         creds = load_credentials()
         if creds is None:
-            log.info("[venue_binance] credentials missing — account summary unavailable")
+            log.info(
+                "[venue_binance] credentials missing — account summary unavailable"
+            )
             return None
         api_key, api_secret = creds
 
@@ -798,7 +1196,11 @@ def fetch_account_summary(
             initial_margin = _decimal_field(acct, "totalInitialMargin")
             unrealized = _decimal_field(acct, "totalUnrealizedProfit")
             net = margin_balance if margin_balance > 0 else wallet_balance + unrealized
-            blocked = initial_margin if initial_margin > 0 else max(Decimal("0"), net - available)
+            blocked = (
+                initial_margin
+                if initial_margin > 0
+                else max(Decimal("0"), net - available)
+            )
             return {
                 "account_type": "futures",
                 "source": "binance_fapi_v2_account",
@@ -815,20 +1217,24 @@ def fetch_account_summary(
             }
 
         spot_host = _default_base_url(base_url, "spot")
-        acct = _signed_get(spot_host, api_key, sign, "/api/v3/account", {}, timeout=timeout)
+        acct = _signed_get(
+            spot_host, api_key, sign, "/api/v3/account", {}, timeout=timeout
+        )
         if not isinstance(acct, dict):
             return None
 
         # Collect only the USDT pairs we actually need to price held assets.
         # Passing `symbols=[...]` to /api/v3/ticker/price returns 1-2 rows
         # instead of the full 1400+ row ticker list.
-        needed_symbols = sorted({
-            f"{str(b.get('asset', '')).upper()}USDT"
-            for b in acct.get("balances", [])
-            if isinstance(b, dict)
-            and str(b.get("asset", "")).upper() not in ("USDT", "")
-            and (_decimal_field(b, "free") + _decimal_field(b, "locked")) > 0
-        })
+        needed_symbols = sorted(
+            {
+                f"{str(b.get('asset', '')).upper()}USDT"
+                for b in acct.get("balances", [])
+                if isinstance(b, dict)
+                and str(b.get("asset", "")).upper() not in ("USDT", "")
+                and (_decimal_field(b, "free") + _decimal_field(b, "locked")) > 0
+            }
+        )
         if needed_symbols:
             # Binance demo's regex for `symbols` rejects whitespace
             # (`^\[("[A-Z0-9-_.]{1,20}"(,"[A-Z0-9-_.]{1,20}"){0,}){0,1}\]$` —
@@ -852,7 +1258,9 @@ def fetch_account_summary(
             for row in raw_tickers:
                 if isinstance(row, dict) and row.get("symbol"):
                     try:
-                        tickers[str(row["symbol"]).upper()] = Decimal(str(row.get("price", "0")))
+                        tickers[str(row["symbol"]).upper()] = Decimal(
+                            str(row.get("price", "0"))
+                        )
                     except (InvalidOperation, ValueError):
                         continue
 

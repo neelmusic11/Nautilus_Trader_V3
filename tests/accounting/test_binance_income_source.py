@@ -1,0 +1,474 @@
+import hashlib
+import json
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
+from urllib.error import HTTPError
+
+import pytest
+
+from nui.sdk import venue_binance
+
+
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    monkeypatch.setattr(venue_binance.time, "time", lambda: 10.0)
+
+
+def _income(
+    tran_id: int,
+    event_time_ms: int,
+    income_type: str,
+    amount: str,
+    *,
+    asset: str = "USDT",
+    symbol: str = "BTCUSDT",
+) -> dict:
+    return {
+        "symbol": symbol,
+        "incomeType": income_type,
+        "income": amount,
+        "asset": asset,
+        "info": income_type,
+        "time": event_time_ms,
+        "tranId": tran_id,
+        "tradeId": "",
+    }
+
+
+def _canonical_hash(payload: dict) -> str:
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _install_bounded_history(monkeypatch, history: list[dict]):
+    calls = []
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        calls.append((path, dict(params), timeout))
+        rows = [
+            row
+            for row in history
+            if params["startTime"] <= row["time"] <= params["endTime"]
+        ]
+        return rows[: params["limit"]]
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+    return calls
+
+
+def test_income_bisects_full_intervals_without_obsolete_page_and_preserves_fields(
+    monkeypatch,
+):
+    history = [
+        _income(11, 1_000, "REALIZED_PNL", "12.34567890123456789"),
+        _income(12, 2_000, "FUNDING_FEE", "-0.00000000000000001"),
+        _income(13, 3_000, "COMMISSION", "-1.25"),
+        _income(14, 4_000, "TRANSFER", "0", asset="BNB", symbol=""),
+    ]
+    calls = _install_bounded_history(monkeypatch, history)
+    monkeypatch.setattr(venue_binance.time, "time", lambda: 10.321)
+
+    events = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        base_url="https://fixture.invalid",
+        api_key="fixture-key",
+        api_secret="fixture-secret",
+        start_time_ms=1_000,
+        end_time_ms=4_000,
+        limit=2,
+        timeout=4.0,
+    )
+
+    assert events is not None
+    assert [event.income_type for event in events] == [
+        "REALIZED_PNL",
+        "FUNDING_FEE",
+        "COMMISSION",
+        "TRANSFER",
+    ]
+    assert events[0].account_namespace == "demo-primary"
+    assert events[0].amount == Decimal("12.34567890123456789")
+    assert events[1].amount == Decimal("-0.00000000000000001")
+    assert events[3].amount == Decimal("0")
+    assert events[3].asset == "BNB"
+    assert events[0].symbol == "BTCUSDT"
+    assert events[3].symbol is None
+    assert events[0].venue_transaction_id == "11"
+    assert (
+        events[0].venue_identity
+        == "binance_futures_income:demo-primary:REALIZED_PNL:11"
+    )
+    assert events[0].event_time_ms == 1_000
+    assert events[0].fetched_at_ms == 10_321
+    assert events[0].raw_payload_hash == _canonical_hash(history[0])
+    assert all(isinstance(event.amount, Decimal) for event in events)
+    assert calls == [
+        ("/fapi/v1/income", {"startTime": 1_000, "endTime": 4_000, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 1_000, "endTime": 2_500, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 1_000, "endTime": 1_750, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 1_751, "endTime": 2_500, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 2_501, "endTime": 4_000, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 2_501, "endTime": 3_250, "limit": 2}, 4.0),
+        ("/fapi/v1/income", {"startTime": 3_251, "endTime": 4_000, "limit": 2}, 4.0),
+    ]
+    assert all("page" not in params for _, params, _ in calls)
+    with pytest.raises(FrozenInstanceError):
+        events[0].amount = Decimal("0")
+
+
+def test_overlapping_income_windows_keep_account_scoped_identity_and_hash(monkeypatch):
+    row = _income(21, 1_000, "TRANSFER", "1")
+    reordered = dict(reversed(list(row.items())))
+    pages = iter([[row], [reordered]])
+
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: next(pages)
+    )
+    one = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=1,
+        end_time_ms=2_000,
+        limit=100,
+    )
+    two = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=500,
+        end_time_ms=2_500,
+        limit=100,
+    )
+
+    assert one is not None and two is not None
+    assert one[0].venue_identity == two[0].venue_identity
+    assert one[0].raw_payload_hash == two[0].raw_payload_hash
+
+
+def test_same_transaction_in_two_namespaces_has_distinct_identity(monkeypatch):
+    row = _income(21, 1_000, "TRANSFER", "1")
+    monkeypatch.setattr(venue_binance, "_signed_get", lambda *args, **kwargs: [row])
+
+    one = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=1,
+        end_time_ms=2_000,
+    )
+    two = venue_binance.fetch_futures_income_events(
+        account_namespace="live-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=1,
+        end_time_ms=2_000,
+    )
+
+    assert one is not None and two is not None
+    assert one[0].venue_identity != two[0].venue_identity
+
+
+@pytest.mark.parametrize(
+    "namespace", ["", " ", "UPPER", "has space", "bad:colon", "a" * 129]
+)
+def test_income_rejects_invalid_account_namespace_without_a_signed_call(
+    monkeypatch, namespace
+):
+    calls = []
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: calls.append(args)
+    )
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace=namespace,
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1,
+            end_time_ms=2,
+        )
+        is None
+    )
+    assert calls == []
+
+
+def test_exact_duplicate_income_rows_are_deduplicated(monkeypatch):
+    row = _income(31, 1_000, "REALIZED_PNL", "1")
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: [row, row]
+    )
+
+    events = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=1_000,
+        end_time_ms=2_000,
+        limit=3,
+    )
+
+    assert events is not None
+    assert [event.venue_transaction_id for event in events] == ["31"]
+
+
+def test_conflicting_rows_with_same_scoped_identity_fail_closed(monkeypatch):
+    first = _income(31, 1_000, "REALIZED_PNL", "1")
+    conflict = _income(31, 1_000, "REALIZED_PNL", "2")
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: [first, conflict]
+    )
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+            limit=3,
+        )
+        is None
+    )
+
+
+def test_full_single_millisecond_interval_fails_closed(monkeypatch):
+    page = [
+        _income(31, 1_000, "REALIZED_PNL", "1"),
+        _income(32, 1_000, "COMMISSION", "-0.1"),
+    ]
+    calls = []
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        calls.append(dict(params))
+        return page
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=1_000,
+            limit=2,
+        )
+        is None
+    )
+    assert calls == [{"startTime": 1_000, "endTime": 1_000, "limit": 2}]
+
+
+def test_income_empty_interval_exhausts_with_unchanged_bounds(monkeypatch):
+    calls = []
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        calls.append(dict(params))
+        return []
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+
+    events = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary",
+        api_key="key",
+        api_secret="secret",
+        start_time_ms=5_000,
+        end_time_ms=5_100,
+        limit=1_000,
+    )
+
+    assert events == []
+    assert calls == [{"startTime": 5_000, "endTime": 5_100, "limit": 1_000}]
+
+
+@pytest.mark.parametrize("limit", [True, False, 0, -1, 1_001, 2.0, "2", None])
+def test_income_rejects_invalid_limit_without_coercion_or_signed_call(
+    monkeypatch, limit
+):
+    calls = []
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: calls.append(args)
+    )
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1,
+            end_time_ms=2,
+            limit=limit,
+        )
+        is None
+    )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("start_time_ms", "end_time_ms"),
+    [
+        (20_000_000_000 - (90 * 24 * 60 * 60 * 1000) - 1, 20_000_000_000),
+        (20_000_000_000 - 1_000, 20_000_000_001),
+    ],
+)
+def test_income_rejects_unretrievable_or_future_bounds_without_signed_call(
+    monkeypatch, start_time_ms, end_time_ms
+):
+    calls = []
+    monkeypatch.setattr(venue_binance.time, "time", lambda: 20_000_000)
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: calls.append(args)
+    )
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+        )
+        is None
+    )
+    assert calls == []
+
+
+def test_income_accepts_exact_conservative_horizon_and_current_time(monkeypatch):
+    now_ms = 20_000_000_000
+    horizon_ms = 90 * 24 * 60 * 60 * 1000
+    calls = []
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        calls.append(dict(params))
+        return []
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=now_ms - horizon_ms,
+            end_time_ms=now_ms,
+        )
+        == []
+    )
+    assert calls == [
+        {
+            "startTime": now_ms - horizon_ms,
+            "endTime": now_ms,
+            "limit": 1_000,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("fixture timeout"),
+        HTTPError("https://fixture.invalid", 429, "rate limited", {}, None),
+    ],
+)
+def test_income_returns_none_not_partial_results_on_transport_failure(
+    monkeypatch, error
+):
+    root = [
+        _income(41, 1_000, "REALIZED_PNL", "1"),
+        _income(42, 2_000, "COMMISSION", "-1"),
+    ]
+    responses = iter([root, error])
+
+    def fake_signed_get(base_url, api_key, sign, path, params, timeout):
+        response = next(responses)
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+    monkeypatch.setattr(venue_binance, "_signed_get", fake_signed_get)
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=9_000,
+            limit=2,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_page",
+    [
+        {"not": "a list"},
+        [_income(51, 1_000, "REALIZED_PNL", "not-a-decimal")],
+        [{"incomeType": "REALIZED_PNL", "income": "1", "asset": "USDT", "time": 1_000}],
+        [_income(51, 999, "REALIZED_PNL", "1")],
+    ],
+)
+def test_income_rejects_malformed_or_out_of_interval_pages(monkeypatch, bad_page):
+    monkeypatch.setattr(venue_binance, "_signed_get", lambda *args, **kwargs: bad_page)
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("tran_id", ["51", -1, True])
+def test_income_rejects_noncanonical_transaction_identity(monkeypatch, tran_id):
+    row = _income(51, 1_000, "REALIZED_PNL", "1")
+    row["tranId"] = tran_id
+    monkeypatch.setattr(venue_binance, "_signed_get", lambda *args, **kwargs: [row])
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("income_type", ["REALIZED:PNL", "realized_pnl", ""])
+def test_income_rejects_ambiguous_income_type_identity(monkeypatch, income_type):
+    row = _income(51, 1_000, income_type, "1")
+    monkeypatch.setattr(venue_binance, "_signed_get", lambda *args, **kwargs: [row])
+
+    assert (
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("start,end", [(2_000, 1_000), (-1, 1_000)])
+def test_income_rejects_invalid_caller_bounds(start, end):
+    with pytest.raises(ValueError):
+        venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=start,
+            end_time_ms=end,
+        )
