@@ -133,4 +133,21 @@ GRANT SELECT ON
   venue_account_events, accounting_ingestion_watermarks
   TO relay_rw;
 
+-- ── Phase-2 accounting control capability ─────────────────────────────────
+-- Revision 012 creates the no-login capability and owns all object grants.
+-- This workflow only restores the intended manager membership. Manager and
+-- relay receive no raw journal/posting/reconciliation table access here;
+-- later read APIs expose approved projections through protected functions.
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'accounting_reset_intent'
+  ) THEN
+    RAISE EXCEPTION
+      'accounting reset-intent capability is absent; apply Alembic revision 012 first';
+  END IF;
+END
+$do$;
+GRANT accounting_reset_intent TO accounting_manager;
+
 COMMIT;
