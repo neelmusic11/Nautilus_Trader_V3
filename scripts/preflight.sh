@@ -73,6 +73,16 @@ SECRETS=(
   pg_marketdata_dsn
   trading_ops_dsn
 )
+ACCOUNTING_MODE="${ACCOUNTING_MODE:-off}"
+case "$ACCOUNTING_MODE" in
+  off|observe|display) ;;
+  *) fail "ACCOUNTING_MODE=${ACCOUNTING_MODE} is invalid (expected off|observe|display)" ;;
+esac
+if [[ "$ACCOUNTING_MODE" != "off" ]]; then
+  SECRETS+=(accounting_dsn accounting_manager_dsn "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_key" "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_secret")
+  [[ -n "${ACCOUNTING_ACCOUNT_NAMESPACE:-}" ]] \
+    || fail "ACCOUNTING_ACCOUNT_NAMESPACE is required when ACCOUNTING_MODE=${ACCOUNTING_MODE}"
+fi
 SECRETS_DIR="$REPO_ROOT/secrets"
 if [[ ! -d "$SECRETS_DIR" ]]; then
   fail "secrets/ directory missing — run ./scripts/init-secrets.sh"

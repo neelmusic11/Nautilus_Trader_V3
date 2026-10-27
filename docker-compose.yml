@@ -81,6 +81,14 @@ secrets:
     file: ./secrets/pg_reader_dsn.secret
   pg_relay_dsn:
     file: ./secrets/pg_relay_dsn.secret
+  accounting_dsn:
+    file: ./secrets/accounting_dsn.secret
+  accounting_manager_dsn:
+    file: ./secrets/accounting_manager_dsn.secret
+  accounting_binance_api_key:
+    file: ./secrets/binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_key.secret
+  accounting_binance_api_secret:
+    file: ./secrets/binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_secret.secret
   # Binance API keys (Ed25519 PEM private key for Binance, HMAC string for legacy)
   # Demo for paper trading, live for production. Strategy compose templates pick
   # the right pair via BINANCE_MODE in .env (default: demo). Live files exist as
@@ -305,6 +313,8 @@ services:
       - telegram_chat_id
       - trading_ops_dsn
       - identity_repair_manager_dsn
+      - source: accounting_manager_dsn
+        target: accounting_dsn
       - source: binance_demo_api_key
         target: binance_api_key
       - source: binance_demo_api_secret
@@ -320,6 +330,7 @@ services:
       TELEGRAM_CHAT_ID_FILE:     /run/secrets/telegram_chat_id
       TRADING_OPS_DSN_FILE:      /run/secrets/trading_ops_dsn
       IDENTITY_REPAIR_MANAGER_DSN_FILE: /run/secrets/identity_repair_manager_dsn
+      ACCOUNTING_DSN_FILE:       /run/secrets/accounting_dsn
       NAUTILUS_UI_UPNL_STREAM_ENABLED: "true"
       NAUTILUS_UI_UPNL_SSE_HZ:   "1"
       REDIS_HOST:                nt-v3-redis
@@ -328,6 +339,7 @@ services:
       ORDER_RECONCILE_ACCOUNT_TYPE: "futures"
       ORDER_RECONCILE_CANCEL_ENABLED: "true"
       ORDER_RECONCILE_INTERVAL_SECS: "300"
+      ACCOUNTING_MODE:           "${ACCOUNTING_MODE:-off}"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8095/api/v1/healthz"]
       interval: 30s
@@ -356,6 +368,54 @@ services:
     tmpfs:
       - /tmp:size=32m,mode=1777
     mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ── Accounting Coordinator — signed reads, single PG writer ───────────────
+  accounting-coordinator:
+    build:
+      context: .
+      dockerfile: ops/accounting-coordinator/Dockerfile
+    image: nt-v3-accounting-coordinator:latest
+    container_name: nt-v3-accounting-coordinator
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - accounting_dsn
+      - source: accounting_binance_api_key
+        target: binance_api_key
+      - source: accounting_binance_api_secret
+        target: binance_api_secret
+    environment:
+      ACCOUNTING_MODE:              "${ACCOUNTING_MODE:-off}"
+      ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
+      ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
+      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_POOL_KEY:-binance-futures-usdt}"
+      STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
+      BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
+      NTV3_BUILD_REVISION:          "${NTV3_BUILD_COMMIT:-unknown}"
+      LOG_LEVEL:                    "${LOG_LEVEL:-INFO}"
+    healthcheck:
+      test: ["CMD", "python", "/app/main.py", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 128m
     logging:
       driver: "json-file"
       options:
@@ -608,6 +668,7 @@ services:
       DOCKER_HOST:                "tcp://docker-socket-proxy:2375"
       # Persisted relay state (chat_id, etc.) — bind-mounted writable dir
       TELEGRAM_CHAT_ID_WRITE_PATH: /relay_state/telegram_chat_id.secret
+      ACCOUNTING_MODE:             "${ACCOUNTING_MODE:-off}"
     volumes:
       - ./relay_state:/relay_state:rw
     security_opt:
@@ -735,7 +796,7 @@ services:
       POSTGRES_DSN_FILE:     /run/secrets/pg_reader_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
-      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-accounting-coordinator,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
       # Redis dataset memory thresholds (bytes). Bumped 2026-05-23 from
       # 512 MiB → 800 MiB WARN: baseline fleet steady-state is ~510 MiB
       # even after the S11 autotrim_mins tightening (60→15 in

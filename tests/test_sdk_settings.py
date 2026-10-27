@@ -64,7 +64,7 @@ def test_settings_rejects_invalid_mode_literal() -> None:
 def test_from_env_defaults_when_unset(monkeypatch) -> None:
     """No env vars set → all fields use the declared defaults."""
     for key in (
-        "BINANCE_MODE", "STRATEGY_MODE", "INSTRUMENT_PROVIDER_URL",
+        "BINANCE_MODE", "STRATEGY_MODE", "ACCOUNTING_MODE", "INSTRUMENT_PROVIDER_URL",
         "INSTRUMENT_PROVIDER_CA_PATH", "INSTRUMENT_PROVIDER_CLIENT_CERT_PATH",
         "INSTRUMENT_PROVIDER_CLIENT_KEY_PATH",
         "REDIS_MEM_WARN_BYTES", "REDIS_MEM_CRIT_BYTES",
@@ -74,6 +74,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     s = Settings.from_env()
     assert s.binance_mode == "demo"
     assert s.strategy_mode == "demo"
+    assert s.accounting_mode == "off"
     assert s.instrument_provider_url == ""
     assert s.redis_mem_warn_bytes == 1536 * 1024 * 1024
     assert s.redis_mem_crit_bytes == 1843 * 1024 * 1024
@@ -87,6 +88,7 @@ def test_from_env_overrides_from_environment(monkeypatch) -> None:
     from environment when present."""
     monkeypatch.setenv("BINANCE_MODE", "live")
     monkeypatch.setenv("STRATEGY_MODE", "testnet")
+    monkeypatch.setenv("ACCOUNTING_MODE", "observe")
     monkeypatch.setenv("INSTRUMENT_PROVIDER_URL", "https://sidecar.local:8443")
     monkeypatch.setenv("INSTRUMENT_PROVIDER_CA_PATH", "/etc/ssl/ca.pem")
     monkeypatch.setenv("REDIS_MEM_WARN_BYTES", str(2 * 1024**3))
@@ -98,6 +100,7 @@ def test_from_env_overrides_from_environment(monkeypatch) -> None:
     s = Settings.from_env()
     assert s.binance_mode == "live"
     assert s.strategy_mode == "testnet"
+    assert s.accounting_mode == "observe"
     assert s.instrument_provider_url == "https://sidecar.local:8443"
     assert s.instrument_provider_ca_path == "/etc/ssl/ca.pem"
     assert s.redis_mem_warn_bytes == 2 * 1024**3
@@ -130,6 +133,12 @@ def test_unknown_mode_string_coerces_to_demo_with_warning(monkeypatch, caplog) -
     assert s.binance_mode == "demo"
     assert any("BINANCE_MODE" in r.getMessage() and "demmo" in r.getMessage()
                for r in caplog.records)
+
+
+def test_invalid_accounting_mode_fails_closed(monkeypatch) -> None:
+    monkeypatch.setenv("ACCOUNTING_MODE", "enabled")
+    with pytest.raises(ValidationError):
+        Settings.from_env()
 
 
 def test_malformed_int_env_falls_back_with_warning(monkeypatch, caplog) -> None:

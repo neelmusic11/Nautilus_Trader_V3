@@ -1,14 +1,14 @@
 """Tests for nui/sdk/dsn.py — canonical PG DSN resolver (AUD-025).
 
 Coverage targets per A2.T2 Round 2 Lens 6 §A test-coverage spec:
-  - Per-kind, per-tier resolution (3 kinds × 3 tiers)
+  - Per-kind, per-tier resolution (4 kinds × 3 tiers)
   - Tier precedence (Tier 1 wins when all three set)
   - Cross-kind fallback (POSTGRES_DSN Tier-3 universal)
   - FileNotFoundError silent fallthrough
   - Empty / whitespace-only file → treated as miss
   - PermissionError → warning logged + continues
   - `tried` list isolation (empty env vars + nonexistent secrets NOT in tried)
-  - Contract: all 3 kinds resolve to same DSN in single-DB topology
+  - Contract: existing shared kinds retain their single-DB fallback topology
   - resolve_dsn raises DSNUnresolvedError (subclass of RuntimeError)
   - resolve_dsn_or_none returns None on miss / DSN string on hit
   - Error message contains 'Tried (in order):' + each attempted path
@@ -34,7 +34,8 @@ from nui.sdk.dsn import (
 
 _ALL_DSN_ENVS = [
     "TRADING_OPS_DSN_FILE", "POSTGRES_DSN_FILE", "PG_MARKETDATA_DSN_FILE",
-    "TRADING_OPS_DSN", "POSTGRES_DSN", "PG_MARKETDATA_DSN",
+    "ACCOUNTING_DSN_FILE", "TRADING_OPS_DSN", "POSTGRES_DSN", "PG_MARKETDATA_DSN",
+    "ACCOUNTING_DSN",
 ]
 
 
@@ -59,12 +60,14 @@ def patch_secret_paths(monkeypatch, tmp_path):
         "trading_ops_dsn":     tmp_path / "trading_ops_dsn",
         "pg_strategy_dsn":     tmp_path / "pg_strategy_dsn",
         "pg_marketdata_dsn":   tmp_path / "pg_marketdata_dsn",
+        "accounting_dsn":      tmp_path / "accounting_dsn",
     }
 
     patched_secrets: dict[str, list[str]] = {
         "trading_ops":  [str(secret_files["pg_dsn"]), str(secret_files["trading_ops_dsn"])],
         "strategy":     [str(secret_files["pg_strategy_dsn"]), str(secret_files["pg_dsn"])],
         "marketdata":   [str(secret_files["pg_marketdata_dsn"])],
+        "accounting":   [str(secret_files["accounting_dsn"])],
     }
     monkeypatch.setattr(dsn_mod, "_KIND_SECRETS", patched_secrets)
     return secret_files
@@ -76,6 +79,7 @@ def patch_secret_paths(monkeypatch, tmp_path):
     ("trading_ops", "pg_dsn",            "postgres://ops/nt_trading"),
     ("strategy",    "pg_strategy_dsn",   "postgres://strat/nt_trading"),
     ("marketdata",  "pg_marketdata_dsn", "postgres://md/nt_trading"),
+    ("accounting",  "accounting_dsn",     "postgres://acct/nt_trading"),
 ])
 def test_tier1_secret_path_per_kind(patch_secret_paths, kind, secret_key, dsn):
     patch_secret_paths[secret_key].write_text(dsn)
@@ -96,6 +100,7 @@ def test_tier1_falls_through_to_secondary_secret(patch_secret_paths):
     ("trading_ops", "POSTGRES_DSN_FILE"),
     ("strategy",    "POSTGRES_DSN_FILE"),
     ("marketdata",  "PG_MARKETDATA_DSN_FILE"),
+    ("accounting",  "ACCOUNTING_DSN_FILE"),
 ])
 def test_tier2_env_file_per_kind(patch_secret_paths, monkeypatch, tmp_path, kind, env_var):
     dsn_file = tmp_path / f"{env_var}.txt"
@@ -112,6 +117,7 @@ def test_tier2_env_file_per_kind(patch_secret_paths, monkeypatch, tmp_path, kind
     ("strategy",    "POSTGRES_DSN"),
     ("marketdata",  "PG_MARKETDATA_DSN"),
     ("marketdata",  "POSTGRES_DSN"),
+    ("accounting",  "ACCOUNTING_DSN"),
 ])
 def test_tier3_direct_env_per_kind(patch_secret_paths, monkeypatch, kind, env_var):
     monkeypatch.setenv(env_var, f"postgres://direct_{env_var}")

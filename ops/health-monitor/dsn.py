@@ -12,13 +12,15 @@ propagate to:
 Plus the NS-side mirror at strategies/shared/dsn.py in the Nautilus_Strategies
 repo (synced manually since it lives in a different git repo).
 
-Three "kinds" semantically distinguished:
+Four "kinds" semantically distinguished:
   - "trading_ops": NT-V3 platform write path (manager, telegram-relay, etc.)
   - "strategy":    Strategy-side PG access (NS containers)
   - "marketdata":  Read-only market data PG (binance-updater, etc.)
+  - "accounting":  Dedicated Phase-1 observation coordinator login
 
-Under current single-DB V3 topology all three kinds resolve to the same
-nt_trading database. The `kind` parameter is forward-compatible for a future
+Under current single-DB V3 topology all kinds connect to nt_trading, while the
+accounting kind deliberately has no universal credential fallback. The `kind`
+parameter is forward-compatible for a future
 split (e.g. marketdata moves to a separate DB) without changing caller code.
 
 Resolution chain per kind (3-tier, V3 canonical order):
@@ -50,7 +52,7 @@ from typing import Literal, Optional
 
 log = logging.getLogger(__name__)
 
-Kind = Literal["trading_ops", "strategy", "marketdata"]
+Kind = Literal["trading_ops", "strategy", "marketdata", "accounting"]
 
 
 class DSNUnresolvedError(RuntimeError):
@@ -61,18 +63,21 @@ _KIND_SECRETS: dict[str, list[str]] = {
     "trading_ops":  ["/run/secrets/pg_dsn", "/run/secrets/trading_ops_dsn"],
     "strategy":     ["/run/secrets/pg_strategy_dsn", "/run/secrets/pg_dsn"],
     "marketdata":   ["/run/secrets/pg_marketdata_dsn"],
+    "accounting":   ["/run/secrets/accounting_dsn"],
 }
 
 _KIND_ENV_FILES: dict[str, list[str]] = {
     "trading_ops":  ["TRADING_OPS_DSN_FILE", "POSTGRES_DSN_FILE"],
     "strategy":     ["POSTGRES_DSN_FILE"],
     "marketdata":   ["PG_MARKETDATA_DSN_FILE"],
+    "accounting":   ["ACCOUNTING_DSN_FILE"],
 }
 
 _KIND_ENVS: dict[str, list[str]] = {
     "trading_ops":  ["TRADING_OPS_DSN", "POSTGRES_DSN"],
     "strategy":     ["POSTGRES_DSN"],
     "marketdata":   ["PG_MARKETDATA_DSN", "POSTGRES_DSN"],
+    "accounting":   ["ACCOUNTING_DSN"],
 }
 
 

@@ -72,6 +72,10 @@ PG_DSN_OPS="postgresql://nt_trading_ops:${PG_PASS}@postgres:5432/nt_trading"
 write_secret pg_dsn            "$PG_DSN_PROD"
 write_secret pg_marketdata_dsn "$PG_DSN_MD"
 write_secret trading_ops_dsn   "$PG_DSN_OPS"
+# Dedicated coordinator DSN is intentionally not derived from the bootstrap
+# password. The scoped value is populated by provision-db-credentials.sh.
+write_secret accounting_dsn ""
+write_secret accounting_manager_dsn ""
 
 # Optional
 prompt_secret telegram_bot_token "Telegram bot token (for alerts)" blank-ok

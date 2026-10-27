@@ -55,10 +55,20 @@ def _service_secret_sources(svc: dict) -> list[str]:
 
 
 def _binance_secret_offenders(compose: dict) -> list[str]:
-    """Base-compose services that mount a `binance_*` secret (should be none)."""
+    """Only the read-only accounting observer may mount Binance credentials."""
     bad = []
     for name, svc in (compose.get("services") or {}).items():
-        if any("binance" in (s or "").lower() for s in _service_secret_sources(svc)):
+        mounted = {
+            s for s in _service_secret_sources(svc)
+            if "binance" in (s or "").lower()
+        }
+        allowed = {
+            "manager": {"binance_demo_api_key", "binance_demo_api_secret"},
+            "accounting-coordinator": {
+                "accounting_binance_api_key", "accounting_binance_api_secret"
+            },
+        }.get(name, set())
+        if mounted - allowed:
             bad.append(name)
     return sorted(bad)
 
@@ -69,6 +79,17 @@ def test_no_binance_secret_on_any_base_compose_service():
     """No platform/data service carries a Binance trading key — pure attack
     surface if it did (the service places no orders)."""
     assert _binance_secret_offenders(_compose()) == []
+
+
+def test_accounting_coordinator_has_read_only_credential_scope():
+    service = _compose()["services"]["accounting-coordinator"]
+    mounted = set(_service_secret_sources(service))
+    assert mounted == {
+        "accounting_dsn", "accounting_binance_api_key",
+        "accounting_binance_api_secret",
+    }
+    assert service["cap_drop"] == ["ALL"]
+    assert service["read_only"] is True
 
 
 def test_binance_secret_offender_check_catches_mutation():

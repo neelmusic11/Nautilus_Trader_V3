@@ -111,6 +111,101 @@ from nui.manager import recovery_ops
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
+def _probe_accounting(pg_pool) -> dict:
+    """Report fresh named accounting evidence without reading the event bus."""
+    from nui.sdk.settings import get_settings
+
+    mode = get_settings().accounting_mode
+    if mode == "off":
+        return {"ok": True, "configured": False, "mode": mode, "state": "OFF"}
+    if pg_pool is None:
+        return {"ok": False, "configured": True, "mode": mode, "state": "UNKNOWN"}
+    try:
+        with pg_pool.connection() as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT pool.id::text AS pool_id,
+                           epoch.id::text AS epoch_id,
+                           pool.eligibility_state,
+                           epoch.state AS epoch_state,
+                           snapshot.fetched_at AS snapshot_fetched_at,
+                           watermark.cursor_event_time AS income_covered_through
+                      FROM public.accounting_pools AS pool
+                      LEFT JOIN LATERAL (
+                          SELECT candidate.id, candidate.state
+                            FROM public.accounting_epochs AS candidate
+                           WHERE candidate.pool_id=pool.id
+                             AND candidate.state <> 'CLOSED'
+                           ORDER BY candidate.created_at DESC
+                           LIMIT 1
+                      ) AS epoch ON TRUE
+                      LEFT JOIN LATERAL (
+                          SELECT evidence.fetched_at
+                            FROM public.venue_account_snapshots AS evidence
+                           WHERE evidence.pool_id=pool.id
+                             AND evidence.epoch_id=epoch.id
+                           ORDER BY evidence.fetched_at DESC, evidence.id DESC
+                           LIMIT 1
+                      ) AS snapshot ON TRUE
+                      LEFT JOIN public.accounting_ingestion_watermarks AS watermark
+                        ON watermark.pool_id=pool.id
+                       AND watermark.source_endpoint='binance_fapi_v1_income'
+                     WHERE pool.pool_kind='FUTURES' AND pool.asset='USDT'
+                     ORDER BY pool.updated_at DESC
+                     LIMIT 1
+                    """
+                )
+                row = cur.fetchone()
+        if not row:
+            return {"ok": False, "configured": True, "mode": mode, "state": "UNKNOWN"}
+        snapshot_at = row.get("snapshot_fetched_at")
+        covered_through = row.get("income_covered_through")
+        if snapshot_at is None or covered_through is None:
+            return {
+                "ok": False,
+                "configured": True,
+                "mode": mode,
+                "state": "UNKNOWN",
+                "pool_id": row.get("pool_id"),
+                "epoch_id": row.get("epoch_id"),
+            }
+        now = time.time()
+        age_s = max(
+            max(0.0, now - _dt_epoch_seconds(snapshot_at)),
+            max(0.0, now - _dt_epoch_seconds(covered_through)),
+        )
+        pool_state = str(row.get("eligibility_state") or "UNKNOWN").upper()
+        epoch_state = str(row.get("epoch_state") or "UNKNOWN").upper()
+        if pool_state in {"INELIGIBLE", "STALE"}:
+            state, ok = pool_state, False
+        elif age_s > 30.0:
+            state, ok = "STALE", False
+        elif pool_state == "RECONSTRUCTING" and epoch_state == "RECONSTRUCTING":
+            state, ok = "RECONSTRUCTING", True
+        elif pool_state == "ELIGIBLE" and epoch_state == "ACTIVE":
+            state, ok = "RUNNING", True
+        else:
+            state, ok = "UNKNOWN", False
+        return {
+            "ok": ok,
+            "configured": True,
+            "mode": mode,
+            "state": state,
+            "age_s": age_s,
+            "pool_id": row.get("pool_id"),
+            "epoch_id": row.get("epoch_id"),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "configured": True,
+            "mode": mode,
+            "state": "UNKNOWN",
+            "reason": type(exc).__name__,
+        }
+
+
 def _dt_epoch_seconds(value) -> float:
     """Return epoch seconds for PG timestamp values or numeric epoch fallbacks."""
     if hasattr(value, "timestamp"):
@@ -154,6 +249,7 @@ def admin_health(_=Depends(_require_authed_local)):
         "sqlite": _probe_sqlite(),
         "pg":     _probe_pg(_mgr._pg_conn),
         "pg_upnl": _probe_pg_upnl(),
+        "accounting": _probe_accounting(_mgr._pg_accounting_conn),
     }
     overall_ok = all(
         s["ok"] for s in subsystems.values() if s.get("configured", True)

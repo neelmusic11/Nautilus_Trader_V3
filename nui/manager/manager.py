@@ -167,6 +167,7 @@ except ImportError:
 # All Phase 7 PG endpoints return HTTP 503 when pg_conn is None.
 _pg_conn = None   # module-level; assigned once during lifespan
 _pg_marketdata_conn = None  # independent pool for candles/candles_5m (optional)
+_pg_accounting_conn = None  # accounting_manager read-only pool (optional)
 _last_pg_poll_ok_ts: float = 0.0  # updated by _db_change_broadcaster on each successful full poll
 
 # DP-44: Redis JTI revocation store (DB 1, isolated from NT-core MsgBus DB 0)
@@ -447,7 +448,7 @@ from .sse_state import (  # noqa: E402
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _pg_conn, _pg_marketdata_conn, _redis_revoke
+    global _pg_conn, _pg_marketdata_conn, _pg_accounting_conn, _redis_revoke
     sse_state.set_event_loop(asyncio.get_event_loop())
     init_db()
     _pg_conn = _init_pg_conn()
@@ -469,6 +470,10 @@ async def lifespan(app: FastAPI):
         kind="marketdata",
         label="[PG-MD]",
     )
+    _pg_accounting_conn = _init_pg_conn_from_kind(
+        kind="accounting",
+        label="[PG-ACCOUNTING]",
+    )
     _start_background_threads()
     # INT-013B: pool saturation watchdog. Logs WARN at 70%, ERROR + SSE alert
     # at 90% sustained, recreates the pool at 95% sustained.
@@ -489,6 +494,11 @@ async def lifespan(app: FastAPI):
     if _pg_marketdata_conn is not None:
         try:
             _pg_marketdata_conn.close()
+        except Exception:
+            pass
+    if _pg_accounting_conn is not None:
+        try:
+            _pg_accounting_conn.close()
         except Exception:
             pass
 

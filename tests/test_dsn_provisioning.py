@@ -52,3 +52,9 @@ def test_role_provisioning_uses_configured_database_bootstrap_superuser():
 
     assert 'PG_BOOTSTRAP_USER="${PG_BOOTSTRAP_USER:-nt_trading_ops}"' in src
     assert 'psql -U "$PG_BOOTSTRAP_USER" -v ON_ERROR_STOP=1' in src
+
+
+def test_accounting_role_has_dedicated_provisioning_slot():
+    src = PROVISION_SCRIPT.read_text(encoding="utf-8")
+    assert "accounting_coordinator|accounting_dsn|" in src
+    assert "accounting_manager|accounting_manager_dsn|" in src

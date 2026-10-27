@@ -356,12 +356,32 @@ def get_component_health(_=Depends(_require_authed_local)):
             "RESUMING": "blue", "RESETTING": "blue", "DISPOSING": "grey",
             "DISPOSED": "grey", "DEGRADING": "yellow", "DEGRADED": "yellow",
             "FAULTING": "red", "FAULTED": "red",
+            "STALE": "yellow", "UNKNOWN": "red",
         }
         result = []
         for r in rows:
             d = dict(r)
+            if d.get("component_id") == "accounting-coordinator":
+                age_s = _row_age_s(d.get("created_at"))
+                d["age_s"] = age_s
+                if age_s is None or age_s > 30.0:
+                    d["state"] = "STALE"
             d["severity"] = _severity_map.get(d["state"], "grey")
             result.append(d)
+        from nui.sdk.settings import get_settings
+        if get_settings().accounting_mode != "off" and not any(
+            row.get("component_id") == "accounting-coordinator" for row in result
+        ):
+            result.append({
+                "component_id": "accounting-coordinator",
+                "component_type": "ACCOUNTING_COORDINATOR",
+                "state": "UNKNOWN",
+                "trader_id": "nt-v3",
+                "ts_event": None,
+                "created_at": None,
+                "age_s": None,
+                "severity": "red",
+            })
         return {"components": result}
     except Exception as exc:
         _mgr.log.error(f"[COMPONENT] health query failed: {exc}")

@@ -102,6 +102,24 @@ GRANT accounting_ingest TO accounting_coordinator;
 GRANT accounting_reader TO accounting_coordinator, accounting_manager;
 GRANT CONNECT ON DATABASE nt_trading TO accounting_coordinator, accounting_manager;
 GRANT USAGE ON SCHEMA public TO accounting_coordinator, accounting_manager;
+-- component_state is retained in the existing unified event log. Its category
+-- is intentionally silent at the table trigger, so the coordinator inserts one
+-- audit row and explicitly emits one nautilus_events notification. A separate
+-- no-login capability keeps these existing-schema grants narrow and allows
+-- revision 011's empty-evidence downgrade to drop its service roles cleanly.
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'accounting_component_state_writer'
+  ) THEN
+    CREATE ROLE accounting_component_state_writer
+      NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+  END IF;
+END
+$do$;
+GRANT INSERT ON events TO accounting_component_state_writer;
+GRANT USAGE ON SEQUENCE events_id_seq TO accounting_component_state_writer;
+GRANT accounting_component_state_writer TO accounting_coordinator;
 GRANT SELECT ON
   accounting_pools, accounting_epochs, venue_account_snapshots,
   venue_account_events, accounting_ingestion_watermarks

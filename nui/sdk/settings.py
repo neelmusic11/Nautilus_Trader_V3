@@ -127,6 +127,15 @@ class Settings(BaseModel):
             "populate the NUI display banner."
         ),
     )
+    accounting_mode: Literal["off", "observe", "display"] = Field(
+        default="off",
+        description=(
+            "Phase-1 account-truth feature mode. 'off' disables signed reads, "
+            "'observe' ingests without changing headlines, and 'display' permits "
+            "the existing headline read path to use observations. Reads "
+            "ACCOUNTING_MODE and fails validation on any other value."
+        ),
+    )
 
     # ── A-6 instrument-provider sidecar ─────────────────────────────────
     instrument_provider_url: str = Field(
@@ -248,6 +257,9 @@ class Settings(BaseModel):
             os.environ.get("STRATEGY_MODE", "").strip().lower()
             or binance_mode
         )
+        accounting_mode = (
+            os.environ.get("ACCOUNTING_MODE", "off") or "off"
+        ).strip().lower()
 
         if binance_mode not in _VALID_MODES:
             log.warning(
@@ -265,6 +277,7 @@ class Settings(BaseModel):
         return cls(
             binance_mode=binance_mode,  # type: ignore[arg-type]
             strategy_mode=strategy_mode,  # type: ignore[arg-type]
+            accounting_mode=accounting_mode,  # type: ignore[arg-type]
             instrument_provider_url=os.environ.get(
                 "INSTRUMENT_PROVIDER_URL", "",
             ).strip(),
