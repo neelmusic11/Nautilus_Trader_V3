@@ -9,6 +9,8 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY nui /app/nui
 COPY ops/accounting-coordinator/main.py /app/main.py
 COPY ops/accounting-coordinator/repository.py /app/repository.py
+COPY ops/accounting-coordinator/ledger.py /app/ledger.py
+COPY ops/accounting-coordinator/reconciliation.py /app/reconciliation.py
 
 RUN useradd --system --uid 1000 --no-create-home accounting
 USER 1000:1000

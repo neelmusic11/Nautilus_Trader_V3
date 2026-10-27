@@ -15,13 +15,18 @@ Standard library only — no requests/urllib3 dependency.
 from __future__ import annotations
 
 import base64
+import calendar
+from contextvars import ContextVar
 import hashlib
 import hmac
 import json
 import logging
 import os
 import time
+from dataclasses import replace
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
@@ -30,17 +35,21 @@ from urllib.request import Request, urlopen
 
 try:
     from .accounting_types import (
+        BinanceCashflowEvent,
         FuturesAccountObservation,
         FuturesIncomeEvent,
         SpotAccountObservation,
         SpotAssetBalance,
+        SpotTradeEvent,
     )
 except ImportError:  # pragma: no cover - direct SDK module import fallback
     from accounting_types import (
+        BinanceCashflowEvent,
         FuturesAccountObservation,
         FuturesIncomeEvent,
         SpotAccountObservation,
         SpotAssetBalance,
+        SpotTradeEvent,
     )
 
 try:
@@ -85,9 +94,9 @@ LIVE_BASE_URL = "https://fapi.binance.com"
 DEMO_SPOT_BASE_URL = "https://demo-api.binance.com"
 LIVE_SPOT_BASE_URL = "https://api.binance.com"
 
-# Binance documents income history as available only for the last three months.
-# Ninety days is deliberately conservative across 90-, 91-, and 92-day spans.
-_FUTURES_INCOME_HORIZON_MS = 90 * 24 * 60 * 60 * 1000
+_SPOT_TRADE_MAX_WINDOW_MS = 24 * 60 * 60 * 1000
+_CASHFLOW_MAX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000
+_TRANSFER_HORIZON_MS = 184 * 24 * 60 * 60 * 1000
 
 _SPOT_CASH_ASSETS = {
     "USDT",
@@ -97,6 +106,39 @@ _SPOT_CASH_ASSETS = {
     "TUSD",
     "DAI",
 }
+
+_ACCOUNTING_RATE_LIMIT_SURFACE: ContextVar[bool] = ContextVar(
+    "binance_accounting_rate_limit_surface", default=False,
+)
+
+
+class BinanceRateLimitError(RuntimeError):
+    """A Binance 429 response with its server-directed retry delay."""
+
+    def __init__(self, retry_after_seconds: float):
+        self.retry_after_seconds = max(0.0, float(retry_after_seconds))
+        super().__init__(
+            f"Binance rate limit; retry after {self.retry_after_seconds:g}s"
+        )
+
+
+def _rate_limit_error(exc: HTTPError) -> BinanceRateLimitError | None:
+    if exc.code != 429:
+        return None
+    raw = exc.headers.get("Retry-After") if exc.headers is not None else None
+    delay = 0.0
+    if raw:
+        try:
+            delay = float(raw)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(raw)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                delay = retry_at.timestamp() - time.time()
+            except (TypeError, ValueError, OverflowError):
+                delay = 0.0
+    return BinanceRateLimitError(delay)
 
 
 # Reverse map: Binance futures ticker → logical symbol used by strategies
@@ -272,6 +314,17 @@ def _signed_get(
         return json.loads(resp.read().decode())
 
 
+def _coordinator_signed_get(*args, **kwargs) -> dict | list:
+    """Signed GET that surfaces Binance backoff only to accounting sources."""
+    try:
+        return _signed_get(*args, **kwargs)
+    except HTTPError as exc:
+        rate_limit = _rate_limit_error(exc)
+        if rate_limit is not None:
+            raise rate_limit from exc
+        raise
+
+
 def _signed_delete(
     base_url: str,
     api_key: str,
@@ -302,6 +355,41 @@ def _public_get(
     req = Request(url, method="GET")
     with urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
+
+
+def _coordinator_public_get(*args, **kwargs) -> dict | list:
+    """Public GET companion used only by accounting source enrichment."""
+    try:
+        return _public_get(*args, **kwargs)
+    except HTTPError as exc:
+        rate_limit = _rate_limit_error(exc)
+        if rate_limit is not None:
+            raise rate_limit from exc
+        raise
+
+
+def _source_signed_get(*args, **kwargs) -> dict | list:
+    transport = (
+        _coordinator_signed_get
+        if _ACCOUNTING_RATE_LIMIT_SURFACE.get() else _signed_get
+    )
+    return transport(*args, **kwargs)
+
+
+def _source_public_get(*args, **kwargs) -> dict | list:
+    transport = (
+        _coordinator_public_get
+        if _ACCOUNTING_RATE_LIMIT_SURFACE.get() else _public_get
+    )
+    return transport(*args, **kwargs)
+
+
+def _accounting_source_call(function, /, *args, **kwargs):
+    token = _ACCOUNTING_RATE_LIMIT_SURFACE.set(True)
+    try:
+        return function(*args, **kwargs)
+    finally:
+        _ACCOUNTING_RATE_LIMIT_SURFACE.reset(token)
 
 
 def load_credentials(
@@ -340,11 +428,119 @@ def _strict_decimal(row: dict, key: str) -> Decimal:
     return parsed
 
 
+def _strict_unsigned_decimal(
+    row: dict, key: str, *, allow_zero: bool = True
+) -> Decimal:
+    parsed = _strict_decimal(row, key)
+    if parsed < 0 or (not allow_zero and parsed == 0):
+        raise ValueError(f"{key} must be {'non-negative' if allow_zero else 'positive'}")
+    return parsed
+
+
 def _strict_int(row: dict, key: str) -> int:
     value = row[key]
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"{key} must be a non-negative integer")
     return value
+
+
+def _valid_account_namespace(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 128
+        and value[0].isalnum()
+        and value[0] == value[0].lower()
+        and all(
+            character in "abcdefghijklmnopqrstuvwxyz0123456789._-"
+            for character in value
+        )
+    )
+
+
+def _valid_time_window(
+    start_time_ms: int,
+    end_time_ms: int,
+    *,
+    now_ms: int,
+    max_span_ms: int,
+    strict_max_span: bool = False,
+) -> bool:
+    if any(
+        isinstance(value, bool) or not isinstance(value, int)
+        for value in (start_time_ms, end_time_ms)
+    ):
+        return False
+    span = end_time_ms - start_time_ms
+    return (
+        start_time_ms >= 0
+        and end_time_ms >= start_time_ms
+        and end_time_ms <= now_ms
+        and (span < max_span_ms if strict_max_span else span <= max_span_ms)
+    )
+
+
+def _subtract_calendar_months_ms(value_ms: int, months: int) -> int:
+    value = datetime.fromtimestamp(value_ms / 1000, tz=timezone.utc)
+    month_index = value.year * 12 + value.month - 1 - months
+    year, zero_month = divmod(month_index, 12)
+    month = zero_month + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return int(value.replace(year=year, month=month, day=day).timestamp() * 1000)
+
+
+def fetch_spot_symbol_universe(
+    *, base_url: str | None = None, timeout: float = 10.0,
+) -> tuple[tuple[str, str, str, str], ...] | None:
+    """Return every public Spot symbol with its quote asset and current status."""
+    try:
+        payload = _source_public_get(
+            _default_base_url(base_url, "spot"), "/api/v3/exchangeInfo", {},
+            timeout=timeout,
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
+            raise ValueError("Spot exchange metadata is invalid")
+        markets = []
+        for row in payload["symbols"]:
+            if not isinstance(row, dict):
+                raise ValueError("Spot exchange symbol metadata is invalid")
+            symbol = row.get("symbol")
+            base = row.get("baseAsset")
+            quote_asset = row.get("quoteAsset")
+            status = row.get("status")
+            if not all(
+                isinstance(value, str) and value
+                for value in (symbol, base, quote_asset, status)
+            ):
+                raise ValueError("Spot exchange symbol metadata is invalid")
+            markets.append((symbol, base, quote_asset, status))
+        return tuple(sorted(set(markets)))
+    except BinanceRateLimitError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] Spot symbol universe unavailable: {exc}")
+        return None
+
+
+def _credentials_and_signer(api_key: str | None, api_secret: str | None):
+    if api_key is None or api_secret is None:
+        credentials = load_credentials()
+        if credentials is None:
+            return None
+        api_key, api_secret = credentials
+    _, sign = _make_signer(api_secret)
+    return api_key, sign
+
+
+def _dedupe_exact(events, *, label: str):
+    by_identity = {}
+    for event in events:
+        prior = by_identity.get(event.venue_identity)
+        if prior is not None and prior.raw_payload_hash != event.raw_payload_hash:
+            raise ValueError(f"conflicting rows shared a {label} identity")
+        by_identity[event.venue_identity] = event
+    return sorted(
+        by_identity.values(), key=lambda event: (event.event_time_ms, event.venue_identity)
+    )
 
 
 def fetch_futures_account_observation(
@@ -366,10 +562,10 @@ def fetch_futures_account_observation(
             api_key, api_secret = creds
         _, sign = _make_signer(api_secret)
         host = _default_base_url(base_url, "futures")
-        account = _signed_get(
+        account = _source_signed_get(
             host, api_key, sign, "/fapi/v2/account", {}, timeout=timeout
         )
-        position_mode = _signed_get(
+        position_mode = _source_signed_get(
             host,
             api_key,
             sign,
@@ -414,6 +610,8 @@ def fetch_futures_account_observation(
             fetched_at_ms=int(time.time() * 1000),
             raw_payload_hash=_canonical_payload_hash(raw_evidence),
         )
+    except BinanceRateLimitError:
+        raise
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         log.warning(f"[venue_binance] futures observation fetch failed: {exc}")
         return None
@@ -440,7 +638,7 @@ def fetch_spot_account_observation(
                 return None
             api_key, api_secret = creds
         _, sign = _make_signer(api_secret)
-        account = _signed_get(
+        account = _source_signed_get(
             _default_base_url(base_url, "spot"),
             api_key,
             sign,
@@ -488,6 +686,8 @@ def fetch_spot_account_observation(
             fetched_at_ms=int(time.time() * 1000),
             raw_payload_hash=_canonical_payload_hash(account),
         )
+    except BinanceRateLimitError:
+        raise
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         log.warning(f"[venue_binance] spot observation fetch failed: {exc}")
         return None
@@ -561,7 +761,7 @@ def fetch_futures_income_events(
     therefore bisected into disjoint inclusive time intervals until each interval
     is provably partial. A full single-millisecond interval fails closed because
     no further gap-free partition is possible. Bounds are limited to a conservative
-    rolling 90-day approximation of Binance's documented last-three-month horizon.
+    last-three-calendar-month horizon documented by Binance.
     """
     if (
         isinstance(start_time_ms, bool)
@@ -590,10 +790,10 @@ def fetch_futures_income_events(
         log.warning("[venue_binance] income limit must be an integer from 1 to 1000")
         return None
     now_ms = int(time.time() * 1000)
-    if start_time_ms < now_ms - _FUTURES_INCOME_HORIZON_MS or end_time_ms > now_ms:
+    if start_time_ms < _subtract_calendar_months_ms(now_ms, 3) or end_time_ms > now_ms:
         log.warning(
-            "[venue_binance] income bounds fall outside the conservative "
-            "90-day retrievable horizon"
+            "[venue_binance] income bounds fall outside the three-calendar-month "
+            "retrievable horizon"
         )
         return None
 
@@ -613,7 +813,7 @@ def fetch_futures_income_events(
 
         while intervals:
             interval_start, interval_end = intervals.pop()
-            rows = _signed_get(
+            rows = _source_signed_get(
                 host,
                 api_key,
                 sign,
@@ -660,12 +860,571 @@ def fetch_futures_income_events(
             events_by_identity.values(),
             key=lambda event: (event.event_time_ms, event.venue_identity),
         )
+    except BinanceRateLimitError:
+        raise
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         log.warning(f"[venue_binance] income history fetch failed: {exc}")
         return None
     except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
         log.warning(f"[venue_binance] income history invalid: {exc}")
         return None
+
+
+def _parse_spot_trade_event(
+    row: dict,
+    *,
+    fetched_at_ms: int,
+    account_namespace: str,
+    symbol: str,
+    base_asset: str,
+    quote_asset: str,
+) -> SpotTradeEvent:
+    if row.get("symbol") != symbol:
+        raise ValueError("spot trade symbol differs from the requested symbol")
+    trade_id = _strict_int(row, "id")
+    order_id = _strict_int(row, "orderId")
+    is_buyer = row["isBuyer"]
+    is_maker = row["isMaker"]
+    if not isinstance(is_buyer, bool) or not isinstance(is_maker, bool):
+        raise ValueError("spot trade side/maker evidence is invalid")
+    commission_asset = row["commissionAsset"]
+    if not isinstance(commission_asset, str) or not commission_asset:
+        raise ValueError("spot trade commission asset is invalid")
+    identity = f"binance_spot_trade:{account_namespace}:{symbol}:{trade_id}"
+    return SpotTradeEvent(
+        source="binance_api_v3_my_trades",
+        account_namespace=account_namespace,
+        symbol=symbol,
+        base_asset=base_asset,
+        quote_asset=quote_asset,
+        trade_id=str(trade_id),
+        order_id=str(order_id),
+        venue_identity=identity,
+        event_time_ms=_strict_int(row, "time"),
+        fetched_at_ms=fetched_at_ms,
+        is_buyer=is_buyer,
+        is_maker=is_maker,
+        quantity=_strict_unsigned_decimal(row, "qty", allow_zero=False),
+        quote_quantity=_strict_unsigned_decimal(row, "quoteQty"),
+        price=_strict_unsigned_decimal(row, "price", allow_zero=False),
+        commission=_strict_unsigned_decimal(row, "commission"),
+        commission_asset=commission_asset,
+        raw_payload_hash=_canonical_payload_hash(row),
+    )
+
+
+def _fetch_spot_usdt_valuation(
+    *, host: str, asset: str, amount: Decimal, event_time_ms: int,
+    timeout: float,
+) -> tuple[Decimal, int, str, list[dict]]:
+    """Value an asset from complete public trades at the exact millisecond."""
+    if asset == "USDT":
+        return amount, event_time_ms, _canonical_payload_hash({"USDT": "1"}), []
+    rows = _source_public_get(
+        host, "/api/v3/aggTrades", {
+            "symbol": f"{asset}USDT",
+            "startTime": event_time_ms, "endTime": event_time_ms,
+            "limit": 1000,
+        }, timeout=timeout,
+    )
+    if not isinstance(rows, list) or not rows or len(rows) >= 1000:
+        raise ValueError("Spot USDT valuation evidence is incomplete")
+    total_quantity = Decimal("0")
+    total_quote = Decimal("0")
+    for row in rows:
+        if not isinstance(row, dict) or _strict_int(row, "T") != event_time_ms:
+            raise ValueError("Spot USDT valuation timestamp is not exact")
+        price = _strict_unsigned_decimal(row, "p", allow_zero=False)
+        quantity = _strict_unsigned_decimal(row, "q", allow_zero=False)
+        total_quantity += quantity
+        total_quote += price * quantity
+    price = total_quote / total_quantity
+    return (
+        amount * price,
+        event_time_ms,
+        _canonical_payload_hash(rows),
+        rows,
+    )
+
+
+def fetch_spot_trade_events(
+    *,
+    account_namespace: str,
+    symbol: str,
+    base_asset: str,
+    quote_asset: str,
+    start_time_ms: int,
+    end_time_ms: int,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    limit: int = 1000,
+    timeout: float = 10.0,
+) -> list[SpotTradeEvent] | None:
+    """Exhaust a signed, at-most-24-hour Spot trade interval by trade ID."""
+    now_ms = int(time.time() * 1000)
+    valid_symbol = (
+        isinstance(symbol, str)
+        and 1 <= len(symbol) <= 32
+        and symbol == symbol.upper()
+        and symbol.isalnum()
+    )
+    if (
+        not _valid_account_namespace(account_namespace)
+        or not valid_symbol
+        or not all(
+            isinstance(asset, str) and asset and asset == asset.upper()
+            for asset in (base_asset, quote_asset)
+        )
+        or not _valid_time_window(
+            start_time_ms,
+            end_time_ms,
+            now_ms=now_ms,
+            max_span_ms=_SPOT_TRADE_MAX_WINDOW_MS,
+        )
+        or isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= 1000
+    ):
+        log.warning("[venue_binance] invalid Spot trade history bounds")
+        return None
+    try:
+        credentials = _credentials_and_signer(api_key, api_secret)
+        if credentials is None:
+            return None
+        api_key, sign = credentials
+        host = _default_base_url(base_url, "spot")
+        events = []
+        cursor_start_ms = start_time_ms
+        prior_page = None
+        while True:
+            params = {
+                "symbol": symbol,
+                "startTime": cursor_start_ms,
+                "endTime": end_time_ms,
+                "limit": limit,
+            }
+            rows = _source_signed_get(
+                host, api_key, sign, "/api/v3/myTrades", params, timeout=timeout
+            )
+            if not isinstance(rows, list) or len(rows) > limit:
+                raise ValueError("Spot trade response is not a bounded list")
+            fetched_at_ms = int(time.time() * 1000)
+            page = [
+                _parse_spot_trade_event(
+                    row,
+                    fetched_at_ms=fetched_at_ms,
+                    account_namespace=account_namespace,
+                    symbol=symbol,
+                    base_asset=base_asset,
+                    quote_asset=quote_asset,
+                )
+                for row in rows
+                if isinstance(row, dict)
+            ]
+            if len(page) != len(rows):
+                raise ValueError("Spot trade row was not an object")
+            enriched_page = []
+            for event in page:
+                if event.quote_asset != "USDT":
+                    try:
+                        value, valuation_time, valuation_hash, valuation_rows = (
+                            _fetch_spot_usdt_valuation(
+                                host=host, asset=event.quote_asset,
+                                amount=event.quote_quantity,
+                                event_time_ms=event.event_time_ms,
+                                timeout=timeout,
+                            )
+                        )
+                    except BinanceRateLimitError:
+                        raise
+                    except (
+                        HTTPError, URLError, TimeoutError, OSError,
+                        InvalidOperation, KeyError, RuntimeError, TypeError,
+                        ValueError,
+                    ) as exc:
+                        log.warning(
+                            "[venue_binance] Spot quote valuation unavailable "
+                            f"for {event.venue_identity}: {exc}"
+                        )
+                    else:
+                        event = replace(
+                            event, quote_usdt_value=value,
+                            quote_valuation_time_ms=valuation_time,
+                            quote_valuation_hash=valuation_hash,
+                            quote_valuation_payload=tuple(valuation_rows),
+                        )
+                if (
+                    event.commission
+                    and event.commission_asset
+                    not in {event.base_asset, event.quote_asset}
+                ):
+                    try:
+                        value, valuation_time, valuation_hash, valuation_rows = (
+                            _fetch_spot_usdt_valuation(
+                                host=host, asset=event.commission_asset,
+                                amount=event.commission,
+                                event_time_ms=event.event_time_ms,
+                                timeout=timeout,
+                            )
+                        )
+                    except BinanceRateLimitError:
+                        raise
+                    except (
+                        HTTPError, URLError, TimeoutError, OSError,
+                        InvalidOperation, KeyError, RuntimeError, TypeError,
+                        ValueError,
+                    ) as exc:
+                        log.warning(
+                            "[venue_binance] Spot fee valuation unavailable "
+                            f"for {event.venue_identity}: {exc}"
+                        )
+                    else:
+                        event = replace(
+                            event, commission_quote_value=value,
+                            commission_valuation_time_ms=valuation_time,
+                            commission_valuation_hash=valuation_hash,
+                            commission_valuation_payload=tuple(valuation_rows),
+                        )
+                enriched_page.append(event)
+            page = enriched_page
+            if any(not start_time_ms <= event.event_time_ms <= end_time_ms for event in page):
+                raise ValueError("Spot trade fell outside the requested interval")
+            events.extend(page)
+            if len(rows) < limit:
+                break
+            page_marker = tuple(
+                (event.venue_identity, event.raw_payload_hash) for event in page
+            )
+            if page_marker == prior_page:
+                raise ValueError("Spot trade time pagination did not advance")
+            prior_page = page_marker
+            next_start_ms = max(event.event_time_ms for event in page)
+            if next_start_ms < cursor_start_ms:
+                raise ValueError("Spot trade time pagination moved backwards")
+            cursor_start_ms = next_start_ms
+        return _dedupe_exact(events, label="Spot trade")
+    except BinanceRateLimitError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] Spot trade history fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] Spot trade history invalid: {exc}")
+        return None
+
+
+def _parse_cashflow_event(
+    row: dict,
+    *,
+    source: str,
+    account_namespace: str,
+    event_type: str,
+    fetched_at_ms: int,
+    id_field: str,
+    time_field: str,
+    transfer_type: str | None = None,
+) -> BinanceCashflowEvent:
+    transaction_id = row[id_field]
+    if isinstance(transaction_id, bool) or not isinstance(transaction_id, (str, int)):
+        raise ValueError("cash-flow transaction identity is invalid")
+    transaction_text = str(transaction_id)
+    if not transaction_text:
+        raise ValueError("cash-flow transaction identity is empty")
+    asset = row.get("coin", row.get("asset"))
+    if not isinstance(asset, str) or not asset:
+        raise ValueError("cash-flow asset is invalid")
+    unsigned = _strict_unsigned_decimal(row, "amount")
+    fee = (
+        _strict_unsigned_decimal(row, "transactionFee")
+        if event_type == "WITHDRAWAL" and "transactionFee" in row
+        else Decimal("0")
+    )
+    if event_type == "WITHDRAWAL":
+        amount = -(unsigned + fee)
+    elif event_type == "POOL_TRANSFER":
+        spot_directions = {
+            "MAIN_UMFUTURE": Decimal("-1"),
+            "UMFUTURE_MAIN": Decimal("1"),
+        }
+        if transfer_type not in spot_directions:
+            raise ValueError("unsupported transfer direction for Spot pool")
+        amount = unsigned * spot_directions[transfer_type]
+    else:
+        amount = unsigned
+    raw_time = row[time_field]
+    if isinstance(raw_time, str):
+        try:
+            event_time_ms = int(
+                datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S")
+                .replace(tzinfo=timezone.utc)
+                .timestamp()
+                * 1000
+            )
+        except ValueError as exc:
+            raise ValueError("cash-flow UTC timestamp is invalid") from exc
+    else:
+        event_time_ms = _strict_int(row, time_field)
+    status = row.get("status", "UNKNOWN")
+    settled = (
+        (event_type == "DEPOSIT" and status == 1)
+        or (event_type == "WITHDRAWAL" and status == 6)
+        or (event_type == "POOL_TRANSFER" and status == "CONFIRMED")
+    )
+    pending = (
+        (event_type == "DEPOSIT" and status == 0)
+        or (event_type == "WITHDRAWAL" and status in {0, 2, 4})
+        or (event_type == "POOL_TRANSFER" and status == "PENDING")
+    )
+    identity_type = transfer_type or event_type.lower()
+    identity = f"binance_{identity_type.lower()}:{account_namespace}:{transaction_text}"
+    return BinanceCashflowEvent(
+        source=source,
+        account_namespace=account_namespace,
+        event_type=event_type,
+        asset=asset,
+        amount=amount,
+        venue_transaction_id=transaction_text,
+        venue_identity=identity,
+        event_time_ms=event_time_ms,
+        fetched_at_ms=fetched_at_ms,
+        raw_payload_hash=_canonical_payload_hash(row),
+        status=str(status),
+        is_settled=settled,
+        is_pending=pending,
+        transfer_type=transfer_type,
+        principal_amount=unsigned,
+        transaction_fee=fee,
+    )
+
+
+def _fetch_offset_cashflows(
+    *,
+    account_namespace: str,
+    start_time_ms: int,
+    end_time_ms: int,
+    event_type: str,
+    path: str,
+    source: str,
+    base_url: str | None,
+    api_key: str | None,
+    api_secret: str | None,
+    limit: int,
+    timeout: float,
+) -> list[BinanceCashflowEvent] | None:
+    now_ms = int(time.time() * 1000)
+    if (
+        not _valid_account_namespace(account_namespace)
+        or not _valid_time_window(
+            start_time_ms,
+            end_time_ms,
+            now_ms=now_ms,
+            max_span_ms=_CASHFLOW_MAX_WINDOW_MS,
+            strict_max_span=True,
+        )
+        or isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= 1000
+    ):
+        log.warning("[venue_binance] invalid deposit/withdrawal history bounds")
+        return None
+    try:
+        credentials = _credentials_and_signer(api_key, api_secret)
+        if credentials is None:
+            return None
+        api_key, sign = credentials
+        offset = 0
+        events = []
+        while True:
+            rows = _source_signed_get(
+                _default_base_url(base_url, "spot"), api_key, sign, path,
+                {
+                    "startTime": start_time_ms,
+                    "endTime": end_time_ms,
+                    "offset": offset,
+                    "limit": limit,
+                },
+                timeout=timeout,
+            )
+            if not isinstance(rows, list) or len(rows) > limit:
+                raise ValueError("cash-flow response is not a bounded list")
+            fetched_at_ms = int(time.time() * 1000)
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("cash-flow row was not an object")
+                event = _parse_cashflow_event(
+                    row,
+                    source=source,
+                    account_namespace=account_namespace,
+                    event_type=event_type,
+                    fetched_at_ms=fetched_at_ms,
+                    id_field="id",
+                    time_field=(
+                        "insertTime" if event_type == "DEPOSIT" else "applyTime"
+                    ),
+                )
+                if not start_time_ms <= event.event_time_ms <= end_time_ms:
+                    raise ValueError("cash-flow row fell outside requested interval")
+                events.append(event)
+            if len(rows) < limit:
+                break
+            offset += len(rows)
+        return _dedupe_exact(events, label=event_type.lower())
+    except BinanceRateLimitError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] {event_type.lower()} history fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] {event_type.lower()} history invalid: {exc}")
+        return None
+
+
+def fetch_deposit_events(
+    *, account_namespace: str, start_time_ms: int, end_time_ms: int,
+    base_url: str | None = None, api_key: str | None = None,
+    api_secret: str | None = None, limit: int = 1000,
+    timeout: float = 10.0,
+) -> list[BinanceCashflowEvent] | None:
+    return _fetch_offset_cashflows(
+        account_namespace=account_namespace, start_time_ms=start_time_ms,
+        end_time_ms=end_time_ms, event_type="DEPOSIT",
+        path="/sapi/v1/capital/deposit/hisrec",
+        source="binance_sapi_v1_deposit_history", base_url=base_url,
+        api_key=api_key, api_secret=api_secret, limit=limit, timeout=timeout,
+    )
+
+
+def fetch_withdrawal_events(
+    *, account_namespace: str, start_time_ms: int, end_time_ms: int,
+    base_url: str | None = None, api_key: str | None = None,
+    api_secret: str | None = None, limit: int = 1000,
+    timeout: float = 10.0,
+) -> list[BinanceCashflowEvent] | None:
+    return _fetch_offset_cashflows(
+        account_namespace=account_namespace, start_time_ms=start_time_ms,
+        end_time_ms=end_time_ms, event_type="WITHDRAWAL",
+        path="/sapi/v1/capital/withdraw/history",
+        source="binance_sapi_v1_withdrawal_history", base_url=base_url,
+        api_key=api_key, api_secret=api_secret, limit=limit, timeout=timeout,
+    )
+
+
+def fetch_internal_transfer_events(
+    *, account_namespace: str, transfer_type: str,
+    start_time_ms: int, end_time_ms: int, base_url: str | None = None,
+    api_key: str | None = None, api_secret: str | None = None,
+    size: int = 100, timeout: float = 10.0,
+) -> list[BinanceCashflowEvent] | None:
+    now_ms = int(time.time() * 1000)
+    valid_type = (
+        isinstance(transfer_type, str)
+        and 1 <= len(transfer_type) <= 64
+        and transfer_type == transfer_type.upper()
+        and all(character in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for character in transfer_type)
+    )
+    if (
+        not _valid_account_namespace(account_namespace)
+        or not valid_type
+        or not _valid_time_window(
+            start_time_ms, end_time_ms, now_ms=now_ms,
+            max_span_ms=_TRANSFER_HORIZON_MS,
+        )
+        or start_time_ms < _subtract_calendar_months_ms(now_ms, 6)
+        or start_time_ms < _subtract_calendar_months_ms(end_time_ms, 6)
+        or isinstance(size, bool)
+        or not isinstance(size, int)
+        or not 1 <= size <= 100
+    ):
+        log.warning("[venue_binance] invalid internal-transfer history bounds")
+        return None
+    try:
+        credentials = _credentials_and_signer(api_key, api_secret)
+        if credentials is None:
+            return None
+        api_key, sign = credentials
+        current = 1
+        events = []
+        while True:
+            payload = _source_signed_get(
+                _default_base_url(base_url, "spot"), api_key, sign,
+                "/sapi/v1/asset/transfer",
+                {
+                    "type": transfer_type, "startTime": start_time_ms,
+                    "endTime": end_time_ms, "current": current, "size": size,
+                },
+                timeout=timeout,
+            )
+            if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+                raise ValueError("internal-transfer response is invalid")
+            rows = payload["rows"]
+            total = payload.get("total")
+            if (
+                isinstance(total, bool) or not isinstance(total, int) or total < 0
+                or len(rows) > size
+            ):
+                raise ValueError("internal-transfer count is invalid")
+            fetched_at_ms = int(time.time() * 1000)
+            for row in rows:
+                if not isinstance(row, dict) or row.get("type") != transfer_type:
+                    raise ValueError("internal-transfer row type is invalid")
+                event = _parse_cashflow_event(
+                    row, source="binance_sapi_v1_universal_transfer",
+                    account_namespace=account_namespace, event_type="POOL_TRANSFER",
+                    fetched_at_ms=fetched_at_ms, id_field="tranId",
+                    time_field="timestamp", transfer_type=transfer_type,
+                )
+                if not start_time_ms <= event.event_time_ms <= end_time_ms:
+                    raise ValueError("internal transfer fell outside requested interval")
+                events.append(event)
+            if current * size >= total:
+                break
+            if not rows:
+                raise ValueError("internal-transfer pagination ended before total")
+            current += 1
+        return _dedupe_exact(events, label="internal transfer")
+    except BinanceRateLimitError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] internal-transfer history fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] internal-transfer history invalid: {exc}")
+        return None
+
+
+# Accounting-only source adapters opt in to typed 429 propagation.  The
+# long-standing SDK entry points above retain their fail-closed ``None`` API.
+def fetch_accounting_futures_account_observation(**kwargs):
+    return _accounting_source_call(fetch_futures_account_observation, **kwargs)
+
+
+def fetch_accounting_spot_account_observation(**kwargs):
+    return _accounting_source_call(fetch_spot_account_observation, **kwargs)
+
+
+def fetch_accounting_futures_income_events(**kwargs):
+    return _accounting_source_call(fetch_futures_income_events, **kwargs)
+
+
+def fetch_accounting_spot_symbol_universe(**kwargs):
+    return _accounting_source_call(fetch_spot_symbol_universe, **kwargs)
+
+
+def fetch_accounting_spot_trade_events(**kwargs):
+    return _accounting_source_call(fetch_spot_trade_events, **kwargs)
+
+
+def fetch_accounting_deposit_events(**kwargs):
+    return _accounting_source_call(fetch_deposit_events, **kwargs)
+
+
+def fetch_accounting_withdrawal_events(**kwargs):
+    return _accounting_source_call(fetch_withdrawal_events, **kwargs)
+
+
+def fetch_accounting_internal_transfer_events(**kwargs):
+    return _accounting_source_call(fetch_internal_transfer_events, **kwargs)
 
 
 def fetch_open_positions(

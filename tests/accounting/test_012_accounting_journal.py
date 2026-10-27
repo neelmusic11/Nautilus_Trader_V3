@@ -120,6 +120,34 @@ def test_security_definer_functions_and_explicit_revokes_are_least_privilege() -
     assert "like 'accounting.%'" in compact
 
 
+def test_spot_reconstruction_bootstrap_is_fixed_null_and_coordinator_only() -> None:
+    compact = _compact(_migration())
+    assert "ensure_approved_spot_accounting_epoch" in compact
+    assert "pool.pool_kind = 'spot'" in compact
+    assert "upper(pool.account_mode) = 'cash'" in compact
+    assert "'venue_trade_replay'" in compact
+    assert "approved spot current-era reconstruction" in compact
+    assert "approved_epoch.baseline_wallet is not null" in compact
+    assert "revoke all on function public.ensure_approved_spot_accounting_epoch(uuid) from public" in compact
+    assert "grant execute on function public.ensure_approved_spot_accounting_epoch(uuid) to accounting_coordinator" in compact
+    assert "drop function public.ensure_approved_spot_accounting_epoch(uuid)" in compact
+
+
+def test_task22_bootstrap_contract_defers_baseline_and_activation_to_task23() -> None:
+    compact = _compact(_migration())
+    bootstrap = compact[
+        compact.index("create or replace function public.ensure_approved_spot_accounting_epoch"):
+        compact.index("create or replace function public.append_accounting_journal_event")
+    ]
+    assert "'reconstructing'" in bootstrap
+    assert "approved_epoch.baseline_wallet is not null" in bootstrap
+    assert "approved_epoch.baseline_snapshot_id is not null" in bootstrap
+    assert "approved_epoch.baseline_source_hash is not null" in bootstrap
+    assert "approved_epoch.tie_out_evidence is not null" in bootstrap
+    assert "approved_epoch.activated_at is not null" in bootstrap
+    assert "update public.accounting_epochs" not in bootstrap
+
+
 def test_role_separation_workflow_carries_phase2_membership_and_named_reads() -> None:
     compact = _compact(GRANTS.read_text(encoding="utf-8"))
     assert "accounting_reset_intent" in compact
@@ -214,7 +242,7 @@ def accounting_journal_pg():
 
 
 def _pool_epoch(cur, key: str, kind: str = "FUTURES"):
-    mode = "SINGLE_ASSET" if kind == "FUTURES" else "SPOT"
+    mode = "SINGLE_ASSET" if kind == "FUTURES" else "CASH"
     cur.execute(
         "INSERT INTO accounting_pools "
         "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,eligibility_state) "
@@ -448,6 +476,70 @@ def test_live_compensation_is_unique_and_exact_posting_inverse(accounting_journa
                 [_posting("HOUSE", "HOUSE/RESERVE", "DEPOSIT", "-5.125")],
                 key="second-correction", compensates=original,
             )
+
+
+def test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction(
+    accounting_journal_pg,
+) -> None:
+    _, conn = accounting_journal_pg
+    with conn.cursor() as cur:
+        cur.execute("BEGIN")
+        pools: dict[str, object] = {}
+        for key, venue, kind, asset in (
+            ("bootstrap-cash", "BINANCE", "SPOT", "USDT"),
+            ("bootstrap-wrong-venue", "OTHER", "SPOT", "USDT"),
+            ("bootstrap-wrong-kind", "BINANCE", "FUTURES", "USDT"),
+            ("bootstrap-wrong-asset", "BINANCE", "SPOT", "USDC"),
+        ):
+            cur.execute(
+                "INSERT INTO accounting_pools "
+                "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+                "eligibility_state) VALUES (%s,%s,%s,%s,%s,'CASH','RECONSTRUCTING') "
+                "RETURNING id",
+                (key, venue, f"acct-{key}", kind, asset),
+            )
+            pools[key] = cur.fetchone()[0]
+
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT id,state FROM public.ensure_approved_spot_accounting_epoch(%s)",
+            (pools["bootstrap-cash"],),
+        )
+        epoch_id, state = cur.fetchone()
+        assert state == "RECONSTRUCTING"
+        cur.execute(
+            "SELECT is_reconstructed,reconstruction_method,baseline_wallet,"
+            "baseline_snapshot_id,baseline_source_hash,tie_out_evidence,activated_at "
+            "FROM accounting_epochs WHERE id=%s",
+            (epoch_id,),
+        )
+        assert cur.fetchone() == (
+            True, "VENUE_TRADE_REPLAY", None, None, None, None, None,
+        )
+        cur.execute(
+            "SELECT has_table_privilege(current_user,'public.accounting_epochs','INSERT'),"
+            "has_table_privilege(current_user,'public.accounting_epochs','UPDATE')"
+        )
+        assert cur.fetchone() == (False, False)
+
+        for key in (
+            "bootstrap-wrong-venue", "bootstrap-wrong-kind", "bootstrap-wrong-asset",
+        ):
+            cur.execute("SAVEPOINT rejected_pool")
+            with pytest.raises(Exception, match="approved Binance Spot USDT pool is required"):
+                cur.execute(
+                    "SELECT * FROM public.ensure_approved_spot_accounting_epoch(%s)",
+                    (pools[key],),
+                )
+            cur.execute("ROLLBACK TO SAVEPOINT rejected_pool")
+            cur.execute("RELEASE SAVEPOINT rejected_pool")
+
+        cur.execute(
+            "SELECT count(*) FROM accounting_epochs WHERE pool_id = ANY(%s::uuid[])",
+            (list(pools.values()),),
+        )
+        assert cur.fetchone()[0] == 1
+        cur.execute("ROLLBACK")
 
 
 def test_live_reset_preview_state_machine_binds_single_use_cas(accounting_journal_pg) -> None:

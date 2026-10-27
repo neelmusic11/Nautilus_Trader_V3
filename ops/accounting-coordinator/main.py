@@ -5,7 +5,7 @@ import argparse
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg2
@@ -13,17 +13,62 @@ import psycopg2
 from nui.sdk.dsn import resolve_dsn
 from nui.sdk.settings import get_settings
 from nui.sdk.venue_binance import (
-    fetch_futures_account_observation,
-    fetch_futures_income_events,
+    BinanceRateLimitError,
+    fetch_accounting_deposit_events as fetch_deposit_events,
+    fetch_accounting_futures_account_observation as fetch_futures_account_observation,
+    fetch_accounting_futures_income_events as fetch_futures_income_events,
+    fetch_accounting_internal_transfer_events as fetch_internal_transfer_events,
+    fetch_accounting_spot_account_observation as fetch_spot_account_observation,
+    fetch_accounting_spot_symbol_universe as fetch_spot_symbol_universe,
+    fetch_accounting_spot_trade_events as fetch_spot_trade_events,
+    fetch_accounting_withdrawal_events as fetch_withdrawal_events,
+    _subtract_calendar_months_ms,
 )
 from repository import ActiveEpoch, AccountingRepository
+from ledger import (
+    SpotProjection, cashflow_journal_event,
+    effective_original_event_keys,
+    futures_income_journal_event, rebuild_projection, spot_trade_journal_events,
+    spot_source_expected_journal_keys,
+)
+from reconciliation import reconcile_futures, reconcile_spot
 
 
 log = logging.getLogger("accounting_coordinator")
 POLL_INTERVAL_SECONDS = 5.0
 DEFAULT_INCOME_OVERLAP_MS = 5 * 60 * 1000
 DEFAULT_STALE_AFTER_MS = 30 * 1000
+DEFAULT_SPOT_OVERLAP_MS = 5 * 60 * 1000
+SPOT_CASH_REQUEST_WINDOW_MS = 90 * 24 * 60 * 60 * 1000 - 1
+MAX_SPOT_SYMBOLS_PER_CYCLE = 10
+SPOT_UNIVERSE_REFRESH_MS = 5 * 60 * 1000
 HEALTH_PATH = Path("/tmp/accounting_coordinator_health")
+
+
+def _spot_trade_valuation_complete(trade) -> bool:
+    if trade.quote_asset != "USDT" and (
+        trade.quote_usdt_value is None
+        or trade.quote_valuation_time_ms != trade.event_time_ms
+        or not trade.quote_valuation_hash
+    ):
+        return False
+    return not (
+        trade.commission
+        and trade.commission_asset not in {trade.base_asset, trade.quote_asset}
+        and (
+            trade.commission_quote_value is None
+            or trade.commission_valuation_time_ms != trade.event_time_ms
+            or not trade.commission_valuation_hash
+        )
+    )
+
+
+def _requires_spot_opening_evidence(error: ValueError) -> bool:
+    message = str(error)
+    return message.endswith((
+        "exceeds explained inventory",
+        "requires exact basis evidence",
+    )) or message.startswith("spot sale requires exact basis evidence")
 
 
 class ObservationCoordinator:
@@ -38,6 +83,8 @@ class ObservationCoordinator:
         clock_ms=lambda: int(time.time() * 1000),
         income_overlap_ms: int = DEFAULT_INCOME_OVERLAP_MS,
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
+        ledger_mode: str | None = None,
+        pool_kind: str = "FUTURES",
     ):
         self.repository = repository
         self.account_namespace = account_namespace
@@ -47,6 +94,12 @@ class ObservationCoordinator:
         self.clock_ms = clock_ms
         self.income_overlap_ms = income_overlap_ms
         self.stale_after_ms = stale_after_ms
+        if ledger_mode not in {None, "shadow", "active"}:
+            raise ValueError("invalid accounting ledger mode")
+        if pool_kind not in {"FUTURES", "SPOT"}:
+            raise ValueError("invalid accounting pool kind")
+        self.ledger_mode = ledger_mode
+        self.pool_kind = pool_kind
         self._leader = False
 
     def _publish(self, state, pool_id=None, epoch_id=None, reason=None, **evidence):
@@ -84,6 +137,7 @@ class ObservationCoordinator:
             observation=observation,
         )
         epoch = self.repository.active_epoch(pool_id)
+        observed_epoch = epoch
         epoch_id = epoch.id if isinstance(epoch, ActiveEpoch) else (
             str(epoch) if epoch is not None else None
         )
@@ -110,12 +164,44 @@ class ObservationCoordinator:
                 pool_id, "STALE", "account observation stale", epoch_id
             )
 
-        epoch = self.repository.ensure_approved_epoch(pool_id)
+        ledger_ready = False
+        if self.ledger_mode is not None:
+            epoch = self.repository.approved_active_epoch(
+                pool_id, pool_kind="FUTURES"
+            )
+            if (
+                epoch is None
+                and self.ledger_mode == "shadow"
+                and isinstance(observed_epoch, ActiveEpoch)
+                and observed_epoch.state == "RECONSTRUCTING"
+            ):
+                epoch = self.repository.reconstructing_epoch(
+                    pool_id, pool_kind="FUTURES"
+                )
+            ledger_ready = epoch is not None
+        if not ledger_ready:
+            if (
+                self.ledger_mode is not None
+                and isinstance(observed_epoch, ActiveEpoch)
+                and observed_epoch.state != "RECONSTRUCTING"
+            ):
+                self.repository.persist_account_snapshot(
+                    pool_id, observed_epoch.id, observation,
+                    freshness_state="RECONSTRUCTING",
+                )
+                return self._degraded(
+                    pool_id, "INELIGIBLE",
+                    "active epoch lacks approved ledger evidence",
+                    observed_epoch.id,
+                )
+            epoch = self.repository.ensure_approved_epoch(pool_id)
+            if self.ledger_mode == "shadow":
+                ledger_ready = True
         epoch_id = epoch.id
 
         cutoff = epoch.cutoff_at if isinstance(epoch, ActiveEpoch) else None
 
-        self.repository.persist_account_snapshot(
+        snapshot_id = self.repository.persist_account_snapshot(
             pool_id, epoch_id, observation, freshness_state="FRESH"
         )
 
@@ -150,9 +236,82 @@ class ObservationCoordinator:
             overlap_boundary=datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc),
             covered_through=covered_through,
         )
-        self.repository.mark_pool_state(
-            pool_id, "RECONSTRUCTING", "approved reconstruction incomplete"
-        )
+        if self.ledger_mode is not None and ledger_ready:
+            if self.pool_kind != "FUTURES":
+                raise RuntimeError("Spot pool requires the Spot coordinator adapter")
+            baseline_wallet = epoch.baseline_wallet
+            if snapshot_id is None:
+                raise RuntimeError("signed account snapshot is required")
+            durable_sources = tuple(
+                self.repository.load_income_sources(epoch_id)
+            )
+            before = tuple(self.repository.load_journal_events(epoch_id))
+            incremental = rebuild_projection(before)
+            persisted_keys = {
+                event.idempotency_key for event in before
+                if event.event_type != "CORRECTION"
+            }
+            for source in durable_sources:
+                journal_event = futures_income_journal_event(source)
+                if journal_event.idempotency_key in persisted_keys:
+                    continue
+                incremental.apply(journal_event)
+                self.repository.append_journal_event(
+                    epoch_id=epoch_id,
+                    source_event_id=source.source_event_id,
+                    event=journal_event,
+                )
+            persisted_journal = tuple(self.repository.load_journal_events(epoch_id))
+            rebuilt = rebuild_projection(persisted_journal)
+            projection_verified = (
+                incremental.canonical_bytes() == rebuilt.canonical_bytes()
+            )
+            if not projection_verified:
+                raise RuntimeError("incremental and rebuilt ledger projections differ")
+            if baseline_wallet is None:
+                self.repository.mark_pool_state(
+                    pool_id, "RECONSTRUCTING",
+                    "immutable baseline evidence incomplete",
+                )
+                self._publish(
+                    "RUNNING", pool_id=pool_id, epoch_id=epoch_id,
+                    leader=True,
+                    last_account_read_ms=observation.fetched_at_ms,
+                    income_watermark_ms=end_ms,
+                    lag_ms=max(0, end_ms - observation.fetched_at_ms),
+                )
+                return "leader"
+            result = reconcile_futures(
+                baseline_wallet=baseline_wallet,
+                journal_events=persisted_journal,
+                observed_wallet=observation.wallet_balance,
+                unrealized_pnl=observation.total_unrealized_profit,
+                observed_margin_balance=observation.total_margin_balance,
+            )
+            self.repository.record_reconciliation(
+                epoch_id=epoch_id, currency="USDT", asset="USDT",
+                source_snapshot_id=snapshot_id,
+                expected_amount=result.expected_wallet,
+                observed_amount=result.observed_wallet,
+                source_fresh_at=datetime.fromtimestamp(
+                    observation.fetched_at_ms / 1000, tz=timezone.utc
+                ),
+                evidence_watermark=rebuilt.content_hash if hasattr(rebuilt, "content_hash") else rebuilt.canonical_bytes().hex(),
+                status=result.status,
+                entry_authorization_enabled=(
+                    self.ledger_mode == "active" and not result.blocked
+                    and epoch.state == "ACTIVE"
+                ),
+                projection_verified=projection_verified,
+            )
+            self.repository.mark_pool_state(
+                pool_id, "INELIGIBLE" if result.blocked else "ELIGIBLE",
+                None if not result.blocked else "ledger reconciliation difference",
+            )
+        else:
+            self.repository.mark_pool_state(
+                pool_id, "RECONSTRUCTING", "approved reconstruction incomplete"
+            )
         self._publish(
             "RUNNING",
             pool_id=pool_id,
@@ -161,6 +320,442 @@ class ObservationCoordinator:
             last_account_read_ms=observation.fetched_at_ms,
             income_watermark_ms=end_ms,
             lag_ms=max(0, end_ms - observation.fetched_at_ms),
+        )
+        return "leader"
+
+
+class SpotObservationCoordinator:
+    """Single-writer Spot evidence, journal, projection, and tie-out cycle."""
+
+    def __init__(
+        self, *, repository, account_namespace: str, pool_key: str,
+        ledger_mode: str, markets: tuple[tuple[str, str, str], ...],
+        fetch_account=fetch_spot_account_observation,
+        fetch_trades=fetch_spot_trade_events,
+        fetch_deposits=fetch_deposit_events,
+        fetch_withdrawals=fetch_withdrawal_events,
+        fetch_transfers=fetch_internal_transfer_events,
+        fetch_symbol_universe=fetch_spot_symbol_universe,
+        clock_ms=lambda: int(time.time() * 1000),
+        stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
+    ):
+        if ledger_mode not in {"shadow", "active"} or not markets:
+            raise ValueError("Spot accounting requires a ledger mode and markets")
+        self.repository = repository
+        self.account_namespace = account_namespace
+        self.pool_key = pool_key
+        self.ledger_mode = ledger_mode
+        self.markets = markets
+        self.fetch_account = fetch_account
+        self.fetch_trades = fetch_trades
+        self.fetch_deposits = fetch_deposits
+        self.fetch_withdrawals = fetch_withdrawals
+        self.fetch_transfers = fetch_transfers
+        self.fetch_symbol_universe = fetch_symbol_universe
+        self.clock_ms = clock_ms
+        self.stale_after_ms = stale_after_ms
+        self._leader = False
+        self._symbol_universe = ()
+        self._symbol_universe_fetched_at_ms: int | None = None
+
+    def run_once(self) -> str:
+        if not self._leader:
+            self._leader = self.repository.try_acquire_leader(self.pool_key)
+        if not self._leader:
+            return "follower"
+        observation = self.fetch_account()
+        if observation is None:
+            return "stale"
+        pool_id = self.repository.ensure_pool(
+            pool_key=self.pool_key, account_namespace=self.account_namespace,
+            observation=observation,
+        )
+        epoch = self.repository.approved_active_epoch(
+            pool_id, pool_kind="SPOT"
+        )
+        active_epoch = self.repository.active_epoch(pool_id) if epoch is None else epoch
+        if (
+            epoch is None
+            and active_epoch is None
+            and self.ledger_mode == "shadow"
+        ):
+            epoch = self.repository.ensure_spot_reconstruction_epoch(pool_id)
+            active_epoch = epoch
+        if (
+            epoch is None
+            and self.ledger_mode == "shadow"
+            and active_epoch is not None
+            and active_epoch.state == "RECONSTRUCTING"
+        ):
+            epoch = self.repository.reconstructing_epoch(
+                pool_id, pool_kind="SPOT"
+            )
+        epoch_id = active_epoch.id if active_epoch is not None else None
+        if self.clock_ms() - observation.fetched_at_ms > self.stale_after_ms:
+            self.repository.persist_account_snapshot(
+                pool_id, epoch_id, observation, freshness_state="STALE"
+            )
+            self.repository.mark_pool_state(pool_id, "STALE", "Spot snapshot stale")
+            return "stale"
+        if epoch is None:
+            if active_epoch is not None and active_epoch.state != "RECONSTRUCTING":
+                self.repository.persist_account_snapshot(
+                    pool_id, epoch_id, observation,
+                    freshness_state="RECONSTRUCTING",
+                )
+                self.repository.mark_pool_state(
+                    pool_id, "INELIGIBLE",
+                    "active Spot epoch lacks approved ledger evidence",
+                )
+                return "stale"
+            self.repository.persist_account_snapshot(
+                pool_id, epoch_id, observation, freshness_state="RECONSTRUCTING"
+            )
+            self.repository.mark_pool_state(
+                pool_id, "RECONSTRUCTING", "approved active Spot epoch unavailable"
+            )
+            return "leader"
+        snapshot_id = self.repository.persist_account_snapshot(
+            pool_id, epoch_id, observation, freshness_state="FRESH"
+        )
+        baseline_usdt = epoch.baseline_wallet
+        if snapshot_id is None:
+            raise RuntimeError("Spot signed account snapshot is required")
+
+        start_ms = int(epoch.cutoff_at.timestamp() * 1000)
+        end_ms = self.clock_ms()
+        if (
+            self._symbol_universe_fetched_at_ms is None
+            or end_ms - self._symbol_universe_fetched_at_ms
+            >= SPOT_UNIVERSE_REFRESH_MS
+        ):
+            discovered = self.fetch_symbol_universe()
+            if not discovered:
+                raise RuntimeError("Spot symbol-universe coverage unavailable")
+            self._symbol_universe = tuple(discovered)
+            self._symbol_universe_fetched_at_ms = end_ms
+        markets_by_symbol = {
+            market[0]: (market[0], market[1], market[2])
+            for market in self._symbol_universe
+        }
+        markets_by_symbol.update({
+            market[0]: market for market in epoch.spot_symbol_registry
+        })
+        markets_by_symbol.update({
+            market[0]: (market[0], market[1], market[2])
+            for market in self.repository.spot_symbol_candidates(pool_id)
+        })
+        markets_by_symbol.update({
+            market[0]: market for market in self.markets
+        })
+        watermarks = self.repository.spot_watermarks(pool_id)
+        missing_watermarked_symbols = sorted(
+            self.repository.spot_watermarked_symbols(pool_id)
+            - set(markets_by_symbol)
+        )
+        if missing_watermarked_symbols:
+            raise RuntimeError(
+                "Spot watermarked symbols lack durable market metadata: "
+                + ",".join(missing_watermarked_symbols)
+            )
+        covered_assets = {
+            asset
+            for market in markets_by_symbol.values()
+            for asset in (market[1], market[2])
+        }
+        uncovered_balances = sorted(
+            balance.asset for balance in observation.inventory
+            if balance.free + balance.locked != 0
+            and balance.asset not in covered_assets
+        )
+        if uncovered_balances:
+            raise RuntimeError(
+                "Spot balance assets lack symbol-universe coverage: "
+                + ",".join(uncovered_balances)
+            )
+        if (
+            any(
+                f"binance_spot:transfers:{transfer_type}" not in watermarks
+                for transfer_type in ("MAIN_UMFUTURE", "UMFUTURE_MAIN")
+            )
+            and start_ms < _subtract_calendar_months_ms(end_ms, 6)
+        ):
+            raise RuntimeError("initial Spot transfer history exceeds retrievable horizon")
+        coverage = {}
+        trades = []
+        ordered_markets = sorted(
+            markets_by_symbol.values(),
+            key=lambda market: (
+                f"binance_spot:trades:{market[0]}" in watermarks,
+                watermarks.get(f"binance_spot:trades:{market[0]}")
+                or datetime.min.replace(tzinfo=timezone.utc),
+                market[0],
+            ),
+        )
+        selected_markets = ordered_markets[:MAX_SPOT_SYMBOLS_PER_CYCLE]
+        for symbol, base_asset, quote_asset in selected_markets:
+            endpoint = f"binance_spot:trades:{symbol}"
+            watermark = watermarks.get(endpoint)
+            window_start = (
+                max(start_ms, int(watermark.timestamp() * 1000) - DEFAULT_SPOT_OVERLAP_MS)
+                if watermark is not None else start_ms
+            )
+            covered_from = window_start
+            while window_start <= end_ms:
+                window_end = min(end_ms, window_start + 86_400_000)
+                page = self.fetch_trades(
+                    account_namespace=self.account_namespace, symbol=symbol,
+                    base_asset=base_asset, quote_asset=quote_asset,
+                    start_time_ms=window_start, end_time_ms=window_end,
+                )
+                if page is None:
+                    raise RuntimeError("Spot trade evidence unavailable")
+                trades.extend(page)
+                if window_end == end_ms:
+                    break
+                window_start = window_end + 1
+            coverage[endpoint] = (covered_from, end_ms)
+        cashflows = []
+        for endpoint, fetcher in (
+            ("binance_spot:deposits", self.fetch_deposits),
+            ("binance_spot:withdrawals", self.fetch_withdrawals),
+        ):
+            watermark = watermarks.get(endpoint)
+            cash_start = (
+                max(start_ms, int(watermark.timestamp() * 1000) - DEFAULT_SPOT_OVERLAP_MS)
+                if watermark is not None else start_ms
+            )
+            window_start = cash_start
+            endpoint_rows = []
+            while window_start <= end_ms:
+                window_end = min(
+                    end_ms, window_start + SPOT_CASH_REQUEST_WINDOW_MS,
+                )
+                rows = fetcher(
+                    account_namespace=self.account_namespace,
+                    start_time_ms=window_start, end_time_ms=window_end,
+                )
+                if rows is None:
+                    raise RuntimeError("Spot cash-flow evidence unavailable")
+                cashflows.extend(rows)
+                endpoint_rows.extend(rows)
+                if window_end == end_ms:
+                    break
+                window_start = window_end + 1
+            unsettled_times = [
+                row.event_time_ms for row in endpoint_rows
+                if getattr(row, "is_pending", False)
+            ]
+            coverage[endpoint] = (
+                cash_start,
+                min([end_ms, *unsettled_times]),
+            )
+        for transfer_type in ("MAIN_UMFUTURE", "UMFUTURE_MAIN"):
+            endpoint = f"binance_spot:transfers:{transfer_type}"
+            watermark = watermarks.get(endpoint)
+            transfer_start = (
+                max(start_ms, int(watermark.timestamp() * 1000) - DEFAULT_SPOT_OVERLAP_MS)
+                if watermark is not None else start_ms
+            )
+            if watermark is None and transfer_start < _subtract_calendar_months_ms(end_ms, 6):
+                raise RuntimeError("initial Spot transfer history exceeds retrievable horizon")
+            rows = self.fetch_transfers(
+                account_namespace=self.account_namespace,
+                transfer_type=transfer_type,
+                start_time_ms=transfer_start, end_time_ms=end_ms,
+            )
+            if rows is None:
+                raise RuntimeError("Spot transfer evidence unavailable")
+            cashflows.extend(rows)
+            unsettled_times = [
+                row.event_time_ms for row in rows
+                if getattr(row, "is_pending", False)
+            ]
+            coverage[endpoint] = (
+                transfer_start,
+                min([end_ms, *unsettled_times]),
+            )
+
+        settled_cashflows = [source for source in cashflows if source.is_settled]
+        unresolved_trade_endpoints = {
+            f"binance_spot:trades:{trade.symbol}"
+            for trade in trades
+            if not _spot_trade_valuation_complete(trade)
+        }
+        committable_coverage = {
+            endpoint: bounds for endpoint, bounds in coverage.items()
+            if endpoint not in unresolved_trade_endpoints
+        }
+        source_ids = self.repository.persist_spot_batch(
+            pool_id=pool_id, epoch_id=epoch_id, trades=trades,
+            cashflows=settled_cashflows, journal_events=(),
+            coverage=committable_coverage,
+        )
+        opening_assets = dict(epoch.spot_opening_assets)
+        opening_costs = dict(epoch.spot_opening_costs)
+        projection = SpotProjection(
+            opening_assets=opening_assets, opening_costs=opening_costs,
+        )
+        sources = tuple(self.repository.load_spot_sources(epoch_id))
+        before = tuple(self.repository.load_journal_events(epoch_id))
+        journal_keys_by_source = {}
+        for event in before:
+            if event.event_type != "CORRECTION" and event.source_identity:
+                journal_keys_by_source.setdefault(
+                    event.source_identity, set()
+                ).add(event.idempotency_key)
+        effective_keys = effective_original_event_keys(before)
+        durable_trades = []
+        durable_cashflows = []
+        missing_journal_keys = {}
+        opening_evidence_incomplete = False
+        for source in sorted(
+            sources, key=lambda item: (item.event_time_ms, item.venue_identity)
+        ):
+            expected_keys = set(spot_source_expected_journal_keys(source))
+            persisted_keys = journal_keys_by_source.get(
+                source.venue_identity, set()
+            )
+            unexpected_keys = persisted_keys - expected_keys
+            if unexpected_keys:
+                raise RuntimeError(
+                    "persisted Spot source has unexpected journal children"
+                )
+            compensated_source_keys = persisted_keys - effective_keys
+            if compensated_source_keys and compensated_source_keys != expected_keys:
+                raise RuntimeError("partial Spot source compensation is invalid")
+            if compensated_source_keys == expected_keys:
+                continue
+            missing_journal_keys[source.venue_identity] = (
+                expected_keys - persisted_keys
+            )
+            if hasattr(source, "is_buyer"):
+                durable_trades.append(source)
+                try:
+                    projection.apply_trade(source)
+                except ValueError as exc:
+                    if baseline_usdt is None and _requires_spot_opening_evidence(exc):
+                        opening_evidence_incomplete = True
+                        break
+                    raise
+            elif source.is_settled:
+                durable_cashflows.append(source)
+                projection.apply_cashflow(source, pool_kind="SPOT")
+        if opening_evidence_incomplete:
+            self.repository.mark_pool_state(
+                pool_id, "RECONSTRUCTING",
+                "immutable baseline evidence incomplete",
+            )
+            return "leader"
+        journal_events = [
+            event
+            for trade in durable_trades
+            for event in spot_trade_journal_events(
+                trade,
+                fee_disposal_pnl=(
+                    projection.native_fee_disposal_by_identity.get(
+                        trade.venue_identity
+                    )
+                    if trade.commission
+                    and trade.commission_asset
+                    not in {trade.base_asset, trade.quote_asset}
+                    else None
+                ),
+                quote_disposal_pnl=(
+                    projection.quote_disposal_by_identity.get(
+                        trade.venue_identity
+                    )
+                    if trade.is_buyer and trade.quote_asset != "USDT"
+                    else None
+                ),
+            )
+            if event.idempotency_key
+            in missing_journal_keys[trade.venue_identity]
+        ]
+        journal_events.extend(
+            cashflow_journal_event(source, pool_kind="SPOT")
+            for source in durable_cashflows
+            if f"venue:{source.venue_identity}"
+            in missing_journal_keys[source.venue_identity]
+        )
+        incremental = rebuild_projection(before)
+        source_by_identity = {
+            source.venue_identity: source
+            for source in (*durable_trades, *durable_cashflows)
+        }
+        for event in journal_events:
+            incremental.apply(event)
+            source_id = None
+            source = source_by_identity.get(event.source_identity)
+            exact_source_leg = source is not None and (
+                not hasattr(source, "is_buyer")
+                or event.idempotency_key.endswith(":base")
+            )
+            if exact_source_leg:
+                source_id = getattr(source, "source_event_id", None)
+                if source_id is None:
+                    source_id = source_ids.get(source.venue_identity)
+            self.repository.append_journal_event(
+                epoch_id=epoch_id, source_event_id=source_id, event=event
+            )
+        persisted_journal = tuple(self.repository.load_journal_events(epoch_id))
+        rebuilt = rebuild_projection(persisted_journal)
+        projection_verified = incremental.canonical_bytes() == rebuilt.canonical_bytes()
+        if not projection_verified:
+            raise RuntimeError("incremental and rebuilt Spot journals differ")
+        if baseline_usdt is None:
+            self.repository.mark_pool_state(
+                pool_id, "RECONSTRUCTING",
+                "immutable baseline evidence incomplete",
+            )
+            return "leader"
+
+        observed_assets = {
+            balance.asset: balance.free + balance.locked
+            for balance in observation.inventory
+        }
+        result = reconcile_spot(
+            opening_usdt=baseline_usdt, opening_assets=opening_assets,
+            projection=projection,
+            observed_usdt=observation.total_usdt_cash,
+            observed_assets=observed_assets,
+        )
+        required_trade_endpoints = {
+            f"binance_spot:trades:{symbol}" for symbol in markets_by_symbol
+        }
+        covered_trade_endpoints = set(watermarks) | set(coverage)
+        universe_coverage_complete = required_trade_endpoints <= covered_trade_endpoints
+        valuation_evidence_incomplete = bool(projection.unresolved_identities)
+        blocked = (
+            result.blocked or not universe_coverage_complete
+            or valuation_evidence_incomplete
+        )
+        status = "BROKEN" if blocked else result.status
+        self.repository.record_reconciliation(
+            epoch_id=epoch_id, currency="USDT", asset="USDT",
+            source_snapshot_id=snapshot_id, expected_amount=result.expected_usdt,
+            observed_amount=result.observed_usdt,
+            source_fresh_at=datetime.fromtimestamp(
+                observation.fetched_at_ms / 1000, tz=timezone.utc
+            ), evidence_watermark=rebuilt.content_hash, status=status,
+            entry_authorization_enabled=(
+                self.ledger_mode == "active" and not blocked
+                and epoch.state == "ACTIVE"
+            ), projection_verified=projection_verified,
+        )
+        self.repository.mark_pool_state(
+            pool_id, "INELIGIBLE" if blocked else "ELIGIBLE",
+            (
+                None if not blocked
+                else "Spot valuation evidence incomplete"
+                if valuation_evidence_incomplete
+                else "Spot universe coverage incomplete"
+                if not universe_coverage_complete
+                else "Spot reconciliation difference"
+            ),
+        )
+        self.repository.advance_spot_watermarks(
+            pool_id=pool_id, coverage=committable_coverage,
         )
         return "leader"
 
@@ -178,6 +773,9 @@ class ReconnectingCoordinatorRuntime:
         repository_factory=AccountingRepository,
         coordinator_factory=ObservationCoordinator,
         health_writer=None,
+        ledger_mode: str | None = None,
+        pool_kind: str = "FUTURES",
+        spot_markets: tuple[tuple[str, str, str], ...] = (),
     ):
         self.connection_factory = connection_factory
         self.repository_factory = repository_factory
@@ -186,9 +784,13 @@ class ReconnectingCoordinatorRuntime:
         self.account_namespace = account_namespace
         self.pool_key = pool_key
         self.health_writer = health_writer or _write_health
+        self.ledger_mode = ledger_mode
+        self.pool_kind = pool_kind
+        self.spot_markets = spot_markets
         self.connection = None
         self.repository = None
         self.coordinator = None
+        self._retry_after_seconds = 0.0
 
     def _connect(self) -> None:
         connection = self.connection_factory()
@@ -197,11 +799,21 @@ class ReconnectingCoordinatorRuntime:
             self.repository = self.repository_factory(
                 connection, revision=self.revision
             )
-            self.coordinator = self.coordinator_factory(
+            coordinator_kwargs = dict(
                 repository=self.repository,
                 account_namespace=self.account_namespace,
                 pool_key=self.pool_key,
             )
+            if self.ledger_mode is not None:
+                if self.pool_kind == "SPOT":
+                    coordinator_kwargs.update(
+                        ledger_mode=self.ledger_mode, markets=self.spot_markets
+                    )
+                else:
+                    coordinator_kwargs.update(
+                        ledger_mode=self.ledger_mode, pool_kind=self.pool_kind
+                    )
+            self.coordinator = self.coordinator_factory(**coordinator_kwargs)
         except Exception:
             self._discard()
             raise
@@ -236,6 +848,16 @@ class ReconnectingCoordinatorRuntime:
             if self.coordinator is None:
                 self._connect()
             state = self.coordinator.run_once()
+        except BinanceRateLimitError as exc:
+            log.warning(
+                "Binance rate limit; deferring accounting cycle for %.3fs",
+                exc.retry_after_seconds,
+            )
+            self._rollback()
+            self._retry_after_seconds = max(
+                self._retry_after_seconds, exc.retry_after_seconds,
+            )
+            state = "stale"
         except (psycopg2.OperationalError, psycopg2.InterfaceError):
             log.exception(
                 "accounting database session lost; discarding writer generation"
@@ -249,12 +871,27 @@ class ReconnectingCoordinatorRuntime:
         self.health_writer(state)
         return state
 
+    def consume_retry_after_seconds(self) -> float:
+        delay = self._retry_after_seconds
+        self._retry_after_seconds = 0.0
+        return delay
+
     def close(self) -> None:
         self._discard()
 
 
 def _revision() -> str:
     return (os.environ.get("NTV3_BUILD_REVISION") or "unknown").strip()
+
+
+def _parse_spot_markets(value: str) -> tuple[tuple[str, str, str], ...]:
+    markets = []
+    for item in filter(None, (part.strip() for part in value.split(","))):
+        fields = tuple(part.strip().upper() for part in item.split(":"))
+        if len(fields) != 3 or any(not field.isalnum() for field in fields):
+            raise RuntimeError("ACCOUNTING_SPOT_MARKETS must be SYMBOL:BASE:QUOTE")
+        markets.append(fields)
+    return tuple(markets)
 
 
 def _write_health(state: str) -> None:
@@ -275,9 +912,13 @@ def _sleep_to_poll_deadline(
     *,
     monotonic=time.monotonic,
     sleep=time.sleep,
+    minimum_delay_seconds: float = 0.0,
 ) -> None:
     elapsed = monotonic() - started_at
-    sleep(max(0.0, POLL_INTERVAL_SECONDS - elapsed))
+    sleep(max(
+        0.0, POLL_INTERVAL_SECONDS - elapsed,
+        float(minimum_delay_seconds),
+    ))
 
 
 def run() -> None:
@@ -294,6 +935,10 @@ def run() -> None:
     if not namespace:
         raise RuntimeError("ACCOUNTING_ACCOUNT_NAMESPACE is required when accounting is enabled")
     pool_key = (os.environ.get("ACCOUNTING_POOL_KEY") or "binance-futures-usdt").strip()
+    pool_kind = settings.accounting_pool_kind.upper()
+    spot_markets = _parse_spot_markets(settings.accounting_spot_markets)
+    if pool_kind == "SPOT" and not spot_markets:
+        raise RuntimeError("ACCOUNTING_SPOT_MARKETS is required for a Spot pool")
     runtime = ReconnectingCoordinatorRuntime(
         connection_factory=lambda: psycopg2.connect(
             resolve_dsn("accounting"), connect_timeout=5
@@ -301,12 +946,22 @@ def run() -> None:
         revision=_revision(),
         account_namespace=namespace,
         pool_key=pool_key,
+        coordinator_factory=(
+            SpotObservationCoordinator if pool_kind == "SPOT"
+            else ObservationCoordinator
+        ),
+        ledger_mode=settings.accounting_ledger_mode,
+        pool_kind=pool_kind,
+        spot_markets=spot_markets,
     )
     try:
         while True:
             cycle_started = time.monotonic()
             runtime.run_cycle()
-            _sleep_to_poll_deadline(cycle_started)
+            _sleep_to_poll_deadline(
+                cycle_started,
+                minimum_delay_seconds=runtime.consume_retry_after_seconds(),
+            )
     finally:
         runtime.close()
 

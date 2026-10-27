@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
-from typing import Iterable
+from decimal import Decimal
+from typing import Iterable, Mapping
 
-from nui.sdk.accounting_types import FuturesAccountObservation, FuturesIncomeEvent
+from nui.sdk.accounting_types import (
+    BinanceCashflowEvent as CashflowEvent,
+    FuturesAccountObservation, FuturesIncomeEvent,
+    SpotAccountObservation, SpotTradeEvent,
+)
 
 
 INCOME_SOURCE = "binance_fapi_v1_income"
@@ -35,11 +40,95 @@ def _json_payload(value) -> str:
     return json.dumps(asdict(value), default=str, sort_keys=True, separators=(",", ":"))
 
 
+_SPOT_VALUATION_FIELDS = (
+    "quote_usdt_value", "quote_valuation_time_ms", "quote_valuation_hash",
+    "quote_valuation_payload", "commission_quote_value",
+    "commission_valuation_time_ms", "commission_valuation_hash",
+    "commission_valuation_payload",
+)
+
+
+def _spot_trade_raw_payload(trade: SpotTradeEvent) -> str:
+    """Serialize only immutable signed-trade evidence, never public enrichment."""
+    value = asdict(trade)
+    for field_name in _SPOT_VALUATION_FIELDS:
+        value.pop(field_name, None)
+    return json.dumps(value, default=str, sort_keys=True, separators=(",", ":"))
+
+
+def _spot_valuation_rows(trade: SpotTradeEvent) -> tuple[dict, ...]:
+    rows = []
+    for kind, asset, native_amount, value, event_time, evidence_hash, payload in (
+        (
+            "QUOTE_USDT", trade.quote_asset, trade.quote_quantity,
+            trade.quote_usdt_value, trade.quote_valuation_time_ms,
+            trade.quote_valuation_hash, trade.quote_valuation_payload,
+        ),
+        (
+            "COMMISSION_USDT", trade.commission_asset, trade.commission,
+            trade.commission_quote_value, trade.commission_valuation_time_ms,
+            trade.commission_valuation_hash, trade.commission_valuation_payload,
+        ),
+    ):
+        if value is None:
+            continue
+        if event_time != trade.event_time_ms or not evidence_hash or payload is None:
+            raise RuntimeError("incomplete Spot valuation provenance")
+        actual_hash = hashlib.sha256(json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode()).hexdigest()
+        if actual_hash != evidence_hash:
+            raise RuntimeError("Spot valuation payload hash differs from evidence")
+        rows.append({
+            "source": "binance_api_v3_agg_trades",
+            "event_type": "SPOT_VALUATION",
+            "valuation_kind": kind,
+            "venue_identity": f"{trade.venue_identity}:valuation:{kind.lower()}",
+            "parent_identity": trade.venue_identity,
+            "asset": asset,
+            "native_amount": native_amount,
+            "usdt_value": value,
+            "event_time_ms": event_time,
+            "fetched_at_ms": trade.fetched_at_ms,
+            "raw_payload_hash": evidence_hash,
+            "raw_payload": tuple(payload),
+            "symbol": trade.symbol,
+            "trade_id": trade.trade_id,
+        })
+    return tuple(rows)
+
+
 @dataclass(frozen=True)
 class ActiveEpoch:
     id: str
     cutoff_at: datetime
     state: str = "ACTIVE"
+    baseline_wallet: Decimal | None = None
+    spot_opening_assets: tuple[tuple[str, Decimal], ...] = ()
+    spot_opening_costs: tuple[tuple[str, Decimal], ...] = ()
+    spot_symbol_registry: tuple[tuple[str, str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class PersistedSpotSource:
+    """A durable venue source plus its immutable database identity."""
+
+    source_event_id: int
+    value: object
+
+    def __getattr__(self, name: str):
+        return getattr(self.value, name)
+
+
+@dataclass(frozen=True)
+class PersistedIncomeSource:
+    """A durable Futures income row plus its protected source-event id."""
+
+    source_event_id: int
+    value: FuturesIncomeEvent
+
+    def __getattr__(self, name: str):
+        return getattr(self.value, name)
 
 
 class AccountingRepository:
@@ -85,9 +174,13 @@ class AccountingRepository:
         *,
         pool_key: str,
         account_namespace: str,
-        observation: FuturesAccountObservation,
+        observation: FuturesAccountObservation | SpotAccountObservation,
     ) -> str:
         fingerprint = hashlib.sha256(account_namespace.encode()).hexdigest()
+        is_spot = isinstance(observation, SpotAccountObservation)
+        pool_kind = "SPOT" if is_spot else "FUTURES"
+        account_mode = "CASH" if is_spot else observation.account_mode.upper()
+        position_mode = "CASH" if is_spot else observation.position_mode.upper()
         eligibility = "RECONSTRUCTING"
         reason = "observation cycle pending"
         with self.connection:
@@ -98,15 +191,16 @@ class AccountingRepository:
                         (pool_key, venue, account_fingerprint, pool_kind, asset,
                          account_mode, position_mode, eligibility_state,
                          ineligibility_reason)
-                    VALUES (%s, 'BINANCE', %s, 'FUTURES', 'USDT', %s, %s, %s, %s)
+                    VALUES (%s, 'BINANCE', %s, %s, 'USDT', %s, %s, %s, %s)
                     ON CONFLICT (pool_key) DO NOTHING
                     RETURNING id::text
                     """,
                     (
                         pool_key,
                         fingerprint,
-                        observation.account_mode.upper(),
-                        observation.position_mode.upper(),
+                        pool_kind,
+                        account_mode,
+                        position_mode,
                         eligibility,
                         reason,
                     ),
@@ -122,7 +216,7 @@ class AccountingRepository:
                     (pool_key,),
                 )
                 row = cur.fetchone()
-                expected = ("BINANCE", fingerprint, "FUTURES", "USDT")
+                expected = ("BINANCE", fingerprint, pool_kind, "USDT")
                 if not row or tuple(row[1:]) != expected:
                     raise RuntimeError("existing accounting pool identity does not match")
                 pool_id = str(row[0])
@@ -130,15 +224,12 @@ class AccountingRepository:
                     """
                     UPDATE public.accounting_pools
                        SET account_mode=%s, position_mode=%s,
-                           eligibility_state=%s, ineligibility_reason=%s,
                            updated_at=clock_timestamp()
                      WHERE id=%s
                     """,
                     (
-                        observation.account_mode.upper(),
-                        observation.position_mode.upper(),
-                        eligibility,
-                        reason,
+                        account_mode,
+                        position_mode,
                         pool_id,
                     ),
                 )
@@ -148,7 +239,7 @@ class AccountingRepository:
         with self.connection.cursor() as cur:
             cur.execute(
                 """
-                SELECT id::text, cutoff_at, state
+                SELECT id::text, cutoff_at, state, baseline_wallet
                   FROM public.accounting_epochs
                  WHERE pool_id=%s AND state <> 'CLOSED'
                 """,
@@ -156,7 +247,10 @@ class AccountingRepository:
             )
             row = cur.fetchone()
         return (
-            ActiveEpoch(id=str(row[0]), cutoff_at=row[1], state=str(row[2]))
+            ActiveEpoch(
+                id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+                baseline_wallet=Decimal(row[3]) if len(row) > 3 and row[3] is not None else None,
+            )
             if row else None
         )
 
@@ -175,8 +269,220 @@ class AccountingRepository:
                 if row is None:
                     raise RuntimeError("approved accounting epoch bootstrap returned no row")
                 return ActiveEpoch(
-                    id=str(row[0]), cutoff_at=row[1], state=str(row[2])
+                    id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+                    baseline_wallet=(
+                        Decimal(row[3]) if len(row) > 3 and row[3] is not None else None
+                    ),
                 )
+
+    def ensure_spot_reconstruction_epoch(self, pool_id: str) -> ActiveEpoch:
+        """Create or resume the one protected null-baseline Spot epoch."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id::text, cutoff_at, state
+                      FROM public.ensure_approved_spot_accounting_epoch(%s)
+                    """,
+                    (pool_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        "approved Spot accounting epoch bootstrap returned no row"
+                    )
+                return ActiveEpoch(
+                    id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+                )
+
+    def approved_active_epoch(
+        self, pool_id: str, *, pool_kind: str
+    ) -> ActiveEpoch | None:
+        """Return only an activated epoch backed by complete approved evidence."""
+        if pool_kind not in {"FUTURES", "SPOT"}:
+            raise ValueError("invalid accounting pool kind")
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT epoch.id::text, epoch.cutoff_at, epoch.state,
+                       epoch.baseline_wallet, epoch.tie_out_evidence,
+                       snapshot.raw_payload, epoch.baseline_source_hash,
+                       snapshot.raw_payload_hash
+                  FROM public.accounting_epochs AS epoch
+                  JOIN public.accounting_pools AS pool ON pool.id=epoch.pool_id
+                  JOIN public.venue_account_snapshots AS snapshot
+                    ON snapshot.id=epoch.baseline_snapshot_id
+                   AND snapshot.pool_id=epoch.pool_id
+                 WHERE epoch.pool_id=%s
+                   AND pool.pool_kind=%s
+                   AND epoch.state='ACTIVE'
+                   AND epoch.baseline_wallet IS NOT NULL
+                   AND epoch.baseline_snapshot_id IS NOT NULL
+                   AND epoch.baseline_source_hash IS NOT NULL
+                   AND epoch.tie_out_evidence IS NOT NULL
+                   AND epoch.activated_at IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1
+                         FROM public.account_reconciliation_runs AS reconciliation
+                         JOIN public.venue_account_snapshots AS evidence
+                           ON evidence.id=reconciliation.source_snapshot_id
+                          AND evidence.pool_id=reconciliation.pool_id
+                          AND evidence.epoch_id=reconciliation.epoch_id
+                        WHERE reconciliation.epoch_id=epoch.id
+                          AND reconciliation.pool_id=epoch.pool_id
+                          AND reconciliation.operation_kind='RECONCILIATION'
+                          AND reconciliation.status='HEALTHY'
+                          AND evidence.freshness_state='FRESH'
+                          AND reconciliation.source_fresh_at=evidence.fetched_at
+                   )
+                """,
+                (pool_id, pool_kind),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        return self._validated_ledger_epoch(row, pool_kind=pool_kind)
+
+    def reconstructing_epoch(
+        self, pool_id: str, *, pool_kind: str
+    ) -> ActiveEpoch | None:
+        """Return a reconstruction epoch only when its baseline is immutable."""
+        if pool_kind not in {"FUTURES", "SPOT"}:
+            raise ValueError("invalid accounting pool kind")
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT epoch.id::text, epoch.cutoff_at, epoch.state,
+                       epoch.baseline_wallet, epoch.tie_out_evidence,
+                       snapshot.raw_payload, epoch.baseline_source_hash,
+                       snapshot.raw_payload_hash
+                  FROM public.accounting_epochs AS epoch
+                  JOIN public.accounting_pools AS pool ON pool.id=epoch.pool_id
+                  LEFT JOIN public.venue_account_snapshots AS snapshot
+                    ON snapshot.id=epoch.baseline_snapshot_id
+                   AND snapshot.pool_id=epoch.pool_id
+                 WHERE epoch.pool_id=%s
+                   AND pool.pool_kind=%s
+                   AND epoch.state='RECONSTRUCTING'
+                   AND epoch.is_reconstructed IS TRUE
+                   AND epoch.cutoff_at=%s
+                   AND epoch.actor='accounting-coordinator'
+                   AND epoch.reconstruction_method=CASE pool.pool_kind
+                       WHEN 'FUTURES' THEN 'VENUE_INCOME_REPLAY'
+                       WHEN 'SPOT' THEN 'VENUE_TRADE_REPLAY'
+                   END
+                   AND epoch.reason=CASE pool.pool_kind
+                       WHEN 'FUTURES' THEN 'approved current-era reconstruction'
+                       WHEN 'SPOT' THEN 'approved Spot current-era reconstruction'
+                   END
+                   AND epoch.activated_at IS NULL
+                   AND (
+                       (epoch.baseline_wallet IS NULL
+                        AND epoch.baseline_snapshot_id IS NULL
+                        AND epoch.baseline_source_hash IS NULL
+                        AND epoch.tie_out_evidence IS NULL)
+                       OR
+                       (epoch.baseline_wallet IS NOT NULL
+                        AND epoch.baseline_snapshot_id IS NOT NULL
+                        AND epoch.baseline_source_hash IS NOT NULL
+                        AND epoch.tie_out_evidence IS NOT NULL)
+                   )
+                """,
+                (pool_id, pool_kind, APPROVED_RECONSTRUCTION_CUTOFF),
+            )
+            row = cur.fetchone()
+        return (
+            self._validated_ledger_epoch(row, pool_kind=pool_kind)
+            if row is not None else None
+        )
+
+    @staticmethod
+    def _validated_ledger_epoch(row, *, pool_kind: str) -> ActiveEpoch:
+        if row[6] != row[7]:
+            raise RuntimeError("epoch baseline source hash is inconsistent")
+        if row[3] is None:
+            return ActiveEpoch(
+                id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+                baseline_wallet=None,
+            )
+        opening_assets: tuple[tuple[str, Decimal], ...] = ()
+        opening_costs: tuple[tuple[str, Decimal], ...] = ()
+        symbol_registry: tuple[tuple[str, str, str], ...] = ()
+        if pool_kind == "SPOT":
+            evidence = row[4] if isinstance(row[4], dict) else json.loads(row[4])
+            payload = row[5] if isinstance(row[5], dict) else json.loads(row[5])
+            raw_assets = evidence.get("spot_opening_assets")
+            raw_costs = evidence.get("spot_opening_costs")
+            if not isinstance(raw_assets, dict) or not isinstance(raw_costs, dict):
+                raise RuntimeError("Spot opening assets and costs evidence is required")
+            if evidence.get("spot_universe_complete") is not True:
+                raise RuntimeError(
+                    "Spot reconstruction universe completeness evidence is required"
+                )
+            raw_registry = evidence.get("spot_symbol_registry")
+            if not isinstance(raw_registry, list) or not raw_registry:
+                raise RuntimeError(
+                    "Spot reconstruction symbol universe registry is required"
+                )
+            parsed_registry = []
+            for market in raw_registry:
+                if (
+                    not isinstance(market, (list, tuple))
+                    or len(market) != 3
+                    or not all(isinstance(value, str) and value for value in market)
+                ):
+                    raise RuntimeError(
+                        "Spot reconstruction symbol universe registry is invalid"
+                    )
+                parsed_registry.append(tuple(market))
+            if len({market[0] for market in parsed_registry}) != len(parsed_registry):
+                raise RuntimeError(
+                    "Spot reconstruction symbol universe registry is ambiguous"
+                )
+            symbol_registry = tuple(sorted(parsed_registry))
+            if set(raw_assets) != set(raw_costs):
+                raise RuntimeError("Spot opening assets and costs must share exact keys")
+            parsed_assets = {}
+            parsed_costs = {}
+            for asset in sorted(raw_assets):
+                if not isinstance(asset, str) or not asset or asset == "USDT":
+                    raise RuntimeError("Spot opening asset identity is invalid")
+                quantity = Decimal(str(raw_assets[asset]))
+                cost = Decimal(str(raw_costs[asset]))
+                if not quantity.is_finite() or not cost.is_finite() or quantity < 0 or cost < 0:
+                    raise RuntimeError("Spot opening evidence must be finite and non-negative")
+                parsed_assets[asset] = quantity
+                parsed_costs[asset] = cost
+            snapshot_assets = {}
+            inventory = payload.get("inventory")
+            if not isinstance(inventory, list):
+                raise RuntimeError("Spot baseline snapshot inventory is missing")
+            for balance in inventory:
+                if not isinstance(balance, dict) or not isinstance(balance.get("asset"), str):
+                    raise RuntimeError("Spot baseline snapshot inventory is invalid")
+                quantity = Decimal(str(balance["free"])) + Decimal(str(balance["locked"]))
+                if quantity:
+                    snapshot_assets[balance["asset"]] = quantity
+            if parsed_assets != snapshot_assets:
+                raise RuntimeError("Spot opening assets do not match signed baseline snapshot")
+            opening_assets = tuple(parsed_assets.items())
+            opening_costs = tuple(parsed_costs.items())
+        return ActiveEpoch(
+            id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+            baseline_wallet=Decimal(row[3]),
+            spot_opening_assets=opening_assets,
+            spot_opening_costs=opening_costs,
+            spot_symbol_registry=symbol_registry,
+        )
+
+    def epoch_baseline_wallet(self, epoch_id: str) -> Decimal | None:
+        with self.connection.cursor() as cur:
+            cur.execute(
+                "SELECT baseline_wallet FROM public.accounting_epochs WHERE id=%s",
+                (epoch_id,),
+            )
+            row = cur.fetchone()
+        return Decimal(row[0]) if row and row[0] is not None else None
 
     def income_watermark(self, pool_id: str) -> datetime | None:
         with self.connection.cursor() as cur:
@@ -191,20 +497,75 @@ class AccountingRepository:
             row = cur.fetchone()
         return row[0] if row else None
 
+    def append_journal_event(
+        self,
+        *,
+        epoch_id: str,
+        source_event_id: int | None,
+        event,
+    ) -> str:
+        """Append one immutable event through revision 012's protected function."""
+        postings = json.dumps(
+            [posting.payload() for posting in event.postings],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        event_time = _utc_from_ms(event.event_time_ms)
+        with self.connection:
+            with self.connection.cursor() as cur:
+                compensates_event_id = None
+                if event.compensates_identity is not None:
+                    cur.execute(
+                        """
+                        SELECT id::text
+                          FROM public.accounting_journal_events
+                         WHERE epoch_id=%s AND idempotency_key=%s
+                        """,
+                        (epoch_id, event.compensates_identity),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("compensated journal event does not exist")
+                    compensates_event_id = str(row[0])
+                cur.execute(
+                    """
+                    SELECT public.append_accounting_journal_event(
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+                    )::text
+                    """,
+                    (
+                        epoch_id,
+                        source_event_id,
+                        event.event_type,
+                        event.currency,
+                        event.asset,
+                        event.amount,
+                        event.idempotency_key,
+                        compensates_event_id,
+                        event_time,
+                        postings,
+                    ),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError("protected journal append returned no event")
+                return str(row[0])
+
     def persist_account_snapshot(
         self,
         pool_id: str,
         epoch_id: str | None,
-        observation: FuturesAccountObservation,
+        observation: FuturesAccountObservation | SpotAccountObservation,
         *,
         freshness_state: str,
-    ) -> None:
+    ) -> int | None:
         if freshness_state not in {
             "FRESH", "STALE", "MISSING", "INVALID_MODE", "RECONSTRUCTING",
         }:
             raise ValueError("invalid account snapshot freshness state")
         with self.connection:
             with self.connection.cursor() as cur:
+                is_spot = isinstance(observation, SpotAccountObservation)
                 cur.execute(
                     """
                     INSERT INTO public.venue_account_snapshots
@@ -212,9 +573,11 @@ class AccountingRepository:
                          fetched_at, coordinator_revision, raw_payload_hash,
                          account_mode, position_mode, freshness_state, asset,
                          wallet_balance, total_margin_balance,
-                         total_unrealized_profit, available_balance, raw_payload)
+                         total_unrealized_profit, available_balance,
+                         spot_free, spot_locked, raw_payload)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s::jsonb)
+                            %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    RETURNING id
                     """,
                     (
                         pool_id,
@@ -224,17 +587,43 @@ class AccountingRepository:
                         _utc_from_ms(observation.fetched_at_ms),
                         self.revision,
                         observation.raw_payload_hash,
-                        observation.account_mode.upper(),
-                        observation.position_mode.upper(),
+                        "CASH" if is_spot else observation.account_mode.upper(),
+                        "CASH" if is_spot else observation.position_mode.upper(),
                         freshness_state,
                         observation.asset,
-                        observation.wallet_balance,
-                        observation.total_margin_balance,
-                        observation.total_unrealized_profit,
-                        observation.available_balance,
+                        None if is_spot else observation.wallet_balance,
+                        None if is_spot else observation.total_margin_balance,
+                        None if is_spot else observation.total_unrealized_profit,
+                        None if is_spot else observation.available_balance,
+                        observation.usdt_free if is_spot else None,
+                        observation.usdt_locked if is_spot else None,
                         _json_payload(observation),
                     ),
                 )
+                row = cur.fetchone()
+                return int(row[0]) if row else None
+
+    def source_event_ids(
+        self, *, pool_id: str, epoch_id: str, identities: Iterable[str]
+    ) -> dict[str, int]:
+        values = tuple(dict.fromkeys(identities))
+        if not values:
+            return {}
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT venue_identity, id
+                  FROM public.venue_account_events
+                 WHERE pool_id=%s AND epoch_id=%s
+                   AND venue_identity = ANY(%s)
+                """,
+                (pool_id, epoch_id, list(values)),
+            )
+            rows = cur.fetchall()
+        found = {str(identity): int(event_id) for identity, event_id in rows}
+        if set(found) != set(values):
+            raise RuntimeError("persisted accounting source event identity is missing")
+        return found
 
     def persist_income_batch(
         self,
@@ -347,6 +736,454 @@ class AccountingRepository:
                         self.revision,
                     ),
                 )
+
+    def persist_spot_batch(
+        self, *, pool_id: str, epoch_id: str,
+        trades: Iterable[SpotTradeEvent],
+        cashflows: Iterable[CashflowEvent], journal_events: Iterable,
+        coverage: Mapping[str, tuple[int, int]],
+    ) -> dict[str, int]:
+        """Persist raw sources and complete-source coverage in one transaction."""
+        del journal_events
+        sources = tuple(trades) + tuple(cashflows)
+        unique = {}
+        for source in sources:
+            prior = unique.get(source.venue_identity)
+            if prior and prior.raw_payload_hash != source.raw_payload_hash:
+                raise RuntimeError("conflicting Spot source payload")
+            unique[source.venue_identity] = source
+        ids = {}
+        with self.connection:
+            with self.connection.cursor() as cur:
+                for source in sorted(
+                    unique.values(),
+                    key=lambda item: (item.event_time_ms, item.venue_identity),
+                ):
+                    is_trade = isinstance(source, SpotTradeEvent)
+                    amount = (
+                        source.quantity if source.is_buyer else -source.quantity
+                    ) if is_trade else source.amount
+                    asset = source.base_asset if is_trade else source.asset
+                    event_type = "SPOT_TRADE" if is_trade else source.event_type
+                    cur.execute(
+                        """
+                        INSERT INTO public.venue_account_events
+                            (pool_id, epoch_id, source_endpoint, event_type, asset,
+                             symbol, venue_transaction_id, venue_identity,
+                             event_time, amount, fetched_at, raw_payload_hash,
+                             raw_payload)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                        ON CONFLICT (pool_id, source_endpoint, venue_identity)
+                        DO NOTHING RETURNING id, raw_payload_hash
+                        """,
+                        (
+                            pool_id, epoch_id, source.source, event_type, asset,
+                            source.symbol if is_trade else None,
+                            source.trade_id if is_trade else source.venue_transaction_id,
+                            source.venue_identity, _utc_from_ms(source.event_time_ms),
+                            amount, _utc_from_ms(source.fetched_at_ms),
+                            source.raw_payload_hash,
+                            (
+                                _spot_trade_raw_payload(source)
+                                if is_trade else _json_payload(source)
+                            ),
+                        ),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        cur.execute(
+                            """
+                            SELECT id, raw_payload_hash
+                              FROM public.venue_account_events
+                             WHERE pool_id=%s AND source_endpoint=%s
+                               AND venue_identity=%s
+                            """,
+                            (pool_id, source.source, source.venue_identity),
+                        )
+                        row = cur.fetchone()
+                    if row is None or row[1] != source.raw_payload_hash:
+                        raise RuntimeError("conflicting persisted Spot source payload")
+                    ids[source.venue_identity] = int(row[0])
+                    if not is_trade:
+                        continue
+                    for valuation in _spot_valuation_rows(source):
+                        valuation_payload = {
+                            "parent_identity": valuation["parent_identity"],
+                            "valuation_kind": valuation["valuation_kind"],
+                            "asset": valuation["asset"],
+                            "native_amount": str(valuation["native_amount"]),
+                            "usdt_value": str(valuation["usdt_value"]),
+                            "valuation_time_ms": valuation["event_time_ms"],
+                            "source_rows": valuation["raw_payload"],
+                        }
+                        cur.execute(
+                            """
+                            INSERT INTO public.venue_account_events
+                                (pool_id, epoch_id, source_endpoint, event_type,
+                                 asset, symbol, venue_transaction_id,
+                                 venue_identity, event_time, amount, fetched_at,
+                                 raw_payload_hash, raw_payload)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                                    %s::jsonb)
+                            ON CONFLICT (pool_id, source_endpoint, venue_identity)
+                            DO NOTHING RETURNING id, raw_payload_hash
+                            """,
+                            (
+                                pool_id, epoch_id, valuation["source"],
+                                valuation["event_type"], valuation["asset"],
+                                valuation["symbol"], valuation["trade_id"],
+                                valuation["venue_identity"],
+                                _utc_from_ms(valuation["event_time_ms"]),
+                                valuation["usdt_value"],
+                                _utc_from_ms(valuation["fetched_at_ms"]),
+                                valuation["raw_payload_hash"],
+                                json.dumps(
+                                    valuation_payload, sort_keys=True,
+                                    separators=(",", ":"),
+                                ),
+                            ),
+                        )
+                        valuation_row = cur.fetchone()
+                        if valuation_row is None:
+                            cur.execute(
+                                """
+                                SELECT id, raw_payload_hash
+                                  FROM public.venue_account_events
+                                 WHERE pool_id=%s AND source_endpoint=%s
+                                   AND venue_identity=%s
+                                """,
+                                (
+                                    pool_id, valuation["source"],
+                                    valuation["venue_identity"],
+                                ),
+                            )
+                            valuation_row = cur.fetchone()
+                        if (
+                            valuation_row is None
+                            or valuation_row[1]
+                            != valuation["raw_payload_hash"]
+                        ):
+                            raise RuntimeError(
+                                "conflicting persisted Spot valuation evidence"
+                            )
+                for endpoint, (covered_from_ms, covered_through_ms) in sorted(
+                    coverage.items()
+                ):
+                    cur.execute(
+                        """
+                        INSERT INTO public.accounting_ingestion_watermarks
+                            (pool_id, source_endpoint, cursor_event_time,
+                             overlap_boundary, last_successful_fetch,
+                             coordinator_revision)
+                        VALUES (%s,%s,%s,%s,clock_timestamp(),%s)
+                        ON CONFLICT (pool_id, source_endpoint) DO UPDATE SET
+                            cursor_event_time=EXCLUDED.cursor_event_time,
+                            overlap_boundary=EXCLUDED.overlap_boundary,
+                            last_successful_fetch=EXCLUDED.last_successful_fetch,
+                            coordinator_revision=EXCLUDED.coordinator_revision,
+                            updated_at=clock_timestamp()
+                        """,
+                        (
+                            pool_id, endpoint,
+                            _utc_from_ms(covered_through_ms),
+                            _utc_from_ms(covered_from_ms), self.revision,
+                        ),
+                    )
+        return ids
+
+    def load_income_sources(self, epoch_id: str) -> tuple[PersistedIncomeSource, ...]:
+        """Reload all durable epoch income before deriving missing journal rows."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, raw_payload
+                  FROM public.venue_account_events
+                 WHERE epoch_id=%s AND source_endpoint=%s
+                 ORDER BY event_time, venue_identity
+                """,
+                (epoch_id, INCOME_SOURCE),
+            )
+            rows = cur.fetchall()
+        sources = []
+        for source_event_id, payload in rows:
+            value = payload if isinstance(payload, dict) else json.loads(payload)
+            value["amount"] = Decimal(value["amount"])
+            sources.append(PersistedIncomeSource(
+                int(source_event_id), FuturesIncomeEvent(**value)
+            ))
+        return tuple(sources)
+
+    def advance_spot_watermarks(
+        self, *, pool_id: str, coverage: Mapping[str, tuple[int, int]]
+    ) -> None:
+        """Idempotently confirm already-safe coverage after reconciliation."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                for endpoint, (covered_from_ms, covered_through_ms) in sorted(
+                    coverage.items()
+                ):
+                    cur.execute(
+                        """
+                        INSERT INTO public.accounting_ingestion_watermarks
+                            (pool_id, source_endpoint, cursor_event_time,
+                             overlap_boundary, last_successful_fetch,
+                             coordinator_revision)
+                        VALUES (%s,%s,%s,%s,clock_timestamp(),%s)
+                        ON CONFLICT (pool_id, source_endpoint) DO UPDATE SET
+                            cursor_event_time=EXCLUDED.cursor_event_time,
+                            overlap_boundary=EXCLUDED.overlap_boundary,
+                            last_successful_fetch=EXCLUDED.last_successful_fetch,
+                            coordinator_revision=EXCLUDED.coordinator_revision,
+                            updated_at=clock_timestamp()
+                        """,
+                        (
+                            pool_id, endpoint,
+                            _utc_from_ms(covered_through_ms),
+                            _utc_from_ms(covered_from_ms), self.revision,
+                        ),
+                    )
+
+    def spot_watermarks(self, pool_id: str) -> dict[str, datetime]:
+        """Load durable per-source and per-symbol Spot cursors."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT source_endpoint, cursor_event_time
+                  FROM public.accounting_ingestion_watermarks
+                 WHERE pool_id=%s AND source_endpoint LIKE 'binance_spot:%'
+                """,
+                (pool_id,),
+            )
+            rows = cur.fetchall()
+        return {str(endpoint): cursor for endpoint, cursor in rows}
+
+    def spot_symbol_candidates(
+        self, pool_id: str
+    ) -> tuple[tuple[str, str, str], ...]:
+        """Return previously observed markets, including now-delisted symbols."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT symbol,
+                       raw_payload->>'base_asset',
+                       raw_payload->>'quote_asset'
+                  FROM public.venue_account_events
+                 WHERE pool_id=%s AND event_type='SPOT_TRADE'
+                   AND symbol IS NOT NULL
+                """,
+                (pool_id,),
+            )
+            rows = cur.fetchall()
+        candidates = []
+        for symbol, base_asset, quote_asset in rows:
+            if all(
+                isinstance(value, str) and value
+                for value in (symbol, base_asset, quote_asset)
+            ):
+                candidates.append((symbol, base_asset, quote_asset))
+        return tuple(sorted(set(candidates)))
+
+    def spot_watermarked_symbols(self, pool_id: str) -> set[str]:
+        """Return every symbol with durable trade-ingestion progress."""
+        prefix = "binance_spot:trades:"
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT source_endpoint
+                  FROM public.accounting_ingestion_watermarks
+                 WHERE pool_id=%s
+                   AND source_endpoint LIKE 'binance_spot:trades:%'
+                """,
+                (pool_id,),
+            )
+            rows = cur.fetchall()
+        return {
+            str(endpoint)[len(prefix):]
+            for (endpoint,) in rows
+            if str(endpoint).startswith(prefix) and len(str(endpoint)) > len(prefix)
+        }
+
+    def load_spot_sources(self, epoch_id: str):
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, event_type, raw_payload
+                 FROM public.venue_account_events
+                 WHERE epoch_id=%s
+                   AND (event_type IN ('SPOT_TRADE','SPOT_VALUATION')
+                        OR event_type IN
+                           ('DEPOSIT','WITHDRAWAL','POOL_TRANSFER'))
+                 ORDER BY event_time, venue_identity
+                """,
+                (epoch_id,),
+            )
+            rows = cur.fetchall()
+        sources = []
+        trades_by_identity = {}
+        valuations_by_identity = {}
+        for source_event_id, event_type, payload in rows:
+            value = payload if isinstance(payload, dict) else json.loads(payload)
+            if event_type == "SPOT_TRADE":
+                for field_name in (
+                    "quantity", "quote_quantity", "price", "commission"
+                ):
+                    value[field_name] = Decimal(value[field_name])
+                if value.get("commission_quote_value") is not None:
+                    value["commission_quote_value"] = Decimal(
+                        value["commission_quote_value"]
+                    )
+                if value.get("quote_usdt_value") is not None:
+                    value["quote_usdt_value"] = Decimal(
+                        value["quote_usdt_value"]
+                    )
+                trade = SpotTradeEvent(**value)
+                trades_by_identity[trade.venue_identity] = (
+                    int(source_event_id), trade,
+                )
+            elif event_type == "SPOT_VALUATION":
+                valuations_by_identity.setdefault(
+                    value["parent_identity"], {}
+                )[value["valuation_kind"]] = value
+            else:
+                value["amount"] = Decimal(value["amount"])
+                if value.get("principal_amount") is not None:
+                    value["principal_amount"] = Decimal(value["principal_amount"])
+                value["transaction_fee"] = Decimal(
+                    value.get("transaction_fee", "0")
+                )
+                sources.append(PersistedSpotSource(
+                    int(source_event_id), CashflowEvent(**value),
+                ))
+        for identity, (source_event_id, trade) in trades_by_identity.items():
+            valuation = valuations_by_identity.get(identity, {})
+            quote = valuation.get("QUOTE_USDT")
+            commission = valuation.get("COMMISSION_USDT")
+            if quote is not None:
+                trade = replace(
+                    trade,
+                    quote_usdt_value=Decimal(quote["usdt_value"]),
+                    quote_valuation_time_ms=int(quote["valuation_time_ms"]),
+                    quote_valuation_hash=hashlib.sha256(json.dumps(
+                        quote["source_rows"], sort_keys=True,
+                        separators=(",", ":"), ensure_ascii=False,
+                    ).encode()).hexdigest(),
+                    quote_valuation_payload=tuple(quote["source_rows"]),
+                )
+            if commission is not None:
+                trade = replace(
+                    trade,
+                    commission_quote_value=Decimal(
+                        commission["usdt_value"]
+                    ),
+                    commission_valuation_time_ms=int(
+                        commission["valuation_time_ms"]
+                    ),
+                    commission_valuation_hash=hashlib.sha256(json.dumps(
+                        commission["source_rows"], sort_keys=True,
+                        separators=(",", ":"), ensure_ascii=False,
+                    ).encode()).hexdigest(),
+                    commission_valuation_payload=tuple(
+                        commission["source_rows"]
+                    ),
+                )
+            sources.append(PersistedSpotSource(source_event_id, trade))
+        return tuple(sources)
+
+    def load_journal_events(self, epoch_id: str):
+        from ledger import JournalEvent, Posting
+
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT event.id::text, event.event_type, event.currency,
+                       event.asset, event.amount, event.idempotency_key,
+                       (extract(epoch FROM event.event_time) * 1000)::bigint,
+                       COALESCE(source.venue_identity,
+                                source_group.venue_identity),
+                       COALESCE(source.raw_payload_hash,
+                                source_group.raw_payload_hash),
+                       original.idempotency_key
+                  FROM public.accounting_journal_events AS event
+                  LEFT JOIN public.venue_account_events AS source
+                    ON source.id=event.source_event_id
+                  LEFT JOIN LATERAL (
+                       SELECT candidate.venue_identity,
+                              candidate.raw_payload_hash
+                         FROM public.venue_account_events AS candidate
+                        WHERE candidate.epoch_id=event.epoch_id
+                          AND candidate.event_type='SPOT_TRADE'
+                          AND pg_catalog.strpos(
+                              event.idempotency_key,
+                              'venue:' || candidate.venue_identity || ':'
+                          )=1
+                        ORDER BY length(candidate.venue_identity) DESC
+                        LIMIT 1
+                  ) AS source_group ON source.id IS NULL
+                  LEFT JOIN public.accounting_journal_events AS original
+                    ON original.id=event.compensates_event_id
+                 WHERE event.epoch_id=%s
+                 ORDER BY event.event_time, event.idempotency_key
+                """,
+                (epoch_id,),
+            )
+            event_rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT posting.journal_event_id::text, posting.account_scope,
+                       posting.account_key, posting.component, posting.amount,
+                       posting.currency, posting.asset
+                  FROM public.accounting_postings AS posting
+                 WHERE posting.epoch_id=%s
+                 ORDER BY posting.journal_event_id, posting.id
+                """,
+                (epoch_id,),
+            )
+            posting_rows = cur.fetchall()
+        postings = {}
+        for row in posting_rows:
+            postings.setdefault(str(row[0]), []).append(
+                Posting(str(row[1]), str(row[2]), str(row[3]), Decimal(row[4]),
+                        str(row[5]), str(row[6]))
+            )
+        return tuple(
+            JournalEvent(
+                idempotency_key=str(row[5]), event_type=str(row[1]),
+                currency=str(row[2]), asset=str(row[3]), amount=Decimal(row[4]),
+                event_time_ms=int(row[6]), postings=tuple(postings[str(row[0])]),
+                source_identity=str(row[7]) if row[7] is not None else None,
+                source_payload_hash=str(row[8]) if row[8] is not None else None,
+                compensates_identity=str(row[9]) if row[9] is not None else None,
+            )
+            for row in event_rows
+        )
+
+    def record_reconciliation(
+        self, *, epoch_id: str, currency: str, asset: str,
+        source_snapshot_id: int, expected_amount: Decimal,
+        observed_amount: Decimal, source_fresh_at: datetime,
+        evidence_watermark: str, status: str,
+        entry_authorization_enabled: bool, projection_verified: bool,
+    ) -> str:
+        if not projection_verified:
+            raise RuntimeError("projection rebuild was not verified")
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.record_account_reconciliation_run(
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    )::text
+                    """,
+                    (
+                        epoch_id, currency, asset, source_snapshot_id,
+                        expected_amount, observed_amount, source_fresh_at,
+                        evidence_watermark, status, entry_authorization_enabled,
+                    ),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError("protected reconciliation returned no run")
+                return str(row[0])
 
     def mark_pool_state(
         self, pool_id: str | None, state: str, reason: str | None = None

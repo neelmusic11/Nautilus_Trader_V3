@@ -1,6 +1,7 @@
 import hashlib
 import json
 from dataclasses import FrozenInstanceError
+from datetime import datetime, timezone
 from decimal import Decimal
 from urllib.error import HTTPError
 
@@ -309,15 +310,18 @@ def test_income_rejects_invalid_limit_without_coercion_or_signed_call(
 @pytest.mark.parametrize(
     ("start_time_ms", "end_time_ms"),
     [
-        (20_000_000_000 - (90 * 24 * 60 * 60 * 1000) - 1, 20_000_000_000),
-        (20_000_000_000 - 1_000, 20_000_000_001),
+        (int(datetime(2033, 7, 30, tzinfo=timezone.utc).timestamp() * 1000),
+         int(datetime(2033, 10, 31, tzinfo=timezone.utc).timestamp() * 1000)),
+        (int(datetime(2033, 10, 31, tzinfo=timezone.utc).timestamp() * 1000) - 1_000,
+         int(datetime(2033, 10, 31, tzinfo=timezone.utc).timestamp() * 1000) + 1),
     ],
 )
 def test_income_rejects_unretrievable_or_future_bounds_without_signed_call(
     monkeypatch, start_time_ms, end_time_ms
 ):
     calls = []
-    monkeypatch.setattr(venue_binance.time, "time", lambda: 20_000_000)
+    now_ms = int(datetime(2033, 10, 31, tzinfo=timezone.utc).timestamp() * 1000)
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
     monkeypatch.setattr(
         venue_binance, "_signed_get", lambda *args, **kwargs: calls.append(args)
     )
@@ -335,9 +339,9 @@ def test_income_rejects_unretrievable_or_future_bounds_without_signed_call(
     assert calls == []
 
 
-def test_income_accepts_exact_conservative_horizon_and_current_time(monkeypatch):
-    now_ms = 20_000_000_000
-    horizon_ms = 90 * 24 * 60 * 60 * 1000
+def test_income_accepts_exact_three_calendar_month_horizon(monkeypatch):
+    now_ms = int(datetime(2033, 10, 31, tzinfo=timezone.utc).timestamp() * 1000)
+    start_ms = int(datetime(2033, 7, 31, tzinfo=timezone.utc).timestamp() * 1000)
     calls = []
     monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
 
@@ -352,14 +356,14 @@ def test_income_accepts_exact_conservative_horizon_and_current_time(monkeypatch)
             account_namespace="demo-primary",
             api_key="key",
             api_secret="secret",
-            start_time_ms=now_ms - horizon_ms,
+            start_time_ms=start_ms,
             end_time_ms=now_ms,
         )
         == []
     )
     assert calls == [
         {
-            "startTime": now_ms - horizon_ms,
+            "startTime": start_ms,
             "endTime": now_ms,
             "limit": 1_000,
         }

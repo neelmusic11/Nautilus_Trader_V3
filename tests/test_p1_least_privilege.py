@@ -17,10 +17,8 @@ NOT in this ticket — see docs/sys_docs/_evidence/2026-07/p1-05-pg-grants.md.
 """
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 
-import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -67,6 +65,9 @@ def _binance_secret_offenders(compose: dict) -> list[str]:
             "accounting-coordinator": {
                 "accounting_binance_api_key", "accounting_binance_api_secret"
             },
+            "spot-accounting-coordinator": {
+                "accounting_binance_api_key", "accounting_binance_api_secret"
+            },
         }.get(name, set())
         if mounted - allowed:
             bad.append(name)
@@ -82,14 +83,17 @@ def test_no_binance_secret_on_any_base_compose_service():
 
 
 def test_accounting_coordinator_has_read_only_credential_scope():
-    service = _compose()["services"]["accounting-coordinator"]
-    mounted = set(_service_secret_sources(service))
-    assert mounted == {
-        "accounting_dsn", "accounting_binance_api_key",
-        "accounting_binance_api_secret",
-    }
-    assert service["cap_drop"] == ["ALL"]
-    assert service["read_only"] is True
+    for service_name in (
+        "accounting-coordinator", "spot-accounting-coordinator",
+    ):
+        service = _compose()["services"][service_name]
+        mounted = set(_service_secret_sources(service))
+        assert mounted == {
+            "accounting_dsn", "accounting_binance_api_key",
+            "accounting_binance_api_secret",
+        }
+        assert service["cap_drop"] == ["ALL"]
+        assert service["read_only"] is True
 
 
 def test_binance_secret_offender_check_catches_mutation():

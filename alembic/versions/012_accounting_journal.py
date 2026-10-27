@@ -654,6 +654,76 @@ $scrub_table_acls$;
     op.execute("GRANT SELECT, INSERT, UPDATE ON TABLE public.metadata TO accounting_owner")
 
     op.execute("""
+CREATE OR REPLACE FUNCTION public.ensure_approved_spot_accounting_epoch(
+    p_pool_id uuid
+) RETURNS TABLE(id uuid, cutoff_at timestamptz, state text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    approved_epoch public.accounting_epochs%ROWTYPE;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.accounting_pools AS pool
+         WHERE pool.id = p_pool_id
+           AND pool.venue = 'BINANCE'
+           AND pool.pool_kind = 'SPOT'
+           AND pool.asset = 'USDT'
+           AND pg_catalog.upper(pool.account_mode) = 'CASH'
+    ) THEN
+        RAISE EXCEPTION 'approved Binance Spot USDT pool is required'
+            USING ERRCODE = '55000';
+    END IF;
+
+    INSERT INTO public.accounting_epochs AS epoch
+        (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
+         actor, reason)
+    VALUES
+        (p_pool_id, 'RECONSTRUCTING', TRUE, 'VENUE_TRADE_REPLAY',
+         '2026-10-22 19:11:53+00'::timestamptz,
+         'accounting-coordinator',
+         'approved Spot current-era reconstruction')
+    ON CONFLICT (pool_id) WHERE epoch.state <> 'CLOSED' DO NOTHING
+    RETURNING epoch.* INTO approved_epoch;
+
+    IF NOT FOUND THEN
+        SELECT epoch.*
+          INTO approved_epoch
+          FROM public.accounting_epochs AS epoch
+         WHERE epoch.pool_id = p_pool_id
+           AND epoch.state <> 'CLOSED';
+    END IF;
+
+    IF approved_epoch.id IS NULL
+       OR approved_epoch.state <> 'RECONSTRUCTING'
+       OR approved_epoch.is_reconstructed IS DISTINCT FROM TRUE
+       OR approved_epoch.reconstruction_method <> 'VENUE_TRADE_REPLAY'
+       OR approved_epoch.cutoff_at <>
+          '2026-10-22 19:11:53+00'::timestamptz
+       OR approved_epoch.actor <> 'accounting-coordinator'
+       OR approved_epoch.reason <>
+          'approved Spot current-era reconstruction'
+       OR approved_epoch.baseline_wallet IS NOT NULL
+       OR approved_epoch.baseline_snapshot_id IS NOT NULL
+       OR approved_epoch.baseline_source_hash IS NOT NULL
+       OR approved_epoch.tie_out_evidence IS NOT NULL
+       OR approved_epoch.activated_at IS NOT NULL THEN
+        RAISE EXCEPTION
+            'active accounting epoch does not match approved Spot reconstruction'
+            USING ERRCODE = '55000';
+    END IF;
+
+    RETURN QUERY
+    SELECT approved_epoch.id, approved_epoch.cutoff_at, approved_epoch.state;
+END
+$function$;
+ALTER FUNCTION public.ensure_approved_spot_accounting_epoch(uuid)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.ensure_approved_spot_accounting_epoch(uuid)
+    FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.append_accounting_journal_event(
     p_epoch_id uuid,
     p_source_event_id bigint,
@@ -1091,6 +1161,7 @@ BEGIN
                'protect_account_reconciliation_run',
                'validate_account_reconciliation_run',
                'protect_accounting_metadata',
+               'ensure_approved_spot_accounting_epoch',
                'append_accounting_journal_event',
                'record_account_reconciliation_run',
                'create_accounting_reset_preview',
@@ -1122,6 +1193,8 @@ $scrub_function_acls$;
 GRANT EXECUTE ON FUNCTION public.append_accounting_journal_event(
     uuid,bigint,text,text,text,numeric,text,uuid,timestamptz,jsonb
 ) TO accounting_ingest;
+GRANT EXECUTE ON FUNCTION public.ensure_approved_spot_accounting_epoch(uuid)
+    TO accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.record_account_reconciliation_run(
     uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean
 ) TO accounting_ingest;
@@ -1166,6 +1239,7 @@ END
 $evidence_guard$;
 """)
     op.execute("DROP TRIGGER trg_protect_accounting_metadata ON public.metadata")
+    op.execute("DROP FUNCTION public.ensure_approved_spot_accounting_epoch(uuid)")
     op.execute("DROP FUNCTION public.append_accounting_journal_event(uuid,bigint,text,text,text,numeric,text,uuid,timestamptz,jsonb)")
     op.execute("DROP FUNCTION public.record_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean)")
     op.execute("DROP FUNCTION public.create_accounting_reset_preview(uuid,text,text,text,text,timestamptz)")

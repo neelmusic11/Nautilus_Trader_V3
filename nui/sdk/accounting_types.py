@@ -61,3 +61,53 @@ class FuturesIncomeEvent:
     fetched_at_ms: int
     amount: Decimal
     raw_payload_hash: str
+
+
+@dataclass(frozen=True)
+class SpotTradeEvent:
+    source: str
+    account_namespace: str
+    symbol: str
+    base_asset: str
+    quote_asset: str
+    trade_id: str
+    order_id: str
+    venue_identity: str
+    event_time_ms: int
+    fetched_at_ms: int
+    is_buyer: bool
+    is_maker: bool
+    quantity: Decimal
+    quote_quantity: Decimal
+    price: Decimal
+    commission: Decimal
+    commission_asset: str
+    raw_payload_hash: str
+    quote_usdt_value: Decimal | None = None
+    quote_valuation_time_ms: int | None = None
+    quote_valuation_hash: str | None = None
+    quote_valuation_payload: tuple[dict, ...] | None = None
+    commission_quote_value: Decimal | None = None
+    commission_valuation_time_ms: int | None = None
+    commission_valuation_hash: str | None = None
+    commission_valuation_payload: tuple[dict, ...] | None = None
+
+
+@dataclass(frozen=True)
+class BinanceCashflowEvent:
+    source: str
+    account_namespace: str
+    event_type: str
+    asset: str
+    amount: Decimal
+    venue_transaction_id: str
+    venue_identity: str
+    event_time_ms: int
+    fetched_at_ms: int
+    raw_payload_hash: str
+    status: str
+    is_settled: bool
+    is_pending: bool = False
+    transfer_type: str | None = None
+    principal_amount: Decimal | None = None
+    transaction_fee: Decimal = Decimal("0")

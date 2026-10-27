@@ -146,6 +146,7 @@ DSN_PROVISIONING_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("health-monitor",       "POSTGRES_DSN_FILE",      "pg_reader_dsn"),
     ("binance-data-updater", "PG_MARKETDATA_DSN_FILE", "pg_marketdata_dsn"),
     ("accounting-coordinator", "ACCOUNTING_DSN_FILE", "accounting_dsn"),
+    ("spot-accounting-coordinator", "ACCOUNTING_DSN_FILE", "accounting_dsn"),
 )
 
 # Container-side prefix used in overlay `command:` --config paths.

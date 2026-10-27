@@ -395,11 +395,65 @@ services:
         target: binance_api_secret
     environment:
       ACCOUNTING_MODE:              "${ACCOUNTING_MODE:-off}"
+      ACCOUNTING_LEDGER_MODE:       "${ACCOUNTING_LEDGER_MODE:-shadow}"
+      ACCOUNTING_POOL_KIND:         "${ACCOUNTING_POOL_KIND:-futures}"
+      ACCOUNTING_SPOT_MARKETS:      "${ACCOUNTING_SPOT_MARKETS:-}"
       ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
       ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
       ACCOUNTING_POOL_KEY:          "${ACCOUNTING_POOL_KEY:-binance-futures-usdt}"
       STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
       BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
+      NTV3_BUILD_REVISION:          "${NTV3_BUILD_COMMIT:-unknown}"
+      LOG_LEVEL:                    "${LOG_LEVEL:-INFO}"
+    healthcheck:
+      test: ["CMD", "python", "/app/main.py", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 128m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Same single-writer implementation, independently locked to the Spot pool.
+  spot-accounting-coordinator:
+    build:
+      context: .
+      dockerfile: ops/accounting-coordinator/Dockerfile
+    image: nt-v3-accounting-coordinator:latest
+    container_name: nt-v3-spot-accounting-coordinator
+    restart: unless-stopped
+    networks:
+      - nautilus-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - accounting_dsn
+      - source: accounting_binance_api_key
+        target: binance_api_key
+      - source: accounting_binance_api_secret
+        target: binance_api_secret
+    environment:
+      ACCOUNTING_MODE:              "${ACCOUNTING_MODE:-off}"
+      ACCOUNTING_LEDGER_MODE:       "${ACCOUNTING_LEDGER_MODE:-shadow}"
+      ACCOUNTING_POOL_KIND:         spot
+      ACCOUNTING_SPOT_MARKETS:      "${ACCOUNTING_SPOT_MARKETS:-BTCUSDT:BTC:USDT}"
+      ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
+      ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
+      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_SPOT_POOL_KEY:-binance-spot-usdt}"
+      STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
+      BINANCE_SPOT_BASE_URL:        "${ACCOUNTING_BINANCE_SPOT_BASE_URL:-https://demo-api.binance.com}"
       NTV3_BUILD_REVISION:          "${NTV3_BUILD_COMMIT:-unknown}"
       LOG_LEVEL:                    "${LOG_LEVEL:-INFO}"
     healthcheck:
@@ -796,7 +850,7 @@ services:
       POSTGRES_DSN_FILE:     /run/secrets/pg_reader_dsn
       # Comma-separated platform containers to watch. Strategies are auto-
       # discovered via the `nautilus.monitor=true` label that every overlay sets.
-      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-accounting-coordinator,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
+      HEALTH_MONITOR_CONTAINERS: "nt-v3-postgres,nt-v3-manager,nt-v3-accounting-coordinator,nt-v3-spot-accounting-coordinator,nt-v3-binance-data-updater,nt-v3-docker-socket-proxy,nt-v3-redis,nt-v3-backup-scheduler"
       # Redis dataset memory thresholds (bytes). Bumped 2026-05-23 from
       # 512 MiB → 800 MiB WARN: baseline fleet steady-state is ~510 MiB
       # even after the S11 autotrim_mins tightening (60→15 in

@@ -136,6 +136,18 @@ class Settings(BaseModel):
             "ACCOUNTING_MODE and fails validation on any other value."
         ),
     )
+    accounting_ledger_mode: Literal["shadow", "active"] = Field(
+        default="shadow",
+        description="Phase-2 journal/reconciliation mode. Reads ACCOUNTING_LEDGER_MODE.",
+    )
+    accounting_pool_kind: Literal["futures", "spot"] = Field(
+        default="futures",
+        description="Accounting pool adapter selected for the coordinator.",
+    )
+    accounting_spot_markets: str = Field(
+        default="",
+        description="Comma-separated SYMBOL:BASE:QUOTE Spot accounting markets.",
+    )
 
     # ── A-6 instrument-provider sidecar ─────────────────────────────────
     instrument_provider_url: str = Field(
@@ -260,6 +272,12 @@ class Settings(BaseModel):
         accounting_mode = (
             os.environ.get("ACCOUNTING_MODE", "off") or "off"
         ).strip().lower()
+        accounting_ledger_mode = (
+            os.environ.get("ACCOUNTING_LEDGER_MODE", "shadow") or "shadow"
+        ).strip().lower()
+        accounting_pool_kind = (
+            os.environ.get("ACCOUNTING_POOL_KIND", "futures") or "futures"
+        ).strip().lower()
 
         if binance_mode not in _VALID_MODES:
             log.warning(
@@ -278,6 +296,11 @@ class Settings(BaseModel):
             binance_mode=binance_mode,  # type: ignore[arg-type]
             strategy_mode=strategy_mode,  # type: ignore[arg-type]
             accounting_mode=accounting_mode,  # type: ignore[arg-type]
+            accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
+            accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
+            accounting_spot_markets=os.environ.get(
+                "ACCOUNTING_SPOT_MARKETS", ""
+            ).strip(),
             instrument_provider_url=os.environ.get(
                 "INSTRUMENT_PROVIDER_URL", "",
             ).strip(),

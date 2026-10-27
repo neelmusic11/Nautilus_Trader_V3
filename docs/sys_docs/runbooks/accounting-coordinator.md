@@ -77,6 +77,16 @@ calls `public.ensure_approved_accounting_epoch(pool_id)`. This
 baseline wallet, activation, reset, or tie-out operation. The coordinator has
 no direct insert or update privilege on `accounting_epochs`.
 
+The Spot shadow coordinator follows the same evidence-only boundary through
+`public.ensure_approved_spot_accounting_epoch(pool_id)`. The protected function
+accepts only the canonical Binance Spot USDT pool identity (`pool_kind=SPOT`,
+`account_mode=CASH`) and can only create or return the fixed-cutoff
+`RECONSTRUCTING` / `VENUE_TRADE_REPLAY` epoch with every baseline, tie-out and
+activation field null. Task 2.2 may ingest and journal immutable evidence in
+that epoch, but it never derives a baseline or activates it. Task 2.3 owns the
+fresh signed baseline snapshot/hash, tie-out, and atomic activation described
+in the phased implementation plan's Task 2.3 Steps 2–6.
+
 When the leader's database session closes, PostgreSQL releases the lock. A
 successor resumes that same reconstruction epoch, starts income ingestion from
 the covered-through cursor minus a five-minute overlap (never before the fixed
