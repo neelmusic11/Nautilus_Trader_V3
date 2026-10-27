@@ -80,4 +80,31 @@ GRANT USAGE ON SEQUENCE
   nui_commands_id_seq, nui_audit_log_id_seq, notification_events_id_seq, events_id_seq
   TO relay_rw;
 
+-- ── Phase-1 accounting observation roles ───────────────────────────────────
+-- Revision 011 owns role/object creation.  This window workflow deliberately
+-- owns the service-facing memberships and the relay's named read grants so it
+-- remains the one authorization top-up workflow used by operators.
+DO $do$
+BEGIN
+  IF (
+    SELECT count(*) FROM pg_roles
+     WHERE rolname IN (
+       'accounting_ingest', 'accounting_reader',
+       'accounting_coordinator', 'accounting_manager'
+     )
+  ) <> 4 THEN
+    RAISE EXCEPTION
+      'accounting observation roles are absent; apply Alembic revision 011 first';
+  END IF;
+END
+$do$;
+GRANT accounting_ingest TO accounting_coordinator;
+GRANT accounting_reader TO accounting_coordinator, accounting_manager;
+GRANT CONNECT ON DATABASE nt_trading TO accounting_coordinator, accounting_manager;
+GRANT USAGE ON SCHEMA public TO accounting_coordinator, accounting_manager;
+GRANT SELECT ON
+  accounting_pools, accounting_epochs, venue_account_snapshots,
+  venue_account_events, accounting_ingestion_watermarks
+  TO relay_rw;
+
 COMMIT;

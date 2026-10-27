@@ -76,3 +76,24 @@ def test_relay_rw_read_grants_cover_the_eleven():
 def test_no_grant_to_admin_or_superuser_role():
     # this script must never widen the admin role; only scoped roles appear as grantees
     assert "to nt_trading_ops" not in NSQL, "grants must target scoped roles, not the admin role"
+
+
+def test_accounting_roles_use_capabilities_and_relay_gets_read_only_access():
+    assert "grant accounting_ingest to accounting_coordinator" in NSQL
+    assert "grant accounting_reader to accounting_coordinator, accounting_manager" in NSQL
+    assert "grant connect on database nt_trading to accounting_coordinator, accounting_manager" in NSQL
+    accounting_reads = " ".join(
+        match.group(1)
+        for match in re.finditer(r"grant select on (.*?) to relay_rw", NSQL)
+    )
+    for table in (
+        "accounting_pools", "accounting_epochs", "venue_account_snapshots",
+        "venue_account_events", "accounting_ingestion_watermarks",
+    ):
+        assert table in accounting_reads
+    relay_mutations = [
+        statement for statement in NSQL.split(";")
+        if statement.strip().startswith(("grant insert", "grant update", "grant delete"))
+        and "accounting_" in statement and "to relay_rw" in statement
+    ]
+    assert relay_mutations == []
