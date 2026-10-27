@@ -213,6 +213,8 @@ Sends Telegram alerts on:
 
 - Container down / unhealthy / crashloop
 - PG candle freshness gaps (1h/5m/6h)
+- Accounting coordinator unhealthy or signed account evidence stale when
+  accounting is enabled
 
 Telegram is **optional**. If `secrets/telegram_bot_token.secret` is empty,
 alerts are logged but not sent.
@@ -238,6 +240,71 @@ codes (Nagios, Healthchecks.io, Uptime Kuma).
 
 Captures: container status, top-10 PG tables by size, last-24h activity
 counts, postgres volume disk usage.
+
+## Binance account observation (Phase 1)
+
+Phase 1 collects Binance-signed evidence for the shared Futures USDT account
+without changing strategy behavior. It deliberately remains
+`RECONSTRUCTING`, so the account page and Telegram summary withhold an
+authoritative headline even when the latest wallet, margin, available, and
+unrealized observations are current. Binance `REALIZED_PNL`, `FUNDING_FEE`,
+and `COMMISSION` events are retained for the approved reconstruction epoch,
+but their sum is not exposed as realized headline PnL until a later phase can
+activate the epoch. Per-strategy/core rows remain labelled
+`legacy journal estimate — not account authority`.
+
+The status badge is part of the value contract:
+
+| Status | Meaning | Operator response |
+|---|---|---|
+| `FRESH` | Reserved for a later active-epoch phase; the Phase 1 coordinator cannot produce it | Do not treat current snapshots alone as an authoritative headline |
+| `STALE` | Observation/income fetch is late, failed, or the epoch is blocked | Do not use displayed diagnostic values as account truth; follow the runbook |
+| `RECONSTRUCTING` | Expected Phase 1 state while the fixed-cutoff venue replay is collected | Check snapshot and covered-through freshness; do not activate, reset, or tie out the epoch |
+| `MISSING` | No complete signed observation is available | Check mode, credentials, namespace, DSN, and coordinator health |
+| `INVALID MODE` | Futures USDT Single-Asset Mode could not be proven | Correct the Binance account configuration under operator control; do not bypass the gate |
+
+`ACCOUNTING_MODE` has three immutable startup values:
+
+- `off` is the default and performs no signed accounting reads.
+- `observe` stores signed observations but does not make them the headline.
+- `display` would use the Binance headline only while status is `fresh`; Phase
+  1 never reaches that state, so it remains fail-closed.
+
+Treat `off → observe` and `observe → display` as separate operator-approved
+rollouts. This code-complete checkpoint authorizes neither transition. In
+Phase 1, `display` still fails closed while the epoch is `RECONSTRUCTING`; it
+does not activate or tie out the epoch. Before enabling observation, apply
+Alembic revision 011, run the standard role-separation grant workflow, separately provision both
+`accounting_coordinator` and `accounting_manager` through
+`scripts/provision-db-credentials.sh`, and populate the selected Binance
+key/secret plus a stable, non-secret `ACCOUNTING_ACCOUNT_NAMESPACE`. The
+coordinator calls only signed read endpoints and uses
+`secrets/accounting_dsn.secret`. The manager uses the separately generated
+`secrets/accounting_manager_dsn.secret` for its dedicated read-only accounting
+pool; its accounting health probe reads only the five accounting tables.
+
+On the first eligible cycle, the coordinator invokes the database-owned
+`SECURITY DEFINER` function `ensure_approved_accounting_epoch`. The function
+can only create or return the approved `RECONSTRUCTING` Binance Futures USDT
+epoch with `VENUE_INCOME_REPLAY` cutoff `2026-10-22 19:11:53+00`; it does not
+seed a wallet or expose activation, reset, or tie-out. Income coverage is
+recorded in `accounting_ingestion_watermarks.cursor_event_time`. A successful
+empty window advances that covered-through cursor to the window end, so empty
+accounts do not replay the same history forever.
+
+Safe application rollback is forward-operational: return the approved
+configuration to `ACCOUNTING_MODE=off` in a controlled rollout and keep the
+observation tables. Revision 011 downgrades only when all five accounting
+tables are empty; once evidence exists it refuses downgrade rather than erase
+signed history. Do not delete rows, manually create or activate an epoch,
+record tie-out evidence, or reset a wallet to make rollback succeed. The
+constrained automatic bootstrap above is the only Phase 1 epoch-creation path.
+
+This phase does **not** size orders, allocate strategy capital, reserve funds,
+compound PnL, change entries/exits, activate an epoch, perform tie-out, or
+implement accounting reset. See the
+[accounting coordinator runbook](sys_docs/runbooks/accounting-coordinator.md)
+for health and incident procedures.
 
 ---
 
@@ -304,6 +371,11 @@ audit and resolve any warnings.
 | `NT_V3_POSTGRES_PORT` | `5433` | Postgres host port |
 | `BINANCE_MODE` | `demo` | `demo` or `live` — drives which keys strategy overlays mount |
 | `BINANCE_FUTURES_API_BASE` | `https://demo-fapi.binance.com` | Futures `/exchangeInfo` source for `instrument-provider`; use `https://fapi.binance.com` when `BINANCE_MODE=live` |
+| `ACCOUNTING_MODE` | `off` | `off`, `observe`, or `display`; operator-approved observation/display gate |
+| `ACCOUNTING_BINANCE_MODE` | `demo` | Selects the accounting coordinator's demo/live read credentials independently of strategy mode |
+| `ACCOUNTING_ACCOUNT_NAMESPACE` | (unset) | Required stable, non-secret account label when accounting is enabled; stored only as a hash |
+| `ACCOUNTING_POOL_KEY` | `binance-futures-usdt` | Stable advisory-lock and accounting-pool identity |
+| `ACCOUNTING_BINANCE_FAPI_BASE_URL` | `https://demo-fapi.binance.com` | Signed Futures accounting endpoint; must match the approved accounting venue mode |
 | `STRATEGIES_DIR` | (unset) | Absolute host path to your strategies repo |
 | `LOG_LEVEL` | `INFO` | Manager log verbosity |
 | `NT_V3_BACKUP_DIR` | `./backups` | Where `backup.sh` writes |
@@ -322,6 +394,7 @@ audit and resolve any warnings.
 | Dashboard 401 on every request | Token expired — log out + back in. If persistent, [TROUBLESHOOTING.md#auth](TROUBLESHOOTING.md) |
 | Strategies in restart loop | `docker logs <strategy>` — likely PG candle staleness gate (B3 down? run `docker logs nt-v3-binance-data-updater`) |
 | Manager unhealthy | `curl http://localhost:8095/api/v1/health` (public, no auth needed); then `docker logs nt-v3-manager` |
+| Account headline stale/reconstructing/missing | Inspect `/api/v1/account-state`, then follow the [accounting runbook](sys_docs/runbooks/accounting-coordinator.md) |
 | `compose config` errors | `./scripts/preflight.sh` checks ports, secret files, compose syntax |
 | docker.sock 403 from manager | Expected — Strict mode docker-socket-proxy denies writes; lifecycle ops go through PG `commands` table |
 | Telegram alerts missing | `cat secrets/telegram_bot_token.secret` — empty file is the operator opting out |
