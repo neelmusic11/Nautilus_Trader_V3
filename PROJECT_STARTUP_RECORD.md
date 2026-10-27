@@ -2,63 +2,63 @@
 
 ## Project
 
-- Name: NT-V3 Binance PnL and rolling-wallet Phase 1 — account truth and display containment
-- Date: 2026-10-26
+- Name: NT-V3 Binance accounting Phase 2 — append-only ledger, exact reconciliation, and reset lifecycle
+- Date: 2026-10-28
 - Requested by: Operator
-- Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase1`
-- Branch: `codex/binance-accounting-phase1`
+- Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase2`
+- Branch: `codex/binance-accounting-phase2`
 
 ## Startup Decision
 
 - Gate mode: hard-gate
-- Project type: high-risk trading/data-system feature with schema and display integration
+- Project type: high-risk financial ledger, reconciliation, reset-control, and timezone feature
 - Risk level: critical
-- Repo state: isolated and clean before Task 0; exact tested NT-V3 base plus five documentation-only imports
-- Selected workflow: test-driven development with a fresh implementation subagent for each task and one small task commit at a time; each task then passes spec-compliance review first and code-quality review second, followed by verification-before-completion
-- Implementation allowed: yes, for local Phase 1 code, tests, and documentation only after this startup record; no runtime or production mutation is authorized
+- Repo state: isolated and clean at the synchronized, deployed Phase 1 commit
+- Selected workflow: execute the audited phased plan in order with test-driven development, one small task commit, spec review, quality review, and verification before completion
+- Implementation allowed: local Phase 2 code, tests, and documentation. Phase 2 deployment, signed Binance reads, and a real reset are not authorized by the instruction to proceed with development.
 
 ## Lineage
 
-- Exact tested NT-V3 base: `64fe936277b973b985843e74b0bf8a3ad88d4245`
-- Imported documentation commits, in order:
-  1. `0eb0875081e3ac6ac804c050c4cdd3ea151b8d25` — design Binance PnL and rolling wallets
-  2. `5f1b5d2dde17400d7d1af90597ed03c2062781a6` — phased Binance accounting implementation plan
-  3. `5d24fb4fe0cd82c76586e75fa33c250ce1e23f42` — capability-reuse audit
-  4. `34280de7343d1ca74f2cbea60046a91d23411ef4` — reuse-audit gap closure
-  5. `40ca13e55ed5480e9596b73b1c82abcade94b5ba` — development handoff and next-session prompt
-- Pre-Task-0 HEAD: `40ca13e55ed5480e9596b73b1c82abcade94b5ba`
-- Strategies reference only: `b0879799c264a592bfa0c3d18786173dfd56706f`; the Strategies repository is clean and must not be modified in Phase 1
-- Dirty-state result: `git status --short` was empty in this implementation worktree before Task 0. The source worktree's untracked `docs/sys_docs/_forensics/2026-10-11` and `test-results` content remains out of scope and was not staged or committed by Task 0.
+- Phase 2 base: `56e44336c6a9553c887bc27ec0135c19ad4b98ec`
+- Phase 1 and deployment branches were both local/remote synchronized to that exact commit before this worktree was created.
+- Phase 1 was deployed with `ACCOUNTING_MODE=off`; signed observation remained disabled and the five accounting observation tables were empty at the post-deployment check.
+- Source worktree untracked `docs/sys_docs/_forensics/2026-10-11/` and `test-results/` remain protected and out of scope.
+- Strategies reference only: `b0879799c264a592bfa0c3d18786173dfd56706f`; no Strategies source or YAML change is authorized.
 
 ## Scope Snapshot
 
-- Requested outcome: establish Binance-authoritative account observations and a contained account-headline cutover behind `ACCOUNTING_MODE=off|observe|display`, default `off`, without changing strategy behavior.
-- Phase 1 in scope after Task 0: a focused accounting release lane; exact-Decimal Binance account/income sources; observation-only Alembic schema; least-privilege single-writer observation coordinator; and integration with existing account-state, NUI, Telegram, health, and event surfaces.
-- Task 0 in scope: record lineage, startup controls, baseline result, data boundaries, and operator-only gates.
-- Out of scope: deployment; signed Binance reads without separate operator approval; reset; restart; live or accounting mode transitions; strategy source/YAML, sizing, allocation, order, or execution changes; reservations; compounding; local-timezone implementation; margin/leverage mutation; core risk-state changes; and all Phase 2–5 behavior.
+- Release objective: convert immutable venue observations into a balanced account/HOUSE book, add exact reconciliation and explicit Binance-derived reset control, and persist the deployment-local IANA risk calendar.
+- Feature mode: `ACCOUNTING_LEDGER_MODE=shadow|active`, default and initial mode `shadow`.
+- Ordered tasks:
+  1. Alembic revision 012 with only journal, postings, reconciliation/control runs, daily baselines, protected accounting metadata, and least-privilege functions/grants.
+  2. Exact-Decimal Futures, Spot, cash-flow, HOUSE, compensation, projection-rebuild, and reconciliation rules.
+  3. Authenticated reset preview/execute and reconciliation APIs, same-epoch restart behavior, and reuse of existing UI/auth/transport seams.
+  4. One persisted IANA risk timezone and shared DST-correct calendar boundary.
+- Strategy attribution, allocations, rolling wallets, reservations, sizing, order admission, and decision-path calendar cutover remain Phase 3–5 work and are out of scope.
 
 ## Data-System Boundary
 
-- Current supported cadence: Binance wallet/uPnL is connect-time plus on-demand and deployed per-runner account rows may be stale; Binance income is not ingested; manager open-order reconciliation is 300 seconds; strategy bridge snapshots arrive roughly every few minutes; NUI full fetch is about 30 seconds with uPnL SSE up to 1 Hz; daily boundaries are mixed UTC/hard-coded Dubai.
-- Consumer-required cadence: Phase 1 account display target is at most 5 seconds old with explicit source age; the planned reservation freshness ceiling is configurable and initially 15 seconds; income ingestion must overlap after fills and poll periodically without missing settlement or funding events.
-- Canonical data source: signed Binance live/demo account observations and Binance income events. Futures and Spot are separate accounting pools. Per-runner core portfolio rows are diagnostic only and are never account authority.
-- Known boundary gaps: no durable Binance income ingestion, observation schema, cursor/watermark, or single-writer coordinator exists yet; deployed core account rows can be stale and duplicated across runners; source freshness and missing/reconstructing/invalid-mode/valid-zero states are not yet represented end to end.
+- Binance remains account authority. Raw observations and venue events retain full source precision with `Decimal` end to end.
+- Futures and Spot remain separate pool/currency/asset domains; Spot inventory is never netted into Futures collateral.
+- Every journal event is immutable and balanced. Corrections compensate rather than mutate. Idempotency is anchored to immutable venue-source identity.
+- Reconciliation blocks on unexplained differences `>= 0.001 USDT`; successful Phase 2 development does not itself authorize live entry or a reset.
+- Reset preview is evidence only. Execute requires authenticated local recovery-admin controls, a single-use immutable preview, final signed flat/orderless proof, and atomic audit/control/activation behavior.
+- Normal restart reacquires the leader lock and resumes the same epoch; it never creates an epoch.
 
-## Baseline Safety Result
+## Baseline and Deployment State
 
-- The full identity-repair/terminal-latch command recorded `309 passed, 1 failed in 143.35s`.
-- The sole failure was `tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file`: it expects the literal `EXPECTED_COUNT = 56`, while exact-base `tests/test_init_file_count.py` correctly contains `EXPECTED_COUNT = 57` after migration 58.
-- Classification: pre-existing static assertion mismatch; not a runtime terminal-latch failure, not introduced by the documentation imports, and intentionally not fixed in Task 0.
-- `git diff --exit-code 64fe936277b973b985843e74b0bf8a3ad88d4245 -- tests/test_terminal_kill_latch_schema.py tests/test_init_file_count.py` returned zero, confirming both relevant files have no diff from the exact base.
+- Final post-hotfix Phase 1 release lane passed against `56e44336c6a9553c887bc27ec0135c19ad4b98ec`: manager/SDK/schema `264 passed`; reuse `2 passed, 44 deselected`; identity/terminal safety `309 passed, 1 intentional documented deselection`; Strategies safety `84 passed`; vendored core `194 passed`; Playwright `19 passed`. Evidence: `/tmp/ntv3-phase1-postdeploy-evidence/phase1/2026-10-27T20-33-29Z-56e44336c6a9.md`.
+- Immediate post-deployment smoke passed `8/8` on the configured manager port.
+- Full security audit reported `15 pass, 4 warn, 1 known pre-existing false-positive fail` because the unchanged audit script recognizes only one of two intentional Docker socket proxies.
+- The operator explicitly waived soak. That does not waive focused tests, exact reconciliation, UI screenshot-chain verification, or any separate signed-read/reset authorization.
 
-## Operator-Only Gates and Known Gaps
+## Operator-Only Gates
 
-- Signed read-only Binance comparison requires separate operator approval.
-- Complete income pagination from the approved epoch cutoff, a full funding interval or 24-hour soak (whichever is longer), restart/deduplication evidence, and revision-labelled images remain pending.
-- Deployment, any restart/reset, and any production `observe -> display` transition require explicit operator approval after code review.
-- Strategy allocation percentages are a later-phase business input and are not required or requested in Phase 1.
+- Signed Binance reads, including reset preview sources, require separate explicit approval; development uses mocks/fixtures.
+- A real demo or production reset requires separate explicit approval while flat/orderless.
+- Phase 2 deployment or `ACCOUNTING_LEDGER_MODE=active` requires a later explicit deployment decision after review-ready evidence.
+- No Phase 2 work may restart running strategies, change allocation/sizing/orders, or alter Binance margin/leverage.
 
 ## Immediate Next Step
 
-- Next action: Task 1 establishes the dedicated accounting release lane using red -> green -> focused regression -> commit, without expanding Phase 1 scope.
-- Owner: Phase 1 implementation controller and its sequential task/review agents
+- Complete Task 0 baseline evidence and commit this startup record, then begin Task 2.1 with a failing revision-012 contract test.
