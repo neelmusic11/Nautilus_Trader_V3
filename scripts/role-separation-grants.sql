@@ -79,6 +79,10 @@ GRANT UPDATE ON metadata TO relay_rw;
 -- reads gate auto-remediation, INSERT establishes the first latch, and UPDATE
 -- advances its versioned state. DELETE remains deliberately unavailable.
 GRANT SELECT, INSERT, UPDATE ON strategy_terminal_kill_latch TO relay_rw;
+-- Restart baseline evidence follows the same direct state-machine pattern:
+-- relay creates the UUID-keyed event and advances lifecycle state; DELETE is
+-- reserved for the guarded migration rollback path and is not granted here.
+GRANT SELECT, INSERT, UPDATE ON strategy_restart_drawdown_events TO relay_rw;
 -- BIGSERIAL id sequences for the four INSERT tables (relay_state has a TEXT PK).
 GRANT USAGE ON SEQUENCE
   nui_commands_id_seq, nui_audit_log_id_seq, notification_events_id_seq, events_id_seq
