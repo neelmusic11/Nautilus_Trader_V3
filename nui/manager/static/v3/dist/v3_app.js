@@ -586,11 +586,15 @@ function MarketTickerBillboard() {
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
   const cap = NTStore.capitalSummary || {};
-  const capNum = (k) => Number(cap[k]) || 0;
-  const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
-  const real = capNum("realized_pnl") || NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
-  const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
-  const netPnl = capNum("net_pnl") || real + unreal;
+  const capNum = (k) => cap[k] != null && Number.isFinite(Number(cap[k])) ? Number(cap[k]) : null;
+  const capUnreal = capNum("unrealized_pnl");
+  const capReal = capNum("realized_pnl");
+  const capPnl7d = capNum("pnl_7d");
+  const capNet = capNum("net_pnl");
+  const unreal = capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
+  const real = capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
+  const pnl7d = capPnl7d != null ? capPnl7d : agg.aggPnl7d;
+  const netPnl = capNet != null ? capNet : real + unreal;
   const coverage = cap.coverage || {};
   const closedTotal = Number(coverage.closed_total) || 0;
   const closedVerified = Number(coverage.closed_verified) || 0;
@@ -605,7 +609,8 @@ function AggKpi({ compact = false }) {
   // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
-  const allocatedCapital = capNum("allocated_capital") || NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0);
+  const capAllocated = capNum("allocated_capital");
+  const allocatedCapital = capAllocated != null ? capAllocated : NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0);
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -617,38 +622,30 @@ function AggKpi({ compact = false }) {
     const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
-  let allocUsed = capNum("capital_deployed");
-  let allocFree = capNum("capital_available");
-  if (!allocUsed && !allocFree) {
+  const capUsed = capNum("capital_deployed");
+  const capFree = capNum("capital_available");
+  let legacyUsed = 0,legacyFree = 0;
+  if (capUsed == null || capFree == null) {
     NTStore.strategies.forEach((s) => {
       const slice = s.initEquity || 0;
       const used = usedByStrat[s.code] || 0;
-      allocUsed += used;
-      allocFree += Math.max(0, slice - used);
+      legacyUsed += used;
+      legacyFree += Math.max(0, slice - used);
     });
   }
-  // Wallet truth deduplicated by account_source — kept as a sub-line for
-  // per-account margin ratio context (futures uses leveraged margin so
-  // wallet's "used" is far smaller than position notional).
-  const walletSeen = {};
-  let walletTotal = 0,walletFree = 0,walletUsed = 0;
-  Object.keys(NTData && NTData._accountState && NTData._accountState.strategies || {}).forEach((sid) => {
-    const a = NTData._accountState.strategies[sid] || {};
-    const src = String(a.account_type || "") + "|" + String(a.account_source || a.source || "");
-    if (walletSeen[src]) return;
-    walletSeen[src] = 1;
-    walletTotal += Number(a.balance_total) || 0;
-    walletFree += Number(a.balance_free) || 0;
-    walletUsed += Number(a.margin_used) || 0;
-  });
-  const marginRatio = walletTotal > 0 ? walletUsed / walletTotal : 0;
-  const mrPct = marginRatio * 100;
-  const mrTone = mrPct > 50 ? "var(--neg)" : mrPct > 25 ? "var(--warn)" : "var(--text)";
-  const walletTip = walletTotal > 0 ?
-  `Binance futures wallet (deduped by account): total ${$fmt.usd(walletTotal, 0)} · free ${$fmt.usd(walletFree, 0)} · used ${$fmt.usd(walletUsed, 0)}` :
-  "Wallet truth not yet published — waiting on first heartbeat";
+  const allocUsed = capUsed != null ? capUsed : legacyUsed;
+  const allocFree = capFree != null ? capFree : legacyFree;
+  // Canonical venue values remain decimal strings. Do not derive a ratio via
+  // IEEE-754; surface the exact signed margin balance instead.
+  const account = NTStore.account || {};
+  const walletAvailable = account.displayAuthoritative === true;
+  const marginBalance = walletAvailable ? account.marginBalance : null;
+  const marginTone = marginBalance != null && NTDecimal.isNegative(marginBalance) ? "var(--neg)" : "var(--text)";
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
   React.createElement(MarketTickerBillboard, null), /*#__PURE__*/
+  React.createElement("div", { className: "dim", style: { border: "1px solid var(--line)", borderBottom: "none", background: "var(--bg-2)", padding: "5px 10px", fontSize: 10 } }, "Strategy capital and PnL cards below are a legacy journal estimate \u2014 not account authority. Binance account truth is shown in Logs & Reports \u2192 Account."
+
+  ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), style: { gridTemplateColumns: "repeat(7, minmax(118px, 1fr))", overflowX: "auto" }, "aria-live": "polite", "aria-atomic": "false" },
 
 
@@ -679,11 +676,7 @@ function AggKpi({ compact = false }) {
   React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
   React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, coverageText, " \xB7 ", unknownText)), /*#__PURE__*/
   React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
-
-
-
-
-  React.createElement("div", { className: "kpi", title: "Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Venue margin"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: mrTone } }, walletTotal > 0 ? mrPct.toFixed(1) + "%" : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletTotal > 0 ? "futures wallet · liquidation >80%" : "awaiting wallet snapshot"))
+  React.createElement("div", { className: "kpi", title: "Exact Binance-authoritative total margin balance. For the full signed venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Margin balance"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: marginTone } }, walletAvailable ? NTDecimal.usd(marginBalance, 2) : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletAvailable ? "authoritative signed account value" : "authoritative wallet unavailable"))
   )
   );
 

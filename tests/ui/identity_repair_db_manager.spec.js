@@ -105,10 +105,10 @@ test.beforeAll(async () => {
   base = `http://127.0.0.1:${port}`;
   server = spawn(
     "python3",
-    [path.join(repo, "tests/ui/identity_repair_db_fixture_server.py"), String(port)],
+    [path.join(repo, "tests/ui/manager_db_fixture_server.py"), String(port)],
     {
       cwd: repo,
-      env: {...process.env, IR_UI_FIXTURE_TOKEN: fixtureToken},
+      env: {...process.env, MANAGER_UI_FIXTURE_TOKEN: fixtureToken},
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -195,6 +195,8 @@ test("restricted manager role reviews and queues exact versioned intent", async 
       command_count: 1,
       command_status: "pending",
       command_lifecycle: "queued",
+      accounting_role: "accounting_manager",
+      accounting_snapshot_select: true,
     });
   } catch (error) {
     await shot(page, "error_restricted_role_operator_flow");

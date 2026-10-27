@@ -41,6 +41,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
 
 from formatter import mode_badge
 
@@ -724,6 +725,7 @@ class BotHandler:
         open_pos   = await loop.run_in_executor(None, _get_open_positions)
         pnl_stmt   = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
         equity_map = await loop.run_in_executor(None, _q.get_nui_equity)
+        account = await loop.run_in_executor(None, _q.get_accounting_account_summary)
         # NT-AUDIT-P1-002 — degraded-mode marker; best-effort, never blocks /status.
         try:
             health = await loop.run_in_executor(None, _q.get_subsystem_health)
@@ -737,7 +739,30 @@ class BotHandler:
         # Build lookup by strategy_id
         state_map = {s["id"]: s for s in states}
 
+        account_status = str(account.get("status") or "missing").upper()
+        source = _html.escape(str(account.get("source") or "unknown"))
+        epoch = account.get("epoch") or {}
+        epoch_id = _html.escape(str(epoch.get("id") or "none"))
+        source_time = _html.escape(str(account.get("source_event_time") or "unknown"))
+        fetched_at = _html.escape(str(account.get("fetched_at") or "unknown"))
         lines = ["<b>Strategy Overview</b>\n"]
+        if account.get("display_authoritative"):
+            lines.append(
+                f"<b>Binance account [{account_status}]</b> · "
+                f"Wallet {_fmt_usdt(account.get('wallet_balance'))} · "
+                f"Available {_fmt_usdt(account.get('available_balance'))} · "
+                f"Realized {_fmt_usdt(account.get('realized_pnl'))} · "
+                f"uPnL {_fmt_usdt(account.get('unrealized_pnl'))}\n"
+                f"<i>source {source} · epoch {epoch_id} · event {source_time} · "
+                f"fetched {fetched_at}</i>\n"
+            )
+        else:
+            lines.append(
+                f"<b>Binance account [{account_status}]</b> · no authoritative "
+                f"headline ({_html.escape(str(account.get('accounting_mode') or 'off'))} mode)\n"
+                f"<i>source {source} · epoch {epoch_id} · event {source_time} · "
+                f"fetched {fetched_at}</i>\n"
+            )
         if health and not health.get("ok", True):
             bad = [
                 f"{name.upper()} ({sub.get('reason') or 'degraded'})"
@@ -803,10 +828,11 @@ class BotHandler:
         if total_unknown_open or total_unknown_closed:
             gap = f" · Unknown: {total_unknown_open} open/{total_unknown_closed} closed"
         lines.append(
-            f"\n<b>Portfolio</b>: {total_pos} positions ·  "
+            f"\n<b>Legacy strategy diagnostics</b>: {total_pos} positions ·  "
             f"Realized: {_fmt_usdt(total_realized)}  · uPnL: {_fmt_usdt(total_upnl)}  "
             f"· Known net: {_fmt_usdt(total_net)}  · Equity: ${total_equity:,.0f}{gap}"
         )
+        lines.append("<i>legacy journal estimate — not account authority</i>")
         lines.append("\n<i>Use /details &lt;name&gt; for drill-down · /expert for containers</i>")
 
         self._send(chat_id, "\n".join(lines))
@@ -2265,11 +2291,11 @@ def _fmt_uptime(hours: float) -> str:
         return f"{hours:.0f}h"
     return f"{hours/24:.0f}d {hours%24:.0f}h"
 
-def _fmt_usdt(value: float) -> str:
+def _fmt_usdt(value) -> str:
     try:
-        v = float(value)
-    except Exception:
-        v = 0.0
+        v = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        v = Decimal("0")
     return f"${v:+,.2f}"
 
 

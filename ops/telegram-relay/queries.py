@@ -33,6 +33,7 @@ import re
 import socket
 import time
 from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -137,6 +138,237 @@ def trusted_pg_transaction(
     """Public transaction boundary for cross-module trusted ops workflows."""
     with _pg(connect_timeout, statement_timeout_ms) as conn:
         yield conn
+
+
+_ACCOUNT_FRESH_AFTER_S = 30.0
+
+
+def _decimal_string(value) -> str | None:
+    if value is None:
+        return None
+    try:
+        return format(Decimal(value), ".18f")
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _utc_iso(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=datetime.timezone.utc)
+        return value.astimezone(datetime.timezone.utc).isoformat()
+    return str(value)
+
+
+def _build_accounting_account_model(
+    row,
+    *,
+    now: datetime.datetime | None = None,
+    accounting_mode: str,
+) -> dict:
+    """Relay-local mirror of the manager model; image topology forbids import."""
+    data = dict(row or {})
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    fetched_at = data.get("fetched_at")
+    age_s = None
+    if isinstance(fetched_at, datetime.datetime):
+        fetched = fetched_at
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=datetime.timezone.utc)
+        age_s = max(
+            0.0,
+            (now - fetched.astimezone(datetime.timezone.utc)).total_seconds(),
+        )
+
+    stored_state = str(data.get("freshness_state") or "MISSING").upper()
+    pool_mode = str(data.get("pool_account_mode") or "").upper()
+    snapshot_mode = str(data.get("snapshot_account_mode") or "").upper()
+    pool_kind = str(data.get("pool_kind") or "").upper()
+    pool_asset = str(data.get("asset") or "").upper()
+    snapshot_asset = str(data.get("snapshot_asset") or "").upper()
+    pool_state = str(data.get("eligibility_state") or "").upper()
+    epoch_state = str(data.get("epoch_state") or "").upper()
+    has_pool = data.get("pool_id") is not None
+    has_epoch = data.get("epoch_id") is not None
+    has_snapshot = data.get("snapshot_id") is not None
+    required_amounts_present = all(
+        data.get(field) is not None
+        for field in (
+            "wallet_balance",
+            "total_margin_balance",
+            "total_unrealized_profit",
+            "available_balance",
+        )
+    )
+    invalid_evidence = (
+        pool_state == "INELIGIBLE"
+        or pool_kind != "FUTURES"
+        or pool_asset != "USDT"
+        or pool_mode != "SINGLE_ASSET"
+        or (
+            has_snapshot
+            and (
+                stored_state == "INVALID_MODE"
+                or snapshot_asset != "USDT"
+                or snapshot_mode != "SINGLE_ASSET"
+            )
+        )
+    )
+    stale_evidence = pool_state == "STALE" or (
+        has_snapshot
+        and (
+            stored_state == "STALE"
+            or (
+                stored_state == "FRESH"
+                and (age_s is None or age_s > _ACCOUNT_FRESH_AFTER_S)
+            )
+        )
+    )
+
+    if not has_pool:
+        status = "missing"
+    elif invalid_evidence:
+        status = "invalid_mode"
+    elif stale_evidence:
+        status = "stale"
+    elif not has_epoch:
+        status = "reconstructing"
+    elif not has_snapshot or stored_state == "MISSING" or not required_amounts_present:
+        status = "missing"
+    elif (
+        pool_state == "RECONSTRUCTING"
+        or epoch_state in {"PREPARING", "RECONSTRUCTING"}
+        or stored_state == "RECONSTRUCTING"
+    ):
+        status = "reconstructing"
+    elif (
+        epoch_state == "BLOCKED"
+        or stored_state != "FRESH"
+        or age_s is None
+        or age_s > _ACCOUNT_FRESH_AFTER_S
+        or pool_state != "ELIGIBLE"
+        or epoch_state != "ACTIVE"
+    ):
+        status = "stale"
+    else:
+        status = "fresh"
+
+    return {
+        "pool": ({
+            "id": str(data.get("pool_id")),
+            "key": data.get("pool_key"),
+            "kind": data.get("pool_kind"),
+            "venue": data.get("venue"),
+            "asset": data.get("asset"),
+            "eligibility_state": data.get("eligibility_state"),
+            "ineligibility_reason": data.get("ineligibility_reason"),
+        } if data.get("pool_id") is not None else None),
+        "source": "binance_futures_signed_account",
+        "epoch": ({
+            "id": str(data.get("epoch_id")),
+            "state": data.get("epoch_state"),
+            "cutoff_at": _utc_iso(data.get("cutoff_at")),
+            "is_reconstructed": bool(data.get("is_reconstructed")),
+            "reconstruction_method": data.get("reconstruction_method"),
+        } if data.get("epoch_id") is not None else None),
+        "status": status,
+        "freshness": {
+            "state": status,
+            "age_s": age_s,
+            "fresh_after_s": _ACCOUNT_FRESH_AFTER_S,
+        },
+        "wallet_balance": _decimal_string(data.get("wallet_balance")),
+        "margin_balance": _decimal_string(data.get("total_margin_balance")),
+        "available_balance": _decimal_string(data.get("available_balance")),
+        "realized_pnl": (
+            _decimal_string(data.get("realized_pnl")) if status == "fresh" else None
+        ),
+        "unrealized_pnl": _decimal_string(data.get("total_unrealized_profit")),
+        "source_event_time": _utc_iso(data.get("source_event_time")),
+        "fetched_at": _utc_iso(fetched_at),
+        "reconstruction": {
+            "state": data.get("epoch_state") or (
+                "RECONSTRUCTING" if status == "reconstructing" else None
+            ),
+            "is_reconstructed": bool(data.get("is_reconstructed")),
+            "method": data.get("reconstruction_method"),
+        },
+        "accounting_mode": accounting_mode,
+        "display_authoritative": accounting_mode == "display" and status == "fresh",
+    }
+
+
+def _read_accounting_account_model(
+    cur,
+    *,
+    now: datetime.datetime | None = None,
+    accounting_mode: str,
+) -> dict:
+    cur.execute(
+        """
+        SELECT
+            pool.id::text AS pool_id, pool.pool_key, pool.pool_kind,
+            pool.venue, pool.asset, pool.account_mode AS pool_account_mode,
+            pool.eligibility_state, pool.ineligibility_reason,
+            epoch.id::text AS epoch_id, epoch.state AS epoch_state,
+            epoch.cutoff_at, epoch.is_reconstructed,
+            epoch.reconstruction_method,
+            snapshot.id AS snapshot_id, snapshot.source_endpoint,
+            snapshot.source_event_time, snapshot.fetched_at,
+            snapshot.account_mode AS snapshot_account_mode,
+            snapshot.asset AS snapshot_asset,
+            snapshot.position_mode, snapshot.freshness_state,
+            snapshot.wallet_balance, snapshot.total_margin_balance,
+            snapshot.available_balance, snapshot.total_unrealized_profit,
+            income.realized_pnl
+        FROM public.accounting_pools AS pool
+        LEFT JOIN LATERAL (
+            SELECT epoch.* FROM public.accounting_epochs AS epoch
+             WHERE epoch.pool_id = pool.id AND epoch.state <> 'CLOSED'
+             ORDER BY epoch.created_at DESC LIMIT 1
+        ) AS epoch ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT snapshot.* FROM public.venue_account_snapshots AS snapshot
+             WHERE snapshot.pool_id = pool.id
+               AND snapshot.epoch_id IS NOT DISTINCT FROM epoch.id
+             ORDER BY snapshot.fetched_at DESC, snapshot.id DESC LIMIT 1
+        ) AS snapshot ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT COALESCE(SUM(event.amount), 0) AS realized_pnl
+              FROM public.venue_account_events AS event
+             WHERE event.pool_id = pool.id
+               AND event.epoch_id = epoch.id
+               AND epoch.state = 'ACTIVE'
+               AND event.event_time >= epoch.cutoff_at
+               AND event.asset = pool.asset
+               AND event.event_type IN (%s, %s, %s)
+        ) AS income ON TRUE
+        WHERE pool.pool_kind = 'FUTURES' AND pool.asset = 'USDT'
+        ORDER BY pool.updated_at DESC LIMIT 1
+        """,
+        ("REALIZED_PNL", "FUNDING_FEE", "COMMISSION"),
+    )
+    return _build_accounting_account_model(
+        cur.fetchone(), now=now, accounting_mode=accounting_mode
+    )
+
+
+def get_accounting_account_summary(**_legacy) -> dict:
+    """Return the same Binance account read model used by the manager UI."""
+    mode = str(os.environ.get("ACCOUNTING_MODE", "off")).strip().lower()
+    if mode not in {"off", "observe", "display"}:
+        mode = "off"
+    try:
+        with _pg() as conn:
+            with _dict_cursor(conn) as cur:
+                return _read_accounting_account_model(cur, accounting_mode=mode)
+    except Exception as exc:
+        log.warning("[queries] accounting account summary read failed: %s", exc)
+        return _build_accounting_account_model(None, accounting_mode=mode)
 
 
 # ── Strategy name resolution (cached) ────────────────────────────────────────

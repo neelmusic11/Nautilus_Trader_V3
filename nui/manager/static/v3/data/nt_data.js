@@ -83,7 +83,11 @@ window.NTStore = {
   // ── Account ───────────────────────────────────────────────────────────
   account: {
     asOf: 0, total: 0, free: 0, used: 0, marginRatio: 0,
-    balances: [], transfers: [],
+    balances: [], transfers: [], status: "missing", freshness: null,
+    source: null, epoch: null, marginBalance: null,
+    realizedPnl: null, unrealizedPnl: null,
+    sourceEventTime: null, fetchedAt: null, displayAuthoritative: false,
+    authorityLabel: "legacy journal estimate — not account authority",
   },
 
   // ── Risk engine ───────────────────────────────────────────────────────
@@ -259,6 +263,69 @@ window.NTStore = {
       escalate: "If anomaly persists across multiple symbols, suspect exchange issue; freeze entries." },
   ],
 };
+
+// Exact fixed-point helpers for Binance-authoritative decimal strings. These
+// never pass account money through IEEE-754; rounding happens only at the
+// requested display precision.
+window.NTDecimal = (function () {
+  function parse(value) {
+    if (value == null) return null;
+    var raw = String(value).trim();
+    var match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(raw);
+    if (!match) return null;
+    return {
+      raw: raw,
+      negative: match[1] === "-",
+      whole: match[2],
+      fraction: match[3] || "",
+    };
+  }
+
+  function rounded(value, dp) {
+    var parsed = parse(value);
+    if (!parsed) return null;
+    var kept = parsed.fraction.slice(0, dp).padEnd(dp, "0");
+    var digits = (parsed.whole + kept).replace(/^0+(?=\d)/, "") || "0";
+    var scaled = BigInt(digits);
+    if ((parsed.fraction.charAt(dp) || "0") >= "5") scaled += 1n;
+    var divisor = 10n ** BigInt(dp);
+    var whole = dp ? (scaled / divisor).toString() : scaled.toString();
+    var fraction = dp ? (scaled % divisor).toString().padStart(dp, "0") : "";
+    return {
+      negative: parsed.negative && scaled !== 0n,
+      whole: whole,
+      fraction: fraction,
+    };
+  }
+
+  function grouped(whole) {
+    return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function number(value, dp) {
+    var valueParts = rounded(value, dp);
+    if (!valueParts) return "—";
+    return (valueParts.negative ? "-" : "") + grouped(valueParts.whole)
+      + (dp ? "." + valueParts.fraction : "");
+  }
+
+  return {
+    string: function (value) {
+      var parsed = parse(value);
+      return parsed ? parsed.raw : null;
+    },
+    isNegative: function (value) {
+      var parsed = parse(value);
+      return !!(parsed && parsed.negative && /[1-9]/.test(parsed.whole + parsed.fraction));
+    },
+    number: number,
+    usd: function (value, dp) {
+      var rendered = number(value, dp);
+      if (rendered === "—") return rendered;
+      return rendered.charAt(0) === "-" ? "-$" + rendered.slice(1) : "$" + rendered;
+    },
+  };
+})();
 
 (function () {
   "use strict";
@@ -892,6 +959,34 @@ window.NTStore = {
     //     { strategies: { sid: { balance_total, balance_free, asset_balances: {USDT:0, BTC:0,...} } } }
     //   SSE shape (NT AccountState event):
     //     { balances: [{asset, total, free, used}], margins: [] }
+    if (resp && resp.display_authoritative === true) {
+      // Presence checks are deliberate: a valid authoritative zero must stay
+      // zero and must never truthiness-fallback to a legacy runner sum.
+      var wallet = NTDecimal.string(resp.wallet_balance);
+      var margin = NTDecimal.string(resp.margin_balance);
+      var available = NTDecimal.string(resp.available_balance);
+      return {
+        asOf: resp.fetched_at ? Date.parse(resp.fetched_at) : Date.now(),
+        total: wallet,
+        free: available,
+        used: null,
+        marginBalance: margin,
+        marginRatio: null,
+        balances: wallet != null ? [{asset: "USDT", total: wallet, free: available, used: null, usd: wallet}] : [],
+        transfers: [],
+        status: String(resp.status || "missing"),
+        freshness: resp.freshness || null,
+        source: resp.source || null,
+        epoch: resp.epoch || null,
+        realizedPnl: NTDecimal.string(resp.realized_pnl),
+        unrealizedPnl: NTDecimal.string(resp.unrealized_pnl),
+        sourceEventTime: resp.source_event_time || null,
+        fetchedAt: resp.fetched_at || null,
+        displayAuthoritative: true,
+        authorityLabel: "Binance signed account observation",
+      };
+    }
+
     var total = 0, free = 0;
     var pollUsed = null;
     var assetMap = {};   // asset → {total, free, used, usd}
@@ -955,6 +1050,17 @@ window.NTStore = {
       marginRatio: total > 0 ? (used / total) : 0,
       balances:    balances,
       transfers:   [],
+      status:       String((resp && resp.status) || "missing"),
+      freshness:    (resp && resp.freshness) || null,
+      source:       (resp && resp.source) || null,
+      epoch:        (resp && resp.epoch) || null,
+      marginBalance:null,
+      realizedPnl:  null,
+      unrealizedPnl:null,
+      sourceEventTime: (resp && resp.source_event_time) || null,
+      fetchedAt:    (resp && resp.fetched_at) || null,
+      displayAuthoritative: false,
+      authorityLabel: "legacy journal estimate — not account authority",
     };
   }
 
@@ -1163,6 +1269,7 @@ window.NTStore = {
     _quotes:        {quotes: []},
     _marketTicker:  {tickers: []},
     _accountState:  {strategies: {}},
+    _runnerAccountState: null,
     _sysinfo:       {},
     _systemStats:   {},   // /api/v1/admin/system-stats
     _dbStats:       {},   // /api/v1/admin/db-stats
@@ -1252,6 +1359,16 @@ window.NTStore = {
     toast: _toast,
     apiFetch: apiFetch,
     forceUpdate: function () { if (window._ntForceUpdate) window._ntForceUpdate(); },
+
+    refreshAccountState: function () {
+      return apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
+        .then(function (d) {
+          NTData._accountState = d;
+          window.NTStore.account = _transformAccount(d);
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return d;
+        });
+    },
 
     // Strategy lifecycle
     startStrategy: function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/start",  {method: "POST"}).then(_afterCmd(sid, "start")); },
@@ -2076,8 +2193,7 @@ window.NTStore = {
         })
         .catch(function (e) { console.warn("[NTData] notif/feed:", e.message); }),
 
-      apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
-        .then(function (d) { NTData._accountState = d; window.NTStore.account = _transformAccount(d); })
+      NTBus.refreshAccountState()
         .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
 
       apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
@@ -2941,8 +3057,10 @@ window.NTStore = {
     _sseSource.addEventListener("account_state", function (e) {
       try {
         var d = JSON.parse(e.data);
-        NTData._accountState = d;
-        window.NTStore.account = _transformAccount(d);
+        // Runner AccountState remains diagnostic and can never replace the
+        // canonical state/provenance, including stale or non-display states.
+        NTData._runnerAccountState = d;
+        NTBus.refreshAccountState().catch(function () {});
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });

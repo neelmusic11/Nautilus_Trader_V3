@@ -1201,26 +1201,53 @@
   // ===== Account report (balances) =====
   function AccountReport(){
     const a = NTStore.account;
+    const authoritative = a.displayAuthoritative === true;
+    const state = String(a.status || "missing");
+    const states = {
+      fresh: {label:"FRESH", tone:"pos", detail:"Binance signed account observation"},
+      stale: {label:"STALE", tone:"warn", detail:"Last observation exceeded the freshness limit"},
+      reconstructing: {label:"RECONSTRUCTING", tone:"warn", detail:"Active epoch is rebuilding from venue evidence"},
+      missing: {label:"MISSING", tone:"neg", detail:"No signed account observation is available"},
+      invalid_mode: {label:"INVALID MODE", tone:"neg", detail:"Futures Single-Asset Mode could not be proven"},
+    };
+    const stateView = states[state] || states.missing;
+    const money = v => v != null ? NTDecimal.usd(v, 2) : "—";
+    const negative = v => v != null && NTDecimal.isNegative(v);
+    const epoch = a.epoch || {};
     return (<>
+      <div data-testid="account-authority-state" style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"10px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",gap:16,alignItems:"center"}}>
+        <div>
+          <span className={"chip "+stateView.tone} style={{marginRight:8}}>{stateView.label}</span>
+          <b>Binance Futures USDT account</b>
+          <div className="dim" style={{fontSize:11,marginTop:4}}>{stateView.detail}</div>
+        </div>
+        <div className="mono dim" style={{fontSize:10,textAlign:"right"}}>
+          <div>source {a.source || "binance_futures_signed_account"}</div>
+          <div>epoch {epoch.id || "none"} · event {a.sourceEventTime ? $fmt.ago(Date.parse(a.sourceEventTime)) : "unknown"} · fetched {a.fetchedAt ? $fmt.ago(Date.parse(a.fetchedAt)) : "unknown"}</div>
+        </div>
+      </div>
       <div className="hl-grid">
-        <div className="hl-cell"><div className="h-l">Total equity</div><div className="h-v">{$fmt.usd(a.total,0)}</div><div className="h-s">as of {$fmt.ago(a.asOf)}</div></div>
-        <div className="hl-cell"><div className="h-l">Free</div><div className="h-v">{$fmt.usd(a.free,0)}</div><div className="h-s">{a.total>0?((a.free/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
-        <div className="hl-cell"><div className="h-l">Used / held</div><div className="h-v">{$fmt.usd(a.used,0)}</div><div className="h-s">{a.total>0?((a.used/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
-        <div className="hl-cell"><div className="h-l">Margin ratio</div><div className="h-v" style={{color: a.marginRatio>0.5?"var(--warn)":"var(--text)"}}>{(a.marginRatio*100).toFixed(1)}%</div><div className="h-s">healthy &lt; 50%</div></div>
+        <div className="hl-cell" data-testid="account-wallet-balance"><div className="h-l">Wallet balance</div><div className="h-v">{authoritative ? money(a.total) : "—"}</div><div className="h-s">{authoritative && a.asOf ? "as of "+$fmt.ago(a.asOf) : stateView.label.toLowerCase()}</div></div>
+        <div className="hl-cell"><div className="h-l">Available</div><div className="h-v">{authoritative ? money(a.free) : "—"}</div><div className="h-s">{authoritative ? "signed account value" : "authoritative value unavailable"}</div></div>
+        <div className="hl-cell"><div className="h-l">Realized · active epoch</div><div className="h-v" style={{color:authoritative && negative(a.realizedPnl)?"var(--neg)":"var(--text)"}}>{authoritative ? money(a.realizedPnl) : "—"}</div><div className="h-s">realized PnL + funding + commission</div></div>
+        <div className="hl-cell"><div className="h-l">Unrealized</div><div className="h-v" style={{color:authoritative && negative(a.unrealizedPnl)?"var(--neg)":"var(--text)"}}>{authoritative ? money(a.unrealizedPnl) : "—"}</div><div className="h-s">fresh signed observation only</div></div>
       </div>
 
-      <div className="sect">Asset balances</div>
+      <div className="sect">{authoritative ? "Authoritative asset balance" : "Diagnostic comparison"}</div>
       <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
+        {!authoritative && <div className="dim" style={{padding:"10px 14px",borderBottom:"1px solid var(--line)",fontSize:11}}>
+          legacy journal estimate — not account authority
+        </div>}
         <table className="row-tbl">
           <thead><tr><th>Asset</th><th className="r">Total</th><th className="r">Free</th><th className="r">Used</th><th className="r">USD value</th></tr></thead>
           <tbody>
             {a.balances.map((b,i)=>(
               <tr key={i}>
                 <td className="mono" style={{fontWeight:600}}>{b.asset}</td>
-                <td className="r mono">{b.total.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
-                <td className="r mono">{b.free.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
-                <td className="r mono">{b.used.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
-                <td className="r mono">{b.usd!=null ? $fmt.usd(b.usd,0) : $fmt.usd(b.total,0)}</td>
+                <td className="r mono">{b.total != null ? NTDecimal.number(b.total,4) : "—"}</td>
+                <td className="r mono">{b.free != null ? NTDecimal.number(b.free,4) : "—"}</td>
+                <td className="r mono">{b.used != null ? NTDecimal.number(b.used,4) : "—"}</td>
+                <td className="r mono">{NTDecimal.usd(b.usd != null ? b.usd : b.total,0)}</td>
               </tr>
             ))}
           </tbody>

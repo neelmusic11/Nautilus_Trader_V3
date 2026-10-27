@@ -1,0 +1,509 @@
+"""Disposable PostgreSQL-backed manager/UI release-gate fixture.
+
+This shared test-only server boots a uniquely named fresh-initdb container,
+applies Alembic to head, provisions restricted manager roles, and serves both
+accounting and identity-repair routes. It never connects to a deployed database.
+"""
+
+from __future__ import annotations
+
+import os
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+import types
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[2]
+INIT_DIR = ROOT / "postgres" / "init"
+CONTAINER = f"nt-manager-ui-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+POSTGRES_PASSWORD = "identity-repair-manager-ui-gate"
+MANAGER_PASSWORD = "identity-repair-manager-role-gate"
+ACCOUNTING_PASSWORD = "accounting-manager-role-gate"
+DB_NAME = "nt_trading"
+DB_USER = "nt_trading_ops"
+IMAGE = os.environ.get("NT_V3_PG_IMAGE", "nt-v3-postgres:16-pgbr")
+FIXTURE_TOKEN = os.environ.get(
+    "MANAGER_UI_FIXTURE_TOKEN", os.environ.get("IR_UI_FIXTURE_TOKEN", "")
+)
+if not FIXTURE_TOKEN or FIXTURE_TOKEN.strip() != FIXTURE_TOKEN:
+    raise RuntimeError("MANAGER_UI_FIXTURE_TOKEN must be a nonempty exact string")
+
+os.environ.setdefault("NAUTILUS_UI_PASSWORD", "db-gate-password")
+os.environ.setdefault("NAUTILUS_UI_SECRET", "identity-repair-db-ui-gate-secret")
+os.environ.setdefault("ACCOUNTING_MODE", "display")
+sys.path.insert(0, str(ROOT))
+
+# A third-party regular ``tests`` package can otherwise shadow this repository's
+# namespace package under some Python installations.
+tests_package = types.ModuleType("tests")
+tests_package.__path__ = [str(ROOT / "tests")]
+sys.modules["tests"] = tests_package
+
+import psycopg2  # noqa: E402
+import uvicorn  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, Response  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from nui.manager.identity_repair import IdentityRepairManagerTransport  # noqa: E402
+from nui.manager import manager as manager_module  # noqa: E402
+from nui.manager.routers.auth import router as auth_router  # noqa: E402
+from nui.manager.routers import diagnostics as diagnostics_router  # noqa: E402
+from nui.manager.routers import identity_repairs as identity_router  # noqa: E402
+from nui.manager.routers import reports as reports_router  # noqa: E402
+from nui.manager.ui_assets import _get_dashboard_html  # noqa: E402
+from nui.sdk.identity_repair_observation import (  # noqa: E402
+    record_identity_repair_observation,
+)
+from tests.test_reconciliation_identity_repair_pg import (  # noqa: E402
+    _fresh_observation_request,
+    _insert_live_trade,
+)
+
+
+def _docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _cleanup_container() -> None:
+    _docker("container", "stop", CONTAINER, timeout=30)
+    _docker("container", "rm", "--volumes", CONTAINER, timeout=30)
+
+
+def _upgrade_to_alembic_head(admin_dsn: str) -> None:
+    del admin_dsn  # Migration container shares the throwaway PG network namespace.
+    migration_dsn = (
+        f"postgresql://{DB_USER}:{POSTGRES_PASSWORD}@127.0.0.1:5432/{DB_NAME}"
+    )
+    result = _docker(
+        "run", "--rm", "--network", f"container:{CONTAINER}",
+        "-e", f"TRADING_OPS_DSN={migration_dsn}",
+        "-e", "TRADING_OPS_DSN_FILE=",
+        "-e", "POSTGRES_DSN_FILE=",
+        "-v", f"{ROOT / 'alembic'}:/app/alembic:ro",
+        "--entrypoint", "sh", "nt-v3-manager:latest",
+        "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
+        timeout=180,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "alembic upgrade head failed:\n" + (result.stdout + result.stderr)[-12000:]
+        )
+
+
+def _adapt_identity_command_for_head_schema(admin) -> None:
+    """Keep the pre-existing identity fixture working at migration 005+.
+
+    Frozen init revision 58 writes ``issued_epoch`` (float), while migration
+    005 changes ``nui_commands.issued_at`` to timestamptz. Task 5 does not own
+    either historical artifact, so the disposable fixture adapts only its local
+    function definition after reaching head.
+    """
+    signature = (
+        "public.create_reconciliation_identity_repair_command"
+        "(bigint,bigint,text)"
+    )
+    with admin.cursor() as cursor:
+        cursor.execute("SELECT pg_get_functiondef(%s::regprocedure)", (signature,))
+        definition = cursor.fetchone()[0]
+        needle = "\n        issued_epoch,\n"
+        if definition.count(needle) != 1:
+            raise RuntimeError("identity command fixture function shape changed")
+        cursor.execute(definition.replace(needle, "\n        to_timestamp(issued_epoch),\n"))
+
+
+class _FixturePool:
+    def __init__(self, dsn: str):
+        self.dsn = dsn
+
+    @contextmanager
+    def connection(self):
+        connection = psycopg2.connect(self.dsn, connect_timeout=10)
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+def _insert_accounting_scenario(admin, scenario: str) -> None:
+    if scenario not in {"fresh", "stale", "reconstructing", "missing", "zero", "invalid_mode"}:
+        raise ValueError(f"unsupported accounting scenario: {scenario}")
+    now = datetime.now(timezone.utc)
+    is_reconstructing = scenario == "reconstructing"
+    account_mode = "MULTI_ASSET" if scenario == "invalid_mode" else "SINGLE_ASSET"
+    eligibility = (
+        "INELIGIBLE" if scenario == "invalid_mode"
+        else "RECONSTRUCTING" if is_reconstructing else "ELIGIBLE"
+    )
+    epoch_state = "RECONSTRUCTING" if is_reconstructing else "ACTIVE"
+    freshness = {
+        "stale": "STALE",
+        "reconstructing": "RECONSTRUCTING",
+        "invalid_mode": "INVALID_MODE",
+    }.get(scenario, "FRESH")
+    observed_at = now - timedelta(minutes=2) if scenario == "stale" else now
+    wallet = Decimal("0") if scenario == "zero" else Decimal("421.123456789012345678")
+    margin = Decimal("0") if scenario == "zero" else Decimal("425.987654321098765432")
+    available = Decimal("0") if scenario == "zero" else Decimal("389.250000000000000001")
+    unrealized = Decimal("0") if scenario == "zero" else Decimal("4.500000000000000001")
+    token = uuid.uuid4().hex
+
+    with admin.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO accounting_pools
+                (pool_key, venue, account_fingerprint, pool_kind, asset,
+                 account_mode, position_mode, eligibility_state,
+                 ineligibility_reason, updated_at)
+            VALUES (%s, 'BINANCE', %s, 'FUTURES', 'USDT', %s, 'HEDGE', %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                f"ui-{scenario}-{token}",
+                f"fixture-{token}",
+                account_mode,
+                eligibility,
+                "fixture invalid mode" if scenario == "invalid_mode" else None,
+                now,
+            ),
+        )
+        pool_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            INSERT INTO accounting_epochs
+                (pool_id, state, is_reconstructed, reconstruction_method,
+                 cutoff_at, actor, reason)
+            VALUES (%s, %s, %s, %s, %s, 'ui-fixture', %s)
+            RETURNING id
+            """,
+            (
+                pool_id,
+                epoch_state,
+                is_reconstructing,
+                "VENUE_INCOME_REPLAY" if is_reconstructing else "SIGNED_BASELINE",
+                now - timedelta(days=1),
+                f"{scenario} screenshot flow",
+            ),
+        )
+        epoch_id = cursor.fetchone()[0]
+        if scenario != "missing":
+            cursor.execute(
+                """
+                INSERT INTO venue_account_snapshots
+                    (pool_id, epoch_id, source_endpoint, source_event_time,
+                     fetched_at, coordinator_revision, raw_payload_hash,
+                     account_mode, position_mode, freshness_state, asset,
+                     wallet_balance, total_margin_balance,
+                     total_unrealized_profit, available_balance, raw_payload)
+                VALUES (%s, %s, '/fapi/v2/account', %s, %s, 'ui-fixture', %s,
+                        %s, 'HEDGE', %s, 'USDT', %s, %s, %s, %s, '{}'::jsonb)
+                """,
+                (
+                    pool_id,
+                    epoch_id,
+                    observed_at,
+                    observed_at,
+                    f"snapshot-{token}",
+                    account_mode,
+                    freshness,
+                    wallet,
+                    margin,
+                    unrealized,
+                    available,
+                ),
+            )
+        if scenario not in {"missing", "zero"}:
+            for event_type, amount in (
+                ("REALIZED_PNL", Decimal("-10")),
+                ("FUNDING_FEE", Decimal("1")),
+                ("COMMISSION", Decimal("-0.5")),
+            ):
+                cursor.execute(
+                    """
+                    INSERT INTO venue_account_events
+                        (pool_id, epoch_id, source_endpoint, event_type, asset,
+                         venue_identity, event_time, fetched_at, amount,
+                         raw_payload_hash, raw_payload)
+                    VALUES (%s, %s, '/fapi/v1/income', %s, 'USDT', %s, %s, %s,
+                            %s, %s, '{}'::jsonb)
+                    """,
+                    (
+                        pool_id,
+                        epoch_id,
+                        event_type,
+                        f"{event_type}-{token}",
+                        now,
+                        now,
+                        amount,
+                        f"event-{event_type}-{token}",
+                    ),
+                )
+
+
+def _start_database():
+    run = _docker(
+        "run",
+        "-d",
+        "--name",
+        CONTAINER,
+        "--label",
+        "codex.identity-repair-test=true",
+        "--label",
+        f"codex.identity-repair-test-run={FIXTURE_TOKEN}",
+        "-e",
+        f"POSTGRES_DB={DB_NAME}",
+        "-e",
+        f"POSTGRES_USER={DB_USER}",
+        "-e",
+        f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
+        "-e",
+        "PGDATA=/var/lib/postgresql/data/pgdata",
+        "-p",
+        "127.0.0.1::5432",
+        "-v",
+        f"{INIT_DIR}:/docker-entrypoint-initdb.d:ro",
+        IMAGE,
+        "postgres",
+    )
+    if run.returncode != 0:
+        raise RuntimeError(f"docker run failed: {run.stderr}")
+
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        status = _docker("inspect", "-f", "{{.State.Status}}", CONTAINER)
+        if status.stdout.strip() == "exited":
+            logs = _docker("logs", CONTAINER).stdout
+            raise RuntimeError(f"throwaway PostgreSQL exited:\n{logs[-8000:]}")
+        ready = _docker(
+            "exec",
+            CONTAINER,
+            "pg_isready",
+            "-U",
+            DB_USER,
+            "-d",
+            DB_NAME,
+        )
+        logs = _docker("logs", CONTAINER)
+        if ready.returncode == 0 and "PostgreSQL init process complete" in (
+            logs.stdout + logs.stderr
+        ):
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("throwaway PostgreSQL init timed out")
+
+    port = _docker(
+        "inspect",
+        "-f",
+        '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}',
+        CONTAINER,
+    ).stdout.strip()
+    if not port:
+        raise RuntimeError("throwaway PostgreSQL has no mapped port")
+    admin_dsn = (
+        f"postgresql://{DB_USER}:{POSTGRES_PASSWORD}@127.0.0.1:{port}/{DB_NAME}"
+    )
+    os.environ["TRADING_OPS_DSN"] = admin_dsn
+    admin = psycopg2.connect(admin_dsn, connect_timeout=10)
+    admin.autocommit = True
+
+    _upgrade_to_alembic_head(admin_dsn)
+    _adapt_identity_command_for_head_schema(admin)
+
+    trade_id = _insert_live_trade(
+        admin,
+        current_position_id="journal-observation-1",
+    )
+    observation = psycopg2.connect(admin_dsn, connect_timeout=10)
+    observation.autocommit = False
+    try:
+        with observation.cursor() as cursor:
+            cursor.execute("SET ROLE strategy_user")
+        result = record_identity_repair_observation(
+            observation,
+            _fresh_observation_request(journal_trade_id=trade_id),
+        )
+    finally:
+        observation.close()
+
+    with admin.cursor() as cursor:
+        cursor.execute(
+            "SELECT transition_reconciliation_identity_repair_lifecycle("
+            "%s, 1, 'detected', 'needs_decision', 'test:db-ui-gate')",
+            (result["repair_id"],),
+        )
+        cursor.execute(
+            "ALTER ROLE identity_repair_manager LOGIN PASSWORD %s",
+            (MANAGER_PASSWORD,),
+        )
+        cursor.execute(
+            "ALTER ROLE accounting_manager LOGIN PASSWORD %s",
+            (ACCOUNTING_PASSWORD,),
+        )
+
+    manager_dsn = (
+        "postgresql://identity_repair_manager:"
+        f"{MANAGER_PASSWORD}@127.0.0.1:{port}/{DB_NAME}"
+    )
+    accounting_dsn = (
+        "postgresql://accounting_manager:"
+        f"{ACCOUNTING_PASSWORD}@127.0.0.1:{port}/{DB_NAME}"
+    )
+    return admin, admin_dsn, manager_dsn, accounting_dsn, result["repair_id"]
+
+
+def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, repair_id: int) -> FastAPI:
+    transport = IdentityRepairManagerTransport(dsn_loader=lambda: manager_dsn)
+    identity_router.set_identity_repair_transport_for_tests(transport)
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(ROOT / "nui" / "manager" / "static")),
+        name="static",
+    )
+    app.include_router(auth_router)
+    app.include_router(identity_router.router)
+    app.include_router(diagnostics_router.router)
+    app.include_router(reports_router.router)
+    manager_module._pg_conn = _FixturePool(admin_dsn)
+    manager_module._pg_accounting_conn = _FixturePool(accounting_dsn)
+
+    @app.get("/__fixture/identity")
+    def fixture_identity():
+        return {"fixture_token": FIXTURE_TOKEN}
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard():
+        html = _get_dashboard_html().replace(
+            "https://unpkg.com/react@18.3.1/umd/react.development.js",
+            "/static/vendor/react.development.js",
+        ).replace(
+            "https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js",
+            "/static/vendor/react-dom.development.js",
+        )
+        return HTMLResponse(html)
+
+    @app.get("/__fixture/state")
+    def fixture_state():
+        manager_check = psycopg2.connect(manager_dsn, connect_timeout=10)
+        manager_check.autocommit = True
+        try:
+            with manager_check.cursor() as cursor:
+                cursor.execute(
+                    "SELECT current_user, "
+                    "has_table_privilege(current_user, "
+                    "'reconciliation_identity_repairs', 'SELECT')",
+                )
+                manager_role, direct_table_select = cursor.fetchone()
+        finally:
+            manager_check.close()
+        with admin.cursor() as cursor:
+            cursor.execute(
+                "SELECT auto_enqueue_enabled "
+                "FROM reconciliation_identity_repair_control WHERE singleton",
+            )
+            auto_enqueue = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT count(*), min(status), min(lifecycle_state) "
+                "FROM nui_commands "
+                "WHERE command='rebind_position_identity' "
+                "AND identity_repair_id=%s",
+                (repair_id,),
+            )
+            command_count, status, lifecycle = cursor.fetchone()
+        accounting_check = psycopg2.connect(accounting_dsn, connect_timeout=10)
+        accounting_check.autocommit = True
+        try:
+            with accounting_check.cursor() as cursor:
+                cursor.execute(
+                    "SELECT current_user, has_table_privilege(current_user, "
+                    "'venue_account_snapshots', 'SELECT')",
+                )
+                accounting_role, accounting_snapshot_select = cursor.fetchone()
+        finally:
+            accounting_check.close()
+        return {
+            "manager_role": manager_role,
+            "direct_repair_table_select": direct_table_select,
+            "auto_enqueue_enabled": auto_enqueue,
+            "command_count": command_count,
+            "command_status": status,
+            "command_lifecycle": lifecycle,
+            "accounting_role": accounting_role,
+            "accounting_snapshot_select": accounting_snapshot_select,
+        }
+
+    @app.post("/__fixture/accounting/{scenario}")
+    def fixture_accounting(scenario: str):
+        _insert_accounting_scenario(admin, scenario)
+        return {"scenario": scenario}
+
+    @app.get("/api/v1/events")
+    def events():
+        return Response(": db gate\n\n", media_type="text/event-stream")
+
+    @app.get("/api/v1/{path:path}")
+    def ancillary_api(path: str):
+        if path == "ping":
+            return {"ok": True}
+        if path == "strategies":
+            return {"strategies": []}
+        return JSONResponse({})
+
+    return app
+
+
+def main() -> int:
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18766
+    admin = None
+    try:
+        admin, admin_dsn, manager_dsn, accounting_dsn, repair_id = _start_database()
+        app = _build_app(admin, admin_dsn, manager_dsn, accounting_dsn, repair_id)
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"),
+        )
+
+        def stop(_signum, _frame):
+            server.should_exit = True
+
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        server.run()
+        return 0
+    finally:
+        identity_router.set_identity_repair_transport_for_tests(None)
+        if admin is not None:
+            try:
+                with admin.cursor() as cursor:
+                    cursor.execute(
+                        "ALTER ROLE identity_repair_manager NOLOGIN PASSWORD NULL",
+                    )
+                    cursor.execute(
+                        "ALTER ROLE accounting_manager NOLOGIN PASSWORD NULL",
+                    )
+            except Exception:
+                pass
+            admin.close()
+        _cleanup_container()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

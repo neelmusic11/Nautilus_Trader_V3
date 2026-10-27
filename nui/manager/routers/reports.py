@@ -17,7 +17,8 @@ Import topology (same pattern as routers/auth.py + admin.py + sse.py +
 system.py + strategies.py + strategies_2.py + trades.py):
 
 Module load only imports stdlib + fastapi + ``nui.manager.auth`` +
-``psycopg2.extras``. All manager-side helpers (`_pg_conn`, `log`,
+``psycopg2.extras``. All manager-side helpers (`_pg_conn`,
+`_pg_accounting_conn`, `log`,
 `get_db`, `_normalize_operator_retry_symbol`, `_write_audit_log`,
 `require_csrf_token`) accessed via inline ``from nui.manager import
 manager as _mgr`` inside handler bodies for live attribute lookup.
@@ -561,6 +562,11 @@ def get_capital_summary(
     allocation number itself.
     """
     from nui.manager import manager as _mgr
+    from nui.manager.routers.diagnostics import (
+        _build_accounting_account_model,
+        _read_accounting_account_model,
+    )
+    from nui.sdk.settings import get_settings
 
     _require_usdt_currency(currency)
     if _mgr._pg_conn is None:
@@ -580,6 +586,23 @@ def get_capital_summary(
                     trade_date_override=trade_date_override,
                 ))
                 rows = [dict(r) for r in cur.fetchall()]
+        accounting_mode = get_settings().accounting_mode
+        account_headline = _build_accounting_account_model(
+            None, accounting_mode=accounting_mode
+        )
+        if _mgr._pg_accounting_conn is not None:
+            try:
+                with _mgr._pg_accounting_conn.connection() as accounting_conn:
+                    with accounting_conn.cursor(
+                        cursor_factory=psycopg2.extras.RealDictCursor
+                    ) as cur:
+                        account_headline = _read_accounting_account_model(
+                            cur, accounting_mode=accounting_mode
+                        )
+            except Exception as exc:
+                _mgr.log.warning(
+                    f"[REPORTS] accounting headline read failed: {exc}"
+                )
         strategies = []
         totals = {
             "allocated_capital": 0.0,
@@ -625,6 +648,8 @@ def get_capital_summary(
                 "status": "degraded" if closed_unknown > 0 else "ok",
                 "risk_capital_complete": False,
                 "risk_capital_contract": "reporting_only_not_risk_capital",
+                "authority": "diagnostic_only",
+                "authority_label": "legacy journal estimate — not account authority",
             }
             strategies.append(item)
             for key in totals:
@@ -643,12 +668,21 @@ def get_capital_summary(
             "status": "degraded" if closed_unknown > 0 else "ok",
             "risk_capital_complete": False,
             "risk_capital_contract": "reporting_only_not_risk_capital",
+            "authority": "diagnostic_only",
+            "authority_label": "legacy journal estimate — not account authority",
         })
         return {
             "currency": "USDT",
             "conversion_applied": False,
+            "account_headline": account_headline,
             "summary": totals,
             "strategies": strategies,
+            "legacy_diagnostics": {
+                "label": "legacy journal estimate — not account authority",
+                "authority": "diagnostic_only",
+                "summary": totals,
+                "strategies": strategies,
+            },
         }
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")

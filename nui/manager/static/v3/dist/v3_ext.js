@@ -1201,26 +1201,53 @@
   // ===== Account report (balances) =====
   function AccountReport() {
     const a = NTStore.account;
+    const authoritative = a.displayAuthoritative === true;
+    const state = String(a.status || "missing");
+    const states = {
+      fresh: { label: "FRESH", tone: "pos", detail: "Binance signed account observation" },
+      stale: { label: "STALE", tone: "warn", detail: "Last observation exceeded the freshness limit" },
+      reconstructing: { label: "RECONSTRUCTING", tone: "warn", detail: "Active epoch is rebuilding from venue evidence" },
+      missing: { label: "MISSING", tone: "neg", detail: "No signed account observation is available" },
+      invalid_mode: { label: "INVALID MODE", tone: "neg", detail: "Futures Single-Asset Mode could not be proven" }
+    };
+    const stateView = states[state] || states.missing;
+    const money = (v) => v != null ? NTDecimal.usd(v, 2) : "—";
+    const negative = (v) => v != null && NTDecimal.isNegative(v);
+    const epoch = a.epoch || {};
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { "data-testid": "account-authority-state", style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "10px 14px", marginBottom: 12, display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("span", { className: "chip " + stateView.tone, style: { marginRight: 8 } }, stateView.label), /*#__PURE__*/
+    React.createElement("b", null, "Binance Futures USDT account"), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 4 } }, stateView.detail)
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "mono dim", style: { fontSize: 10, textAlign: "right" } }, /*#__PURE__*/
+    React.createElement("div", null, "source ", a.source || "binance_futures_signed_account"), /*#__PURE__*/
+    React.createElement("div", null, "epoch ", epoch.id || "none", " \xB7 event ", a.sourceEventTime ? $fmt.ago(Date.parse(a.sourceEventTime)) : "unknown", " \xB7 fetched ", a.fetchedAt ? $fmt.ago(Date.parse(a.fetchedAt)) : "unknown")
+    )
+    ), /*#__PURE__*/
     React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.total, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "as of ", $fmt.ago(a.asOf))), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Free"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.free, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.free / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Used / held"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.used, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.used / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: a.marginRatio > 0.5 ? "var(--warn)" : "var(--text)" } }, (a.marginRatio * 100).toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "healthy < 50%"))
+    React.createElement("div", { className: "hl-cell", "data-testid": "account-wallet-balance" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Wallet balance"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, authoritative ? money(a.total) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, authoritative && a.asOf ? "as of " + $fmt.ago(a.asOf) : stateView.label.toLowerCase())), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Available"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, authoritative ? money(a.free) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, authoritative ? "signed account value" : "authoritative value unavailable")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Realized \xB7 active epoch"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: authoritative && negative(a.realizedPnl) ? "var(--neg)" : "var(--text)" } }, authoritative ? money(a.realizedPnl) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "realized PnL + funding + commission")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Unrealized"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: authoritative && negative(a.unrealizedPnl) ? "var(--neg)" : "var(--text)" } }, authoritative ? money(a.unrealizedPnl) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "fresh signed observation only"))
     ), /*#__PURE__*/
 
-    React.createElement("div", { className: "sect" }, "Asset balances"), /*#__PURE__*/
-    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("div", { className: "sect" }, authoritative ? "Authoritative asset balance" : "Diagnostic comparison"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } },
+    !authoritative && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "10px 14px", borderBottom: "1px solid var(--line)", fontSize: 11 } }, "legacy journal estimate \u2014 not account authority"
+
+    ), /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
     React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Asset"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Total"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Free"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Used"), /*#__PURE__*/React.createElement("th", { className: "r" }, "USD value"))), /*#__PURE__*/
     React.createElement("tbody", null,
     a.balances.map((b, i) => /*#__PURE__*/
     React.createElement("tr", { key: i }, /*#__PURE__*/
     React.createElement("td", { className: "mono", style: { fontWeight: 600 } }, b.asset), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.total.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.free.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.used.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.usd != null ? $fmt.usd(b.usd, 0) : $fmt.usd(b.total, 0))
+    React.createElement("td", { className: "r mono" }, b.total != null ? NTDecimal.number(b.total, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.free != null ? NTDecimal.number(b.free, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.used != null ? NTDecimal.number(b.used, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, NTDecimal.usd(b.usd != null ? b.usd : b.total, 0))
     )
     )
     )

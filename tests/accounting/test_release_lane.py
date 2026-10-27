@@ -1069,7 +1069,7 @@ def test_designated_reuse_seams_remain_canonical(repo_root: Path) -> None:
         "nui/sdk/venue_binance.py",
         "nui/sdk/dsn.py",
         "nui/sdk/settings.py",
-        "tests/ui/identity_repair_db_fixture_server.py",
+        "tests/ui/manager_db_fixture_server.py",
     ):
         assert (repo_root / relative).is_file(), relative
 
