@@ -48,7 +48,7 @@ GRANT UPDATE ON instruments TO marketdata_writer;
 GRANT SELECT, INSERT, UPDATE ON initial_backfill_log TO marketdata_writer;
 
 -- ── relay_rw (NEW — telegram-relay) ──────────────────────────────────────────
--- Purpose-built least-privilege role: scoped reads + the 5 tables the relay
+-- Purpose-built least-privilege role: scoped reads + the tables the relay
 -- writes. LOGIN + password are set by provision-db-credentials.sh (not here).
 DO $do$
 BEGIN
@@ -75,6 +75,10 @@ GRANT INSERT ON nui_commands, nui_audit_log, events, notification_events, relay_
 GRANT UPDATE ON relay_state TO relay_rw;
 GRANT INSERT ON metadata TO relay_rw;
 GRANT UPDATE ON metadata TO relay_rw;
+-- Terminal kill/rearm is serialized directly against the durable latch:
+-- reads gate auto-remediation, INSERT establishes the first latch, and UPDATE
+-- advances its versioned state. DELETE remains deliberately unavailable.
+GRANT SELECT, INSERT, UPDATE ON strategy_terminal_kill_latch TO relay_rw;
 -- BIGSERIAL id sequences for the four INSERT tables (relay_state has a TEXT PK).
 GRANT USAGE ON SEQUENCE
   nui_commands_id_seq, nui_audit_log_id_seq, notification_events_id_seq, events_id_seq

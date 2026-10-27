@@ -62,6 +62,14 @@ def test_relay_rw_write_grants():
         assert seq in NSQL, f"relay_rw missing sequence grant {seq}"
 
 
+def test_relay_rw_terminal_latch_grants_are_exact():
+    assert (
+        "grant select, insert, update on strategy_terminal_kill_latch to relay_rw"
+        in NSQL
+    )
+    assert "grant delete on strategy_terminal_kill_latch to relay_rw" not in NSQL
+
+
 def test_relay_rw_read_grants_cover_the_eleven():
     read_grants = " ".join(
         match.group(1)
