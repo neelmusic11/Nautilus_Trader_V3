@@ -63,8 +63,32 @@ UI_TESTS=(
   tests/ui/accounting_*.spec.js
 )
 
+PHASE2_SCHEMA_TESTS=(
+  tests/accounting/test_012_accounting_journal.py
+)
+
+PHASE2_LEDGER_TESTS=(
+  tests/accounting/test_binance_cashflow_sources.py
+  tests/accounting/test_futures_ledger.py
+  tests/accounting/test_spot_ledger.py
+  tests/accounting/test_rounding_and_compensation.py
+)
+
+PHASE2_RESET_RESTART_TESTS=(
+  tests/accounting/test_accounting_reset_api.py
+  tests/accounting/test_restart_same_epoch.py
+)
+
+PHASE2_CALENDAR_TESTS=(
+  tests/accounting/test_risk_calendar.py
+)
+
+PHASE2_REBUILD_RECONCILIATION_TESTS=(
+  tests/accounting/test_observation_coordinator.py
+)
+
 usage() {
-  echo "usage: $0 [--list] phase1" >&2
+  echo "usage: $0 [--list] phase1|phase2" >&2
 }
 
 print_command() {
@@ -93,6 +117,26 @@ list_phase1() {
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
 
+list_phase2() {
+  echo "phase2-schema"
+  print_command python3 -m pytest -q "${PHASE2_SCHEMA_TESTS[@]}"
+  echo "phase2-ledger"
+  print_command python3 -m pytest -q "${PHASE2_LEDGER_TESTS[@]}"
+  echo "phase2-reset-restart"
+  print_command python3 -m pytest -q "${PHASE2_RESET_RESTART_TESTS[@]}"
+  echo "phase2-calendar"
+  print_command python3 -m pytest -q "${PHASE2_CALENDAR_TESTS[@]}"
+  echo "phase2-rebuild-reconciliation"
+  print_command python3 -m pytest -q "${PHASE2_REBUILD_RECONCILIATION_TESTS[@]}"
+  echo "phase2-reuse-do-not-create"
+  print_command python3 -m pytest -q tests/accounting/test_release_lane.py -k \
+    "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
+  echo "phase2-ui-screenshot-chain"
+  echo "  patterns: tests/ui/accounting_*.spec.js tests/ui/identity_repair*_manager.spec.js"
+  print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
+  print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
+}
+
 LIST_ONLY=0
 if [[ "${1:-}" == "--list" ]]; then
   LIST_ONLY=1
@@ -104,12 +148,19 @@ if [[ $# -ne 1 ]]; then
   usage
   exit 2
 fi
-if [[ "$PHASE" != "phase1" ]]; then
-  echo "unknown accounting release phase: $PHASE" >&2
-  exit 2
-fi
+case "$PHASE" in
+  phase1|phase2) ;;
+  *)
+    echo "unknown accounting release phase: $PHASE" >&2
+    exit 2
+    ;;
+esac
 if [[ "$LIST_ONLY" -eq 1 ]]; then
-  list_phase1
+  if [[ "$PHASE" == "phase1" ]]; then
+    list_phase1
+  else
+    list_phase2
+  fi
   exit 0
 fi
 
@@ -149,8 +200,16 @@ mkdir -p "$EVIDENCE_DIR"
   fi
   echo "- UTC run time: \`$RUN_UTC\`"
   echo "- Exact command: \`$ACTUAL_COMMAND\`"
-  echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
-  echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (stale expected-count assertion, deselected only here)"
+  if [[ "$PHASE" == "phase2" ]]; then
+    echo "- Runner build mode: \`not-participating\`"
+    echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (outside Phase 2 selection; no additional exclusion)"
+    echo "- Demo accounting reset: \`NOT EXERCISED (authorization-gated)\`"
+    echo "- Operator canary: \`NOT EXERCISED (authorization-gated)\`"
+    echo "- Soak: \`NOT EXERCISED (out of scope)\`"
+  else
+    echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
+    echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (stale expected-count assertion, deselected only here)"
+  fi
   echo
   echo "## Output"
   echo
@@ -216,6 +275,42 @@ run_child() {
   fi
   "$@"
 }
+
+if [[ "$PHASE" == "phase2" ]]; then
+  run_child phase2-schema \
+    python3 -m pytest -q "${PHASE2_SCHEMA_TESTS[@]}"
+
+  run_child phase2-ledger \
+    python3 -m pytest -q "${PHASE2_LEDGER_TESTS[@]}"
+
+  run_child phase2-reset-restart \
+    python3 -m pytest -q "${PHASE2_RESET_RESTART_TESTS[@]}"
+
+  run_child phase2-calendar \
+    python3 -m pytest -q "${PHASE2_CALENDAR_TESTS[@]}"
+
+  run_child phase2-rebuild-reconciliation \
+    python3 -m pytest -q "${PHASE2_REBUILD_RECONCILIATION_TESTS[@]}"
+
+  run_child phase2-reuse-do-not-create \
+    python3 -m pytest -q tests/accounting/test_release_lane.py -k \
+      "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
+
+  PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
+  run_child phase2-ui-postgres-build \
+    docker build \
+    --tag "$PG_IMAGE" \
+    --file postgres/Dockerfile \
+    .
+  PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
+  IMAGE_REVISION="postgres=$PG_IMAGE_REVISION"
+
+  run_child phase2-ui-screenshot-chain \
+    env NT_V3_PG_IMAGE="$PG_IMAGE" \
+    npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
+
+  exit 0
+fi
 
 run_child manager-sdk-schema \
   python3 -m pytest -q "${MANAGER_SDK_SCHEMA_TESTS[@]}"

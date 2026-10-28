@@ -308,6 +308,50 @@ for health and incident procedures.
 
 ---
 
+## Account journal, reset, and risk calendar (Phase 2)
+
+Phase 2 adds an append-only account journal, balanced `HOUSE` postings, exact
+Futures/Spot reconciliation, explicit reset controls, and a persisted local
+risk calendar. It does not attribute strategy wallets or change strategy
+sizing. Start with `ACCOUNTING_LEDGER_MODE=shadow`; `active` may authorize
+entries only when the active epoch and fresh reconciliation independently pass
+their gates.
+
+The deployment-local day is configured by `RISK_TIMEZONE`, using an IANA name
+such as `UTC`, `Asia/Dubai`, or `America/New_York`. On a fresh install,
+`scripts/init-secrets.sh` detects the server zone and requires confirmation.
+Risk-day boundaries are local midnight to the next local midnight converted to
+UTC, so daylight-saving days may be 23 or 25 hours.
+
+### Timezone migration for existing deployments
+
+1. Re-run `./scripts/init-secrets.sh` and confirm the intended IANA timezone.
+2. Run `./scripts/preflight.sh`; invalid or missing timezone configuration is a
+   startup failure.
+3. Compare `.env` with protected `accounting.risk_timezone` metadata. An
+   environment mismatch produces a warning and continues using the persisted
+   value; it never changes the calendar implicitly.
+4. If the persisted value must change, an authenticated recovery administrator
+   uses `PUT /api/v1/accounting/risk-timezone`. Direct metadata writes are
+   blocked. Record the old value, new value, operator, and response.
+5. Existing epoch calendars are immutable. Applying the changed zone therefore
+   requires a separately authorized explicit reset while the pool is flat and
+   orderless. Loading changed immutable settings also requires a reviewed
+   process restart; a restart alone resumes the same epoch and is not a reset.
+
+Never use `UTC+4`, `GST`, `EST`, or another abbreviation. Never edit an epoch
+or protected metadata row to resolve an environment mismatch.
+
+Reset preview and execution are available only to authenticated local recovery
+administrators through the existing CSRF-protected Accounting UI. Preview
+shows signed baseline, inventory, opening `HOUSE` amounts, source hashes,
+expiry, and fresh/flat/orderless preconditions. Execution re-fetches signed
+Binance truth; drift or expiry creates no epoch. See the
+[accounting reset runbook](sys_docs/runbooks/accounting-reset.md) and
+[reconciliation runbook](sys_docs/runbooks/accounting-reconciliation.md).
+
+---
+
 ## Upgrades
 
 ### From source (development / small deploys)
@@ -376,6 +420,8 @@ audit and resolve any warnings.
 | `ACCOUNTING_ACCOUNT_NAMESPACE` | (unset) | Required stable, non-secret account label when accounting is enabled; stored only as a hash |
 | `ACCOUNTING_POOL_KEY` | `binance-futures-usdt` | Stable advisory-lock and accounting-pool identity |
 | `ACCOUNTING_BINANCE_FAPI_BASE_URL` | `https://demo-fapi.binance.com` | Signed Futures accounting endpoint; must match the approved accounting venue mode |
+| `ACCOUNTING_LEDGER_MODE` | `shadow` | `shadow` or `active`; keep `shadow` until reconciliation and operator gates pass |
+| `RISK_TIMEZONE` | `UTC` | Confirmed IANA timezone for the persisted deployment-local risk calendar |
 | `STRATEGIES_DIR` | (unset) | Absolute host path to your strategies repo |
 | `LOG_LEVEL` | `INFO` | Manager log verbosity |
 | `NT_V3_BACKUP_DIR` | `./backups` | Where `backup.sh` writes |

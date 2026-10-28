@@ -26,6 +26,77 @@ def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "NT_CORE_BUILD_MODE=local" in result.stdout
 
 
+def test_phase2_plan_is_explicitly_scoped(repo_root: Path) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase2"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for section in (
+        "phase2-schema",
+        "phase2-ledger",
+        "phase2-reset-restart",
+        "phase2-calendar",
+        "phase2-rebuild-reconciliation",
+        "phase2-reuse-do-not-create",
+        "phase2-ui-screenshot-chain",
+    ):
+        assert section in result.stdout
+    for test_path in (
+        "tests/accounting/test_012_accounting_journal.py",
+        "tests/accounting/test_futures_ledger.py",
+        "tests/accounting/test_spot_ledger.py",
+        "tests/accounting/test_rounding_and_compensation.py",
+        "tests/accounting/test_binance_cashflow_sources.py",
+        "tests/accounting/test_accounting_reset_api.py",
+        "tests/accounting/test_restart_same_epoch.py",
+        "tests/accounting/test_risk_calendar.py",
+        "tests/accounting/test_observation_coordinator.py",
+        "tests/accounting/test_release_lane.py",
+        "tests/ui/accounting_*.spec.js",
+        "tests/ui/identity_repair*_manager.spec.js",
+    ):
+        assert test_path in result.stdout
+    assert "hard_do_not_create_registry" in result.stdout
+    assert "designated_reuse_seams_remain_canonical" in result.stdout
+
+
+def test_phase2_evidence_marks_authorization_gates_not_exercised(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    env = os.environ.copy()
+    env.pop("STRATEGIES_REPO", None)
+    env.update(
+        ACCOUNTING_EVIDENCE_ROOT=str(tmp_path),
+        ACCOUNTING_RELEASE_INJECT_FAIL_SECTION="phase2-schema",
+        ACCOUNTING_RELEASE_UTC="2026-10-28T12:00:00Z",
+        STRATEGIES_COMMIT="b0879799c264a592bfa0c3d18786173dfd56706f",
+    )
+    result = subprocess.run(
+        ["./scripts/test-accounting-release.sh", "phase2"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 97
+    evidence = next((tmp_path / "phase2").glob("*.md")).read_text()
+    assert "Demo accounting reset: `NOT EXERCISED (authorization-gated)`" in evidence
+    assert "Operator canary: `NOT EXERCISED (authorization-gated)`" in evidence
+    assert "Soak: `NOT EXERCISED (out of scope)`" in evidence
+    assert "Runner build mode: `not-participating`" in evidence
+    assert "outside Phase 2 selection; no additional exclusion" in evidence
+    assert "Strategy section: `SKIP (reference-only; STRATEGIES_REPO not set)`" in evidence
+    assert "Result: `FAIL (exit 97)`" in evidence
+
+
 def test_unknown_phase_is_rejected(repo_root: Path) -> None:
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "phase-does-not-exist"],
@@ -976,6 +1047,30 @@ def test_playwright_keeps_identity_repair_and_adds_accounting(repo_root: Path) -
     assert "accounting_*.spec.js" in config
 
 
+def test_shared_ui_fixture_initializes_calendar_before_epoch_seed(
+    repo_root: Path,
+) -> None:
+    fixture = (
+        repo_root / "tests/ui/manager_db_fixture_server.py"
+    ).read_text()
+    startup = fixture[
+        fixture.index("def _start_database()"):
+        fixture.index("def _build_app(")
+    ]
+
+    calendar = "SELECT public.set_accounting_risk_timezone('UTC','ui-fixture')"
+    assert calendar in startup
+    assert startup.index("_upgrade_to_alembic_head") < startup.index(calendar)
+    assert startup.index(calendar) < startup.index("_adapt_identity_command_for_head_schema")
+
+    seeder = fixture[
+        fixture.index("def _insert_accounting_scenario("):
+        fixture.index("def _mock_futures_account(")
+    ]
+    assert "cutoff_at, risk_timezone, actor, reason" in seeder
+    assert "VALUES (%s, %s, %s, %s, %s, 'UTC', 'ui-fixture', %s)" in seeder
+
+
 def test_hard_do_not_create_registry(repo_root: Path) -> None:
     semantic_audit = _boundary_auditor(
         repo_root,
@@ -1118,6 +1213,8 @@ def test_ci_invokes_the_release_lane_and_reuse_contract(repo_root: Path) -> None
     assert "accounting-contract:" in workflow
     assert '"codex/binance-accounting-phase*"' in workflow
     assert "./scripts/test-accounting-release.sh phase1" in workflow
+    assert "./scripts/test-accounting-release.sh phase2" in workflow
+    assert "docs/sys_docs/_forensics/accounting/phase2/*.md" in workflow
     assert "tests/accounting/test_release_lane.py" in workflow
 
 
@@ -1138,6 +1235,46 @@ def test_runbook_records_release_evidence_boundaries(repo_root: Path) -> None:
         "checkout HEAD",
     ):
         assert required.lower() in text.lower(), required
+
+
+def test_phase2_operator_docs_record_safe_boundaries(repo_root: Path) -> None:
+    reset = (repo_root / "docs/sys_docs/runbooks/accounting-reset.md").read_text()
+    reconciliation = (
+        repo_root / "docs/sys_docs/runbooks/accounting-reconciliation.md"
+    ).read_text()
+    quickstart = (repo_root / "docs/QUICKSTART.md").read_text()
+    user_guide = (repo_root / "docs/USER_GUIDE.md").read_text()
+
+    for required in (
+        "preview",
+        "flat",
+        "orderless",
+        "authorization",
+        "restart",
+        "same epoch",
+        "rollback",
+    ):
+        assert required.lower() in reset.lower(), required
+    for required in (
+        "RECONSTRUCTING",
+        "HEALTHY",
+        "STALE",
+        "BROKEN",
+        "BLOCKED_EXTERNAL",
+        "0.001 USDT",
+        "Spot",
+        "HOUSE",
+    ):
+        assert required.lower() in reconciliation.lower(), required
+    for document in (quickstart, user_guide):
+        for required in (
+            "RISK_TIMEZONE",
+            "IANA",
+            "migration",
+            "environment mismatch",
+            "restart",
+        ):
+            assert required.lower() in document.lower(), required
 
 
 def _git_head(repo_root: Path) -> str:

@@ -9,11 +9,15 @@ From the NT-V3 repository root:
 ```bash
 ./scripts/test-accounting-release.sh --list phase1
 ./scripts/test-accounting-release.sh phase1
+./scripts/test-accounting-release.sh --list phase2
+./scripts/test-accounting-release.sh phase2
 ```
 
 Set `STRATEGIES_REPO` to a reviewed Nautilus_Strategies checkout when the cross-repository safety section is required. The lane records an initial checkout HEAD as reference only, then immediately before the strategy tests requires a clean checkout, re-resolves HEAD, and compares `STRATEGIES_COMMIT` exactly when supplied. Immediately after the tests—even when they fail—it requires the same HEAD and a clean status. Only that final proof is recorded as the actual tested SHA, alongside a `PASSED` or `FAILED` section result. Status-command failures are `UNVERIFIED`, dirty checkouts are `DIRTY`, and HEAD changes are `UNSTABLE`; each state fails the lane and is recorded even when detected before tests. When only `STRATEGIES_COMMIT` is supplied, it is labelled reference-only and not exercised, and the strategy section is explicitly recorded as skipped. Manager/SDK/schema, source/schema reuse, existing NT-V3 safety regressions, vendored core, and selected UI sections remain mandatory.
 
 The vendored-core section builds `runner/Dockerfile` with `NT_CORE_BUILD_MODE=local`, the same default build mode used by demo runners. The selected UI section builds the disposable PostgreSQL fixture image from `postgres/Dockerfile`. The artifact records both resulting image revisions. The lane runs explicit accounting/core test paths and never performs broad collection of `tests/migration`, the complete vendored tree, or runtime-data directories.
+
+The Phase 2 lane is an explicit extension, not broad collection. It runs journal schema; Futures/Spot ledger and cashflow; reset/restart; calendar; coordinator rebuild/reconciliation; reuse/do-not-create; and selected accounting plus identity-repair UI sections. The UI tests implement the mandatory numbered screenshot chain, including before/after frames for clicks and an error frame on failure, under `tmp/screenshots/`. Phase 2 does not run or modify the Strategies repository; a supplied Strategies SHA remains reference-only and not exercised.
 
 ## Evidence format
 
@@ -31,6 +35,8 @@ Every artifact contains:
 - exact command;
 - result and propagated exit code; and
 - image revision when a container participates.
+
+Phase 2 artifacts also state that demo accounting reset and operator canary are `NOT EXERCISED (authorization-gated)` and soak is `NOT EXERCISED (out of scope)`. These labels must not be upgraded from automated fixture results.
 
 On Linux, the exact command is the shell-quoted current process argument vector from `/proc`; this preserves an explicit interpreter such as `bash scripts/test-accounting-release.sh phase1`. On platforms without procfs, the lane falls back to shell-quoting `$0` and the original, pre-option-processing arguments.
 

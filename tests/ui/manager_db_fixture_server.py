@@ -210,8 +210,8 @@ def _insert_accounting_scenario(admin, scenario: str):
             """
             INSERT INTO accounting_epochs
                 (pool_id, state, is_reconstructed, reconstruction_method,
-                 cutoff_at, actor, reason)
-            VALUES (%s, %s, %s, %s, %s, 'ui-fixture', %s)
+                 cutoff_at, risk_timezone, actor, reason)
+            VALUES (%s, %s, %s, %s, %s, 'UTC', 'ui-fixture', %s)
             RETURNING id
             """,
             (
@@ -398,6 +398,10 @@ def _start_database():
     admin.autocommit = True
 
     _upgrade_to_alembic_head(admin_dsn)
+    with admin.cursor() as cursor:
+        cursor.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','ui-fixture')"
+        )
     _adapt_identity_command_for_head_schema(admin)
 
     trade_id = _insert_live_trade(

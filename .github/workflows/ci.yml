@@ -108,10 +108,15 @@ jobs:
       - name: Run the accounting release lane
         run: ./scripts/test-accounting-release.sh phase1
 
+      - name: Run the Phase 2 accounting release lane
+        run: ./scripts/test-accounting-release.sh phase2
+
       - name: Retain revision-labelled accounting evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: accounting-release-evidence-${{ github.sha }}
-          path: docs/sys_docs/_forensics/accounting/phase1/*.md
+          path: |
+            docs/sys_docs/_forensics/accounting/phase1/*.md
+            docs/sys_docs/_forensics/accounting/phase2/*.md
           if-no-files-found: error
