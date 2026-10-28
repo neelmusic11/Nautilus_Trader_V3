@@ -40,6 +40,8 @@ from typing import Any, Iterator
 import psycopg2
 import psycopg2.extras
 
+from nui.sdk.risk_calendar import risk_day_for_instant  # noqa: F401 - Phase 5 cutover
+
 log = logging.getLogger(__name__)
 
 # ── Paths / config ───────────────────────────────────────────────────────────

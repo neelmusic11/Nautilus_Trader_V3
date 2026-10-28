@@ -13,6 +13,7 @@ from nui.sdk.accounting_types import (
     FuturesAccountObservation, FuturesIncomeEvent,
     SpotAccountObservation, SpotTradeEvent,
 )
+from nui.sdk.risk_calendar import validate_iana_timezone
 from nui.sdk.venue_binance import (
     accounting_account_fingerprint,
     accounting_account_fingerprint_v1,
@@ -108,6 +109,7 @@ class ActiveEpoch:
     cutoff_at: datetime
     state: str = "ACTIVE"
     baseline_wallet: Decimal | None = None
+    risk_timezone: str = "UTC"
     spot_opening_assets: tuple[tuple[str, Decimal], ...] = ()
     spot_opening_costs: tuple[tuple[str, Decimal], ...] = ()
     spot_unknown_basis_assets: tuple[str, ...] = ()
@@ -168,6 +170,32 @@ class AccountingRepository:
                 "SELECT pg_catalog.pg_advisory_unlock(%s)", (self._lock_key,)
             )
         self._lock_key = None
+
+    def initialize_risk_timezone(self, requested_timezone: str) -> dict:
+        """Atomically initialize the protected calendar or return its winner."""
+        requested = validate_iana_timezone(requested_timezone)
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    "SELECT public.set_accounting_risk_timezone(%s,%s)",
+                    (requested, self.revision),
+                )
+                row = cur.fetchone()
+        result = row[0] if row else None
+        if not isinstance(result, dict):
+            raise RuntimeError(
+                "protected risk timezone initialization returned no result"
+            )
+        persisted = validate_iana_timezone(result.get("risk_timezone"))
+        warning = result.get("warning")
+        if warning is not None and not isinstance(warning, str):
+            raise RuntimeError("protected risk timezone warning is malformed")
+        return {
+            "risk_timezone": persisted,
+            "previous_risk_timezone": result.get("previous_risk_timezone"),
+            "changed": result.get("changed") is True,
+            "warning": warning,
+        }
 
     def pool_id(self, pool_key: str) -> str | None:
         with self.connection.cursor() as cur:
@@ -290,7 +318,7 @@ class AccountingRepository:
         with self.connection.cursor() as cur:
             cur.execute(
                 """
-                SELECT id::text, cutoff_at, state, baseline_wallet
+                SELECT id::text, cutoff_at, state, baseline_wallet, risk_timezone
                   FROM public.accounting_epochs
                  WHERE pool_id=%s AND state <> 'CLOSED'
                 """,
@@ -301,6 +329,7 @@ class AccountingRepository:
             ActiveEpoch(
                 id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
                 baseline_wallet=Decimal(row[3]) if len(row) > 3 and row[3] is not None else None,
+                risk_timezone=str(row[4]) if len(row) > 4 and row[4] else "UTC",
             )
             if row else None
         )
@@ -319,10 +348,19 @@ class AccountingRepository:
                 row = cur.fetchone()
                 if row is None:
                     raise RuntimeError("approved accounting epoch bootstrap returned no row")
+                cur.execute(
+                    "SELECT risk_timezone FROM public.accounting_epochs WHERE id=%s",
+                    (row[0],),
+                )
+                timezone_row = cur.fetchone()
                 return ActiveEpoch(
                     id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
                     baseline_wallet=(
                         Decimal(row[3]) if len(row) > 3 and row[3] is not None else None
+                    ),
+                    risk_timezone=(
+                        str(timezone_row[0])
+                        if timezone_row and timezone_row[0] else "UTC"
                     ),
                 )
 
@@ -342,8 +380,17 @@ class AccountingRepository:
                     raise RuntimeError(
                         "approved Spot accounting epoch bootstrap returned no row"
                     )
+                cur.execute(
+                    "SELECT risk_timezone FROM public.accounting_epochs WHERE id=%s",
+                    (row[0],),
+                )
+                timezone_row = cur.fetchone()
                 return ActiveEpoch(
                     id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
+                    risk_timezone=(
+                        str(timezone_row[0])
+                        if timezone_row and timezone_row[0] else "UTC"
+                    ),
                 )
 
     def approved_active_epoch(
@@ -359,6 +406,7 @@ class AccountingRepository:
                        epoch.baseline_wallet, epoch.tie_out_evidence,
                        snapshot.raw_payload, epoch.baseline_source_hash,
                        snapshot.raw_payload_hash, pool.account_fingerprint
+                       , epoch.risk_timezone
                   FROM public.accounting_epochs AS epoch
                   JOIN public.accounting_pools AS pool ON pool.id=epoch.pool_id
                   JOIN public.venue_account_snapshots AS snapshot
@@ -398,7 +446,10 @@ class AccountingRepository:
             raise RuntimeError(
                 "active epoch identity differs from current signed Binance account UID"
             )
-        return self._validated_ledger_epoch(row, pool_kind=pool_kind)
+        return self._validated_ledger_epoch(
+            row, pool_kind=pool_kind,
+            risk_timezone_index=9 if len(row) > 9 else None,
+        )
 
     def reconstructing_epoch(
         self, pool_id: str, *, pool_kind: str
@@ -413,6 +464,7 @@ class AccountingRepository:
                        epoch.baseline_wallet, epoch.tie_out_evidence,
                        snapshot.raw_payload, epoch.baseline_source_hash,
                        snapshot.raw_payload_hash
+                       , epoch.risk_timezone
                   FROM public.accounting_epochs AS epoch
                   JOIN public.accounting_pools AS pool ON pool.id=epoch.pool_id
                   LEFT JOIN public.venue_account_snapshots AS snapshot
@@ -461,18 +513,29 @@ class AccountingRepository:
             )
             row = cur.fetchone()
         return (
-            self._validated_ledger_epoch(row, pool_kind=pool_kind)
+            self._validated_ledger_epoch(
+                row, pool_kind=pool_kind,
+                risk_timezone_index=8 if len(row) > 8 else None,
+            )
             if row is not None else None
         )
 
     @staticmethod
-    def _validated_ledger_epoch(row, *, pool_kind: str) -> ActiveEpoch:
+    def _validated_ledger_epoch(
+        row, *, pool_kind: str, risk_timezone_index: int | None = None,
+    ) -> ActiveEpoch:
+        risk_timezone = (
+            str(row[risk_timezone_index])
+            if risk_timezone_index is not None and row[risk_timezone_index]
+            else "UTC"
+        )
         if row[6] != row[7]:
             raise RuntimeError("epoch baseline source hash is inconsistent")
         if row[3] is None:
             return ActiveEpoch(
                 id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
                 baseline_wallet=None,
+                risk_timezone=risk_timezone,
             )
         opening_assets: tuple[tuple[str, Decimal], ...] = ()
         opening_costs: tuple[tuple[str, Decimal], ...] = ()
@@ -572,6 +635,7 @@ class AccountingRepository:
         return ActiveEpoch(
             id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
             baseline_wallet=Decimal(row[3]),
+            risk_timezone=risk_timezone,
             spot_opening_assets=opening_assets,
             spot_opening_costs=opening_costs,
             spot_unknown_basis_assets=unknown_basis_assets,
@@ -586,6 +650,29 @@ class AccountingRepository:
             )
             row = cur.fetchone()
         return Decimal(row[0]) if row and row[0] is not None else None
+
+    def record_daily_baseline(
+        self, *, epoch_id: str, risk_date, risk_timezone: str,
+        currency: str, asset: str, amount: Decimal,
+        reconciliation_run_id: str,
+    ) -> str:
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.record_accounting_daily_baseline(
+                        %s,%s,%s,%s,%s,%s,%s
+                    )::text
+                    """,
+                    (
+                        epoch_id, risk_date, risk_timezone, currency, asset,
+                        amount, reconciliation_run_id,
+                    ),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError("protected daily baseline returned no row")
+                return str(row[0])
 
     def income_watermark(self, pool_id: str) -> datetime | None:
         with self.connection.cursor() as cur:

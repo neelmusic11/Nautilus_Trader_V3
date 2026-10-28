@@ -74,6 +74,25 @@ SECRETS=(
   trading_ops_dsn
 )
 ACCOUNTING_MODE="${ACCOUNTING_MODE:-off}"
+if [[ -z "${RISK_TIMEZONE:-}" ]]; then
+  fail "RISK_TIMEZONE is required; rerun ./scripts/init-secrets.sh"
+elif ! python3 - "${RISK_TIMEZONE}" <<'PY'
+import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try:
+    ZoneInfo(sys.argv[1])
+except (ZoneInfoNotFoundError, ValueError):
+    raise SystemExit(1)
+PY
+then
+  fail "RISK_TIMEZONE=${RISK_TIMEZONE} is an invalid IANA timezone"
+else
+  chk "RISK_TIMEZONE=${RISK_TIMEZONE} is a valid IANA timezone"
+  SERVER_RISK_TIMEZONE="$(./scripts/init-secrets.sh --detect-risk-timezone)"
+  if [[ "${SERVER_RISK_TIMEZONE}" != "${RISK_TIMEZONE}" ]]; then
+    warn "Persisted RISK_TIMEZONE=${RISK_TIMEZONE} differs from server timezone ${SERVER_RISK_TIMEZONE}; the persisted risk day remains unchanged"
+  fi
+fi
 case "$ACCOUNTING_MODE" in
   off|observe|display) ;;
   *) fail "ACCOUNTING_MODE=${ACCOUNTING_MODE} is invalid (expected off|observe|display)" ;;

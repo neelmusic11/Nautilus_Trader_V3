@@ -1,7 +1,9 @@
 """Contracts for Alembic 012's append-only accounting journal schema."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -11,6 +13,7 @@ import re
 from threading import Event
 import time
 import uuid
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -223,17 +226,181 @@ def _mapped_port(name: str) -> str:
     ).stdout.strip()
 
 
-def _manager_alembic(name: str, revision: str):
+def _manager_alembic(name: str, revision: str, *, risk_timezone: str | None = None):
     dsn = "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:5432/nt_trading"
-    return _docker(
+    command = [
         "run", "--rm", "--network", f"container:{name}",
         "-e", f"TRADING_OPS_DSN={dsn}",
         "-e", "TRADING_OPS_DSN_FILE=", "-e", "POSTGRES_DSN_FILE=",
+    ]
+    if risk_timezone is not None:
+        command.extend(("-e", f"RISK_TIMEZONE={risk_timezone}"))
+    command.extend((
         "-v", f"{ROOT / 'alembic'}:/app/alembic:ro",
         "-v", f"{ROOT / 'nui/sdk'}:/app/sdk:ro",
         "--entrypoint", "sh", MANAGER_IMAGE,
-        "-c", f"alembic -c /app/alembic/alembic.ini {revision}", timeout=120,
-    )
+        "-c", f"alembic -c /app/alembic/alembic.ini {revision}",
+    ))
+    return _docker(*command, timeout=120)
+
+
+@contextmanager
+def _database_at_accounting_observation(label: str):
+    _require_docker_and_image()
+    _require_manager_image()
+    psycopg2 = pytest.importorskip("psycopg2")
+    name = f"nt-accounting-012-upgrade-{label}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    _docker("rm", "-f", "-v", name)
+    start = time.time()
+    try:
+        run = _docker(
+            "run", "-d", "--name", name,
+            "--label", "codex.accounting-schema-test=true",
+            "-e", "POSTGRES_DB=nt_trading", "-e", "POSTGRES_USER=nt_trading_ops",
+            "-e", "POSTGRES_PASSWORD=accounting-schema-gate",
+            "-e", "PGDATA=/var/lib/postgresql/data/pgdata",
+            "--tmpfs", "/var/lib/postgresql/data", "-p", "127.0.0.1::5432",
+            "-v", f"{INIT_DIR}:/docker-entrypoint-initdb.d:ro", IMAGE, "postgres",
+        )
+        assert run.returncode == 0, run.stderr
+        outcome = "timeout"
+        while time.time() - start < _BOOT_TIMEOUT_S:
+            if _docker("inspect", "-f", "{{.State.Status}}", name).stdout.strip() == "exited":
+                outcome = "exited"
+                break
+            if (
+                _docker("exec", name, "pg_isready", "-U", "nt_trading_ops", "-d", "nt_trading").returncode == 0
+                and _INIT_DONE_MARKER in _logs(name)
+            ):
+                outcome = "init_ok"
+                break
+            time.sleep(2)
+        assert outcome == "init_ok", "\n".join(_logs(name).splitlines()[-30:])
+        upgraded = _manager_alembic(name, "upgrade 011_accounting_observation")
+        assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+        port = _mapped_port(name)
+        connection = psycopg2.connect(
+            f"postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:{port}/nt_trading",
+            connect_timeout=10,
+        )
+        connection.autocommit = True
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO accounting_pools "
+                "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+                "eligibility_state) VALUES "
+                "(%s,'BINANCE',%s,'FUTURES','USDT','SINGLE_ASSET','RECONSTRUCTING') "
+                "RETURNING id",
+                (f"upgrade-{label}", f"account-{label}"),
+            )
+            pool_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO accounting_epochs "
+                "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+                "actor,reason) VALUES "
+                "(%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+                "'2026-10-22 19:11:53+00','schema-test','legacy epoch') RETURNING id",
+                (pool_id,),
+            )
+            epoch_id = cursor.fetchone()[0]
+        yield name, connection, epoch_id
+        connection.close()
+    finally:
+        _docker("rm", "-f", "-v", name)
+
+
+@pytest.mark.parametrize("risk_timezone", ("Asia/Dubai", "UTC"))
+def test_live_012_upgrade_binds_legacy_epoch_from_confirmed_environment(
+    risk_timezone: str,
+) -> None:
+    with _database_at_accounting_observation(risk_timezone.replace("/", "-")) as (
+        name, connection, epoch_id,
+    ):
+        upgraded = _manager_alembic(
+            name, "upgrade 012_accounting_journal", risk_timezone=risk_timezone,
+        )
+        assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT risk_timezone FROM accounting_epochs WHERE id=%s",
+                (epoch_id,),
+            )
+            assert cursor.fetchone() == (risk_timezone,)
+            cursor.execute(
+                "SELECT value FROM metadata WHERE strategy_id='__system__' "
+                "AND key='accounting.risk_timezone'"
+            )
+            assert cursor.fetchone() == (risk_timezone,)
+            cursor.execute(
+                "SELECT source,actor,result,detail FROM nui_audit_log "
+                "WHERE action='accounting_risk_timezone_migrated'"
+            )
+            assert cursor.fetchone() == (
+                "accounting_migration", "alembic-012", "succeeded", risk_timezone,
+            )
+
+
+def test_live_012_upgrade_refuses_missing_or_invalid_environment_atomically() -> None:
+    with _database_at_accounting_observation("missing-calendar") as (
+        name, connection, epoch_id,
+    ):
+        missing = _manager_alembic(name, "upgrade 012_accounting_journal")
+        assert missing.returncode != 0
+        assert "Set RISK_TIMEZONE to an exact IANA ZoneInfo key" in (
+            missing.stdout + missing.stderr
+        )
+        invalid = _manager_alembic(
+            name, "upgrade 012_accounting_journal", risk_timezone="UTC+04:00",
+        )
+        assert invalid.returncode != 0
+        assert "Set RISK_TIMEZONE to an exact IANA ZoneInfo key" in (
+            invalid.stdout + invalid.stderr
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT version_num FROM alembic_version")
+            assert cursor.fetchone() == ("011_accounting_observation",)
+            cursor.execute(
+                "SELECT risk_timezone FROM accounting_epochs WHERE id=%s",
+                (epoch_id,),
+            )
+            assert cursor.fetchone() == (None,)
+            cursor.execute(
+                "SELECT count(*) FROM metadata WHERE strategy_id='__system__' "
+                "AND key='accounting.risk_timezone'"
+            )
+            assert cursor.fetchone() == (0,)
+
+
+def test_live_012_upgrade_preserves_protected_metadata_over_environment_mismatch() -> None:
+    with _database_at_accounting_observation("metadata-authority") as (
+        name, connection, epoch_id,
+    ):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO metadata(strategy_id,key,value,updated_at) VALUES "
+                "('__system__','accounting.risk_timezone','Asia/Dubai',"
+                "clock_timestamp())"
+            )
+        upgraded = _manager_alembic(
+            name, "upgrade 012_accounting_journal", risk_timezone="UTC",
+        )
+        assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT risk_timezone FROM accounting_epochs WHERE id=%s",
+                (epoch_id,),
+            )
+            assert cursor.fetchone() == ("Asia/Dubai",)
+            cursor.execute(
+                "SELECT value FROM metadata WHERE strategy_id='__system__' "
+                "AND key='accounting.risk_timezone'"
+            )
+            assert cursor.fetchone() == ("Asia/Dubai",)
+            cursor.execute(
+                "SELECT count(*) FROM nui_audit_log "
+                "WHERE action='accounting_risk_timezone_migrated'"
+            )
+            assert cursor.fetchone() == (0,)
 
 
 @pytest.fixture
@@ -290,6 +457,9 @@ def accounting_journal_pg():
 
 
 def _pool_epoch(cur, key: str, kind: str = "FUTURES"):
+    cur.execute(
+        "SELECT public.set_accounting_risk_timezone('Asia/Dubai','schema-test')"
+    )
     mode = "SINGLE_ASSET" if kind == "FUTURES" else "CASH"
     cur.execute(
         "INSERT INTO accounting_pools "
@@ -300,9 +470,11 @@ def _pool_epoch(cur, key: str, kind: str = "FUTURES"):
     pool_id = cur.fetchone()[0]
     cur.execute(
         "INSERT INTO accounting_epochs "
-        "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+        "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+        "risk_timezone,actor,reason) "
         "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-        "'2026-10-22 19:11:53+00','schema-test','approved cutoff') RETURNING id",
+        "'2026-10-22 19:11:53+00','Asia/Dubai',"
+        "'schema-test','approved cutoff') RETURNING id",
         (pool_id,),
     )
     return pool_id, cur.fetchone()[0]
@@ -454,10 +626,14 @@ def test_live_uid_rebind_is_limited_to_empty_reconstructing_legacy_pool(
         )
         evidence_pool_id = cur.fetchone()[0]
         cur.execute(
-            "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
-            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-            "'2026-10-22 19:11:53+00','schema-test','evidence guard')",
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute(
+                "INSERT INTO accounting_epochs "
+                "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+                "risk_timezone,actor,reason) "
+                "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+                "'2026-10-22 19:11:53+00','UTC','schema-test','evidence guard')",
             (evidence_pool_id,),
         )
         cur.execute("SET ROLE accounting_coordinator")
@@ -501,10 +677,14 @@ def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
-            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute(
+                "INSERT INTO accounting_epochs "
+                "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+                "risk_timezone,actor,reason) "
+                "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+                "'2026-10-22 19:11:53+00','UTC','accounting-coordinator',"
             "'approved current-era reconstruction') RETURNING id",
             (pool_id,),
         )
@@ -525,6 +705,9 @@ def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
         )
 
         cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
         cur.execute(
             "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
             ("v1-raw-reconstruction", account_uid, environment_v2),
@@ -593,10 +776,14 @@ def test_live_v1_uid_rebind_rejects_active_baseline_authority(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
-            "VALUES (%s,'RECONSTRUCTING',FALSE,'EXPLICIT_BINANCE_RESET',"
-            "'2026-10-28 00:00:00+00','operator','signed reset') RETURNING id",
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute(
+                "INSERT INTO accounting_epochs "
+                "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+                "risk_timezone,actor,reason) "
+                "VALUES (%s,'RECONSTRUCTING',FALSE,'EXPLICIT_BINANCE_RESET',"
+                "'2026-10-28 00:00:00+00','UTC','operator','signed reset') RETURNING id",
             (pool_id,),
         )
         epoch_id = cur.fetchone()[0]
@@ -650,10 +837,14 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
-            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute(
+                "INSERT INTO accounting_epochs "
+                "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+                "risk_timezone,actor,reason) "
+                "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+                "'2026-10-22 19:11:53+00','UTC','accounting-coordinator',"
             "'approved current-era reconstruction') RETURNING id",
             (pool_id,),
         )
@@ -713,14 +904,21 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute(
             "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+            "risk_timezone,actor,reason) "
             "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "'2026-10-22 19:11:53+00','UTC','accounting-coordinator',"
             "'approved current-era reconstruction')",
             (pool_id,),
         )
         cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
         cur.execute(
             "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
             ("v1-downgrade-guard", account_uid, environment_v2),
@@ -888,6 +1086,21 @@ def test_live_compensation_is_unique_and_exact_posting_inverse(accounting_journa
                 [_posting("HOUSE", "HOUSE/RESERVE", "DEPOSIT", "-5.125")],
                 key="second-correction", compensates=original,
             )
+        opening = _append(
+            cur, epoch_id, None, "OPENING_ALLOCATION", "100",
+            [_posting(
+                "HOUSE", "HOUSE/UNATTRIBUTED", "OPENING_ALLOCATION", "100",
+            )],
+            key="reset-opening",
+        )
+        with pytest.raises(Exception, match="opening allocation"):
+            _append(
+                cur, epoch_id, None, "CORRECTION", "-100",
+                [_posting(
+                    "HOUSE", "HOUSE/UNATTRIBUTED", "OPENING_ALLOCATION", "-100",
+                )],
+                key="opening-correction", compensates=opening,
+            )
 
 
 def test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction(
@@ -913,6 +1126,9 @@ def test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction(
             pools[key] = cur.fetchone()[0]
 
         cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
         cur.execute(
             "SELECT id,state FROM public.ensure_approved_spot_accounting_epoch(%s)",
             (pools["bootstrap-cash"],),
@@ -1018,6 +1234,9 @@ def test_live_reset_preview_state_machine_binds_single_use_cas(accounting_journa
 
 
 def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_journal_pg) -> None:
+    from nui.sdk.risk_calendar import journal_baseline_amount, risk_day_window
+    from tests.accounting import test_observation_coordinator as coordinator_tests
+
     _, conn = accounting_journal_pg
     source_hash = "a" * 64
     token_hash = "b" * 64
@@ -1026,8 +1245,13 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
         pool_id, old_epoch = _pool_epoch(cur, "activation-futures")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
+            "SELECT public.set_accounting_risk_timezone("
+            "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
+        )
+        cur.execute(
             "SELECT public.create_accounting_reset_preview("
-            "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes',"
+            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
             (pool_id, payload_hash, source_hash, token_hash),
         )
         preview_id = cur.fetchone()[0]
@@ -1042,7 +1266,7 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
             "'single_asset','hedge',321.123456789012345678,'USDT',"
             "NULL,NULL,'[]'::jsonb,'[]'::jsonb,'null'::jsonb,"
-            "%s::jsonb,'{}'::jsonb)",
+            "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
             (
                 preview_id, token_hash, source_hash, "acct-activation-futures",
                 json.dumps({
@@ -1105,6 +1329,65 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             "accounting_reset_previewed", "accounting_reset_attempt",
             "accounting_reset_succeeded",
         ]
+        cur.execute("SET ROLE accounting_coordinator")
+        repo = coordinator_tests.repository.AccountingRepository(
+            conn, revision="reset-reconcile-test",
+        )
+        journal = repo.load_journal_events(new_epoch)
+        immediate = coordinator_tests.main.reconcile_futures(
+            baseline_wallet=Decimal("321.123456789012345678"),
+            journal_events=journal,
+            observed_wallet=Decimal("321.123456789012345678"),
+            unrealized_pnl=Decimal("0"),
+            observed_margin_balance=Decimal("321.123456789012345678"),
+        )
+        assert immediate.status == "HEALTHY"
+        assert immediate.expected_wallet == Decimal("321.123456789012345678")
+
+        opening_time_ms = next(
+            event.event_time_ms for event in journal
+            if event.event_type == "OPENING_ALLOCATION"
+        )
+        pnl_time = datetime.fromtimestamp(
+            opening_time_ms / 1000, tz=timezone.utc,
+        ) + timedelta(seconds=1)
+        _append(
+            cur, new_epoch, None, "TRADE_REALIZED_PNL", "5",
+            [_posting(
+                "HOUSE", "HOUSE/UNATTRIBUTED", "TRADE_REALIZED_PNL", "5",
+            )],
+            key="after-reset-pnl", event_time=pnl_time.isoformat(),
+        )
+        journal = repo.load_journal_events(new_epoch)
+        local_opening = datetime.fromtimestamp(
+            opening_time_ms / 1000, tz=timezone.utc,
+        ).astimezone(ZoneInfo("Asia/Dubai"))
+        next_day = risk_day_window(
+            local_opening.date() + timedelta(days=1), "Asia/Dubai",
+        )
+        next_day_amount = journal_baseline_amount(
+            Decimal("321.123456789012345678"), journal, next_day,
+        )
+        assert next_day_amount == Decimal("326.123456789012345678")
+        cur.execute(
+            "SELECT id::text FROM account_reconciliation_runs "
+            "WHERE epoch_id=%s AND operation_kind='RECONCILIATION' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (new_epoch,),
+        )
+        reconciliation_id = cur.fetchone()[0]
+        repo.record_daily_baseline(
+            epoch_id=new_epoch, risk_date=next_day.risk_date,
+            risk_timezone="Asia/Dubai", currency="USDT", asset="USDT",
+            amount=next_day_amount, reconciliation_run_id=reconciliation_id,
+        )
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT amount::text,risk_timezone FROM accounting_daily_baselines "
+            "WHERE epoch_id=%s AND risk_date=%s",
+            (new_epoch, next_day.risk_date),
+        )
+        assert cur.fetchone() == ("326.123456789012345678", "Asia/Dubai")
 
 
 def test_live_manager_reads_only_durable_complete_spot_universe_coverage(
@@ -1188,9 +1471,14 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
         pool_id, _ = _pool_epoch(cur, "activation-spot", kind="SPOT")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
+            "SELECT public.set_accounting_risk_timezone("
+            "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
+        )
+        cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-spot',%s,'operator-a','token-spot',"
-            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            "clock_timestamp()+interval '5 minutes',"
+            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
             (pool_id, source_hash),
         )
         preview_id = cur.fetchone()[0]
@@ -1204,7 +1492,7 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
             "SELECT public.activate_accounting_reset("
             "%s,'operator-a','token-spot',%s,%s,'2026-10-28T00:00:00+00',clock_timestamp(),"
             "'cash',NULL,100.0,'USDT',99.5,0.5,%s::jsonb,%s::jsonb,%s::jsonb,"
-            "%s::jsonb,'{}'::jsonb)",
+            "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
             (
                 preview_id, source_hash, credential, json.dumps(inventory),
                 json.dumps(signed_balances), json.dumps(universe), json.dumps(source_payload),
@@ -1269,9 +1557,14 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
         pool_id, old_epoch = _pool_epoch(cur, "invalid-spot", kind="SPOT")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
+            "SELECT public.set_accounting_risk_timezone("
+            "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
+        )
+        cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-invalid',%s,'operator-a','token-invalid',"
-            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            "clock_timestamp()+interval '5 minutes',"
+            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
             (pool_id, source_hash),
         )
         preview_id = cur.fetchone()[0]
@@ -1287,7 +1580,7 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
                 "%s,'operator-a','token-invalid',%s,%s,"
                 "'2026-10-28T00:00:00+00',clock_timestamp(),"
                 "'cash',NULL,100,'USDT',100,0,%s::jsonb,%s::jsonb,%s::jsonb,"
-                "%s::jsonb,'{}'::jsonb)",
+                "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
                 (
                     preview_id, source_hash, credential,
                     json.dumps([{"asset": "BTC", "amount": "0.012"}]),
@@ -1400,9 +1693,11 @@ def test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence(accounti
         )
         cur.execute(
             "INSERT INTO accounting_epochs "
-            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+            "risk_timezone,actor,reason) "
             "VALUES (%s,'ACTIVE',TRUE,'VENUE_INCOME_REPLAY',"
-            "'2026-10-22 19:11:53+00','schema-test','replacement epoch') RETURNING id",
+            "'2026-10-22 19:11:53+00','Asia/Dubai','schema-test',"
+            "'replacement epoch') RETURNING id",
             (historical_pool,),
         )
         replacement_epoch = cur.fetchone()[0]
@@ -1646,6 +1941,23 @@ def test_live_all_accounting_money_rejects_nonfinite_and_preserves_zero(
             (epoch_id, zero_reconciliation),
         )
         zero_baseline = cur.fetchone()[0]
+        later_reconciliation = _reconcile(
+            cur, epoch_id, snapshot_id, expected="0", observed="0",
+            entry_authorization=False,
+        )
+        assert later_reconciliation != zero_reconciliation
+        cur.execute(
+            "SELECT public.record_accounting_daily_baseline("
+            "%s,'2026-10-28','Asia/Dubai','USDT','USDT',0,%s)",
+            (epoch_id, later_reconciliation),
+        )
+        assert cur.fetchone()[0] == zero_baseline
+        with pytest.raises(Exception, match="replay conflicts"):
+            cur.execute(
+                "SELECT public.record_accounting_daily_baseline("
+                "%s,'2026-10-28','Asia/Dubai','USDT','USDT',1,%s)",
+                (epoch_id, later_reconciliation),
+            )
         cur.execute("RESET ROLE")
 
         nonfinite_snapshot = _snapshot(
@@ -2121,7 +2433,10 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         # Empty this disposable fixture under the superuser-only replication
         # bypass; production evidence has no deletion path by design.
         cur.execute("SET session_replication_role = replica")
-        cur.execute("DELETE FROM metadata WHERE strategy_id='__system__' AND key LIKE 'accounting.%'")
+        cur.execute(
+            "DELETE FROM metadata WHERE strategy_id='__system__' "
+            "AND key LIKE 'accounting.%' AND key <> 'accounting.risk_timezone'"
+        )
         cur.execute(
             "TRUNCATE accounting_postings, accounting_journal_events, "
             "accounting_daily_baselines, account_reconciliation_runs, "
@@ -2137,3 +2452,29 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
             (list(TABLES),),
         )
         assert cur.fetchone()[0] == 0
+        cur.execute(
+            "SELECT value FROM metadata WHERE strategy_id='__system__' "
+            "AND key='accounting.risk_timezone'"
+        )
+        persisted_timezone = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "eligibility_state) VALUES "
+            "('downgraded-bootstrap','BINANCE','downgraded-account','FUTURES',"
+            "'USDT','SINGLE_ASSET','RECONSTRUCTING') RETURNING id"
+        )
+        pool_id = cur.fetchone()[0]
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT id,state FROM public.ensure_approved_accounting_epoch(%s)",
+            (pool_id,),
+        )
+        epoch_id, state = cur.fetchone()
+        assert state == "RECONSTRUCTING"
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT risk_timezone FROM accounting_epochs WHERE id=%s",
+            (epoch_id,),
+        )
+        assert cur.fetchone() == (persisted_timezone,)

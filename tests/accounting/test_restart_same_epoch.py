@@ -59,6 +59,10 @@ class DurableEpochStore:
     def release_leader(self):
         self.calls.append(("unlock",))
 
+    def initialize_risk_timezone(self, risk_timezone):
+        self.calls.append(("risk_timezone", risk_timezone))
+        return {"risk_timezone": risk_timezone, "warning": None}
+
     def ensure_pool(self, **_kwargs):
         return "pool-id"
 

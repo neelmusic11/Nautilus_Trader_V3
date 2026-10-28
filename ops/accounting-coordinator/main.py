@@ -13,6 +13,9 @@ import psycopg2
 from nui.sdk.accounting_types import SpotAccountObservation
 from nui.sdk.dsn import resolve_dsn
 from nui.sdk.settings import get_settings
+from nui.sdk.risk_calendar import (
+    journal_baseline_amount, risk_day_for_instant, validate_iana_timezone,
+)
 from nui.sdk.venue_binance import (
     BinanceRateLimitError,
     fetch_accounting_deposit_events as fetch_deposit_events,
@@ -44,6 +47,18 @@ SPOT_CASH_REQUEST_WINDOW_MS = 90 * 24 * 60 * 60 * 1000 - 1
 MAX_SPOT_SYMBOLS_PER_CYCLE = 10
 SPOT_UNIVERSE_REFRESH_MS = 5 * 60 * 1000
 HEALTH_PATH = Path("/tmp/accounting_coordinator_health")
+
+
+def _initialize_risk_timezone(repository, configured_timezone: str) -> str:
+    binding = repository.initialize_risk_timezone(configured_timezone)
+    persisted_timezone = validate_iana_timezone(binding["risk_timezone"])
+    if persisted_timezone != configured_timezone:
+        log.warning(
+            "Configured RISK_TIMEZONE=%s differs from persisted %s; "
+            "using the protected persisted calendar without mutation",
+            configured_timezone, persisted_timezone,
+        )
+    return persisted_timezone
 
 
 def _spot_trade_valuation_complete(trade) -> bool:
@@ -87,6 +102,7 @@ class ObservationCoordinator:
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
         ledger_mode: str | None = None,
         pool_kind: str = "FUTURES",
+        risk_timezone: str = "UTC",
     ):
         self.repository = repository
         self.account_namespace = account_namespace
@@ -103,6 +119,8 @@ class ObservationCoordinator:
             raise ValueError("invalid accounting pool kind")
         self.ledger_mode = ledger_mode
         self.pool_kind = pool_kind
+        self.risk_timezone = validate_iana_timezone(risk_timezone)
+        self._risk_timezone_initialized = False
         self._leader = False
 
     def _publish(self, state, pool_id=None, epoch_id=None, reason=None, **evidence):
@@ -123,6 +141,11 @@ class ObservationCoordinator:
             self._leader = self.repository.try_acquire_leader(self.pool_key)
         if not self._leader:
             return "follower"
+        if not self._risk_timezone_initialized:
+            self.risk_timezone = _initialize_risk_timezone(
+                self.repository, self.risk_timezone,
+            )
+            self._risk_timezone_initialized = True
 
         observation = self.fetch_account()
         if observation is None:
@@ -312,7 +335,7 @@ class ObservationCoordinator:
                 unrealized_pnl=observation.total_unrealized_profit,
                 observed_margin_balance=observation.total_margin_balance,
             )
-            self.repository.record_reconciliation(
+            reconciliation_id = self.repository.record_reconciliation(
                 epoch_id=epoch_id, currency="USDT", asset="USDT",
                 source_snapshot_id=snapshot_id,
                 expected_amount=result.expected_wallet,
@@ -328,6 +351,29 @@ class ObservationCoordinator:
                 ),
                 projection_verified=projection_verified,
             )
+            calendar_timezone = epoch.risk_timezone
+            persisted_timezone = calendar_timezone
+            if persisted_timezone and persisted_timezone != self.risk_timezone:
+                log.warning(
+                    "Configured RISK_TIMEZONE=%s differs from persisted %s; "
+                    "the immutable epoch calendar remains %s",
+                    self.risk_timezone, persisted_timezone, calendar_timezone,
+                )
+            window = risk_day_for_instant(
+                datetime.fromtimestamp(
+                    observation.fetched_at_ms / 1000, tz=timezone.utc
+                ),
+                calendar_timezone,
+            )
+            if hasattr(self.repository, "record_daily_baseline"):
+                self.repository.record_daily_baseline(
+                    epoch_id=epoch_id, risk_date=window.risk_date,
+                    risk_timezone=calendar_timezone, currency="USDT", asset="USDT",
+                    amount=journal_baseline_amount(
+                        baseline_wallet, persisted_journal, window,
+                    ),
+                    reconciliation_run_id=reconciliation_id,
+                )
             self.repository.mark_pool_state(
                 pool_id, "INELIGIBLE" if result.blocked else "ELIGIBLE",
                 None if not result.blocked else "ledger reconciliation difference",
@@ -362,6 +408,7 @@ class SpotObservationCoordinator:
         fetch_symbol_universe=fetch_spot_symbol_universe,
         clock_ms=lambda: int(time.time() * 1000),
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
+        risk_timezone: str = "UTC",
     ):
         if ledger_mode not in {"shadow", "active"} or not markets:
             raise ValueError("Spot accounting requires a ledger mode and markets")
@@ -378,6 +425,8 @@ class SpotObservationCoordinator:
         self.fetch_symbol_universe = fetch_symbol_universe
         self.clock_ms = clock_ms
         self.stale_after_ms = stale_after_ms
+        self.risk_timezone = validate_iana_timezone(risk_timezone)
+        self._risk_timezone_initialized = False
         self._leader = False
         self._symbol_universe = ()
         self._symbol_universe_fetched_at_ms: int | None = None
@@ -387,6 +436,11 @@ class SpotObservationCoordinator:
             self._leader = self.repository.try_acquire_leader(self.pool_key)
         if not self._leader:
             return "follower"
+        if not self._risk_timezone_initialized:
+            self.risk_timezone = _initialize_risk_timezone(
+                self.repository, self.risk_timezone,
+            )
+            self._risk_timezone_initialized = True
         observation = self.fetch_account()
         if observation is None:
             return "stale"
@@ -756,7 +810,7 @@ class SpotObservationCoordinator:
         )
         authorization_blocked = blocked or bool(epoch.spot_unknown_basis_assets)
         status = "BROKEN" if blocked else result.status
-        self.repository.record_reconciliation(
+        reconciliation_id = self.repository.record_reconciliation(
             epoch_id=epoch_id, currency="USDT", asset="USDT",
             source_snapshot_id=snapshot_id, expected_amount=result.expected_usdt,
             observed_amount=result.observed_usdt,
@@ -768,6 +822,29 @@ class SpotObservationCoordinator:
                 and epoch.state == "ACTIVE"
             ), projection_verified=projection_verified,
         )
+        calendar_timezone = epoch.risk_timezone
+        persisted_timezone = calendar_timezone
+        if persisted_timezone and persisted_timezone != self.risk_timezone:
+            log.warning(
+                "Configured RISK_TIMEZONE=%s differs from persisted %s; "
+                "the immutable epoch calendar remains %s",
+                self.risk_timezone, persisted_timezone, calendar_timezone,
+            )
+        window = risk_day_for_instant(
+            datetime.fromtimestamp(
+                observation.fetched_at_ms / 1000, tz=timezone.utc
+            ),
+            calendar_timezone,
+        )
+        if hasattr(self.repository, "record_daily_baseline"):
+            self.repository.record_daily_baseline(
+                epoch_id=epoch_id, risk_date=window.risk_date,
+                risk_timezone=calendar_timezone, currency="USDT", asset="USDT",
+                amount=journal_baseline_amount(
+                    baseline_usdt, persisted_journal, window,
+                ),
+                reconciliation_run_id=reconciliation_id,
+            )
         self.repository.mark_pool_state(
             pool_id, "INELIGIBLE" if authorization_blocked else "ELIGIBLE",
             (
@@ -803,6 +880,7 @@ class ReconnectingCoordinatorRuntime:
         ledger_mode: str | None = None,
         pool_kind: str = "FUTURES",
         spot_markets: tuple[tuple[str, str, str], ...] = (),
+        risk_timezone: str = "UTC",
     ):
         self.connection_factory = connection_factory
         self.repository_factory = repository_factory
@@ -814,6 +892,7 @@ class ReconnectingCoordinatorRuntime:
         self.ledger_mode = ledger_mode
         self.pool_kind = pool_kind
         self.spot_markets = spot_markets
+        self.risk_timezone = validate_iana_timezone(risk_timezone)
         self.connection = None
         self.repository = None
         self.coordinator = None
@@ -829,6 +908,7 @@ class ReconnectingCoordinatorRuntime:
                 repository=self.repository,
                 account_namespace=self.account_namespace,
                 pool_key=self.pool_key,
+                risk_timezone=self.risk_timezone,
             )
             if self.ledger_mode is not None:
                 if self.pool_kind == "SPOT":
@@ -979,6 +1059,7 @@ def run() -> None:
         ledger_mode=settings.accounting_ledger_mode,
         pool_kind=pool_kind,
         spot_markets=spot_markets,
+        risk_timezone=settings.risk_timezone,
     )
     try:
         while True:

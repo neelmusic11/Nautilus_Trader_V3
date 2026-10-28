@@ -211,4 +211,5 @@ def test_relay_image_buildable_from_repo_relative_context():
     re-asserted here for completeness)."""
     text = COMPOSE.read_text()
     relay_block = text.split("telegram-relay:\n", 1)[1].split("\n  health-monitor", 1)[0]
-    assert "context: ./ops/telegram-relay" in relay_block
+    assert "context: ." in relay_block
+    assert "dockerfile: ops/telegram-relay/Dockerfile" in relay_block

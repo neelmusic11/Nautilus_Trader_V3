@@ -17,6 +17,7 @@ HOUSE_UNATTRIBUTED = "HOUSE/UNATTRIBUTED"
 HOUSE_RESERVE = "HOUSE/RESERVE"
 HOUSE_UNALLOCATED_ASSETS = "HOUSE/UNALLOCATED_ASSETS"
 HOUSE_ROUNDING = "HOUSE/ROUNDING"
+OPENING_ALLOCATION = "OPENING_ALLOCATION"
 
 
 class IdentityConflict(ValueError):
@@ -157,6 +158,16 @@ def economically_effective_events(
     )
 
 
+def post_baseline_economic_events(
+    events: Iterable[JournalEvent],
+) -> tuple[JournalEvent, ...]:
+    """Return effective movement after the epoch opening balance."""
+    return tuple(
+        event for event in economically_effective_events(events)
+        if event.event_type != OPENING_ALLOCATION
+    )
+
+
 def _posting_totals(event_values: Iterable[JournalEvent]) -> dict[tuple, Decimal]:
     totals: dict[tuple, Decimal] = {}
     for event in event_values:
@@ -199,6 +210,8 @@ def effective_original_event_keys(
             if not target_key or target_key not in by_key:
                 raise ValueError("journal correction target is missing")
             target = by_key[target_key]
+            if target.event_type == OPENING_ALLOCATION:
+                raise ValueError("opening allocation cannot be compensated")
             if (
                 event.amount != -target.amount
                 or _posting_totals((event, target))
@@ -295,6 +308,8 @@ def allocate_strategy_amount(
 def compensate_event(
     original: JournalEvent, *, identity: str, event_time_ms: int,
 ) -> JournalEvent:
+    if original.event_type == OPENING_ALLOCATION:
+        raise ValueError("opening allocation cannot be compensated")
     return JournalEvent(
         idempotency_key=f"correction:{identity}", event_type="CORRECTION",
         currency=original.currency, asset=original.asset, amount=-original.amount,

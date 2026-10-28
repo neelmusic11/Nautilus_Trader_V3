@@ -23,6 +23,8 @@ except ImportError:  # pragma: no cover - unavailable behavior is unit tested
 
 from nui.sdk.accounting_types import FuturesAccountObservation, SpotAccountObservation
 from nui.sdk.dsn import DSNUnresolvedError, resolve_dsn
+from nui.sdk.risk_calendar import validate_iana_timezone
+from nui.sdk.settings import get_settings
 from nui.sdk.venue_binance import (
     accounting_account_fingerprint,
     accounting_binance_environment_identity,
@@ -276,6 +278,8 @@ class AccountingAdminTransport:
         ))
 
     def activate_reset(self, **kwargs) -> dict[str, Any]:
+        audit_payload = dict(kwargs["audit_payload"])
+        audit_payload["risk_timezone"] = kwargs["risk_timezone"]
         return self._call(
             "SELECT public.activate_accounting_reset(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)",
             (
@@ -290,7 +294,7 @@ class AccountingAdminTransport:
                 json.dumps(kwargs["signed_balances"], separators=(",", ":")),
                 json.dumps(kwargs["symbol_universe"], separators=(",", ":")),
                 json.dumps(kwargs["source_payload"], separators=(",", ":")),
-                json.dumps(kwargs["audit_payload"], separators=(",", ":")),
+                json.dumps(audit_payload, separators=(",", ":")),
             ), write=True, expect_json=True,
         )
 
@@ -298,6 +302,22 @@ class AccountingAdminTransport:
         return self._call(
             "SELECT public.read_accounting_pool_reconciliation(%s)", (pool_id,),
             write=False, expect_json=True,
+        )
+
+    def configure_risk_timezone(
+        self, *, risk_timezone: str, actor: str,
+    ) -> dict[str, Any]:
+        return self._call(
+            "SELECT public.set_accounting_risk_timezone(%s,%s,%s::jsonb)",
+            (
+                risk_timezone,
+                actor,
+                json.dumps(
+                    {"risk_timezone": risk_timezone}, separators=(",", ":")
+                ),
+            ),
+            write=True,
+            expect_json=True,
         )
 
 
@@ -526,6 +546,7 @@ class AccountingAdminService:
                     "source": "SIGNED_QUANTITY_ONLY",
                 },
             })
+        risk_timezone = get_settings().risk_timezone
         payload = {
             "pool_id": pool_id,
             "mode": source["mode"],
@@ -540,6 +561,7 @@ class AccountingAdminService:
             "credential_fingerprint": source["credential_fingerprint"],
             "account_uid": source["account_uid"],
             "binance_environment": source["binance_environment"],
+            "risk_timezone": risk_timezone,
         }
         payload_hash = _hash(payload)
         token = self.token_factory()
@@ -552,7 +574,11 @@ class AccountingAdminService:
             operator_identity=actor,
             preview_token_hash=_hash(token),
             expires_at=expires_at,
-            audit_payload={"reason": reason, "payload_hash": payload_hash, "source_hash": source["source_hash"]},
+            audit_payload={
+                "reason": reason, "payload_hash": payload_hash,
+                "source_hash": source["source_hash"],
+                "risk_timezone": risk_timezone,
+            },
         )
         return {
             **payload,
@@ -606,8 +632,12 @@ class AccountingAdminService:
                 inventory=source["inventory"], signed_balances=source["signed_balances"],
                 symbol_universe=source["symbol_universe"],
                 source_payload=source["source_payload"],
+                risk_timezone=get_settings().risk_timezone,
                 entry_authorization_enabled=False,
-                audit_payload={"pool_id": pool_id, "payload_hash": request.payload_hash},
+                audit_payload={
+                    "pool_id": pool_id, "payload_hash": request.payload_hash,
+                    "risk_timezone": get_settings().risk_timezone,
+                },
             )
         except Exception as exc:
             self.transport.fail_preview(
@@ -616,6 +646,15 @@ class AccountingAdminService:
                 audit_payload={"pool_id": pool_id, "failure": type(exc).__name__},
             )
             raise
+
+    def configure_risk_timezone(
+        self, *, risk_timezone: str, actor: str,
+    ) -> dict[str, Any]:
+        value = validate_iana_timezone(risk_timezone)
+        _bounded_text(actor, "actor", maximum=128)
+        return self.transport.configure_risk_timezone(
+            risk_timezone=value, actor=actor,
+        )
 
     def get_reconciliation(self, *, pool_id: str) -> dict[str, Any]:
         UUID(str(pool_id))

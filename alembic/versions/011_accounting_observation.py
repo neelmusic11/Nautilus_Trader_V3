@@ -352,6 +352,7 @@ SET search_path = pg_catalog, public
 AS $function$
 DECLARE
     approved_epoch public.accounting_epochs%ROWTYPE;
+    configured_risk_timezone text;
 BEGIN
     IF NOT EXISTS (
         SELECT 1
@@ -366,12 +367,24 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
+    SELECT metadata.value INTO configured_risk_timezone
+      FROM public.metadata AS metadata
+      JOIN pg_catalog.pg_timezone_names AS zone ON zone.name = metadata.value
+     WHERE metadata.strategy_id='__system__'
+       AND metadata.key='accounting.risk_timezone';
+    IF configured_risk_timezone IS NULL THEN
+        RAISE EXCEPTION
+            'protected risk timezone metadata is required before accounting epoch bootstrap'
+            USING ERRCODE = '55000';
+    END IF;
+
     INSERT INTO public.accounting_epochs AS epoch
         (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
-         actor, reason)
+         risk_timezone, actor, reason)
     VALUES
         (p_pool_id, 'RECONSTRUCTING', TRUE, 'VENUE_INCOME_REPLAY',
          '2026-10-22 19:11:53+00'::timestamptz,
+         configured_risk_timezone,
          'accounting-coordinator', 'approved current-era reconstruction')
     ON CONFLICT (pool_id) WHERE epoch.state <> 'CLOSED' DO NOTHING
     RETURNING epoch.* INTO approved_epoch;
@@ -391,6 +404,7 @@ BEGIN
        OR approved_epoch.cutoff_at <> '2026-10-22 19:11:53+00'::timestamptz
        OR approved_epoch.actor <> 'accounting-coordinator'
        OR approved_epoch.reason <> 'approved current-era reconstruction'
+       OR approved_epoch.risk_timezone IS NULL
        OR approved_epoch.baseline_wallet IS NOT NULL
        OR approved_epoch.baseline_snapshot_id IS NOT NULL
        OR approved_epoch.baseline_source_hash IS NOT NULL
@@ -478,4 +492,5 @@ $database_revokes$;
     op.execute("DROP ROLE accounting_coordinator")
     op.execute("DROP ROLE accounting_reader")
     op.execute("DROP ROLE accounting_ingest")
+    op.execute("REVOKE SELECT ON TABLE public.metadata FROM accounting_owner")
     op.execute("DROP ROLE accounting_owner")

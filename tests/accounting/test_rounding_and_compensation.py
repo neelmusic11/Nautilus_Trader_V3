@@ -84,6 +84,19 @@ def test_compensation_of_rounded_event_preserves_revision_012_rounding_shape():
     assert correction.postings[1].amount == Decimal("-0.0005")
 
 
+def test_opening_allocation_cannot_be_compensated_as_ordinary_movement():
+    opening = ledger.JournalEvent(
+        idempotency_key="reset-opening", event_type="OPENING_ALLOCATION",
+        currency="USDT", asset="USDT", amount=Decimal("100"), event_time_ms=1,
+        postings=(ledger.Posting(
+            "HOUSE", "HOUSE/UNATTRIBUTED", "OPENING_ALLOCATION",
+            Decimal("100"), "USDT", "USDT",
+        ),),
+    )
+    with pytest.raises(ValueError, match="opening allocation"):
+        ledger.compensate_event(opening, identity="unsupported", event_time_ms=2)
+
+
 def test_projection_rebuild_is_decimal_for_decimal_equal_to_incremental():
     events = [
         ledger.cash_movement_journal_event(

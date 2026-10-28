@@ -185,6 +185,9 @@ def test_live_postgres_single_writer_restart_transaction_and_notification(accoun
         writer = repository.AccountingRepository(writer_conn, revision="live-revision")
         with writer_conn.cursor() as cur:
             cur.execute("SET ROLE accounting_coordinator")
+            cur.execute(
+                "SELECT public.set_accounting_risk_timezone('UTC','live-revision')"
+            )
             pool_id = writer.ensure_pool(
                 pool_key="live-pool", account_namespace="acct", observation=_account(),
                 account_uid=123456789,
@@ -751,6 +754,15 @@ class FakeRepository:
         self.calls.append(("leader", pool_key))
         return self.leader
 
+    def initialize_risk_timezone(self, requested_timezone):
+        self.calls.append(("timezone", requested_timezone))
+        return {
+            "risk_timezone": requested_timezone,
+            "previous_risk_timezone": requested_timezone,
+            "changed": False,
+            "warning": None,
+        }
+
     def ensure_pool(self, *, pool_key, account_namespace, observation, account_uid=None):
         self.calls.append(("pool", observation.single_asset_eligible, account_uid))
         return "pool-id"
@@ -882,6 +894,35 @@ def test_passive_follower_makes_no_signed_reads():
     )
     assert coordinator.run_once() == "follower"
     assert signed_calls == []
+
+
+def test_leader_binds_risk_timezone_before_signed_reads_or_pool_creation(caplog):
+    class PersistedDubaiRepository(FakeRepository):
+        def initialize_risk_timezone(self, requested_timezone):
+            self.calls.append(("timezone", requested_timezone))
+            return {
+                "risk_timezone": "Asia/Dubai",
+                "previous_risk_timezone": "Asia/Dubai",
+                "changed": False,
+                "warning": "configured UTC differs from persisted Asia/Dubai",
+            }
+
+    repo = PersistedDubaiRepository()
+    signed_calls = []
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        risk_timezone="UTC",
+        fetch_account=lambda: signed_calls.append("account"),
+        fetch_account_identity=lambda: signed_calls.append("identity"),
+        fetch_income=lambda **_: signed_calls.append("income"),
+        clock_ms=lambda: 1_700_000_001_000,
+    )
+    assert coordinator.run_once() == "stale"
+    assert repo.calls[:2] == [("leader", "pool"), ("timezone", "UTC")]
+    assert not any(call[0] == "pool" for call in repo.calls)
+    assert signed_calls == ["account"]
+    assert coordinator.risk_timezone == "Asia/Dubai"
+    assert "differs from persisted" in caplog.text
 
 
 def test_restart_resumes_epoch_and_overlaps_income_watermark():

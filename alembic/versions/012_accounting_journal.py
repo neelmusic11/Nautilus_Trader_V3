@@ -1,6 +1,9 @@
 """012 — append-only account journal, reconciliation, and reset-preview evidence."""
 from __future__ import annotations
 
+import os
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
@@ -16,8 +19,39 @@ def _amount(name: str, *, nullable: bool = True) -> sa.Column:
     return sa.Column(name, sa.Numeric(38, 18), nullable=nullable)
 
 
+def _legacy_epoch_migration_timezone(connection) -> str | None:
+    """Return a confirmed deployment calendar only for a legacy populated DB."""
+    state = connection.execute(sa.text("""
+        SELECT EXISTS (SELECT 1 FROM public.accounting_epochs),
+               EXISTS (
+                   SELECT 1 FROM public.metadata
+                    WHERE strategy_id='__system__'
+                      AND key='accounting.risk_timezone'
+               )
+    """)).one()
+    has_epochs, has_protected_timezone = state
+    if not has_epochs or has_protected_timezone:
+        return None
+
+    candidate = os.environ.get("RISK_TIMEZONE")
+    try:
+        if candidate is None or not candidate or candidate != candidate.strip():
+            raise ValueError("missing or non-exact timezone")
+        zone = ZoneInfo(candidate)
+        if zone.key != candidate:
+            raise ValueError("non-exact timezone key")
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise RuntimeError(
+            "migration 012 found existing accounting epochs without protected "
+            "risk timezone metadata. Set RISK_TIMEZONE to an exact IANA ZoneInfo "
+            "key in .env (for example UTC or Asia/Dubai), then rerun the migration"
+        ) from exc
+    return candidate
+
+
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '3s'")
+    migration_risk_timezone = _legacy_epoch_migration_timezone(op.get_bind())
     op.execute("""
 DO $preflight$
 DECLARE
@@ -363,6 +397,10 @@ BEGIN
             RAISE EXCEPTION 'correction must exactly reverse its compensated event in the same domain'
                 USING ERRCODE = '23514';
         END IF;
+        IF original_row.event_type = 'OPENING_ALLOCATION' THEN
+            RAISE EXCEPTION 'opening allocation cannot be compensated'
+                USING ERRCODE = '23514';
+        END IF;
     END IF;
     RETURN NEW;
 END
@@ -651,9 +689,100 @@ END
 $scrub_table_acls$;
 """)
 
-    # The no-login owner needs only the existing metadata rights used by the
-    # fixed-path SECURITY DEFINER setter below.
+    # The no-login owner needs only the fixed-path protected persistence rights.
     op.execute("GRANT SELECT, INSERT, UPDATE ON TABLE public.metadata TO accounting_owner")
+    op.execute("GRANT INSERT, SELECT ON TABLE public.nui_audit_log TO accounting_owner")
+    op.execute("GRANT USAGE, SELECT ON SEQUENCE public.nui_audit_log_id_seq TO accounting_owner")
+
+    if migration_risk_timezone is not None:
+        # This bridge is only for a populated 011 deployment. Runtime startup
+        # remains the sole initializer for a fresh empty database.
+        op.execute("SET LOCAL ROLE accounting_owner")
+        op.get_bind().execute(
+            sa.text("""
+                WITH inserted AS (
+                    INSERT INTO public.metadata(strategy_id,key,value,updated_at)
+                    VALUES (
+                        '__system__', 'accounting.risk_timezone', :risk_timezone,
+                        pg_catalog.clock_timestamp()
+                    )
+                    ON CONFLICT (strategy_id,key) DO NOTHING
+                    RETURNING value
+                )
+                INSERT INTO public.nui_audit_log
+                    (source,actor,action,payload,result,detail)
+                SELECT
+                    'accounting_migration', 'alembic-012',
+                    'accounting_risk_timezone_migrated',
+                    pg_catalog.jsonb_build_object(
+                        'risk_timezone', inserted.value,
+                        'source', 'RISK_TIMEZONE'
+                    )::text,
+                    'succeeded', inserted.value
+                FROM inserted
+            """),
+            {"risk_timezone": migration_risk_timezone},
+        )
+        op.execute("RESET ROLE")
+
+    # Phase-1 rows predate the confirmed calendar. Bind them once to protected
+    # metadata and refuse an ambiguous upgrade when that metadata is absent.
+    op.execute("""
+UPDATE public.accounting_epochs AS epoch
+   SET risk_timezone = (
+       SELECT metadata.value FROM public.metadata AS metadata
+          JOIN pg_catalog.pg_timezone_names AS zone
+            ON zone.name = metadata.value
+         WHERE metadata.strategy_id='__system__'
+           AND metadata.key='accounting.risk_timezone'
+   )
+ WHERE epoch.risk_timezone IS NULL;
+
+DO $calendar_upgrade$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.accounting_epochs WHERE risk_timezone IS NULL) THEN
+        RAISE EXCEPTION
+            'protected risk timezone metadata is required before accounting epoch bootstrap'
+            USING ERRCODE = '55000';
+    END IF;
+END
+$calendar_upgrade$;
+
+CREATE OR REPLACE FUNCTION public.protect_accounting_epoch_risk_timezone()
+RETURNS trigger LANGUAGE plpgsql AS $function$
+BEGIN
+    IF NEW.risk_timezone IS NULL OR (TG_OP = 'INSERT' AND NOT EXISTS (
+        SELECT 1 FROM public.metadata
+         WHERE strategy_id='__system__'
+           AND key='accounting.risk_timezone'
+           AND value=NEW.risk_timezone
+    )) THEN
+        RAISE EXCEPTION
+            'protected risk timezone metadata is required before accounting epoch bootstrap'
+            USING ERRCODE = '55000';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_timezone_names
+         WHERE name = NEW.risk_timezone
+    ) THEN
+        RAISE EXCEPTION 'accounting epoch risk timezone must be an IANA name'
+            USING ERRCODE = '22023';
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.risk_timezone IS NOT NULL
+       AND NEW.risk_timezone IS DISTINCT FROM OLD.risk_timezone THEN
+        RAISE EXCEPTION 'accounting epoch risk timezone is immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_accounting_epoch_risk_timezone()
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_accounting_epoch_risk_timezone() FROM PUBLIC;
+CREATE TRIGGER trg_protect_accounting_epoch_risk_timezone
+BEFORE INSERT OR UPDATE ON public.accounting_epochs
+FOR EACH ROW EXECUTE FUNCTION public.protect_accounting_epoch_risk_timezone();
+""")
 
     op.execute("""
 CREATE OR REPLACE FUNCTION public.ensure_approved_spot_accounting_epoch(
@@ -665,6 +794,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
     approved_epoch public.accounting_epochs%ROWTYPE;
+    configured_risk_timezone text;
 BEGIN
     IF NOT EXISTS (
         SELECT 1
@@ -679,12 +809,24 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
+    SELECT metadata.value INTO configured_risk_timezone
+      FROM public.metadata AS metadata
+      JOIN pg_catalog.pg_timezone_names AS zone ON zone.name = metadata.value
+     WHERE metadata.strategy_id='__system__'
+       AND metadata.key='accounting.risk_timezone';
+    IF configured_risk_timezone IS NULL THEN
+        RAISE EXCEPTION
+            'protected risk timezone metadata is required before accounting epoch bootstrap'
+            USING ERRCODE = '55000';
+    END IF;
+
     INSERT INTO public.accounting_epochs AS epoch
         (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
-         actor, reason)
+         risk_timezone, actor, reason)
     VALUES
         (p_pool_id, 'RECONSTRUCTING', TRUE, 'VENUE_TRADE_REPLAY',
          '2026-10-22 19:11:53+00'::timestamptz,
+         configured_risk_timezone,
          'accounting-coordinator',
          'approved Spot current-era reconstruction')
     ON CONFLICT (pool_id) WHERE epoch.state <> 'CLOSED' DO NOTHING
@@ -707,6 +849,7 @@ BEGIN
        OR approved_epoch.actor <> 'accounting-coordinator'
        OR approved_epoch.reason <>
           'approved Spot current-era reconstruction'
+       OR approved_epoch.risk_timezone IS NULL
        OR approved_epoch.baseline_wallet IS NOT NULL
        OR approved_epoch.baseline_snapshot_id IS NOT NULL
        OR approved_epoch.baseline_source_hash IS NOT NULL
@@ -1081,14 +1224,24 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
     target_pool uuid;
+    epoch_risk_timezone text;
     baseline public.accounting_daily_baselines%ROWTYPE;
 BEGIN
-    SELECT pool_id INTO target_pool FROM public.accounting_epochs WHERE id = p_epoch_id;
+    SELECT pool_id, risk_timezone INTO target_pool, epoch_risk_timezone
+      FROM public.accounting_epochs WHERE id = p_epoch_id;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'accounting epoch does not exist' USING ERRCODE = '23503';
     END IF;
     IF p_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric) THEN
         RAISE EXCEPTION 'daily baseline amount must be finite' USING ERRCODE = '22003';
+    END IF;
+    IF p_risk_timezone IS DISTINCT FROM epoch_risk_timezone
+       OR NOT EXISTS (
+           SELECT 1 FROM pg_catalog.pg_timezone_names
+            WHERE name = p_risk_timezone
+       ) THEN
+        RAISE EXCEPTION 'daily baseline timezone differs from immutable epoch calendar'
+            USING ERRCODE = '23514';
     END IF;
     INSERT INTO public.accounting_daily_baselines
         (pool_id, epoch_id, risk_date, risk_timezone, currency, asset,
@@ -1103,8 +1256,7 @@ BEGIN
          WHERE epoch_id = p_epoch_id AND risk_date = p_risk_date
            AND currency = p_currency AND asset = p_asset;
         IF baseline.risk_timezone IS DISTINCT FROM p_risk_timezone
-           OR baseline.amount IS DISTINCT FROM p_amount
-           OR baseline.reconciliation_run_id IS DISTINCT FROM p_reconciliation_run_id THEN
+           OR baseline.amount IS DISTINCT FROM p_amount THEN
             RAISE EXCEPTION 'daily baseline replay conflicts with immutable evidence'
                 USING ERRCODE = '23505';
         END IF;
@@ -1142,6 +1294,100 @@ REVOKE ALL ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
     FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
     TO accounting_ingest;
+
+CREATE OR REPLACE FUNCTION public.set_accounting_risk_timezone(
+    p_risk_timezone text, p_operator_identity text, p_audit_payload jsonb
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    previous_timezone text;
+    effective_timezone text;
+    initialize_only boolean;
+    mismatch_warning text;
+BEGIN
+    IF p_risk_timezone IS NULL OR p_risk_timezone <> pg_catalog.btrim(p_risk_timezone)
+       OR NOT EXISTS (
+           SELECT 1 FROM pg_catalog.pg_timezone_names
+            WHERE name = p_risk_timezone
+       ) THEN
+        RAISE EXCEPTION 'risk timezone must be a valid IANA name'
+            USING ERRCODE = '22023';
+    END IF;
+    IF p_operator_identity IS NULL OR length(pg_catalog.btrim(p_operator_identity)) = 0
+       OR jsonb_typeof(p_audit_payload) <> 'object'
+       OR p_audit_payload->>'risk_timezone' IS DISTINCT FROM p_risk_timezone
+       OR (p_audit_payload ? 'initialize_only'
+           AND jsonb_typeof(p_audit_payload->'initialize_only') <> 'boolean') THEN
+        RAISE EXCEPTION 'risk timezone audit evidence is invalid'
+            USING ERRCODE = '22023';
+    END IF;
+    initialize_only := COALESCE(
+        (p_audit_payload->>'initialize_only')::boolean, FALSE
+    );
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended('accounting.risk_timezone', 0)
+    );
+    SELECT value INTO previous_timezone
+      FROM public.metadata
+     WHERE strategy_id='__system__' AND key='accounting.risk_timezone';
+    IF initialize_only AND previous_timezone IS NOT NULL THEN
+        effective_timezone := previous_timezone;
+        IF previous_timezone IS DISTINCT FROM p_risk_timezone THEN
+            mismatch_warning := pg_catalog.format(
+                'configured %s differs from persisted %s',
+                p_risk_timezone, previous_timezone
+            );
+        END IF;
+    ELSE
+        PERFORM public.set_accounting_metadata(
+            'accounting.risk_timezone', p_risk_timezone, clock_timestamp()
+        );
+        effective_timezone := p_risk_timezone;
+    END IF;
+    INSERT INTO public.nui_audit_log
+        (source, actor, action, payload, result, detail)
+    VALUES
+        (CASE WHEN initialize_only THEN 'accounting_coordinator'
+              ELSE 'accounting_manager' END,
+         p_operator_identity, 'accounting_risk_timezone_set',
+         p_audit_payload::text, 'succeeded', effective_timezone);
+    RETURN pg_catalog.jsonb_build_object(
+        'risk_timezone', effective_timezone,
+        'previous_risk_timezone', previous_timezone,
+        'changed', previous_timezone IS DISTINCT FROM effective_timezone,
+        'warning', mismatch_warning
+    );
+END
+$function$;
+ALTER FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.set_accounting_risk_timezone(
+    p_risk_timezone text, p_coordinator_revision text
+) RETURNS jsonb
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+    SELECT public.set_accounting_risk_timezone(
+        p_risk_timezone,
+        'accounting-coordinator',
+        pg_catalog.jsonb_build_object(
+            'risk_timezone', p_risk_timezone,
+            'initialize_only', TRUE,
+            'coordinator_revision', p_coordinator_revision
+        )
+    )
+$function$;
+ALTER FUNCTION public.set_accounting_risk_timezone(text,text)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.set_accounting_risk_timezone(text,text)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
 
 CREATE OR REPLACE FUNCTION public.read_accounting_admin_pool(p_pool_id uuid)
 RETURNS jsonb
@@ -1452,14 +1698,33 @@ DECLARE
     inventory_amounts jsonb := '{}'::jsonb;
     opening_cost_basis jsonb := '{}'::jsonb;
     symbol_registry jsonb := '[]'::jsonb;
+    reset_risk_timezone text;
 BEGIN
+    reset_risk_timezone := p_audit_payload->>'risk_timezone';
     IF p_baseline_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
        OR p_source_event_time IS NULL OR p_fetched_at IS NULL
        OR p_fetched_at < clock_timestamp() - interval '30 seconds'
        OR p_fetched_at > clock_timestamp() + interval '1 second'
        OR jsonb_typeof(p_inventory) <> 'array'
        OR jsonb_typeof(p_signed_balances) <> 'array'
-       OR jsonb_typeof(p_source_payload) <> 'object' THEN
+       OR jsonb_typeof(p_source_payload) <> 'object'
+       OR reset_risk_timezone IS NULL
+       OR NOT EXISTS (
+           SELECT 1 FROM pg_catalog.pg_timezone_names
+            WHERE name = reset_risk_timezone
+       )
+       OR NOT EXISTS (
+           SELECT 1 FROM public.metadata
+            WHERE strategy_id='__system__' AND key='accounting.risk_timezone'
+              AND value=reset_risk_timezone
+       )
+       OR NOT EXISTS (
+           SELECT 1 FROM public.nui_audit_log AS audit
+            WHERE audit.source='accounting_manager'
+              AND audit.action='accounting_reset_previewed'
+              AND audit.detail=p_preview_id::text
+              AND (audit.payload::jsonb)->>'risk_timezone'=reset_risk_timezone
+       ) THEN
         RAISE EXCEPTION 'final signed reset evidence is invalid or stale'
             USING ERRCODE = '23514';
     END IF;
@@ -1598,10 +1863,11 @@ BEGIN
 
     INSERT INTO public.accounting_epochs
         (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
-         actor, reason)
+         risk_timezone, actor, reason)
     VALUES
         (target_pool.id, 'PREPARING', FALSE, 'EXPLICIT_BINANCE_RESET',
-         p_source_event_time, p_operator_identity, 'explicit signed Binance reset')
+         p_source_event_time, reset_risk_timezone, p_operator_identity,
+         'explicit signed Binance reset')
     RETURNING id INTO candidate_epoch;
 
     INSERT INTO public.venue_account_snapshots
@@ -1818,6 +2084,7 @@ BEGIN
                'read_accounting_manager_health',
                'record_accounting_daily_baseline',
                'set_accounting_metadata'
+               ,'set_accounting_risk_timezone'
            ])
     LOOP
         FOR grantee_sql IN
@@ -1877,6 +2144,10 @@ GRANT EXECUTE ON FUNCTION public.record_accounting_daily_baseline(
 ) TO accounting_ingest;
 GRANT EXECUTE ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
     TO accounting_ingest;
+GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
+    TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text)
+    TO accounting_coordinator;
 """)
 
     op.execute("GRANT SELECT ON TABLE public.accounting_journal_events, public.accounting_postings, public.account_reconciliation_runs, public.accounting_daily_baselines TO accounting_coordinator")
@@ -2011,6 +2282,7 @@ AS $function$
 DECLARE
     target public.accounting_pools%ROWTYPE;
     legacy_fingerprint text;
+    configured_risk_timezone text;
     rebound_at timestamptz := pg_catalog.clock_timestamp();
 BEGIN
     IF p_pool_key IS NULL OR length(pg_catalog.btrim(p_pool_key)) = 0
@@ -2019,6 +2291,17 @@ BEGIN
        OR p_account_fingerprint !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION
             'operator reset/migration required: invalid environment-bound identity upgrade'
+            USING ERRCODE = '55000';
+    END IF;
+
+    SELECT metadata.value INTO configured_risk_timezone
+      FROM public.metadata AS metadata
+      JOIN pg_catalog.pg_timezone_names AS zone ON zone.name = metadata.value
+     WHERE metadata.strategy_id='__system__'
+       AND metadata.key='accounting.risk_timezone';
+    IF configured_risk_timezone IS NULL THEN
+        RAISE EXCEPTION
+            'protected risk timezone metadata is required before accounting epoch bootstrap'
             USING ERRCODE = '55000';
     END IF;
 
@@ -2105,14 +2388,14 @@ BEGIN
 
     INSERT INTO public.accounting_epochs
         (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
-         actor, reason)
+         risk_timezone, actor, reason)
     VALUES
         (target.id, 'RECONSTRUCTING', TRUE,
          CASE target.pool_kind
              WHEN 'FUTURES' THEN 'VENUE_INCOME_REPLAY'
              WHEN 'SPOT' THEN 'VENUE_TRADE_REPLAY'
          END,
-         rebound_at, 'accounting-coordinator',
+         rebound_at, configured_risk_timezone, 'accounting-coordinator',
          'environment identity upgraded; explicit environment-bound reset required');
     RETURN TRUE;
 END
@@ -2195,7 +2478,8 @@ BEGIN
        OR EXISTS (SELECT 1 FROM public.accounting_daily_baselines LIMIT 1)
        OR EXISTS (
             SELECT 1 FROM public.metadata
-             WHERE strategy_id = '__system__' AND key LIKE 'accounting.%' LIMIT 1
+             WHERE strategy_id = '__system__' AND key LIKE 'accounting.%'
+               AND key <> 'accounting.risk_timezone' LIMIT 1
        ) THEN
         RAISE EXCEPTION
             'refusing downgrade 012: accounting journal evidence exists; preserve the schema and use forward operational rollback'
@@ -2210,6 +2494,8 @@ END
 $evidence_guard$;
 """)
     op.execute("DROP TRIGGER trg_protect_accounting_metadata ON public.metadata")
+    op.execute("DROP TRIGGER trg_protect_accounting_epoch_risk_timezone ON public.accounting_epochs")
+    op.execute("DROP FUNCTION public.protect_accounting_epoch_risk_timezone()")
     op.execute("DROP FUNCTION public.rebind_unbound_accounting_pool_identity(text,bigint,text)")
     op.execute("DROP FUNCTION public.rebind_empty_accounting_pool_identity(text,text,text)")
     op.execute(r"""
@@ -2247,6 +2533,8 @@ REVOKE ALL ON FUNCTION public.protect_accounting_pool_identity() FROM PUBLIC;
     op.execute("DROP FUNCTION public.consume_accounting_reset_preview(uuid,text,text,text,text)")
     op.execute("DROP FUNCTION public.finish_accounting_reset_preview(uuid,text,text,text)")
     op.execute("DROP FUNCTION public.record_accounting_daily_baseline(uuid,date,text,text,text,numeric,uuid)")
+    op.execute("DROP FUNCTION public.set_accounting_risk_timezone(text,text)")
+    op.execute("DROP FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)")
     op.execute("DROP FUNCTION public.set_accounting_metadata(text,text,timestamptz)")
     op.drop_table("accounting_daily_baselines", schema="public")
     op.drop_table("account_reconciliation_runs", schema="public")
@@ -2258,6 +2546,7 @@ REVOKE ALL ON FUNCTION public.protect_accounting_pool_identity() FROM PUBLIC;
     op.execute("DROP FUNCTION public.check_accounting_event_conservation()")
     op.execute("DROP FUNCTION public.validate_accounting_journal_event()")
     op.execute("DROP FUNCTION public.reject_accounting_evidence_mutation()")
-    op.execute("REVOKE SELECT, INSERT, UPDATE ON TABLE public.metadata FROM accounting_owner")
+    op.execute("REVOKE INSERT, UPDATE ON TABLE public.metadata FROM accounting_owner")
+    op.execute("GRANT SELECT ON TABLE public.metadata TO accounting_owner")
     op.execute("REVOKE accounting_reset_intent FROM accounting_manager")
     op.execute("DROP ROLE accounting_reset_intent")

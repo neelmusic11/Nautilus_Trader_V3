@@ -296,10 +296,14 @@ def _insert_pool(cur, key: str, kind: str = "FUTURES"):
 
 def _insert_epoch(cur, pool_id):
     cur.execute(
+        "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+    )
+    cur.execute(
         "INSERT INTO accounting_epochs "
-        "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+        "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,"
+        "risk_timezone,actor,reason) "
         "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
-        "'2026-10-22 19:11:53+00','schema-test','approved cutoff') RETURNING id",
+        "'2026-10-22 19:11:53+00','UTC','schema-test','approved cutoff') RETURNING id",
         (pool_id,),
     )
     return cur.fetchone()[0]
@@ -468,6 +472,9 @@ def test_live_approved_epoch_bootstrap_is_only_coordinator_epoch_write(accountin
         hostile_epoch = _insert_epoch(cur, hostile_pool)
         try:
             cur.execute("SET ROLE accounting_coordinator")
+            cur.execute(
+                "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            )
             with pytest.raises(Exception):
                 cur.execute(
                     "INSERT INTO accounting_epochs "
@@ -556,10 +563,13 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
         cur.execute("INSERT INTO accounting_pools (pool_key, venue, account_fingerprint, pool_kind, asset, account_mode, eligibility_state) VALUES ('futures-a','BINANCE','acct-a','FUTURES','USDT','SINGLE_ASSET','RECONSTRUCTING'), ('spot-a','BINANCE','acct-a','SPOT','USDT','SPOT','RECONSTRUCTING') RETURNING id")
         futures_id, spot_id = [row[0] for row in cur.fetchall()]
         assert futures_id != spot_id
-        cur.execute("INSERT INTO accounting_epochs (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY','2026-10-22 19:11:53+00','schema-test','approved cutoff') RETURNING id", (futures_id,))
+        cur.execute(
+            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        )
+        cur.execute("INSERT INTO accounting_epochs (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,risk_timezone,actor,reason) VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY','2026-10-22 19:11:53+00','UTC','schema-test','approved cutoff') RETURNING id", (futures_id,))
         epoch_id = cur.fetchone()[0]
         with pytest.raises(Exception):
-            cur.execute("INSERT INTO accounting_epochs (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) VALUES (%s,'ACTIVE',FALSE,'SIGNED_BASELINE','2026-10-23 00:00:00+00','schema-test','collision')", (futures_id,))
+            cur.execute("INSERT INTO accounting_epochs (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,risk_timezone,actor,reason) VALUES (%s,'ACTIVE',FALSE,'SIGNED_BASELINE','2026-10-23 00:00:00+00','UTC','schema-test','collision')", (futures_id,))
         cur.execute("INSERT INTO venue_account_snapshots (pool_id,epoch_id,source_endpoint,source_event_time,fetched_at,coordinator_revision,raw_payload_hash,account_mode,position_mode,freshness_state,asset,wallet_balance,total_margin_balance,total_unrealized_profit,available_balance,raw_payload) VALUES (%s,%s,'/fapi/v2/account','2026-10-22 19:12:00+00','2026-10-22 19:12:01+00','test-rev','snapshot-hash','SINGLE_ASSET','HEDGE','RECONSTRUCTING','USDT',%s,%s,%s,%s,'{}') RETURNING id", (futures_id, epoch_id, Decimal('123.123456789012345678'), Decimal('125.000000000000000001'), Decimal('-0.000000000000000001'), Decimal('100.123456789012345678')))
         snapshot_id = cur.fetchone()[0]
         cur.execute("UPDATE accounting_epochs SET baseline_wallet=%s, baseline_snapshot_id=%s, baseline_source_hash='snapshot-hash' WHERE id=%s", (Decimal('123.123456789012345678'), snapshot_id, epoch_id))

@@ -8,8 +8,8 @@ from typing import Iterable, Mapping
 from ledger import (
     JournalEvent,
     SpotProjection,
-    economically_effective_events,
     futures_realized_total,
+    post_baseline_economic_events,
 )
 
 
@@ -37,7 +37,7 @@ def reconcile_futures(
     observed_assets: Mapping[str, Decimal] | None = None,
 ) -> FuturesReconciliation:
     events = tuple(journal_events)
-    effective = economically_effective_events(events)
+    effective = post_baseline_economic_events(events)
     futures_realized_total(events)  # validate/derive headline independently
     usdt_wallet_economics = sum(
         (

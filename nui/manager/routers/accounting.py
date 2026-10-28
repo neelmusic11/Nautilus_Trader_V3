@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from nui.manager import recovery_ops
 from nui.manager.accounting_admin import (
@@ -14,9 +14,10 @@ from nui.manager.accounting_admin import (
     AccountingUnavailable, ResetExecution, _default_service,
 )
 from nui.manager.auth import _SESSION_COOKIE, require_csrf_token, security
+from nui.sdk.risk_calendar import validate_iana_timezone
 
 
-router = APIRouter(prefix="/api/v1/accounting/pools", tags=["accounting"])
+router = APIRouter(prefix="/api/v1/accounting", tags=["accounting"])
 _service: AccountingAdminService = _default_service
 
 TrimmedReason = Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=256, pattern=r"^\S(?:.*\S)?$")]
@@ -116,6 +117,24 @@ class ResetPreviewResponse(StrictResponse):
     credential_fingerprint: Digest
     account_uid: Annotated[int, Field(strict=True, gt=0)]
     binance_environment: BoundedText
+    risk_timezone: BoundedText
+
+
+class RiskTimezoneBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    risk_timezone: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+    @field_validator("risk_timezone")
+    @classmethod
+    def _iana_name(cls, value: str) -> str:
+        return validate_iana_timezone(value)
+
+
+class RiskTimezoneResponse(StrictResponse):
+    risk_timezone: BoundedText
+    previous_risk_timezone: Optional[BoundedText]
+    changed: bool
+    warning: Optional[BoundedText]
 
 
 class ResetExecutionResponse(StrictResponse):
@@ -172,7 +191,25 @@ def _map_failure(exc: Exception) -> HTTPException:
     return HTTPException(500, "Accounting admin request failed")
 
 
-@router.post("/{pool_id}/reset/preview", response_model=ResetPreviewResponse)
+@router.put("/risk-timezone", response_model=RiskTimezoneResponse)
+def set_risk_timezone(
+    body: RiskTimezoneBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return RiskTimezoneResponse.model_validate(
+            _service.configure_risk_timezone(
+                risk_timezone=body.risk_timezone, actor=_actor(_auth),
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.post("/pools/{pool_id}/reset/preview", response_model=ResetPreviewResponse)
 def preview_reset(
     pool_id: UUID,
     body: ResetPreviewBody,
@@ -189,7 +226,7 @@ def preview_reset(
         raise _map_failure(exc) from exc
 
 
-@router.post("/{pool_id}/reset", response_model=ResetExecutionResponse)
+@router.post("/pools/{pool_id}/reset", response_model=ResetExecutionResponse)
 def execute_reset(
     pool_id: UUID,
     body: ResetBody,
@@ -210,7 +247,7 @@ def execute_reset(
         raise _map_failure(exc) from exc
 
 
-@router.get("/{pool_id}/reconciliation", response_model=ReconciliationResponse)
+@router.get("/pools/{pool_id}/reconciliation", response_model=ReconciliationResponse)
 def pool_reconciliation(
     pool_id: UUID,
     _auth: dict = Depends(_require_authed_local),

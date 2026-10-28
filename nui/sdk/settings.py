@@ -83,7 +83,9 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from nui.sdk.risk_calendar import validate_iana_timezone
 
 log = logging.getLogger(__name__)
 
@@ -139,6 +141,13 @@ class Settings(BaseModel):
     accounting_ledger_mode: Literal["shadow", "active"] = Field(
         default="shadow",
         description="Phase-2 journal/reconciliation mode. Reads ACCOUNTING_LEDGER_MODE.",
+    )
+    risk_timezone: str = Field(
+        default="UTC",
+        description=(
+            "Confirmed deployment-local IANA risk calendar. Reads RISK_TIMEZONE; "
+            "defaults fail-safe to UTC when configuration is absent."
+        ),
     )
     accounting_pool_kind: Literal["futures", "spot"] = Field(
         default="futures",
@@ -245,6 +254,11 @@ class Settings(BaseModel):
         ),
     )
 
+    @field_validator("risk_timezone")
+    @classmethod
+    def _validate_risk_timezone(cls, value: str) -> str:
+        return validate_iana_timezone(value)
+
     @classmethod
     def from_env(cls) -> "Settings":
         """Resolve every field from os.environ.
@@ -297,6 +311,7 @@ class Settings(BaseModel):
             strategy_mode=strategy_mode,  # type: ignore[arg-type]
             accounting_mode=accounting_mode,  # type: ignore[arg-type]
             accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
+            risk_timezone=(os.environ.get("RISK_TIMEZONE", "UTC") or "UTC").strip(),
             accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
             accounting_spot_markets=os.environ.get(
                 "ACCOUNTING_SPOT_MARKETS", ""

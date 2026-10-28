@@ -967,6 +967,10 @@ def admin_nui_metadata(_=Depends(_require_authed_local)):
 def set_nui_metadata(key: str, body: dict,
                      _=Depends(_require_authed_local), _csrf=Depends(require_csrf_token)):
     """Update or insert a system-wide metadata key."""
+    if key.lower().startswith("accounting."):
+        raise HTTPException(
+            403, "Protected accounting metadata requires the typed accounting API"
+        )
     from nui.manager import manager as _mgr
     value = body.get("value")
     if value is None:

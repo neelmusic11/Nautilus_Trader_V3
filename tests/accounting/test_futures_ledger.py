@@ -197,6 +197,35 @@ def test_futures_wallet_and_margin_conservation_threshold():
     assert broken.status == "BROKEN"
 
 
+def test_opening_allocation_establishes_ledger_but_is_not_post_baseline_movement():
+    opening = ledger.JournalEvent(
+        idempotency_key="reset-opening", event_type="OPENING_ALLOCATION",
+        currency="USDT", asset="USDT", amount=Decimal("100"), event_time_ms=1,
+        postings=(ledger.Posting(
+            "HOUSE", "HOUSE/UNATTRIBUTED", "OPENING_ALLOCATION",
+            Decimal("100"), "USDT", "USDT",
+        ),),
+    )
+    pnl = ledger.futures_income_journal_event(
+        _income("REALIZED_PNL", "5", "after-reset")
+    )
+    rebuilt = ledger.rebuild_projection((opening, pnl))
+    incremental = ledger.LedgerProjection()
+    incremental.apply(opening)
+    incremental.apply(pnl)
+    assert incremental.canonical_bytes() == rebuilt.canonical_bytes()
+    assert rebuilt.balance(
+        "HOUSE", "HOUSE/UNATTRIBUTED", "OPENING_ALLOCATION", "USDT", "USDT",
+    ) == Decimal("100")
+    result = reconciliation.reconcile_futures(
+        baseline_wallet=Decimal("100"), journal_events=(opening, pnl),
+        observed_wallet=Decimal("105"), unrealized_pnl=Decimal("0"),
+        observed_margin_balance=Decimal("105"),
+    )
+    assert result.expected_wallet == Decimal("105")
+    assert result.status == "HEALTHY"
+
+
 def test_futures_wallet_does_not_net_non_usdt_asset_movement():
     bnb = ledger.cash_movement_journal_event(
         identity="bnb-deposit", event_type="DEPOSIT", asset="BNB",

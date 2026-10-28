@@ -150,5 +150,9 @@ BEGIN
 END
 $do$;
 GRANT accounting_reset_intent TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
+  TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text)
+  TO accounting_coordinator;
 
 COMMIT;
