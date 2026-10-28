@@ -25,6 +25,7 @@ requirements.txt installs it, but the test venv may not).
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 from unittest import mock
 
@@ -36,11 +37,37 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-alembic = pytest.importorskip(
-    "alembic",
-    reason="alembic package not installed in test venv (added to "
-    "nui/manager/requirements.txt; install it locally to run these tests).",
-)
+try:
+    # Import real submodules: the repository's local ``alembic/`` directory is
+    # a namespace package and must not be mistaken for the installed library.
+    import alembic.config  # noqa: F401
+    import alembic.runtime.migration  # noqa: F401
+    import alembic.script  # noqa: F401
+except ImportError:
+    HAS_ALEMBIC = False
+else:
+    HAS_ALEMBIC = True
+
+
+def test_repository_has_exactly_one_position_capacity_head():
+    """Fleet-capacity migration must extend 013, never fork Alembic history."""
+    versions = REPO_ROOT / "alembic" / "versions"
+    revisions: set[str] = set()
+    predecessors: set[str] = set()
+    for migration in versions.glob("*.py"):
+        source = migration.read_text(encoding="utf-8")
+        revision = re.search(
+            r'^revision\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE
+        )
+        down_revision = re.search(
+            r'^down_revision\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE
+        )
+        if revision:
+            revisions.add(revision.group(1))
+        if down_revision:
+            predecessors.add(down_revision.group(1))
+
+    assert revisions - predecessors == {"014_position_capacity_claims"}
 
 
 @pytest.fixture
@@ -79,8 +106,8 @@ def _import_assert():
 
 
 @pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
+    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="Alembic library or nui/manager/db.py is not installed locally.",
 )
 def test_case_a_db_head_none_says_run_stamp(fake_alembic_environment):
     """Case A: alembic_version row missing → error mentions `stamp 001_baseline`."""
@@ -112,8 +139,8 @@ def test_case_a_db_head_none_says_run_stamp(fake_alembic_environment):
 
 
 @pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
+    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="Alembic library or nui/manager/db.py is not installed locally.",
 )
 def test_case_b_db_head_unknown_says_rolled_back(fake_alembic_environment):
     """Case B: db_head is a revision unknown to manager image → error
@@ -148,8 +175,8 @@ def test_case_b_db_head_unknown_says_rolled_back(fake_alembic_environment):
 
 
 @pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
+    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="Alembic library or nui/manager/db.py is not installed locally.",
 )
 def test_case_c_db_head_mismatch_says_upgrade(fake_alembic_environment):
     """Case C: db_head is known but differs from expected_head → error
