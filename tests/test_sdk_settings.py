@@ -65,7 +65,8 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     """No env vars set → all fields use the declared defaults."""
     for key in (
         "BINANCE_MODE", "STRATEGY_MODE", "ACCOUNTING_MODE",
-        "ACCOUNTING_LEDGER_MODE", "ACCOUNTING_POOL_KIND",
+        "ACCOUNTING_LEDGER_MODE", "STRATEGY_ACCOUNTING_MODE",
+        "ACCOUNTING_POOL_KIND",
         "ACCOUNTING_SPOT_MARKETS", "INSTRUMENT_PROVIDER_URL",
         "INSTRUMENT_PROVIDER_CA_PATH", "INSTRUMENT_PROVIDER_CLIENT_CERT_PATH",
         "INSTRUMENT_PROVIDER_CLIENT_KEY_PATH",
@@ -78,6 +79,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     assert s.strategy_mode == "demo"
     assert s.accounting_mode == "off"
     assert s.accounting_ledger_mode == "shadow"
+    assert s.strategy_accounting_mode == "off"
     assert s.accounting_pool_kind == "futures"
     assert s.instrument_provider_url == ""
     assert s.redis_mem_warn_bytes == 1536 * 1024 * 1024
@@ -155,6 +157,35 @@ def test_phase2_accounting_settings_are_immutable_and_fail_closed(monkeypatch) -
     assert settings.accounting_spot_markets == "BTCUSDT:BTC:USDT"
     with pytest.raises(ValidationError):
         Settings(accounting_ledger_mode="write")
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "display"])
+def test_phase3_strategy_accounting_mode_accepts_only_supported_values(
+    monkeypatch,
+    mode: str,
+) -> None:
+    monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
+    assert Settings.from_env().strategy_accounting_mode == mode
+
+
+def test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("STRATEGY_ACCOUNTING_MODE", raising=False)
+    settings = Settings.from_env()
+    assert settings.strategy_accounting_mode == "off"
+    with pytest.raises(ValidationError):
+        settings.strategy_accounting_mode = "shadow"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("mode", ["observe", "active", "enabled", ""])
+def test_phase3_strategy_accounting_mode_rejects_unsupported_values(
+    monkeypatch,
+    mode: str,
+) -> None:
+    monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
+    with pytest.raises(ValidationError):
+        Settings.from_env()
 
 
 def test_malformed_int_env_falls_back_with_warning(monkeypatch, caplog) -> None:

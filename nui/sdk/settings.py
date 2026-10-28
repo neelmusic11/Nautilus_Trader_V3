@@ -142,6 +142,15 @@ class Settings(BaseModel):
         default="shadow",
         description="Phase-2 journal/reconciliation mode. Reads ACCOUNTING_LEDGER_MODE.",
     )
+    strategy_accounting_mode: Literal["off", "shadow", "display"] = Field(
+        default="off",
+        description=(
+            "Phase-3 strategy attribution mode. 'off' preserves legacy runtime "
+            "behavior, 'shadow' compares without changing submitted quantity, and "
+            "'display' permits existing read surfaces to publish strategy wallets. "
+            "Reads STRATEGY_ACCOUNTING_MODE and fails validation on any other value."
+        ),
+    )
     risk_timezone: str = Field(
         default="UTC",
         description=(
@@ -289,6 +298,11 @@ class Settings(BaseModel):
         accounting_ledger_mode = (
             os.environ.get("ACCOUNTING_LEDGER_MODE", "shadow") or "shadow"
         ).strip().lower()
+        strategy_accounting_mode = (
+            os.environ["STRATEGY_ACCOUNTING_MODE"].strip().lower()
+            if "STRATEGY_ACCOUNTING_MODE" in os.environ
+            else "off"
+        )
         accounting_pool_kind = (
             os.environ.get("ACCOUNTING_POOL_KIND", "futures") or "futures"
         ).strip().lower()
@@ -311,6 +325,7 @@ class Settings(BaseModel):
             strategy_mode=strategy_mode,  # type: ignore[arg-type]
             accounting_mode=accounting_mode,  # type: ignore[arg-type]
             accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
+            strategy_accounting_mode=strategy_accounting_mode,  # type: ignore[arg-type]
             risk_timezone=(os.environ.get("RISK_TIMEZONE", "UTC") or "UTC").strip(),
             accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
             accounting_spot_markets=os.environ.get(

@@ -13,6 +13,62 @@ chk()  { echo -e "${GRN}[ ok ]${RST} $*"; PASS=$((PASS+1)); }
 warn() { echo -e "${YEL}[warn]${RST} $*"; WARN=$((WARN+1)); }
 fail() { echo -e "${RED}[FAIL]${RST} $*"; FAIL=$((FAIL+1)); }
 
+validate_strategy_accounting_runner_envs() {
+  local expected_mode=$1
+  shift
+  "$@" config --format json | python3 -c '
+# BEGIN_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
+import json
+import sys
+
+
+def as_mapping(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, list):
+        result = {}
+        for item in value:
+            if isinstance(item, str) and "=" in item:
+                key, resolved = item.split("=", 1)
+                result[key] = resolved
+        return result
+    return {}
+
+
+expected = sys.argv[1]
+try:
+    model = json.load(sys.stdin)
+except json.JSONDecodeError:
+    print("unable to parse rendered Compose model", file=sys.stderr)
+    raise SystemExit(1)
+runner_services = []
+for name, service in model.get("services", {}).items():
+    labels = as_mapping(service.get("labels", {}))
+    image = str(service.get("image", ""))
+    if "nautilus.strategy_id" in labels or "nt-v3-nautilus-runner" in image:
+        runner_services.append((name, as_mapping(service.get("environment", {}))))
+
+if not runner_services:
+    print("no runnable strategy service found in rendered Compose model", file=sys.stderr)
+    raise SystemExit(1)
+
+invalid = []
+for name, environment in runner_services:
+    actual = environment.get("STRATEGY_ACCOUNTING_MODE")
+    if actual != expected:
+        invalid.append(name)
+
+if invalid:
+    print(
+        "rendered runner service has missing/incorrect STRATEGY_ACCOUNTING_MODE: "
+        + ", ".join(sorted(invalid)),
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+# END_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
+' "$expected_mode"
+}
+
 echo -e "${BLU}NT-V3 preflight${RST}"
 echo ""
 
@@ -74,6 +130,7 @@ SECRETS=(
   trading_ops_dsn
 )
 ACCOUNTING_MODE="${ACCOUNTING_MODE:-off}"
+STRATEGY_ACCOUNTING_MODE="${STRATEGY_ACCOUNTING_MODE-off}"
 if [[ -z "${RISK_TIMEZONE:-}" ]]; then
   fail "RISK_TIMEZONE is required; rerun ./scripts/init-secrets.sh"
 elif ! python3 - "${RISK_TIMEZONE}" <<'PY'
@@ -96,6 +153,10 @@ fi
 case "$ACCOUNTING_MODE" in
   off|observe|display) ;;
   *) fail "ACCOUNTING_MODE=${ACCOUNTING_MODE} is invalid (expected off|observe|display)" ;;
+esac
+case "$STRATEGY_ACCOUNTING_MODE" in
+  off|shadow|display) ;;
+  *) fail "STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} is invalid (expected off|shadow|display)" ;;
 esac
 if [[ "$ACCOUNTING_MODE" != "off" ]]; then
   SECRETS+=(accounting_dsn accounting_manager_dsn "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_key" "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_secret")
@@ -120,11 +181,22 @@ fi
 # Without this, start.sh succeeds but no trading occurs (silent failure mode).
 echo ""
 echo "── Strategy plugins ──"
-overlay_count=$(find strategies.d -maxdepth 1 -name '*.yml' -not -name '*.example' 2>/dev/null | wc -l | tr -d ' ')
+source "$REPO_ROOT/scripts/lib/_overlay_args.sh"
+RUNNER_OVERLAYS=()
+collect_overlay_names RUNNER_OVERLAYS
+RUNNER_COMPOSE_ARGS=(-f docker-compose.yml)
+collect_overlay_args RUNNER_COMPOSE_ARGS
+overlay_count=${#RUNNER_OVERLAYS[@]}
 if [[ "$overlay_count" -eq 0 ]]; then
   warn "No strategy overlays found in strategies.d/*.yml — platform will run with zero strategies. Copy strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example to <name>.yml to add one."
 else
   chk "$overlay_count strategy overlay(s) found in strategies.d/"
+  if validate_strategy_accounting_runner_envs \
+    "$STRATEGY_ACCOUNTING_MODE" docker compose "${RUNNER_COMPOSE_ARGS[@]}"; then
+    chk "rendered runner environments set STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE}"
+  else
+    fail "rendered runner environments must explicitly receive STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE}"
+  fi
   if [[ -z "${STRATEGIES_DIR:-}" ]]; then
     fail "STRATEGIES_DIR not set in .env — overlays will fail to mount strategy code. Set STRATEGIES_DIR=<absolute host path to your strategy code repo> in .env."
   elif [[ "${STRATEGIES_DIR}" != /* ]]; then
