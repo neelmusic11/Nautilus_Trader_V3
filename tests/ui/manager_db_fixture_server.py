@@ -400,7 +400,7 @@ def _start_database():
     _upgrade_to_alembic_head(admin_dsn)
     with admin.cursor() as cursor:
         cursor.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','ui-fixture')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
     _adapt_identity_command_for_head_schema(admin)
 

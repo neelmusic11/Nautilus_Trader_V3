@@ -105,6 +105,7 @@ def test_security_definer_functions_and_explicit_revokes_are_least_privilege() -
                 "read_accounting_manager_health",
                 "record_accounting_daily_baseline",
         "set_accounting_metadata",
+        "initialize_accounting_risk_timezone",
     ):
         assert re.search(
             rf"create or replace function public\.{function}\(.*?"
@@ -285,6 +286,57 @@ def _database_at_accounting_observation(label: str):
         )
         connection.autocommit = True
         with connection.cursor() as cursor:
+            cursor.execute("""
+                CREATE OR REPLACE FUNCTION public.ensure_approved_accounting_epoch(
+                    p_pool_id uuid
+                ) RETURNS TABLE(id uuid, cutoff_at timestamptz, state text)
+                LANGUAGE plpgsql
+                SECURITY DEFINER
+                SET search_path = pg_catalog, public
+                AS $function$
+                DECLARE
+                    approved_epoch public.accounting_epochs%ROWTYPE;
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM public.accounting_pools AS pool
+                         WHERE pool.id = p_pool_id
+                           AND pool.venue = 'BINANCE'
+                           AND pool.pool_kind = 'FUTURES'
+                           AND pool.asset = 'USDT'
+                           AND pg_catalog.upper(pool.account_mode) = 'SINGLE_ASSET'
+                    ) THEN
+                        RAISE EXCEPTION 'approved Binance Futures USDT pool is required'
+                            USING ERRCODE = '55000';
+                    END IF;
+                    INSERT INTO public.accounting_epochs AS epoch
+                        (pool_id, state, is_reconstructed, reconstruction_method,
+                         cutoff_at, actor, reason)
+                    VALUES
+                        (p_pool_id, 'RECONSTRUCTING', TRUE, 'VENUE_INCOME_REPLAY',
+                         '2026-10-22 19:11:53+00'::timestamptz,
+                         'accounting-coordinator',
+                         'approved current-era reconstruction')
+                    ON CONFLICT (pool_id) WHERE epoch.state <> 'CLOSED' DO NOTHING
+                    RETURNING epoch.* INTO approved_epoch;
+                    IF NOT FOUND THEN
+                        SELECT epoch.* INTO approved_epoch
+                          FROM public.accounting_epochs AS epoch
+                         WHERE epoch.pool_id = p_pool_id AND epoch.state <> 'CLOSED';
+                    END IF;
+                    RETURN QUERY SELECT approved_epoch.id, approved_epoch.cutoff_at,
+                                        approved_epoch.state;
+                END
+                $function$
+            """)
+            cursor.execute(
+                "ALTER FUNCTION public.ensure_approved_accounting_epoch(uuid) "
+                "OWNER TO accounting_owner"
+            )
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION "
+                "public.ensure_approved_accounting_epoch(uuid) "
+                "TO accounting_coordinator"
+            )
             cursor.execute(
                 "INSERT INTO accounting_pools "
                 "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
@@ -338,6 +390,27 @@ def test_live_012_upgrade_binds_legacy_epoch_from_confirmed_environment(
             assert cursor.fetchone() == (
                 "accounting_migration", "alembic-012", "succeeded", risk_timezone,
             )
+            cursor.execute(
+                "INSERT INTO accounting_pools "
+                "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+                "eligibility_state) VALUES "
+                "(%s,'BINANCE',%s,'FUTURES','USDT','SINGLE_ASSET','RECONSTRUCTING') "
+                "RETURNING id",
+                (f"post-upgrade-{risk_timezone}", f"post-upgrade-{risk_timezone}"),
+            )
+            post_upgrade_pool = cursor.fetchone()[0]
+            cursor.execute("SET ROLE accounting_coordinator")
+            cursor.execute(
+                "SELECT id FROM public.ensure_approved_accounting_epoch(%s)",
+                (post_upgrade_pool,),
+            )
+            post_upgrade_epoch = cursor.fetchone()[0]
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT risk_timezone FROM accounting_epochs WHERE id=%s",
+                (post_upgrade_epoch,),
+            )
+            assert cursor.fetchone() == (risk_timezone,)
 
 
 def test_live_012_upgrade_refuses_missing_or_invalid_environment_atomically() -> None:
@@ -458,7 +531,7 @@ def accounting_journal_pg():
 
 def _pool_epoch(cur, key: str, kind: str = "FUTURES"):
     cur.execute(
-        "SELECT public.set_accounting_risk_timezone('Asia/Dubai','schema-test')"
+        "SELECT public.initialize_accounting_risk_timezone('Asia/Dubai')"
     )
     mode = "SINGLE_ASSET" if kind == "FUTURES" else "CASH"
     cur.execute(
@@ -626,7 +699,7 @@ def test_live_uid_rebind_is_limited_to_empty_reconstructing_legacy_pool(
         )
         evidence_pool_id = cur.fetchone()[0]
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
                 "INSERT INTO accounting_epochs "
@@ -677,7 +750,7 @@ def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
                 "INSERT INTO accounting_epochs "
@@ -706,7 +779,7 @@ def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
 
         cur.execute("SET ROLE accounting_coordinator")
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
             "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
@@ -776,7 +849,7 @@ def test_live_v1_uid_rebind_rejects_active_baseline_authority(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
                 "INSERT INTO accounting_epochs "
@@ -837,7 +910,7 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
                 "INSERT INTO accounting_epochs "
@@ -904,7 +977,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
         )
         pool_id = cur.fetchone()[0]
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
             "INSERT INTO accounting_epochs "
@@ -917,7 +990,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
         )
         cur.execute("SET ROLE accounting_coordinator")
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
             "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
@@ -1127,7 +1200,7 @@ def test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction(
 
         cur.execute("SET ROLE accounting_coordinator")
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute(
             "SELECT id,state FROM public.ensure_approved_spot_accounting_epoch(%s)",
@@ -2265,10 +2338,11 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         )
         baseline_id = cur.fetchone()[0]
         assert baseline_id
-        cur.execute(
-            "SELECT public.set_accounting_metadata("
-            "'accounting.risk_timezone','Asia/Dubai',clock_timestamp())"
-        )
+        with pytest.raises(Exception, match="permission denied"):
+            cur.execute(
+                "SELECT public.set_accounting_metadata("
+                "'accounting.risk_timezone','Asia/Dubai',clock_timestamp())"
+            )
         cur.execute("RESET ROLE")
         with pytest.raises(Exception, match="append-only"):
             cur.execute(
@@ -2387,7 +2461,6 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
             "public.consume_accounting_reset_preview(uuid,text,text,text,text)",
             "public.finish_accounting_reset_preview(uuid,text,text,text)",
             "public.record_accounting_daily_baseline(uuid,date,text,text,text,numeric,uuid)",
-            "public.set_accounting_metadata(text,text,timestamp with time zone)",
         )
         for signature in ingest_signatures:
             for role in ("accounting_ingest", "accounting_coordinator"):
@@ -2405,6 +2478,19 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
                     (role, signature),
                 )
                 assert cur.fetchone()[0] is False
+        for role in ("accounting_ingest", "accounting_coordinator"):
+            cur.execute(
+                "SELECT has_function_privilege(%s,"
+                "'public.set_accounting_metadata(text,text,timestamp with time zone)',"
+                "'EXECUTE')",
+                (role,),
+            )
+            assert cur.fetchone()[0] is False
+        cur.execute(
+            "SELECT has_function_privilege('accounting_coordinator',"
+            "'public.initialize_accounting_risk_timezone(text)','EXECUTE')"
+        )
+        assert cur.fetchone()[0] is True
         cur.execute(
             "SELECT bool_and(p.prosecdef) AND bool_and("
             "p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']) "

@@ -1058,7 +1058,7 @@ def test_shared_ui_fixture_initializes_calendar_before_epoch_seed(
         fixture.index("def _build_app(")
     ]
 
-    calendar = "SELECT public.set_accounting_risk_timezone('UTC','ui-fixture')"
+    calendar = "SELECT public.initialize_accounting_risk_timezone('UTC')"
     assert calendar in startup
     assert startup.index("_upgrade_to_alembic_head") < startup.index(calendar)
     assert startup.index(calendar) < startup.index("_adapt_identity_command_for_head_schema")

@@ -186,7 +186,7 @@ def test_live_postgres_single_writer_restart_transaction_and_notification(accoun
         with writer_conn.cursor() as cur:
             cur.execute("SET ROLE accounting_coordinator")
             cur.execute(
-                "SELECT public.set_accounting_risk_timezone('UTC','live-revision')"
+                "SELECT public.initialize_accounting_risk_timezone('UTC')"
             )
             pool_id = writer.ensure_pool(
                 pool_key="live-pool", account_namespace="acct", observation=_account(),

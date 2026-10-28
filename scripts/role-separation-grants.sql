@@ -150,9 +150,11 @@ BEGIN
 END
 $do$;
 GRANT accounting_reset_intent TO accounting_manager;
+REVOKE ALL ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
+  FROM accounting_ingest, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
   TO accounting_reset_intent;
-GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text)
+GRANT EXECUTE ON FUNCTION public.initialize_accounting_risk_timezone(text)
   TO accounting_coordinator;
 
 COMMIT;

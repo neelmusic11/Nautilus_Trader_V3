@@ -253,7 +253,11 @@ def test_migration_exposes_only_typed_manager_timezone_mutation_and_immutable_bi
         migration,
     )
     assert "set_accounting_risk_timezone" in grants
-    assert "set_accounting_risk_timezone(text,text) to accounting_coordinator" in grants
+    assert (
+        "initialize_accounting_risk_timezone(text) to accounting_coordinator"
+        in grants
+    )
+    assert "set_accounting_metadata(text,text,timestamptz) to accounting_ingest" not in migration
 
 
 def test_coordinator_persists_metadata_and_daily_baseline_while_relay_imports_shared_calendar():
@@ -281,11 +285,27 @@ def test_live_typed_timezone_capability_trigger_and_role_boundaries(accounting_j
         assert cursor.fetchone() == (True, False)
         cursor.execute(
             "SELECT has_function_privilege('accounting_coordinator', "
-            "'public.set_accounting_risk_timezone(text,text)','EXECUTE'), "
+            "'public.initialize_accounting_risk_timezone(text)','EXECUTE'), "
             "has_function_privilege('accounting_coordinator', "
-            "'public.set_accounting_risk_timezone(text,text,jsonb)','EXECUTE')"
+            "'public.set_accounting_risk_timezone(text,text,jsonb)','EXECUTE'), "
+            "has_function_privilege('accounting_coordinator', "
+            "'public.set_accounting_metadata(text,text,timestamp with time zone)',"
+            "'EXECUTE'), has_function_privilege('accounting_ingest', "
+            "'public.set_accounting_metadata(text,text,timestamp with time zone)',"
+            "'EXECUTE')"
         )
-        assert cursor.fetchone() == (True, False)
+        assert cursor.fetchone() == (True, False, False, False)
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="valid IANA"):
+            cursor.execute(
+                "SELECT public.initialize_accounting_risk_timezone('Invalid/Timezone')"
+            )
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.set_accounting_metadata("
+                "'accounting.risk_timezone','UTC',clock_timestamp())"
+            )
+        cursor.execute("RESET ROLE")
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.set_accounting_risk_timezone(%s,%s,%s::jsonb)",
@@ -442,3 +462,9 @@ def test_live_startup_mismatch_warns_without_mutation_and_dual_race_is_idempoten
             "WHERE strategy_id='__system__' AND key='accounting.risk_timezone'"
         )
         assert cursor.fetchone() == ("Asia/Dubai", 1)
+        cursor.execute(
+            "SELECT count(*), bool_and(row_hash IS NOT NULL), "
+            "bool_and(prev_hash IS NOT NULL) FROM nui_audit_log "
+            "WHERE action='accounting_risk_timezone_initialized'"
+        )
+        assert cursor.fetchone() == (3, True, True)

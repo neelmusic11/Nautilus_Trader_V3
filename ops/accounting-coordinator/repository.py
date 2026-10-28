@@ -177,8 +177,8 @@ class AccountingRepository:
         with self.connection:
             with self.connection.cursor() as cur:
                 cur.execute(
-                    "SELECT public.set_accounting_risk_timezone(%s,%s)",
-                    (requested, self.revision),
+                    "SELECT public.initialize_accounting_risk_timezone(%s)",
+                    (requested,),
                 )
                 row = cur.fetchone()
         result = row[0] if row else None

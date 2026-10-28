@@ -296,7 +296,7 @@ def _insert_pool(cur, key: str, kind: str = "FUTURES"):
 
 def _insert_epoch(cur, pool_id):
     cur.execute(
-        "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+        "SELECT public.initialize_accounting_risk_timezone('UTC')"
     )
     cur.execute(
         "INSERT INTO accounting_epochs "
@@ -473,7 +473,7 @@ def test_live_approved_epoch_bootstrap_is_only_coordinator_epoch_write(accountin
         try:
             cur.execute("SET ROLE accounting_coordinator")
             cur.execute(
-                "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+                "SELECT public.initialize_accounting_risk_timezone('UTC')"
             )
             with pytest.raises(Exception):
                 cur.execute(
@@ -564,7 +564,7 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
         futures_id, spot_id = [row[0] for row in cur.fetchall()]
         assert futures_id != spot_id
         cur.execute(
-            "SELECT public.set_accounting_risk_timezone('UTC','schema-test')"
+            "SELECT public.initialize_accounting_risk_timezone('UTC')"
         )
         cur.execute("INSERT INTO accounting_epochs (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,risk_timezone,actor,reason) VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY','2026-10-22 19:11:53+00','UTC','schema-test','approved cutoff') RETURNING id", (futures_id,))
         epoch_id = cur.fetchone()[0]
