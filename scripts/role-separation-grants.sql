@@ -157,4 +157,28 @@ GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
 GRANT EXECUTE ON FUNCTION public.initialize_accounting_risk_timezone(text)
   TO accounting_coordinator;
 
+-- ── Phase-3 strategy accounting schema/core capability boundary ──────────
+-- Revision 014 owns the protected objects and column-scoped lifecycle grant.
+-- This operator workflow reapplies the negative grants so role drift cannot
+-- restore the init-era broad UPDATE privilege on order_events.
+DO $do$
+BEGIN
+  IF to_regclass('public.strategy_capital_allocations') IS NULL
+     OR to_regclass('public.strategy_inventory_lots') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'order_events'
+          AND column_name = 'request_id'
+     ) THEN
+    RAISE EXCEPTION
+      'strategy accounting schema is absent; apply Alembic revision 014 first';
+  END IF;
+END
+$do$;
+REVOKE ALL ON strategy_capital_allocations FROM strategy_user;
+REVOKE ALL ON strategy_inventory_lots FROM strategy_user;
+REVOKE UPDATE ON order_events FROM strategy_user;
+-- Existing wildcard and exact-side claims share this one canonical registry.
+GRANT SELECT ON strategy_instrument_claims TO strategy_user;
+
 COMMIT;

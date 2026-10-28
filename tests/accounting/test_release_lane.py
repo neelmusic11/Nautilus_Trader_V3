@@ -28,6 +28,7 @@ def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "python3 -m pytest nautilus_core" not in result.stdout
     assert "nautilus_core/tests/unit_tests/accounting" in result.stdout
     assert "NT_CORE_BUILD_MODE=local" in result.stdout
+    assert "--deselect" not in result.stdout
 
 
 def test_phase2_plan_is_explicitly_scoped(repo_root: Path) -> None:
@@ -91,27 +92,88 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "phase3-settings-reuse-contract",
     ):
         assert section in result.stdout
-    for planned_path in (
+    for collected_path in (
         "alembic/versions/014_extend_strategy_accounting.py",
         "tests/accounting/test_014_strategy_accounting.py",
+        "nautilus_core/tests/unit_tests/execution/test_engine.py",
+        "nautilus_core/tests/unit_tests/live/test_execution_engine.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_parsing_common.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_parsing_ws.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
+        "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
+        "Nautilus_Strategies/tests/test_strategy_capital_config.py",
+    ):
+        assert collected_path in result.stdout
+    for planned_path in (
         "tests/accounting/test_fill_attribution.py",
         "tests/accounting/test_funding_attribution.py",
         "tests/accounting/test_external_activity.py",
         "tests/accounting/test_strategy_wallet_api.py",
         "tests/accounting/test_accounting_reset_api.py",
         "tests/accounting/test_reset_allocations_atomic.py",
-        "nautilus_core/tests/unit_tests/execution/test_engine.py",
         "tests/accounting/test_strategy_accounting_client.py",
         "tests/accounting/test_fleet_allocation_config.py",
-        "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
-        "Nautilus_Strategies/tests/test_strategy_capital_config.py",
         "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
         "tests/ui/accounting_strategy_wallets_manager.spec.js",
     ):
         assert planned_path in result.stdout
     assert "down_revision: 013_accounting_transfer_type" in result.stdout
-    assert "planned; not collected at pre-feature checkpoint" in result.stdout
+    assert "phase3-schema (collected)" in result.stdout
+    assert "phase3-core (collected; runner build: NT_CORE_BUILD_MODE=release-wheel)" in result.stdout
+    assert "phase3-strategies (partially collected; STRATEGIES_REPO required)" in result.stdout
+    assert "test_settings_imports_from_runner_sdk_bind_mount_topology" in result.stdout
+    assert "phase3-schema (planned; not collected" not in result.stdout
+    assert "phase3-core (planned; not collected" not in result.stdout
     assert "tests/migration" not in result.stdout
+
+
+def test_phase3_requires_strategies_checkout_before_running(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    env = os.environ.copy()
+    env.pop("STRATEGIES_REPO", None)
+    env.update(
+        ACCOUNTING_EVIDENCE_ROOT=str(tmp_path / "evidence"),
+        ACCOUNTING_RELEASE_INJECT_FAIL_SECTION="phase3-settings-reuse-contract",
+    )
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 3
+    assert "STRATEGIES_REPO is required for phase3" in result.stderr
+    assert "injecting deliberate test failure" not in result.stdout
+
+
+def test_phase3_rejects_unverifiable_strategy_status_before_running(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    env = _fast_lane_env(tmp_path, strategies_repo, status_error_on_call=1)
+    env["ACCOUNTING_RELEASE_INJECT_FAIL_SECTION"] = "phase3-settings-reuse-contract"
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Unable to verify Strategies checkout status" in output
+    assert "injecting deliberate test failure" not in output
     assert "tests/test_identity_repair_executor.py" not in result.stdout
 
 
@@ -121,6 +183,31 @@ def test_phase3_checkpoint_is_clear_before_feature_artifacts_exist(
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase3"],
         cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_phase3_checkpoint_accepts_collected_strategy_policy_tests(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "Nautilus_Strategies"
+    tests_dir = strategies_repo / "tests"
+    tests_dir.mkdir(parents=True)
+    for filename in (
+        "test_strategy_accounting_runner.py",
+        "test_strategy_capital_config.py",
+    ):
+        (tests_dir / filename).write_text("# collected Phase 3 strategy test\n")
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase3"],
+        cwd=repo_root,
+        env={**os.environ, "STRATEGIES_REPO": str(strategies_repo)},
         capture_output=True,
         text=True,
         check=False,
@@ -157,7 +244,6 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
     "changed_path",
     [
         "tests/accounting/test_accounting_reset_api.py",
-        "nautilus_core/tests/unit_tests/execution/test_engine.py",
     ],
 )
 def test_phase3_checkpoint_rejects_changed_existing_planned_artifact(
@@ -170,7 +256,6 @@ def test_phase3_checkpoint_rejects_changed_existing_planned_artifact(
     script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
     existing_planned = (
         "tests/accounting/test_accounting_reset_api.py",
-        "nautilus_core/tests/unit_tests/execution/test_engine.py",
     )
     for relative in existing_planned:
         target = tmp_path / relative
@@ -304,7 +389,8 @@ def test_phase2_evidence_marks_authorization_gates_not_exercised(
     assert "Operator canary: `NOT EXERCISED (authorization-gated)`" in evidence
     assert "Soak: `NOT EXERCISED (out of scope)`" in evidence
     assert "Runner build mode: `not-participating`" in evidence
-    assert "outside Phase 2 selection; no additional exclusion" in evidence
+    assert "Init schema count: `57 (verified; no deselection)`" in evidence
+    assert "Known baseline debt" not in evidence
     assert "Strategy section: `SKIP (reference-only; STRATEGIES_REPO not set)`" in evidence
     assert "Result: `FAIL (exit 97)`" in evidence
 

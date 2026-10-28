@@ -85,7 +85,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from nui.sdk.risk_calendar import validate_iana_timezone
+# Works for both repository-root ``nui.sdk`` imports and the runner's
+# bind-mounted top-level ``sdk`` package without masking dependency failures.
+from .risk_calendar import validate_iana_timezone
 
 log = logging.getLogger(__name__)
 

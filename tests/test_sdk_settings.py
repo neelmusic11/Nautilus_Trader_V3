@@ -8,6 +8,8 @@ gates; the contract is the runtime behaviour of the module.
 from __future__ import annotations
 
 import importlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -258,6 +260,37 @@ def test_module_exports_canonical_api() -> None:
         "get_settings",
         "reset_settings_cache_for_tests",
     }
+
+
+def test_settings_imports_from_runner_sdk_bind_mount_topology(tmp_path: Path) -> None:
+    """Runner containers mount ``nui/sdk`` as the top-level ``sdk`` package."""
+    env = os.environ.copy()
+    env.pop("STRATEGY_ACCOUNTING_MODE", None)
+    env["PYTHONPATH"] = str(REPO_ROOT / "nui")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from sdk.settings import get_settings; "
+                "assert get_settings().strategy_accounting_mode == 'off'"
+            ),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_settings_uses_unambiguous_package_relative_risk_calendar_import() -> None:
+    source = (REPO_ROOT / "nui/sdk/settings.py").read_text()
+
+    assert "from .risk_calendar import validate_iana_timezone" in source
+    assert "except ImportError" not in source
 
 
 def test_settings_holds_no_dsn_field() -> None:

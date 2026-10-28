@@ -34,6 +34,18 @@ def test_strategy_user_topups():
     assert "grant delete on nui_logs to strategy_user" in NSQL
 
 
+def test_strategy_accounting_topups_preserve_claim_read_and_revoke_financial_dml():
+    assert "strategy_capital_allocations" in NSQL
+    assert "strategy_inventory_lots" in NSQL
+    assert "apply alembic revision 014 first" in NSQL
+    assert "revoke all on strategy_capital_allocations from strategy_user" in NSQL
+    assert "revoke all on strategy_inventory_lots from strategy_user" in NSQL
+    assert "revoke update on order_events from strategy_user" in NSQL
+    assert "grant select on strategy_instrument_claims to strategy_user" in NSQL
+    assert "grant insert, update on strategy_capital_allocations to strategy_user" not in NSQL
+    assert "grant insert, update on strategy_inventory_lots to strategy_user" not in NSQL
+
+
 def test_marketdata_writer_topups():
     # instruments upsert (ON CONFLICT DO UPDATE) + backfill sentinel table
     assert "grant update on instruments to marketdata_writer" in NSQL

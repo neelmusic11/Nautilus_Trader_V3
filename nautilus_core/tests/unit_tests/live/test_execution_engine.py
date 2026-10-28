@@ -82,6 +82,29 @@ GBPUSD_SIM = TestInstrumentProvider.default_fx_ccy("GBP/USD")
 
 
 class TestLiveExecutionEngine:
+    def _external_order_report(
+        self,
+        venue_position_id: PositionId | None,
+    ) -> OrderStatusReport:
+        return OrderStatusReport(
+            account_id=AccountId("MOCK-001"),
+            instrument_id=AUDUSD_SIM.id,
+            client_order_id=ClientOrderId("EXTERNAL-001"),
+            venue_order_id=VenueOrderId("V-EXTERNAL-001"),
+            venue_position_id=venue_position_id,
+            order_side=OrderSide.BUY,
+            order_type=OrderType.LIMIT,
+            time_in_force=TimeInForce.GTC,
+            order_status=OrderStatus.ACCEPTED,
+            quantity=AUDUSD_SIM.make_qty(100),
+            filled_qty=AUDUSD_SIM.make_qty(0),
+            price=AUDUSD_SIM.make_price(1.0),
+            report_id=UUID4(),
+            ts_accepted=self.clock.timestamp_ns(),
+            ts_last=self.clock.timestamp_ns(),
+            ts_init=self.clock.timestamp_ns(),
+        )
+
     def deregister_fixture_exec_engine(self):
         self.msgbus.deregister(
             endpoint="ExecEngine.execute",
@@ -1261,6 +1284,153 @@ class TestLiveExecutionEngine:
 
         # Cleanup
         self.exec_engine.stop()
+
+    def test_external_reconciliation_uses_exact_native_position_claim(self):
+        position_id = PositionId(f"{AUDUSD_SIM.id}-LONG")
+        strategy_id = StrategyId("EXACT-001")
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            AUDUSD_SIM.id,
+            position_id,
+        )
+
+        order = self.exec_engine._generate_order(
+            self._external_order_report(position_id),
+        )
+
+        assert order is not None
+        assert order.strategy_id == strategy_id
+
+    def test_external_reconciliation_missing_side_marks_reconciliation_failed(self):
+        self.exec_engine.register_external_order_claim(
+            StrategyId("EXACT-001"),
+            AUDUSD_SIM.id,
+            PositionId(f"{AUDUSD_SIM.id}-LONG"),
+        )
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(None),
+            trades=[],
+        )
+
+        assert result is False
+
+    def test_external_reconciliation_contradictory_side_marks_reconciliation_failed(self):
+        self.exec_engine.register_external_order_claim(
+            StrategyId("EXACT-001"),
+            AUDUSD_SIM.id,
+            PositionId(f"{AUDUSD_SIM.id}-LONG"),
+        )
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(PositionId("GBP/USD.SIM-LONG")),
+            trades=[],
+        )
+
+        assert result is False
+
+    def test_cached_external_reconciliation_missing_side_marks_reconciliation_failed(self):
+        self.exec_engine.register_external_order_claim(
+            StrategyId("EXACT-001"),
+            AUDUSD_SIM.id,
+            PositionId(f"{AUDUSD_SIM.id}-LONG"),
+        )
+        cached_order = self.order_factory.limit(
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=AUDUSD_SIM.make_qty(100),
+            price=AUDUSD_SIM.make_price(1.0),
+            client_order_id=ClientOrderId("EXTERNAL-001"),
+        )
+        self.cache.add_order(cached_order)
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(None),
+            trades=[],
+        )
+
+        assert result is False
+
+    @pytest.mark.parametrize(
+        "cached_strategy_id",
+        [StrategyId("EXTERNAL"), StrategyId("WRONG-001")],
+    )
+    def test_cached_external_reconciliation_rejects_non_owner_strategy(
+        self,
+        cached_strategy_id: StrategyId,
+    ):
+        position_id = PositionId(f"{AUDUSD_SIM.id}-LONG")
+        self.exec_engine.register_external_order_claim(
+            StrategyId("EXACT-001"),
+            AUDUSD_SIM.id,
+            position_id,
+        )
+        cached_order = OrderFactory(
+            trader_id=self.trader_id,
+            strategy_id=cached_strategy_id,
+            clock=self.clock,
+        ).limit(
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=AUDUSD_SIM.make_qty(100),
+            price=AUDUSD_SIM.make_price(1.0),
+            client_order_id=ClientOrderId("EXTERNAL-001"),
+        )
+        self.cache.add_order(cached_order)
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(position_id),
+            trades=[],
+        )
+
+        assert result is False
+
+    def test_cached_external_reconciliation_accepts_exact_owner_strategy(self):
+        position_id = PositionId(f"{AUDUSD_SIM.id}-LONG")
+        strategy_id = StrategyId("EXACT-001")
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            AUDUSD_SIM.id,
+            position_id,
+        )
+        cached_order = OrderFactory(
+            trader_id=self.trader_id,
+            strategy_id=strategy_id,
+            clock=self.clock,
+        ).limit(
+            instrument_id=AUDUSD_SIM.id,
+            order_side=OrderSide.BUY,
+            quantity=AUDUSD_SIM.make_qty(100),
+            price=AUDUSD_SIM.make_price(1.0),
+            client_order_id=ClientOrderId("EXTERNAL-001"),
+        )
+        self.cache.add_order(cached_order)
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(position_id),
+            trades=[],
+        )
+
+        assert result is True
+
+    def test_filtered_unclaimed_external_order_remains_successfully_dropped(self):
+        self.exec_engine.filter_unclaimed_external_orders = True
+
+        result = self.exec_engine._reconcile_order_report(
+            self._external_order_report(None),
+            trades=[],
+        )
+
+        assert result is True
+
+    def test_external_reconciliation_preserves_legacy_wildcard_claim(self):
+        strategy_id = StrategyId("WILDCARD-001")
+        self.exec_engine.register_external_order_claim(strategy_id, AUDUSD_SIM.id)
+
+        order = self.exec_engine._generate_order(self._external_order_report(None))
+
+        assert order is not None
+        assert order.strategy_id == strategy_id
 
     @pytest.mark.asyncio
     async def test_filled_qty_mismatch_with_zero_report(self):

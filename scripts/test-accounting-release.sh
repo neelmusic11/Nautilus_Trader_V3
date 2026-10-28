@@ -87,9 +87,10 @@ PHASE2_REBUILD_RECONCILIATION_TESTS=(
   tests/accounting/test_observation_coordinator.py
 )
 
-PHASE3_SCHEMA_PLANNED=(
+PHASE3_SCHEMA_TESTS=(
   alembic/versions/014_extend_strategy_accounting.py
   tests/accounting/test_014_strategy_accounting.py
+  tests/test_p1_05_role_separation_grants.py
 )
 
 PHASE3_ATTRIBUTION_PLANNED=(
@@ -107,15 +108,22 @@ PHASE3_RESET_PLANNED=(
   tests/accounting/test_reset_allocations_atomic.py
 )
 
-PHASE3_CORE_PLANNED=(
+PHASE3_CORE_TESTS=(
   nautilus_core/tests/unit_tests/execution/test_engine.py
+  nautilus_core/tests/unit_tests/live/test_execution_engine.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_parsing_common.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_parsing_ws.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py
+)
+
+PHASE3_STRATEGIES_TESTS=(
+  tests/test_strategy_accounting_runner.py
+  tests/test_strategy_capital_config.py
 )
 
 PHASE3_STRATEGIES_PLANNED=(
   tests/accounting/test_strategy_accounting_client.py
   tests/accounting/test_fleet_allocation_config.py
-  Nautilus_Strategies/tests/test_strategy_accounting_runner.py
-  Nautilus_Strategies/tests/test_strategy_capital_config.py
   Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py
 )
 
@@ -124,8 +132,6 @@ PHASE3_UI_PLANNED=(
 )
 
 PHASE3_CHECKPOINT_ABSENT=(
-  alembic/versions/014_extend_strategy_accounting.py
-  tests/accounting/test_014_strategy_accounting.py
   tests/accounting/test_fill_attribution.py
   tests/accounting/test_funding_attribution.py
   tests/accounting/test_external_activity.py
@@ -138,12 +144,9 @@ PHASE3_CHECKPOINT_ABSENT=(
 
 PHASE3_CHECKPOINT_EXISTING_SHA256=(
   "tests/accounting/test_accounting_reset_api.py=8bf2bf110b2b9f472186982ab2443feda27639c668d841532151ecabe195a458"
-  "nautilus_core/tests/unit_tests/execution/test_engine.py=4162fb03bb41a318cf5549bd5ba19dd4914f68e4a66641a9e7b54e4a3f3849a9"
 )
 
 PHASE3_STRATEGIES_CHECKPOINT_ABSENT=(
-  tests/test_strategy_accounting_runner.py
-  tests/test_strategy_capital_config.py
   tests/test_strategy_accounting_entry_paths.py
 )
 
@@ -164,8 +167,7 @@ list_phase1() {
   print_command python3 -m pytest -q tests/accounting/test_release_lane.py -k \
     "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
   echo "safety-regressions"
-  print_command python3 -m pytest -q "${SAFETY_TESTS[@]}" \
-    --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+  print_command python3 -m pytest -q "${SAFETY_TESTS[@]}"
   echo "strategy-safety-regressions (when STRATEGIES_REPO is set)"
   print_command python3 -m pytest -q "${STRATEGY_TESTS[@]}"
   echo "vendored-core (runner build: NT_CORE_BUILD_MODE=local)"
@@ -208,13 +210,26 @@ print_phase3_planned_section() {
 }
 
 list_phase3() {
-  print_phase3_planned_section phase3-schema "${PHASE3_SCHEMA_PLANNED[@]}"
+  echo "phase3-schema (collected)"
+  printf '  path: %s\n' "${PHASE3_SCHEMA_TESTS[@]}"
+  print_command python3 -m pytest -q \
+    tests/accounting/test_014_strategy_accounting.py \
+    tests/test_p1_05_role_separation_grants.py
   echo "  down_revision: 013_accounting_transfer_type"
   print_phase3_planned_section phase3-attribution "${PHASE3_ATTRIBUTION_PLANNED[@]}"
   print_phase3_planned_section phase3-wallet "${PHASE3_WALLET_PLANNED[@]}"
   print_phase3_planned_section phase3-reset "${PHASE3_RESET_PLANNED[@]}"
-  print_phase3_planned_section phase3-core "${PHASE3_CORE_PLANNED[@]}"
-  print_phase3_planned_section phase3-strategies "${PHASE3_STRATEGIES_PLANNED[@]}"
+  echo "phase3-core (collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
+  printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
+  print_command ./scripts/build-nautilus-wheel.sh
+  print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
+    -f runner/Dockerfile .
+  print_command python -m pytest -q --import-mode=importlib "${PHASE3_CORE_TESTS[@]}"
+  echo "phase3-strategies (partially collected; STRATEGIES_REPO required)"
+  printf '  path: Nautilus_Strategies/%s\n' "${PHASE3_STRATEGIES_TESTS[@]}"
+  print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
+    "${PHASE3_STRATEGIES_TESTS[@]}"
+  print_phase3_planned_section phase3-strategies-later "${PHASE3_STRATEGIES_PLANNED[@]}"
   print_phase3_planned_section phase3-ui "${PHASE3_UI_PLANNED[@]}"
   echo "phase3-pre-feature-checkpoint"
   print_command bash scripts/test-accounting-release.sh --check-planned phase3
@@ -233,7 +248,9 @@ list_phase3() {
     tests/test_sdk_settings.py::test_from_env_defaults_when_unset \
     tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_accepts_only_supported_values \
     tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable \
-    tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values
+    tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values \
+    tests/test_sdk_settings.py::test_settings_imports_from_runner_sdk_bind_mount_topology \
+    tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import
 }
 
 check_phase3_planned_artifacts() {
@@ -323,6 +340,10 @@ fi
 
 if [[ "$PHASE" == "phase3" ]]; then
   check_phase3_planned_artifacts
+  if [[ -z "${STRATEGIES_REPO:-}" ]]; then
+    echo "STRATEGIES_REPO is required for phase3" >&2
+    exit 3
+  fi
 fi
 
 NT_COMMIT="$(git rev-parse HEAD)"
@@ -344,6 +365,22 @@ if [[ -n "${STRATEGIES_REPO:-}" ]]; then
     echo "STRATEGIES_COMMIT $STRATEGIES_COMMIT does not match checkout HEAD $STRATEGIES_REFERENCE_SHA" >&2
     exit 3
   fi
+  if [[ "$PHASE" == "phase3" ]]; then
+    STRATEGIES_INITIAL_STATUS=""
+    if STRATEGIES_INITIAL_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_INITIAL_STATUS_CODE=0
+    else
+      STRATEGIES_INITIAL_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_INITIAL_STATUS_CODE" -ne 0 ]]; then
+      echo "Unable to verify Strategies checkout status for phase3: $STRATEGIES_REPO" >&2
+      exit 3
+    fi
+    if [[ -n "$STRATEGIES_INITIAL_STATUS" ]]; then
+      echo "Strategies checkout must be clean for phase3: $STRATEGIES_REPO" >&2
+      exit 3
+    fi
+  fi
   STRATEGY_SECTION_RESULT="NOT EXERCISED (lane ended before section)"
 fi
 IMAGE_REVISION="not-participating"
@@ -362,19 +399,20 @@ mkdir -p "$EVIDENCE_DIR"
   echo "- UTC run time: \`$RUN_UTC\`"
   echo "- Exact command: \`$ACTUAL_COMMAND\`"
   if [[ "$PHASE" == "phase2" || "$PHASE" == "phase3" ]]; then
-    echo "- Runner build mode: \`not-participating\`"
     if [[ "$PHASE" == "phase2" ]]; then
-      echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (outside Phase 2 selection; no additional exclusion)"
+      echo "- Runner build mode: \`not-participating\`"
+      echo "- Init schema count: \`57 (verified; no deselection)\`"
       echo "- Demo accounting reset: \`NOT EXERCISED (authorization-gated)\`"
       echo "- Operator canary: \`NOT EXERCISED (authorization-gated)\`"
       echo "- Soak: \`NOT EXERCISED (out of scope)\`"
     else
-      echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (outside Phase 3 selection; no additional exclusion)"
-      echo "- Phase 3 feature modules: \`NOT COLLECTED (pre-feature checkpoint)\`"
+      echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
+      echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
+      echo "- Phase 3 later-task modules: \`NOT COLLECTED (checkpoint enforced)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
-    echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (stale expected-count assertion, deselected only here)"
+    echo "- Init schema count: \`57 (verified; no deselection)\`"
   fi
   echo
   echo "## Output"
@@ -458,7 +496,111 @@ if [[ "$PHASE" == "phase3" ]]; then
       tests/test_sdk_settings.py::test_from_env_defaults_when_unset \
       tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_accepts_only_supported_values \
       tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable \
-      tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values
+      tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values \
+      tests/test_sdk_settings.py::test_settings_imports_from_runner_sdk_bind_mount_topology \
+      tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import
+
+  run_child phase3-schema \
+    python3 -m pytest -q \
+      tests/accounting/test_014_strategy_accounting.py \
+      tests/test_p1_05_role_separation_grants.py
+
+  run_child phase3-core-wheel \
+    ./scripts/build-nautilus-wheel.sh
+
+  CORE_IMAGE="nt-v3-accounting-phase3-core:$SHORT_COMMIT"
+  run_child phase3-core-image \
+    docker build \
+      --build-arg NT_CORE_BUILD_MODE=release-wheel \
+      --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+      --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase3 \
+      --tag "$CORE_IMAGE" \
+      --file runner/Dockerfile \
+      .
+  IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+
+  PHASE3_CORE_PATHS=()
+  for test_path in "${PHASE3_CORE_TESTS[@]}"; do
+    PHASE3_CORE_PATHS+=(
+      "/opt/ntv3-venv/lib/python3.12/site-packages/tests/${test_path#nautilus_core/tests/}"
+    )
+  done
+  run_child phase3-core-tests \
+    docker run --rm --user 0 \
+      --volume "$ROOT_DIR:/work:ro" \
+      --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+      --workdir /tmp \
+      --entrypoint /bin/sh \
+      "$CORE_IMAGE" \
+      -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0" && exec python -m pytest -q -p no:cacheprovider --import-mode=importlib "$@"' \
+      accounting-phase3-core-tests "${PHASE3_CORE_PATHS[@]}"
+
+  if [[ -n "${STRATEGIES_REPO:-}" ]]; then
+    if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
+      echo "Unable to verify Strategies checkout HEAD before Phase 3 tests" >&2
+      exit 4
+    fi
+    if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+      echo "Strategies checkout HEAD changed before Phase 3 tests" >&2
+      exit 4
+    fi
+    STRATEGIES_PRETEST_STATUS=""
+    if STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_PRETEST_STATUS_CODE=0
+    else
+      STRATEGIES_PRETEST_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_PRETEST_STATUS_CODE" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test status unreadable)"
+      echo "Unable to verify Strategies checkout status before Phase 3 tests" >&2
+      exit 4
+    fi
+    if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
+      echo "Strategies checkout must be clean before Phase 3 tests" >&2
+      exit 4
+    fi
+    pushd "$STRATEGIES_REPO" >/dev/null
+    STRATEGY_SECTION_RESULT="STARTED (Phase 3 strategy policy/config)"
+    if run_child phase3-strategies \
+      env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
+        "${PHASE3_STRATEGIES_TESTS[@]}"; then
+      STRATEGY_TEST_STATUS=0
+    else
+      STRATEGY_TEST_STATUS=$?
+    fi
+    popd >/dev/null
+    if ! STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (post-test HEAD unreadable)"
+      exit 4
+    fi
+    STRATEGIES_POSTTEST_STATUS=""
+    if STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_POSTTEST_STATUS_CODE=0
+    else
+      STRATEGIES_POSTTEST_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_POSTTEST_STATUS_CODE" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (post-test status unreadable)"
+      exit 4
+    fi
+    if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]] \
+       || [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
+      STRATEGY_SECTION_RESULT="UNSTABLE (checkout changed during Phase 3 tests)"
+      exit 4
+    fi
+    STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
+    if [[ "$STRATEGY_TEST_STATUS" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
+      exit "$STRATEGY_TEST_STATUS"
+    fi
+    STRATEGY_SECTION_RESULT="PASSED (Phase 3 strategy policy/config; clean stable checkout)"
+  else
+    echo
+    echo "== phase3-strategies =="
+    echo "SKIP: set STRATEGIES_REPO to collect the external Phase 3 strategy tests"
+  fi
   exit 0
 fi
 
@@ -506,8 +648,7 @@ run_child source-schema-reuse \
   "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
 
 run_child safety-regressions \
-  python3 -m pytest -q "${SAFETY_TESTS[@]}" \
-  --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+  python3 -m pytest -q "${SAFETY_TESTS[@]}"
 
 if [[ -n "${STRATEGIES_REPO:-}" ]]; then
   if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then

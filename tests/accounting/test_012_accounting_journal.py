@@ -937,7 +937,7 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("013_accounting_transfer_type",)
+        assert cur.fetchone() == ("014_extend_strategy_accounting",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1011,7 +1011,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("013_accounting_transfer_type",)
+        assert cur.fetchone() == ("014_extend_strategy_accounting",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),

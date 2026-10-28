@@ -23,6 +23,7 @@ from nautilus_trader.adapters.binance.common.enums import BinanceOrderStatus
 from nautilus_trader.adapters.binance.common.schemas.market import BinanceTickerData
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesAlgoUpdateWrapper
+from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesOrderUpdateWrapper
 from nautilus_trader.adapters.binance.futures.schemas.user import BinanceFuturesTradeLiteMsg
 from nautilus_trader.adapters.binance.spot.enums import BinanceSpotEnumParser
 from nautilus_trader.adapters.binance.spot.schemas.user import BinanceSpotOrderUpdateWrapper
@@ -30,6 +31,7 @@ from nautilus_trader.core.datetime import millis_to_nanos
 from nautilus_trader.model.enums import OrderStatus
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientOrderId
+from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import VenueOrderId
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
@@ -38,6 +40,26 @@ ETHUSDT = TestInstrumentProvider.ethusdt_binance()
 
 
 class TestBinanceWebSocketParsing:
+    def test_futures_order_trade_update_populates_exact_venue_position_id(self):
+        raw = pkgutil.get_data(
+            package="tests.integration_tests.adapters.binance.resources.ws_messages",
+            resource="ws_futures_order_update_new_price_match.json",
+        )
+        assert raw
+        wrapper = msgspec.json.Decoder(BinanceFuturesOrderUpdateWrapper).decode(raw)
+
+        report = wrapper.data.o.parse_to_order_status_report(
+            account_id=AccountId("BINANCE-001"),
+            instrument_id=ETHUSDT.id,
+            client_order_id=ClientOrderId(wrapper.data.o.c),
+            venue_order_id=VenueOrderId(str(wrapper.data.o.i)),
+            ts_event=millis_to_nanos(wrapper.data.o.T),
+            ts_init=0,
+            enum_parser=BinanceFuturesEnumParser(),
+        )
+
+        assert report.venue_position_id == PositionId(f"{ETHUSDT.id}-LONG")
+
     def test_parse_ticker(self):
         # Arrange
         raw = pkgutil.get_data(
@@ -357,6 +379,7 @@ class TestBinanceWebSocketParsing:
         assert report.order_status == OrderStatus.FILLED
         assert report.filled_qty.as_decimal() == Decimal(38)
         assert report.avg_px == Decimal("0.13856")
+        assert report.venue_position_id is None  # BOTH uses the legacy wildcard
 
     def test_parse_futures_algo_update_finished_canceled_to_order_status_report(self):
         # Arrange: Load ALGO_UPDATE with FINISHED status but aq=0 (canceled)

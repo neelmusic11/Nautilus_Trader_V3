@@ -24,4 +24,6 @@ def test_terminal_kill_latch_migration_is_explicit_guarded_and_ledgered():
 
 def test_init_count_is_updated_for_the_new_latched_schema_file():
     count_gate = (ROOT / "tests" / "test_init_file_count.py").read_text(encoding="utf-8")
-    assert "EXPECTED_COUNT = 56" in count_gate
+    # 56 introduced the latch; 57 is the verified current init set after the
+    # subsequent restart-drawdown and reconciliation-identity additions.
+    assert "EXPECTED_COUNT = 57" in count_gate
