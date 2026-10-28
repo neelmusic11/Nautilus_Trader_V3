@@ -12,6 +12,8 @@ import re
 
 import pytest
 
+from tests.test_assert_alembic_head_messages import _revision_metadata
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "alembic/versions/014_position_capacity_claims.py"
@@ -140,6 +142,21 @@ def _assert_pool_instrument_sha256_lock(function: str) -> None:
     assert "bit(64)" in function and "bigint" in function
 
 
+def test_revision_contract_accepts_annotated_alembic_metadata(
+    tmp_path: Path,
+) -> None:
+    migration = tmp_path / "014_position_capacity_claims.py"
+    migration.write_text(
+        'revision: str = "014_position_capacity_claims"\n'
+        'down_revision: str | None = "013_accounting_transfer_type"\n',
+        encoding="utf-8",
+    )
+    assert _revision_metadata(migration) == (
+        "014_position_capacity_claims",
+        ("013_accounting_transfer_type",),
+    )
+
+
 def test_nullable_column_parser_accepts_implicit_sqlalchemy_and_sql_defaults() -> None:
     sqlalchemy = '''
 def upgrade():
@@ -160,8 +177,10 @@ def upgrade():
 
 def test_revision_014_follows_accounting_transfer_type_without_a_parallel_table() -> None:
     source = _migration()
-    assert 'revision = "014_position_capacity_claims"' in source
-    assert 'down_revision = "013_accounting_transfer_type"' in source
+    assert _revision_metadata(MIGRATION) == (
+        "014_position_capacity_claims",
+        ("013_accounting_transfer_type",),
+    )
     assert "strategy_instrument_claims" in source
     assert not re.search(
         r"(?:create_table|create\s+table)[\s\S]{0,120}strategy_position_claims",

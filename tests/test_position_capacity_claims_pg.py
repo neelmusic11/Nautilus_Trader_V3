@@ -393,12 +393,30 @@ def _assert_capacity_event(
     instrument_id: str,
     payload: dict[str, str],
 ) -> None:
-    assert event == {
-        "type": event_type,
-        "strategy_id": strategy_id,
-        "instrument_id": instrument_id,
-        "payload": payload,
-    }
+    assert event["type"] == event_type
+    assert event["strategy_id"] == strategy_id
+    assert event["instrument_id"] == instrument_id
+    actual_payload = event["payload"]
+    assert isinstance(actual_payload, dict)
+    assert {key: actual_payload.get(key) for key in payload} == payload
+
+
+def test_capacity_event_assertion_accepts_additional_payload_metadata() -> None:
+    _assert_capacity_event(
+        {
+            "type": CAPACITY_EVENT_RESERVE,
+            "strategy_id": "capacity-a",
+            "instrument_id": "BTCUSDT-PERP.BINANCE",
+            "payload": {
+                "request_id": "request-1",
+                "trace_id": "harmless-extension",
+            },
+        },
+        event_type=CAPACITY_EVENT_RESERVE,
+        strategy_id="capacity-a",
+        instrument_id="BTCUSDT-PERP.BINANCE",
+        payload={"request_id": "request-1"},
+    )
 
 
 def _request_id(label: str) -> str:
@@ -829,6 +847,8 @@ def test_request_idempotency_returns_one_stable_claim_and_one_reserve_event(
     capacity_pg: str,
 ) -> None:
     request_id = "30000000-0000-0000-0000-000000000001"
+    events_before = _capacity_events(capacity_pg, request_id)
+    assert events_before == []
     first = _reserve(
         capacity_pg,
         "capacity-a",
@@ -837,6 +857,8 @@ def test_request_idempotency_returns_one_stable_claim_and_one_reserve_event(
         "IDEMPOTENTUSDT-PERP.BINANCE",
         "LONG",
     )
+    events_after_first = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_first) == len(events_before) + 1
     retried = _reserve(
         capacity_pg,
         "capacity-a",
@@ -845,6 +867,8 @@ def test_request_idempotency_returns_one_stable_claim_and_one_reserve_event(
         "IDEMPOTENTUSDT-PERP.BINANCE",
         "LONG",
     )
+    events_after_retry = _capacity_events(capacity_pg, request_id)
+    assert events_after_retry == events_after_first
     assert first.claim_id == retried.claim_id
     assert retried.lifecycle_state == "RESERVED"
     assert _scalar(
@@ -852,12 +876,20 @@ def test_request_idempotency_returns_one_stable_claim_and_one_reserve_event(
         f"SELECT count(*) FROM public.strategy_instrument_claims "
         f"WHERE request_id={_literal(request_id)}::uuid",
     ) == "1"
-    assert _scalar(
-        capacity_pg,
-        "SELECT count(*) FROM public.events "
-        "WHERE category='position_capacity' "
-        f"AND payload->>'request_id'={_literal(request_id)}",
-    ) == "1"
+    _assert_capacity_event(
+        events_after_first[len(events_before)],
+        event_type=CAPACITY_EVENT_RESERVE,
+        strategy_id="capacity-a",
+        instrument_id="IDEMPOTENTUSDT-PERP.BINANCE",
+        payload={
+            "claim_id": first.claim_id,
+            "request_id": request_id,
+            "pool_key": POOL,
+            "position_side": "LONG",
+            "source": "strategy_entry",
+            "lifecycle_state": "RESERVED",
+        },
+    )
 
 
 def test_submission_and_partial_fill_preserve_exact_numeric_quantities(
@@ -929,6 +961,7 @@ def test_every_declared_lifecycle_transition_is_accepted(
         "SELECT claim_id::text FROM public.strategy_instrument_claims "
         f"WHERE request_id={_literal(request_id)}::uuid",
     )
+    events_before = _capacity_events(capacity_pg, request_id)
     if target_state == "SUBMITTED":
         client_order_id = f"client-{label}"
         venue_order_id = f"venue-{label}"
@@ -997,8 +1030,10 @@ def test_every_declared_lifecycle_transition_is_accepted(
         "SELECT lifecycle_state FROM public.strategy_instrument_claims "
         f"WHERE request_id={_literal(request_id)}::uuid",
     ) == target_state
+    events_after = _capacity_events(capacity_pg, request_id)
+    assert len(events_after) == len(events_before) + 1
     _assert_capacity_event(
-        _capacity_events(capacity_pg, request_id)[-1],
+        events_after[len(events_before)],
         event_type=event_type,
         strategy_id=strategy_id,
         instrument_id=instrument_id,
@@ -1145,6 +1180,9 @@ def test_two_consecutive_entries_retire_retained_claim_across_process_restart(
 
     # Every helper call is a fresh docker-exec/psql process.  The second reserve
     # therefore proves durable behavior without carried in-process state.
+    first_events_before = _capacity_events(capacity_pg, first_request)
+    second_events_before = _capacity_events(capacity_pg, second_request)
+    assert second_events_before == []
     second = _reserve(
         capacity_pg,
         "capacity-a",
@@ -1167,8 +1205,12 @@ def test_two_consecutive_entries_retire_retained_claim_across_process_restart(
         (first_request, "RELEASED", "false"),
         (second_request, "RESERVED", "true"),
     ]
+    first_events_after = _capacity_events(capacity_pg, first_request)
+    second_events_after = _capacity_events(capacity_pg, second_request)
+    assert len(first_events_after) == len(first_events_before) + 1
+    assert len(second_events_after) == len(second_events_before) + 1
     _assert_capacity_event(
-        _capacity_events(capacity_pg, first_request)[-1],
+        first_events_after[len(first_events_before)],
         event_type=CAPACITY_EVENT_RETIRE,
         strategy_id="capacity-a",
         instrument_id="CONSECUTIVEUSDT-PERP.BINANCE",
@@ -1181,7 +1223,7 @@ def test_two_consecutive_entries_retire_retained_claim_across_process_restart(
         },
     )
     _assert_capacity_event(
-        _capacity_events(capacity_pg, second_request)[0],
+        second_events_after[len(second_events_before)],
         event_type=CAPACITY_EVENT_RESERVE,
         strategy_id="capacity-a",
         instrument_id="CONSECUTIVEUSDT-PERP.BINANCE",
@@ -1412,6 +1454,8 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
     capacity_pg: str,
 ) -> None:
     request_id = "37000000-0000-0000-0000-000000000001"
+    events_before = _capacity_events(capacity_pg, request_id)
+    assert events_before == []
     reserved = _reserve(
         capacity_pg,
         "capacity-c",
@@ -1420,6 +1464,8 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         "AUDITEDUSDT-PERP.BINANCE",
         "LONG",
     )
+    events_after_reserve = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_reserve) == len(events_before) + 1
     _attach(
         capacity_pg,
         "capacity-c",
@@ -1427,6 +1473,8 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         "audited-client",
         "audited-venue",
     )
+    events_after_attach = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_attach) == len(events_after_reserve) + 1
     _advance(
         capacity_pg,
         "capacity-c",
@@ -1437,13 +1485,21 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         "0.5",
         "partial",
     )
+    events_after_advance = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_advance) == len(events_after_attach) + 1
     assert _scalar(
         capacity_pg,
         "SELECT public.quarantine_strategy_position_claim("
         f"'capacity-c', {_literal(request_id)}::uuid, 'contradictory evidence')::text",
     ) == "QUARANTINED"
-    events = _capacity_events(capacity_pg, request_id)
-    assert len(events) == 4
+    events_after_quarantine = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_quarantine) == len(events_after_advance) + 1
+    new_events = (
+        events_after_reserve[len(events_before)],
+        events_after_attach[len(events_after_reserve)],
+        events_after_advance[len(events_after_attach)],
+        events_after_quarantine[len(events_after_advance)],
+    )
     expected_events = (
         (
             CAPACITY_EVENT_RESERVE,
@@ -1490,7 +1546,7 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
             },
         ),
     )
-    for event, (event_type, payload) in zip(events, expected_events, strict=True):
+    for event, (event_type, payload) in zip(new_events, expected_events, strict=True):
         _assert_capacity_event(
             event,
             event_type=event_type,
@@ -1500,6 +1556,8 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         )
 
     rollback_request = "37000000-0000-0000-0000-000000000002"
+    rollback_events_before = _capacity_events(capacity_pg, rollback_request)
+    assert rollback_events_before == []
     rolled_back = _sql(
         capacity_pg,
         "BEGIN; "
@@ -1513,6 +1571,7 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         + "; ROLLBACK;",
     )
     assert rolled_back.returncode == 0, rolled_back.stdout + rolled_back.stderr
+    assert _capacity_events(capacity_pg, rollback_request) == rollback_events_before
     assert _rows(
         capacity_pg,
         "SELECT "
