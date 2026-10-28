@@ -18,6 +18,7 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 
 from tests.test_initdb_replay import (
+    _alembic_downgrade,
     _alembic_upgrade_head,
     _docker,
     _require_manager_image,
@@ -1720,3 +1721,51 @@ def test_functions_are_owned_pinned_security_definers(capacity_pg: str) -> None:
         )
         for row in rows
     )
+
+
+def test_downgrade_refusal_is_pre_ddl_and_atomic(capacity_pg: str) -> None:
+    paused = _sql(
+        capacity_pg,
+        "UPDATE public.strategies SET status='paused' WHERE id='capacity-a'",
+    )
+    assert paused.returncode == 0, paused.stdout + paused.stderr
+    snapshot_sql = """
+        SELECT
+          (SELECT version_num FROM public.alembic_version),
+          (SELECT count(*) FROM public.strategy_instrument_claims),
+          (SELECT count(*) FROM information_schema.columns
+            WHERE table_schema='public'
+              AND table_name='strategy_instrument_claims'
+              AND column_name='claim_id'),
+          (SELECT count(*) FROM pg_catalog.pg_proc AS procedure
+             JOIN pg_catalog.pg_namespace AS namespace
+               ON namespace.oid=procedure.pronamespace
+            WHERE namespace.nspname='public'
+              AND procedure.proname IN (
+                'reserve_strategy_position_claim',
+                'attach_strategy_position_claim_submission',
+                'advance_strategy_position_claim',
+                'read_strategy_position_claims',
+                'quarantine_strategy_position_claim'
+              )),
+          (SELECT count(*) FROM pg_catalog.pg_indexes
+            WHERE schemaname='public'
+              AND tablename='strategy_instrument_claims'),
+          has_table_privilege(
+            'strategy_user', 'public.strategy_instrument_claims', 'SELECT'
+          )::text,
+          has_table_privilege(
+            'strategy_user', 'public.strategy_instrument_claims', 'INSERT'
+          )::text
+    """
+    before = _rows(capacity_pg, snapshot_sql)
+
+    refused = _alembic_downgrade(capacity_pg, "013_accounting_transfer_type")
+    assert refused.returncode != 0
+    assert "refusing migration 014" in _error_text(refused)
+    assert _rows(capacity_pg, snapshot_sql) == before
+    assert before[0][0] == "014_position_capacity_claims"
+    assert before[0][2] == "1"
+    assert before[0][3] == "5"
+    assert int(before[0][4]) >= 4
+    assert before[0][5:] == ("true", "false")

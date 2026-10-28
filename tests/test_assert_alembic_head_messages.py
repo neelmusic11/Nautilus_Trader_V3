@@ -150,7 +150,18 @@ def fake_alembic_environment(tmp_path, monkeypatch):
         "def downgrade(): pass\n"
     )
     monkeypatch.setenv("ALEMBIC_CONFIG_PATH", str(alembic_dir / "alembic.ini"))
-    return alembic_dir / "alembic.ini"
+    monkeypatch.setenv(
+        "TRADING_OPS_DSN",
+        "postgresql://fixture:fixture@127.0.0.1:5432/fixture",
+    )
+    # assert_alembic_at_head now probes through a short-lived SQLAlchemy engine.
+    # Keep these message tests connection-free while MigrationContext is mocked
+    # below to provide each exact database-head scenario.
+    with mock.patch("sqlalchemy.create_engine") as create_engine:
+        create_engine.return_value.connect.return_value.__enter__.return_value = (
+            mock.Mock()
+        )
+        yield alembic_dir / "alembic.ini"
 
 
 def _import_assert():

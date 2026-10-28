@@ -304,9 +304,15 @@ def test_revision_014_defines_only_the_five_narrow_strategy_apis() -> None:
     for signature in signatures:
         assert signature in compact, signature
         name = signature.split("(", 1)[0]
-        assert f"revoke all on function public.{signature} from public" in compact
-        assert f"grant execute on function public.{signature} to strategy_user" in compact
-        assert f"alter function public.{signature} owner to nt_trading_ops" in compact
+        assert _compact(
+            f"revoke all on function public.{signature} from public"
+        ) in compact
+        assert _compact(
+            f"grant execute on function public.{signature} to strategy_user"
+        ) in compact
+        assert _compact(
+            f"alter function public.{signature} owner to nt_trading_ops"
+        ) in compact
         function = re.search(
             rf"create\s+or\s+replace\s+function\s+(?:public\.)?{name}\b"
             rf"([\s\S]+?)(?=create\s+or\s+replace\s+function|def\s+downgrade|\Z)",
@@ -314,10 +320,12 @@ def test_revision_014_defines_only_the_five_narrow_strategy_apis() -> None:
         )
         assert function, name
         assert "security definer" in function.group(1), name
-        assert "set search_path = pg_catalog, public" in function.group(1), name
+        assert _compact("set search_path = pg_catalog, public") in function.group(
+            1
+        ), name
     granted = set(
         re.findall(
-            r"grant execute on function public\.([^ ]+\([^;]+?\)) to strategy_user",
+            r"grant execute on function public\.([^ ]+\([^;]+?\))to strategy_user",
             compact,
         )
     )

@@ -45,6 +45,7 @@ import uuid
 import pytest
 
 from tests.test_init_file_count import EXPECTED_COUNT, INIT_DIR
+from tests.test_assert_alembic_head_messages import _revision_metadata
 
 IMAGE = os.environ.get("NT_V3_PG_IMAGE", "nt-v3-postgres:16-pgbr")
 MANAGER_IMAGE = os.environ.get("NT_V3_MANAGER_IMAGE", "nt-v3-manager:latest")
@@ -87,22 +88,32 @@ def _psql(name: str, sql: str) -> str:
     return p.stdout.strip()
 
 
-def _alembic_head() -> str:
+def _alembic_head(versions_dir: pathlib.Path = _ALEMBIC_VERSIONS) -> str:
     """Compute the head revision from alembic/versions/ — the revision id that
     is no other migration's down_revision. Auto-tracks a future 003."""
     revisions: set[str] = set()
     downs: set[str] = set()
-    for f in _ALEMBIC_VERSIONS.glob("*.py"):
-        text = f.read_text(encoding="utf-8")
-        rm = re.search(r'^revision\s*=\s*["\']([^"\']+)["\']', text, re.M)
-        dm = re.search(r'^down_revision\s*=\s*["\']([^"\']+)["\']', text, re.M)
-        if rm:
-            revisions.add(rm.group(1))
-        if dm:
-            downs.add(dm.group(1))
+    for migration in versions_dir.glob("*.py"):
+        revision, down_revisions = _revision_metadata(migration)
+        revisions.add(revision)
+        downs.update(down_revisions)
     heads = revisions - downs
     assert len(heads) == 1, f"expected exactly one alembic head, found {heads}"
     return heads.pop()
+
+
+def test_alembic_head_accepts_annotated_revision_metadata(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "013.py").write_text(
+        'revision = "013_accounting_transfer_type"\n'
+        'down_revision = "012_accounting_journal"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "014.py").write_text(
+        'revision: str = "014_position_capacity_claims"\n'
+        'down_revision: str | None = "013_accounting_transfer_type"\n',
+        encoding="utf-8",
+    )
+    assert _alembic_head(tmp_path) == "014_position_capacity_claims"
 
 
 def _require_manager_image() -> None:
@@ -130,6 +141,25 @@ def _alembic_upgrade_head(name: str) -> subprocess.CompletedProcess:
         "-v", f"{_ALEMBIC_ROOT}:/app/alembic:ro",
         "--entrypoint", "sh", MANAGER_IMAGE,
         "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
+        timeout=120,
+    )
+
+
+def _alembic_downgrade(
+    name: str,
+    target: str,
+) -> subprocess.CompletedProcess:
+    """Run one explicit downgrade only against the disposable replay database."""
+    assert re.fullmatch(r"[a-z0-9_]+", target), target
+    dsn = f"postgresql://nt_trading_ops:{_PG_PASSWORD}@127.0.0.1:5432/nt_trading"
+    return _docker(
+        "run", "--rm", "--network", f"container:{name}",
+        "-e", f"TRADING_OPS_DSN={dsn}",
+        "-e", "TRADING_OPS_DSN_FILE=",
+        "-e", "POSTGRES_DSN_FILE=",
+        "-v", f"{_ALEMBIC_ROOT}:/app/alembic:ro",
+        "--entrypoint", "sh", MANAGER_IMAGE,
+        "-c", f"alembic -c /app/alembic/alembic.ini downgrade {target}",
         timeout=120,
     )
 
@@ -324,8 +354,13 @@ _P2_05_TIMESTAMPTZ_COLS = {
 #     v_audit_log is a view over it. (command_log.created_ts/sent_ts carve-outs were
 #     removed with T-P2-09 — migration 008 drops the whole table, so those float
 #     columns no longer exist to be flagged.)
+#   nui_commands identity-repair verification deadlines — init/58 deliberately
+#     stores executor lease/retry instants as epoch seconds alongside the existing
+#     float-epoch nui_commands lifecycle contract.
 _P2_05_FLOAT_EPOCH_CARVEOUTS = {
     "nui_audit_log.ts",
+    "nui_commands.identity_repair_verification_lease_expires_ts",
+    "nui_commands.identity_repair_verification_next_attempt_ts",
     "v_audit_log.ts",
     "v_audit_log.amended_at",
 }
@@ -504,4 +539,37 @@ def test_p2_07_order_attempts_cluster_dropped(fresh_initdb_container) -> None:
     assert _psql(name, "SELECT to_regclass('public.execution_quality');") == "", (
         "the execution_quality VIEW must be DROPPED by migration 010 (T-P2-07); its "
         "endpoint + UI panel were removed (Q-P2i=drop)."
+    )
+
+
+def test_position_capacity_downgrade_round_trips_only_when_quiescent(
+    fresh_initdb_container,
+) -> None:
+    """014 can be removed on a quiescent disposable DB and reapplied cleanly."""
+    name = fresh_initdb_container
+    _require_manager_image()
+    upgraded = _alembic_upgrade_head(name)
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+
+    downgraded = _alembic_downgrade(name, "013_accounting_transfer_type")
+    assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
+    assert _psql(name, "SELECT version_num FROM public.alembic_version") == (
+        "013_accounting_transfer_type"
+    )
+    assert _psql(
+        name,
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_schema='public' AND table_name='strategy_instrument_claims' "
+        "AND column_name='claim_id'",
+    ) == "0"
+    assert _psql(
+        name,
+        "SELECT to_regprocedure("
+        "'public.reserve_strategy_position_claim(text,uuid,text,text,text,text)')",
+    ) == ""
+
+    reapplied = _alembic_upgrade_head(name)
+    assert reapplied.returncode == 0, reapplied.stdout + reapplied.stderr
+    assert _psql(name, "SELECT version_num FROM public.alembic_version") == (
+        "014_position_capacity_claims"
     )
