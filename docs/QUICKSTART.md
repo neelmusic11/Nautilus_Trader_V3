@@ -98,6 +98,12 @@ namespace into each process; until then, an accounting process that still reads
 `ACCOUNTING_ACCOUNT_NAMESPACE` must receive the same label, not an independent
 ownership identity.
 
+For an existing install, adopt the already configured identity: copy the exact
+current `ACCOUNTING_ACCOUNT_NAMESPACE` value to `NTV3_ACCOUNT_NAMESPACE`. Do
+not invent or rotate a label during adoption. `ACCOUNTING_POOL_KEY` is a legacy
+accounting identifier, not the derived capacity pool key; leave it unchanged
+until a separately approved accounting migration explicitly replaces it.
+
 > **Multi-line PEM keys** (Ed25519): if your Binance API key is a multi-line
 > PEM file rather than a single-line HMAC string, press Enter at the prompt to
 > skip, then write the file directly:
@@ -123,8 +129,20 @@ ls -lh secrets/nautilus_ui_password.secret \
        secrets/binance_demo_api_key.secret \
        secrets/binance_demo_api_secret.secret
 
-# Required env (the namespace value must also be non-empty and valid):
-grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NTV3_ACCOUNT_NAMESPACE|NT_V3_MANAGER_PORT|RISK_TIMEZONE)=' .env
+# Required env other than the namespace:
+grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NT_V3_MANAGER_PORT|RISK_TIMEZONE)=' .env
+
+# Validate the non-secret namespace value without printing it:
+NTV3_ACCOUNT_NAMESPACE_VALUE=$(
+  sed -n 's/^NTV3_ACCOUNT_NAMESPACE=//p' .env | tail -n 1
+)
+case "$NTV3_ACCOUNT_NAMESPACE_VALUE" in
+  ""|default) echo "invalid NTV3_ACCOUNT_NAMESPACE" >&2; exit 1 ;;
+esac
+printf '%s\n' "$NTV3_ACCOUNT_NAMESPACE_VALUE" \
+  | grep -Eq '^[a-z0-9][a-z0-9_-]{2,63}$' \
+  || { echo "invalid NTV3_ACCOUNT_NAMESPACE" >&2; exit 1; }
+unset NTV3_ACCOUNT_NAMESPACE_VALUE
 ```
 
 ### Existing-install timezone migration
@@ -148,9 +166,10 @@ the metadata row or epoch directly. See the
 
 ### Mandatory minimum to start trading on demo
 
-For the capacity-aware runner rollout, four inputs gate the first Demo paper
-order: **#6 + #7 + #13 + `NTV3_ACCOUNT_NAMESPACE`**. Telegram, CMC, CG, and
-Binance live can stay blank and be added later by re-running
+The base strategy requirement is a valid absolute `STRATEGIES_DIR` from **#14**.
+In addition, the capacity-aware runner rollout requires **#6 + #7 + #13 + a
+valid `NTV3_ACCOUNT_NAMESPACE`** before the first Demo paper order. Telegram,
+CMC, CG, and Binance live can stay blank and be added later by re-running
 `init-secrets.sh` or writing the file directly.
 
 ## Step 4.5 — Add and deploy your strategies (5–15 min per strategy)
@@ -340,19 +359,20 @@ BINANCE_MODE=demo            # paper trading (Binance Demo keys mounted)
 BINANCE_MODE=live            # REAL FUNDS (live keys mounted)
 ```
 
-Demo is paper **execution**, not the runner's no-order dry-run mode. It connects
-to Binance Demo and submits paper orders so rejection, fill, position, and
-reconciliation paths are exercised. A Demo strategy YAML must therefore use:
+Demo is paper **execution**, not the runner's no-order dry-run mode. The
+runner's required CLI mode flag is authoritative: `--demo` connects to Binance
+Demo and submits paper orders so rejection, fill, position, and reconciliation
+paths are exercised. A Demo strategy YAML must agree with that selected mode:
 
 ```yaml
 strategy:
   dry_run: false
 ```
 
-The `--dry-run` runner mode submits no venue orders. Setting
-`strategy.dry_run: true` for a Demo rollout would bypass the execution behavior
-that the rollout is meant to verify; it is not an additional safety switch for
-Demo.
+The distinct `--dry-run` CLI mode submits no venue orders. The strategy field
+does not select the venue mode; setting `strategy.dry_run: true` for a
+`--demo` rollout contradicts the Demo contract and would bypass behavior that
+the rollout is meant to verify.
 
 Every strategy overlay's `secrets:` block uses
 `binance_${BINANCE_MODE:-demo}_api_key` so all strategies switch atomically
@@ -381,10 +401,12 @@ not change while any claim in that ownership domain is not `RELEASED`; a
 restart or `.env` edit does not transfer ownership. Cross-strategy ownership
 transfer is maintenance-only: pause new entries for the account fleet, prove
 the instrument flat with no open orders, stop both the old and candidate owner
-processes, release/reassign the durable claim through the approved maintenance
-path, and restart every affected process so its Nautilus claim registry is
-rebuilt. A namespace change requires the same controls for every affected
-claim. See [Operator Guide §4.1](OPERATOR_GUIDE.md#41-durable-capacity-ownership).
+processes, and retain the claim. Phase 1 provides no executable release,
+reassignment, or namespace-transfer command. Keep the affected entries paused
+until Fleet Capacity Phase 6 supplies audited repair tooling and a reviewed
+runbook; do not directly edit the claim table or restart a candidate owner
+under a new namespace. See
+[Operator Guide §4.1](OPERATOR_GUIDE.md#41-durable-capacity-ownership).
 
 ### 4.5g — Multiple strategies
 

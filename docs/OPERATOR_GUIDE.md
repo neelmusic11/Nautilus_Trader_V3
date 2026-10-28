@@ -110,9 +110,17 @@ hand-author the key. The current accounting services may still expose
 canonical value, it must equal `NTV3_ACCOUNT_NAMESPACE` and must not define a
 second ownership domain.
 
-Binance Demo submits paper orders. It is not the no-order `--dry-run` mode, so
-Demo strategy configs keep `strategy.dry_run: false`. This exercises submit,
-fill, rejection, position, and reconciliation behavior without mainnet funds.
+On an existing install, copy the exact current `ACCOUNTING_ACCOUNT_NAMESPACE`
+value to `NTV3_ACCOUNT_NAMESPACE`; do not rename or rotate it during adoption.
+`ACCOUNTING_POOL_KEY` is the legacy accounting identifier, not a capacity pool
+key. Leave it unchanged until a separately approved accounting migration names
+the replacement and its cutover procedure.
+
+The runner CLI mode flag is authoritative. `--demo` selects Binance Demo and
+submits paper orders; it is not the no-order `--dry-run` mode. Demo strategy
+configs therefore agree with the selected mode by keeping
+`strategy.dry_run: false`. This exercises submit, fill, rejection, position,
+and reconciliation behavior without mainnet funds.
 
 The namespace is immutable while any claim in the ownership domain is not
 `RELEASED`. Do not rename it in `.env`, restart into a new namespace, directly
@@ -120,16 +128,21 @@ edit claim rows, or use a new namespace to evade an occupied key. A namespace
 change is an ownership-domain transfer and uses the maintenance procedure below
 for every affected claim.
 
-Cross-strategy ownership transfer is maintenance-only:
+Cross-strategy ownership transfer is maintenance-only, and Phase 1 intentionally
+ships no executable transfer or reassignment command. The available procedure
+is containment only:
 
 1. Pause new entries for the entire account fleet; exits remain available.
 2. Prove from current venue and order evidence that the instrument is flat and
    has no increasing or reducing open order.
 3. Stop the old owner and the candidate owner processes.
-4. Release/reassign the durable claim through the approved maintenance path;
-   never mutate the claim table directly.
-5. Restart every affected process so its Nautilus claim registry is rebuilt,
-   verify the new owner and pool key, and only then consider resuming entries.
+4. Retain the non-`RELEASED` claim and keep affected entries paused. Do not
+   mutate the claim table, start the candidate owner under another namespace,
+   or treat a restart as reassignment.
+5. Wait for Fleet Capacity Phase 6 audited repair tooling and its reviewed
+   operator runbook. That runbook must define the actual release/reassignment,
+   registry rebuild, verification, and resume gates before an operator performs
+   them.
 
 If any flatness, order, claim, or owner evidence is ambiguous, keep the fleet
 entry-paused and leave the existing non-`RELEASED` claim in place. A container
