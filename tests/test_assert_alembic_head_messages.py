@@ -24,8 +24,8 @@ requirements.txt installs it, but the test venv may not).
 """
 from __future__ import annotations
 
+import ast
 import pathlib
-import re
 import sys
 from unittest import mock
 
@@ -49,23 +49,80 @@ else:
     HAS_ALEMBIC = True
 
 
+def _revision_metadata(migration: pathlib.Path) -> tuple[str, tuple[str, ...]]:
+    """Parse literal Alembic metadata, including annotated assignments."""
+    tree = ast.parse(migration.read_text(encoding="utf-8"), filename=str(migration))
+    assignments: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in {
+                    "revision",
+                    "down_revision",
+                }:
+                    assignments[target.id] = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id in {"revision", "down_revision"}
+            and node.value is not None
+        ):
+            assignments[node.target.id] = node.value
+
+    assert "revision" in assignments, f"unparseable revision declaration: {migration}"
+    assert "down_revision" in assignments, (
+        f"unparseable down_revision declaration: {migration}"
+    )
+    try:
+        revision = ast.literal_eval(assignments["revision"])
+        down_revision = ast.literal_eval(assignments["down_revision"])
+    except (ValueError, TypeError, SyntaxError) as exc:
+        raise AssertionError(f"non-literal revision metadata: {migration}") from exc
+    assert isinstance(revision, str) and revision, migration
+    if down_revision is None:
+        predecessors: tuple[str, ...] = ()
+    elif isinstance(down_revision, str):
+        predecessors = (down_revision,)
+    else:
+        assert isinstance(down_revision, (tuple, list)), migration
+        assert all(isinstance(item, str) and item for item in down_revision), migration
+        predecessors = tuple(down_revision)
+    return revision, predecessors
+
+
+def test_revision_metadata_parser_accepts_annotations_and_rejects_dynamic_values(
+    tmp_path: pathlib.Path,
+) -> None:
+    annotated = tmp_path / "annotated.py"
+    annotated.write_text(
+        'revision: str = "014_position_capacity_claims"\n'
+        'down_revision: str | None = "013_accounting_transfer_type"\n',
+        encoding="utf-8",
+    )
+    assert _revision_metadata(annotated) == (
+        "014_position_capacity_claims",
+        ("013_accounting_transfer_type",),
+    )
+
+    dynamic = tmp_path / "dynamic.py"
+    dynamic.write_text(
+        'revision = make_revision()\ndown_revision = "013_accounting_transfer_type"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="non-literal revision metadata"):
+        _revision_metadata(dynamic)
+
+
 def test_repository_has_exactly_one_position_capacity_head():
     """Fleet-capacity migration must extend 013, never fork Alembic history."""
     versions = REPO_ROOT / "alembic" / "versions"
     revisions: set[str] = set()
     predecessors: set[str] = set()
     for migration in versions.glob("*.py"):
-        source = migration.read_text(encoding="utf-8")
-        revision = re.search(
-            r'^revision\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE
-        )
-        down_revision = re.search(
-            r'^down_revision\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE
-        )
-        if revision:
-            revisions.add(revision.group(1))
-        if down_revision:
-            predecessors.add(down_revision.group(1))
+        revision, down_revisions = _revision_metadata(migration)
+        assert revision not in revisions, f"duplicate Alembic revision: {revision}"
+        revisions.add(revision)
+        predecessors.update(down_revisions)
 
     assert revisions - predecessors == {"014_position_capacity_claims"}
 

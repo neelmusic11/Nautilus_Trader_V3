@@ -10,6 +10,8 @@ import ast
 from pathlib import Path
 import re
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "alembic/versions/014_position_capacity_claims.py"
@@ -93,6 +95,69 @@ def _assert_allowed_values(expression: str, column: str, expected: set[str]) -> 
     assert set(re.findall(r"'([^']+)'", match.group(1))) == expected
 
 
+def _assert_column_nullability(declaration: str, *, nullable: bool) -> None:
+    """Accept SQL/SQLAlchemy defaults while rejecting the opposite contract."""
+    normalized = declaration.lower()
+    explicit_not_nullable = "nullable=false" in normalized
+    sql_not_null = re.search(r"\bnot\s+null\b", normalized) is not None
+    if nullable:
+        assert not explicit_not_nullable and not sql_not_null, declaration
+    else:
+        assert explicit_not_nullable or sql_not_null, declaration
+
+
+def _upgrade_function_definition(source: str, function_name: str) -> str:
+    """Return executable CREATE FUNCTION DDL found inside upgrade()."""
+    upgrade = _upgrade_node(source)
+    definitions = [
+        node.value
+        for node in ast.walk(upgrade)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.search(
+            rf"\bcreate\s+or\s+replace\s+function\s+"
+            rf"(?:public\.)?{re.escape(function_name)}\b",
+            node.value,
+            re.IGNORECASE,
+        )
+    ]
+    assert len(definitions) == 1, (
+        f"upgrade() must execute exactly one definition for {function_name}; "
+        f"found {len(definitions)}"
+    )
+    return _compact(definitions[0])
+
+
+def _assert_pool_instrument_sha256_lock(function: str) -> None:
+    assert "pg_advisory_xact_lock" in function
+    assert re.search(
+        r"pool_key[\s\S]{0,300}(?:chr\(31\)|\\x1f|\\037|\x1f)"
+        r"[\s\S]{0,300}instrument_id",
+        function,
+    ), "lock preimage must be pool_key + an unambiguous separator + instrument_id"
+    assert "digest(" in function and "sha256" in function
+    assert re.search(r"substr(?:ing)?\(", function) and ",1,16)" in function
+    assert "bit(64)" in function and "bigint" in function
+
+
+def test_nullable_column_parser_accepts_implicit_sqlalchemy_and_sql_defaults() -> None:
+    sqlalchemy = '''
+def upgrade():
+    op.add_column("claims", sa.Column("optional_sa", sa.Text()))
+'''
+    raw_sql = '''
+def upgrade():
+    op.execute("ALTER TABLE claims ADD COLUMN optional_sql TEXT;")
+'''
+    _assert_column_nullability(_added_column(sqlalchemy, "optional_sa"), nullable=True)
+    _assert_column_nullability(_added_column(raw_sql, "optional_sql"), nullable=True)
+
+    with pytest.raises(AssertionError):
+        _assert_column_nullability("optional TEXT NOT NULL", nullable=True)
+    with pytest.raises(AssertionError):
+        _assert_column_nullability("sa.Column('required', sa.Text())", nullable=False)
+
+
 def test_revision_014_follows_accounting_transfer_type_without_a_parallel_table() -> None:
     source = _migration()
     assert 'revision = "014_position_capacity_claims"' in source
@@ -132,17 +197,7 @@ def test_revision_014_adds_stable_identity_lifecycle_and_exact_quantity_columns(
     for column, (type_pattern, nullable) in contracts.items():
         declaration = _added_column(source, column)
         assert re.search(type_pattern, declaration), (column, declaration)
-        if nullable:
-            assert (
-                "nullable=true" in declaration
-                or " not null" not in declaration
-                and re.search(r"\bnull\b", declaration)
-            ), (column, declaration)
-        else:
-            assert "nullable=false" in declaration or " not null" in declaration, (
-                column,
-                declaration,
-            )
+        _assert_column_nullability(declaration, nullable=nullable)
 
     compact = _compact(source)
     assert re.search(
@@ -241,13 +296,23 @@ def test_revision_014_defines_only_the_five_narrow_strategy_apis() -> None:
         assert function, name
         assert "security definer" in function.group(1), name
         assert "set search_path = pg_catalog, public" in function.group(1), name
+    granted = set(
+        re.findall(
+            r"grant execute on function public\.([^ ]+\([^;]+?\)) to strategy_user",
+            compact,
+        )
+    )
+    assert granted == set(signatures)
 
 
 def test_revision_014_serializes_pool_instrument_ownership_and_audits_mutations() -> None:
-    compact = _compact(_migration())
-    assert "pg_advisory_xact_lock" in compact
-    assert "sha256" in compact or "digest(" in compact
-    assert "pool_key" in compact and "instrument_id" in compact
+    source = _migration()
+    compact = _compact(source)
+    reserve_function = _upgrade_function_definition(
+        source,
+        "reserve_strategy_position_claim",
+    )
+    _assert_pool_instrument_sha256_lock(reserve_function)
     assert "position_capacity" in compact
     assert "insert into public.events" in compact or "insert into events" in compact
     assert "revoke insert,update,delete" in compact

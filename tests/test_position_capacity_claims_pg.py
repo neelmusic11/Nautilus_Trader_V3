@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 import json
 import re
-import threading
 import time
 from uuid import NAMESPACE_URL, uuid5
 
@@ -40,6 +39,18 @@ LIFECYCLE_STATES = {
     "FLAT_RETAINED",
     "RELEASED",
 }
+CAPACITY_FUNCTIONS = {
+    "advance_strategy_position_claim(text,uuid,text,text,numeric,numeric,text)",
+    "attach_strategy_position_claim_submission(text,uuid,text,text)",
+    "quarantine_strategy_position_claim(text,uuid,text)",
+    "read_strategy_position_claims(text,text)",
+    "reserve_strategy_position_claim(text,uuid,text,text,text,text)",
+}
+CAPACITY_EVENT_RESERVE = "reserve"
+CAPACITY_EVENT_ATTACH = "attach_submission"
+CAPACITY_EVENT_ADVANCE = "advance"
+CAPACITY_EVENT_QUARANTINE = "quarantine"
+CAPACITY_EVENT_RETIRE = "retire_flat_retained"
 ALLOWED_TRANSITIONS = {
     ("QUARANTINED", "OPEN"),
     ("QUARANTINED", "FLAT_RETAINED"),
@@ -87,10 +98,14 @@ def _sql(
     statement: str,
     *,
     timeout: int = 30,
+    application_name: str | None = None,
 ):
+    exec_args = ["exec"]
+    if application_name is not None:
+        exec_args.extend(("-e", f"PGAPPNAME={application_name}"))
+    exec_args.extend((name,))
     return _docker(
-        "exec",
-        name,
+        *exec_args,
         "psql",
         "-X",
         "-q",
@@ -134,8 +149,40 @@ def _error_text(result) -> str:
 def _assert_semantic_error(result, *expected_terms: str) -> None:
     assert result.returncode != 0
     error = _error_text(result)
-    assert "does not exist" not in error, error
+    missing_harness_object = re.search(
+        r"\b(?:function|procedure|relation|schema|column|type)\b[^\n]*"
+        r"\bdoes not exist\b",
+        error,
+    )
+    assert not missing_harness_object, error
     assert any(term in error for term in expected_terms), error
+
+
+@pytest.mark.parametrize(
+    "error",
+    (
+        'ERROR: function public.reserve_strategy_position_claim() does not exist',
+        'ERROR: relation "strategy_instrument_claims" does not exist',
+        'ERROR: schema "public" does not exist',
+    ),
+)
+def test_semantic_error_guard_rejects_missing_harness_objects(error: str) -> None:
+    result = type("Result", (), {"returncode": 1, "stdout": "", "stderr": error})()
+    with pytest.raises(AssertionError):
+        _assert_semantic_error(result, "strategy")
+
+
+def test_semantic_error_guard_accepts_natural_missing_strategy_error() -> None:
+    result = type(
+        "Result",
+        (),
+        {
+            "returncode": 1,
+            "stdout": "",
+            "stderr": "ERROR: strategy capacity-missing does not exist",
+        },
+    )()
+    _assert_semantic_error(result, "strategy")
 
 
 def _is_conflict(reservation: Reservation) -> bool:
@@ -150,7 +197,6 @@ def _reserve_sql(
     position_side: str,
     *,
     source: str = "strategy_entry",
-    hold_seconds: float = 0,
 ) -> str:
     pool = "NULL" if pool_key is None else _literal(pool_key)
     call = (
@@ -160,9 +206,7 @@ def _reserve_sql(
         f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, {pool}, "
         f"{_literal(instrument_id)}, {_literal(position_side)}, {_literal(source)})"
     )
-    if not hold_seconds:
-        return call
-    return f"BEGIN; {call}; SELECT pg_sleep({hold_seconds}); COMMIT;"
+    return call
 
 
 def _reserve(
@@ -174,7 +218,7 @@ def _reserve(
     position_side: str,
     *,
     source: str = "strategy_entry",
-    hold_seconds: float = 0,
+    application_name: str | None = None,
 ) -> Reservation:
     result = _sql(
         name,
@@ -185,15 +229,72 @@ def _reserve(
             instrument_id,
             position_side,
             source=source,
-            hold_seconds=hold_seconds,
         ),
         timeout=45,
+        application_name=application_name,
     )
+    return _reservation_from_result(result)
+
+
+def _reservation_from_result(result) -> Reservation:
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [line for line in result.stdout.splitlines() if "\t" in line]
     assert len(rows) == 1, result.stdout
     decision, claim_id, state, reason = rows[0].split("\t")
     return Reservation(decision, claim_id, state, reason)
+
+
+def _wait_for_advisory_locks(
+    name: str,
+    application_name: str,
+    *,
+    granted: int,
+    waiting: int,
+) -> None:
+    deadline = time.monotonic() + 8
+    last: list[tuple[str, ...]] = []
+    while time.monotonic() < deadline:
+        last = _rows(
+            name,
+            "SELECT count(*) FILTER (WHERE lock.granted)::text, "
+            "count(*) FILTER (WHERE NOT lock.granted)::text "
+            "FROM pg_catalog.pg_stat_activity AS activity "
+            "JOIN pg_catalog.pg_locks AS lock ON lock.pid=activity.pid "
+            f"WHERE activity.application_name={_literal(application_name)} "
+            "AND lock.locktype='advisory'",
+        )
+        if last == [(str(granted), str(waiting))]:
+            return
+        time.sleep(0.05)
+    raise AssertionError(
+        f"{application_name} advisory lock state never became "
+        f"granted={granted}, waiting={waiting}; last={last}"
+    )
+
+
+def _terminate_application(name: str, application_name: str) -> None:
+    result = _sql(
+        name,
+        "SELECT pg_catalog.pg_terminate_backend(pid) "
+        "FROM pg_catalog.pg_stat_activity "
+        f"WHERE application_name={_literal(application_name)} "
+        "AND pid <> pg_catalog.pg_backend_pid()",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _assert_pool_instrument_sha256_lock(function: str) -> None:
+    compact = re.sub(r"\s+", " ", function.lower())
+    compact = re.sub(r"\s*([(),])\s*", r"\1", compact)
+    assert "pg_advisory_xact_lock" in compact
+    assert re.search(
+        r"pool_key[\s\S]{0,300}(?:chr\(31\)|\\x1f|\\037|\x1f)"
+        r"[\s\S]{0,300}instrument_id",
+        compact,
+    ), compact
+    assert "digest(" in compact and "sha256" in compact
+    assert re.search(r"substr(?:ing)?\(", compact) and ",1,16)" in compact
+    assert "bit(64)" in compact and "bigint" in compact
 
 
 def _attach(
@@ -263,6 +364,41 @@ def _read_claims(name: str, strategy_id: str, pool_key: str, *, role: str | None
         f"{_literal(strategy_id)}, {_literal(pool_key)}) AS claim",
     )
     return [json.loads(row[0]) for row in rows]
+
+
+def _capacity_events(name: str, request_id: str) -> list[dict[str, object]]:
+    rows = _rows(
+        name,
+        "SELECT type, COALESCE(strategy_id, ''), COALESCE(instrument_id, ''), "
+        "payload::text FROM public.events "
+        "WHERE category='position_capacity' "
+        f"AND payload->>'request_id'={_literal(request_id)} ORDER BY id",
+    )
+    return [
+        {
+            "type": event_type,
+            "strategy_id": strategy_id,
+            "instrument_id": instrument_id,
+            "payload": json.loads(payload),
+        }
+        for event_type, strategy_id, instrument_id, payload in rows
+    ]
+
+
+def _assert_capacity_event(
+    event: dict[str, object],
+    *,
+    event_type: str,
+    strategy_id: str,
+    instrument_id: str,
+    payload: dict[str, str],
+) -> None:
+    assert event == {
+        "type": event_type,
+        "strategy_id": strategy_id,
+        "instrument_id": instrument_id,
+        "payload": payload,
+    }
 
 
 def _request_id(label: str) -> str:
@@ -783,31 +919,58 @@ def test_every_declared_lifecycle_transition_is_accepted(
     target_state: str,
 ) -> None:
     label = f"allowed-{current_state}-to-{target_state}"
-    strategy_id, request_id, _ = _build_lifecycle_state(
+    strategy_id, request_id, instrument_id = _build_lifecycle_state(
         capacity_pg,
         current_state,
         label=label,
     )
+    claim_id = _scalar(
+        capacity_pg,
+        "SELECT claim_id::text FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    )
     if target_state == "SUBMITTED":
+        client_order_id = f"client-{label}"
+        venue_order_id = f"venue-{label}"
         resulting_state = _attach(
             capacity_pg,
             strategy_id,
             request_id,
-            f"client-{label}",
-            f"venue-{label}",
+            client_order_id,
+            venue_order_id,
         )
+        event_type = CAPACITY_EVENT_ATTACH
+        event_payload = {
+            "claim_id": claim_id,
+            "request_id": request_id,
+            "from_state": current_state,
+            "to_state": target_state,
+            "client_order_id": client_order_id,
+            "venue_order_id": venue_order_id,
+        }
     elif target_state == "QUARANTINED":
+        reason = "test reconciliation quarantine"
         resulting_state = _quarantine(
             capacity_pg,
             strategy_id,
             request_id,
+            reason,
         )
+        event_type = CAPACITY_EVENT_QUARANTINE
+        event_payload = {
+            "claim_id": claim_id,
+            "request_id": request_id,
+            "from_state": current_state,
+            "to_state": target_state,
+            "reason": reason,
+        }
     else:
         filled, remaining = _transition_quantities(
             capacity_pg,
             request_id,
             target_state,
         )
+        reason = f"allowed transition {current_state}->{target_state}"
         resulting_state = _advance(
             capacity_pg,
             strategy_id,
@@ -816,14 +979,31 @@ def test_every_declared_lifecycle_transition_is_accepted(
             target_state,
             filled,
             remaining,
-            f"allowed transition {current_state}->{target_state}",
+            reason,
         )
+        event_type = CAPACITY_EVENT_ADVANCE
+        event_payload = {
+            "claim_id": claim_id,
+            "request_id": request_id,
+            "from_state": current_state,
+            "to_state": target_state,
+            "cumulative_filled_qty": filled,
+            "remaining_qty": remaining,
+            "reason": reason,
+        }
     assert resulting_state == target_state
     assert _scalar(
         capacity_pg,
         "SELECT lifecycle_state FROM public.strategy_instrument_claims "
         f"WHERE request_id={_literal(request_id)}::uuid",
     ) == target_state
+    _assert_capacity_event(
+        _capacity_events(capacity_pg, request_id)[-1],
+        event_type=event_type,
+        strategy_id=strategy_id,
+        instrument_id=instrument_id,
+        payload=event_payload,
+    )
 
 
 @pytest.mark.parametrize(
@@ -987,46 +1167,216 @@ def test_two_consecutive_entries_retire_retained_claim_across_process_restart(
         (first_request, "RELEASED", "false"),
         (second_request, "RESERVED", "true"),
     ]
+    _assert_capacity_event(
+        _capacity_events(capacity_pg, first_request)[-1],
+        event_type=CAPACITY_EVENT_RETIRE,
+        strategy_id="capacity-a",
+        instrument_id="CONSECUTIVEUSDT-PERP.BINANCE",
+        payload={
+            "claim_id": first.claim_id,
+            "request_id": first_request,
+            "from_state": "FLAT_RETAINED",
+            "to_state": "RELEASED",
+            "successor_request_id": second_request,
+        },
+    )
+    _assert_capacity_event(
+        _capacity_events(capacity_pg, second_request)[0],
+        event_type=CAPACITY_EVENT_RESERVE,
+        strategy_id="capacity-a",
+        instrument_id="CONSECUTIVEUSDT-PERP.BINANCE",
+        payload={
+            "claim_id": second.claim_id,
+            "request_id": second_request,
+            "pool_key": POOL,
+            "position_side": "LONG",
+            "source": "strategy_entry",
+            "lifecycle_state": "RESERVED",
+        },
+    )
+
+
+def test_reserve_function_uses_pool_instrument_sha256_signed_lock_key(
+    capacity_pg: str,
+) -> None:
+    definition = json.loads(
+        _scalar(
+            capacity_pg,
+            "SELECT pg_catalog.to_json(pg_catalog.pg_get_functiondef("
+            "'public.reserve_strategy_position_claim(text,uuid,text,text,text,text)'"
+            "::regprocedure))::text",
+        )
+    )
+    _assert_pool_instrument_sha256_lock(definition)
 
 
 def test_advisory_lock_serializes_concurrent_cross_strategy_reservations(
     capacity_pg: str,
 ) -> None:
-    barrier = threading.Barrier(2)
-
-    def reserve(strategy_id: str, request_id: str) -> Reservation:
-        barrier.wait(timeout=5)
-        return _reserve(
+    gate_key = 9_223_372_036_854_770_001
+    gate_app = "capacity-lock-gate-same"
+    holder_app = "capacity-lock-holder-same"
+    contender_app = "capacity-lock-contender-same"
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        gate = executor.submit(
+            _sql,
             capacity_pg,
-            strategy_id,
-            request_id,
-            POOL,
-            "RACEUSDT-PERP.BINANCE",
-            "LONG" if strategy_id == "capacity-a" else "SHORT",
-            hold_seconds=0.75,
+            f"SELECT pg_advisory_lock({gate_key}); SELECT pg_sleep(30)",
+            timeout=40,
+            application_name=gate_app,
         )
+        try:
+            _wait_for_advisory_locks(
+                capacity_pg,
+                gate_app,
+                granted=1,
+                waiting=0,
+            )
+            holder = executor.submit(
+                _sql,
+                capacity_pg,
+                "BEGIN; "
+                + _reserve_sql(
+                    "capacity-a",
+                    "35000000-0000-0000-0000-000000000001",
+                    POOL,
+                    "RACEUSDT-PERP.BINANCE",
+                    "LONG",
+                )
+                + f"; SELECT pg_advisory_xact_lock({gate_key}); COMMIT",
+                timeout=40,
+                application_name=holder_app,
+            )
+            # The holder owns the derived capacity key before it waits on our
+            # independent gate, making the test's critical-section readiness
+            # observable through pg_locks.
+            _wait_for_advisory_locks(
+                capacity_pg,
+                holder_app,
+                granted=1,
+                waiting=1,
+            )
+            contender = executor.submit(
+                _reserve,
+                capacity_pg,
+                "capacity-b",
+                "35000000-0000-0000-0000-000000000002",
+                POOL,
+                "RACEUSDT-PERP.BINANCE",
+                "SHORT",
+                application_name=contender_app,
+            )
+            _wait_for_advisory_locks(
+                capacity_pg,
+                contender_app,
+                granted=0,
+                waiting=1,
+            )
+            assert not contender.done(), "same-key reserve did not block behind holder"
 
-    started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = (
-            executor.submit(
-                reserve, "capacity-a", "35000000-0000-0000-0000-000000000001"
-            ),
-            executor.submit(
-                reserve, "capacity-b", "35000000-0000-0000-0000-000000000002"
-            ),
-        )
-        results = [future.result(timeout=10) for future in futures]
-    elapsed = time.monotonic() - started
+            _terminate_application(capacity_pg, gate_app)
+            held = _reservation_from_result(holder.result(timeout=8))
+            challenged = contender.result(timeout=8)
+        finally:
+            for application_name in (gate_app, holder_app, contender_app):
+                _terminate_application(capacity_pg, application_name)
+            gate.result(timeout=8)
 
+    results = (held, challenged)
     assert sum(result.lifecycle_state == "RESERVED" for result in results) == 1
     assert sum(_is_conflict(result) for result in results) == 1
-    assert elapsed >= 1.25, "the second transaction did not wait for the xact lock"
     assert _scalar(
         capacity_pg,
         "SELECT count(*) FROM public.strategy_instrument_claims "
         "WHERE instrument_id='RACEUSDT-PERP.BINANCE'",
     ) == "1"
+
+
+@pytest.mark.parametrize(
+    ("pool_key", "instrument_id", "suffix"),
+    (
+        (POOL, "RACE-INDEPENDENT-INSTRUMENT.BINANCE", "instrument"),
+        (SECOND_NAMESPACE_POOL, "RACE-CROSS-POOL.BINANCE", "pool"),
+    ),
+)
+def test_advisory_lock_does_not_serialize_distinct_capacity_keys(
+    capacity_pg: str,
+    pool_key: str,
+    instrument_id: str,
+    suffix: str,
+) -> None:
+    gate_key = {
+        "instrument": 9_223_372_036_854_770_002,
+        "pool": 9_223_372_036_854_770_003,
+    }[suffix]
+    holder_instrument = (
+        "RACE-CROSS-POOL.BINANCE"
+        if suffix == "pool"
+        else "RACE-HELD-INSTRUMENT.BINANCE"
+    )
+    gate_app = f"capacity-lock-gate-{suffix}"
+    holder_app = f"capacity-lock-holder-{suffix}"
+    contender_app = f"capacity-lock-contender-{suffix}"
+    holder = None
+    held = None
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        gate = executor.submit(
+            _sql,
+            capacity_pg,
+            f"SELECT pg_advisory_lock({gate_key}); SELECT pg_sleep(30)",
+            timeout=40,
+            application_name=gate_app,
+        )
+        try:
+            _wait_for_advisory_locks(
+                capacity_pg,
+                gate_app,
+                granted=1,
+                waiting=0,
+            )
+            holder = executor.submit(
+                _sql,
+                capacity_pg,
+                "BEGIN; "
+                + _reserve_sql(
+                    "capacity-a",
+                    f"35000000-0000-0000-0000-00000000001{2 if suffix == 'pool' else 1}",
+                    POOL,
+                    holder_instrument,
+                    "LONG",
+                )
+                + f"; SELECT pg_advisory_xact_lock({gate_key}); COMMIT",
+                timeout=40,
+                application_name=holder_app,
+            )
+            _wait_for_advisory_locks(
+                capacity_pg,
+                holder_app,
+                granted=1,
+                waiting=1,
+            )
+            contender = executor.submit(
+                _reserve,
+                capacity_pg,
+                "capacity-b",
+                f"35000000-0000-0000-0000-00000000002{2 if suffix == 'pool' else 1}",
+                pool_key,
+                instrument_id,
+                "SHORT",
+                application_name=contender_app,
+            )
+            independent = contender.result(timeout=8)
+            assert independent.lifecycle_state == "RESERVED"
+            assert not _is_conflict(independent)
+        finally:
+            _terminate_application(capacity_pg, gate_app)
+            if holder is not None:
+                held = _reservation_from_result(holder.result(timeout=8))
+            for application_name in (holder_app, contender_app):
+                _terminate_application(capacity_pg, application_name)
+            gate.result(timeout=8)
+    assert held is not None
+    assert held.lifecycle_state == "RESERVED"
 
 
 def test_uncertain_retry_is_found_by_request_after_a_new_process_connects(
@@ -1062,7 +1412,7 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
     capacity_pg: str,
 ) -> None:
     request_id = "37000000-0000-0000-0000-000000000001"
-    _reserve(
+    reserved = _reserve(
         capacity_pg,
         "capacity-c",
         request_id,
@@ -1092,12 +1442,62 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
         "SELECT public.quarantine_strategy_position_claim("
         f"'capacity-c', {_literal(request_id)}::uuid, 'contradictory evidence')::text",
     ) == "QUARANTINED"
-    assert _scalar(
-        capacity_pg,
-        "SELECT count(*) FROM public.events "
-        "WHERE category='position_capacity' "
-        f"AND payload->>'request_id'={_literal(request_id)}",
-    ) == "4"
+    events = _capacity_events(capacity_pg, request_id)
+    assert len(events) == 4
+    expected_events = (
+        (
+            CAPACITY_EVENT_RESERVE,
+            {
+                "claim_id": reserved.claim_id,
+                "request_id": request_id,
+                "pool_key": POOL,
+                "position_side": "LONG",
+                "source": "strategy_entry",
+                "lifecycle_state": "RESERVED",
+            },
+        ),
+        (
+            CAPACITY_EVENT_ATTACH,
+            {
+                "claim_id": reserved.claim_id,
+                "request_id": request_id,
+                "from_state": "RESERVED",
+                "to_state": "SUBMITTED",
+                "client_order_id": "audited-client",
+                "venue_order_id": "audited-venue",
+            },
+        ),
+        (
+            CAPACITY_EVENT_ADVANCE,
+            {
+                "claim_id": reserved.claim_id,
+                "request_id": request_id,
+                "from_state": "SUBMITTED",
+                "to_state": "PARTIAL",
+                "cumulative_filled_qty": "0.5",
+                "remaining_qty": "0.5",
+                "reason": "partial",
+            },
+        ),
+        (
+            CAPACITY_EVENT_QUARANTINE,
+            {
+                "claim_id": reserved.claim_id,
+                "request_id": request_id,
+                "from_state": "PARTIAL",
+                "to_state": "QUARANTINED",
+                "reason": "contradictory evidence",
+            },
+        ),
+    )
+    for event, (event_type, payload) in zip(events, expected_events, strict=True):
+        _assert_capacity_event(
+            event,
+            event_type=event_type,
+            strategy_id="capacity-c",
+            instrument_id="AUDITEDUSDT-PERP.BINANCE",
+            payload=payload,
+        )
 
     rollback_request = "37000000-0000-0000-0000-000000000002"
     rolled_back = _sql(
@@ -1125,20 +1525,33 @@ def test_each_accepted_mutation_is_audited_and_rolls_back_with_its_claim(
 def test_strategy_user_has_select_and_only_named_function_mutation(
     capacity_pg: str,
 ) -> None:
-    signatures = (
-        "reserve_strategy_position_claim(text,uuid,text,text,text,text)",
-        "attach_strategy_position_claim_submission(text,uuid,text,text)",
-        "advance_strategy_position_claim(text,uuid,text,text,numeric,numeric,text)",
-        "read_strategy_position_claims(text,text)",
-        "quarantine_strategy_position_claim(text,uuid,text)",
+    catalog = _rows(
+        capacity_pg,
+        "SELECT procedure.proname || '(' || "
+        "replace(pg_catalog.pg_get_function_identity_arguments(procedure.oid), ' ', '') "
+        "|| ')', "
+        "has_function_privilege('strategy_user', procedure.oid, 'EXECUTE')::text, "
+        "has_function_privilege('public', procedure.oid, 'EXECUTE')::text "
+        "FROM pg_catalog.pg_proc AS procedure "
+        "JOIN pg_catalog.pg_namespace AS namespace "
+        "ON namespace.oid=procedure.pronamespace "
+        "WHERE namespace.nspname='public' AND ("
+        "procedure.proname LIKE '%strategy_position_claim%' OR "
+        "procedure.proname LIKE '%position_capacity%' OR "
+        "procedure.prosrc ILIKE '%strategy_instrument_claims%') "
+        "ORDER BY 1",
     )
-    for signature in signatures:
-        assert _rows(
-            capacity_pg,
-            "SELECT "
-            f"has_function_privilege('strategy_user', 'public.{signature}', 'EXECUTE')::text, "
-            f"has_function_privilege('public', 'public.{signature}', 'EXECUTE')::text",
-        ) == [("true", "false")]
+    privileges = {
+        signature: (strategy_execute, public_execute)
+        for signature, strategy_execute, public_execute in catalog
+    }
+    assert CAPACITY_FUNCTIONS <= privileges.keys()
+    assert {
+        signature
+        for signature, (strategy_execute, _) in privileges.items()
+        if strategy_execute == "true"
+    } == CAPACITY_FUNCTIONS
+    assert all(privileges[signature] == ("true", "false") for signature in CAPACITY_FUNCTIONS)
     assert _rows(
         capacity_pg,
         "SELECT "
@@ -1218,13 +1631,7 @@ def test_strategy_user_cannot_directly_mutate_claim_table(
 
 
 def test_functions_are_owned_pinned_security_definers(capacity_pg: str) -> None:
-    expected = {
-        "reserve_strategy_position_claim",
-        "attach_strategy_position_claim_submission",
-        "advance_strategy_position_claim",
-        "read_strategy_position_claims",
-        "quarantine_strategy_position_claim",
-    }
+    expected = {signature.split("(", 1)[0] for signature in CAPACITY_FUNCTIONS}
     rows = _rows(
         capacity_pg,
         """
