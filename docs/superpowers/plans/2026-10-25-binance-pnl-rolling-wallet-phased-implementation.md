@@ -574,8 +574,8 @@ flowchart LR
 
 **Files:**
 
-- Create `alembic/versions/013_extend_strategy_accounting.py`
-- Create `tests/accounting/test_013_strategy_accounting.py`
+- Create `alembic/versions/015_extend_strategy_accounting.py` after the fleet-capacity ownership foundation in revision 014; consume that claim schema instead of re-keying it again
+- Create `tests/accounting/test_015_strategy_accounting.py`
 - Extend `scripts/role-separation-grants.sql` and live grant assertions for strategy accounting
 - Modify `nautilus_core/nautilus_trader/execution/engine.pxd`
 - Modify `nautilus_core/nautilus_trader/execution/engine.pyx`
@@ -600,7 +600,7 @@ flowchart LR
 **Schema responsibilities:**
 
 - extend `order_events` with immutable `ENTRY_INTENT` request, pool, side, desired-capital and risk-configuration fields, plus exact venue trade/event/position identity, commission asset/currency, fee-price evidence and idempotency constraints for fill replay
-- re-key `strategy_instrument_claims` around stable `claim_id` plus request idempotency; add pool, epoch, `position_side`, exact `venue_position_id`, request/reservation identity and lifecycle. Replace the current `(strategy_id,instrument_id)` primary key/instrument-wide unique index because they cannot represent one strategy owning both exact legs or retain lifecycle history
+- consume revision 014's stable `claim_id`, request idempotency, pool, `position_side`, exact venue identity and lifecycle contract without re-keying or remigrating claims; revision 015 may add only nullable accounting epoch/reservation attribution fields and exact-side activation functions while preserving all 014 states and audit history
 - `strategy_inventory_lots`
 - `strategy_capital_allocations`
 - strategy/House ownership fields on journal projections where needed; strategy wallet output remains a rebuildable function/view over postings, not a second truth table
@@ -623,7 +623,7 @@ capital:
 **Steps:**
 
 - [ ] **Step 1:** Test immutable `ENTRY_INTENT` identity in `order_events` from pool, strategy, client order ID and request ID. Add exact `trade_id`, event/fill identity, `position_id`, `venue_position_id`, commission asset/currency and fee-price evidence without routing authoritative values through the bridge's existing float conversions. Add narrow immutability/idempotency constraints while preserving existing lifecycle-event inserts and prove replayed fills post exactly once.
-- [ ] **Step 2:** Re-key and test `strategy_instrument_claims` with a stable `claim_id` and request-id idempotency so lifecycle/history rows and the same strategy's opposite exact legs are representable. Replace the old primary/partial-unique indexes. Map existing active rows to a `BOTH` wildcard with `venue_position_id=NULL`, derive their pool from current account type/venue, and preserve notes/source/timestamps. Enforce exact-side non-terminal ownership with transactional conflict checks under the shared symbol lock so `BOTH` conflicts with LONG and SHORT; a simple side unique index is insufficient. Update the existing runner query and do not add another ownership lookup or table.
+- [ ] **Step 2:** Contract-test and extend revision 014's `strategy_instrument_claims` without re-keying it or remigrating legacy rows. Preserve `QUARANTINED`, `RESERVED`, `SUBMITTED`, `PARTIAL`, `OPEN`, `EXIT_PENDING`, `FLAT_RETAINED`, `RELEASED`, stable claim/request identities, and all audit history. Add only nullable accounting epoch/reservation attribution needed by Phase 3. When exact core registration is available, extend the existing locked functions so `BOTH` conflicts with LONG and SHORT while opposite exact legs can be represented; do not add a second ownership lookup/table or weaken the stricter revision-014 behavior before activation.
 - [ ] **Step 3:** Add explicit `HOUSE/UNATTRIBUTED`, `HOUSE/RESERVE`, `HOUSE/ROUNDING`, and `HOUSE/UNALLOCATED_ASSETS` accounts.
 - [ ] **Step 4:** Upgrade `strategy_capital_pnl_summary(...)` to rebuild wallets from postings; any materialization is a refreshable cache, not a new `strategy_capital_accounts` truth table.
 - [ ] **Step 5:** Accept nullable allocations while Phase 3 is shadow-only, but reject missing, negative or over-100 pool allocations before Phase 3 display activation and before any Phase 4 enforcement.
@@ -698,7 +698,7 @@ capital:
 
 **Files:**
 
-- Extend migration `alembic/versions/013_extend_strategy_accounting.py` to transactionally replace the same-named `strategy_capital_pnl_summary(...)` function; PostgreSQL requires drop/recreate if its `RETURNS TABLE` shape changes. Preserve existing defaults/compatibility columns and keep frozen `postgres/init/55_strategy_capital_pnl_summary.sql` untouched.
+- Extend migration `alembic/versions/015_extend_strategy_accounting.py` to transactionally replace the same-named `strategy_capital_pnl_summary(...)` function; PostgreSQL requires drop/recreate if its `RETURNS TABLE` shape changes. Preserve existing defaults/compatibility columns and keep frozen `postgres/init/55_strategy_capital_pnl_summary.sql` untouched.
 - Modify `nui/manager/routers/reports.py`
 - Modify `nui/manager/routers/strategies.py`
 - Modify `nui/manager/static/v3/data/nt_data.js`
@@ -771,8 +771,8 @@ capital:
 
 **Files:**
 
-- Create `alembic/versions/014_capital_reservations.py`
-- Create `tests/accounting/test_014_capital_reservations.py`
+- Create `alembic/versions/016_capital_reservations.py`
+- Create `tests/accounting/test_016_capital_reservations.py`
 - Create `tests/accounting/test_reservation_concurrency_pg.py`
 - Extend `scripts/role-separation-grants.sql` and live grant assertions for reservation/claim/lease functions
 
