@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import json
 from pathlib import Path
 import re
 import uuid
@@ -15,6 +16,7 @@ from tests.accounting.test_012_accounting_journal import (
     _posting,
     _pool_epoch,
     _snapshot,
+    _venue_event,
     accounting_journal_pg,  # noqa: F401
 )
 
@@ -92,12 +94,15 @@ def test_schema_uses_exact_decimal_allocation_lot_and_order_evidence() -> None:
     for field in (
         "allocation_pct", "allocation_version", "allocation_config_hash",
         "opening_allocation", "approved_capital_transfers", "frozen_allocated_budget",
-        "base_quantity", "cost_amount", "remaining_base_quantity", "fee_amount",
+        "base_quantity", "cost_amount", "remaining_base_quantity",
+        "remaining_cost_amount", "consumed_cost_amount", "fee_amount",
         "request_id", "desired_capital", "desired_quantity", "desired_notional",
         "requested_leverage", "margin_mode", "price_evidence", "venue_trade_id",
         "venue_fill_id", "venue_event_id", "position_id", "venue_position_id",
         "commission_asset", "commission_currency", "commission_amount",
         "fee_price", "fee_price_source",
+        "signed_quantity", "quantity_at_ns", "expected_leg_count",
+        "margin_type", "evidence_source",
     ):
         assert field in compact
     assert "double precision" not in compact
@@ -218,6 +223,455 @@ def test_entry_intent_and_capital_snapshot_use_named_definer_capabilities() -> N
     assert "(requested_leverage is not null and requested_leverage > 0" in compact
     assert "side is not null and side in ('buy','sell')" in compact
     assert "position_side is not null and position_side in ('long','short','both')" in compact
+
+
+def test_fill_evidence_and_zero_net_attribution_use_named_protected_capabilities() -> None:
+    compact = _compact(_migration())
+    assert "reclassifies_event_id" in compact
+    assert "fk_accounting_journal_reclassification_domain" in compact
+    assert "uq_accounting_journal_one_reclassification" in compact
+    assert "function public.record_strategy_fill_evidence(" in compact
+    assert "function public.record_strategy_funding_evidence(" in compact
+    assert "function public.append_strategy_attribution_event(" in compact
+    assert "function public.append_attributed_event_compensation_pair(" in compact
+    assert "strategy attribution must be zero-net" in compact
+    assert "original economics are not wholly house/unattributed" in compact
+    assert "grant execute on function public.record_strategy_fill_evidence" in compact
+    assert "grant execute on function public.record_strategy_funding_evidence" in compact
+    assert ") to strategy_user" in compact
+    assert "grant execute on function public.append_strategy_attribution_event" in compact
+    assert "grant execute on function public.append_attributed_event_compensation_pair" in compact
+    assert "to accounting_ingest" in compact
+    assert "atomic compensation requires one exact attribution/root pair" in compact
+    assert "with recursive correction_chain as" in compact
+    assert "atomic compensation requires current corresponding correction-chain tips" in compact
+    assert "drop function public.append_attributed_event_compensation_pair(" in compact
+    assert "reclassifies_event_id is null or (source_event_id is null" in compact
+
+
+def test_live_funding_fee_leg_append_is_exact_protected_and_idempotent(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    call = (
+        "SELECT public.record_strategy_funding_evidence("
+        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+    )
+    values = (
+        "BTCUSDT-PERP.BINANCE-LONG", "S3-NT-001", "BTCUSDT-PERP.BINANCE",
+        "LONG", Decimal("0.01"), 1_800_000_000_000_000_000,
+        1_800_000_000_000_000_123, 1, "ISOLATED",
+        "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE",
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception):
+            cursor.execute(
+                "INSERT INTO funding_adjustments "
+                "(position_id,strategy_id,instrument_id,adjustment_type,pnl_change,"
+                "ts_event,ts_init,position_side,signed_quantity,quantity_at_ns,"
+                "expected_leg_count,margin_type,evidence_source) VALUES "
+                "('forbidden','S3','BTCUSDT-PERP.BINANCE',2,NULL,1,1,'LONG',"
+                "1,1,1,'ISOLATED','BINANCE_ACCOUNT_UPDATE_FUNDING_FEE')"
+            )
+        cursor.execute(call, values)
+        adjustment_id = cursor.fetchone()[0]
+        cursor.execute(call, values)
+        assert cursor.fetchone() == (adjustment_id,)
+        with pytest.raises(Exception, match="funding evidence is immutable|permission denied"):
+            cursor.execute(
+                "UPDATE funding_adjustments SET strategy_id='S_OTHER' WHERE id=%s",
+                (adjustment_id,),
+            )
+        conflicting = list(values)
+        conflicting[4] = Decimal("0.02")
+        with pytest.raises(Exception, match="replay differs"):
+            cursor.execute(call, conflicting)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT pnl_change,position_side,signed_quantity,quantity_at_ns,"
+            "expected_leg_count,margin_type,evidence_source "
+            "FROM funding_adjustments WHERE id=%s",
+            (adjustment_id,),
+        )
+        assert cursor.fetchone() == (
+            None, "LONG", Decimal("0.010000000000000000"),
+            values[5], values[7], values[8], values[9],
+        )
+
+
+def test_live_funding_evidence_enriches_legacy_row_without_losing_pnl(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    values = (
+        "ETHUSDT-PERP.BINANCE-SHORT", "S4-NT-001", "ETHUSDT-PERP.BINANCE",
+        "SHORT", Decimal("-2.5"), 1_800_100_000_000_000_000,
+        1_800_100_000_000_000_123, 1, "ISOLATED",
+        "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE",
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "INSERT INTO funding_adjustments "
+            "(position_id,strategy_id,instrument_id,adjustment_type,pnl_change,"
+            "cumulative_pnl,ts_event,ts_init) VALUES (%s,%s,%s,2,%s,%s,%s,%s) "
+            "RETURNING id",
+            (*values[:3], Decimal("-0.25"), Decimal("1.5"), values[5], values[6]),
+        )
+        legacy_id = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.record_strategy_funding_evidence("
+            + ",".join(["%s"] * 10) + ")",
+            values,
+        )
+        assert cursor.fetchone() == (legacy_id,)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT pnl_change,cumulative_pnl,position_side,signed_quantity,"
+            "evidence_source FROM funding_adjustments WHERE id=%s",
+            (legacy_id,),
+        )
+        assert cursor.fetchone() == (
+            Decimal("-0.25000000"), Decimal("1.50000000"), "SHORT",
+            Decimal("-2.500000000000000000"),
+            "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE",
+        )
+
+
+def test_live_funding_adjustment_merges_after_exact_and_fails_on_conflict(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    exact = (
+        "SOLUSDT-PERP.BINANCE-LONG", "S8-NT-001", "SOLUSDT-PERP.BINANCE",
+        "LONG", Decimal("3"), 1_800_200_000_000_000_000,
+        1_800_200_000_000_000_123, 1, "ISOLATED",
+        "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE",
+    )
+    adjustment = (
+        exact[0], exact[1], exact[2], Decimal("-0.12345678"), None,
+        exact[5], exact[6],
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.record_strategy_funding_evidence("
+            + ",".join(["%s"] * 10) + ")",
+            exact,
+        )
+        exact_id = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.record_strategy_funding_adjustment("
+            + ",".join(["%s"] * 7) + ")",
+            adjustment,
+        )
+        assert cursor.fetchone() == (exact_id,)
+        cursor.execute(
+            "SELECT public.record_strategy_funding_adjustment("
+            + ",".join(["%s"] * 7) + ")",
+            adjustment,
+        )
+        assert cursor.fetchone() == (exact_id,)
+        with pytest.raises(Exception, match="replay differs"):
+            cursor.execute(
+                "SELECT public.record_strategy_funding_adjustment("
+                + ",".join(["%s"] * 7) + ")",
+                (*adjustment[:3], Decimal("-0.87654321"), *adjustment[4:]),
+            )
+        pnl_only = (
+            "XRPUSDT-PERP.BINANCE-LONG", "S5-NT-001", "XRPUSDT-PERP.BINANCE",
+            Decimal("0.01000000"), None, exact[5] + 1, exact[6] + 1,
+        )
+        cursor.execute(
+            "SELECT public.record_strategy_funding_adjustment("
+            + ",".join(["%s"] * 7) + ")",
+            pnl_only,
+        )
+        pnl_only_id = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT pnl_change,position_side,evidence_source FROM funding_adjustments "
+            "WHERE id IN (%s,%s) ORDER BY id",
+            (exact_id, pnl_only_id),
+        )
+        assert cursor.fetchall() == [
+            (Decimal("-0.12345678"), "LONG", "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE"),
+            (Decimal("0.01000000"), None, None),
+        ]
+
+
+def test_live_fill_evidence_and_attribution_are_exact_idempotent_and_least_privilege(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    fill_call = (
+        "SELECT public.record_strategy_fill_evidence("
+        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+    )
+    with connection.cursor() as cursor:
+        pool_key = f"attribution-014-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.record_strategy_entry_intent("
+            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                pool_key, "S3", "request-3", "client-3",
+                "BTCUSDT-PERP.BINANCE", "BUY", "LONG", "TRADER",
+                Decimal("10"), Decimal("0.001"), Decimal("10"), None, None,
+                Decimal("10000"), "test-price", "2026-10-29 00:00:00+00",
+                "config-hash", "MARKET",
+            ),
+        )
+        assert cursor.fetchone()[0] is not None
+        cursor.execute(
+            "INSERT INTO order_events "
+            "(event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,ts_event,ts_init) VALUES "
+            "('FILLED','TRADER','S3-NT-001','BTCUSDT-PERP.BINANCE','client-3',"
+            "'venue-order-3',1700000000000000000,1700000000000000001) RETURNING id"
+        )
+        order_event_id = cursor.fetchone()[0]
+        fill_values = (
+            order_event_id, pool_key, "S3-NT-001", "client-3", "BTCUSDT-PERP.BINANCE",
+            "venue-order-3", "991", "fill-991", "event-991", "position-3",
+            "BTCUSDT-PERP.BINANCE-LONG", "LONG",
+            # Exact BNB fee identity must survive without fabricated conversion.
+            Decimal("0.000456789012345678"), "BNB", "USDT", None, None, None,
+        )
+        cursor.execute(fill_call, fill_values)
+        assert cursor.fetchone() == (order_event_id,)
+        cursor.execute(fill_call, fill_values)
+        assert cursor.fetchone() == (order_event_id,)
+        conflicting = list(fill_values)
+        conflicting[12] = Decimal("0.2")
+        with pytest.raises(Exception, match="replay differs"):
+            cursor.execute(fill_call, conflicting)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT pool_id,epoch_id,venue_trade_id,commission_amount,"
+            "commission_asset,commission_currency,fee_price,position_side "
+            "FROM order_events WHERE id=%s", (order_event_id,),
+        )
+        assert cursor.fetchone() == (
+            pool_id, epoch_id, "991", Decimal("0.000456789012345678"),
+            "BNB", "USDT", None, "LONG",
+        )
+        cursor.execute(
+            "SELECT intent.strategy_id,fill.strategy_id "
+            "FROM order_events AS fill JOIN order_events AS intent "
+            "ON intent.event_type='ENTRY_INTENT' "
+            "AND intent.pool_id=fill.pool_id AND intent.epoch_id=fill.epoch_id "
+            "AND intent.client_order_id=fill.client_order_id "
+            "AND intent.instrument_id=fill.instrument_id "
+            "AND intent.position_side=fill.position_side "
+            "WHERE fill.id=%s",
+            (order_event_id,),
+        )
+        assert cursor.fetchone() == ("S3", "S3-NT-001")
+
+        source_id = _venue_event(
+            cursor, pool_id, epoch_id, "income-991", "COMMISSION", "-0.123456789012345678"
+        )
+        original_id = _append(
+            cursor, epoch_id, source_id, "COMMISSION", "-0.123456789012345678",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-0.123456789012345678")],
+            key="venue:income-991",
+        )
+        postings = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "0.123456789012345678"),
+            _posting("STRATEGY", "S3", "COMMISSION", "-0.123"),
+            _posting("HOUSE", "HOUSE/ROUNDING", "ROUNDING", "-0.000456789012345678"),
+        ]
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception):
+            cursor.execute(
+                "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+                (epoch_id, original_id, "attribution:venue:income-991", json.dumps(postings)),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_ingest")
+        cursor.execute(
+            "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+            (epoch_id, original_id, "attribution:venue:income-991", json.dumps(postings)),
+        )
+        attribution_id = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+            (epoch_id, original_id, "attribution:venue:income-991", json.dumps(postings)),
+        )
+        assert cursor.fetchone() == (attribution_id,)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT amount,reclassifies_event_id,source_event_id,compensates_event_id "
+            "FROM accounting_journal_events WHERE id=%s", (attribution_id,),
+        )
+        assert cursor.fetchone() == (Decimal("0E-18"), original_id, None, None)
+        cursor.execute(
+            "SELECT account_scope,account_key,component,amount "
+            "FROM accounting_postings WHERE journal_event_id IN (%s,%s) "
+            "ORDER BY created_at,id", (original_id, attribution_id),
+        )
+        rows = cursor.fetchall()
+        assert sum((row[3] for row in rows), Decimal("0")) == Decimal("-0.123456789012345678")
+        assert sum((row[3] for row in rows if row[0] == "HOUSE" and row[1] == "HOUSE/UNATTRIBUTED"), Decimal("0")) == 0
+
+        exact_source_id = _venue_event(
+            cursor, pool_id, epoch_id, "income-exact", "COMMISSION", "-1.001"
+        )
+        exact_original_id = _append(
+            cursor, epoch_id, exact_source_id, "COMMISSION", "-1.001",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-1.001")],
+            key="venue:income-exact",
+        )
+        exact_postings = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "1.001"),
+            _posting("STRATEGY", "S3", "COMMISSION", "-1.001"),
+        ]
+        cursor.execute("SET ROLE accounting_ingest")
+        cursor.execute(
+            "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+            (epoch_id, exact_original_id, "attribution:venue:income-exact", json.dumps(exact_postings)),
+        )
+        assert cursor.fetchone()[0] is not None
+        cursor.execute("RESET ROLE")
+
+        invalid_source_id = _venue_event(
+            cursor, pool_id, epoch_id, "income-large-rounding", "COMMISSION", "-1.0015"
+        )
+        invalid_original_id = _append(
+            cursor, epoch_id, invalid_source_id, "COMMISSION", "-1.0015",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-1.0015")],
+            key="venue:income-large-rounding",
+        )
+        invalid_postings = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "1.0015"),
+            _posting("STRATEGY", "S3", "COMMISSION", "-1.000"),
+            _posting("HOUSE", "HOUSE/ROUNDING", "ROUNDING", "-0.0015"),
+        ]
+        cursor.execute("SET ROLE accounting_ingest")
+        with pytest.raises(Exception, match="below 0.001"):
+            cursor.execute(
+                "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+                (epoch_id, invalid_original_id, "attribution:venue:income-large-rounding", json.dumps(invalid_postings)),
+            )
+        cursor.execute("RESET ROLE")
+
+
+def test_live_attribution_compensation_requires_commit_time_state_parity(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, f"attribution-correction-{uuid.uuid4().hex[:8]}")
+        source_id = _venue_event(
+            cursor, pool_id, epoch_id, "correct-attributed", "COMMISSION", "-2"
+        )
+        original_id = _append(
+            cursor, epoch_id, source_id, "COMMISSION", "-2",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-2")],
+            key="venue:correct-attributed",
+        )
+        attribution_postings = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "2"),
+            _posting("STRATEGY", "S3", "COMMISSION", "-2"),
+        ]
+        cursor.execute("SET ROLE accounting_ingest")
+        cursor.execute(
+            "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+            (epoch_id, original_id, "attribution:correct-attributed", json.dumps(attribution_postings)),
+        )
+        attribution_id = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+
+        root_inverse = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "2")
+        ]
+        connection.autocommit = False
+        _append(
+            cursor, epoch_id, None, "CORRECTION", "2", root_inverse,
+            key="correction:root-too-early", compensates=original_id,
+        )
+        with pytest.raises(Exception, match="equal effective state"):
+            connection.commit()
+        connection.rollback()
+
+        attribution_inverse = [
+            _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-2"),
+            _posting("STRATEGY", "S3", "COMMISSION", "2"),
+        ]
+        inverse_id = _append(
+            cursor, epoch_id, None, "CORRECTION", "0", attribution_inverse,
+            key="correction:attribution-first", compensates=attribution_id,
+        )
+        root_correction_id = _append(
+            cursor, epoch_id, None, "CORRECTION", "2", root_inverse,
+            key="correction:root-second", compensates=original_id,
+        )
+        connection.commit()
+        assert inverse_id != root_correction_id
+
+        _append(
+            cursor, epoch_id, None, "CORRECTION", "0", attribution_postings,
+            key="correction:restore-attribution-too-early",
+            compensates=inverse_id,
+        )
+        with pytest.raises(Exception, match="equal effective state"):
+            connection.commit()
+        connection.rollback()
+
+        attribution_restore_id = _append(
+            cursor, epoch_id, None, "CORRECTION", "0", attribution_postings,
+            key="correction:restore-attribution-paired",
+            compensates=inverse_id,
+        )
+        root_restore_id = _append(
+            cursor, epoch_id, None, "CORRECTION", "-2",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-2")],
+            key="correction:restore-root-paired", compensates=root_correction_id,
+        )
+        connection.commit()
+        assert attribution_restore_id != root_restore_id
+        connection.autocommit = True
+
+        cursor.execute(
+            "SELECT COALESCE(sum(amount),0) FROM accounting_postings "
+            "WHERE journal_event_id IN (%s,%s,%s,%s,%s,%s)",
+            (
+                original_id, attribution_id, inverse_id, root_correction_id,
+                attribution_restore_id, root_restore_id,
+            ),
+        )
+        assert cursor.fetchone() == (Decimal("-2.000000000000000000"),)
+
+        # Existing Phase-2 compensation remains valid when no attribution exists.
+        source2 = _venue_event(
+            cursor, pool_id, epoch_id, "correct-before-attribution", "COMMISSION", "-1"
+        )
+        original2 = _append(
+            cursor, epoch_id, source2, "COMMISSION", "-1",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-1")],
+            key="venue:correct-before-attribution",
+        )
+        _append(
+            cursor, epoch_id, None, "CORRECTION", "1",
+            [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "1")],
+            key="correction:ordinary-phase2", compensates=original2,
+        )
+        cursor.execute("SET ROLE accounting_ingest")
+        with pytest.raises(Exception, match="already compensated"):
+            cursor.execute(
+                "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+                (
+                    epoch_id, original2, "attribution:after-correction",
+                    json.dumps([
+                        _posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "1"),
+                        _posting("STRATEGY", "S3", "COMMISSION", "-1"),
+                    ]),
+                ),
+            )
+        cursor.execute("RESET ROLE")
 
 
 def test_live_strategy_role_records_idempotent_decimal_intent_and_reads_shadow_snapshot(
@@ -1065,3 +1519,68 @@ def test_live_upgrade_maps_legacy_claim_to_both_wildcard_without_losing_audit_fi
                 "legacy:S3:ETHUSDT-PERP.BINANCE",
                 True,
             )
+
+
+def test_live_upgrade_backfills_pre014_spot_sibling_source_evidence() -> None:
+    with _database_at_accounting_observation("014-spot-sibling") as (
+        name,
+        connection,
+        _epoch_id,
+    ):
+        upgraded_013 = _manager_alembic(
+            name, "upgrade 013_accounting_transfer_type", risk_timezone="Asia/Dubai",
+        )
+        assert upgraded_013.returncode == 0, upgraded_013.stdout + upgraded_013.stderr
+        with connection.cursor() as cursor:
+            pool_id, epoch_id = _pool_epoch(
+                cursor, "pre014-spot-sibling", kind="SPOT",
+            )
+            source_id = _venue_event(
+                cursor, pool_id, epoch_id, "pre014-spot", "SPOT_TRADE", "1",
+            )
+            _append(
+                cursor, epoch_id, source_id, "UNATTRIBUTED", "1",
+                [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "UNATTRIBUTED", "1")],
+                key="venue:pre014-spot:base",
+            )
+            sibling_id = _append(
+                cursor, epoch_id, None, "COMMISSION", "-0.1",
+                [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-0.1")],
+                key="venue:pre014-spot:fee_value",
+            )
+
+        upgraded_014 = _manager_alembic(name, "upgrade head")
+        assert upgraded_014.returncode == 0, upgraded_014.stdout + upgraded_014.stderr
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT source_event_id,source_evidence_event_id "
+                "FROM accounting_journal_events WHERE id=%s",
+                (sibling_id,),
+            )
+            assert cursor.fetchone() == (None, source_id)
+
+
+def test_live_upgrade_rejects_pre014_spot_sibling_without_exact_source() -> None:
+    with _database_at_accounting_observation("014-orphan-sibling") as (
+        name,
+        connection,
+        _epoch_id,
+    ):
+        upgraded_013 = _manager_alembic(
+            name, "upgrade 013_accounting_transfer_type", risk_timezone="Asia/Dubai",
+        )
+        assert upgraded_013.returncode == 0, upgraded_013.stdout + upgraded_013.stderr
+        with connection.cursor() as cursor:
+            _pool_id, epoch_id = _pool_epoch(
+                cursor, "pre014-orphan-sibling", kind="SPOT",
+            )
+            _append(
+                cursor, epoch_id, None, "COMMISSION", "-0.1",
+                [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "COMMISSION", "-0.1")],
+                key="venue:missing-spot-source:fee_value",
+            )
+        upgraded_014 = _manager_alembic(name, "upgrade head")
+        assert upgraded_014.returncode != 0
+        assert "ambiguous pre-014 Spot journal sibling source evidence" in (
+            upgraded_014.stdout + upgraded_014.stderr
+        )

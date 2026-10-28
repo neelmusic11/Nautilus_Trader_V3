@@ -37,6 +37,7 @@ try:
     from .accounting_types import (
         BinanceCashflowEvent,
         FuturesAccountObservation,
+        FuturesFundingRateEvent,
         FuturesIncomeEvent,
         SpotAccountObservation,
         SpotAssetBalance,
@@ -46,6 +47,7 @@ except ImportError:  # pragma: no cover - direct SDK module import fallback
     from accounting_types import (
         BinanceCashflowEvent,
         FuturesAccountObservation,
+        FuturesFundingRateEvent,
         FuturesIncomeEvent,
         SpotAccountObservation,
         SpotAssetBalance,
@@ -866,6 +868,7 @@ def _parse_futures_income_event(
     asset = row["asset"]
     symbol = row.get("symbol")
     transaction_id = row["tranId"]
+    trade_id = row.get("tradeId")
     if (
         not isinstance(income_type, str)
         or not income_type
@@ -887,6 +890,14 @@ def _parse_futures_income_event(
     ):
         raise ValueError("tranId is missing or invalid")
     transaction_id_text = str(transaction_id)
+    if trade_id in (None, ""):
+        trade_id_text = None
+    elif isinstance(trade_id, bool) or not isinstance(trade_id, (str, int)):
+        raise ValueError("tradeId is invalid")
+    else:
+        trade_id_text = str(trade_id).strip()
+        if not trade_id_text or not trade_id_text.isdigit():
+            raise ValueError("tradeId is invalid")
     return FuturesIncomeEvent(
         source="binance_fapi_v1_income",
         account_namespace=account_namespace,
@@ -902,7 +913,84 @@ def _parse_futures_income_event(
         fetched_at_ms=fetched_at_ms,
         amount=_strict_decimal(row, "income"),
         raw_payload_hash=_canonical_payload_hash(row),
+        venue_trade_id=trade_id_text,
     )
+
+
+def _parse_futures_funding_rate_event(
+    row: dict, fetched_at_ms: int,
+) -> FuturesFundingRateEvent:
+    symbol = row.get("symbol")
+    if (
+        not isinstance(symbol, str)
+        or not symbol
+        or symbol != symbol.upper()
+        or not symbol.isalnum()
+    ):
+        raise ValueError("funding-rate symbol is missing or invalid")
+    event_time_ms = _strict_int(row, "fundingTime")
+    if event_time_ms < 0:
+        raise ValueError("funding time must be non-negative")
+    return FuturesFundingRateEvent(
+        source="binance_fapi_v1_funding_rate",
+        symbol=symbol,
+        venue_identity=f"binance_futures_funding_rate:{symbol}:{event_time_ms}",
+        event_time_ms=event_time_ms,
+        fetched_at_ms=fetched_at_ms,
+        funding_rate=_strict_decimal(row, "fundingRate"),
+        raw_payload_hash=_canonical_payload_hash(row),
+    )
+
+
+def fetch_futures_funding_rate_events(
+    *, symbol: str, start_time_ms: int, end_time_ms: int,
+    base_url: str | None = None, limit: int = 1000,
+    timeout: float = 10.0,
+) -> list[FuturesFundingRateEvent] | None:
+    """Fetch unsigned exact funding-rate history; never sends credentials."""
+    if (
+        not isinstance(symbol, str) or not symbol or symbol != symbol.upper()
+        or not symbol.isalnum()
+    ):
+        raise ValueError("funding-rate symbol is invalid")
+    if (
+        isinstance(start_time_ms, bool) or not isinstance(start_time_ms, int)
+        or isinstance(end_time_ms, bool) or not isinstance(end_time_ms, int)
+        or start_time_ms < 0 or end_time_ms < start_time_ms
+    ):
+        raise ValueError("funding-rate bounds are invalid")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("funding-rate limit must be between 1 and 1000")
+    try:
+        payload = _source_public_get(
+            _default_base_url(base_url, "futures"),
+            "/fapi/v1/fundingRate",
+            {
+                "symbol": symbol, "startTime": start_time_ms,
+                "endTime": end_time_ms, "limit": limit,
+            },
+            timeout=timeout,
+        )
+        if not isinstance(payload, list):
+            raise ValueError("funding-rate response was not a list")
+        fetched_at_ms = int(time.time() * 1000)
+        events = []
+        for row in payload:
+            if not isinstance(row, dict):
+                raise ValueError("funding-rate row was not an object")
+            event = _parse_futures_funding_rate_event(row, fetched_at_ms)
+            if event.symbol != symbol or not start_time_ms <= event.event_time_ms <= end_time_ms:
+                raise ValueError("funding-rate row fell outside the exact request")
+            events.append(event)
+        return _dedupe_exact(events, label="funding rate")
+    except BinanceRateLimitError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        log.warning(f"[venue_binance] funding-rate fetch failed: {exc}")
+        return None
+    except (InvalidOperation, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log.warning(f"[venue_binance] funding-rate history invalid: {exc}")
+        return None
 
 
 def fetch_futures_income_events(
@@ -1566,6 +1654,10 @@ def fetch_accounting_spot_account_observation(**kwargs):
 
 def fetch_accounting_futures_income_events(**kwargs):
     return _accounting_source_call(fetch_futures_income_events, **kwargs)
+
+
+def fetch_accounting_futures_funding_rate_events(**kwargs):
+    return _accounting_source_call(fetch_futures_funding_rate_events, **kwargs)
 
 
 def fetch_accounting_spot_symbol_universe(**kwargs):

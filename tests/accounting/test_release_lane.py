@@ -107,6 +107,7 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
         "Nautilus_Strategies/tests/test_strategy_capital_config.py",
         "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
+        "Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py",
     ):
         assert collected_path in result.stdout
     for planned_path in (
@@ -123,15 +124,17 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "down_revision: 013_accounting_transfer_type" in result.stdout
     assert "phase3-schema (Task 3.1 collected)" in result.stdout
     assert "phase3-client-sdk (Task 3.2 collected)" in result.stdout
+    assert "phase3-attribution (Task 3.3 collected)" in result.stdout
     assert (
         "phase3-core (Task 3.1 collected; runner build: "
         "NT_CORE_BUILD_MODE=release-wheel)" in result.stdout
     )
     assert (
-        "phase3-strategies (Task 3.2 entry paths collected; STRATEGIES_REPO required)"
+        "phase3-strategies (Tasks 3.2+3.3 paths/evidence collected; "
+        "STRATEGIES_REPO required)"
         in result.stdout
     )
-    assert "not collected at Task 3.1+3.2 checkpoint" in result.stdout
+    assert "not collected at Task 3.1+3.2+3.3 checkpoint" in result.stdout
     assert "test_settings_imports_from_runner_sdk_bind_mount_topology" in result.stdout
     assert "phase3-schema (planned; not collected" not in result.stdout
     assert "phase3-core (planned; not collected" not in result.stdout
@@ -235,7 +238,7 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
     script = tmp_path / "scripts/test-accounting-release.sh"
     script.parent.mkdir(parents=True)
     script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
-    planned = tmp_path / "tests/accounting/test_fill_attribution.py"
+    planned = tmp_path / "tests/accounting/test_strategy_wallet_api.py"
     planned.parent.mkdir(parents=True)
     planned.write_text("# intentionally materialized planned Phase 3 test\n")
 
@@ -249,7 +252,7 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
 
     assert result.returncode != 0
     assert "integrate planned later-task artifact into lane" in result.stderr
-    assert "tests/accounting/test_fill_attribution.py" in result.stderr
+    assert "tests/accounting/test_strategy_wallet_api.py" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -407,7 +410,7 @@ def test_phase2_evidence_marks_authorization_gates_not_exercised(
     assert "Result: `FAIL (exit 97)`" in evidence
 
 
-def test_phase3_evidence_names_task31_and_task32_collected_scope(
+def test_phase3_evidence_names_task31_through_task33_collected_scope(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -429,7 +432,8 @@ def test_phase3_evidence_names_task31_and_task32_collected_scope(
     evidence = next((tmp_path / "evidence/phase3").glob("*.md")).read_text()
     assert "Phase 3 Task 3.1 schema/core: `COLLECTED`" in evidence
     assert "Phase 3 Task 3.2 client/SDK and strategy entry paths: `COLLECTED`" in evidence
-    assert "Phase 3 Tasks 3.3-3.5 modules: `NOT COLLECTED" in evidence
+    assert "Phase 3 Task 3.3 fill/fee/funding attribution: `COLLECTED`" in evidence
+    assert "Phase 3 Tasks 3.4-3.5 modules: `NOT COLLECTED" in evidence
     assert "Phase 3 later-task modules" not in evidence
 
 

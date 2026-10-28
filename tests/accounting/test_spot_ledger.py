@@ -119,6 +119,54 @@ def test_spot_projection_rebuild_equals_incremental_decimal_for_decimal():
     assert rebuilt.canonical_bytes() == incremental.canonical_bytes()
 
 
+def test_same_millisecond_spot_trades_order_by_numeric_trade_id():
+    buy = _trade(
+        "binance_spot_trade:acct:BTCUSDT:9",
+        buyer=True, qty="1", quote="10", price="10",
+    )
+    sell = _trade(
+        "binance_spot_trade:acct:BTCUSDT:10",
+        buyer=False, qty="1", quote="12", price="12",
+    )
+    buy.trade_id = "9"
+    sell.trade_id = "10"
+
+    rebuilt = ledger.rebuild_spot_projection((sell, buy))
+
+    assert rebuilt.applied_identities == (
+        "binance_spot_trade:acct:BTCUSDT:9",
+        "binance_spot_trade:acct:BTCUSDT:10",
+    )
+    assert rebuilt.asset_quantity("BTC") == 0
+    assert rebuilt.realized_pnl == Decimal("2")
+
+
+def test_same_millisecond_same_trade_id_is_canonical_across_symbols():
+    acquire_btc = _trade(
+        "binance_spot_trade:acct:BTCUSDT:9",
+        buyer=True, qty="1", quote="10", price="10",
+        symbol="BTCUSDT", base_asset="BTC", quote_asset="USDT",
+    )
+    acquire_eth = _trade(
+        "binance_spot_trade:acct:ETHBTC:9",
+        buyer=True, qty="1", quote="1", price="1",
+        symbol="ETHBTC", base_asset="ETH", quote_asset="BTC",
+        quote_usdt_value="10",
+    )
+    acquire_btc.trade_id = acquire_eth.trade_id = "9"
+
+    forward = ledger.rebuild_spot_projection((acquire_btc, acquire_eth))
+    reverse = ledger.rebuild_spot_projection((acquire_eth, acquire_btc))
+
+    assert reverse.canonical_bytes() == forward.canonical_bytes()
+    assert reverse.applied_identities == forward.applied_identities == (
+        "binance_spot_trade:acct:BTCUSDT:9",
+        "binance_spot_trade:acct:ETHBTC:9",
+    )
+    assert reverse.asset_quantity("BTC") == 0
+    assert reverse.asset_quantity("ETH") == 1
+
+
 def test_spot_trade_postings_conserve_usdt_inventory_and_fee_assets():
     events = ledger.spot_trade_journal_events(
         _trade("buy", buyer=True, qty="2", quote="20", fee="0.1", fee_asset="BTC")

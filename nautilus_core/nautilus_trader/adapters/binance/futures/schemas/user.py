@@ -160,11 +160,53 @@ class BinanceFuturesAccountUpdateMsg(msgspec.Struct, frozen=True):
         """
         Handle BinanceFuturesAccountUpdateMsg as payload of ACCOUNT_UPDATE.
         """
+        positions = []
+        positions_complete = bool(self.a.P)
+        funding_symbols = {position.s for position in self.a.P}
+        funding_symbol = (
+            next(iter(funding_symbols)) if len(funding_symbols) == 1 else None
+        )
+        for position in self.a.P:
+            try:
+                instrument_id = exec_client._get_cached_instrument_id(position.s)
+            except Exception:
+                positions_complete = False
+                continue
+            positions.append(
+                {
+                    "instrument_id": str(instrument_id),
+                    "symbol": position.s,
+                    "position_amount": position.pa,
+                    "position_side": position.ps.value,
+                    "margin_type": position.mt,
+                },
+            )
+            if (
+                position.mt.lower() != "isolated"
+                or funding_symbol is None
+                or position.s != funding_symbol
+            ):
+                positions_complete = False
+        info = {
+            "binance_account_update": {
+                "event_type": self.e,
+                "reason": self.a.m.value,
+                "transaction_time_ms": self.T,
+                "funding_symbol": funding_symbol,
+                "position_evidence_complete": (
+                    self.a.m == BinanceFuturesPositionUpdateReason.FUNDING_FEE
+                    and positions_complete
+                    and len(positions) == len(self.a.P)
+                ),
+                "positions": positions,
+            },
+        }
         exec_client.generate_account_state(
             balances=self.a.parse_to_account_balances(),
             margins=[],
             reported=True,
             ts_event=millis_to_nanos(self.T),
+            info=info,
         )
 
 

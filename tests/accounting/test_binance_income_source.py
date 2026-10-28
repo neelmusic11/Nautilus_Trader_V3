@@ -23,6 +23,7 @@ def _income(
     *,
     asset: str = "USDT",
     symbol: str = "BTCUSDT",
+    trade_id: str | int = "",
 ) -> dict:
     return {
         "symbol": symbol,
@@ -32,7 +33,7 @@ def _income(
         "info": income_type,
         "time": event_time_ms,
         "tranId": tran_id,
-        "tradeId": "",
+        "tradeId": trade_id,
     }
 
 
@@ -97,6 +98,7 @@ def test_income_bisects_full_intervals_without_obsolete_page_and_preserves_field
     assert events[0].symbol == "BTCUSDT"
     assert events[3].symbol is None
     assert events[0].venue_transaction_id == "11"
+    assert events[0].venue_trade_id is None
     assert (
         events[0].venue_identity
         == "binance_futures_income:demo-primary:REALIZED_PNL:11"
@@ -117,6 +119,66 @@ def test_income_bisects_full_intervals_without_obsolete_page_and_preserves_field
     assert all("page" not in params for _, params, _ in calls)
     with pytest.raises(FrozenInstanceError):
         events[0].amount = Decimal("0")
+
+
+def test_income_preserves_optional_exact_trade_identity(monkeypatch):
+    row = _income(21, 1_000, "REALIZED_PNL", "1.25", trade_id="9007199254740993")
+    _install_bounded_history(monkeypatch, [row])
+    events = venue_binance.fetch_futures_income_events(
+        account_namespace="demo-primary", base_url="https://fixture.invalid",
+        api_key="fixture-key", api_secret="fixture-secret",
+        start_time_ms=1_000, end_time_ms=1_000, limit=2,
+    )
+    assert events is not None
+    assert events[0].venue_trade_id == "9007199254740993"
+
+
+def test_public_funding_rate_history_preserves_exact_rate_and_sends_no_credentials(
+    monkeypatch,
+):
+    row = {
+        "symbol": "BTCUSDT", "fundingTime": 1_800_000_000_000,
+        "fundingRate": "-0.000012345678901234",
+        "markPrice": "60000.0",
+    }
+    calls = []
+
+    def fake_public_get(base_url, path, params, timeout):
+        calls.append((base_url, path, params, timeout))
+        return [row]
+
+    monkeypatch.setattr(venue_binance, "_public_get", fake_public_get)
+    events = venue_binance.fetch_futures_funding_rate_events(
+        symbol="BTCUSDT", start_time_ms=1_800_000_000_000,
+        end_time_ms=1_800_000_000_000,
+        base_url="https://fixture.invalid", timeout=4.0,
+    )
+    assert events is not None
+    assert events[0].funding_rate == Decimal("-0.000012345678901234")
+    assert events[0].venue_identity == (
+        "binance_futures_funding_rate:BTCUSDT:1800000000000"
+    )
+    assert events[0].raw_payload_hash == _canonical_hash(row)
+    assert calls == [(
+        "https://fixture.invalid", "/fapi/v1/fundingRate",
+        {
+            "symbol": "BTCUSDT", "startTime": 1_800_000_000_000,
+            "endTime": 1_800_000_000_000, "limit": 1000,
+        }, 4.0,
+    )]
+    assert not ({"apiKey", "signature", "timestamp", "recvWindow"} & calls[0][2].keys())
+
+
+def test_public_funding_rate_history_fails_closed_on_wrong_time(monkeypatch):
+    monkeypatch.setattr(venue_binance, "_public_get", lambda *args, **kwargs: [{
+        "symbol": "BTCUSDT", "fundingTime": 1_800_000_000_001,
+        "fundingRate": "0.0001",
+    }])
+    assert venue_binance.fetch_futures_funding_rate_events(
+        symbol="BTCUSDT", start_time_ms=1_800_000_000_000,
+        end_time_ms=1_800_000_000_000,
+        base_url="https://fixture.invalid",
+    ) is None
 
 
 def test_overlapping_income_windows_keep_account_scoped_identity_and_hash(monkeypatch):

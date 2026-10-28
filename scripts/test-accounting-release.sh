@@ -99,7 +99,7 @@ PHASE3_CLIENT_SDK_TESTS=(
   tests/test_sdk_pre_session_pnl_source.py
 )
 
-PHASE3_ATTRIBUTION_PLANNED=(
+PHASE3_ATTRIBUTION_TESTS=(
   tests/accounting/test_fill_attribution.py
   tests/accounting/test_funding_attribution.py
   tests/accounting/test_external_activity.py
@@ -126,6 +126,7 @@ PHASE3_STRATEGIES_TESTS=(
   tests/test_strategy_accounting_runner.py
   tests/test_strategy_capital_config.py
   tests/test_strategy_accounting_entry_paths.py
+  tests/test_phase3_fill_funding_evidence.py
 )
 
 PHASE3_STRATEGIES_PLANNED=(
@@ -137,9 +138,6 @@ PHASE3_UI_PLANNED=(
 )
 
 PHASE3_CHECKPOINT_ABSENT=(
-  tests/accounting/test_fill_attribution.py
-  tests/accounting/test_funding_attribution.py
-  tests/accounting/test_external_activity.py
   tests/accounting/test_strategy_wallet_api.py
   tests/accounting/test_reset_allocations_atomic.py
   tests/accounting/test_fleet_allocation_config.py
@@ -204,7 +202,7 @@ list_phase2() {
 print_phase3_planned_section() {
   local section=$1
   shift
-  echo "$section (planned; not collected at Task 3.1+3.2 checkpoint)"
+  echo "$section (planned; not collected at Task 3.1+3.2+3.3 checkpoint)"
   local path
   for path in "$@"; do
     printf '  path: %s\n' "$path"
@@ -221,7 +219,9 @@ list_phase3() {
   echo "phase3-client-sdk (Task 3.2 collected)"
   printf '  path: %s\n' "${PHASE3_CLIENT_SDK_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
-  print_phase3_planned_section phase3-attribution "${PHASE3_ATTRIBUTION_PLANNED[@]}"
+  echo "phase3-attribution (Task 3.3 collected)"
+  printf '  path: %s\n' "${PHASE3_ATTRIBUTION_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
   print_phase3_planned_section phase3-wallet "${PHASE3_WALLET_PLANNED[@]}"
   print_phase3_planned_section phase3-reset "${PHASE3_RESET_PLANNED[@]}"
   echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
@@ -230,7 +230,7 @@ list_phase3() {
   print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
     -f runner/Dockerfile .
   print_command python -m pytest -q --import-mode=importlib "${PHASE3_CORE_TESTS[@]}"
-  echo "phase3-strategies (Task 3.2 entry paths collected; STRATEGIES_REPO required)"
+  echo "phase3-strategies (Tasks 3.2+3.3 paths/evidence collected; STRATEGIES_REPO required)"
   printf '  path: Nautilus_Strategies/%s\n' "${PHASE3_STRATEGIES_TESTS[@]}"
   print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
     "${PHASE3_STRATEGIES_TESTS[@]}"
@@ -294,11 +294,11 @@ check_phase3_planned_artifacts() {
     return 0
   fi
   if [[ ${#materialized[@]} -ne 0 ]]; then
-    echo "Phase 3 Task 3.1+3.2 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.1+3.2+3.3 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${materialized[@]}" >&2
   fi
   if [[ ${#changed[@]} -ne 0 ]]; then
-    echo "Phase 3 Task 3.1+3.2 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.1+3.2+3.3 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${changed[@]}" >&2
   fi
   return 5
@@ -414,7 +414,8 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
       echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
       echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
-      echo "- Phase 3 Tasks 3.3-3.5 modules: \`NOT COLLECTED (checkpoint enforced)\`"
+      echo "- Phase 3 Task 3.3 fill/fee/funding attribution: \`COLLECTED\` (\`tests/accounting/test_fill_attribution.py\`; \`Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py\`)"
+      echo "- Phase 3 Tasks 3.4-3.5 modules: \`NOT COLLECTED (checkpoint enforced)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -514,6 +515,9 @@ if [[ "$PHASE" == "phase3" ]]; then
   run_child phase3-client-sdk \
     python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
 
+  run_child phase3-attribution \
+    python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
+
   run_child phase3-core-wheel \
     ./scripts/build-nautilus-wheel.sh
 
@@ -571,7 +575,7 @@ if [[ "$PHASE" == "phase3" ]]; then
       exit 4
     fi
     pushd "$STRATEGIES_REPO" >/dev/null
-    STRATEGY_SECTION_RESULT="STARTED (Phase 3 Task 3.2 strategy policy/config/entry paths)"
+    STRATEGY_SECTION_RESULT="STARTED (Phase 3 Tasks 3.2+3.3 strategy paths/evidence)"
     if run_child phase3-strategies \
       env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
         "${PHASE3_STRATEGIES_TESTS[@]}"; then
@@ -604,7 +608,7 @@ if [[ "$PHASE" == "phase3" ]]; then
       STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
       exit "$STRATEGY_TEST_STATUS"
     fi
-    STRATEGY_SECTION_RESULT="PASSED (Phase 3 Task 3.2 strategy policy/config/entry paths; clean stable checkout)"
+    STRATEGY_SECTION_RESULT="PASSED (Phase 3 Tasks 3.2+3.3 strategy paths/evidence; clean stable checkout)"
   else
     echo
     echo "== phase3-strategies =="

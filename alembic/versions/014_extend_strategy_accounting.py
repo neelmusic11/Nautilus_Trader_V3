@@ -255,6 +255,148 @@ WHERE active IS TRUE AND lifecycle_state <> 'RELEASED'
 """)
 
 
+def _extend_attribution_links() -> None:
+    op.add_column(
+        "accounting_journal_events",
+        sa.Column("source_evidence_event_id", sa.BigInteger()),
+        schema="public",
+    )
+    op.create_foreign_key(
+        "fk_accounting_journal_source_evidence",
+        "accounting_journal_events", "venue_account_events",
+        ["source_evidence_event_id"], ["id"],
+        source_schema="public", referent_schema="public", ondelete="RESTRICT",
+    )
+    # Phase-2 Spot sources already have one directly-linked base leg and
+    # source-null economic siblings. Backfill only an exact unique
+    # pool/epoch/time/venue-identity match before enabling new attribution.
+    op.execute(r"""
+DO $spot_sibling_preflight$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM public.accounting_journal_events AS event
+         WHERE event.source_event_id IS NULL
+           AND event.compensates_event_id IS NULL
+           AND left(event.idempotency_key,6)='venue:'
+           AND (
+               SELECT count(*) FROM public.venue_account_events AS source
+                WHERE source.pool_id=event.pool_id
+                  AND source.epoch_id=event.epoch_id
+                  AND source.event_type='SPOT_TRADE'
+                  AND source.event_time=event.event_time
+                  AND substring(
+                      event.idempotency_key FROM 7 FOR length(source.venue_identity)
+                  )=source.venue_identity
+                  AND substring(
+                      event.idempotency_key FROM 7+length(source.venue_identity) FOR 1
+                  )=':'
+           ) <> 1
+    ) THEN
+        RAISE EXCEPTION 'ambiguous pre-014 Spot journal sibling source evidence'
+            USING ERRCODE='23514';
+    END IF;
+END
+$spot_sibling_preflight$;
+ALTER TABLE public.accounting_journal_events
+    DISABLE TRIGGER USER;
+WITH exact_source AS (
+    SELECT event.id AS journal_id,min(source.id) AS source_id
+      FROM public.accounting_journal_events AS event
+      JOIN public.venue_account_events AS source
+        ON source.pool_id=event.pool_id AND source.epoch_id=event.epoch_id
+       AND source.event_type='SPOT_TRADE'
+       AND source.event_time=event.event_time
+       AND substring(event.idempotency_key FROM 7 FOR length(source.venue_identity))
+           = source.venue_identity
+       AND substring(
+           event.idempotency_key FROM 7+length(source.venue_identity) FOR 1
+       )=':'
+     WHERE event.source_event_id IS NULL
+       AND event.compensates_event_id IS NULL
+       AND left(event.idempotency_key,6)='venue:'
+     GROUP BY event.id HAVING count(*)=1
+)
+UPDATE public.accounting_journal_events AS event
+   SET source_evidence_event_id=exact_source.source_id
+  FROM exact_source WHERE event.id=exact_source.journal_id;
+ALTER TABLE public.accounting_journal_events
+    ENABLE TRIGGER USER;
+""")
+    op.add_column(
+        "accounting_journal_events",
+        sa.Column("reclassifies_event_id", postgresql.UUID(as_uuid=True)),
+        schema="public",
+    )
+    op.create_foreign_key(
+        "fk_accounting_journal_reclassification_domain",
+        "accounting_journal_events",
+        "accounting_journal_events",
+        ["reclassifies_event_id", "pool_id", "epoch_id", "currency", "asset"],
+        ["id", "pool_id", "epoch_id", "currency", "asset"],
+        source_schema="public",
+        referent_schema="public",
+        ondelete="RESTRICT",
+    )
+    op.create_unique_constraint(
+        "uq_accounting_journal_one_reclassification",
+        "accounting_journal_events",
+        ["reclassifies_event_id"],
+        schema="public",
+    )
+    op.create_check_constraint(
+        "ck_accounting_journal_reclassification_shape",
+        "accounting_journal_events",
+        "reclassifies_event_id IS NULL OR (source_event_id IS NULL "
+        "AND source_evidence_event_id IS NULL "
+        "AND compensates_event_id IS NULL AND amount = 0 "
+        "AND event_type IN ('TRADE_REALIZED_PNL','COMMISSION','FUNDING'))",
+        schema="public",
+    )
+
+
+def _extend_funding_adjustments() -> None:
+    op.alter_column(
+        "funding_adjustments", "pnl_change", schema="public",
+        existing_type=sa.Numeric(20, 8), nullable=True,
+    )
+    for column in (
+        sa.Column("position_side", sa.Text()),
+        _amount("signed_quantity"),
+        sa.Column("quantity_at_ns", sa.BigInteger()),
+        sa.Column("expected_leg_count", sa.Integer()),
+        sa.Column("margin_type", sa.Text()),
+        sa.Column("evidence_source", sa.Text()),
+    ):
+        op.add_column("funding_adjustments", column, schema="public")
+    op.create_check_constraint(
+        "ck_funding_adjustments_exact_snapshot",
+        "funding_adjustments",
+        "(pnl_change IS NOT NULL AND position_side IS NULL "
+        "AND signed_quantity IS NULL AND quantity_at_ns IS NULL "
+        "AND expected_leg_count IS NULL AND margin_type IS NULL "
+        "AND evidence_source IS NULL) "
+        "OR (adjustment_type = 2 "
+        "AND position_side IN ('LONG','SHORT') "
+        "AND ((position_side='LONG' AND signed_quantity > 0) "
+        "OR (position_side='SHORT' AND signed_quantity < 0)) "
+        "AND quantity_at_ns = ts_event AND expected_leg_count > 0 "
+        "AND margin_type = 'ISOLATED' "
+        "AND evidence_source = 'BINANCE_ACCOUNT_UPDATE_FUNDING_FEE')",
+        schema="public",
+    )
+    op.create_index(
+        "uq_funding_adjustments_boundary_leg",
+        "funding_adjustments",
+        ["position_id", "ts_event", "adjustment_type"],
+        unique=True,
+        schema="public",
+        postgresql_where=sa.text(
+            "evidence_source = 'BINANCE_ACCOUNT_UPDATE_FUNDING_FEE'"
+        ),
+    )
+
+
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '3s'")
 
@@ -341,6 +483,8 @@ def upgrade() -> None:
         _amount("cost_amount", nullable=False),
         sa.Column("cost_currency", sa.Text(), nullable=False),
         _amount("remaining_base_quantity", nullable=False),
+        _amount("remaining_cost_amount"),
+        _amount("consumed_cost_amount"),
         _amount("fee_amount", nullable=False, default="0"),
         sa.Column("fee_asset", sa.Text()),
         sa.Column("fee_currency", sa.Text()),
@@ -368,6 +512,13 @@ def upgrade() -> None:
         sa.CheckConstraint("base_quantity > 0", name="ck_strategy_inventory_lot_base_qty"),
         sa.CheckConstraint("cost_amount >= 0", name="ck_strategy_inventory_lot_cost"),
         sa.CheckConstraint("remaining_base_quantity >= 0 AND remaining_base_quantity <= base_quantity", name="ck_strategy_inventory_lot_remaining"),
+        sa.CheckConstraint(
+            "(supersedes_lot_id IS NULL AND remaining_cost_amount IS NULL "
+            "AND consumed_cost_amount IS NULL) OR "
+            "(supersedes_lot_id IS NOT NULL AND remaining_cost_amount >= 0 "
+            "AND consumed_cost_amount >= 0)",
+            name="ck_strategy_inventory_lot_cost_history",
+        ),
         sa.CheckConstraint("fee_amount >= 0", name="ck_strategy_inventory_lot_fee"),
         sa.CheckConstraint("lot_state IN ('OPEN','CLOSED','TRANSFERRED')", name="ck_strategy_inventory_lot_state"),
         schema="public",
@@ -375,6 +526,8 @@ def upgrade() -> None:
 
     _add_order_event_columns()
     _extend_claims()
+    _extend_attribution_links()
+    _extend_funding_adjustments()
 
     op.create_index(
         "uq_strategy_capital_allocation_active",
@@ -596,11 +749,54 @@ CREATE TRIGGER trg_protect_strategy_inventory_lot
 BEFORE INSERT OR UPDATE OR DELETE ON public.strategy_inventory_lots
 FOR EACH ROW EXECUTE FUNCTION public.protect_strategy_inventory_lot();
 
+CREATE OR REPLACE FUNCTION public.attach_spot_journal_source_evidence()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    matched_id bigint;
+    matched_count integer;
+BEGIN
+    IF NEW.source_event_id IS NULL
+       AND NEW.source_evidence_event_id IS NULL
+       AND NEW.compensates_event_id IS NULL
+       AND NEW.reclassifies_event_id IS NULL
+       AND left(NEW.idempotency_key,6)='venue:' THEN
+        SELECT min(source.id),count(*) INTO matched_id,matched_count
+          FROM public.venue_account_events AS source
+         WHERE source.pool_id=NEW.pool_id AND source.epoch_id=NEW.epoch_id
+           AND source.event_type='SPOT_TRADE'
+           AND source.event_time=NEW.event_time
+           AND substring(NEW.idempotency_key FROM 7 FOR length(source.venue_identity))
+               = source.venue_identity
+           AND substring(
+               NEW.idempotency_key FROM 7+length(source.venue_identity) FOR 1
+           )=':';
+        IF matched_count <> 1 THEN
+            RAISE EXCEPTION 'Spot journal sibling lacks one exact venue source'
+                USING ERRCODE='23514';
+        END IF;
+        NEW.source_evidence_event_id := matched_id;
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.attach_spot_journal_source_evidence() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.attach_spot_journal_source_evidence() FROM PUBLIC;
+CREATE TRIGGER trg_attach_spot_journal_source_evidence
+BEFORE INSERT ON public.accounting_journal_events
+FOR EACH ROW EXECUTE FUNCTION public.attach_spot_journal_source_evidence();
+
 CREATE OR REPLACE FUNCTION public.protect_strategy_order_event_evidence()
 RETURNS trigger LANGUAGE plpgsql
 SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
 AS $function$
 BEGIN
+    IF TG_OP = 'UPDATE'
+       AND current_user = 'accounting_owner'
+       AND current_setting('nt.strategy_fill_evidence_enrichment', true) = 'on' THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' AND (
        OLD.event_type = 'ENTRY_INTENT'
        OR OLD.request_id IS NOT NULL
@@ -674,6 +870,43 @@ REVOKE ALL ON FUNCTION public.protect_strategy_order_event_evidence() FROM PUBLI
 CREATE TRIGGER trg_protect_strategy_order_event_evidence
 BEFORE UPDATE OR DELETE ON public.order_events
 FOR EACH ROW EXECUTE FUNCTION public.protect_strategy_order_event_evidence();
+
+CREATE OR REPLACE FUNCTION public.protect_strategy_funding_evidence()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+    IF TG_OP = 'DELETE' AND OLD.evidence_source IS NOT NULL THEN
+        RAISE EXCEPTION 'exact strategy funding evidence is immutable'
+            USING ERRCODE='55000';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    IF OLD.evidence_source IS NOT NULL
+       AND (NEW.position_id IS DISTINCT FROM OLD.position_id
+            OR NEW.strategy_id IS DISTINCT FROM OLD.strategy_id
+            OR NEW.instrument_id IS DISTINCT FROM OLD.instrument_id
+            OR NEW.adjustment_type IS DISTINCT FROM OLD.adjustment_type
+            OR NEW.ts_event IS DISTINCT FROM OLD.ts_event
+            OR NEW.ts_init IS DISTINCT FROM OLD.ts_init
+            OR NEW.position_side IS DISTINCT FROM OLD.position_side
+            OR NEW.signed_quantity IS DISTINCT FROM OLD.signed_quantity
+            OR NEW.quantity_at_ns IS DISTINCT FROM OLD.quantity_at_ns
+            OR NEW.expected_leg_count IS DISTINCT FROM OLD.expected_leg_count
+            OR NEW.margin_type IS DISTINCT FROM OLD.margin_type
+            OR NEW.evidence_source IS DISTINCT FROM OLD.evidence_source) THEN
+        RAISE EXCEPTION 'exact strategy funding evidence is immutable'
+            USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_strategy_funding_evidence() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_strategy_funding_evidence() FROM PUBLIC;
+CREATE TRIGGER trg_protect_strategy_funding_evidence
+BEFORE UPDATE OR DELETE ON public.funding_adjustments
+FOR EACH ROW EXECUTE FUNCTION public.protect_strategy_funding_evidence();
 
 CREATE OR REPLACE FUNCTION public.validate_strategy_instrument_claim()
 RETURNS trigger LANGUAGE plpgsql
@@ -951,6 +1184,986 @@ ALTER FUNCTION public.read_strategy_capital_snapshot(text,text) OWNER TO account
 REVOKE ALL ON FUNCTION public.read_strategy_capital_snapshot(text,text) FROM PUBLIC;
 """)
 
+    op.execute(r"""
+CREATE OR REPLACE FUNCTION public.accounting_correction_root_is_effective(
+    p_root_id uuid
+) RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+    WITH RECURSIVE correction_chain AS (
+        SELECT event.id, 0::integer AS depth
+          FROM public.accounting_journal_events AS event
+         WHERE event.id = p_root_id
+        UNION ALL
+        SELECT child.id, correction_chain.depth + 1
+          FROM correction_chain
+          JOIN public.accounting_journal_events AS child
+            ON child.compensates_event_id = correction_chain.id
+    )
+    SELECT COALESCE(mod(max(depth), 2) = 0, false)
+      FROM correction_chain
+$function$;
+ALTER FUNCTION public.accounting_correction_root_is_effective(uuid)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.accounting_correction_root_is_effective(uuid)
+    FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.validate_accounting_reclassification()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    original public.accounting_journal_events%ROWTYPE;
+BEGIN
+    IF NEW.reclassifies_event_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT * INTO original
+      FROM public.accounting_journal_events
+     WHERE id = NEW.reclassifies_event_id;
+    IF FOUND THEN
+        PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+            'strategy-attribution-v1:' || original.id::text, 0
+        ));
+    END IF;
+    IF NOT FOUND
+       OR (original.source_event_id IS NULL
+           AND original.source_evidence_event_id IS NULL)
+       OR original.compensates_event_id IS NOT NULL
+       OR original.reclassifies_event_id IS NOT NULL
+       OR original.event_type NOT IN ('TRADE_REALIZED_PNL','COMMISSION','FUNDING')
+       OR NOT public.accounting_correction_root_is_effective(original.id)
+       OR NEW.event_type IS DISTINCT FROM original.event_type
+       OR NEW.event_time IS DISTINCT FROM original.event_time THEN
+        RAISE EXCEPTION
+            'strategy attribution must reclassify one source-backed economic event in the same domain and time'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.validate_accounting_reclassification() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.validate_accounting_reclassification() FROM PUBLIC;
+CREATE TRIGGER trg_validate_accounting_reclassification
+BEFORE INSERT ON public.accounting_journal_events
+FOR EACH ROW EXECUTE FUNCTION public.validate_accounting_reclassification();
+
+CREATE OR REPLACE FUNCTION public.validate_attribution_effective_topology()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    invalid_pair record;
+BEGIN
+    SELECT attribution.id AS attribution_id,
+           attribution.reclassifies_event_id AS original_id
+      INTO invalid_pair
+      FROM public.accounting_journal_events AS attribution
+     WHERE attribution.reclassifies_event_id IS NOT NULL
+       AND public.accounting_correction_root_is_effective(attribution.id)
+           IS DISTINCT FROM
+           public.accounting_correction_root_is_effective(
+               attribution.reclassifies_event_id
+           )
+     LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION
+            'strategy reclassification and source root must have equal effective state at commit'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.validate_attribution_effective_topology()
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.validate_attribution_effective_topology() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER trg_validate_attribution_effective_topology
+AFTER INSERT ON public.accounting_journal_events
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION public.validate_attribution_effective_topology();
+
+CREATE OR REPLACE FUNCTION public.record_strategy_fill_evidence(
+    p_order_event_id bigint,
+    p_pool_key text,
+    p_strategy_id text,
+    p_client_order_id text,
+    p_instrument_id text,
+    p_venue_order_id text,
+    p_venue_trade_id text,
+    p_venue_fill_id text,
+    p_venue_event_id text,
+    p_position_id text,
+    p_venue_position_id text,
+    p_position_side text,
+    p_commission_amount numeric,
+    p_commission_asset text,
+    p_commission_currency text,
+    p_fee_price numeric,
+    p_fee_price_source text,
+    p_fee_price_at timestamptz
+) RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    target_pool_id uuid;
+    target_epoch_id uuid;
+    existing public.order_events%ROWTYPE;
+    normalized_commission numeric(38,18);
+    normalized_fee_price numeric(38,18);
+BEGIN
+    IF p_order_event_id IS NULL OR p_order_event_id <= 0
+       OR p_pool_key IS NULL OR length(trim(p_pool_key)) = 0
+       OR p_strategy_id IS NULL OR length(trim(p_strategy_id)) = 0
+       OR p_client_order_id IS NULL OR length(trim(p_client_order_id)) = 0
+       OR p_instrument_id IS NULL OR length(trim(p_instrument_id)) = 0
+       OR p_venue_order_id IS NULL OR length(trim(p_venue_order_id)) = 0
+       OR p_venue_trade_id IS NULL OR length(trim(p_venue_trade_id)) = 0
+       OR upper(p_position_side) NOT IN ('LONG','SHORT','BOTH')
+       OR ((p_commission_amount IS NULL) <> (p_commission_asset IS NULL))
+       OR ((p_commission_amount IS NULL) <> (p_commission_currency IS NULL))
+       OR p_commission_amount < 0
+       OR p_commission_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_fee_price IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR ((p_fee_price IS NULL) <> (nullif(trim(p_fee_price_source), '') IS NULL))
+       OR ((p_fee_price IS NULL) <> (p_fee_price_at IS NULL))
+       OR (p_fee_price IS NOT NULL AND p_fee_price <= 0) THEN
+        RAISE EXCEPTION 'invalid exact strategy fill evidence'
+            USING ERRCODE = '22023';
+    END IF;
+    BEGIN
+        normalized_commission := p_commission_amount::numeric(38,18);
+        normalized_fee_price := p_fee_price::numeric(38,18);
+    EXCEPTION WHEN numeric_value_out_of_range THEN
+        RAISE EXCEPTION 'strategy fill numeric evidence exceeds NUMERIC(38,18)'
+            USING ERRCODE = '22003';
+    END;
+    IF p_commission_amount IS DISTINCT FROM normalized_commission
+       OR p_fee_price IS DISTINCT FROM normalized_fee_price THEN
+        RAISE EXCEPTION 'strategy fill numeric evidence is not exactly representable as NUMERIC(38,18)'
+            USING ERRCODE = '22003';
+    END IF;
+
+    SELECT pool.id, epoch.id
+      INTO target_pool_id, target_epoch_id
+      FROM public.accounting_pools AS pool
+      JOIN public.accounting_epochs AS epoch
+        ON epoch.pool_id = pool.id AND epoch.state <> 'CLOSED'
+     WHERE lower(pool.pool_key) = lower(trim(p_pool_key));
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no open accounting epoch for fill pool %', p_pool_key
+            USING ERRCODE = '23503';
+    END IF;
+
+    SELECT * INTO existing
+      FROM public.order_events
+     WHERE id = p_order_event_id
+     FOR UPDATE;
+    IF NOT FOUND
+       OR existing.event_type <> 'FILLED'
+       OR existing.strategy_id IS DISTINCT FROM trim(p_strategy_id)
+       OR existing.client_order_id IS DISTINCT FROM trim(p_client_order_id)
+       OR existing.instrument_id IS DISTINCT FROM trim(p_instrument_id)
+       OR existing.venue_order_id IS DISTINCT FROM trim(p_venue_order_id) THEN
+        RAISE EXCEPTION 'fill evidence does not match one existing native fill row'
+            USING ERRCODE = '23505';
+    END IF;
+
+    IF existing.venue_trade_id IS NOT NULL THEN
+        IF existing.pool_id IS DISTINCT FROM target_pool_id
+           OR existing.epoch_id IS DISTINCT FROM target_epoch_id
+           OR existing.position_side IS DISTINCT FROM upper(p_position_side)
+           OR existing.venue_trade_id IS DISTINCT FROM trim(p_venue_trade_id)
+           OR existing.venue_fill_id IS DISTINCT FROM nullif(trim(p_venue_fill_id), '')
+           OR existing.venue_event_id IS DISTINCT FROM nullif(trim(p_venue_event_id), '')
+           OR existing.position_id IS DISTINCT FROM nullif(trim(p_position_id), '')
+           OR existing.venue_position_id IS DISTINCT FROM nullif(trim(p_venue_position_id), '')
+           OR existing.commission_amount IS DISTINCT FROM normalized_commission
+           OR existing.commission_asset IS DISTINCT FROM nullif(upper(trim(p_commission_asset)), '')
+           OR existing.commission_currency IS DISTINCT FROM nullif(upper(trim(p_commission_currency)), '')
+           OR existing.fee_price IS DISTINCT FROM normalized_fee_price
+           OR existing.fee_price_source IS DISTINCT FROM nullif(trim(p_fee_price_source), '')
+           OR existing.fee_price_at IS DISTINCT FROM p_fee_price_at THEN
+            RAISE EXCEPTION 'strategy fill replay differs from immutable evidence'
+                USING ERRCODE = '23505';
+        END IF;
+        RETURN existing.id;
+    END IF;
+
+    PERFORM pg_catalog.set_config('nt.strategy_fill_evidence_enrichment', 'on', true);
+    UPDATE public.order_events
+       SET pool_id = target_pool_id,
+           epoch_id = target_epoch_id,
+           position_side = upper(p_position_side),
+           venue_trade_id = trim(p_venue_trade_id),
+           venue_fill_id = nullif(trim(p_venue_fill_id), ''),
+           venue_event_id = nullif(trim(p_venue_event_id), ''),
+           position_id = nullif(trim(p_position_id), ''),
+           venue_position_id = nullif(trim(p_venue_position_id), ''),
+           commission_amount = normalized_commission,
+           commission_asset = nullif(upper(trim(p_commission_asset)), ''),
+           commission_currency = nullif(upper(trim(p_commission_currency)), ''),
+           fee_price = normalized_fee_price,
+           fee_price_source = nullif(trim(p_fee_price_source), ''),
+           fee_price_at = p_fee_price_at
+     WHERE id = p_order_event_id;
+    RETURN p_order_event_id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_fill_evidence(
+    bigint,text,text,text,text,text,text,text,text,text,text,text,
+    numeric,text,text,numeric,text,timestamptz
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_fill_evidence(
+    bigint,text,text,text,text,text,text,text,text,text,text,text,
+    numeric,text,text,numeric,text,timestamptz
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.record_strategy_funding_evidence(
+    p_position_id text,
+    p_strategy_id text,
+    p_instrument_id text,
+    p_position_side text,
+    p_signed_quantity numeric,
+    p_funding_timestamp_ns bigint,
+    p_observed_at_ns bigint,
+    p_expected_leg_count integer,
+    p_margin_type text,
+    p_evidence_source text
+) RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    existing public.funding_adjustments%ROWTYPE;
+    normalized_quantity numeric(38,18);
+BEGIN
+    IF p_position_id IS NULL OR length(trim(p_position_id)) = 0
+       OR p_strategy_id IS NULL OR length(trim(p_strategy_id)) = 0
+       OR p_instrument_id IS NULL OR length(trim(p_instrument_id)) = 0
+       OR p_funding_timestamp_ns IS NULL OR p_funding_timestamp_ns <= 0
+       OR p_observed_at_ns IS NULL OR p_observed_at_ns <= 0
+       OR p_expected_leg_count IS NULL OR p_expected_leg_count <= 0
+       OR upper(p_position_side) NOT IN ('LONG','SHORT')
+       OR p_signed_quantity IS NULL
+       OR (upper(p_position_side) = 'LONG' AND p_signed_quantity <= 0)
+       OR (upper(p_position_side) = 'SHORT' AND p_signed_quantity >= 0)
+       OR upper(p_margin_type) IS DISTINCT FROM 'ISOLATED'
+       OR p_evidence_source IS DISTINCT FROM
+            'BINANCE_ACCOUNT_UPDATE_FUNDING_FEE'
+       OR p_signed_quantity IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric) THEN
+        RAISE EXCEPTION 'invalid exact strategy funding evidence'
+            USING ERRCODE = '22023';
+    END IF;
+    BEGIN
+        normalized_quantity := p_signed_quantity::numeric(38,18);
+    EXCEPTION WHEN numeric_value_out_of_range THEN
+        RAISE EXCEPTION 'strategy funding numeric evidence exceeds exact schema precision'
+            USING ERRCODE = '22003';
+    END;
+    IF p_signed_quantity IS DISTINCT FROM normalized_quantity THEN
+        RAISE EXCEPTION 'strategy funding numeric evidence is not exactly representable'
+            USING ERRCODE = '22003';
+    END IF;
+
+    INSERT INTO public.funding_adjustments (
+        position_id, strategy_id, instrument_id, adjustment_type, pnl_change,
+        cumulative_pnl, ts_event, ts_init, position_side, signed_quantity,
+        quantity_at_ns, expected_leg_count, margin_type, evidence_source
+    ) VALUES (
+        trim(p_position_id), trim(p_strategy_id), trim(p_instrument_id), 2, NULL,
+        NULL, p_funding_timestamp_ns, p_observed_at_ns, upper(p_position_side),
+        normalized_quantity, p_funding_timestamp_ns, p_expected_leg_count,
+        'ISOLATED', p_evidence_source
+    ) ON CONFLICT DO NOTHING
+    RETURNING * INTO existing;
+
+    IF NOT FOUND THEN
+        SELECT * INTO existing
+          FROM public.funding_adjustments
+         WHERE position_id = trim(p_position_id)
+           AND ts_event = p_funding_timestamp_ns
+           AND adjustment_type = 2
+         FOR UPDATE;
+        IF NOT FOUND
+           OR existing.strategy_id IS DISTINCT FROM trim(p_strategy_id)
+           OR existing.instrument_id IS DISTINCT FROM trim(p_instrument_id)
+           OR (existing.evidence_source IS NOT NULL AND (
+               existing.position_side IS DISTINCT FROM upper(p_position_side)
+               OR existing.signed_quantity IS DISTINCT FROM normalized_quantity
+               OR existing.quantity_at_ns IS DISTINCT FROM p_funding_timestamp_ns
+               OR existing.expected_leg_count IS DISTINCT FROM p_expected_leg_count
+               OR existing.margin_type IS DISTINCT FROM 'ISOLATED'
+               OR existing.evidence_source IS DISTINCT FROM p_evidence_source
+           )) THEN
+            RAISE EXCEPTION 'strategy funding replay differs from immutable evidence'
+                USING ERRCODE = '23505';
+        END IF;
+        IF existing.evidence_source IS NULL THEN
+            UPDATE public.funding_adjustments
+               SET position_side=upper(p_position_side),
+                   signed_quantity=normalized_quantity,
+                   quantity_at_ns=p_funding_timestamp_ns,
+                   expected_leg_count=p_expected_leg_count,
+                   margin_type='ISOLATED', evidence_source=p_evidence_source
+             WHERE id=existing.id RETURNING * INTO existing;
+        END IF;
+    END IF;
+    RETURN existing.id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_funding_evidence(
+    text,text,text,text,numeric,bigint,bigint,integer,text,text
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_funding_evidence(
+    text,text,text,text,numeric,bigint,bigint,integer,text,text
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.record_strategy_funding_adjustment(
+    p_position_id text, p_strategy_id text, p_instrument_id text,
+    p_pnl_change numeric, p_cumulative_pnl numeric,
+    p_funding_timestamp_ns bigint, p_observed_at_ns bigint
+) RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    existing public.funding_adjustments%ROWTYPE;
+    normalized_pnl numeric(20,8);
+    normalized_cumulative numeric(20,8);
+BEGIN
+    IF p_position_id IS NULL OR length(trim(p_position_id))=0
+       OR p_strategy_id IS NULL OR length(trim(p_strategy_id))=0
+       OR p_instrument_id IS NULL OR length(trim(p_instrument_id))=0
+       OR p_pnl_change IS NULL
+       OR p_funding_timestamp_ns IS NULL OR p_funding_timestamp_ns <= 0
+       OR p_observed_at_ns IS NULL OR p_observed_at_ns <= 0
+       OR p_pnl_change IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)
+       OR p_cumulative_pnl IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric) THEN
+        RAISE EXCEPTION 'invalid exact strategy funding adjustment'
+            USING ERRCODE='22023';
+    END IF;
+    BEGIN
+        normalized_pnl := p_pnl_change::numeric(20,8);
+        normalized_cumulative := p_cumulative_pnl::numeric(20,8);
+    EXCEPTION WHEN numeric_value_out_of_range THEN
+        RAISE EXCEPTION 'strategy funding adjustment exceeds exact schema precision'
+            USING ERRCODE='22003';
+    END;
+    IF p_pnl_change IS DISTINCT FROM normalized_pnl
+       OR p_cumulative_pnl IS DISTINCT FROM normalized_cumulative THEN
+        RAISE EXCEPTION 'strategy funding adjustment is not exactly representable'
+            USING ERRCODE='22003';
+    END IF;
+
+    INSERT INTO public.funding_adjustments (
+        position_id,strategy_id,instrument_id,adjustment_type,pnl_change,
+        cumulative_pnl,ts_event,ts_init
+    ) VALUES (
+        trim(p_position_id),trim(p_strategy_id),trim(p_instrument_id),2,
+        normalized_pnl,normalized_cumulative,p_funding_timestamp_ns,p_observed_at_ns
+    ) ON CONFLICT DO NOTHING RETURNING * INTO existing;
+    IF NOT FOUND THEN
+        SELECT * INTO existing FROM public.funding_adjustments
+         WHERE position_id=trim(p_position_id)
+           AND ts_event=p_funding_timestamp_ns AND adjustment_type=2
+         FOR UPDATE;
+        IF NOT FOUND
+           OR existing.strategy_id IS DISTINCT FROM trim(p_strategy_id)
+           OR existing.instrument_id IS DISTINCT FROM trim(p_instrument_id)
+           OR (existing.pnl_change IS NOT NULL
+               AND existing.pnl_change IS DISTINCT FROM normalized_pnl)
+           OR (existing.cumulative_pnl IS NOT NULL
+               AND normalized_cumulative IS NOT NULL
+               AND existing.cumulative_pnl IS DISTINCT FROM normalized_cumulative) THEN
+            RAISE EXCEPTION 'strategy funding adjustment replay differs from immutable evidence'
+                USING ERRCODE='23505';
+        END IF;
+        IF existing.pnl_change IS NULL
+           OR (existing.cumulative_pnl IS NULL AND normalized_cumulative IS NOT NULL) THEN
+            UPDATE public.funding_adjustments
+               SET pnl_change=COALESCE(existing.pnl_change,normalized_pnl),
+                   cumulative_pnl=COALESCE(existing.cumulative_pnl,normalized_cumulative)
+             WHERE id=existing.id RETURNING * INTO existing;
+        END IF;
+    END IF;
+    RETURN existing.id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_funding_adjustment(
+    text,text,text,numeric,numeric,bigint,bigint
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_funding_adjustment(
+    text,text,text,numeric,numeric,bigint,bigint
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.record_strategy_spot_buy_lot(
+    p_pool_id uuid, p_epoch_id uuid, p_order_event_id bigint,
+    p_strategy_id text, p_instrument_id text, p_asset text,
+    p_base_quantity numeric, p_cost_amount numeric,
+    p_fee_amount numeric, p_fee_asset text, p_fee_currency text,
+    p_client_order_id text, p_venue_order_id text, p_trade_id text,
+    p_acquired_at timestamptz
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    existing public.strategy_inventory_lots%ROWTYPE;
+    fill public.order_events%ROWTYPE;
+    owner_count integer;
+BEGIN
+    SELECT * INTO fill FROM public.order_events
+     WHERE id=p_order_event_id AND event_type='FILLED'
+       AND pool_id=p_pool_id AND epoch_id=p_epoch_id
+       AND instrument_id=p_instrument_id
+       AND client_order_id=p_client_order_id
+       AND venue_order_id=p_venue_order_id AND venue_trade_id=p_trade_id;
+    SELECT count(*) INTO owner_count FROM public.order_events AS intent
+     WHERE intent.event_type='ENTRY_INTENT'
+       AND intent.pool_id=p_pool_id AND intent.epoch_id=p_epoch_id
+       AND intent.client_order_id=p_client_order_id
+       AND intent.instrument_id=p_instrument_id
+       AND intent.strategy_id=p_strategy_id
+       AND intent.side='BUY' AND intent.position_side='BOTH';
+    IF fill.id IS NULL OR owner_count <> 1 OR p_base_quantity <= 0
+       OR fill.position_side IS DISTINCT FROM 'BOTH'
+       OR p_cost_amount < 0 OR p_fee_amount < 0 OR p_acquired_at IS NULL THEN
+        RAISE EXCEPTION 'invalid exact Spot buy-lot evidence' USING ERRCODE='23514';
+    END IF;
+    INSERT INTO public.strategy_inventory_lots (
+        pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,
+        cost_amount,cost_currency,remaining_base_quantity,fee_amount,
+        fee_asset,fee_currency,client_order_id,venue_order_id,trade_id,
+        order_event_id,lot_state,acquired_at
+    ) VALUES (
+        p_pool_id,p_epoch_id,trim(p_strategy_id),p_instrument_id,upper(p_asset),
+        p_base_quantity,p_cost_amount,'USDT',p_base_quantity,p_fee_amount,
+        nullif(upper(p_fee_asset),''),nullif(upper(p_fee_currency),''),
+        p_client_order_id,p_venue_order_id,p_trade_id,p_order_event_id,'OPEN',
+        p_acquired_at
+    ) ON CONFLICT (pool_id,instrument_id,trade_id) DO NOTHING
+    RETURNING * INTO existing;
+    IF NOT FOUND THEN
+        SELECT * INTO existing FROM public.strategy_inventory_lots
+         WHERE pool_id=p_pool_id AND instrument_id=p_instrument_id
+           AND trade_id=p_trade_id;
+        IF NOT FOUND OR existing.epoch_id IS DISTINCT FROM p_epoch_id
+           OR existing.strategy_id IS DISTINCT FROM trim(p_strategy_id)
+           OR existing.base_quantity IS DISTINCT FROM p_base_quantity
+           OR existing.cost_amount IS DISTINCT FROM p_cost_amount
+           OR existing.order_event_id IS DISTINCT FROM p_order_event_id
+           OR existing.instrument_id IS DISTINCT FROM p_instrument_id
+           OR existing.asset IS DISTINCT FROM upper(p_asset)
+           OR existing.fee_amount IS DISTINCT FROM p_fee_amount
+           OR existing.fee_asset IS DISTINCT FROM nullif(upper(p_fee_asset),'')
+           OR existing.fee_currency IS DISTINCT FROM nullif(upper(p_fee_currency),'')
+           OR existing.client_order_id IS DISTINCT FROM p_client_order_id
+           OR existing.venue_order_id IS DISTINCT FROM p_venue_order_id
+           OR existing.acquired_at IS DISTINCT FROM p_acquired_at THEN
+            RAISE EXCEPTION 'Spot buy-lot replay conflicts with immutable evidence'
+                USING ERRCODE='23505';
+        END IF;
+    END IF;
+    RETURN existing.lot_id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_spot_buy_lot(
+    uuid,uuid,bigint,text,text,text,numeric,numeric,numeric,text,text,text,text,text,timestamptz
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_spot_buy_lot(
+    uuid,uuid,bigint,text,text,text,numeric,numeric,numeric,text,text,text,text,text,timestamptz
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.consume_strategy_spot_lots(
+    p_pool_id uuid, p_epoch_id uuid, p_order_event_id bigint,
+    p_strategy_id text, p_instrument_id text, p_asset text,
+    p_base_quantity numeric, p_client_order_id text,
+    p_venue_order_id text, p_trade_id text, p_consumed_at timestamptz
+) RETURNS numeric
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    lot public.strategy_inventory_lots%ROWTYPE;
+    total_quantity numeric := 0;
+    total_cost numeric := 0;
+    allocated numeric := 0;
+    consume_quantity numeric;
+    proposed_quantity numeric;
+    minimum_quantity numeric;
+    maximum_quantity numeric;
+    remaining_to_allocate numeric;
+    remaining_available numeric;
+    remaining_cost_to_allocate numeric;
+    remaining_pool_quantity numeric;
+    remaining_pool_cost numeric;
+    consumed_cost numeric;
+    successor_remaining_cost numeric;
+    remaining numeric;
+    sold_cost numeric;
+    prior_cost numeric := 0;
+    prior_quantity numeric := 0;
+    fill_count integer;
+BEGIN
+    SELECT count(*) INTO fill_count FROM public.order_events AS fill
+      JOIN public.order_events AS intent
+        ON intent.event_type='ENTRY_INTENT'
+       AND intent.pool_id=fill.pool_id AND intent.epoch_id=fill.epoch_id
+       AND intent.client_order_id=fill.client_order_id
+       AND intent.instrument_id=fill.instrument_id
+       AND intent.strategy_id=p_strategy_id
+       AND intent.side='SELL' AND intent.position_side='BOTH'
+     WHERE fill.id=p_order_event_id AND fill.event_type='FILLED'
+       AND fill.pool_id=p_pool_id AND fill.epoch_id=p_epoch_id
+       AND fill.instrument_id=p_instrument_id
+       AND fill.client_order_id=p_client_order_id
+       AND fill.venue_order_id=p_venue_order_id
+       AND fill.venue_trade_id=p_trade_id
+       AND fill.position_side='BOTH';
+    IF fill_count <> 1 OR p_base_quantity <= 0 OR p_consumed_at IS NULL THEN
+        RAISE EXCEPTION 'invalid exact Spot sale-lot evidence' USING ERRCODE='23514';
+    END IF;
+    SELECT COALESCE(sum(successor.consumed_cost_amount),0),
+           COALESCE(sum(
+               predecessor.remaining_base_quantity-successor.remaining_base_quantity
+           ),0)
+      INTO prior_cost, prior_quantity
+      FROM public.strategy_inventory_lots AS successor
+      JOIN public.strategy_inventory_lots AS predecessor
+        ON predecessor.lot_id=successor.supersedes_lot_id
+     WHERE successor.pool_id=p_pool_id AND successor.epoch_id=p_epoch_id
+       AND successor.instrument_id=p_instrument_id
+       AND successor.trade_id LIKE p_trade_id || ':%';
+    IF prior_quantity <> 0 THEN
+        IF prior_quantity IS DISTINCT FROM p_base_quantity THEN
+            RAISE EXCEPTION 'Spot sale-lot replay conflicts with immutable evidence'
+                USING ERRCODE='23505';
+        END IF;
+        RETURN prior_cost;
+    END IF;
+    FOR lot IN
+        SELECT current.* FROM public.strategy_inventory_lots AS current
+         WHERE current.pool_id=p_pool_id AND current.epoch_id=p_epoch_id
+           AND current.strategy_id=trim(p_strategy_id)
+           AND current.instrument_id=p_instrument_id
+           AND current.asset=upper(p_asset)
+           AND current.remaining_base_quantity > 0
+           AND NOT EXISTS (
+               SELECT 1 FROM public.strategy_inventory_lots AS successor
+                WHERE successor.supersedes_lot_id=current.lot_id
+           )
+         ORDER BY current.acquired_at,current.lot_id FOR UPDATE
+    LOOP
+        total_quantity := total_quantity + lot.remaining_base_quantity;
+        total_cost := total_cost + COALESCE(
+            lot.remaining_cost_amount,
+            lot.cost_amount / lot.base_quantity * lot.remaining_base_quantity
+        );
+    END LOOP;
+    IF total_quantity < p_base_quantity OR total_quantity = 0 THEN
+        RAISE EXCEPTION 'Spot sale exceeds proven same-owner lots' USING ERRCODE='23514';
+    END IF;
+    sold_cost := round(
+        total_cost / total_quantity * p_base_quantity, 18
+    );
+    remaining_to_allocate := p_base_quantity;
+    remaining_available := total_quantity;
+    remaining_cost_to_allocate := sold_cost;
+    remaining_pool_quantity := total_quantity - p_base_quantity;
+    remaining_pool_cost := total_cost - sold_cost;
+    FOR lot IN
+        SELECT current.* FROM public.strategy_inventory_lots AS current
+         WHERE current.pool_id=p_pool_id AND current.epoch_id=p_epoch_id
+           AND current.strategy_id=trim(p_strategy_id)
+           AND current.instrument_id=p_instrument_id
+           AND current.asset=upper(p_asset)
+           AND current.remaining_base_quantity > 0
+           AND NOT EXISTS (
+               SELECT 1 FROM public.strategy_inventory_lots AS successor
+                WHERE successor.supersedes_lot_id=current.lot_id
+           )
+         ORDER BY current.acquired_at,current.lot_id
+    LOOP
+        proposed_quantity := round(
+            p_base_quantity * lot.remaining_base_quantity / total_quantity, 18
+        );
+        minimum_quantity := greatest(
+            0,
+            remaining_to_allocate
+                - (remaining_available - lot.remaining_base_quantity)
+        );
+        maximum_quantity := least(
+            lot.remaining_base_quantity, remaining_to_allocate
+        );
+        consume_quantity := greatest(
+            minimum_quantity, least(proposed_quantity, maximum_quantity)
+        );
+        allocated := allocated + consume_quantity;
+        IF consume_quantity = remaining_to_allocate THEN
+            consumed_cost := remaining_cost_to_allocate;
+        ELSE
+            consumed_cost := least(
+                remaining_cost_to_allocate,
+                greatest(
+                    0,
+                    round(
+                        sold_cost * consume_quantity / p_base_quantity, 18
+                    )
+                )
+            );
+        END IF;
+        remaining_to_allocate := remaining_to_allocate - consume_quantity;
+        remaining_available := remaining_available - lot.remaining_base_quantity;
+        remaining_cost_to_allocate := remaining_cost_to_allocate - consumed_cost;
+        remaining := lot.remaining_base_quantity-consume_quantity;
+        IF remaining = 0 THEN
+            successor_remaining_cost := 0;
+        ELSIF remaining = remaining_pool_quantity THEN
+            successor_remaining_cost := remaining_pool_cost;
+        ELSE
+            successor_remaining_cost := least(
+                remaining_pool_cost,
+                greatest(
+                    0,
+                    round(
+                        (total_cost - sold_cost) * remaining
+                            / (total_quantity - p_base_quantity), 18
+                    )
+                )
+            );
+        END IF;
+        remaining_pool_quantity := remaining_pool_quantity - remaining;
+        remaining_pool_cost := remaining_pool_cost - successor_remaining_cost;
+        INSERT INTO public.strategy_inventory_lots (
+            pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,
+            cost_amount,cost_currency,remaining_base_quantity,
+            remaining_cost_amount,consumed_cost_amount,fee_amount,
+            fee_asset,fee_currency,client_order_id,venue_order_id,trade_id,
+            order_event_id,supersedes_lot_id,lot_state,acquired_at
+        ) VALUES (
+            lot.pool_id,lot.epoch_id,lot.strategy_id,lot.instrument_id,lot.asset,
+            lot.base_quantity,lot.cost_amount,lot.cost_currency,remaining,
+            successor_remaining_cost,consumed_cost,
+            lot.fee_amount,lot.fee_asset,lot.fee_currency,p_client_order_id,
+            p_venue_order_id,p_trade_id || ':' || lot.lot_id::text,
+            p_order_event_id,lot.lot_id,
+            CASE WHEN remaining=0 THEN 'CLOSED' ELSE 'OPEN' END,lot.acquired_at
+        );
+    END LOOP;
+    IF allocated IS DISTINCT FROM p_base_quantity THEN
+        RAISE EXCEPTION 'Spot sale allocation cannot preserve exact quantity'
+            USING ERRCODE='23514';
+    END IF;
+    RETURN sold_cost;
+END
+$function$;
+ALTER FUNCTION public.consume_strategy_spot_lots(
+    uuid,uuid,bigint,text,text,text,numeric,text,text,text,timestamptz
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.consume_strategy_spot_lots(
+    uuid,uuid,bigint,text,text,text,numeric,text,text,text,timestamptz
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.append_strategy_attribution_event(
+    p_epoch_id uuid,
+    p_reclassifies_event_id uuid,
+    p_idempotency_key text,
+    p_postings jsonb
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    original public.accounting_journal_events%ROWTYPE;
+    existing public.accounting_journal_events%ROWTYPE;
+    event_id uuid;
+    posting jsonb;
+    posting_hash text;
+    posting_sum numeric;
+    strategy_sum numeric := 0;
+    rounding_sum numeric := 0;
+    reversal_count bigint := 0;
+    strategy_count bigint := 0;
+    rounding_count bigint := 0;
+BEGIN
+    SELECT * INTO original
+      FROM public.accounting_journal_events
+     WHERE id = p_reclassifies_event_id
+       AND epoch_id = p_epoch_id
+     FOR SHARE;
+    IF NOT FOUND
+       OR (original.source_event_id IS NULL
+           AND original.source_evidence_event_id IS NULL)
+       OR original.compensates_event_id IS NOT NULL
+       OR original.reclassifies_event_id IS NOT NULL
+       OR original.event_type NOT IN ('TRADE_REALIZED_PNL','COMMISSION','FUNDING') THEN
+        RAISE EXCEPTION 'attribution requires one original source-backed economic event'
+            USING ERRCODE = '23514';
+    END IF;
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+        'strategy-attribution-v1:' || original.id::text, 0
+    ));
+    IF NOT public.accounting_correction_root_is_effective(original.id) THEN
+        RAISE EXCEPTION 'attribution root is already compensated'
+            USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.accounting_postings AS source_posting
+         WHERE source_posting.journal_event_id = original.id
+         GROUP BY source_posting.journal_event_id
+        HAVING count(*) = 1
+           AND bool_and(source_posting.account_scope = 'HOUSE')
+           AND bool_and(source_posting.account_key = 'HOUSE/UNATTRIBUTED')
+           AND bool_and(source_posting.component = original.event_type)
+           AND bool_and(source_posting.amount = original.amount)
+    ) THEN
+        RAISE EXCEPTION 'original economics are not wholly HOUSE/UNATTRIBUTED'
+            USING ERRCODE = '23514';
+    END IF;
+    IF p_idempotency_key IS NULL OR length(trim(p_idempotency_key)) = 0
+       OR jsonb_typeof(p_postings) <> 'array'
+       OR jsonb_array_length(p_postings) < 2 THEN
+        RAISE EXCEPTION 'attribution identity and postings are required'
+            USING ERRCODE = '23514';
+    END IF;
+    posting_hash := encode(digest(convert_to(p_postings::text, 'UTF8'), 'sha256'), 'hex');
+    SELECT * INTO existing
+      FROM public.accounting_journal_events
+     WHERE reclassifies_event_id = original.id
+        OR (pool_id = original.pool_id AND idempotency_key = trim(p_idempotency_key))
+     ORDER BY id LIMIT 1;
+    IF FOUND THEN
+        IF existing.reclassifies_event_id IS DISTINCT FROM original.id
+           OR existing.epoch_id IS DISTINCT FROM original.epoch_id
+           OR existing.event_type IS DISTINCT FROM original.event_type
+           OR existing.amount IS DISTINCT FROM 0
+           OR existing.idempotency_key IS DISTINCT FROM trim(p_idempotency_key)
+           OR existing.posting_batch_hash IS DISTINCT FROM posting_hash THEN
+            RAISE EXCEPTION 'strategy attribution replay conflicts with immutable evidence'
+                USING ERRCODE = '23505';
+        END IF;
+        RETURN existing.id;
+    END IF;
+
+    SELECT sum((item->>'amount')::numeric)
+      INTO posting_sum FROM jsonb_array_elements(p_postings) AS item;
+    IF posting_sum IS DISTINCT FROM 0 THEN
+        RAISE EXCEPTION 'strategy attribution must be zero-net'
+            USING ERRCODE = '23514';
+    END IF;
+    FOR posting IN SELECT value FROM jsonb_array_elements(p_postings) LOOP
+        IF posting->>'currency' IS DISTINCT FROM original.currency
+           OR posting->>'asset' IS DISTINCT FROM original.asset
+           OR (posting->>'amount')::numeric IN (
+               'NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric
+           ) THEN
+            RAISE EXCEPTION 'attribution posting differs from original domain'
+                USING ERRCODE = '23514';
+        END IF;
+        IF posting->>'account_scope' = 'HOUSE'
+           AND posting->>'account_key' = 'HOUSE/UNATTRIBUTED'
+           AND posting->>'component' = original.event_type
+           AND (posting->>'amount')::numeric = -original.amount THEN
+            reversal_count := reversal_count + 1;
+        ELSIF posting->>'account_scope' = 'STRATEGY'
+           AND posting->>'component' = original.event_type
+           AND length(trim(posting->>'account_key')) > 0
+           AND trunc((posting->>'amount')::numeric, 3) = (posting->>'amount')::numeric THEN
+            strategy_count := strategy_count + 1;
+            strategy_sum := strategy_sum + (posting->>'amount')::numeric;
+        ELSIF posting->>'account_scope' = 'HOUSE'
+           AND posting->>'account_key' = 'HOUSE/ROUNDING'
+           AND posting->>'component' = 'ROUNDING' THEN
+            rounding_count := rounding_count + 1;
+            rounding_sum := rounding_sum + (posting->>'amount')::numeric;
+        ELSE
+            RAISE EXCEPTION 'attribution posting has an unauthorized account/component'
+                USING ERRCODE = '23514';
+        END IF;
+    END LOOP;
+    IF reversal_count <> 1 OR strategy_count < 1 OR rounding_count > 1
+       OR strategy_sum + rounding_sum IS DISTINCT FROM original.amount THEN
+        RAISE EXCEPTION 'attribution does not exactly move original HOUSE economics'
+            USING ERRCODE = '23514';
+    END IF;
+    IF abs(rounding_sum) >= 0.001 THEN
+        RAISE EXCEPTION 'HOUSE/ROUNDING attribution residual must be below 0.001'
+            USING ERRCODE = '23514';
+    END IF;
+
+    INSERT INTO public.accounting_journal_events
+        (pool_id, epoch_id, source_event_id, event_type, currency, asset, amount,
+         idempotency_key, posting_batch_hash, compensates_event_id,
+         reclassifies_event_id, event_time)
+    VALUES
+        (original.pool_id, original.epoch_id, NULL, original.event_type,
+         original.currency, original.asset, 0, trim(p_idempotency_key),
+         posting_hash, NULL, original.id, original.event_time)
+    RETURNING id INTO event_id;
+
+    INSERT INTO public.accounting_postings
+        (journal_event_id, pool_id, epoch_id, currency, asset,
+         account_scope, account_key, component, amount)
+    SELECT event_id, original.pool_id, original.epoch_id,
+           original.currency, original.asset,
+           item->>'account_scope', item->>'account_key', item->>'component',
+           (item->>'amount')::numeric
+      FROM jsonb_array_elements(p_postings) AS item;
+    RETURN event_id;
+END
+$function$;
+ALTER FUNCTION public.append_strategy_attribution_event(uuid,uuid,text,jsonb)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.append_strategy_attribution_event(uuid,uuid,text,jsonb)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.append_strategy_attribution_event(uuid,uuid,text,jsonb)
+    TO accounting_ingest;
+
+CREATE OR REPLACE FUNCTION public.append_attributed_event_compensation_pair(
+    p_epoch_id uuid,
+    p_reclassification_idempotency_key text,
+    p_original_idempotency_key text,
+    p_inverse_idempotency_key text,
+    p_inverse_event_time timestamptz,
+    p_inverse_postings jsonb,
+    p_root_idempotency_key text,
+    p_root_event_time timestamptz,
+    p_root_postings jsonb
+) RETURNS TABLE(inverse_event_id uuid, root_event_id uuid)
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    attribution_tip public.accounting_journal_events%ROWTYPE;
+    original_tip public.accounting_journal_events%ROWTYPE;
+    attribution_child public.accounting_journal_events%ROWTYPE;
+    original_child public.accounting_journal_events%ROWTYPE;
+    attribution_root_id uuid;
+    attribution_source_root_id uuid;
+    original_root_id uuid;
+    attribution_depth integer;
+    original_depth integer;
+BEGIN
+    SELECT * INTO attribution_tip
+      FROM public.accounting_journal_events
+     WHERE idempotency_key=p_reclassification_idempotency_key
+       AND epoch_id=p_epoch_id
+     FOR SHARE;
+    SELECT * INTO original_tip
+      FROM public.accounting_journal_events
+     WHERE idempotency_key=p_original_idempotency_key
+       AND epoch_id=p_epoch_id
+     FOR SHARE;
+
+    WITH RECURSIVE correction_chain AS (
+        SELECT event.id, event.compensates_event_id,
+               event.reclassifies_event_id, 0::integer AS depth
+          FROM public.accounting_journal_events AS event
+         WHERE event.id=attribution_tip.id
+        UNION ALL
+        SELECT parent.id, parent.compensates_event_id,
+               parent.reclassifies_event_id, correction_chain.depth + 1
+          FROM correction_chain
+          JOIN public.accounting_journal_events AS parent
+            ON parent.id=correction_chain.compensates_event_id
+    )
+    SELECT id, reclassifies_event_id, depth
+      INTO attribution_root_id, attribution_source_root_id, attribution_depth
+      FROM correction_chain
+     WHERE compensates_event_id IS NULL;
+    WITH RECURSIVE correction_chain AS (
+        SELECT event.id, event.compensates_event_id, 0::integer AS depth
+          FROM public.accounting_journal_events AS event
+         WHERE event.id=original_tip.id
+        UNION ALL
+        SELECT parent.id, parent.compensates_event_id,
+               correction_chain.depth + 1
+          FROM correction_chain
+          JOIN public.accounting_journal_events AS parent
+            ON parent.id=correction_chain.compensates_event_id
+    )
+    SELECT id, depth INTO original_root_id, original_depth
+      FROM correction_chain
+     WHERE compensates_event_id IS NULL;
+
+    IF attribution_tip.id IS NULL OR original_tip.id IS NULL
+       OR attribution_root_id IS NULL OR original_root_id IS NULL
+       OR attribution_source_root_id IS DISTINCT FROM original_root_id
+       OR attribution_depth IS DISTINCT FROM original_depth
+       OR attribution_tip.event_type IS DISTINCT FROM original_tip.event_type
+       OR attribution_tip.currency IS DISTINCT FROM original_tip.currency
+       OR attribution_tip.asset IS DISTINCT FROM original_tip.asset
+       OR public.accounting_correction_root_is_effective(attribution_root_id)
+          IS DISTINCT FROM
+          public.accounting_correction_root_is_effective(original_root_id) THEN
+        RAISE EXCEPTION 'atomic compensation requires one exact attribution/root pair'
+            USING ERRCODE='23514';
+    END IF;
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+        'strategy-attribution-v1:' || original_root_id::text, 0
+    ));
+
+    SELECT * INTO attribution_child
+      FROM public.accounting_journal_events
+     WHERE compensates_event_id=attribution_tip.id;
+    SELECT * INTO original_child
+      FROM public.accounting_journal_events
+     WHERE compensates_event_id=original_tip.id;
+    IF attribution_child.id IS NOT NULL OR original_child.id IS NOT NULL THEN
+        IF attribution_child.id IS NULL OR original_child.id IS NULL
+           OR attribution_child.idempotency_key IS DISTINCT FROM
+              p_inverse_idempotency_key
+           OR original_child.idempotency_key IS DISTINCT FROM
+              p_root_idempotency_key THEN
+            RAISE EXCEPTION
+                'atomic compensation requires current corresponding correction-chain tips'
+                USING ERRCODE='23514';
+        END IF;
+    END IF;
+
+    inverse_event_id := public.append_accounting_journal_event(
+        p_epoch_id,NULL,'CORRECTION',attribution_tip.currency,attribution_tip.asset,
+        -attribution_tip.amount,p_inverse_idempotency_key,attribution_tip.id,
+        p_inverse_event_time,p_inverse_postings
+    );
+    root_event_id := public.append_accounting_journal_event(
+        p_epoch_id,NULL,'CORRECTION',original_tip.currency,original_tip.asset,
+        -original_tip.amount,p_root_idempotency_key,original_tip.id,
+        p_root_event_time,p_root_postings
+    );
+    RETURN NEXT;
+END
+$function$;
+ALTER FUNCTION public.append_attributed_event_compensation_pair(
+    uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.append_attributed_event_compensation_pair(
+    uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb
+) FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.append_attributed_event_compensation_pair(
+    uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb
+) TO accounting_ingest;
+GRANT EXECUTE ON FUNCTION public.record_strategy_fill_evidence(
+    bigint,text,text,text,text,text,text,text,text,text,text,text,
+    numeric,text,text,numeric,text,timestamptz
+) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.record_strategy_funding_evidence(
+    text,text,text,text,numeric,bigint,bigint,integer,text,text
+) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.record_strategy_funding_adjustment(
+    text,text,text,numeric,numeric,bigint,bigint
+) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.record_strategy_spot_buy_lot(
+    uuid,uuid,bigint,text,text,text,numeric,numeric,numeric,text,text,text,text,text,timestamptz
+) TO accounting_ingest;
+GRANT EXECUTE ON FUNCTION public.consume_strategy_spot_lots(
+    uuid,uuid,bigint,text,text,text,numeric,text,text,text,timestamptz
+) TO accounting_ingest;
+""")
+
     op.execute("ALTER TABLE public.strategy_capital_allocations OWNER TO accounting_owner")
     op.execute("ALTER TABLE public.strategy_inventory_lots OWNER TO accounting_owner")
     op.execute("REVOKE ALL ON TABLE public.strategy_capital_allocations FROM PUBLIC")
@@ -1010,9 +2223,27 @@ GRANT INSERT (event_type, trader_id, strategy_id, instrument_id, client_order_id
     op.execute(
         "GRANT SELECT, INSERT ON TABLE public.order_events TO accounting_owner"
     )
+    op.execute("""
+GRANT UPDATE (pool_id, epoch_id, position_side, venue_trade_id, venue_fill_id,
+    venue_event_id, position_id, venue_position_id, commission_asset,
+    commission_currency, commission_amount, fee_price, fee_price_source,
+    fee_price_at
+) ON TABLE public.order_events TO accounting_owner
+""")
     op.execute(
         "GRANT USAGE, SELECT ON SEQUENCE public.order_events_id_seq TO accounting_owner"
     )
+    op.execute("""
+REVOKE INSERT, UPDATE ON TABLE public.funding_adjustments FROM strategy_user;
+GRANT INSERT (id, position_id, strategy_id, instrument_id, adjustment_type,
+    pnl_change, cumulative_pnl, ts_event, ts_init, created_at)
+    ON TABLE public.funding_adjustments TO strategy_user;
+GRANT SELECT, INSERT, UPDATE (position_side, signed_quantity, quantity_at_ns,
+    expected_leg_count, margin_type, evidence_source, pnl_change, cumulative_pnl)
+    ON TABLE public.funding_adjustments TO accounting_owner;
+GRANT USAGE, SELECT ON SEQUENCE public.funding_adjustments_id_seq TO accounting_owner;
+GRANT SELECT ON TABLE public.funding_adjustments TO accounting_ingest;
+""")
     op.execute("""
 GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
     text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
@@ -1032,6 +2263,15 @@ DO $evidence_guard$
 BEGIN
     IF EXISTS (SELECT 1 FROM public.strategy_capital_allocations LIMIT 1)
        OR EXISTS (SELECT 1 FROM public.strategy_inventory_lots LIMIT 1)
+       OR EXISTS (
+            SELECT 1 FROM public.accounting_journal_events
+             WHERE reclassifies_event_id IS NOT NULL
+                OR source_evidence_event_id IS NOT NULL LIMIT 1
+       )
+       OR EXISTS (
+            SELECT 1 FROM public.funding_adjustments
+             WHERE position_side IS NOT NULL LIMIT 1
+       )
        OR EXISTS (
             SELECT 1 FROM public.order_events
              WHERE request_id IS NOT NULL OR venue_trade_id IS NOT NULL
@@ -1055,6 +2295,114 @@ END
 $evidence_guard$;
 """)
     op.execute(
+        "DROP FUNCTION public.append_attributed_event_compensation_pair("
+        "uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb)"
+    )
+    op.execute(
+        "DROP FUNCTION public.append_strategy_attribution_event(uuid,uuid,text,jsonb)"
+    )
+    op.execute(
+        "DROP FUNCTION public.record_strategy_fill_evidence("
+        "bigint,text,text,text,text,text,text,text,text,text,text,text,"
+        "numeric,text,text,numeric,text,timestamptz)"
+    )
+    op.execute(
+        "DROP FUNCTION public.record_strategy_funding_adjustment("
+        "text,text,text,numeric,numeric,bigint,bigint)"
+    )
+    op.execute(
+        "DROP FUNCTION public.record_strategy_funding_evidence("
+        "text,text,text,text,numeric,bigint,bigint,integer,text,text)"
+    )
+    op.execute(
+        "DROP FUNCTION public.consume_strategy_spot_lots("
+        "uuid,uuid,bigint,text,text,text,numeric,text,text,text,timestamptz)"
+    )
+    op.execute(
+        "DROP FUNCTION public.record_strategy_spot_buy_lot("
+        "uuid,uuid,bigint,text,text,text,numeric,numeric,numeric,text,text,text,"
+        "text,text,timestamptz)"
+    )
+    op.execute(
+        "DROP TRIGGER trg_protect_strategy_funding_evidence "
+        "ON public.funding_adjustments"
+    )
+    op.execute("DROP FUNCTION public.protect_strategy_funding_evidence()")
+    op.execute(
+        "DROP TRIGGER trg_attach_spot_journal_source_evidence "
+        "ON public.accounting_journal_events"
+    )
+    op.execute("DROP FUNCTION public.attach_spot_journal_source_evidence()")
+    op.execute(
+        "DROP TRIGGER trg_validate_attribution_effective_topology "
+        "ON public.accounting_journal_events"
+    )
+    op.execute("DROP FUNCTION public.validate_attribution_effective_topology()")
+    op.execute(
+        "DROP TRIGGER trg_validate_accounting_reclassification "
+        "ON public.accounting_journal_events"
+    )
+    op.execute("DROP FUNCTION public.validate_accounting_reclassification()")
+    op.execute("DROP FUNCTION public.accounting_correction_root_is_effective(uuid)")
+    op.drop_constraint(
+        "ck_accounting_journal_reclassification_shape",
+        "accounting_journal_events", schema="public", type_="check",
+    )
+    op.drop_constraint(
+        "uq_accounting_journal_one_reclassification",
+        "accounting_journal_events", schema="public", type_="unique",
+    )
+    op.drop_constraint(
+        "fk_accounting_journal_reclassification_domain",
+        "accounting_journal_events", schema="public", type_="foreignkey",
+    )
+    op.drop_column(
+        "accounting_journal_events", "reclassifies_event_id", schema="public"
+    )
+    op.drop_constraint(
+        "fk_accounting_journal_source_evidence",
+        "accounting_journal_events", schema="public", type_="foreignkey",
+    )
+    op.drop_column(
+        "accounting_journal_events", "source_evidence_event_id", schema="public"
+    )
+    op.execute(
+        "REVOKE SELECT, INSERT, UPDATE ON TABLE public.funding_adjustments "
+        "FROM accounting_owner"
+    )
+    op.execute(
+        "REVOKE USAGE, SELECT ON SEQUENCE public.funding_adjustments_id_seq "
+        "FROM accounting_owner"
+    )
+    op.execute(
+        "REVOKE SELECT ON TABLE public.funding_adjustments FROM accounting_ingest"
+    )
+    op.execute(
+        "REVOKE INSERT, UPDATE ON TABLE public.funding_adjustments FROM strategy_user"
+    )
+    op.execute(
+        "GRANT SELECT, INSERT, UPDATE ON TABLE public.funding_adjustments "
+        "TO strategy_user"
+    )
+    op.drop_constraint(
+        "ck_funding_adjustments_exact_snapshot",
+        "funding_adjustments", schema="public", type_="check",
+    )
+    op.drop_index(
+        "uq_funding_adjustments_boundary_leg",
+        table_name="funding_adjustments", schema="public",
+    )
+    for column in (
+        "evidence_source", "margin_type", "expected_leg_count", "quantity_at_ns",
+        "signed_quantity",
+        "position_side",
+    ):
+        op.drop_column("funding_adjustments", column, schema="public")
+    op.alter_column(
+        "funding_adjustments", "pnl_change", schema="public",
+        existing_type=sa.Numeric(20, 8), nullable=False,
+    )
+    op.execute(
         "REVOKE ALL ON TABLE public.order_events FROM strategy_user"
     )
     op.execute(
@@ -1067,7 +2415,7 @@ $evidence_guard$;
     )
     op.execute("DROP FUNCTION public.read_strategy_capital_snapshot(text,text)")
     op.execute(
-        "REVOKE SELECT, INSERT ON TABLE public.order_events FROM accounting_owner"
+        "REVOKE SELECT, INSERT, UPDATE ON TABLE public.order_events FROM accounting_owner"
     )
     op.execute(
         "REVOKE USAGE, SELECT ON SEQUENCE public.order_events_id_seq "
