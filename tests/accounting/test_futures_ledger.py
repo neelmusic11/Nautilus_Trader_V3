@@ -168,6 +168,34 @@ def test_futures_projection_exactly_once_and_conflicting_identity_rejected():
         projection.apply(conflict)
 
 
+def test_canonical_decimal_text_ignores_scale_without_losing_value_or_sign():
+    compact = ledger.futures_income_journal_event(
+        _income("COMMISSION", "-0.01600531", "scaled")
+    )
+    database_scaled = replace(
+        compact,
+        amount=Decimal("-0.016005310000000000"),
+        postings=(replace(
+            compact.postings[0], amount=Decimal("-0.016005310000000000")
+        ),),
+    )
+
+    assert compact.canonical_bytes() == database_scaled.canonical_bytes()
+
+    incremental = ledger.LedgerProjection()
+    incremental.apply(compact)
+    rebuilt = ledger.LedgerProjection()
+    rebuilt.apply(database_scaled)
+    assert incremental.canonical_bytes() == rebuilt.canonical_bytes()
+
+    assert ledger._decimal_text(Decimal("123456789012345678.000000000000000001")) == (
+        "123456789012345678.000000000000000001"
+    )
+    assert ledger._decimal_text(Decimal("-1.2300")) == "-1.23"
+    assert ledger._decimal_text(Decimal("0E-18")) == "0"
+    assert ledger._decimal_text(Decimal("-0E-18")) == "0"
+
+
 def test_futures_wallet_and_margin_conservation_threshold():
     result = reconciliation.reconcile_futures(
         baseline_wallet=Decimal("100"),
