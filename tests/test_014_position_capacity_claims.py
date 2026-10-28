@@ -340,8 +340,32 @@ def test_revision_014_serializes_pool_instrument_ownership_and_audits_mutations(
         "reserve_strategy_position_claim",
     )
     _assert_pool_instrument_sha256_lock(reserve_function)
+    assert "active is true" in reserve_function
     assert "position_capacity" in compact
     assert "insert into public.events" in compact or "insert into events" in compact
     assert "revoke insert,update,delete" in compact
     assert "strategy_instrument_claims" in compact
     assert "grant select" in compact and "strategy_user" in compact
+
+
+def test_revision_014_uses_null_safe_cas_and_downgrade_preflight_locks() -> None:
+    source = _migration()
+    compact = _compact(source)
+    advance_function = _upgrade_function_definition(
+        source,
+        "advance_strategy_position_claim",
+    )
+    assert "lifecycle_state is distinct from p_expected_state" in advance_function
+    assert "p_expected_state is null" in advance_function
+    assert "p_next_state is null" in advance_function
+    downgrade = compact.split("def downgrade", 1)[1]
+    strategies_lock = downgrade.index("lock table public.strategies in share mode")
+    claims_lock = downgrade.index(
+        "lock table public.strategy_instrument_claims in share mode"
+    )
+    status_read = downgrade.index("lower(s.status)in('online','paused')")
+    lifecycle_read = downgrade.index(
+        "lifecycle_state not in('quarantined','flat_retained','released')"
+    )
+    assert strategies_lock < status_read
+    assert claims_lock < lifecycle_read

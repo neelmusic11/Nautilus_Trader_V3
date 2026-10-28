@@ -273,6 +273,31 @@ def _wait_for_advisory_locks(
     )
 
 
+def _wait_for_relation_lock(
+    name: str,
+    relation: str,
+    mode: str,
+    *,
+    granted: bool,
+) -> None:
+    deadline = time.monotonic() + 8
+    last = "0"
+    while time.monotonic() < deadline:
+        last = _scalar(
+            name,
+            "SELECT count(*)::text FROM pg_catalog.pg_locks AS lock "
+            f"WHERE lock.relation={_literal(relation)}::regclass "
+            f"AND lock.mode={_literal(mode)} "
+            f"AND lock.granted IS {'TRUE' if granted else 'FALSE'}",
+        )
+        if int(last) >= 1:
+            return
+        time.sleep(0.05)
+    raise AssertionError(
+        f"{relation} never had a {mode} lock with granted={granted}; last={last}"
+    )
+
+
 def _terminate_application(name: str, application_name: str) -> None:
     result = _sql(
         name,
@@ -679,12 +704,21 @@ def test_upgraded_catalog_has_exact_types_nullability_uniqueness_and_checks(
         for definition in check_definitions
         if "lifecycle_state" in definition and "active" in definition
     )
+    terminal_quantity_check = next(
+        definition
+        for definition in check_definitions
+        if "remaining_qty" in definition and "FLAT_RETAINED" in definition
+    )
     assert set(re.findall(r"'([A-Z]+)'", side_check)) == {
         "LONG", "SHORT", "BOTH", "SPOT",
     }
     assert set(re.findall(r"'([A-Z_]+)'", lifecycle_check)) == LIFECYCLE_STATES
     assert set(re.findall(r"'([A-Z_]+)'", active_check)) == {"RELEASED"}
     assert "active" in active_check and "<>" in active_check
+    assert set(re.findall(r"'([A-Z_]+)'", terminal_quantity_check)) == {
+        "FLAT_RETAINED", "RELEASED",
+    }
+    assert "remaining_qty" in terminal_quantity_check
 
 
 @pytest.mark.parametrize("pool_key", (None, "", "binance:demo:default:usdt_futures"))
@@ -768,6 +802,55 @@ def test_same_pool_and_side_conflicts_across_strategies(capacity_pg: str) -> Non
         "SELECT count(*) FROM public.strategy_instrument_claims "
         "WHERE instrument_id='SAMEPOOLUSDT-PERP.BINANCE'",
     ) == "1"
+
+
+def test_conflict_lookup_uses_active_partial_index_despite_released_history(
+    capacity_pg: str,
+) -> None:
+    instrument_id = "INDEXEDCONFLICTUSDT-PERP.BINANCE"
+    inserted = _sql(
+        capacity_pg,
+        """
+        INSERT INTO public.strategy_instrument_claims (
+            claim_id, request_id, strategy_id, instrument_id, pool_key,
+            account_type, venue, position_side, source, active,
+            cumulative_filled_qty, remaining_qty, lifecycle_state,
+            created_at, updated_at, terminal_at, lifecycle_reason
+        )
+        SELECT gen_random_uuid(), gen_random_uuid(), 'capacity-a',
+               'INDEXEDCONFLICTUSDT-PERP.BINANCE',
+               'binance:demo:capacity_primary:usdt_futures',
+               'futures', 'BINANCE', 'LONG', 'index-plan-history', FALSE,
+               1, 0, 'RELEASED',
+               clock_timestamp() - (series || ' seconds')::interval,
+               clock_timestamp(), clock_timestamp(), 'released history'
+          FROM generate_series(1, 2000) AS series
+        """,
+    )
+    assert inserted.returncode == 0, inserted.stdout + inserted.stderr
+    _reserve(
+        capacity_pg,
+        "capacity-a",
+        "20500000-0000-0000-0000-000000000001",
+        POOL,
+        instrument_id,
+        "LONG",
+    )
+    plan = "\n".join(
+        row[0]
+        for row in _rows(
+            capacity_pg,
+            "BEGIN; SET LOCAL enable_seqscan=off; "
+            "EXPLAIN (COSTS OFF) "
+            "SELECT c.* FROM public.strategy_instrument_claims AS c "
+            "WHERE c.active IS TRUE "
+            f"AND c.instrument_id={_literal(instrument_id)} "
+            f"AND (c.pool_key={_literal(POOL)} "
+            "OR c.pool_key LIKE 'binance:legacy:%') "
+            "ORDER BY c.created_at, c.claim_id LIMIT 1 FOR UPDATE; ROLLBACK",
+        )
+    )
+    assert "idx_strategy_instrument_claims_active_instrument" in plan, plan
 
 
 def test_opposite_futures_side_still_conflicts_across_strategies(
@@ -975,6 +1058,79 @@ def test_attach_validates_and_persists_both_submission_identities(
     assert len(_capacity_events(capacity_pg, request_id)) == len(events_before) + 1
 
 
+@pytest.mark.parametrize(
+    "downstream_state",
+    ("PARTIAL", "OPEN", "QUARANTINED", "RELEASED"),
+)
+def test_attach_exact_identity_retry_returns_current_downstream_state_without_event(
+    capacity_pg: str,
+    downstream_state: str,
+) -> None:
+    label = f"attach-retry-{downstream_state.lower()}"
+    request_id = _request_id(label)
+    client_order_id = f"client-{label}"
+    venue_order_id = f"venue-{label}"
+    _reserve(
+        capacity_pg,
+        "capacity-b",
+        request_id,
+        POOL,
+        f"{label.upper()}.BINANCE",
+        "LONG",
+    )
+    assert _attach(
+        capacity_pg,
+        "capacity-b",
+        request_id,
+        client_order_id,
+        venue_order_id,
+    ) == "SUBMITTED"
+    if downstream_state == "PARTIAL":
+        assert _advance(
+            capacity_pg, "capacity-b", request_id, "SUBMITTED", "PARTIAL",
+            "0.5", "0.5", "partial before retry",
+        ) == downstream_state
+    elif downstream_state == "OPEN":
+        assert _advance(
+            capacity_pg, "capacity-b", request_id, "SUBMITTED", "OPEN",
+            "1", "1", "open before retry",
+        ) == downstream_state
+    elif downstream_state == "QUARANTINED":
+        assert _quarantine(
+            capacity_pg, "capacity-b", request_id, "retry reconciliation",
+        ) == downstream_state
+    else:
+        assert _advance(
+            capacity_pg, "capacity-b", request_id, "SUBMITTED", "RELEASED",
+            "0", "0", "zero-fill release before retry",
+        ) == downstream_state
+
+    events_before = _capacity_events(capacity_pg, request_id)
+    assert _attach(
+        capacity_pg,
+        "capacity-b",
+        request_id,
+        client_order_id,
+        venue_order_id,
+    ) == downstream_state
+    assert _capacity_events(capacity_pg, request_id) == events_before
+
+    mismatched = _sql(
+        capacity_pg,
+        "SELECT public.attach_strategy_position_claim_submission("
+        f"'capacity-b', {_literal(request_id)}::uuid, "
+        f"{_literal(client_order_id + '-different')}, "
+        f"{_literal(venue_order_id)})",
+    )
+    _assert_semantic_error(mismatched, "immutable", "identity")
+    assert _capacity_events(capacity_pg, request_id) == events_before
+    assert _scalar(
+        capacity_pg,
+        "SELECT lifecycle_state FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == downstream_state
+
+
 def test_submission_and_partial_fill_preserve_exact_numeric_quantities(
     capacity_pg: str,
 ) -> None:
@@ -1021,6 +1177,224 @@ def test_submission_and_partial_fill_preserve_exact_numeric_quantities(
             "987654321",
         )
     ]
+
+
+def test_partial_same_state_multi_fill_is_monotonic_audited_and_idempotent(
+    capacity_pg: str,
+) -> None:
+    request_id = "31500000-0000-0000-0000-000000000001"
+    reserved = _reserve(
+        capacity_pg, "capacity-a", request_id, POOL,
+        "MULTIFILLUSDT-PERP.BINANCE", "LONG",
+    )
+    _attach(capacity_pg, "capacity-a", request_id, "multi-client", "multi-venue")
+    _advance(
+        capacity_pg, "capacity-a", request_id, "SUBMITTED", "PARTIAL",
+        "0.25", "0.75", "first partial",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+    assert _advance(
+        capacity_pg, "capacity-a", request_id, "PARTIAL", "PARTIAL",
+        "0.60", "0.40", "second partial",
+    ) == "PARTIAL"
+    events_after_progress = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_progress) == len(events_before) + 1
+    _assert_capacity_event(
+        events_after_progress[-1],
+        event_type=CAPACITY_EVENT_ADVANCE,
+        strategy_id="capacity-a",
+        instrument_id="MULTIFILLUSDT-PERP.BINANCE",
+        payload={
+            "claim_id": reserved.claim_id,
+            "request_id": request_id,
+            "from_state": "PARTIAL",
+            "to_state": "PARTIAL",
+            "cumulative_filled_qty": "0.60",
+            "remaining_qty": "0.40",
+            "reason": "second partial",
+        },
+    )
+    assert _rows(
+        capacity_pg,
+        "SELECT cumulative_filled_qty::text, remaining_qty::text "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == [("0.600000000000000000", "0.400000000000000000")]
+
+    assert _advance(
+        capacity_pg, "capacity-a", request_id, "PARTIAL", "PARTIAL",
+        "0.60", "0.40", "duplicate second partial",
+    ) == "PARTIAL"
+    assert _capacity_events(capacity_pg, request_id) == events_after_progress
+
+
+def test_partial_progress_rejects_stale_decrease_and_inconsistent_quantities(
+    capacity_pg: str,
+) -> None:
+    request_id = "31500000-0000-0000-0000-000000000002"
+    _reserve(
+        capacity_pg, "capacity-a", request_id, POOL,
+        "STALEFILLUSDT-PERP.BINANCE", "LONG",
+    )
+    _attach(capacity_pg, "capacity-a", request_id, "stale-client", "stale-venue")
+    _advance(
+        capacity_pg, "capacity-a", request_id, "SUBMITTED", "PARTIAL",
+        "0.50", "0.50", "current partial",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+    attempts = (
+        ("PARTIAL", "PARTIAL", "0.40", "0.60", "stale partial"),
+        ("PARTIAL", "PARTIAL", "0.60", "0.45", "inconsistent total"),
+        ("PARTIAL", "OPEN", "0.40", "0.50", "stale open"),
+    )
+    for expected_state, next_state, filled, remaining, reason in attempts:
+        result = _sql(
+            capacity_pg,
+            "SELECT public.advance_strategy_position_claim("
+            f"'capacity-a', {_literal(request_id)}::uuid, "
+            f"{_literal(expected_state)}, {_literal(next_state)}, "
+            f"{_literal(filled)}::numeric, {_literal(remaining)}::numeric, "
+            f"{_literal(reason)})",
+        )
+        _assert_semantic_error(result, "quantity", "decrease", "monotonic")
+
+    assert _rows(
+        capacity_pg,
+        "SELECT lifecycle_state, cumulative_filled_qty::text, remaining_qty::text "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == [("PARTIAL", "0.500000000000000000", "0.500000000000000000")]
+    assert _capacity_events(capacity_pg, request_id) == events_before
+
+
+def test_exit_pending_partial_exit_progress_is_audited_monotonic_and_idempotent(
+    capacity_pg: str,
+) -> None:
+    request_id = "31500000-0000-0000-0000-000000000003"
+    reserved = _reserve(
+        capacity_pg, "capacity-a", request_id, POOL,
+        "PARTIALEXITUSDT-PERP.BINANCE", "LONG",
+    )
+    _attach(capacity_pg, "capacity-a", request_id, "exit-client", "exit-venue")
+    _advance(
+        capacity_pg, "capacity-a", request_id, "SUBMITTED", "OPEN",
+        "1", "1", "entry open",
+    )
+    _advance(
+        capacity_pg, "capacity-a", request_id, "OPEN", "EXIT_PENDING",
+        "1", "1", "exit submitted",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+    assert _advance(
+        capacity_pg, "capacity-a", request_id, "EXIT_PENDING", "EXIT_PENDING",
+        "1", "0.40", "partial exit",
+    ) == "EXIT_PENDING"
+    events_after_progress = _capacity_events(capacity_pg, request_id)
+    assert len(events_after_progress) == len(events_before) + 1
+    _assert_capacity_event(
+        events_after_progress[-1],
+        event_type=CAPACITY_EVENT_ADVANCE,
+        strategy_id="capacity-a",
+        instrument_id="PARTIALEXITUSDT-PERP.BINANCE",
+        payload={
+            "claim_id": reserved.claim_id,
+            "request_id": request_id,
+            "from_state": "EXIT_PENDING",
+            "to_state": "EXIT_PENDING",
+            "cumulative_filled_qty": "1",
+            "remaining_qty": "0.40",
+            "reason": "partial exit",
+        },
+    )
+    assert _advance(
+        capacity_pg, "capacity-a", request_id, "EXIT_PENDING", "EXIT_PENDING",
+        "1", "0.40", "duplicate partial exit",
+    ) == "EXIT_PENDING"
+    assert _capacity_events(capacity_pg, request_id) == events_after_progress
+
+    for filled, remaining, reason in (
+        ("1.10", "0.30", "exit changed entry fill"),
+        ("1", "0.50", "stale exit remainder"),
+    ):
+        result = _sql(
+            capacity_pg,
+            "SELECT public.advance_strategy_position_claim("
+            f"'capacity-a', {_literal(request_id)}::uuid, "
+            "'EXIT_PENDING', 'EXIT_PENDING', "
+            f"{_literal(filled)}::numeric, {_literal(remaining)}::numeric, "
+            f"{_literal(reason)})",
+        )
+        _assert_semantic_error(result, "quantity", "exit", "monotonic")
+    assert _capacity_events(capacity_pg, request_id) == events_after_progress
+
+
+def test_terminal_states_require_zero_remaining_quantity(capacity_pg: str) -> None:
+    strategy_id, request_id, _ = _build_lifecycle_state(
+        capacity_pg,
+        "EXIT_PENDING",
+        label="terminal-remaining",
+    )
+    nonflat = _sql(
+        capacity_pg,
+        "SELECT public.advance_strategy_position_claim("
+        f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+        "'EXIT_PENDING', 'FLAT_RETAINED', 1::numeric, 0.1::numeric, "
+        "'not actually flat')",
+    )
+    _assert_semantic_error(nonflat, "remaining", "zero", "flat")
+    assert _advance(
+        capacity_pg, strategy_id, request_id, "EXIT_PENDING", "FLAT_RETAINED",
+        "1", "0", "confirmed flat",
+    ) == "FLAT_RETAINED"
+
+    nonterminal = _sql(
+        capacity_pg,
+        "SELECT public.advance_strategy_position_claim("
+        f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+        "'FLAT_RETAINED', 'RELEASED', 1::numeric, 0.1::numeric, "
+        "'invalid retained release')",
+    )
+    _assert_semantic_error(nonterminal, "remaining", "zero", "released")
+    assert _advance(
+        capacity_pg, strategy_id, request_id, "FLAT_RETAINED", "RELEASED",
+        "1", "0", "maintenance release",
+    ) == "RELEASED"
+
+
+@pytest.mark.parametrize(
+    ("expected_state", "next_state"),
+    (("NULL", "'RELEASED'"), ("'RESERVED'", "NULL")),
+)
+def test_advance_rejects_null_expected_and_next_states_explicitly(
+    capacity_pg: str,
+    expected_state: str,
+    next_state: str,
+) -> None:
+    suffix = "expected" if expected_state == "NULL" else "next"
+    request_id = _request_id(f"null-{suffix}-state")
+    _reserve(
+        capacity_pg,
+        "capacity-b",
+        request_id,
+        POOL,
+        f"NULL-{suffix.upper()}-STATE.BINANCE",
+        "LONG",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+    result = _sql(
+        capacity_pg,
+        "SELECT public.advance_strategy_position_claim("
+        f"'capacity-b', {_literal(request_id)}::uuid, "
+        f"{expected_state}, {next_state}, 0::numeric, 0::numeric, "
+        "'null state must reject')",
+    )
+    _assert_semantic_error(result, "state", "required")
+    assert _scalar(
+        capacity_pg,
+        "SELECT lifecycle_state FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == "RESERVED"
+    assert _capacity_events(capacity_pg, request_id) == events_before
 
 
 @pytest.mark.parametrize(
@@ -1145,7 +1519,8 @@ def test_every_undeclared_lifecycle_regression_is_rejected(
             capacity_pg,
             "SELECT public.attach_strategy_position_claim_submission("
             f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
-            f"{_literal(f'client-{label}')}, {_literal(f'venue-{label}')})",
+            f"{_literal(f'client-{label}-mismatch')}, "
+            f"{_literal(f'venue-{label}')})",
         )
     elif target_state == "QUARANTINED":
         result = _sql(
@@ -1168,7 +1543,7 @@ def test_every_undeclared_lifecycle_regression_is_rejected(
             f"{_literal(filled)}::numeric, {_literal(remaining)}::numeric, "
             f"{_literal(f'forbidden transition {current_state}->{target_state}')})",
         )
-    _assert_semantic_error(result, "transition", "released")
+    _assert_semantic_error(result, "transition", "released", "immutable")
     assert _scalar(
         capacity_pg,
         "SELECT lifecycle_state FROM public.strategy_instrument_claims "
@@ -1803,6 +2178,111 @@ def test_functions_are_owned_pinned_security_definers(capacity_pg: str) -> None:
         )
         for row in rows
     )
+
+
+@pytest.mark.parametrize("writer_kind", ("status", "reservation"))
+def test_downgrade_preflight_locks_before_reading_concurrent_writes(
+    capacity_pg: str,
+    writer_kind: str,
+) -> None:
+    gate_key = {
+        "status": 9_223_372_036_854_770_020,
+        "reservation": 9_223_372_036_854_770_021,
+    }[writer_kind]
+    gate_app = f"downgrade-gate-{writer_kind}"
+    writer_app = f"downgrade-writer-{writer_kind}"
+    request_id = "39000000-0000-0000-0000-000000000001"
+    relation = "public.strategies"
+    writer_sql = "UPDATE public.strategies SET status='paused' WHERE id='capacity-c'"
+    granted_before_wait = 0
+    if writer_kind == "reservation":
+        relation = "public.strategy_instrument_claims"
+        writer_sql = _reserve_sql(
+            "capacity-c",
+            request_id,
+            POOL,
+            "DOWNGRADERACEUSDT-PERP.BINANCE",
+            "LONG",
+        )
+        granted_before_wait = 1
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        gate = executor.submit(
+            _sql,
+            capacity_pg,
+            f"SELECT pg_advisory_lock({gate_key}); SELECT pg_sleep(30)",
+            timeout=40,
+            application_name=gate_app,
+        )
+        writer = None
+        downgrade = None
+        try:
+            _wait_for_advisory_locks(
+                capacity_pg, gate_app, granted=1, waiting=0,
+            )
+            writer = executor.submit(
+                _sql,
+                capacity_pg,
+                f"BEGIN; {writer_sql}; "
+                f"SELECT pg_advisory_xact_lock({gate_key}); COMMIT",
+                timeout=40,
+                application_name=writer_app,
+            )
+            _wait_for_advisory_locks(
+                capacity_pg,
+                writer_app,
+                granted=granted_before_wait,
+                waiting=1,
+            )
+            downgrade = executor.submit(
+                _alembic_downgrade,
+                capacity_pg,
+                "013_accounting_transfer_type",
+            )
+            _wait_for_relation_lock(
+                capacity_pg,
+                relation,
+                "ShareLock",
+                granted=False,
+            )
+            assert not downgrade.done(), "downgrade did not wait for preflight lock"
+
+            _terminate_application(capacity_pg, gate_app)
+            written = writer.result(timeout=8)
+            assert written.returncode == 0, written.stdout + written.stderr
+            refused = downgrade.result(timeout=20)
+            assert refused.returncode != 0
+            assert "refusing migration 014" in _error_text(refused)
+            assert _scalar(
+                capacity_pg,
+                "SELECT version_num FROM public.alembic_version",
+            ) == "014_position_capacity_claims"
+        finally:
+            for application_name in (gate_app, writer_app):
+                _terminate_application(capacity_pg, application_name)
+            gate.result(timeout=8)
+            if writer is not None and not writer.done():
+                writer.result(timeout=8)
+            if downgrade is not None and not downgrade.done():
+                downgrade.result(timeout=20)
+
+    if writer_kind == "status":
+        reset = _sql(
+            capacity_pg,
+            "UPDATE public.strategies SET status='offline' WHERE id='capacity-c'",
+        )
+        assert reset.returncode == 0, reset.stdout + reset.stderr
+    else:
+        assert _advance(
+            capacity_pg,
+            "capacity-c",
+            request_id,
+            "RESERVED",
+            "RELEASED",
+            "0",
+            "0",
+            "downgrade race cleanup",
+        ) == "RELEASED"
 
 
 def test_downgrade_refusal_is_pre_ddl_and_atomic(capacity_pg: str) -> None:

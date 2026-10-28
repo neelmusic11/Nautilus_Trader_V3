@@ -261,6 +261,12 @@ UPDATE public.strategy_instrument_claims
         "(lifecycle_state = 'RELEASED') = (terminal_at IS NOT NULL)",
         schema="public",
     )
+    op.create_check_constraint(
+        "ck_strategy_instrument_claims_terminal_quantity",
+        "strategy_instrument_claims",
+        "lifecycle_state NOT IN ('FLAT_RETAINED','RELEASED') OR remaining_qty = 0",
+        schema="public",
+    )
 
     op.execute(r"""
 CREATE OR REPLACE FUNCTION public.reserve_strategy_position_claim(
@@ -352,7 +358,7 @@ BEGIN
 
     SELECT c.* INTO v_existing
       FROM public.strategy_instrument_claims AS c
-     WHERE c.lifecycle_state <> 'RELEASED'
+     WHERE c.active IS TRUE
        AND c.instrument_id = p_instrument_id
        AND (c.pool_key = p_pool_key OR c.pool_key LIKE 'binance:legacy:%')
      ORDER BY c.created_at, c.claim_id
@@ -458,10 +464,13 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'position claim request does not exist' USING ERRCODE = 'P0002';
     END IF;
-    IF v_claim.lifecycle_state = 'SUBMITTED'
-       AND v_claim.client_order_id = p_client_order_id
-       AND v_claim.venue_order_id = p_venue_order_id THEN
-        RETURN v_claim.lifecycle_state;
+    IF v_claim.client_order_id IS NOT NULL OR v_claim.venue_order_id IS NOT NULL THEN
+        IF v_claim.client_order_id IS NOT DISTINCT FROM p_client_order_id
+           AND v_claim.venue_order_id IS NOT DISTINCT FROM p_venue_order_id THEN
+            RETURN v_claim.lifecycle_state;
+        END IF;
+        RAISE EXCEPTION 'submission client and venue order identity is immutable'
+            USING ERRCODE = '23505';
     END IF;
     IF v_claim.lifecycle_state <> 'RESERVED' THEN
         RAISE EXCEPTION 'illegal lifecycle transition % -> SUBMITTED', v_claim.lifecycle_state
@@ -517,6 +526,10 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM public.strategies AS s WHERE s.id = p_strategy_id) THEN
         RAISE EXCEPTION 'strategy % does not exist', p_strategy_id USING ERRCODE = '23503';
     END IF;
+    IF p_expected_state IS NULL OR p_next_state IS NULL THEN
+        RAISE EXCEPTION 'expected and next lifecycle state are required'
+            USING ERRCODE = '22023';
+    END IF;
     IF p_cumulative_filled_qty IS NULL OR p_remaining_qty IS NULL
        OR p_cumulative_filled_qty < 0 OR p_remaining_qty < 0
        OR p_cumulative_filled_qty IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
@@ -535,32 +548,60 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'position claim request does not exist' USING ERRCODE = 'P0002';
     END IF;
-    IF v_claim.lifecycle_state <> p_expected_state THEN
+    IF v_claim.lifecycle_state IS DISTINCT FROM p_expected_state THEN
         RAISE EXCEPTION 'stale lifecycle transition expected %, found %',
             p_expected_state, v_claim.lifecycle_state USING ERRCODE = '40001';
     END IF;
     IF p_next_state = v_claim.lifecycle_state THEN
-        IF v_claim.cumulative_filled_qty = p_cumulative_filled_qty
-           AND v_claim.remaining_qty = p_remaining_qty THEN
+        IF v_claim.cumulative_filled_qty IS NOT DISTINCT FROM p_cumulative_filled_qty
+           AND v_claim.remaining_qty IS NOT DISTINCT FROM p_remaining_qty THEN
             RETURN v_claim.lifecycle_state;
         END IF;
-        RAISE EXCEPTION 'same-state lifecycle callback changed exact quantities'
+    END IF;
+    IF p_next_state = v_claim.lifecycle_state THEN
+        IF v_claim.lifecycle_state = 'PARTIAL' THEN
+            IF p_cumulative_filled_qty <= v_claim.cumulative_filled_qty
+               OR p_remaining_qty >= v_claim.remaining_qty
+               OR p_cumulative_filled_qty + p_remaining_qty
+                  <> v_claim.cumulative_filled_qty + v_claim.remaining_qty THEN
+                RAISE EXCEPTION
+                    'PARTIAL quantity progression must monotonically increase fill, decrease remaining, and preserve total'
+                    USING ERRCODE = '23514';
+            END IF;
+        ELSIF v_claim.lifecycle_state = 'EXIT_PENDING' THEN
+            IF p_cumulative_filled_qty IS DISTINCT FROM v_claim.cumulative_filled_qty
+               OR p_remaining_qty >= v_claim.remaining_qty THEN
+                RAISE EXCEPTION
+                    'EXIT_PENDING quantity progression must preserve entry fill and monotonically decrease remaining'
+                    USING ERRCODE = '23514';
+            END IF;
+        ELSE
+            RAISE EXCEPTION 'same-state quantity progression is invalid for %',
+                v_claim.lifecycle_state USING ERRCODE = '23514';
+        END IF;
+    ELSE
+        v_allowed := CASE v_claim.lifecycle_state
+            WHEN 'QUARANTINED' THEN p_next_state IN ('OPEN','FLAT_RETAINED','RELEASED')
+            WHEN 'RESERVED' THEN p_next_state IN ('QUARANTINED','RELEASED')
+            WHEN 'SUBMITTED' THEN p_next_state IN ('PARTIAL','OPEN','QUARANTINED','RELEASED')
+            WHEN 'PARTIAL' THEN p_next_state IN ('OPEN','EXIT_PENDING','QUARANTINED')
+            WHEN 'OPEN' THEN p_next_state IN ('EXIT_PENDING','QUARANTINED')
+            WHEN 'EXIT_PENDING' THEN p_next_state IN ('OPEN','FLAT_RETAINED','QUARANTINED')
+            WHEN 'FLAT_RETAINED' THEN p_next_state IN ('RELEASED','QUARANTINED')
+            ELSE FALSE
+        END;
+        IF NOT v_allowed THEN
+            RAISE EXCEPTION 'illegal lifecycle transition % -> %',
+                v_claim.lifecycle_state, p_next_state USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    IF p_cumulative_filled_qty < v_claim.cumulative_filled_qty THEN
+        RAISE EXCEPTION 'cumulative filled quantity cannot decrease'
             USING ERRCODE = '23514';
     END IF;
-
-    v_allowed := CASE v_claim.lifecycle_state
-        WHEN 'QUARANTINED' THEN p_next_state IN ('OPEN','FLAT_RETAINED','RELEASED')
-        WHEN 'RESERVED' THEN p_next_state IN ('QUARANTINED','RELEASED')
-        WHEN 'SUBMITTED' THEN p_next_state IN ('PARTIAL','OPEN','QUARANTINED','RELEASED')
-        WHEN 'PARTIAL' THEN p_next_state IN ('OPEN','EXIT_PENDING','QUARANTINED')
-        WHEN 'OPEN' THEN p_next_state IN ('EXIT_PENDING','QUARANTINED')
-        WHEN 'EXIT_PENDING' THEN p_next_state IN ('OPEN','FLAT_RETAINED','QUARANTINED')
-        WHEN 'FLAT_RETAINED' THEN p_next_state IN ('RELEASED','QUARANTINED')
-        ELSE FALSE
-    END;
-    IF NOT v_allowed THEN
-        RAISE EXCEPTION 'illegal lifecycle transition % -> %',
-            v_claim.lifecycle_state, p_next_state USING ERRCODE = '23514';
+    IF p_next_state IN ('FLAT_RETAINED','RELEASED') AND p_remaining_qty <> 0 THEN
+        RAISE EXCEPTION 'FLAT_RETAINED and RELEASED require zero remaining quantity'
+            USING ERRCODE = '23514';
     END IF;
     IF v_claim.lifecycle_state IN ('RESERVED','SUBMITTED')
        AND p_next_state = 'RELEASED'
@@ -720,6 +761,9 @@ def downgrade() -> None:
     op.execute("""
 DO $preflight$
 BEGIN
+    LOCK TABLE public.strategies IN SHARE MODE;
+    LOCK TABLE public.strategy_instrument_claims IN SHARE MODE;
+
     IF EXISTS (
         SELECT 1 FROM public.strategies AS s
          WHERE lower(s.status) IN ('online', 'paused')
@@ -759,6 +803,12 @@ $preflight$;
     for signature in reversed(_SIGNATURES):
         op.execute(f"DROP FUNCTION public.{signature}")
 
+    op.drop_constraint(
+        "ck_strategy_instrument_claims_terminal_quantity",
+        "strategy_instrument_claims",
+        type_="check",
+        schema="public",
+    )
     op.drop_constraint(
         "ck_strategy_instrument_claims_terminal_timestamp",
         "strategy_instrument_claims",
