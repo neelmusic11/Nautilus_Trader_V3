@@ -550,7 +550,7 @@ BEGIN
 
     v_allowed := CASE v_claim.lifecycle_state
         WHEN 'QUARANTINED' THEN p_next_state IN ('OPEN','FLAT_RETAINED','RELEASED')
-        WHEN 'RESERVED' THEN p_next_state IN ('SUBMITTED','QUARANTINED','RELEASED')
+        WHEN 'RESERVED' THEN p_next_state IN ('QUARANTINED','RELEASED')
         WHEN 'SUBMITTED' THEN p_next_state IN ('PARTIAL','OPEN','QUARANTINED','RELEASED')
         WHEN 'PARTIAL' THEN p_next_state IN ('OPEN','EXIT_PENDING','QUARANTINED')
         WHEN 'OPEN' THEN p_next_state IN ('EXIT_PENDING','QUARANTINED')

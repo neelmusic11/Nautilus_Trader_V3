@@ -893,6 +893,88 @@ def test_request_idempotency_returns_one_stable_claim_and_one_reserve_event(
     )
 
 
+def test_advance_cannot_bypass_submission_identity_attachment(
+    capacity_pg: str,
+) -> None:
+    request_id = "30500000-0000-0000-0000-000000000001"
+    _reserve(
+        capacity_pg,
+        "capacity-a",
+        request_id,
+        POOL,
+        "ATTACHBOUNDARYUSDT-PERP.BINANCE",
+        "LONG",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+    result = _sql(
+        capacity_pg,
+        "SELECT public.advance_strategy_position_claim("
+        f"'capacity-a', {_literal(request_id)}::uuid, "
+        "'RESERVED', 'SUBMITTED', 0::numeric, 0::numeric, "
+        "'invalid submission bypass')",
+    )
+    _assert_semantic_error(result, "transition", "submission")
+    assert _rows(
+        capacity_pg,
+        "SELECT lifecycle_state, client_order_id, venue_order_id "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == [("RESERVED", "__NULL__", "__NULL__")]
+    assert _capacity_events(capacity_pg, request_id) == events_before
+
+
+def test_attach_validates_and_persists_both_submission_identities(
+    capacity_pg: str,
+) -> None:
+    request_id = "30500000-0000-0000-0000-000000000002"
+    _reserve(
+        capacity_pg,
+        "capacity-a",
+        request_id,
+        POOL,
+        "ATTACHIDENTITYUSDT-PERP.BINANCE",
+        "LONG",
+    )
+    events_before = _capacity_events(capacity_pg, request_id)
+
+    for client_order_id, venue_order_id in (
+        ("NULL", "'venue-order-1'"),
+        ("''", "'venue-order-1'"),
+        ("'client-order-1'", "NULL"),
+        ("'client-order-1'", "''"),
+    ):
+        result = _sql(
+            capacity_pg,
+            "SELECT public.attach_strategy_position_claim_submission("
+            f"'capacity-a', {_literal(request_id)}::uuid, "
+            f"{client_order_id}, {venue_order_id})",
+        )
+        _assert_semantic_error(result, "required", "order id")
+
+    assert _rows(
+        capacity_pg,
+        "SELECT lifecycle_state, client_order_id, venue_order_id "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == [("RESERVED", "__NULL__", "__NULL__")]
+    assert _capacity_events(capacity_pg, request_id) == events_before
+
+    assert _attach(
+        capacity_pg,
+        "capacity-a",
+        request_id,
+        "client-order-1",
+        "venue-order-1",
+    ) == "SUBMITTED"
+    assert _rows(
+        capacity_pg,
+        "SELECT lifecycle_state, client_order_id, venue_order_id "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == [("SUBMITTED", "client-order-1", "venue-order-1")]
+    assert len(_capacity_events(capacity_pg, request_id)) == len(events_before) + 1
+
+
 def test_submission_and_partial_fill_preserve_exact_numeric_quantities(
     capacity_pg: str,
 ) -> None:

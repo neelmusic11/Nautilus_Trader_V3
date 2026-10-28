@@ -354,13 +354,8 @@ _P2_05_TIMESTAMPTZ_COLS = {
 #     v_audit_log is a view over it. (command_log.created_ts/sent_ts carve-outs were
 #     removed with T-P2-09 — migration 008 drops the whole table, so those float
 #     columns no longer exist to be flagged.)
-#   nui_commands identity-repair verification deadlines — init/58 deliberately
-#     stores executor lease/retry instants as epoch seconds alongside the existing
-#     float-epoch nui_commands lifecycle contract.
 _P2_05_FLOAT_EPOCH_CARVEOUTS = {
     "nui_audit_log.ts",
-    "nui_commands.identity_repair_verification_lease_expires_ts",
-    "nui_commands.identity_repair_verification_next_attempt_ts",
     "v_audit_log.ts",
     "v_audit_log.amended_at",
 }
