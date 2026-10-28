@@ -11,8 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
 import json
+import re
 import threading
 import time
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
@@ -28,6 +30,44 @@ POOL = "binance:demo:capacity_primary:usdt_futures"
 SECOND_NAMESPACE_POOL = "binance:demo:capacity_secondary:usdt_futures"
 LIVE_POOL = "binance:live:capacity_primary:usdt_futures"
 SPOT_POOL = "binance:demo:capacity_primary:spot"
+LIFECYCLE_STATES = {
+    "QUARANTINED",
+    "RESERVED",
+    "SUBMITTED",
+    "PARTIAL",
+    "OPEN",
+    "EXIT_PENDING",
+    "FLAT_RETAINED",
+    "RELEASED",
+}
+ALLOWED_TRANSITIONS = {
+    ("QUARANTINED", "OPEN"),
+    ("QUARANTINED", "FLAT_RETAINED"),
+    ("QUARANTINED", "RELEASED"),
+    ("RESERVED", "SUBMITTED"),
+    ("RESERVED", "QUARANTINED"),
+    ("RESERVED", "RELEASED"),
+    ("SUBMITTED", "PARTIAL"),
+    ("SUBMITTED", "OPEN"),
+    ("SUBMITTED", "QUARANTINED"),
+    ("SUBMITTED", "RELEASED"),
+    ("PARTIAL", "OPEN"),
+    ("PARTIAL", "EXIT_PENDING"),
+    ("PARTIAL", "QUARANTINED"),
+    ("OPEN", "EXIT_PENDING"),
+    ("OPEN", "QUARANTINED"),
+    ("EXIT_PENDING", "OPEN"),
+    ("EXIT_PENDING", "FLAT_RETAINED"),
+    ("EXIT_PENDING", "QUARANTINED"),
+    ("FLAT_RETAINED", "RELEASED"),
+    ("FLAT_RETAINED", "QUARANTINED"),
+}
+FORBIDDEN_TRANSITIONS = sorted(
+    (current, target)
+    for current in LIFECYCLE_STATES
+    for target in LIFECYCLE_STATES
+    if current != target and (current, target) not in ALLOWED_TRANSITIONS
+)
 
 
 @dataclass(frozen=True)
@@ -199,6 +239,20 @@ def _advance(
     )
 
 
+def _quarantine(
+    name: str,
+    strategy_id: str,
+    request_id: str,
+    reason: str = "test reconciliation quarantine",
+) -> str:
+    return _scalar(
+        name,
+        "SELECT public.quarantine_strategy_position_claim("
+        f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+        f"{_literal(reason)})::text",
+    )
+
+
 def _read_claims(name: str, strategy_id: str, pool_key: str, *, role: str | None = None):
     prefix = f"SET ROLE {role}; " if role else ""
     rows = _rows(
@@ -209,6 +263,84 @@ def _read_claims(name: str, strategy_id: str, pool_key: str, *, role: str | None
         f"{_literal(strategy_id)}, {_literal(pool_key)}) AS claim",
     )
     return [json.loads(row[0]) for row in rows]
+
+
+def _request_id(label: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"position-capacity-transition:{label}"))
+
+
+def _build_lifecycle_state(
+    name: str,
+    state: str,
+    *,
+    label: str,
+) -> tuple[str, str, str]:
+    strategy_id = "capacity-c"
+    request_id = _request_id(label)
+    instrument_id = f"TRANSITION-{label.upper()}.BINANCE"
+    _reserve(name, strategy_id, request_id, POOL, instrument_id, "LONG")
+    if state == "RESERVED":
+        return strategy_id, request_id, instrument_id
+    if state == "QUARANTINED":
+        assert _quarantine(name, strategy_id, request_id) == "QUARANTINED"
+        return strategy_id, request_id, instrument_id
+    if state == "RELEASED":
+        assert _advance(
+            name, strategy_id, request_id, "RESERVED", "RELEASED", "0", "0",
+            "state fixture release",
+        ) == "RELEASED"
+        return strategy_id, request_id, instrument_id
+
+    assert _attach(
+        name,
+        strategy_id,
+        request_id,
+        f"client-{label}",
+        f"venue-{label}",
+    ) == "SUBMITTED"
+    if state == "SUBMITTED":
+        return strategy_id, request_id, instrument_id
+    if state == "PARTIAL":
+        assert _advance(
+            name, strategy_id, request_id, "SUBMITTED", "PARTIAL", "0.5", "0.5",
+            "state fixture partial",
+        ) == "PARTIAL"
+        return strategy_id, request_id, instrument_id
+
+    assert _advance(
+        name, strategy_id, request_id, "SUBMITTED", "OPEN", "1", "1",
+        "state fixture open",
+    ) == "OPEN"
+    if state == "OPEN":
+        return strategy_id, request_id, instrument_id
+    assert _advance(
+        name, strategy_id, request_id, "OPEN", "EXIT_PENDING", "1", "1",
+        "state fixture exit",
+    ) == "EXIT_PENDING"
+    if state == "EXIT_PENDING":
+        return strategy_id, request_id, instrument_id
+    assert state == "FLAT_RETAINED"
+    assert _advance(
+        name, strategy_id, request_id, "EXIT_PENDING", "FLAT_RETAINED", "1", "0",
+        "state fixture flat",
+    ) == "FLAT_RETAINED"
+    return strategy_id, request_id, instrument_id
+
+
+def _transition_quantities(name: str, request_id: str, target: str) -> tuple[str, str]:
+    current_filled, current_remaining = _rows(
+        name,
+        "SELECT cumulative_filled_qty::text, remaining_qty::text "
+        "FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    )[0]
+    if target == "PARTIAL":
+        return "0.5", "0.5"
+    if target in {"OPEN", "EXIT_PENDING"}:
+        return str(max(Decimal(current_filled), Decimal("1"))), "1"
+    if target in {"FLAT_RETAINED", "RELEASED"}:
+        return current_filled, "0"
+    return current_filled, current_remaining
 
 
 @pytest.fixture(scope="module")
@@ -295,6 +427,109 @@ def test_upgrade_reaches_014_and_preserves_and_quarantines_legacy_rows(
             """,
         )
     ) == 3
+
+
+def test_upgraded_catalog_has_exact_types_nullability_uniqueness_and_checks(
+    capacity_pg: str,
+) -> None:
+    columns = _rows(
+        capacity_pg,
+        """
+        SELECT column_name, data_type, udt_name, is_nullable,
+               COALESCE(numeric_precision::text, ''),
+               COALESCE(numeric_scale::text, '')
+          FROM information_schema.columns
+         WHERE table_schema='public'
+           AND table_name='strategy_instrument_claims'
+           AND column_name IN (
+             'claim_id', 'request_id', 'pool_key', 'position_side',
+             'venue_position_id', 'client_order_id', 'venue_order_id',
+             'cumulative_filled_qty', 'remaining_qty', 'lifecycle_state',
+             'created_at', 'updated_at', 'terminal_at'
+           )
+         ORDER BY column_name
+        """,
+    )
+    actual = {row[0]: row[1:] for row in columns}
+    assert actual == {
+        "claim_id": ("uuid", "uuid", "NO", "", ""),
+        "client_order_id": ("text", "text", "YES", "", ""),
+        "created_at": (
+            "timestamp with time zone", "timestamptz", "NO", "", "",
+        ),
+        "cumulative_filled_qty": ("numeric", "numeric", "NO", "38", "18"),
+        "lifecycle_state": ("text", "text", "NO", "", ""),
+        "pool_key": ("text", "text", "NO", "", ""),
+        "position_side": ("text", "text", "NO", "", ""),
+        "remaining_qty": ("numeric", "numeric", "NO", "38", "18"),
+        "request_id": ("uuid", "uuid", "NO", "", ""),
+        "terminal_at": (
+            "timestamp with time zone", "timestamptz", "YES", "", "",
+        ),
+        "updated_at": (
+            "timestamp with time zone", "timestamptz", "NO", "", "",
+        ),
+        "venue_order_id": ("text", "text", "YES", "", ""),
+        "venue_position_id": ("text", "text", "YES", "", ""),
+    }
+
+    unique_keys = set(
+        _rows(
+            capacity_pg,
+            """
+            SELECT index_row.indisprimary::text,
+                   string_agg(attribute.attname, ',' ORDER BY key.ordinality)
+              FROM pg_catalog.pg_index AS index_row
+              CROSS JOIN LATERAL unnest(index_row.indkey)
+                WITH ORDINALITY AS key(attnum, ordinality)
+              JOIN pg_catalog.pg_attribute AS attribute
+                ON attribute.attrelid=index_row.indrelid
+               AND attribute.attnum=key.attnum
+             WHERE index_row.indrelid=
+                   'public.strategy_instrument_claims'::regclass
+               AND index_row.indisunique
+             GROUP BY index_row.indexrelid, index_row.indisprimary
+            """,
+        )
+    )
+    assert ("true", "claim_id") in unique_keys
+    assert (
+        ("false", "request_id") in unique_keys
+        or ("false", "strategy_id,request_id") in unique_keys
+    )
+
+    check_definitions = [
+        row[0]
+        for row in _rows(
+            capacity_pg,
+            """
+            SELECT pg_catalog.pg_get_constraintdef(constraint_row.oid)
+              FROM pg_catalog.pg_constraint AS constraint_row
+             WHERE constraint_row.conrelid=
+                   'public.strategy_instrument_claims'::regclass
+               AND constraint_row.contype='c'
+            """,
+        )
+    ]
+    side_check = next(
+        definition for definition in check_definitions if "position_side" in definition
+    )
+    lifecycle_check = next(
+        definition
+        for definition in check_definitions
+        if "lifecycle_state" in definition and "active" not in definition
+    )
+    active_check = next(
+        definition
+        for definition in check_definitions
+        if "lifecycle_state" in definition and "active" in definition
+    )
+    assert set(re.findall(r"'([A-Z]+)'", side_check)) == {
+        "LONG", "SHORT", "BOTH", "SPOT",
+    }
+    assert set(re.findall(r"'([A-Z_]+)'", lifecycle_check)) == LIFECYCLE_STATES
+    assert set(re.findall(r"'([A-Z_]+)'", active_check)) == {"RELEASED"}
+    assert "active" in active_check and "<>" in active_check
 
 
 @pytest.mark.parametrize("pool_key", (None, "", "binance:demo:default:usdt_futures"))
@@ -537,49 +772,119 @@ def test_submission_and_partial_fill_preserve_exact_numeric_quantities(
     ]
 
 
-def test_lifecycle_allows_only_declared_forward_or_reconciliation_transitions(
+@pytest.mark.parametrize(
+    ("current_state", "target_state"),
+    sorted(ALLOWED_TRANSITIONS),
+    ids=lambda state: state.lower(),
+)
+def test_every_declared_lifecycle_transition_is_accepted(
     capacity_pg: str,
+    current_state: str,
+    target_state: str,
 ) -> None:
-    request_id = "32000000-0000-0000-0000-000000000001"
-    _reserve(
+    label = f"allowed-{current_state}-to-{target_state}"
+    strategy_id, request_id, _ = _build_lifecycle_state(
         capacity_pg,
-        "capacity-a",
-        request_id,
-        POOL,
-        "MONOTONICUSDT-PERP.BINANCE",
-        "LONG",
+        current_state,
+        label=label,
     )
-    assert _attach(
-        capacity_pg,
-        "capacity-a",
-        request_id,
-        "capacity-client-2",
-        "987654322",
-    ) == "SUBMITTED"
-    assert _advance(
-        capacity_pg,
-        "capacity-a",
-        request_id,
-        "SUBMITTED",
-        "OPEN",
-        "1.000000000000000000",
-        "1.000000000000000000",
-        "filled",
-    ) == "OPEN"
-
-    backwards = _sql(
-        capacity_pg,
-        "SELECT public.advance_strategy_position_claim("
-        f"'capacity-a', {_literal(request_id)}::uuid, 'OPEN', 'SUBMITTED', "
-        "1, 1, 'late submitted event')",
-    )
-    assert backwards.returncode != 0
-    assert "transition" in (backwards.stdout + backwards.stderr).lower()
+    if target_state == "SUBMITTED":
+        resulting_state = _attach(
+            capacity_pg,
+            strategy_id,
+            request_id,
+            f"client-{label}",
+            f"venue-{label}",
+        )
+    elif target_state == "QUARANTINED":
+        resulting_state = _quarantine(
+            capacity_pg,
+            strategy_id,
+            request_id,
+        )
+    else:
+        filled, remaining = _transition_quantities(
+            capacity_pg,
+            request_id,
+            target_state,
+        )
+        resulting_state = _advance(
+            capacity_pg,
+            strategy_id,
+            request_id,
+            current_state,
+            target_state,
+            filled,
+            remaining,
+            f"allowed transition {current_state}->{target_state}",
+        )
+    assert resulting_state == target_state
     assert _scalar(
         capacity_pg,
-        f"SELECT lifecycle_state FROM public.strategy_instrument_claims "
+        "SELECT lifecycle_state FROM public.strategy_instrument_claims "
         f"WHERE request_id={_literal(request_id)}::uuid",
-    ) == "OPEN"
+    ) == target_state
+
+
+@pytest.mark.parametrize(
+    ("current_state", "target_state"),
+    FORBIDDEN_TRANSITIONS,
+    ids=lambda state: state.lower(),
+)
+def test_every_undeclared_lifecycle_regression_is_rejected(
+    capacity_pg: str,
+    current_state: str,
+    target_state: str,
+) -> None:
+    label = f"forbidden-{current_state}-to-{target_state}"
+    strategy_id, request_id, _ = _build_lifecycle_state(
+        capacity_pg,
+        current_state,
+        label=label,
+    )
+    if target_state == "SUBMITTED":
+        result = _sql(
+            capacity_pg,
+            "SELECT public.attach_strategy_position_claim_submission("
+            f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+            f"{_literal(f'client-{label}')}, {_literal(f'venue-{label}')})",
+        )
+    elif target_state == "QUARANTINED":
+        result = _sql(
+            capacity_pg,
+            "SELECT public.quarantine_strategy_position_claim("
+            f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+            f"{_literal(f'forbidden transition {current_state}->{target_state}')})",
+        )
+    else:
+        filled, remaining = _transition_quantities(
+            capacity_pg,
+            request_id,
+            target_state,
+        )
+        result = _sql(
+            capacity_pg,
+            "SELECT public.advance_strategy_position_claim("
+            f"{_literal(strategy_id)}, {_literal(request_id)}::uuid, "
+            f"{_literal(current_state)}, {_literal(target_state)}, "
+            f"{_literal(filled)}::numeric, {_literal(remaining)}::numeric, "
+            f"{_literal(f'forbidden transition {current_state}->{target_state}')})",
+        )
+    _assert_semantic_error(result, "transition", "released")
+    assert _scalar(
+        capacity_pg,
+        "SELECT lifecycle_state FROM public.strategy_instrument_claims "
+        f"WHERE request_id={_literal(request_id)}::uuid",
+    ) == current_state
+
+
+def test_released_has_no_outgoing_transition_in_the_contract() -> None:
+    assert {
+        target
+        for current, target in FORBIDDEN_TRANSITIONS
+        if current == "RELEASED"
+    } == LIFECYCLE_STATES - {"RELEASED"}
+    assert not any(current == "RELEASED" for current, _ in ALLOWED_TRANSITIONS)
 
 
 def test_release_from_pre_submission_requires_zero_exact_quantities(

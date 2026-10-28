@@ -6,6 +6,7 @@ is exercised against disposable PostgreSQL in ``test_position_capacity_claims_pg
 """
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 
@@ -26,6 +27,72 @@ def _compact(source: str) -> str:
     return re.sub(r"\s*([(),])\s*", r"\1", compact)
 
 
+def _upgrade_node(source: str) -> ast.FunctionDef:
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "upgrade":
+            return node
+    raise AssertionError("migration must define upgrade()")
+
+
+def _added_column(source: str, column_name: str) -> str:
+    """Return one concrete column declaration from upgrade(), not a comment."""
+    upgrade = _upgrade_node(source)
+    declarations: list[str] = []
+    for node in ast.walk(upgrade):
+        if not isinstance(node, ast.Call):
+            continue
+        if getattr(node.func, "attr", "") != "Column" or not node.args:
+            continue
+        if isinstance(node.args[0], ast.Constant) and node.args[0].value == column_name:
+            segment = ast.get_source_segment(source, node)
+            assert segment is not None
+            declarations.append(_compact(segment))
+
+    upgrade_source = "\n".join(
+        source.splitlines()[upgrade.lineno - 1 : upgrade.end_lineno]
+    )
+    declarations.extend(
+        _compact(declaration)
+        for declaration in re.findall(
+            rf"\badd\s+column(?:\s+if\s+not\s+exists)?\s+{column_name}\s+"
+            rf"(.+?)(?=,\s*add\s+column|;|\n)",
+            upgrade_source,
+            re.IGNORECASE,
+        )
+    )
+    assert len(declarations) == 1, (
+        f"upgrade() must add {column_name!r} exactly once; got {declarations}"
+    )
+    return declarations[0]
+
+
+def _upgrade_constraint_text(source: str) -> str:
+    """Collect executable check expressions from upgrade() arguments/DDL."""
+    upgrade = _upgrade_node(source)
+    expressions: list[str] = []
+    for node in ast.walk(upgrade):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in {
+            "CheckConstraint",
+            "create_check_constraint",
+        }:
+            expressions.extend(
+                arg.value
+                for arg in node.args
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+            )
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "CHECK" in node.value.upper():
+                expressions.append(node.value)
+    return _compact(" ".join(expressions))
+
+
+def _assert_allowed_values(expression: str, column: str, expected: set[str]) -> None:
+    match = re.search(rf"\b{column}\s+in\s*\(([^)]+)\)", expression)
+    assert match, f"missing executable {column} IN (...) check"
+    assert set(re.findall(r"'([^']+)'", match.group(1))) == expected
+
+
 def test_revision_014_follows_accounting_transfer_type_without_a_parallel_table() -> None:
     source = _migration()
     assert 'revision = "014_position_capacity_claims"' in source
@@ -39,46 +106,96 @@ def test_revision_014_follows_accounting_transfer_type_without_a_parallel_table(
 
 
 def test_revision_014_adds_stable_identity_lifecycle_and_exact_quantity_columns() -> None:
-    compact = _compact(_migration())
-    for column in (
-        "claim_id",
-        "request_id",
-        "pool_key",
-        "position_side",
-        "venue_position_id",
-        "client_order_id",
-        "venue_order_id",
-        "cumulative_filled_qty",
-        "remaining_qty",
-        "lifecycle_state",
-        "created_at",
-        "updated_at",
-        "terminal_at",
-    ):
-        assert column in compact, column
-    assert "numeric(38, 18)" in compact or "numeric(38,18)" in compact
-    assert "unique" in compact and "request_id" in compact
+    source = _migration()
+    contracts = {
+        "claim_id": (r"(?:postgresql\.)?uuid(?:\(|\b)", False),
+        "request_id": (r"(?:postgresql\.)?uuid(?:\(|\b)", False),
+        "pool_key": (r"(?:(?:sa\.)?text\(|\btext\b)", False),
+        "position_side": (r"(?:(?:sa\.)?text\(|\btext\b)", False),
+        "venue_position_id": (r"(?:(?:sa\.)?text\(|\btext\b)", True),
+        "client_order_id": (r"(?:(?:sa\.)?text\(|\btext\b)", True),
+        "venue_order_id": (r"(?:(?:sa\.)?text\(|\btext\b)", True),
+        "cumulative_filled_qty": (r"(?:sa\.)?numeric\(38,18\)", False),
+        "remaining_qty": (r"(?:sa\.)?numeric\(38,18\)", False),
+        "lifecycle_state": (r"(?:(?:sa\.)?text\(|\btext\b)", False),
+        "created_at": (
+            r"(?:(?:sa\.)?datetime\(timezone=true\)|\btimestamptz\b|"
+            r"\btimestamp with time zone\b)",
+            False,
+        ),
+        "terminal_at": (
+            r"(?:(?:sa\.)?datetime\(timezone=true\)|\btimestamptz\b|"
+            r"\btimestamp with time zone\b)",
+            True,
+        ),
+    }
+    for column, (type_pattern, nullable) in contracts.items():
+        declaration = _added_column(source, column)
+        assert re.search(type_pattern, declaration), (column, declaration)
+        if nullable:
+            assert (
+                "nullable=true" in declaration
+                or " not null" not in declaration
+                and re.search(r"\bnull\b", declaration)
+            ), (column, declaration)
+        else:
+            assert "nullable=false" in declaration or " not null" in declaration, (
+                column,
+                declaration,
+            )
+
+    compact = _compact(source)
+    assert re.search(
+        r"(?:primarykeyconstraint\(['\"]claim_id['\"]\)|"
+        r"create_primary_key\([^)]*\[['\"]claim_id['\"]\]|"
+        r"primary\s+key\s*\(claim_id\))",
+        compact,
+    ), "claim_id must replace the legacy composite primary key"
+    assert re.search(
+        r"(?:uniqueconstraint\(['\"]request_id['\"]\)|"
+        r"uniqueconstraint\(['\"]strategy_id['\"],['\"]request_id['\"]\)|"
+        r"create_unique_constraint\([^)]*\[['\"]request_id['\"]\]|"
+        r"create_unique_constraint\([^)]*\[['\"]strategy_id['\"],"
+        r"['\"]request_id['\"]\]|"
+        r"unique\s*\(request_id\)|"
+        r"unique\s*\(strategy_id,request_id\)|"
+        r"unique\s+index[\s\S]+?\((?:strategy_id,)?request_id\))",
+        compact,
+    ), "request_id must enforce request idempotency"
 
 
 def test_revision_014_constrains_sides_lifecycle_and_legacy_active_projection() -> None:
-    compact = _compact(_migration())
-    for side in ("long", "short", "both", "spot"):
-        assert f"'{side}'" in compact
-    for state in (
-        "reserved",
-        "submitted",
-        "partial",
-        "open",
-        "exit_pending",
-        "flat_retained",
-        "released",
-        "quarantined",
-    ):
-        assert f"'{state}'" in compact
-    assert "check" in compact
-    assert "active" in compact
-    assert "released" in compact
-    assert "position_side" in compact
+    constraints = _upgrade_constraint_text(_migration())
+    _assert_allowed_values(
+        constraints,
+        "position_side",
+        {"long", "short", "both", "spot"},
+    )
+    _assert_allowed_values(
+        constraints,
+        "lifecycle_state",
+        {
+            "reserved",
+            "submitted",
+            "partial",
+            "open",
+            "exit_pending",
+            "flat_retained",
+            "released",
+            "quarantined",
+        },
+    )
+    active_equivalence = re.search(
+        r"active\s*=\s*\(?lifecycle_state\s*(?:<>|!=)\s*'released'\)?",
+        constraints,
+    ) or re.search(
+        r"active\s+is\s+true[\s\S]+lifecycle_state\s*(?:<>|!=)\s*'released'"
+        r"[\s\S]+active\s+is\s+false[\s\S]+lifecycle_state\s*=\s*'released'",
+        constraints,
+    )
+    assert active_equivalence, (
+        "active must be true iff lifecycle_state is not RELEASED"
+    )
 
 
 def test_revision_014_quarantines_active_legacy_rows_without_losing_history() -> None:
