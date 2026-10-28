@@ -3,43 +3,47 @@
 ## Classification
 
 - Level: critical
-- Reason: Phase 2 creates a financial ledger, exact reconciliation authority, and an operator reset lifecycle in an automated trading system. Incorrect precision, balance, idempotency, privilege, or reset semantics could corrupt evidence or enable unsafe activation.
+- Reason: Phase 3 assigns live-account economics and capital to strategies and extends order/position ownership contracts across NT-V3, Nautilus core, and Strategies. Incorrect identity, attribution, conservation, or activation could misstate wallets or prepare unsafe enforcement.
 
 ## Primary Risks
 
-- Ledger integrity: unbalanced, mutable, duplicated, cross-pool, or cross-asset postings.
-- Precision: float conversion, premature quantization, or discarded HOUSE/ROUNDING residuals.
-- Source completeness: missed pagination, non-overlapping cursors, ambiguous Binance identities, or silently classified cash flows.
-- Reset safety: stale preview reuse, token/hash/operator drift, non-flat exposure, open orders, partial epoch creation, or non-atomic audit evidence.
-- Authorization: coordinator or manager receiving broad table DML, inherited grants, or callable `SECURITY DEFINER` functions exposed to `PUBLIC`/strategy roles.
-- Restart: creation of a new epoch, duplicate postings, lost cursor progress, or projection drift after a crash.
-- Calendar: mutable server timezone, fixed-offset arithmetic, or incorrect DST 23/25-hour boundaries.
-- Scope: accidental Phase 3 attribution/allocation/reservation/sizing or live behavior.
+- Attribution: symbol/time proximity, missing native-side evidence, replay, or external/manual activity could assign economics to the wrong strategy.
+- Conservation: fees, realized PnL, funding, transfers, or rounding could be duplicated or lost during HOUSE-to-strategy reclassification.
+- Claims: wildcard, LONG, SHORT, and BOTH semantics could create a same-side collision or silently acquire authority in shadow.
+- Capital: missing or stale allocations, legacy `initial_equity`, or mid-epoch rewrites could become false live wallet authority.
+- Migration: rewriting revision 013, using the wrong predecessor, broad DML, or an unsafe downgrade could corrupt the schema chain or privilege model.
+- Cross-repository drift: NT-V3 and Strategies may pass independently while disagreeing on intent, position-side, claim, or configuration contracts.
+- Scope escape: display/reset/deploy/signed-read work or Phase 4 reservation/enforcement behavior could be introduced during local Phase 3 development.
 
 ## Required Controls
 
-- Use `Decimal` for every authoritative amount and preserve raw venue precision.
-- Append-only events/postings; corrections use compensating events; each event balances by pool/currency/asset.
-- Idempotent source-event posting and deterministic full projection rebuild compared to incremental state.
-- Fixed-search-path, least-privilege `SECURITY DEFINER` mutations following migration-58 patterns; explicit revokes before narrow grants; live-catalog role tests and safe downgrade proof.
-- Reset preview is immutable, expiring, single-use control evidence. Reset performs CAS, final signed re-read outside a DB transaction, and one all-or-nothing activation transaction with hash-chained audit writes.
-- No reset, signed read, Phase 2 deployment, or ledger activation without separate operator authority.
-- TDD for each behavior, one scoped commit per plan task, then spec and quality review.
-- UI work must use the mandatory Playwright screenshot chain and remove stale/error evidence before a passing run.
+- Default `STRATEGY_ACCOUNTING_MODE` to `off`; keep `shadow` non-blocking, quantity-preserving, non-authoritative, and incapable of Binance mutation.
+- Use exact strategy, request, client-order, venue-order, trade/fill, position, and position-side identity. Unprovable activity stays `HOUSE/UNATTRIBUTED`.
+- Reclassify economics with append-only, zero-net postings; preserve exact pool totals and full-precision HOUSE/ROUNDING residuals; prove deterministic rebuild.
+- Permit nullable allocations only in shadow. Display/reset/release require approved per-pool totals `<=100%` and explicit `HOUSE/RESERVE` remainder.
+- Add migration 014 only, with `down_revision = "013_accounting_transfer_type"`; preserve revision 013 byte-for-byte and apply least-privilege function/grant patterns.
+- Reuse existing claim, order-event, account-state, capital-summary, strategy-profit, NUI, Telegram, Settings, and transport seams.
+- Execute Task 0, release-lane/default-off/reuse, Tasks 3.1–3.5, and final review sequentially. Build/test the exact core wheel in Task 3.1 and again at final verification.
+- Apply the supplied mandatory screenshot chain and existing Playwright patterns to UI work; the expected standalone protocol path was absent at startup.
 
-## Canonical Boundaries
+## Authorization Boundary
 
-- Binance signed account, positions, orders, income, trades, deposits, withdrawals, and transfers are venue authority.
-- Core fills may corroborate but cannot hide external/manual activity.
-- Futures and Spot are independent accounting domains.
-- Strategy attribution is deferred; unproven economics post to `HOUSE/UNATTRIBUTED`.
-- Positive local test evidence is not a live reset, soak, deployment, or active-ledger approval.
+- Authorized: local implementation, tests, documentation, and review.
+- Forbidden: `display` activation, signed Binance reads, any reset, deployment, Binance mutation, and Phase 4 reservations/claims/enforcement.
+- Positive local evidence does not authorize release.
+
+## Release Preconditions
+
+- Shadow evidence covers at least 24 hours and one funding event.
+- Operator-approved allocations total `<=100%` in each pool.
+- Final signed reset is separately authorized, flat/orderless, and atomically creates an ACTIVE reconciled epoch with allocations.
+- Strategy plus HOUSE postings conserve the pool exactly and rebuild identically.
+- No same-side ownership collision and no material `HOUSE/UNATTRIBUTED` balance remains.
 
 ## Stop Conditions
 
-- Any unexplained lineage or source drift from `56e44336c6a9553c887bc27ec0135c19ad4b98ec`.
-- Any need for signed Binance access, real reset, production secret, live-mode transition, strategy restart, or deployment not separately approved.
-- Any use of float for authoritative money, truthiness for valid zero, mutable journal evidence, broad direct DML, a second auth/transport/store/modal, or a new parallel ledger/config registry.
-- Any implementation that activates a reconstructed epoch without the required exact tie-out and evidence.
-- Any Strategies source/YAML edit or Phase 3–5 behavior.
-- Any task-caused regression that cannot be understood and corrected with focused evidence.
+- Any unexplained drift from NT-V3 base `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` or Strategies repair `5cdb4bcbcc3a45ef9985df44a19b9701893f2aa0`.
+- Any attempt to hide the Phase 3 lane RED, skip the stale identity/terminal failure, or treat inherited Phase 2 green evidence as Phase 3 green.
+- Any shadow path that blocks, resizes, acquires authority, mutates Binance, or changes existing safety decisions.
+- Any rewrite of migration 013, wrong migration-014 predecessor, non-zero-sum attribution, duplicate economic event, inferred allocation, or parallel authority registry.
+- Any need for a forbidden display/reset/deploy/signed-read/Phase 4 action.

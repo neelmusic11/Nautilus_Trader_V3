@@ -2,41 +2,47 @@
 
 ## Startup Gate
 
-- [x] Hard-gate critical-risk classification recorded.
-- [x] Clean Phase 2 worktree created from exact synchronized commit `56e44336c6a9553c887bc27ec0135c19ad4b98ec`.
-- [x] Phase 1/deployment local and remote refs verified at the same commit before mutation.
-- [x] Protected untracked source-worktree files recorded and preserved.
-- [x] Strategies reference-only commit recorded; no Strategies edits authorized.
-- [x] Audited Phase 2 design and phased implementation sections read.
-- [x] TDD, small commits, sequential review, and verification-before-completion workflow recorded.
+- [x] Hard-gate, critical feature-plus-migration classification recorded.
+- [x] Local implementation/review-only authorization recorded.
+- [x] NT-V3 worktree, branch, and base `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` verified.
+- [x] Strategies counterpart, approved base `b3a17e754454557e6ffde727eb707569f4c59927`, and reviewed repair `5cdb4bcbcc3a45ef9985df44a19b9701893f2aa0` verified.
+- [x] Protected untracked Phase 2 evidence and `test-results/` excluded from Phase 3 staging.
 
-## Scope and Safety
+## Contracts and Scope
 
-- [x] `ACCOUNTING_LEDGER_MODE=shadow|active` recorded with initial/default `shadow`.
-- [x] Four ordered Phase 2 tasks recorded.
-- [x] Binance authority, exact Decimal, separate pool/asset domains, append-only balance, and compensation rules recorded.
-- [x] Reset preview/execute and same-epoch restart boundaries recorded.
-- [x] Phase 3–5 attribution, allocation, reservation, sizing, and risk-decision cutover excluded.
-- [x] Signed reads, real reset, Phase 2 deployment, and ledger activation remain separately operator-gated.
-- [x] Operator soak waiver recorded without weakening tests or reset/signed-read authorization.
+- [x] `STRATEGY_ACCOUNTING_MODE=off|shadow|display`, default `off`, recorded.
+- [x] Shadow non-blocking/non-sizing/non-authoritative/non-mutating behavior recorded.
+- [x] Nullable-allocation boundary and display/reset/deploy/signed-read/Phase 4 prohibitions recorded.
+- [x] Migration 014 predecessor `013_accounting_transfer_type` and no-rewrite-013 rule recorded.
+- [x] Execution order recorded: Task 0; release lane/default-off/reuse; 3.1–3.5; final review.
+- [x] Core-wheel verification assigned to Task 3.1 and final verification.
 
-## Baseline
+## Startup Evidence
 
-- [x] Final Phase 1 release lane passed: `264`; `2` (`44 deselected`); `309` (`1 documented deselection`); `84`; `194`; Playwright `19`.
-- [x] Immediate deployed-manager smoke recorded as `8 passed, 0 failed`.
-- [x] Existing full security-audit false positive separated from Phase 2 work.
-- [x] Phase 2 startup documents pass `git diff --check` and are limited to the Task 0 lineage record.
+- [x] Phase 3 lane reproduced RED: exit `2`, `unknown accounting release phase: phase3`.
+- [x] Phase 2 green counts recorded: `37`, `56`, `22`, `21`, `73`, reuse `2` (`48 deselected`), UI `20`.
+- [x] Identity/terminal baseline recorded as `309 passed, 1 failed` with the stale `EXPECTED_COUNT = 56` source assertion preserved; no skip authorized.
+- [x] Strategies fixture-only baseline repair recorded: `83/1` before, independent `84 passed` after, spec and quality clean.
+- [x] Missing UI protocol path and the supplied mandatory screenshot/existing-test authority recorded.
 
 ## Ordered Execution
 
-- [ ] Task 2.1 begins with failing revision-012 schema/security contracts.
-- [ ] Task 2.2 begins with failing ledger/source/reconciliation contracts.
-- [ ] Task 2.3 begins with failing reset/restart/API/UI contracts.
-- [ ] Task 2.4 begins with failing risk-calendar and protected-metadata contracts.
-- [ ] Every task receives spec review followed by quality review before the next task.
-- [ ] `./scripts/test-accounting-release.sh phase2` and all required focused/UI/rebuild gates pass before any completion claim.
-- [ ] Final Phase 2 diff proves no Strategies source/YAML change and no prohibited registry/seam duplication.
+- [ ] Add and prove the Phase 3 release-lane/default-off/reuse contracts.
+- [ ] Task 3.1 adds migration 014, allocations/lots, exact claim/order identity, fleet configuration, and the core-wheel baseline.
+- [ ] Task 3.2 records entry intents before submit while shadow remains non-blocking and non-authoritative.
+- [ ] Task 3.3 attributes fills, fees, realized PnL, and signed-leg funding with exact conservation.
+- [ ] Task 3.4 publishes rebuildable wallets/contribution through existing read surfaces and completes screenshot-chain verification.
+- [ ] Task 3.5 adds atomic allocation creation to future authorized clean resets without executing a reset.
+- [ ] Final cross-repository spec review, quality review, release lane, exact rebuild, and core-wheel verification pass.
+
+## Separate Release Gate
+
+- [ ] Shadow runs for at least 24 hours and one funding event.
+- [ ] Operator approves per-pool allocations totaling `<=100%`.
+- [ ] Separately authorized final signed reset proves flat/orderless state and atomically activates a reconciled epoch.
+- [ ] Exact conservation/rebuild passes with no same-side collision or material unattributed economics.
+- [ ] Operator separately authorizes display activation and deployment.
 
 ## Immediate Next Step
 
-- [ ] Commit Task 0, then write the first failing Task 2.1 test.
+- [ ] Commit Task 0, then begin the Phase 3 release-lane/default-off/reuse RED contracts.
