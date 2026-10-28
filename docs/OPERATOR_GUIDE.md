@@ -87,6 +87,56 @@ Run `bash scripts/fleet-restart.sh --help` for the full flag list.
 
 ---
 
+## 4.1 Durable capacity ownership
+
+Capacity-aware runners require `NTV3_ACCOUNT_NAMESPACE` in `.env`. This is a
+stable, non-secret label for the Binance credential set and environment, not a
+secret or a display name. Every runner using the same credentials and mode must
+use the same namespace; separate credential sets must use different namespaces.
+The accepted form is `^[a-z0-9][a-z0-9_-]{2,63}$`. Missing values and the
+literal `default` are invalid and must fail startup before an entry can be
+authorized.
+
+The runner derives the durable pool key from validated configuration:
+
+```text
+binance:<demo|live>:<namespace>:<usdt_futures|spot>
+```
+
+For example, `binance:demo:demo-primary:usdt_futures` and
+`binance:demo:demo-primary:spot` are separate ownership pools. Operators do not
+hand-author the key. The current accounting services may still expose
+`ACCOUNTING_ACCOUNT_NAMESPACE`; until later overlays map that input from the
+canonical value, it must equal `NTV3_ACCOUNT_NAMESPACE` and must not define a
+second ownership domain.
+
+Binance Demo submits paper orders. It is not the no-order `--dry-run` mode, so
+Demo strategy configs keep `strategy.dry_run: false`. This exercises submit,
+fill, rejection, position, and reconciliation behavior without mainnet funds.
+
+The namespace is immutable while any claim in the ownership domain is not
+`RELEASED`. Do not rename it in `.env`, restart into a new namespace, directly
+edit claim rows, or use a new namespace to evade an occupied key. A namespace
+change is an ownership-domain transfer and uses the maintenance procedure below
+for every affected claim.
+
+Cross-strategy ownership transfer is maintenance-only:
+
+1. Pause new entries for the entire account fleet; exits remain available.
+2. Prove from current venue and order evidence that the instrument is flat and
+   has no increasing or reducing open order.
+3. Stop the old owner and the candidate owner processes.
+4. Release/reassign the durable claim through the approved maintenance path;
+   never mutate the claim table directly.
+5. Restart every affected process so its Nautilus claim registry is rebuilt,
+   verify the new owner and pool key, and only then consider resuming entries.
+
+If any flatness, order, claim, or owner evidence is ambiguous, keep the fleet
+entry-paused and leave the existing non-`RELEASED` claim in place. A container
+restart, config edit, or strategy preference is not ownership evidence.
+
+---
+
 ## 5a. Mutating lifecycle from the CLI (Phase B+ / BP-002)
 
 The `ntv3 strategy` CLI now has the mutating lifecycle verbs. Each is a thin
