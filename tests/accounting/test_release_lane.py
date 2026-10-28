@@ -82,19 +82,23 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert result.returncode == 0, result.stderr
     for section in (
         "phase3-schema",
+        "phase3-client-sdk",
         "phase3-attribution",
         "phase3-wallet",
         "phase3-reset",
         "phase3-core",
         "phase3-strategies",
         "phase3-ui",
-        "phase3-pre-feature-checkpoint",
+        "phase3-later-task-checkpoint",
         "phase3-settings-reuse-contract",
     ):
         assert section in result.stdout
     for collected_path in (
         "alembic/versions/014_extend_strategy_accounting.py",
         "tests/accounting/test_014_strategy_accounting.py",
+        "tests/accounting/test_strategy_accounting_client.py",
+        "tests/test_sdk_equity_drawdown_reporting.py",
+        "tests/test_sdk_pre_session_pnl_source.py",
         "nautilus_core/tests/unit_tests/execution/test_engine.py",
         "nautilus_core/tests/unit_tests/live/test_execution_engine.py",
         "nautilus_core/tests/integration_tests/adapters/binance/test_parsing_common.py",
@@ -102,6 +106,7 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
         "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
         "Nautilus_Strategies/tests/test_strategy_capital_config.py",
+        "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
     ):
         assert collected_path in result.stdout
     for planned_path in (
@@ -111,16 +116,22 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "tests/accounting/test_strategy_wallet_api.py",
         "tests/accounting/test_accounting_reset_api.py",
         "tests/accounting/test_reset_allocations_atomic.py",
-        "tests/accounting/test_strategy_accounting_client.py",
         "tests/accounting/test_fleet_allocation_config.py",
-        "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
         "tests/ui/accounting_strategy_wallets_manager.spec.js",
     ):
         assert planned_path in result.stdout
     assert "down_revision: 013_accounting_transfer_type" in result.stdout
-    assert "phase3-schema (collected)" in result.stdout
-    assert "phase3-core (collected; runner build: NT_CORE_BUILD_MODE=release-wheel)" in result.stdout
-    assert "phase3-strategies (partially collected; STRATEGIES_REPO required)" in result.stdout
+    assert "phase3-schema (Task 3.1 collected)" in result.stdout
+    assert "phase3-client-sdk (Task 3.2 collected)" in result.stdout
+    assert (
+        "phase3-core (Task 3.1 collected; runner build: "
+        "NT_CORE_BUILD_MODE=release-wheel)" in result.stdout
+    )
+    assert (
+        "phase3-strategies (Task 3.2 entry paths collected; STRATEGIES_REPO required)"
+        in result.stdout
+    )
+    assert "not collected at Task 3.1+3.2 checkpoint" in result.stdout
     assert "test_settings_imports_from_runner_sdk_bind_mount_topology" in result.stdout
     assert "phase3-schema (planned; not collected" not in result.stdout
     assert "phase3-core (planned; not collected" not in result.stdout
@@ -201,6 +212,7 @@ def test_phase3_checkpoint_accepts_collected_strategy_policy_tests(
     for filename in (
         "test_strategy_accounting_runner.py",
         "test_strategy_capital_config.py",
+        "test_strategy_accounting_entry_paths.py",
     ):
         (tests_dir / filename).write_text("# collected Phase 3 strategy test\n")
 
@@ -236,7 +248,7 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
     )
 
     assert result.returncode != 0
-    assert "integrate planned artifact into lane" in result.stderr
+    assert "integrate planned later-task artifact into lane" in result.stderr
     assert "tests/accounting/test_fill_attribution.py" in result.stderr
 
 
@@ -273,7 +285,7 @@ def test_phase3_checkpoint_rejects_changed_existing_planned_artifact(
     )
 
     assert result.returncode != 0
-    assert "integrate changed planned artifact into lane" in result.stderr
+    assert "integrate changed planned later-task artifact into lane" in result.stderr
     assert changed_path in result.stderr
 
 
@@ -393,6 +405,32 @@ def test_phase2_evidence_marks_authorization_gates_not_exercised(
     assert "Known baseline debt" not in evidence
     assert "Strategy section: `SKIP (reference-only; STRATEGIES_REPO not set)`" in evidence
     assert "Result: `FAIL (exit 97)`" in evidence
+
+
+def test_phase3_evidence_names_task31_and_task32_collected_scope(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    env = _fast_lane_env(tmp_path, strategies_repo)
+    env["ACCOUNTING_RELEASE_INJECT_FAIL_SECTION"] = "phase3-settings-reuse-contract"
+
+    result = subprocess.run(
+        ["./scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 97
+    evidence = next((tmp_path / "evidence/phase3").glob("*.md")).read_text()
+    assert "Phase 3 Task 3.1 schema/core: `COLLECTED`" in evidence
+    assert "Phase 3 Task 3.2 client/SDK and strategy entry paths: `COLLECTED`" in evidence
+    assert "Phase 3 Tasks 3.3-3.5 modules: `NOT COLLECTED" in evidence
+    assert "Phase 3 later-task modules" not in evidence
 
 
 def test_unknown_phase_is_rejected(repo_root: Path) -> None:

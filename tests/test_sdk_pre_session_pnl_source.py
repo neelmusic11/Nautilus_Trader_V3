@@ -12,3 +12,5 @@ def test_sdk_register_uses_shared_schema_aware_pnl_carryover_helper():
     assert "SUM(pnl_usdt)" not in register_block
     assert "_pre_session_realized_pnl = carryover.pnl" in register_block
     assert "accounting_carryover_source" in register_block
+    assert 'self._strategy_accounting_mode() == "off"' in register_block
+    assert "disabled for STRATEGY_ACCOUNTING_MODE" in register_block

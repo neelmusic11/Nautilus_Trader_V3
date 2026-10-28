@@ -93,6 +93,12 @@ PHASE3_SCHEMA_TESTS=(
   tests/test_p1_05_role_separation_grants.py
 )
 
+PHASE3_CLIENT_SDK_TESTS=(
+  tests/accounting/test_strategy_accounting_client.py
+  tests/test_sdk_equity_drawdown_reporting.py
+  tests/test_sdk_pre_session_pnl_source.py
+)
+
 PHASE3_ATTRIBUTION_PLANNED=(
   tests/accounting/test_fill_attribution.py
   tests/accounting/test_funding_attribution.py
@@ -119,12 +125,11 @@ PHASE3_CORE_TESTS=(
 PHASE3_STRATEGIES_TESTS=(
   tests/test_strategy_accounting_runner.py
   tests/test_strategy_capital_config.py
+  tests/test_strategy_accounting_entry_paths.py
 )
 
 PHASE3_STRATEGIES_PLANNED=(
-  tests/accounting/test_strategy_accounting_client.py
   tests/accounting/test_fleet_allocation_config.py
-  Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py
 )
 
 PHASE3_UI_PLANNED=(
@@ -137,7 +142,6 @@ PHASE3_CHECKPOINT_ABSENT=(
   tests/accounting/test_external_activity.py
   tests/accounting/test_strategy_wallet_api.py
   tests/accounting/test_reset_allocations_atomic.py
-  tests/accounting/test_strategy_accounting_client.py
   tests/accounting/test_fleet_allocation_config.py
   tests/ui/accounting_strategy_wallets_manager.spec.js
 )
@@ -146,9 +150,7 @@ PHASE3_CHECKPOINT_EXISTING_SHA256=(
   "tests/accounting/test_accounting_reset_api.py=8bf2bf110b2b9f472186982ab2443feda27639c668d841532151ecabe195a458"
 )
 
-PHASE3_STRATEGIES_CHECKPOINT_ABSENT=(
-  tests/test_strategy_accounting_entry_paths.py
-)
+PHASE3_STRATEGIES_CHECKPOINT_ABSENT=()
 
 usage() {
   echo "usage: $0 [--list|--check-planned] phase1|phase2|phase3" >&2
@@ -202,7 +204,7 @@ list_phase2() {
 print_phase3_planned_section() {
   local section=$1
   shift
-  echo "$section (planned; not collected at pre-feature checkpoint)"
+  echo "$section (planned; not collected at Task 3.1+3.2 checkpoint)"
   local path
   for path in "$@"; do
     printf '  path: %s\n' "$path"
@@ -210,28 +212,31 @@ print_phase3_planned_section() {
 }
 
 list_phase3() {
-  echo "phase3-schema (collected)"
+  echo "phase3-schema (Task 3.1 collected)"
   printf '  path: %s\n' "${PHASE3_SCHEMA_TESTS[@]}"
   print_command python3 -m pytest -q \
     tests/accounting/test_014_strategy_accounting.py \
     tests/test_p1_05_role_separation_grants.py
   echo "  down_revision: 013_accounting_transfer_type"
+  echo "phase3-client-sdk (Task 3.2 collected)"
+  printf '  path: %s\n' "${PHASE3_CLIENT_SDK_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
   print_phase3_planned_section phase3-attribution "${PHASE3_ATTRIBUTION_PLANNED[@]}"
   print_phase3_planned_section phase3-wallet "${PHASE3_WALLET_PLANNED[@]}"
   print_phase3_planned_section phase3-reset "${PHASE3_RESET_PLANNED[@]}"
-  echo "phase3-core (collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
+  echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
   printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
   print_command ./scripts/build-nautilus-wheel.sh
   print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
     -f runner/Dockerfile .
   print_command python -m pytest -q --import-mode=importlib "${PHASE3_CORE_TESTS[@]}"
-  echo "phase3-strategies (partially collected; STRATEGIES_REPO required)"
+  echo "phase3-strategies (Task 3.2 entry paths collected; STRATEGIES_REPO required)"
   printf '  path: Nautilus_Strategies/%s\n' "${PHASE3_STRATEGIES_TESTS[@]}"
   print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
     "${PHASE3_STRATEGIES_TESTS[@]}"
   print_phase3_planned_section phase3-strategies-later "${PHASE3_STRATEGIES_PLANNED[@]}"
   print_phase3_planned_section phase3-ui "${PHASE3_UI_PLANNED[@]}"
-  echo "phase3-pre-feature-checkpoint"
+  echo "phase3-later-task-checkpoint"
   print_command bash scripts/test-accounting-release.sh --check-planned phase3
   echo "phase3-settings-reuse-contract"
   print_command python3 -m pytest -q \
@@ -289,11 +294,11 @@ check_phase3_planned_artifacts() {
     return 0
   fi
   if [[ ${#materialized[@]} -ne 0 ]]; then
-    echo "Phase 3 pre-feature checkpoint is stale; integrate planned artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.1+3.2 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${materialized[@]}" >&2
   fi
   if [[ ${#changed[@]} -ne 0 ]]; then
-    echo "Phase 3 pre-feature checkpoint is stale; integrate changed planned artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.1+3.2 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${changed[@]}" >&2
   fi
   return 5
@@ -408,7 +413,8 @@ mkdir -p "$EVIDENCE_DIR"
     else
       echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
       echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
-      echo "- Phase 3 later-task modules: \`NOT COLLECTED (checkpoint enforced)\`"
+      echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
+      echo "- Phase 3 Tasks 3.3-3.5 modules: \`NOT COLLECTED (checkpoint enforced)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -505,6 +511,9 @@ if [[ "$PHASE" == "phase3" ]]; then
       tests/accounting/test_014_strategy_accounting.py \
       tests/test_p1_05_role_separation_grants.py
 
+  run_child phase3-client-sdk \
+    python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
+
   run_child phase3-core-wheel \
     ./scripts/build-nautilus-wheel.sh
 
@@ -562,7 +571,7 @@ if [[ "$PHASE" == "phase3" ]]; then
       exit 4
     fi
     pushd "$STRATEGIES_REPO" >/dev/null
-    STRATEGY_SECTION_RESULT="STARTED (Phase 3 strategy policy/config)"
+    STRATEGY_SECTION_RESULT="STARTED (Phase 3 Task 3.2 strategy policy/config/entry paths)"
     if run_child phase3-strategies \
       env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
         "${PHASE3_STRATEGIES_TESTS[@]}"; then
@@ -595,7 +604,7 @@ if [[ "$PHASE" == "phase3" ]]; then
       STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
       exit "$STRATEGY_TEST_STATUS"
     fi
-    STRATEGY_SECTION_RESULT="PASSED (Phase 3 strategy policy/config; clean stable checkout)"
+    STRATEGY_SECTION_RESULT="PASSED (Phase 3 Task 3.2 strategy policy/config/entry paths; clean stable checkout)"
   else
     echo
     echo "== phase3-strategies =="

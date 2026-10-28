@@ -205,6 +205,175 @@ def test_security_is_owner_fixed_path_revoke_then_named_grants() -> None:
     assert "grant update (request_id" not in compact
 
 
+def test_entry_intent_and_capital_snapshot_use_named_definer_capabilities() -> None:
+    compact = _compact(_migration())
+    assert "function public.record_strategy_entry_intent(" in compact
+    assert "function public.read_strategy_capital_snapshot(" in compact
+    assert "security definer set search_path = pg_catalog, public, pg_temp" in compact
+    assert "grant execute on function public.record_strategy_entry_intent" in compact
+    assert "grant execute on function public.read_strategy_capital_snapshot" in compact
+    assert "to strategy_user" in compact
+    assert "grant insert (request_id" not in compact
+    assert "(requested_leverage is null and margin_mode is null)" in compact
+    assert "(requested_leverage is not null and requested_leverage > 0" in compact
+    assert "side is not null and side in ('buy','sell')" in compact
+    assert "position_side is not null and position_side in ('long','short','both')" in compact
+
+
+def test_live_strategy_role_records_idempotent_decimal_intent_and_reads_shadow_snapshot(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    call = (
+        "SELECT public.record_strategy_entry_intent("
+        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+    )
+    intent = (
+        "binance_usdtm_futures",
+        "S3",
+        "request-001",
+        "client-order-001",
+        "BTCUSDT-PERP.BINANCE",
+        "BUY",
+        "LONG",
+        "TRADER-001",
+        Decimal("10.123456789012345678"),
+        Decimal("0.001234567890123456"),
+        Decimal("12.345678901234567890"),
+        Decimal("3"),
+        "ISOLATED",
+        Decimal("10000.123456789012345678"),
+        "strategy_signal",
+        "2026-10-28 19:30:00+00",
+        "config-sha256",
+        "MARKET",
+    )
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, "binance_usdtm_futures")
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(call, intent)
+        first_id = cursor.fetchone()[0]
+        cursor.execute(call, intent)
+        assert cursor.fetchone()[0] == first_id
+        trailing_zero = list(intent)
+        trailing_zero[2] = "request-trailing-zero"
+        trailing_zero[3] = "client-order-trailing-zero"
+        trailing_zero[8] = Decimal("1.0000000000000000000")
+        cursor.execute(call, trailing_zero)
+        trailing_zero_id = cursor.fetchone()[0]
+        for invalid_value, request_id, error in (
+            (
+                Decimal("1.0000000000000000001"),
+                "request-excess-scale",
+                "not exactly representable",
+            ),
+            (
+                Decimal("100000000000000000000"),
+                "request-overflow",
+                "exceeds NUMERIC",
+            ),
+        ):
+            unrepresentable = list(intent)
+            unrepresentable[2] = request_id
+            unrepresentable[3] = f"client-order-{request_id}"
+            unrepresentable[8] = invalid_value
+            for _ in range(2):
+                with pytest.raises(Exception, match=error):
+                    cursor.execute(call, unrepresentable)
+        unknown_evidence = list(intent)
+        unknown_evidence[2] = "request-unknown"
+        unknown_evidence[3] = "client-order-unknown"
+        unknown_evidence[11] = None
+        unknown_evidence[12] = None
+        cursor.execute(call, unknown_evidence)
+        unknown_id = cursor.fetchone()[0]
+        half_known = list(unknown_evidence)
+        half_known[2] = "request-half-known"
+        half_known[3] = "client-order-half-known"
+        half_known[11] = Decimal("3")
+        with pytest.raises(Exception, match="invalid strategy entry intent evidence"):
+            cursor.execute(call, half_known)
+        for index, request_id, client_order_id in (
+            (5, "request-null-side", "client-order-null-side"),
+            (6, "request-null-position-side", "client-order-null-position-side"),
+        ):
+            missing_side = list(intent)
+            missing_side[2] = request_id
+            missing_side[3] = client_order_id
+            missing_side[index] = None
+            with pytest.raises(Exception, match="invalid strategy entry intent evidence"):
+                cursor.execute(call, missing_side)
+        cursor.execute(
+            "SELECT * FROM public.read_strategy_capital_snapshot(%s,%s)",
+            ("binance_usdtm_futures", "S3"),
+        )
+        assert cursor.fetchone() is None
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "SELECT request_id,desired_capital,desired_quantity,desired_notional,"
+            "requested_leverage,price_evidence FROM order_events WHERE id=%s",
+            (first_id,),
+        )
+        assert cursor.fetchone() == (
+            "request-001",
+            Decimal("10.123456789012345678"),
+            Decimal("0.001234567890123456"),
+            Decimal("12.345678901234567890"),
+            Decimal("3.000000000000000000"),
+            Decimal("10000.123456789012345678"),
+        )
+        cursor.execute(
+            "SELECT desired_capital FROM order_events WHERE id=%s",
+            (trailing_zero_id,),
+        )
+        assert cursor.fetchone() == (Decimal("1.000000000000000000"),)
+        cursor.execute(
+            "SELECT count(*) FROM order_events "
+            "WHERE request_id IN ('request-excess-scale','request-overflow')"
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT requested_leverage,margin_mode FROM order_events WHERE id=%s",
+            (unknown_id,),
+        )
+        assert cursor.fetchone() == (None, None)
+        cursor.execute(
+            "INSERT INTO strategy_capital_allocations "
+            "(pool_id,epoch_id,pool_key,strategy_id,allocation_pct,"
+            "allocation_version,allocation_config_hash,activation_state,"
+            "opening_allocation,approved_capital_transfers,actor,audit_identity) "
+            "VALUES (%s,%s,%s,'S3',NULL,1,'config-sha256','SHADOW',0,0,"
+            "'schema-test',%s)",
+            (
+                pool_id,
+                epoch_id,
+                "binance_usdtm_futures",
+                f"shadow-S3-{uuid.uuid4().hex}",
+            ),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT epoch_state,pool_eligibility,allocation_pct,"
+            "frozen_allocated_budget FROM public.read_strategy_capital_snapshot(%s,%s)",
+            ("binance_usdtm_futures", "S3"),
+        )
+        assert cursor.fetchone() == (
+            "RECONSTRUCTING",
+            "RECONSTRUCTING",
+            None,
+            Decimal("0E-18"),
+        )
+        cursor.execute("RESET ROLE")
+
+        conflicting = list(intent)
+        conflicting[8] = Decimal("11")
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="replay differs from immutable evidence"):
+            cursor.execute(call, conflicting)
+        cursor.execute("RESET ROLE")
+
+
 def test_role_separation_workflow_reapplies_task31_least_privilege() -> None:
     compact = _compact(
         (ROOT / "scripts/role-separation-grants.sql").read_text(encoding="utf-8")

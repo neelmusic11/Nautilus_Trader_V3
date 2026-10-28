@@ -80,12 +80,14 @@ def _add_order_event_columns() -> None:
         "event_type <> 'ENTRY_INTENT' OR ("
         "request_id IS NOT NULL AND length(trim(request_id)) > 0 "
         "AND pool_id IS NOT NULL AND epoch_id IS NOT NULL "
-        "AND side IN ('BUY','SELL') AND position_side IN ('LONG','SHORT','BOTH') "
+        "AND side IS NOT NULL AND side IN ('BUY','SELL') "
+        "AND position_side IS NOT NULL AND position_side IN ('LONG','SHORT','BOTH') "
         "AND desired_capital IS NOT NULL AND desired_capital >= 0 "
         "AND desired_quantity IS NOT NULL AND desired_quantity > 0 "
         "AND desired_notional IS NOT NULL AND desired_notional >= 0 "
-        "AND requested_leverage IS NOT NULL AND requested_leverage > 0 "
-        "AND margin_mode IS NOT NULL AND length(trim(margin_mode)) > 0 "
+        "AND ((requested_leverage IS NULL AND margin_mode IS NULL) OR "
+        "(requested_leverage IS NOT NULL AND requested_leverage > 0 "
+        "AND margin_mode IS NOT NULL AND length(trim(margin_mode)) > 0)) "
         "AND intent_config_hash IS NOT NULL AND length(trim(intent_config_hash)) > 0)",
         schema="public",
     )
@@ -730,6 +732,223 @@ REVOKE ALL ON FUNCTION public.validate_strategy_instrument_claim() FROM PUBLIC;
 CREATE TRIGGER trg_validate_strategy_instrument_claim
 BEFORE INSERT OR UPDATE OR DELETE ON public.strategy_instrument_claims
 FOR EACH ROW EXECUTE FUNCTION public.validate_strategy_instrument_claim();
+
+CREATE OR REPLACE FUNCTION public.record_strategy_entry_intent(
+    p_pool_key text,
+    p_strategy_id text,
+    p_request_id text,
+    p_client_order_id text,
+    p_instrument_id text,
+    p_side text,
+    p_position_side text,
+    p_trader_id text,
+    p_desired_capital numeric,
+    p_desired_quantity numeric,
+    p_desired_notional numeric,
+    p_requested_leverage numeric,
+    p_margin_mode text,
+    p_price_evidence numeric,
+    p_price_evidence_source text,
+    p_price_evidence_at timestamptz,
+    p_intent_config_hash text,
+    p_order_type text
+) RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    target_pool_id uuid;
+    target_epoch_id uuid;
+    request_event_id bigint;
+    client_event_id bigint;
+    existing public.order_events%ROWTYPE;
+    intent_time timestamptz := clock_timestamp();
+    intent_time_ns bigint;
+    normalized_desired_capital numeric(38,18);
+    normalized_desired_quantity numeric(38,18);
+    normalized_desired_notional numeric(38,18);
+    normalized_requested_leverage numeric(38,18);
+    normalized_price_evidence numeric(38,18);
+BEGIN
+    IF p_pool_key IS NULL OR length(trim(p_pool_key)) = 0
+       OR p_strategy_id IS NULL OR length(trim(p_strategy_id)) = 0
+       OR p_request_id IS NULL OR length(trim(p_request_id)) = 0
+       OR p_client_order_id IS NULL OR length(trim(p_client_order_id)) = 0
+       OR p_instrument_id IS NULL OR length(trim(p_instrument_id)) = 0
+       OR p_side IS NULL OR upper(p_side) NOT IN ('BUY','SELL')
+       OR p_position_side IS NULL OR upper(p_position_side) NOT IN ('LONG','SHORT','BOTH')
+       OR p_desired_capital IS NULL OR p_desired_capital < 0
+       OR p_desired_quantity IS NULL OR p_desired_quantity <= 0
+       OR p_desired_notional IS NULL OR p_desired_notional < 0
+       OR ((p_requested_leverage IS NULL) <> (p_margin_mode IS NULL))
+       OR (p_requested_leverage IS NOT NULL AND p_requested_leverage <= 0)
+       OR p_desired_capital IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_desired_quantity IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_desired_notional IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_requested_leverage IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_price_evidence IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR (p_margin_mode IS NOT NULL AND length(trim(p_margin_mode)) = 0)
+       OR p_intent_config_hash IS NULL OR length(trim(p_intent_config_hash)) = 0 THEN
+        RAISE EXCEPTION 'invalid strategy entry intent evidence'
+            USING ERRCODE = '22023';
+    END IF;
+
+    BEGIN
+        normalized_desired_capital := p_desired_capital::numeric(38,18);
+        normalized_desired_quantity := p_desired_quantity::numeric(38,18);
+        normalized_desired_notional := p_desired_notional::numeric(38,18);
+        normalized_requested_leverage := p_requested_leverage::numeric(38,18);
+        normalized_price_evidence := p_price_evidence::numeric(38,18);
+    EXCEPTION WHEN numeric_value_out_of_range THEN
+        RAISE EXCEPTION 'strategy entry intent numeric evidence exceeds NUMERIC(38,18)'
+            USING ERRCODE = '22003';
+    END;
+    IF p_desired_capital IS DISTINCT FROM normalized_desired_capital
+       OR p_desired_quantity IS DISTINCT FROM normalized_desired_quantity
+       OR p_desired_notional IS DISTINCT FROM normalized_desired_notional
+       OR p_requested_leverage IS DISTINCT FROM normalized_requested_leverage
+       OR p_price_evidence IS DISTINCT FROM normalized_price_evidence THEN
+        RAISE EXCEPTION 'strategy entry intent numeric evidence is not exactly representable as NUMERIC(38,18)'
+            USING ERRCODE = '22003';
+    END IF;
+
+    SELECT pool.id, epoch.id
+      INTO target_pool_id, target_epoch_id
+      FROM public.accounting_pools AS pool
+      JOIN public.accounting_epochs AS epoch ON epoch.pool_id = pool.id
+     WHERE lower(pool.pool_key) = lower(trim(p_pool_key))
+       AND epoch.state <> 'CLOSED';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no open accounting epoch for pool %', p_pool_key
+            USING ERRCODE = '23503';
+    END IF;
+
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(
+            target_pool_id::text || E'\x1f' || trim(p_strategy_id)
+            || E'\x1f' || trim(p_request_id) || E'\x1f' || trim(p_client_order_id),
+            0
+        )
+    );
+
+    SELECT event.id INTO request_event_id
+      FROM public.order_events AS event
+     WHERE event.event_type = 'ENTRY_INTENT'
+       AND event.pool_id = target_pool_id
+       AND event.strategy_id = trim(p_strategy_id)
+       AND event.request_id = trim(p_request_id);
+    SELECT event.id INTO client_event_id
+      FROM public.order_events AS event
+     WHERE event.event_type = 'ENTRY_INTENT'
+       AND event.pool_id = target_pool_id
+       AND event.strategy_id = trim(p_strategy_id)
+       AND event.client_order_id = trim(p_client_order_id);
+
+    IF request_event_id IS NOT NULL OR client_event_id IS NOT NULL THEN
+        IF request_event_id IS DISTINCT FROM client_event_id THEN
+            RAISE EXCEPTION 'strategy entry intent identity conflicts with existing evidence'
+                USING ERRCODE = '23505';
+        END IF;
+        SELECT * INTO existing
+          FROM public.order_events
+         WHERE id = request_event_id;
+        IF existing.epoch_id IS DISTINCT FROM target_epoch_id
+           OR existing.instrument_id IS DISTINCT FROM trim(p_instrument_id)
+           OR existing.trader_id IS DISTINCT FROM
+              coalesce(nullif(trim(p_trader_id), ''), trim(p_strategy_id))
+           OR existing.side IS DISTINCT FROM upper(p_side)
+           OR existing.order_type IS DISTINCT FROM nullif(upper(trim(p_order_type)), '')
+           OR existing.position_side IS DISTINCT FROM upper(p_position_side)
+           OR existing.desired_capital IS DISTINCT FROM normalized_desired_capital
+           OR existing.desired_quantity IS DISTINCT FROM normalized_desired_quantity
+           OR existing.desired_notional IS DISTINCT FROM normalized_desired_notional
+           OR existing.requested_leverage IS DISTINCT FROM normalized_requested_leverage
+           OR existing.margin_mode IS DISTINCT FROM upper(trim(p_margin_mode))
+           OR existing.price_evidence IS DISTINCT FROM normalized_price_evidence
+           OR existing.price_evidence_source IS DISTINCT FROM nullif(trim(p_price_evidence_source), '')
+           OR existing.price_evidence_at IS DISTINCT FROM p_price_evidence_at
+           OR existing.intent_config_hash IS DISTINCT FROM trim(p_intent_config_hash) THEN
+            RAISE EXCEPTION 'strategy entry intent replay differs from immutable evidence'
+                USING ERRCODE = '23505';
+        END IF;
+        RETURN existing.id;
+    END IF;
+
+    intent_time_ns := (extract(epoch FROM intent_time) * 1000000000)::bigint;
+    INSERT INTO public.order_events (
+        event_type, trader_id, strategy_id, instrument_id, client_order_id,
+        side, order_type, quantity, price, ts_event, ts_init,
+        request_id, pool_id, epoch_id, position_side, desired_capital,
+        desired_quantity, desired_notional, requested_leverage, margin_mode,
+        price_evidence, price_evidence_source, price_evidence_at, intent_config_hash
+    ) VALUES (
+        'ENTRY_INTENT', coalesce(nullif(trim(p_trader_id), ''), trim(p_strategy_id)),
+        trim(p_strategy_id), trim(p_instrument_id), trim(p_client_order_id),
+        upper(p_side), nullif(upper(trim(p_order_type)), ''), normalized_desired_quantity,
+        normalized_price_evidence, intent_time_ns, intent_time_ns,
+        trim(p_request_id), target_pool_id, target_epoch_id, upper(p_position_side),
+        normalized_desired_capital, normalized_desired_quantity, normalized_desired_notional,
+        normalized_requested_leverage, upper(trim(p_margin_mode)), normalized_price_evidence,
+        nullif(trim(p_price_evidence_source), ''), p_price_evidence_at,
+        trim(p_intent_config_hash)
+    ) RETURNING id INTO request_event_id;
+    RETURN request_event_id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_entry_intent(
+    text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+    text,numeric,text,timestamptz,text,text
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_entry_intent(
+    text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+    text,numeric,text,timestamptz,text,text
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.read_strategy_capital_snapshot(
+    p_pool_key text,
+    p_strategy_id text
+) RETURNS TABLE(
+    pool_key text,
+    epoch_id uuid,
+    epoch_state text,
+    pool_eligibility text,
+    allocation_version bigint,
+    allocation_config_hash text,
+    activation_state text,
+    allocation_pct numeric,
+    opening_allocation numeric,
+    approved_capital_transfers numeric,
+    frozen_allocated_budget numeric
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+    SELECT pool.pool_key,
+           allocation.epoch_id,
+           epoch.state,
+           pool.eligibility_state,
+           allocation.allocation_version,
+           allocation.allocation_config_hash,
+           allocation.activation_state,
+           allocation.allocation_pct,
+           allocation.opening_allocation,
+           allocation.approved_capital_transfers,
+           allocation.frozen_allocated_budget
+      FROM public.accounting_pools AS pool
+      JOIN public.accounting_epochs AS epoch
+        ON epoch.pool_id = pool.id AND epoch.state <> 'CLOSED'
+      JOIN public.strategy_capital_allocations AS allocation
+        ON allocation.pool_id = pool.id
+       AND allocation.epoch_id = epoch.id
+     WHERE lower(pool.pool_key) = lower(trim(p_pool_key))
+       AND allocation.strategy_id = trim(p_strategy_id)
+       AND allocation.activation_state IN ('SHADOW','ACTIVE')
+     ORDER BY allocation.allocation_version DESC
+     LIMIT 1
+$function$;
+ALTER FUNCTION public.read_strategy_capital_snapshot(text,text) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_strategy_capital_snapshot(text,text) FROM PUBLIC;
 """)
 
     op.execute("ALTER TABLE public.strategy_capital_allocations OWNER TO accounting_owner")
@@ -788,6 +1007,22 @@ GRANT INSERT (event_type, trader_id, strategy_id, instrument_id, client_order_id
     op.execute(
         "GRANT USAGE, SELECT ON SEQUENCE public.order_events_id_seq TO strategy_user"
     )
+    op.execute(
+        "GRANT SELECT, INSERT ON TABLE public.order_events TO accounting_owner"
+    )
+    op.execute(
+        "GRANT USAGE, SELECT ON SEQUENCE public.order_events_id_seq TO accounting_owner"
+    )
+    op.execute("""
+GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
+    text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+    text,numeric,text,timestamptz,text,text
+) TO strategy_user
+""")
+    op.execute(
+        "GRANT EXECUTE ON FUNCTION public.read_strategy_capital_snapshot(text,text) "
+        "TO strategy_user"
+    )
 
 
 def downgrade() -> None:
@@ -824,6 +1059,19 @@ $evidence_guard$;
     )
     op.execute(
         "GRANT SELECT, INSERT, UPDATE ON TABLE public.order_events TO strategy_user"
+    )
+    op.execute(
+        "DROP FUNCTION public.record_strategy_entry_intent("
+        "text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,"
+        "text,numeric,text,timestamptz,text,text)"
+    )
+    op.execute("DROP FUNCTION public.read_strategy_capital_snapshot(text,text)")
+    op.execute(
+        "REVOKE SELECT, INSERT ON TABLE public.order_events FROM accounting_owner"
+    )
+    op.execute(
+        "REVOKE USAGE, SELECT ON SEQUENCE public.order_events_id_seq "
+        "FROM accounting_owner"
     )
     op.execute(
         "REVOKE SELECT ON TABLE public.strategy_instrument_claims FROM accounting_owner"

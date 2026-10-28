@@ -78,6 +78,27 @@ def test_nonfinite_equity_still_rejects_entire_snapshot(monkeypatch):
     assert conn.commits == 0
 
 
+def test_equity_carryover_remains_legacy_off_mode_behavior(monkeypatch):
+    client, conn = _telemetry_client(monkeypatch)
+    client._pre_session_realized_pnl = 7.25
+    monkeypatch.setattr(client, "_strategy_accounting_mode", lambda: "off")
+
+    client.report_equity(1000.0)
+
+    assert _snapshot_params(conn)[2] == 1007.25
+
+
+def test_equity_carryover_is_excluded_from_every_non_off_accounting_mode(monkeypatch):
+    for mode in ("shadow", "display"):
+        client, conn = _telemetry_client(monkeypatch)
+        client._pre_session_realized_pnl = 7.25
+        monkeypatch.setattr(client, "_strategy_accounting_mode", lambda mode=mode: mode)
+
+        client.report_equity(1000.0)
+
+        assert _snapshot_params(conn)[2] == 1000.0
+
+
 def test_register_never_clears_lifetime_high_water_on_config_change():
     source = (ROOT / "nui" / "sdk" / "client.py").read_text(encoding="utf-8")
     register = source[source.index("    def register(") : source.index("    def heartbeat(")]
