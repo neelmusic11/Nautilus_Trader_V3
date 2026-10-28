@@ -100,6 +100,7 @@ async function shot(page, label) {
 }
 
 test.beforeAll(async () => {
+  fs.rmSync(shots, {recursive: true, force: true});
   fs.mkdirSync(shots, {recursive: true});
   port = await allocatePort();
   base = `http://127.0.0.1:${port}`;
@@ -196,7 +197,8 @@ test("restricted manager role reviews and queues exact versioned intent", async 
       command_status: "pending",
       command_lifecycle: "queued",
       accounting_role: "accounting_manager",
-      accounting_snapshot_select: true,
+      accounting_snapshot_select: false,
+      accounting_result_function_execute: true,
     });
   } catch (error) {
     await shot(page, "error_restricted_role_operator_flow");

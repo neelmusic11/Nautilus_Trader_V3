@@ -84,7 +84,7 @@ window.NTStore = {
   account: {
     asOf: 0, total: 0, free: 0, used: 0, marginRatio: 0,
     balances: [], transfers: [], status: "missing", freshness: null,
-    source: null, epoch: null, marginBalance: null,
+    source: null, pool: null, epoch: null, marginBalance: null,
     realizedPnl: null, unrealizedPnl: null,
     sourceEventTime: null, fetchedAt: null, displayAuthoritative: false,
     authorityLabel: "legacy journal estimate — not account authority",
@@ -139,6 +139,7 @@ window.NTStore = {
     available: null, loading: true, error: "", autoEnqueueEnabled: false,
     total: 0, rows: [], detail: null,
   },
+  accountingReconciliation: null,
 
   // ── Session + metadata ────────────────────────────────────────────────
   session: {
@@ -542,7 +543,9 @@ window.NTDecimal = (function () {
           try { var j = JSON.parse(t || "{}"); msg = (j && (j.detail || j.message)) ? String(j.detail || j.message) : String(t || ""); }
           catch (_e) { msg = String(t || ""); }
           msg = msg || ("HTTP " + r.status + " " + (r.statusText || ""));
-          throw new Error(msg);
+          var error = new Error(msg);
+          error.status = r.status;
+          throw error;
         });
       }
       return r;
@@ -977,6 +980,7 @@ window.NTDecimal = (function () {
         status: String(resp.status || "missing"),
         freshness: resp.freshness || null,
         source: resp.source || null,
+        pool: resp.pool || null,
         epoch: resp.epoch || null,
         realizedPnl: NTDecimal.string(resp.realized_pnl),
         unrealizedPnl: NTDecimal.string(resp.unrealized_pnl),
@@ -1053,6 +1057,7 @@ window.NTDecimal = (function () {
       status:       String((resp && resp.status) || "missing"),
       freshness:    (resp && resp.freshness) || null,
       source:       (resp && resp.source) || null,
+      pool:         (resp && resp.pool) || null,
       epoch:        (resp && resp.epoch) || null,
       marginBalance:null,
       realizedPnl:  null,
@@ -1368,6 +1373,51 @@ window.NTDecimal = (function () {
           if (window._ntForceUpdate) window._ntForceUpdate();
           return d;
         });
+    },
+
+    refreshAccountingReconciliation: function (poolId) {
+      if (!poolId) return Promise.resolve(null);
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reconciliation")
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          window.NTStore.accountingReconciliation = data;
+          if (window._ntForceUpdate) window._ntForceUpdate();
+          return data;
+        });
+    },
+
+    previewAccountingReset: function (poolId, reason) {
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset/preview", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({reason: reason}),
+      }).then(function (r) { return r.json(); });
+    },
+
+    executeAccountingReset: function (action) {
+      var poolId = action && action._accountingPoolId;
+      var preview = action && action._accountingPreview;
+      if (!poolId || !preview) return Promise.reject(new Error("Accounting reset preview is missing"));
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          preview_id: preview.preview_id,
+          preview_token: preview.preview_token,
+          payload_hash: preview.payload_hash,
+          source_hash: preview.source_hash,
+        }),
+      }).then(function (r) { return r.json(); }).then(function (result) {
+        _toast("Accounting reset complete", "New epoch is active with entries blocked", "info", 30000);
+        var tolerateRefreshFailure = function (error) {
+          _toast("Accounting view refresh failed", String(error && error.message || error), "warn");
+          return null;
+        };
+        return Promise.all([
+          window.NTBus.refreshAccountState().catch(tolerateRefreshFailure),
+          window.NTBus.refreshAccountingReconciliation(poolId).catch(tolerateRefreshFailure),
+        ]).then(function () { return result; });
+      });
     },
 
     // Strategy lifecycle

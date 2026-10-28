@@ -701,6 +701,15 @@
   // ===== Recon panel (expanded) =====
   function ReconPanel({ onAction }) {
     const recon = NTStore.systemHealth.recon;
+    const accountingPool = NTStore.account && NTStore.account.pool;
+    const accountingPoolId = accountingPool && accountingPool.id;
+    const accountingRecon = NTStore.accountingReconciliation;
+    useEffect(() => {
+      if (!accountingPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
+      NTBus.refreshAccountingReconciliation(accountingPoolId).catch(function (error) {
+        NTBus.toast("Accounting reconciliation unavailable", String(error && error.message || error), "warn");
+      });
+    }, [accountingPoolId]);
     const perStrat = NTStore.strategies.map((s) => ({
       code: s.code, name: s.name, r: s.reconcile
     }));
@@ -712,6 +721,35 @@
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Symbols checked"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, recon.symbolsChecked), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Conflicts"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: recon.conflicts > 0 ? "var(--warn)" : "var(--pos)" } }, recon.conflicts), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "drift > tolerance")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "State"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { textTransform: "capitalize" } }, recon.state), /*#__PURE__*/React.createElement("div", { className: "h-s" }, recon.detail))
+    ),
+
+    accountingPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "accounting-reset-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Accounting pool reset \xB7 explicit signed proof"), /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("span", { className: "chip info" }, accountingRecon ? accountingRecon.status : "LOADING"),
+    accountingRecon && accountingRecon.epoch_state && /*#__PURE__*/React.createElement("span", { className: "chip pos" }, accountingRecon.epoch_state), /*#__PURE__*/
+    React.createElement("span", { className: "mono dim", style: { fontSize: 11 } }, accountingPoolId)
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6 } },
+    accountingRecon && accountingRecon.entry_authorization_enabled ?
+    "Entry authorization enabled" :
+    "Entries remain blocked until an independent authorization step"
+    )
+    ), /*#__PURE__*/
+    React.createElement("button", { className: "btn danger", onClick: () => onAction({
+        title: "Fetch signed reset preview",
+        scope: "Accounting pool · " + accountingPoolId,
+        severity: "med",
+        description: "Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
+        effects: ["Require fresh, flat, orderless signed evidence", "Create a short-lived immutable preview", "Write an operator audit record"],
+        confirmLabel: "Fetch signed preview",
+        _accountingAction: "preview",
+        _accountingPoolId: accountingPoolId,
+        _accountingReason: "operator-requested reset"
+      }) }, "Preview accounting reset")
+    )
     ), /*#__PURE__*/
 
     React.createElement("div", { style: { display: "grid", gridTemplateColumns: "2fr 1fr", gap: 0, border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14 } }, /*#__PURE__*/

@@ -33,6 +33,7 @@ class SpotAssetBalance:
 
 @dataclass(frozen=True)
 class SpotAccountObservation:
+    account_uid: int
     source: str
     asset: str
     usdt_free: Decimal

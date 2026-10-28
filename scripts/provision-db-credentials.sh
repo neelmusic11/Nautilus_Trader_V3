@@ -66,7 +66,7 @@ ROLES=(
   "identity_repair_manager|identity_repair_manager_dsn|manager identity-repair read + intent capability only"
   "identity_repair_executor|pg_identity_repair_executor_dsn|audited Futures bridge claim/apply/verification capability only"
   "accounting_coordinator|accounting_dsn|Phase-1 signed observation writer only"
-  "accounting_manager|accounting_manager_dsn|manager Phase-1 accounting reads only"
+  "accounting_manager|accounting_manager_dsn|manager accounting reads + approved reset/reconciliation functions only"
 )
 
 role_known() {  # is $1 a role in the ROLES table?

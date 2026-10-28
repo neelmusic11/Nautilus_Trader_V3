@@ -109,6 +109,16 @@ def _account(**changes):
     return replace(base, **changes)
 
 
+def _identity(*, account_uid=123456789, fetched_at_ms=1_700_000_000_500):
+    return SpotAccountObservation(
+        account_uid=account_uid,
+        source="binance_api_v3_account", asset="USDT",
+        usdt_free=Decimal("0"), usdt_locked=Decimal("0"), inventory=(),
+        source_event_time_ms=fetched_at_ms - 100,
+        fetched_at_ms=fetched_at_ms, raw_payload_hash="identity-hash",
+    )
+
+
 def _income(identity="binance_futures_income:acct:REALIZED_PNL:7"):
     return FuturesIncomeEvent(
         source="binance_fapi_v1_income",
@@ -175,9 +185,10 @@ def test_live_postgres_single_writer_restart_transaction_and_notification(accoun
         writer = repository.AccountingRepository(writer_conn, revision="live-revision")
         with writer_conn.cursor() as cur:
             cur.execute("SET ROLE accounting_coordinator")
-        pool_id = writer.ensure_pool(
-            pool_key="live-pool", account_namespace="acct", observation=_account()
-        )
+            pool_id = writer.ensure_pool(
+                pool_key="live-pool", account_namespace="acct", observation=_account(),
+                account_uid=123456789,
+            )
         epoch = writer.ensure_approved_epoch(pool_id)
         epoch_id = epoch.id
         assert epoch.cutoff_at == repository.APPROVED_RECONSTRUCTION_CUTOFF
@@ -405,11 +416,78 @@ def test_ensure_pool_is_provisional_until_observation_cycle_commits():
     conn = Connection(rows=[("pool-id",)])
     repo = repository.AccountingRepository(conn, revision="revision-7")
     assert repo.ensure_pool(
-        pool_key="pool", account_namespace="acct", observation=_account()
+        pool_key="pool", account_namespace="acct", observation=_account(),
+        account_uid=123456789,
     ) == "pool-id"
     sql, params = next(c for c in conn.calls if "INSERT INTO public.accounting_pools" in c[0])
     assert params[5:] == ("RECONSTRUCTING", "observation cycle pending")
     assert conn.commits == 1
+
+
+def test_legacy_namespace_identity_rebind_uses_only_protected_empty_pool_function():
+    legacy = repository.hashlib.sha256(b"acct").hexdigest()
+    expected = repository.accounting_account_fingerprint(account_uid=123456789)
+    conn = Connection(rows=[
+        None,
+        ("pool-id", "BINANCE", legacy, "FUTURES", "USDT"),
+        (True,),
+    ])
+    repo = repository.AccountingRepository(conn, revision="revision-uid")
+    assert repo.ensure_pool(
+        pool_key="pool", account_namespace="acct", observation=_account(),
+        account_uid=123456789,
+    ) == "pool-id"
+    sql, params = next(
+        call for call in conn.calls if "rebind_empty_accounting_pool_identity" in call[0]
+    )
+    assert params == ("pool", "acct", expected)
+
+
+def test_v1_uid_identity_rebind_uses_only_protected_same_uid_function():
+    legacy_v1 = repository.accounting_account_fingerprint_v1(
+        account_uid=123456789,
+    )
+    expected_v2 = repository.accounting_account_fingerprint(
+        account_uid=123456789,
+    )
+    conn = Connection(rows=[
+        None,
+        ("pool-id", "BINANCE", legacy_v1, "FUTURES", "USDT"),
+        (True,),
+    ])
+    repo = repository.AccountingRepository(conn, revision="revision-environment-v2")
+
+    assert repo.ensure_pool(
+        pool_key="pool", account_namespace="rotated-key-label",
+        observation=_account(), account_uid=123456789,
+    ) == "pool-id"
+
+    sql, params = next(
+        call for call in conn.calls
+        if "rebind_unbound_accounting_pool_identity" in call[0]
+    )
+    assert params == ("pool", 123456789, expected_v2)
+
+
+def test_coordinator_rejects_same_uid_pool_from_different_binance_environment(
+    monkeypatch,
+):
+    demo = repository.accounting_account_fingerprint(account_uid=123456789)
+    monkeypatch.setenv("ACCOUNTING_BINANCE_MODE", "live")
+    monkeypatch.setenv("STRATEGY_MODE", "live")
+    monkeypatch.setenv("BINANCE_FAPI_BASE_URL", "https://fapi.binance.com")
+    monkeypatch.setenv("BINANCE_SPOT_BASE_URL", "https://api.binance.com")
+    conn = Connection(rows=[
+        None,
+        ("pool-id", "BINANCE", demo, "FUTURES", "USDT"),
+    ])
+    repo = repository.AccountingRepository(conn, revision="revision-environment")
+
+    with pytest.raises(RuntimeError, match="identity does not match"):
+        repo.ensure_pool(
+            pool_key="pool", account_namespace="acct", observation=_account(),
+            account_uid=123456789,
+        )
 
 
 def test_approved_epoch_creation_is_idempotent_reconstructing_and_has_no_baseline():
@@ -484,6 +562,50 @@ def test_repository_attaches_to_approved_active_epoch_even_when_pool_is_ineligib
     assert "evidence.freshness_state='FRESH'" in sql
     assert "reconciliation.source_fresh_at=evidence.fetched_at" in sql
     assert params == ("pool-id", "SPOT")
+
+
+def test_repository_rejects_active_epoch_for_different_signed_account_uid():
+    cutoff = datetime(2026, 10, 22, 19, 11, 53, tzinfo=timezone.utc)
+    conn = Connection(rows=[(
+        "active-epoch", cutoff, "ACTIVE", Decimal("100"), {}, {},
+        "baseline-hash", "baseline-hash", "uid-a",
+    )])
+    repo = repository.AccountingRepository(
+        conn, revision="task-2.3", account_fingerprint="uid-b",
+    )
+    with pytest.raises(RuntimeError, match="signed Binance account UID"):
+        repo.approved_active_epoch("pool-id", pool_kind="FUTURES")
+
+
+def test_repository_loads_reset_spot_quantities_with_explicit_unknown_basis():
+    cutoff = datetime(2026, 10, 28, tzinfo=timezone.utc)
+    evidence = {
+        "spot_opening_assets": {"BTC": "1.25"},
+        "spot_opening_cost_basis": {
+            "BTC": {"status": "UNKNOWN", "amount": None, "source": "SIGNED_QUANTITY_ONLY"},
+        },
+        "spot_universe_complete": True,
+        "spot_symbol_registry": [["BTCUSDT", "BTC", "USDT"]],
+        "spot_symbol_universe_provenance": {
+            "endpoint": "/api/v3/exchangeInfo", "hash": "a" * 64,
+            "coverage_required_through": "2026-10-28T00:00:00+00:00",
+        },
+    }
+    payload = {"signed_balances": [
+        {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
+        {"asset": "BTC", "free": "1", "locked": "0.25", "total": "1.25"},
+    ]}
+    conn = Connection(rows=[(
+        "active-epoch", cutoff, "ACTIVE", Decimal("100"), evidence, payload,
+        "baseline-hash", "baseline-hash", "uid-a",
+    )])
+    repo = repository.AccountingRepository(
+        conn, revision="task-2.3", account_fingerprint="uid-a",
+    )
+    epoch = repo.approved_active_epoch("pool-id", pool_kind="SPOT")
+    assert epoch.spot_opening_assets == (("BTC", Decimal("1.25")),)
+    assert epoch.spot_opening_costs == ()
+    assert epoch.spot_unknown_basis_assets == ("BTC",)
 
 
 def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
@@ -629,8 +751,8 @@ class FakeRepository:
         self.calls.append(("leader", pool_key))
         return self.leader
 
-    def ensure_pool(self, *, pool_key, account_namespace, observation):
-        self.calls.append(("pool", observation.single_asset_eligible))
+    def ensure_pool(self, *, pool_key, account_namespace, observation, account_uid=None):
+        self.calls.append(("pool", observation.single_asset_eligible, account_uid))
         return "pool-id"
 
     def active_epoch(self, pool_id):
@@ -727,7 +849,7 @@ class LedgerFakeRepository(FakeRepository):
     def spot_watermarks(self, _pool_id):
         return {}
 
-    def spot_symbol_candidates(self, _pool_id):
+    def spot_symbol_candidates(self, _pool_id, _epoch_id):
         return ()
 
     def spot_watermarked_symbols(self, _pool_id):
@@ -754,6 +876,7 @@ def test_passive_follower_makes_no_signed_reads():
     coordinator = main.ObservationCoordinator(
         repository=repo, account_namespace="acct", pool_key="pool",
         fetch_account=lambda: signed_calls.append("account"),
+        fetch_account_identity=lambda: signed_calls.append("identity"),
         fetch_income=lambda **_: signed_calls.append("income"),
         clock_ms=lambda: 1_700_000_001_000,
     )
@@ -781,6 +904,7 @@ def test_restart_resumes_epoch_and_overlaps_income_watermark():
             source_event_time_ms=clock_ms - 1_000,
             fetched_at_ms=clock_ms - 500,
         ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=clock_ms - 400),
         fetch_income=lambda **kwargs: income_args.append(kwargs) or [_income()],
         clock_ms=lambda: clock_ms,
         income_overlap_ms=30_000,
@@ -814,6 +938,7 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500,
         ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
         fetch_income=lambda **_: [income],
         clock_ms=lambda: cutoff_ms + 10_000,
         stale_after_ms=1_000_000_000,
@@ -852,7 +977,9 @@ def test_shadow_ledger_reconstructing_epoch_posts_without_authorizing():
             total_unrealized_profit=Decimal("0"),
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500,
-        ), fetch_income=lambda **_: [income], clock_ms=lambda: cutoff_ms + 10_000,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [income], clock_ms=lambda: cutoff_ms + 10_000,
     )
     assert coordinator.run_once() == "leader"
     assert ("ensure_epoch", "pool-id") not in repo.calls
@@ -882,13 +1009,49 @@ def test_shadow_reconstruction_without_baseline_posts_but_does_not_reconcile():
         fetch_account=lambda: _account(
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500,
-        ), fetch_income=lambda **_: [income],
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [income],
         clock_ms=lambda: cutoff_ms + 10_000,
     )
 
     assert coordinator.run_once() == "leader"
     assert list(repo.journal) == ["venue:reconstruction-no-baseline-income"]
     assert repo.reconciliations == []
+    assert (
+        "state", "RECONSTRUCTING", "immutable baseline evidence incomplete"
+    ) in repo.calls
+
+
+def test_active_coordinator_restart_continues_fresh_environment_reconstruction():
+    repo = LedgerFakeRepository()
+    cutoff = datetime(2026, 10, 28, 7, 0, tzinfo=timezone.utc)
+    cutoff_ms = int(cutoff.timestamp() * 1000)
+    repo.epoch = repository.ActiveEpoch(
+        id="environment-bound-reconstruction", cutoff_at=cutoff,
+        state="RECONSTRUCTING", baseline_wallet=None,
+    )
+    repo.approved_active_epoch = lambda *_args, **_kwargs: None
+    repo.reconstructing_epoch = lambda *_args, **_kwargs: repo.epoch
+    income = replace(
+        _income(identity="post-environment-rebind"), amount=Decimal("1"),
+        event_time_ms=cutoff_ms + 1_000, fetched_at_ms=cutoff_ms + 2_000,
+    )
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="rotated-key", pool_key="pool",
+        ledger_mode="active", pool_kind="FUTURES",
+        fetch_account=lambda: _account(
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [income], clock_ms=lambda: cutoff_ms + 10_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    assert list(repo.journal) == ["venue:post-environment-rebind"]
+    assert repo.reconciliations == []
+    assert ("ensure_epoch", "pool-id") not in repo.calls
     assert (
         "state", "RECONSTRUCTING", "immutable baseline evidence incomplete"
     ) in repo.calls
@@ -920,7 +1083,9 @@ def test_futures_restart_replays_durable_income_outside_current_overlap():
             total_unrealized_profit=Decimal("0"),
             source_event_time_ms=cutoff_ms + 659_000,
             fetched_at_ms=cutoff_ms + 659_500,
-        ), fetch_income=lambda **_: [],
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 659_600),
+        fetch_income=lambda **_: [],
         clock_ms=lambda: cutoff_ms + 660_000,
         income_overlap_ms=30_000, stale_after_ms=1_000_000,
     )
@@ -948,7 +1113,8 @@ def test_spot_shadow_reconstruction_builds_evidence_but_never_authorizes():
             ("BTCUSDT", "BTC", "USDT", "TRADING"),
         ),
         fetch_account=lambda: SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500, raw_payload_hash="spot-snapshot",
@@ -1000,7 +1166,8 @@ def test_spot_shadow_bootstraps_null_baseline_and_posts_without_reconciling():
             ("BTCUSDT", "BTC", "USDT", "TRADING"),
         ),
         fetch_account=lambda: SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("90"), usdt_locked=Decimal("0"),
             inventory=(SpotAssetBalance("BTC", Decimal("1"), Decimal("0")),),
             source_event_time_ms=cutoff_ms + 9_000,
@@ -1128,6 +1295,7 @@ def test_spot_null_baseline_backfill_advances_complete_raw_coverage_and_rotates(
         return []
 
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("110"), usdt_locked=Decimal("0"),
         inventory=(
@@ -1204,7 +1372,9 @@ def test_shadow_ledger_does_not_feed_an_unapproved_active_epoch_to_011_bootstrap
         fetch_account=lambda: _account(
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500,
-        ), fetch_income=lambda **_: pytest.fail("unapproved epoch must not ingest"),
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: pytest.fail("unapproved epoch must not ingest"),
         clock_ms=lambda: cutoff_ms + 10_000,
     )
     assert coordinator.run_once() == "stale"
@@ -1214,6 +1384,7 @@ def test_shadow_ledger_does_not_feed_an_unapproved_active_epoch_to_011_bootstrap
 def test_spot_ledger_coordinator_uses_fake_fetchers_and_replays_idempotently():
     cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("90"), usdt_locked=Decimal("0"),
         inventory=(SpotAssetBalance("BTC", Decimal("1"), Decimal("0")),),
@@ -1274,13 +1445,15 @@ def test_spot_pending_cashflow_is_not_persisted_then_confirmed_replay_posts_once
     cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
     observations = iter([
         SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
             source_event_time_ms=cutoff_ms + 8_000,
             fetched_at_ms=cutoff_ms + 8_500, raw_payload_hash="pending-snapshot",
         ),
         SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("105"), usdt_locked=Decimal("0"), inventory=(),
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500, raw_payload_hash="confirmed-snapshot",
@@ -1364,7 +1537,8 @@ def test_spot_pending_cashflow_holds_cursor_until_confirmed_after_overlap_window
     repo = DelayedRepo()
     def observation():
         return SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=(
                 Decimal("100")
                 + (Decimal("5") if now[0] > cutoff_ms + 10_000 else 0)
@@ -1415,6 +1589,7 @@ def test_spot_terminal_failed_cashflow_is_not_persisted_and_does_not_pin_cursor(
 
     repo = FailedRepo()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=end_ms - 1_000, fetched_at_ms=end_ms - 500,
@@ -1446,6 +1621,7 @@ def test_spot_non_usdt_trade_raw_source_persists_but_unvalued_economics_block():
         "fetched_at_ms": cutoff_ms + 2_000, "raw_payload_hash": "eth-btc-raw",
     })()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 9_000,
@@ -1491,14 +1667,16 @@ def test_spot_unresolved_trade_retry_recovers_from_separate_valuation_evidence()
     })()
     observations = iter((
         SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("100"), usdt_locked=Decimal("0"),
             inventory=(SpotAssetBalance("BTC", Decimal("0.01"), Decimal("0")),),
             source_event_time_ms=cutoff_ms + 8_000,
             fetched_at_ms=cutoff_ms + 8_500, raw_payload_hash="before-valuation",
         ),
         SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("100"), usdt_locked=Decimal("0"),
             inventory=(SpotAssetBalance("ETH", Decimal("1"), Decimal("0")),),
             source_event_time_ms=cutoff_ms + 9_000,
@@ -1577,6 +1755,7 @@ def test_spot_crash_after_durable_valuation_rebuilds_journal_from_repository():
         "quote_valuation_payload": ({"p": "60000", "q": "1"},),
     })()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"),
         inventory=(SpotAssetBalance("ETH", Decimal("1"), Decimal("0")),),
@@ -1664,6 +1843,7 @@ def test_spot_later_cycle_replays_durable_source_links_outside_current_batch():
         "principal_amount": Decimal("5"), "transaction_fee": Decimal("0"),
     })()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("95"), usdt_locked=Decimal("0"),
         inventory=(SpotAssetBalance("BTC", Decimal("1"), Decimal("0")),),
@@ -1735,6 +1915,7 @@ def test_spot_fully_compensated_trade_is_neutral_in_projection_and_not_reappende
         for index, event in enumerate(originals)
     )
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 9_000,
@@ -1785,6 +1966,7 @@ def test_spot_partial_source_compensation_fails_closed_without_heuristic_omissio
         originals[0], identity="partial-only", event_time_ms=cutoff_ms + 3_000,
     )
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 9_000,
@@ -1827,6 +2009,7 @@ def test_spot_production_projection_requires_and_uses_epoch_opening_evidence():
         "raw_payload_hash": "opening-sale-hash",
     })()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("106"), usdt_locked=Decimal("0"),
         inventory=(SpotAssetBalance("BTC", Decimal("0.5"), Decimal("0")),),
@@ -1876,7 +2059,7 @@ def test_spot_symbol_universe_is_swept_with_per_symbol_overlap_watermarks():
             self.sources = {}
         def ensure_pool(self, **_kwargs): return "pool-id"
         def spot_watermarks(self, _pool_id): return dict(self.watermarks)
-        def spot_symbol_candidates(self, _pool_id): return ()
+        def spot_symbol_candidates(self, _pool_id, _epoch_id): return ()
         def persist_spot_batch(self, **kwargs):
             return {}
         def advance_spot_watermarks(self, **kwargs):
@@ -1886,6 +2069,7 @@ def test_spot_symbol_universe_is_swept_with_per_symbol_overlap_watermarks():
 
     repo = UniverseRepo()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 599_000,
@@ -1933,6 +2117,7 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
 
     repo = BatchRepo()
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 9_000,
@@ -1974,6 +2159,7 @@ def test_spot_delisted_symbol_remains_in_sweep_from_immutable_epoch_registry():
     )
     calls = []
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=cutoff_ms + 9_000,
@@ -1997,6 +2183,7 @@ def test_spot_first_run_pages_old_cash_history_without_invented_retention_cutoff
     clock_ms = main._subtract_calendar_months_ms(cutoff_ms, -4)
     calls = []
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=clock_ms - 1_000,
@@ -2024,6 +2211,7 @@ def test_spot_calendar_three_month_first_run_chunks_cash_requests_below_ninety_d
     clock_ms = main._subtract_calendar_months_ms(cutoff_ms, -3)
     cash_calls = []
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
         source_event_time_ms=clock_ms - 1_000,
@@ -2058,6 +2246,7 @@ def test_spot_current_balance_uses_configured_market_union_for_coverage():
     cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
     calls = []
     observation = SpotAccountObservation(
+        account_uid=123456789,
         source="binance_api_v3_account", asset="USDT",
         usdt_free=Decimal("100"), usdt_locked=Decimal("0"),
         inventory=(SpotAssetBalance("MANUAL", Decimal("1"), Decimal("0")),),
@@ -2135,6 +2324,9 @@ def test_database_disconnect_discards_runtime_and_reacquires_before_signed_fetch
             fetch_account=lambda: events.append(
                 ("signed", repo.connection.label)
             ) or _account(),
+            fetch_account_identity=lambda: _identity(
+                fetched_at_ms=1_700_000_009_600
+            ),
             fetch_income=lambda **_: [],
             clock_ms=lambda: 1_700_000_010_000,
         )
@@ -2174,6 +2366,7 @@ def test_income_overlap_never_crosses_epoch_cutoff():
             source_event_time_ms=cutoff_ms + 19_000,
             fetched_at_ms=cutoff_ms + 19_500,
         ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 19_600),
         fetch_income=lambda **kwargs: income_args.append(kwargs) or [_income()],
         clock_ms=lambda: cutoff_ms + 20_000,
         income_overlap_ms=30_000,
@@ -2220,6 +2413,7 @@ def test_rejected_signed_observation_is_persisted_before_pool_state(
     coordinator = main.ObservationCoordinator(
         repository=repo, account_namespace="acct", pool_key="pool",
         fetch_account=lambda: observation, fetch_income=lambda **_: [],
+        fetch_account_identity=lambda: _identity(fetched_at_ms=1_700_000_009_500),
         clock_ms=lambda: 1_700_000_010_000,
     )
     assert coordinator.run_once() == "stale"
@@ -2243,6 +2437,7 @@ def test_missing_epoch_bootstraps_reconstruction_and_stays_blocked_after_coverag
     coordinator = main.ObservationCoordinator(
         repository=repo, account_namespace="acct", pool_key="pool",
         fetch_account=lambda: observation,
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cycle_end_ms - 400),
         fetch_income=lambda **kwargs: income_args.append(kwargs) or [],
         clock_ms=lambda: cycle_end_ms,
     )
@@ -2283,6 +2478,7 @@ def test_reconstruction_persistence_failure_never_promotes_pool():
     coordinator = main.ObservationCoordinator(
         repository=repo, account_namespace="acct", pool_key="pool",
         fetch_account=lambda: observation, fetch_income=lambda **_: [],
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cycle_end_ms - 400),
         clock_ms=lambda: cycle_end_ms,
     )
     with pytest.raises(RuntimeError, match="persistence failed"):
@@ -2322,6 +2518,7 @@ def test_empty_reconstruction_window_advances_next_cycle_start_from_coverage():
             source_event_time_ms=current[0] - 1_000,
             fetched_at_ms=current[0] - 500,
         ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=current[0] - 400),
         fetch_income=lambda **kwargs: starts.append(kwargs["start_time_ms"]) or [],
         clock_ms=clock_ms,
         income_overlap_ms=300_000,
@@ -2396,7 +2593,8 @@ def test_spot_symbol_batch_aborts_immediately_on_rate_limit():
             ("ETHUSDT", "ETH", "USDT", "TRADING"),
         ),
         fetch_account=lambda: SpotAccountObservation(
-            source="binance_api_v3_account", asset="USDT",
+            account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
             usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
             source_event_time_ms=cutoff_ms + 9_000,
             fetched_at_ms=cutoff_ms + 9_500, raw_payload_hash="spot-snapshot",
@@ -2429,7 +2627,7 @@ def test_compose_wires_mode_secret_health_and_failure_is_not_a_dependency():
     assert service["healthcheck"]
     assert "accounting-coordinator" not in compose["services"]["manager"].get("depends_on", {})
     assert compose["services"]["manager"]["environment"]["ACCOUNTING_MODE"] == "${ACCOUNTING_MODE:-off}"
-    assert compose["services"]["manager"]["environment"]["ACCOUNTING_DSN_FILE"] == "/run/secrets/accounting_dsn"
+    assert compose["services"]["manager"]["environment"]["ACCOUNTING_MANAGER_DSN_FILE"] == "/run/secrets/accounting_manager_dsn"
     assert {
         item.get("source") if isinstance(item, dict) else item
         for item in compose["services"]["manager"]["secrets"]
@@ -2445,6 +2643,24 @@ def test_compose_wires_mode_secret_health_and_failure_is_not_a_dependency():
     assert spot["container_name"] == "nt-v3-spot-accounting-coordinator"
     assert spot["healthcheck"]
     assert "nt-v3-spot-accounting-coordinator" in monitored
+
+    expected_binance_runtime = {
+        "ACCOUNTING_BINANCE_MODE": "${ACCOUNTING_BINANCE_MODE:-demo}",
+        "STRATEGY_MODE": "${ACCOUNTING_BINANCE_MODE:-demo}",
+        "BINANCE_FAPI_BASE_URL": (
+            "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
+        ),
+        "BINANCE_SPOT_BASE_URL": (
+            "${ACCOUNTING_BINANCE_SPOT_BASE_URL:-https://demo-api.binance.com}"
+        ),
+    }
+    for service_name in (
+        "manager", "accounting-coordinator", "spot-accounting-coordinator",
+    ):
+        environment = compose["services"][service_name]["environment"]
+        assert {
+            key: environment.get(key) for key in expected_binance_runtime
+        } == expected_binance_runtime
 
 
 def test_security_and_provisioning_scripts_cover_coordinator_narrowly():
@@ -2470,7 +2686,7 @@ def test_existing_health_endpoints_surface_coordinator_without_new_route():
     diagnostics = (ROOT / "nui/manager/routers/diagnostics.py").read_text()
     assert '"accounting": _probe_accounting(_mgr._pg_accounting_conn)' in admin
     assert '_pg_accounting_conn = _init_pg_conn_from_kind(' in manager
-    assert 'kind="accounting"' in manager
+    assert 'kind="accounting_manager"' in manager
     assert "accounting-coordinator" in diagnostics
     assert "/accounting/health" not in admin + diagnostics
 

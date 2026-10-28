@@ -13,6 +13,10 @@ from nui.sdk.accounting_types import (
     FuturesAccountObservation, FuturesIncomeEvent,
     SpotAccountObservation, SpotTradeEvent,
 )
+from nui.sdk.venue_binance import (
+    accounting_account_fingerprint,
+    accounting_account_fingerprint_v1,
+)
 
 
 INCOME_SOURCE = "binance_fapi_v1_income"
@@ -106,6 +110,7 @@ class ActiveEpoch:
     baseline_wallet: Decimal | None = None
     spot_opening_assets: tuple[tuple[str, Decimal], ...] = ()
     spot_opening_costs: tuple[tuple[str, Decimal], ...] = ()
+    spot_unknown_basis_assets: tuple[str, ...] = ()
     spot_symbol_registry: tuple[tuple[str, str, str], ...] = ()
 
 
@@ -134,11 +139,15 @@ class PersistedIncomeSource:
 class AccountingRepository:
     """Narrow single-connection repository owned by the elected writer."""
 
-    def __init__(self, connection, *, revision: str):
+    def __init__(
+        self, connection, *, revision: str,
+        account_fingerprint: str | None = None,
+    ):
         if not revision:
             raise ValueError("coordinator revision is required")
         self.connection = connection
         self.revision = revision
+        self.account_fingerprint = account_fingerprint
         self._lock_key: int | None = None
 
     def try_acquire_leader(self, pool_key: str) -> bool:
@@ -175,9 +184,16 @@ class AccountingRepository:
         pool_key: str,
         account_namespace: str,
         observation: FuturesAccountObservation | SpotAccountObservation,
+        account_uid: int | None = None,
     ) -> str:
-        fingerprint = hashlib.sha256(account_namespace.encode()).hexdigest()
         is_spot = isinstance(observation, SpotAccountObservation)
+        observed_uid = observation.account_uid if is_spot else account_uid
+        if observed_uid is None:
+            raise RuntimeError("signed Binance account UID is required")
+        fingerprint = accounting_account_fingerprint(
+            account_uid=observed_uid, account_namespace=account_namespace,
+        )
+        self.account_fingerprint = fingerprint
         pool_kind = "SPOT" if is_spot else "FUTURES"
         account_mode = "CASH" if is_spot else observation.account_mode.upper()
         position_mode = "CASH" if is_spot else observation.position_mode.upper()
@@ -217,6 +233,41 @@ class AccountingRepository:
                 )
                 row = cur.fetchone()
                 expected = ("BINANCE", fingerprint, pool_kind, "USDT")
+                legacy_fingerprint = hashlib.sha256(account_namespace.encode()).hexdigest()
+                legacy_uid_fingerprint = accounting_account_fingerprint_v1(
+                    account_uid=observed_uid,
+                )
+                if (
+                    row and row[1] == "BINANCE"
+                    and row[2] == legacy_uid_fingerprint
+                    and tuple(row[3:]) == (pool_kind, "USDT")
+                ):
+                    cur.execute(
+                        "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
+                        (pool_key, observed_uid, fingerprint),
+                    )
+                    rebound = cur.fetchone()
+                    if not rebound or rebound[0] is not True:
+                        raise RuntimeError(
+                            "environment-unbound accounting pool identity requires "
+                            "operator reset/migration"
+                        )
+                    row = (row[0], "BINANCE", fingerprint, pool_kind, "USDT")
+                if (
+                    row and row[1] == "BINANCE"
+                    and row[2] == legacy_fingerprint
+                    and tuple(row[3:]) == (pool_kind, "USDT")
+                ):
+                    cur.execute(
+                        "SELECT public.rebind_empty_accounting_pool_identity(%s,%s,%s)",
+                        (pool_key, account_namespace, fingerprint),
+                    )
+                    rebound = cur.fetchone()
+                    if not rebound or rebound[0] is not True:
+                        raise RuntimeError(
+                            "legacy accounting pool identity requires operator migration"
+                        )
+                    row = (row[0], "BINANCE", fingerprint, pool_kind, "USDT")
                 if not row or tuple(row[1:]) != expected:
                     raise RuntimeError("existing accounting pool identity does not match")
                 pool_id = str(row[0])
@@ -307,7 +358,7 @@ class AccountingRepository:
                 SELECT epoch.id::text, epoch.cutoff_at, epoch.state,
                        epoch.baseline_wallet, epoch.tie_out_evidence,
                        snapshot.raw_payload, epoch.baseline_source_hash,
-                       snapshot.raw_payload_hash
+                       snapshot.raw_payload_hash, pool.account_fingerprint
                   FROM public.accounting_epochs AS epoch
                   JOIN public.accounting_pools AS pool ON pool.id=epoch.pool_id
                   JOIN public.venue_account_snapshots AS snapshot
@@ -341,6 +392,12 @@ class AccountingRepository:
             row = cur.fetchone()
         if row is None:
             return None
+        if self.account_fingerprint is not None and (
+            len(row) < 9 or row[8] != self.account_fingerprint
+        ):
+            raise RuntimeError(
+                "active epoch identity differs from current signed Binance account UID"
+            )
         return self._validated_ledger_epoch(row, pool_kind=pool_kind)
 
     def reconstructing_epoch(
@@ -365,16 +422,28 @@ class AccountingRepository:
                    AND pool.pool_kind=%s
                    AND epoch.state='RECONSTRUCTING'
                    AND epoch.is_reconstructed IS TRUE
-                   AND epoch.cutoff_at=%s
                    AND epoch.actor='accounting-coordinator'
                    AND epoch.reconstruction_method=CASE pool.pool_kind
                        WHEN 'FUTURES' THEN 'VENUE_INCOME_REPLAY'
                        WHEN 'SPOT' THEN 'VENUE_TRADE_REPLAY'
                    END
-                   AND epoch.reason=CASE pool.pool_kind
-                       WHEN 'FUTURES' THEN 'approved current-era reconstruction'
-                       WHEN 'SPOT' THEN 'approved Spot current-era reconstruction'
-                   END
+                   AND (
+                       (
+                           epoch.cutoff_at=%s
+                           AND epoch.reason=CASE pool.pool_kind
+                               WHEN 'FUTURES' THEN 'approved current-era reconstruction'
+                               WHEN 'SPOT' THEN 'approved Spot current-era reconstruction'
+                           END
+                       )
+                       OR (
+                           epoch.reason =
+                               'environment identity upgraded; explicit environment-bound reset required'
+                           AND epoch.baseline_wallet IS NULL
+                           AND epoch.baseline_snapshot_id IS NULL
+                           AND epoch.baseline_source_hash IS NULL
+                           AND epoch.tie_out_evidence IS NULL
+                       )
+                   )
                    AND epoch.activated_at IS NULL
                    AND (
                        (epoch.baseline_wallet IS NULL
@@ -407,13 +476,17 @@ class AccountingRepository:
             )
         opening_assets: tuple[tuple[str, Decimal], ...] = ()
         opening_costs: tuple[tuple[str, Decimal], ...] = ()
+        unknown_basis_assets: tuple[str, ...] = ()
         symbol_registry: tuple[tuple[str, str, str], ...] = ()
         if pool_kind == "SPOT":
             evidence = row[4] if isinstance(row[4], dict) else json.loads(row[4])
             payload = row[5] if isinstance(row[5], dict) else json.loads(row[5])
             raw_assets = evidence.get("spot_opening_assets")
             raw_costs = evidence.get("spot_opening_costs")
-            if not isinstance(raw_assets, dict) or not isinstance(raw_costs, dict):
+            raw_basis = evidence.get("spot_opening_cost_basis")
+            if not isinstance(raw_assets, dict) or not (
+                isinstance(raw_costs, dict) or isinstance(raw_basis, dict)
+            ):
                 raise RuntimeError("Spot opening assets and costs evidence is required")
             if evidence.get("spot_universe_complete") is not True:
                 raise RuntimeError(
@@ -440,38 +513,68 @@ class AccountingRepository:
                     "Spot reconstruction symbol universe registry is ambiguous"
                 )
             symbol_registry = tuple(sorted(parsed_registry))
-            if set(raw_assets) != set(raw_costs):
+            if isinstance(raw_basis, dict):
+                provenance = evidence.get("spot_symbol_universe_provenance")
+                if not isinstance(provenance, dict) or not all(
+                    isinstance(provenance.get(key), str) and provenance[key]
+                    for key in ("endpoint", "hash", "coverage_required_through")
+                ):
+                    raise RuntimeError("Spot reset universe provenance is required")
+                if set(raw_assets) != set(raw_basis):
+                    raise RuntimeError("Spot opening assets and basis must share exact keys")
+            elif set(raw_assets) != set(raw_costs):
                 raise RuntimeError("Spot opening assets and costs must share exact keys")
             parsed_assets = {}
             parsed_costs = {}
+            unknown_assets = []
             for asset in sorted(raw_assets):
                 if not isinstance(asset, str) or not asset or asset == "USDT":
                     raise RuntimeError("Spot opening asset identity is invalid")
                 quantity = Decimal(str(raw_assets[asset]))
-                cost = Decimal(str(raw_costs[asset]))
-                if not quantity.is_finite() or not cost.is_finite() or quantity < 0 or cost < 0:
+                if not quantity.is_finite() or quantity < 0:
                     raise RuntimeError("Spot opening evidence must be finite and non-negative")
                 parsed_assets[asset] = quantity
-                parsed_costs[asset] = cost
+                if isinstance(raw_basis, dict):
+                    basis = raw_basis[asset]
+                    if not isinstance(basis, dict) or basis.get("status") not in {"KNOWN", "UNKNOWN"}:
+                        raise RuntimeError("Spot opening cost-basis evidence is invalid")
+                    if basis["status"] == "UNKNOWN":
+                        if basis.get("amount") is not None:
+                            raise RuntimeError("unknown Spot basis cannot contain an amount")
+                        unknown_assets.append(asset)
+                    else:
+                        cost = Decimal(str(basis.get("amount")))
+                        if not cost.is_finite() or cost < 0:
+                            raise RuntimeError("Spot opening cost basis must be finite and non-negative")
+                        parsed_costs[asset] = cost
+                else:
+                    cost = Decimal(str(raw_costs[asset]))
+                    if not cost.is_finite() or cost < 0:
+                        raise RuntimeError("Spot opening evidence must be finite and non-negative")
+                    parsed_costs[asset] = cost
             snapshot_assets = {}
-            inventory = payload.get("inventory")
+            inventory = payload.get("signed_balances", payload.get("inventory"))
             if not isinstance(inventory, list):
                 raise RuntimeError("Spot baseline snapshot inventory is missing")
             for balance in inventory:
                 if not isinstance(balance, dict) or not isinstance(balance.get("asset"), str):
                     raise RuntimeError("Spot baseline snapshot inventory is invalid")
                 quantity = Decimal(str(balance["free"])) + Decimal(str(balance["locked"]))
-                if quantity:
+                if "total" in balance and quantity != Decimal(str(balance["total"])):
+                    raise RuntimeError("Spot signed balance total is inconsistent")
+                if quantity and balance["asset"] != "USDT":
                     snapshot_assets[balance["asset"]] = quantity
             if parsed_assets != snapshot_assets:
                 raise RuntimeError("Spot opening assets do not match signed baseline snapshot")
             opening_assets = tuple(parsed_assets.items())
             opening_costs = tuple(parsed_costs.items())
+            unknown_basis_assets = tuple(unknown_assets)
         return ActiveEpoch(
             id=str(row[0]), cutoff_at=row[1], state=str(row[2]),
             baseline_wallet=Decimal(row[3]),
             spot_opening_assets=opening_assets,
             spot_opening_costs=opening_costs,
+            spot_unknown_basis_assets=unknown_basis_assets,
             spot_symbol_registry=symbol_registry,
         )
 
@@ -958,9 +1061,9 @@ class AccountingRepository:
         return {str(endpoint): cursor for endpoint, cursor in rows}
 
     def spot_symbol_candidates(
-        self, pool_id: str
+        self, pool_id: str, epoch_id: str
     ) -> tuple[tuple[str, str, str], ...]:
-        """Return previously observed markets, including now-delisted symbols."""
+        """Return markets observed only in the current environment-bound epoch."""
         with self.connection.cursor() as cur:
             cur.execute(
                 """
@@ -968,10 +1071,10 @@ class AccountingRepository:
                        raw_payload->>'base_asset',
                        raw_payload->>'quote_asset'
                   FROM public.venue_account_events
-                 WHERE pool_id=%s AND event_type='SPOT_TRADE'
+                 WHERE pool_id=%s AND epoch_id=%s AND event_type='SPOT_TRADE'
                    AND symbol IS NOT NULL
                 """,
-                (pool_id,),
+                (pool_id, epoch_id),
             )
             rows = cur.fetchall()
         candidates = []

@@ -27,9 +27,12 @@ COMPOSE = REPO / "docker-compose.yml"
 # Backup network invariants (docker-compose.yml:31-46 topology).
 _BACKUP_NET = "backup-net"
 _BACKUP_NET_MEMBERS = {"backup-socket-proxy", "backup-scheduler"}
-# Services that hold NT operator/notification duties but never place orders —
-# a Binance key here is pure attack surface (closes discovery UNKNOWN U3).
+# Services that never place orders. The manager's explicit accounting-reset
+# capability may mount only the same accounting credential pair as coordinator.
 _NON_TRADING_SERVICES = ("manager", "telegram-relay", "health-monitor")
+_APPROVED_MANAGER_BINANCE_SECRETS = {
+    "accounting_binance_api_key", "accounting_binance_api_secret",
+}
 
 
 def _load(text: str | None = None) -> dict:
@@ -98,9 +101,11 @@ def check_backup_net_membership(c: dict) -> str | None:
 def check_no_binance_secret_on_non_trading(c: dict) -> str | None:
     for name in _NON_TRADING_SERVICES:
         svc = c["services"].get(name, {})
-        binance = [s for s in _secret_names(svc) if "binance" in s.lower()]
+        binance = {s for s in _secret_names(svc) if "binance" in s.lower()}
+        if name == "manager":
+            binance -= _APPROVED_MANAGER_BINANCE_SECRETS
         if binance:
-            return f"{name} must not mount a Binance secret, has {binance}"
+            return f"{name} mounts an unapproved Binance secret, has {sorted(binance)}"
     return None
 
 

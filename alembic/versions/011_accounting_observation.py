@@ -418,8 +418,8 @@ GRANT EXECUTE ON FUNCTION public.ensure_approved_accounting_epoch(uuid)
     op.execute("GRANT USAGE, SELECT ON SEQUENCE public.venue_account_snapshots_id_seq, public.venue_account_events_id_seq TO accounting_ingest")
     op.execute("GRANT SELECT ON TABLE public.accounting_pools, public.accounting_epochs, public.venue_account_snapshots, public.venue_account_events, public.accounting_ingestion_watermarks TO accounting_reader")
     op.execute("GRANT accounting_ingest TO accounting_coordinator")
-    op.execute("GRANT accounting_reader TO accounting_manager")
     op.execute("GRANT accounting_reader TO accounting_coordinator")
+    op.execute("REVOKE accounting_reader FROM accounting_manager")
     op.execute("GRANT USAGE ON SCHEMA public TO accounting_coordinator, accounting_manager")
     op.execute("""
 DO $database_grants$

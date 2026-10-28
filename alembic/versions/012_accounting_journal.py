@@ -372,6 +372,8 @@ REVOKE ALL ON FUNCTION public.validate_accounting_journal_event() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.check_accounting_event_conservation()
 RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
     target_event uuid;
@@ -1141,6 +1143,647 @@ REVOKE ALL ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
 GRANT EXECUTE ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
     TO accounting_ingest;
 
+CREATE OR REPLACE FUNCTION public.read_accounting_admin_pool(p_pool_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    result jsonb;
+BEGIN
+    SELECT pg_catalog.jsonb_build_object(
+               'pool_id', pool.id::text,
+               'pool_key', pool.pool_key,
+               'pool_kind', pool.pool_kind,
+               'account_fingerprint', pool.account_fingerprint,
+               'asset', pool.asset,
+               'account_mode', pool.account_mode,
+               'position_mode', pool.position_mode
+           )
+      INTO result
+      FROM public.accounting_pools AS pool
+     WHERE pool.id = p_pool_id
+       AND pool.venue = 'BINANCE';
+    IF result IS NULL THEN
+        RAISE EXCEPTION 'accounting pool was not found' USING ERRCODE = 'P0002';
+    END IF;
+    RETURN result;
+END
+$function$;
+ALTER FUNCTION public.read_accounting_admin_pool(uuid) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_admin_pool(uuid)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.read_accounting_spot_universe_coverage(
+    p_pool_id uuid, p_symbols jsonb
+) RETURNS timestamptz
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    requested_count integer;
+    distinct_count integer;
+    covered_count integer;
+    coverage_watermark timestamptz;
+BEGIN
+    IF jsonb_typeof(p_symbols) <> 'array'
+       OR jsonb_array_length(p_symbols) = 0 THEN
+        RAISE EXCEPTION 'Spot universe symbols must be a non-empty array'
+            USING ERRCODE = '22023';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM public.accounting_pools AS pool
+         WHERE pool.id = p_pool_id
+           AND pool.venue = 'BINANCE' AND pool.pool_kind = 'SPOT'
+    ) THEN
+        RAISE EXCEPTION 'Spot accounting pool was not found'
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    SELECT count(*), count(DISTINCT symbol)
+      INTO requested_count, distinct_count
+      FROM pg_catalog.jsonb_array_elements_text(p_symbols) AS requested(symbol)
+     WHERE symbol ~ '^[A-Z0-9]{2,64}$';
+    IF requested_count <> jsonb_array_length(p_symbols)
+       OR distinct_count <> requested_count THEN
+        RAISE EXCEPTION 'Spot universe symbols are invalid or ambiguous'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT count(*), min(watermark.cursor_event_time)
+      INTO covered_count, coverage_watermark
+      FROM pg_catalog.jsonb_array_elements_text(p_symbols) AS requested(symbol)
+      JOIN public.accounting_ingestion_watermarks AS watermark
+        ON watermark.pool_id = p_pool_id
+       AND watermark.source_endpoint = 'binance_spot:trades:' || requested.symbol
+       AND watermark.cursor_event_time IS NOT NULL
+       AND watermark.last_successful_fetch IS NOT NULL;
+    IF covered_count <> requested_count THEN
+        RETURN NULL;
+    END IF;
+    RETURN coverage_watermark;
+END
+$function$;
+ALTER FUNCTION public.read_accounting_spot_universe_coverage(uuid,jsonb)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_spot_universe_coverage(uuid,jsonb)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.read_accounting_manager_account_model()
+RETURNS TABLE (
+    pool_id text, pool_key text, pool_kind text, venue text, asset text,
+    pool_account_mode text, eligibility_state text, ineligibility_reason text,
+    epoch_id text, epoch_state text, cutoff_at timestamptz,
+    is_reconstructed boolean, reconstruction_method text, snapshot_id bigint,
+    source_endpoint text, source_event_time timestamptz, fetched_at timestamptz,
+    snapshot_account_mode text, snapshot_asset text, position_mode text,
+    freshness_state text, wallet_balance numeric, total_margin_balance numeric,
+    available_balance numeric, total_unrealized_profit numeric, realized_pnl numeric
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+    SELECT pool.id::text, pool.pool_key, pool.pool_kind, pool.venue,
+               pool.asset, pool.account_mode AS pool_account_mode,
+               pool.eligibility_state, pool.ineligibility_reason,
+               epoch.id::text AS epoch_id, epoch.state AS epoch_state,
+               epoch.cutoff_at, epoch.is_reconstructed, epoch.reconstruction_method,
+               snapshot.id AS snapshot_id, snapshot.source_endpoint,
+               snapshot.source_event_time, snapshot.fetched_at,
+               snapshot.account_mode AS snapshot_account_mode,
+               snapshot.asset AS snapshot_asset, snapshot.position_mode,
+               snapshot.freshness_state, snapshot.wallet_balance,
+               snapshot.total_margin_balance, snapshot.available_balance,
+               snapshot.total_unrealized_profit, income.realized_pnl
+          FROM public.accounting_pools AS pool
+          LEFT JOIN LATERAL (
+              SELECT candidate.* FROM public.accounting_epochs AS candidate
+               WHERE candidate.pool_id = pool.id AND candidate.state <> 'CLOSED'
+               ORDER BY candidate.created_at DESC LIMIT 1
+          ) AS epoch ON TRUE
+          LEFT JOIN LATERAL (
+              SELECT evidence.* FROM public.venue_account_snapshots AS evidence
+               WHERE evidence.pool_id = pool.id
+                 AND evidence.epoch_id IS NOT DISTINCT FROM epoch.id
+               ORDER BY evidence.fetched_at DESC, evidence.id DESC LIMIT 1
+          ) AS snapshot ON TRUE
+          LEFT JOIN LATERAL (
+              SELECT COALESCE(SUM(event.amount), 0) AS realized_pnl
+                FROM public.venue_account_events AS event
+               WHERE event.pool_id = pool.id AND event.epoch_id = epoch.id
+                 AND epoch.state = 'ACTIVE' AND event.event_time >= epoch.cutoff_at
+                 AND event.asset = pool.asset
+                 AND event.event_type IN ('REALIZED_PNL','FUNDING_FEE','COMMISSION')
+          ) AS income ON TRUE
+         WHERE pool.pool_kind = 'FUTURES' AND pool.asset = 'USDT'
+         ORDER BY pool.updated_at DESC LIMIT 1
+$function$;
+ALTER FUNCTION public.read_accounting_manager_account_model() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_manager_account_model()
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.read_accounting_manager_health()
+RETURNS TABLE (
+    pool_id text, epoch_id text, eligibility_state text, epoch_state text,
+    snapshot_fetched_at timestamptz, income_covered_through timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+    SELECT pool.id::text, epoch.id::text,
+               pool.eligibility_state, epoch.state AS epoch_state,
+               snapshot.fetched_at AS snapshot_fetched_at,
+               watermark.cursor_event_time AS income_covered_through
+          FROM public.accounting_pools AS pool
+          LEFT JOIN LATERAL (
+              SELECT candidate.id, candidate.state FROM public.accounting_epochs AS candidate
+               WHERE candidate.pool_id = pool.id AND candidate.state <> 'CLOSED'
+               ORDER BY candidate.created_at DESC LIMIT 1
+          ) AS epoch ON TRUE
+          LEFT JOIN LATERAL (
+              SELECT evidence.fetched_at FROM public.venue_account_snapshots AS evidence
+               WHERE evidence.pool_id = pool.id AND evidence.epoch_id = epoch.id
+               ORDER BY evidence.fetched_at DESC, evidence.id DESC LIMIT 1
+          ) AS snapshot ON TRUE
+          LEFT JOIN public.accounting_ingestion_watermarks AS watermark
+            ON watermark.pool_id = pool.id
+           AND watermark.source_endpoint = 'binance_fapi_v1_income'
+         WHERE pool.pool_kind = 'FUTURES' AND pool.asset = 'USDT'
+         ORDER BY pool.updated_at DESC LIMIT 1
+$function$;
+ALTER FUNCTION public.read_accounting_manager_health() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_manager_health()
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+-- The manager-callable overload appends the immutable hash-chain audit row in
+-- the same short transaction as PREVIEWED evidence. The six-argument owner
+-- primitive above remains unavailable to the manager capability.
+CREATE OR REPLACE FUNCTION public.create_accounting_reset_preview(
+    p_pool_id uuid, p_payload_hash text, p_source_hash text,
+    p_operator_identity text, p_token_hash text, p_expires_at timestamptz,
+    p_audit_payload jsonb
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    preview_id uuid;
+BEGIN
+    preview_id := public.create_accounting_reset_preview(
+        p_pool_id, p_payload_hash, p_source_hash, p_operator_identity,
+        p_token_hash, p_expires_at
+    );
+    INSERT INTO public.nui_audit_log
+        (source, actor, action, payload, result, detail)
+    VALUES
+        ('accounting_manager', p_operator_identity, 'accounting_reset_previewed',
+         p_audit_payload::text, 'previewed', preview_id::text);
+    RETURN preview_id;
+END
+$function$;
+ALTER FUNCTION public.create_accounting_reset_preview(
+    uuid,text,text,text,text,timestamptz,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.create_accounting_reset_preview(
+    uuid,text,text,text,text,timestamptz,jsonb
+) FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.consume_accounting_reset_preview(
+    p_preview_id uuid, p_payload_hash text, p_source_hash text,
+    p_operator_identity text, p_token_hash text, p_audit_payload jsonb
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    consumed boolean;
+BEGIN
+    consumed := public.consume_accounting_reset_preview(
+        p_preview_id, p_payload_hash, p_source_hash,
+        p_operator_identity, p_token_hash
+    );
+    IF consumed THEN
+        INSERT INTO public.nui_audit_log
+            (source, actor, action, payload, result, detail)
+        VALUES
+            ('accounting_manager', p_operator_identity, 'accounting_reset_attempt',
+             p_audit_payload::text, 'executing', p_preview_id::text);
+    END IF;
+    RETURN consumed;
+END
+$function$;
+ALTER FUNCTION public.consume_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.consume_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
+) FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.finish_accounting_reset_preview(
+    p_preview_id uuid, p_operator_identity text, p_token_hash text,
+    p_result_state text, p_detail text, p_audit_payload jsonb
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    finished boolean;
+BEGIN
+    IF p_result_state <> 'FAILED' THEN
+        RAISE EXCEPTION 'manager finish function accepts FAILED only'
+            USING ERRCODE = '22023';
+    END IF;
+    finished := public.finish_accounting_reset_preview(
+        p_preview_id, p_operator_identity, p_token_hash, p_result_state
+    );
+    IF finished THEN
+        INSERT INTO public.nui_audit_log
+            (source, actor, action, payload, result, detail)
+        VALUES
+            ('accounting_manager', p_operator_identity, 'accounting_reset_failed',
+             p_audit_payload::text, 'failed', left(p_detail, 512));
+    END IF;
+    RETURN finished;
+END
+$function$;
+ALTER FUNCTION public.finish_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.finish_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
+) FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.activate_accounting_reset(
+    p_preview_id uuid, p_operator_identity text, p_token_hash text,
+    p_source_hash text, p_credential_fingerprint text,
+    p_source_event_time timestamptz, p_fetched_at timestamptz,
+    p_account_mode text, p_position_mode text, p_baseline_amount numeric,
+    p_asset text, p_spot_usdt_free numeric, p_spot_usdt_locked numeric,
+    p_inventory jsonb, p_signed_balances jsonb, p_symbol_universe jsonb,
+    p_source_payload jsonb, p_audit_payload jsonb
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    control public.account_reconciliation_runs%ROWTYPE;
+    target_pool public.accounting_pools%ROWTYPE;
+    candidate_epoch uuid;
+    snapshot_id bigint;
+    reconciliation_id uuid;
+    item jsonb;
+    item_asset text;
+    item_amount numeric;
+    balance_free numeric;
+    balance_locked numeric;
+    balance_total numeric;
+    signed_asset_amounts jsonb := '{}'::jsonb;
+    inventory_amounts jsonb := '{}'::jsonb;
+    opening_cost_basis jsonb := '{}'::jsonb;
+    symbol_registry jsonb := '[]'::jsonb;
+BEGIN
+    IF p_baseline_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR p_source_event_time IS NULL OR p_fetched_at IS NULL
+       OR p_fetched_at < clock_timestamp() - interval '30 seconds'
+       OR p_fetched_at > clock_timestamp() + interval '1 second'
+       OR jsonb_typeof(p_inventory) <> 'array'
+       OR jsonb_typeof(p_signed_balances) <> 'array'
+       OR jsonb_typeof(p_source_payload) <> 'object' THEN
+        RAISE EXCEPTION 'final signed reset evidence is invalid or stale'
+            USING ERRCODE = '23514';
+    END IF;
+
+    SELECT * INTO control
+      FROM public.account_reconciliation_runs
+     WHERE id = p_preview_id
+       AND operation_kind = 'RESET_PREVIEW'
+       AND lifecycle_state = 'EXECUTING'
+       AND operator_identity = p_operator_identity
+       AND preview_token_hash = p_token_hash
+       AND preview_source_hash = p_source_hash
+       AND consumed_at IS NOT NULL
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'executing reset preview changed or was not found'
+            USING ERRCODE = '40001';
+    END IF;
+
+    SELECT * INTO target_pool
+      FROM public.accounting_pools
+     WHERE id = control.pool_id AND venue = 'BINANCE'
+     FOR UPDATE;
+    IF NOT FOUND OR target_pool.asset IS DISTINCT FROM p_asset
+       OR target_pool.account_fingerprint IS DISTINCT FROM p_credential_fingerprint
+       OR (target_pool.pool_kind = 'FUTURES'
+           AND (upper(p_account_mode) <> 'SINGLE_ASSET' OR p_position_mode IS NULL))
+       OR (target_pool.pool_kind = 'SPOT' AND upper(p_account_mode) <> 'CASH') THEN
+        RAISE EXCEPTION 'final reset evidence differs from the approved pool domain'
+            USING ERRCODE = '23514';
+    END IF;
+    IF p_source_payload->>'credential_fingerprint' IS DISTINCT FROM p_credential_fingerprint
+       OR p_source_payload->>'venue' IS DISTINCT FROM target_pool.venue
+       OR COALESCE(p_source_payload->>'account_uid', '') !~ '^[1-9][0-9]*$'
+       OR length(pg_catalog.btrim(COALESCE(
+              p_source_payload->>'binance_environment', ''
+          ))) = 0
+       OR jsonb_typeof(p_source_payload->'account_evidence') <> 'object'
+       OR length(COALESCE(
+              p_source_payload->'account_evidence'->>'raw_payload_hash', ''
+          )) <> 64
+       OR p_source_payload->'signed_balances' IS DISTINCT FROM p_signed_balances
+       OR p_source_payload->'symbol_universe' IS DISTINCT FROM p_symbol_universe THEN
+        RAISE EXCEPTION 'final reset payload is not bound to credential/balance/universe evidence'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF target_pool.pool_kind = 'SPOT' THEN
+        IF p_spot_usdt_free IS NULL OR p_spot_usdt_locked IS NULL
+           OR p_spot_usdt_free + p_spot_usdt_locked IS DISTINCT FROM p_baseline_amount
+           OR jsonb_typeof(p_symbol_universe) <> 'object'
+           OR p_symbol_universe->>'complete' <> 'true'
+           OR p_symbol_universe->>'endpoint' <> '/api/v3/exchangeInfo'
+           OR length(p_symbol_universe->>'provenance_hash') <> 64
+           OR (p_symbol_universe->>'coverage_required_through')::timestamptz
+                  IS DISTINCT FROM p_source_event_time
+           OR jsonb_typeof(p_symbol_universe->'markets') <> 'array'
+           OR jsonb_array_length(p_symbol_universe->'markets') = 0 THEN
+            RAISE EXCEPTION 'complete Spot reset evidence is required'
+                USING ERRCODE = '23514';
+        END IF;
+        IF p_source_payload->'account_evidence'->'signed_balances'
+               IS DISTINCT FROM p_signed_balances THEN
+            RAISE EXCEPTION 'Spot signed account evidence differs from reset balances'
+                USING ERRCODE = '23514';
+        END IF;
+        FOR item IN SELECT value FROM pg_catalog.jsonb_array_elements(p_signed_balances) LOOP
+            item_asset := item->>'asset';
+            balance_free := (item->>'free')::numeric;
+            balance_locked := (item->>'locked')::numeric;
+            balance_total := (item->>'total')::numeric;
+            IF item_asset IS NULL OR signed_asset_amounts ? item_asset
+               OR balance_free < 0 OR balance_locked < 0 OR balance_total < 0
+               OR balance_free + balance_locked IS DISTINCT FROM balance_total
+               OR balance_total IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric) THEN
+                RAISE EXCEPTION 'Spot signed balances are invalid or ambiguous'
+                    USING ERRCODE = '23514';
+            END IF;
+            signed_asset_amounts := signed_asset_amounts ||
+                pg_catalog.jsonb_build_object(item_asset, balance_total::text);
+        END LOOP;
+        IF signed_asset_amounts->>p_asset IS DISTINCT FROM p_baseline_amount::text THEN
+            RAISE EXCEPTION 'Spot signed USDT balance does not match baseline'
+                USING ERRCODE = '23514';
+        END IF;
+        FOR item IN SELECT value FROM pg_catalog.jsonb_array_elements(p_inventory) LOOP
+            item_asset := item->>'asset';
+            item_amount := (item->>'amount')::numeric;
+            IF item_asset IS NULL OR item_asset = p_asset OR inventory_amounts ? item_asset
+               OR item_amount <= 0 OR item_amount IN (
+                   'NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric
+               ) OR signed_asset_amounts->>item_asset IS DISTINCT FROM item_amount::text THEN
+                RAISE EXCEPTION 'Spot opening inventory does not match signed balances'
+                    USING ERRCODE = '23514';
+            END IF;
+            inventory_amounts := inventory_amounts ||
+                pg_catalog.jsonb_build_object(item_asset, item_amount::text);
+            opening_cost_basis := opening_cost_basis || pg_catalog.jsonb_build_object(
+                item_asset, pg_catalog.jsonb_build_object(
+                    'status', 'UNKNOWN', 'amount', NULL,
+                    'source', 'SIGNED_QUANTITY_ONLY'
+                )
+            );
+        END LOOP;
+        FOR item_asset IN SELECT key FROM pg_catalog.jsonb_each(signed_asset_amounts) LOOP
+            IF item_asset <> p_asset AND (signed_asset_amounts->>item_asset)::numeric <> 0
+               AND NOT inventory_amounts ? item_asset THEN
+                RAISE EXCEPTION 'Spot signed nonzero balance lacks opening inventory'
+                    USING ERRCODE = '23514';
+            END IF;
+        END LOOP;
+        SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+                   market->>'symbol', market->>'base_asset', market->>'quote_asset'
+               ) ORDER BY market->>'symbol')
+          INTO symbol_registry
+          FROM pg_catalog.jsonb_array_elements(p_symbol_universe->'markets') AS market;
+    ELSE
+        IF p_spot_usdt_free IS NOT NULL OR p_spot_usdt_locked IS NOT NULL
+           OR p_signed_balances <> '[]'::jsonb OR p_symbol_universe <> 'null'::jsonb THEN
+            RAISE EXCEPTION 'Futures reset carried Spot-only evidence'
+                USING ERRCODE = '23514';
+        END IF;
+        IF (p_source_payload->'account_evidence'->>'wallet_balance')::numeric
+               IS DISTINCT FROM p_baseline_amount THEN
+            RAISE EXCEPTION 'Futures signed account evidence differs from reset baseline'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+        'accounting-reset-v1:' || target_pool.id::text, 0
+    ));
+    UPDATE public.accounting_epochs
+       SET state = 'CLOSED', closed_at = clock_timestamp()
+     WHERE pool_id = target_pool.id AND state <> 'CLOSED';
+
+    INSERT INTO public.accounting_epochs
+        (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
+         actor, reason)
+    VALUES
+        (target_pool.id, 'PREPARING', FALSE, 'EXPLICIT_BINANCE_RESET',
+         p_source_event_time, p_operator_identity, 'explicit signed Binance reset')
+    RETURNING id INTO candidate_epoch;
+
+    INSERT INTO public.venue_account_snapshots
+        (pool_id, epoch_id, source_endpoint, source_event_time, fetched_at,
+         coordinator_revision, raw_payload_hash, account_mode, position_mode,
+         freshness_state, asset, wallet_balance, spot_free, spot_locked, raw_payload)
+    VALUES
+        (target_pool.id, candidate_epoch, 'accounting_reset_final',
+         p_source_event_time, p_fetched_at, 'manager-reset-v1', p_source_hash,
+         p_account_mode, p_position_mode, 'FRESH', p_asset,
+         CASE WHEN target_pool.pool_kind = 'FUTURES' THEN p_baseline_amount END,
+         CASE WHEN target_pool.pool_kind = 'SPOT' THEN p_spot_usdt_free END,
+         CASE WHEN target_pool.pool_kind = 'SPOT' THEN p_spot_usdt_locked END,
+         p_source_payload)
+    RETURNING id INTO snapshot_id;
+
+    UPDATE public.accounting_epochs
+       SET baseline_wallet = p_baseline_amount,
+           baseline_snapshot_id = snapshot_id,
+           baseline_source_hash = p_source_hash,
+           tie_out_evidence = pg_catalog.jsonb_build_object(
+               'source_hash', p_source_hash,
+               'credential_fingerprint', p_credential_fingerprint,
+               'venue', p_source_payload->>'venue',
+               'account_uid', p_source_payload->>'account_uid',
+               'binance_environment', p_source_payload->>'binance_environment',
+               'fresh', TRUE, 'flat', TRUE, 'orderless', TRUE, 'difference', '0'
+           ) || CASE WHEN target_pool.pool_kind = 'SPOT' THEN
+               pg_catalog.jsonb_build_object(
+                   'spot_opening_assets', inventory_amounts,
+                   'spot_opening_cost_basis', opening_cost_basis,
+                   'spot_universe_complete', TRUE,
+                   'spot_symbol_registry', symbol_registry,
+                   'spot_symbol_universe_provenance', pg_catalog.jsonb_build_object(
+                       'endpoint', p_symbol_universe->>'endpoint',
+                       'hash', p_symbol_universe->>'provenance_hash',
+                       'coverage_required_through',
+                           p_symbol_universe->>'coverage_required_through'
+                   ),
+                   'opening_house_quantities', signed_asset_amounts
+               ) ELSE '{}'::jsonb END
+     WHERE id = candidate_epoch AND state = 'PREPARING';
+
+    PERFORM public.append_accounting_journal_event(
+        candidate_epoch, NULL, 'OPENING_ALLOCATION', target_pool.asset, p_asset,
+        p_baseline_amount, 'reset-opening:' || p_preview_id::text || ':' || p_asset,
+        NULL, p_source_event_time,
+        pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+            'currency', target_pool.asset, 'asset', p_asset,
+            'account_scope', 'HOUSE', 'account_key', 'HOUSE/UNATTRIBUTED',
+            'component', 'OPENING_ALLOCATION', 'amount', p_baseline_amount::text
+        ))
+    );
+
+    FOR item IN SELECT value FROM pg_catalog.jsonb_array_elements(p_inventory) LOOP
+        item_asset := item->>'asset';
+        item_amount := (item->>'amount')::numeric;
+        IF item_asset IS NULL OR length(trim(item_asset)) = 0
+           OR item_amount IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric) THEN
+            RAISE EXCEPTION 'Spot reset inventory evidence is invalid'
+                USING ERRCODE = '23514';
+        END IF;
+        PERFORM public.append_accounting_journal_event(
+            candidate_epoch, NULL, 'OPENING_ALLOCATION', target_pool.asset,
+            item_asset, item_amount,
+            'reset-opening:' || p_preview_id::text || ':' || item_asset,
+            NULL, p_source_event_time,
+            pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+                'currency', target_pool.asset, 'asset', item_asset,
+                'account_scope', 'HOUSE',
+                'account_key', 'HOUSE/INVENTORY:' || item_asset,
+                'component', 'OPENING_ALLOCATION', 'amount', item_amount::text
+            ))
+        );
+    END LOOP;
+
+    INSERT INTO public.account_reconciliation_runs
+        (pool_id, epoch_id, operation_kind, status, currency, asset,
+         source_snapshot_id, expected_amount, observed_amount, difference,
+         source_fresh_at, evidence_watermark, entry_authorization_enabled)
+    VALUES
+        (target_pool.id, candidate_epoch, 'RECONCILIATION', 'HEALTHY',
+         target_pool.asset, p_asset, snapshot_id, p_baseline_amount,
+         p_baseline_amount, 0, p_fetched_at, p_source_hash, FALSE)
+    RETURNING id INTO reconciliation_id;
+
+    UPDATE public.accounting_epochs
+       SET state = 'ACTIVE', activated_at = clock_timestamp()
+     WHERE id = candidate_epoch AND state = 'PREPARING';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'reset candidate activation failed' USING ERRCODE = '40001';
+    END IF;
+    UPDATE public.accounting_pools
+       SET eligibility_state = CASE
+               WHEN target_pool.pool_kind = 'SPOT'
+                AND opening_cost_basis <> '{}'::jsonb
+               THEN 'INELIGIBLE' ELSE 'ELIGIBLE' END,
+           ineligibility_reason = CASE
+               WHEN target_pool.pool_kind = 'SPOT'
+                AND opening_cost_basis <> '{}'::jsonb
+               THEN 'Spot opening cost basis unknown' ELSE NULL END,
+           updated_at = clock_timestamp()
+     WHERE id = target_pool.id;
+    UPDATE public.account_reconciliation_runs
+       SET lifecycle_state = 'SUCCEEDED'
+     WHERE id = p_preview_id AND lifecycle_state = 'EXECUTING';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'reset control success transition failed' USING ERRCODE = '40001';
+    END IF;
+
+    INSERT INTO public.nui_audit_log
+        (source, actor, action, payload, result, detail)
+    VALUES
+        ('accounting_manager', p_operator_identity, 'accounting_reset_succeeded',
+         p_audit_payload::text, 'succeeded', candidate_epoch::text);
+    RETURN pg_catalog.jsonb_build_object(
+        'preview_id', p_preview_id::text, 'epoch_id', candidate_epoch::text,
+        'reconciliation_id', reconciliation_id::text, 'state', 'ACTIVE',
+        'entry_authorization_enabled', FALSE
+    );
+END
+$function$;
+ALTER FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.read_accounting_pool_reconciliation(p_pool_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    result jsonb;
+BEGIN
+    SELECT pg_catalog.jsonb_build_object(
+               'pool_id', pool.id::text,
+               'epoch_id', epoch.id::text,
+               'epoch_state', epoch.state,
+               'status', COALESCE(run.status, 'RECONSTRUCTING'),
+               'entry_authorization_enabled', COALESCE(run.entry_authorization_enabled, FALSE),
+               'expected_amount', run.expected_amount::text,
+               'observed_amount', run.observed_amount::text,
+               'difference', run.difference::text,
+               'source_fresh_at', run.source_fresh_at,
+               'evidence_watermark', run.evidence_watermark
+           )
+      INTO result
+      FROM public.accounting_pools AS pool
+      LEFT JOIN LATERAL (
+          SELECT candidate.* FROM public.accounting_epochs AS candidate
+           WHERE candidate.pool_id = pool.id AND candidate.state <> 'CLOSED'
+           ORDER BY candidate.created_at DESC LIMIT 1
+      ) AS epoch ON TRUE
+      LEFT JOIN LATERAL (
+          SELECT candidate.* FROM public.account_reconciliation_runs AS candidate
+           WHERE candidate.pool_id = pool.id
+             AND candidate.operation_kind = 'RECONCILIATION'
+             AND candidate.epoch_id = epoch.id
+           ORDER BY candidate.created_at DESC LIMIT 1
+      ) AS run ON TRUE
+     WHERE pool.id = p_pool_id;
+    IF result IS NULL THEN
+        RAISE EXCEPTION 'accounting pool was not found' USING ERRCODE = 'P0002';
+    END IF;
+    RETURN result;
+END
+$function$;
+ALTER FUNCTION public.read_accounting_pool_reconciliation(uuid) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_pool_reconciliation(uuid)
+    FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator;
+
+-- Required solely by the fixed SECURITY DEFINER reset functions. The manager
+-- role itself receives neither table nor sequence DML.
+GRANT INSERT, SELECT ON TABLE public.nui_audit_log TO accounting_owner;
+GRANT USAGE, SELECT ON SEQUENCE public.nui_audit_log_id_seq TO accounting_owner;
+
 DO $scrub_function_acls$
 DECLARE
     function_oid oid;
@@ -1167,6 +1810,12 @@ BEGIN
                'create_accounting_reset_preview',
                'consume_accounting_reset_preview',
                'finish_accounting_reset_preview',
+               'activate_accounting_reset',
+               'read_accounting_admin_pool',
+               'read_accounting_spot_universe_coverage',
+               'read_accounting_pool_reconciliation',
+               'read_accounting_manager_account_model',
+               'read_accounting_manager_health',
                'record_accounting_daily_baseline',
                'set_accounting_metadata'
            ])
@@ -1199,14 +1848,30 @@ GRANT EXECUTE ON FUNCTION public.record_account_reconciliation_run(
     uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean
 ) TO accounting_ingest;
 GRANT EXECUTE ON FUNCTION public.create_accounting_reset_preview(
-    uuid,text,text,text,text,timestamptz
+    uuid,text,text,text,text,timestamptz,jsonb
+) TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.consume_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
 ) TO accounting_reset_intent;
 GRANT EXECUTE ON FUNCTION public.consume_accounting_reset_preview(
     uuid,text,text,text,text
 ) TO accounting_ingest;
 GRANT EXECUTE ON FUNCTION public.finish_accounting_reset_preview(
+    uuid,text,text,text,text,jsonb
+) TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.finish_accounting_reset_preview(
     uuid,text,text,text
 ) TO accounting_ingest;
+GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.read_accounting_admin_pool(uuid),
+    public.read_accounting_spot_universe_coverage(uuid,jsonb),
+    public.read_accounting_pool_reconciliation(uuid),
+    public.read_accounting_manager_account_model(),
+    public.read_accounting_manager_health()
+    TO accounting_reset_intent;
 GRANT EXECUTE ON FUNCTION public.record_accounting_daily_baseline(
     uuid,date,text,text,text,numeric,uuid
 ) TO accounting_ingest;
@@ -1215,11 +1880,312 @@ GRANT EXECUTE ON FUNCTION public.set_accounting_metadata(text,text,timestamptz)
 """)
 
     op.execute("GRANT SELECT ON TABLE public.accounting_journal_events, public.accounting_postings, public.account_reconciliation_runs, public.accounting_daily_baselines TO accounting_coordinator")
+    op.execute(r"""
+CREATE OR REPLACE FUNCTION public.protect_accounting_pool_identity()
+RETURNS trigger LANGUAGE plpgsql AS $function$
+BEGIN
+    IF NEW.pool_key IS DISTINCT FROM OLD.pool_key
+       OR NEW.venue IS DISTINCT FROM OLD.venue
+       OR NEW.account_fingerprint IS DISTINCT FROM OLD.account_fingerprint
+       OR NEW.pool_kind IS DISTINCT FROM OLD.pool_kind
+       OR NEW.asset IS DISTINCT FROM OLD.asset THEN
+        IF current_user <> 'accounting_owner'
+           OR NEW.pool_key IS DISTINCT FROM OLD.pool_key
+           OR NEW.venue IS DISTINCT FROM OLD.venue
+           OR NEW.pool_kind IS DISTINCT FROM OLD.pool_kind
+           OR NEW.asset IS DISTINCT FROM OLD.asset
+           OR pg_catalog.current_setting(
+                  'nt.accounting_identity_rebind', TRUE
+              ) IS DISTINCT FROM (
+                  OLD.id::text || ':' || OLD.account_fingerprint || ':' ||
+                  NEW.account_fingerprint
+              ) THEN
+            RAISE EXCEPTION 'accounting pool identity is immutable'
+                USING ERRCODE = '55000';
+        END IF;
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_accounting_pool_identity() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_accounting_pool_identity() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.rebind_empty_accounting_pool_identity(
+    p_pool_key text, p_legacy_namespace text, p_account_fingerprint text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    target public.accounting_pools%ROWTYPE;
+    legacy_fingerprint text;
+BEGIN
+    IF p_pool_key IS NULL OR length(pg_catalog.btrim(p_pool_key)) = 0
+       OR p_legacy_namespace IS NULL
+       OR length(pg_catalog.btrim(p_legacy_namespace)) = 0
+       OR p_account_fingerprint IS NULL
+       OR p_account_fingerprint !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'operator migration required: invalid accounting identity rebind'
+            USING ERRCODE = '55000';
+    END IF;
+
+    legacy_fingerprint := pg_catalog.encode(
+        public.digest(
+            pg_catalog.convert_to(p_legacy_namespace, 'UTF8'), 'sha256'
+        ),
+        'hex'
+    );
+
+    SELECT pool.* INTO target
+      FROM public.accounting_pools AS pool
+     WHERE pool.pool_key = p_pool_key
+     FOR UPDATE;
+    IF NOT FOUND
+       OR target.venue <> 'BINANCE'
+       OR target.account_fingerprint <> legacy_fingerprint
+       OR target.account_fingerprint = p_account_fingerprint
+       OR target.eligibility_state <> 'RECONSTRUCTING' THEN
+        RAISE EXCEPTION 'operator migration required: accounting pool is not an empty legacy namespace pool'
+            USING ERRCODE = '55000';
+    END IF;
+
+    -- This one-time compatibility seam is valid only before any observation,
+    -- epoch, cursor, journal, reconciliation, or baseline exists. Lock every
+    -- evidence table against concurrent writers before proving that condition.
+    LOCK TABLE public.accounting_epochs,
+        public.venue_account_snapshots,
+        public.venue_account_events,
+        public.accounting_ingestion_watermarks,
+        public.accounting_journal_events,
+        public.accounting_postings,
+        public.account_reconciliation_runs,
+        public.accounting_daily_baselines
+        IN SHARE ROW EXCLUSIVE MODE;
+
+    IF EXISTS (SELECT 1 FROM public.accounting_epochs WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.venue_account_snapshots WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.venue_account_events WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.accounting_ingestion_watermarks WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.accounting_journal_events WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.accounting_postings WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.account_reconciliation_runs WHERE pool_id = target.id)
+       OR EXISTS (SELECT 1 FROM public.accounting_daily_baselines WHERE pool_id = target.id) THEN
+        RAISE EXCEPTION 'operator migration required: legacy accounting pool contains evidence'
+            USING ERRCODE = '55000';
+    END IF;
+
+    PERFORM pg_catalog.set_config(
+        'nt.accounting_identity_rebind',
+        target.id::text || ':' || target.account_fingerprint || ':' ||
+            p_account_fingerprint,
+        TRUE
+    );
+    UPDATE public.accounting_pools
+       SET account_fingerprint = p_account_fingerprint,
+           updated_at = pg_catalog.clock_timestamp()
+     WHERE id = target.id
+       AND account_fingerprint = legacy_fingerprint;
+    PERFORM pg_catalog.set_config('nt.accounting_identity_rebind', '', TRUE);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'operator migration required: legacy accounting identity changed concurrently'
+            USING ERRCODE = '40001';
+    END IF;
+    RETURN TRUE;
+END
+$function$;
+ALTER FUNCTION public.rebind_empty_accounting_pool_identity(text,text,text)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.rebind_empty_accounting_pool_identity(text,text,text)
+    FROM PUBLIC, accounting_manager, accounting_coordinator, accounting_reader;
+
+CREATE OR REPLACE FUNCTION public.rebind_unbound_accounting_pool_identity(
+    p_pool_key text, p_account_uid bigint, p_account_fingerprint text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    target public.accounting_pools%ROWTYPE;
+    legacy_fingerprint text;
+    rebound_at timestamptz := pg_catalog.clock_timestamp();
+BEGIN
+    IF p_pool_key IS NULL OR length(pg_catalog.btrim(p_pool_key)) = 0
+       OR p_account_uid IS NULL OR p_account_uid <= 0
+       OR p_account_fingerprint IS NULL
+       OR p_account_fingerprint !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION
+            'operator reset/migration required: invalid environment-bound identity upgrade'
+            USING ERRCODE = '55000';
+    END IF;
+
+    legacy_fingerprint := pg_catalog.encode(
+        public.digest(
+            pg_catalog.convert_to(
+                'nt-v3:binance-account:v1:BINANCE:' || p_account_uid::text,
+                'UTF8'
+            ),
+            'sha256'
+        ),
+        'hex'
+    );
+
+    SELECT pool.* INTO target
+      FROM public.accounting_pools AS pool
+     WHERE pool.pool_key = p_pool_key
+     FOR UPDATE;
+    IF NOT FOUND
+       OR target.venue <> 'BINANCE'
+       OR target.account_fingerprint <> legacy_fingerprint
+       OR target.account_fingerprint = p_account_fingerprint THEN
+        RAISE EXCEPTION
+            'operator reset/migration required: pool is not the exact same-UID v1 identity'
+            USING ERRCODE = '55000';
+    END IF;
+
+    LOCK TABLE public.accounting_epochs,
+        public.venue_account_snapshots,
+        public.venue_account_events,
+        public.accounting_ingestion_watermarks,
+        public.accounting_journal_events,
+        public.accounting_postings,
+        public.account_reconciliation_runs,
+        public.accounting_daily_baselines
+        IN SHARE ROW EXCLUSIVE MODE;
+
+    IF EXISTS (
+        SELECT 1 FROM public.accounting_epochs AS epoch
+         WHERE epoch.pool_id = target.id
+           AND epoch.state IN ('ACTIVE', 'CLOSED')
+           AND (
+               epoch.baseline_wallet IS NOT NULL
+               OR epoch.baseline_snapshot_id IS NOT NULL
+               OR epoch.baseline_source_hash IS NOT NULL
+           )
+    ) OR EXISTS (
+        SELECT 1 FROM public.account_reconciliation_runs AS run
+         WHERE run.pool_id = target.id
+           AND run.operation_kind = 'RECONCILIATION'
+           AND run.status = 'HEALTHY'
+           AND run.entry_authorization_enabled IS TRUE
+    ) THEN
+        RAISE EXCEPTION
+            'operator reset/migration required: environment-unbound pool has authoritative baseline or entry authorization'
+            USING ERRCODE = '55000';
+    END IF;
+
+    UPDATE public.accounting_epochs
+       SET state = 'CLOSED', closed_at = rebound_at
+     WHERE pool_id = target.id AND state <> 'CLOSED';
+    DELETE FROM public.accounting_ingestion_watermarks
+     WHERE pool_id = target.id;
+
+    PERFORM pg_catalog.set_config(
+        'nt.accounting_identity_rebind',
+        target.id::text || ':' || target.account_fingerprint || ':' ||
+            p_account_fingerprint,
+        TRUE
+    );
+    UPDATE public.accounting_pools
+       SET account_fingerprint = p_account_fingerprint,
+           eligibility_state = 'RECONSTRUCTING',
+           ineligibility_reason =
+               'environment identity upgraded; explicit environment-bound reset required',
+           updated_at = rebound_at
+     WHERE id = target.id AND account_fingerprint = legacy_fingerprint;
+    PERFORM pg_catalog.set_config('nt.accounting_identity_rebind', '', TRUE);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION
+            'operator reset/migration required: v1 accounting identity changed concurrently'
+            USING ERRCODE = '40001';
+    END IF;
+
+    INSERT INTO public.accounting_epochs
+        (pool_id, state, is_reconstructed, reconstruction_method, cutoff_at,
+         actor, reason)
+    VALUES
+        (target.id, 'RECONSTRUCTING', TRUE,
+         CASE target.pool_kind
+             WHEN 'FUTURES' THEN 'VENUE_INCOME_REPLAY'
+             WHEN 'SPOT' THEN 'VENUE_TRADE_REPLAY'
+         END,
+         rebound_at, 'accounting-coordinator',
+         'environment identity upgraded; explicit environment-bound reset required');
+    RETURN TRUE;
+END
+$function$;
+ALTER FUNCTION public.rebind_unbound_accounting_pool_identity(text,bigint,text)
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.rebind_unbound_accounting_pool_identity(text,bigint,text)
+    FROM PUBLIC, accounting_manager, accounting_coordinator, accounting_reader;
+
+DO $scrub_rebind_acl$
+DECLARE
+    grantee_sql text;
+BEGIN
+    FOR grantee_sql IN
+        SELECT DISTINCT CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                             ELSE pg_catalog.format('%I', role.rolname) END
+          FROM pg_catalog.pg_proc AS proc
+          JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = proc.pronamespace
+          CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+              proc.proacl,
+              pg_catalog.acldefault('f', proc.proowner)
+          )) AS acl
+          LEFT JOIN pg_catalog.pg_roles AS role ON role.oid = acl.grantee
+         WHERE namespace.nspname = 'public'
+           AND proc.proname = 'rebind_empty_accounting_pool_identity'
+           AND pg_catalog.pg_get_function_identity_arguments(proc.oid) =
+               'p_pool_key text, p_legacy_namespace text, p_account_fingerprint text'
+           AND acl.grantee <> proc.proowner
+    LOOP
+        EXECUTE 'REVOKE ALL PRIVILEGES ON FUNCTION '
+            || 'public.rebind_empty_accounting_pool_identity(text,text,text) FROM '
+            || grantee_sql;
+    END LOOP;
+END
+$scrub_rebind_acl$;
+GRANT EXECUTE ON FUNCTION public.rebind_empty_accounting_pool_identity(text,text,text)
+    TO accounting_ingest;
+DO $scrub_unbound_rebind_acl$
+DECLARE
+    grantee_sql text;
+BEGIN
+    FOR grantee_sql IN
+        SELECT DISTINCT CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                             ELSE pg_catalog.format('%I', role.rolname) END
+          FROM pg_catalog.pg_proc AS proc
+          JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = proc.pronamespace
+          CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+              proc.proacl,
+              pg_catalog.acldefault('f', proc.proowner)
+          )) AS acl
+          LEFT JOIN pg_catalog.pg_roles AS role ON role.oid = acl.grantee
+         WHERE namespace.nspname = 'public'
+           AND proc.proname = 'rebind_unbound_accounting_pool_identity'
+           AND pg_catalog.pg_get_function_identity_arguments(proc.oid) =
+               'p_pool_key text, p_account_uid bigint, p_account_fingerprint text'
+           AND acl.grantee <> proc.proowner
+    LOOP
+        EXECUTE 'REVOKE ALL PRIVILEGES ON FUNCTION '
+            || 'public.rebind_unbound_accounting_pool_identity(text,bigint,text) FROM '
+            || grantee_sql;
+    END LOOP;
+END
+$scrub_unbound_rebind_acl$;
+GRANT EXECUTE ON FUNCTION public.rebind_unbound_accounting_pool_identity(text,bigint,text)
+    TO accounting_ingest;
+""")
+    op.execute("REVOKE accounting_reader FROM accounting_manager")
     op.execute("GRANT accounting_reset_intent TO accounting_manager")
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '3s'")
+    op.execute("REVOKE accounting_reader FROM accounting_manager")
     op.execute("""
 DO $evidence_guard$
 BEGIN
@@ -1235,10 +2201,45 @@ BEGIN
             'refusing downgrade 012: accounting journal evidence exists; preserve the schema and use forward operational rollback'
             USING ERRCODE = '55000';
     END IF;
+    IF EXISTS (SELECT 1 FROM public.accounting_pools LIMIT 1) THEN
+        RAISE EXCEPTION
+            'refusing downgrade 012: accounting pool identity exists; populated accounting downgrade is unsupported because identity-version evidence may be unrecoverable'
+            USING ERRCODE = '55000';
+    END IF;
 END
 $evidence_guard$;
 """)
     op.execute("DROP TRIGGER trg_protect_accounting_metadata ON public.metadata")
+    op.execute("DROP FUNCTION public.rebind_unbound_accounting_pool_identity(text,bigint,text)")
+    op.execute("DROP FUNCTION public.rebind_empty_accounting_pool_identity(text,text,text)")
+    op.execute(r"""
+CREATE OR REPLACE FUNCTION public.protect_accounting_pool_identity()
+RETURNS trigger LANGUAGE plpgsql AS $function$
+BEGIN
+    IF NEW.pool_key IS DISTINCT FROM OLD.pool_key
+       OR NEW.venue IS DISTINCT FROM OLD.venue
+       OR NEW.account_fingerprint IS DISTINCT FROM OLD.account_fingerprint
+       OR NEW.pool_kind IS DISTINCT FROM OLD.pool_kind
+       OR NEW.asset IS DISTINCT FROM OLD.asset THEN
+        RAISE EXCEPTION 'accounting pool identity is immutable' USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_accounting_pool_identity() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_accounting_pool_identity() FROM PUBLIC;
+""")
+    op.execute("DROP FUNCTION public.read_accounting_pool_reconciliation(uuid)")
+    op.execute("DROP FUNCTION public.activate_accounting_reset(uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb)")
+    op.execute("DROP FUNCTION public.finish_accounting_reset_preview(uuid,text,text,text,text,jsonb)")
+    op.execute("DROP FUNCTION public.consume_accounting_reset_preview(uuid,text,text,text,text,jsonb)")
+    op.execute("DROP FUNCTION public.create_accounting_reset_preview(uuid,text,text,text,text,timestamptz,jsonb)")
+    op.execute("DROP FUNCTION public.read_accounting_spot_universe_coverage(uuid,jsonb)")
+    op.execute("DROP FUNCTION public.read_accounting_admin_pool(uuid)")
+    op.execute("DROP FUNCTION public.read_accounting_manager_account_model()")
+    op.execute("DROP FUNCTION public.read_accounting_manager_health()")
+    op.execute("REVOKE INSERT, SELECT ON TABLE public.nui_audit_log FROM accounting_owner")
+    op.execute("REVOKE USAGE, SELECT ON SEQUENCE public.nui_audit_log_id_seq FROM accounting_owner")
     op.execute("DROP FUNCTION public.ensure_approved_spot_accounting_epoch(uuid)")
     op.execute("DROP FUNCTION public.append_accounting_journal_event(uuid,bigint,text,text,text,numeric,text,uuid,timestamptz,jsonb)")
     op.execute("DROP FUNCTION public.record_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean)")

@@ -1,0 +1,625 @@
+"""Isolated reset/reconciliation transport and signed-source orchestration.
+
+The manager receives only the ``accounting_manager`` login.  Every database
+mutation below is a call to a fixed SECURITY DEFINER accounting function; this
+module never issues raw accounting-table DML and never uses coordinator
+ingestion credentials.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import hashlib
+import json
+import secrets
+from typing import Any, Callable
+from uuid import UUID
+
+try:
+    import psycopg2
+except ImportError:  # pragma: no cover - unavailable behavior is unit tested
+    psycopg2 = None
+
+from nui.sdk.accounting_types import FuturesAccountObservation, SpotAccountObservation
+from nui.sdk.dsn import DSNUnresolvedError, resolve_dsn
+from nui.sdk.venue_binance import (
+    accounting_account_fingerprint,
+    accounting_binance_environment_identity,
+    fetch_accounting_futures_account_observation,
+    fetch_accounting_spot_account_observation,
+    fetch_open_orders,
+    fetch_position_details,
+    fetch_accounting_spot_symbol_universe,
+    resolve_accounting_binance_runtime,
+)
+
+
+_APPLICATION_NAME = "ntv3-accounting-manager"
+_MAX_SOURCE_AGE = timedelta(seconds=30)
+
+
+class AccountingAdminError(RuntimeError):
+    """Base class for stable manager-facing accounting failures."""
+
+
+class AccountingUnavailable(AccountingAdminError):
+    """Signed venue truth or the isolated database capability is unavailable."""
+
+
+class AccountingNotFound(AccountingAdminError):
+    """The requested pool or preview does not exist."""
+
+
+class AccountingConflict(AccountingAdminError):
+    """The immutable preview is stale, consumed, expired, or source-drifted."""
+
+
+@dataclass(frozen=True)
+class ResetExecution:
+    preview_id: UUID
+    preview_token: str
+    payload_hash: str
+    source_hash: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.preview_id, UUID):
+            raise TypeError("preview_id must be a UUID")
+        _bounded_text(self.preview_token, "preview_token", maximum=256)
+        _sha256_text(self.payload_hash, "payload_hash")
+        _sha256_text(self.source_hash, "source_hash")
+
+
+def _bounded_text(value: object, name: str, *, maximum: int) -> str:
+    if type(value) is not str or not value.strip() or value != value.strip():
+        raise ValueError(f"{name} must be a non-empty trimmed string")
+    if len(value.encode("utf-8")) > maximum:
+        raise ValueError(f"{name} is too long")
+    return value
+
+
+def _sha256_text(value: object, name: str) -> str:
+    text = _bounded_text(value, name, maximum=64)
+    if len(text) != 64 or any(ch not in "0123456789abcdef" for ch in text):
+        raise ValueError(f"{name} must be a lowercase SHA-256 hex digest")
+    return text
+
+
+def _decimal_text(value: Decimal) -> str:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError("accounting evidence amount must be a finite Decimal")
+    return format(value, "f")
+
+
+def _canonical(value: object) -> object:
+    if isinstance(value, Decimal):
+        return _decimal_text(value)
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, tuple):
+        return [_canonical(item) for item in value]
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _canonical(value[key]) for key in sorted(value)}
+    if hasattr(value, "__dataclass_fields__"):
+        return {
+            name: _canonical(getattr(value, name))
+            for name in sorted(value.__dataclass_fields__)
+        }
+    if value is None or type(value) in {str, int, bool}:
+        return value
+    raise TypeError(f"unsupported accounting evidence type: {type(value).__name__}")
+
+
+def _hash(value: object) -> str:
+    encoded = json.dumps(
+        _canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _canonical_rows(rows: list[dict]) -> list[dict]:
+    canonical = [_canonical(row) for row in rows]
+    return sorted(
+        canonical,
+        key=lambda row: json.dumps(
+            row, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ),
+    )
+
+
+def _load_accounting_manager_dsn() -> str:
+    try:
+        return resolve_dsn("accounting_manager")
+    except DSNUnresolvedError:
+        return ""
+
+
+def _default_connector(dsn: str, **kwargs):
+    if psycopg2 is None:
+        raise AccountingUnavailable("accounting database driver is unavailable")
+    return psycopg2.connect(dsn, **kwargs)
+
+
+def _database_error(exc: Exception) -> AccountingAdminError:
+    code = getattr(exc, "pgcode", None) or getattr(exc, "sqlstate", None)
+    if code == "P0002":
+        return AccountingNotFound("accounting pool or reset preview was not found")
+    if code in {"40001", "55000", "23505", "23514"}:
+        return AccountingConflict("accounting evidence changed; refresh preview")
+    if code in {"42501", "42883"}:
+        return AccountingUnavailable("accounting admin capability is not installed or permitted")
+    return AccountingUnavailable("accounting database operation is unavailable")
+
+
+class AccountingAdminTransport:
+    """Fresh bounded connections using only approved accounting functions."""
+
+    def __init__(
+        self,
+        *,
+        dsn_loader: Callable[[], str] = _load_accounting_manager_dsn,
+        connector: Callable[..., Any] = _default_connector,
+    ) -> None:
+        self._dsn_loader = dsn_loader
+        self._connector = connector
+
+    def _connect(self):
+        dsn = self._dsn_loader()
+        if type(dsn) is not str or not dsn.strip():
+            raise AccountingUnavailable("accounting manager secret is not configured")
+        try:
+            connection = self._connector(
+                dsn, connect_timeout=2, application_name=_APPLICATION_NAME
+            )
+        except AccountingAdminError:
+            raise
+        except Exception as exc:
+            raise _database_error(exc) from exc
+        if getattr(connection, "autocommit", None) is not False:
+            try:
+                connection.close()
+            except Exception:
+                pass
+            raise AccountingUnavailable("accounting manager connection is not transactional")
+        return connection
+
+    @staticmethod
+    def _prepare(cursor) -> None:
+        cursor.execute("SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '2s'")
+
+    def _call(self, sql: str, params: tuple, *, write: bool, expect_json=False):
+        connection = self._connect()
+        committed = False
+        try:
+            with connection.cursor() as cursor:
+                self._prepare(cursor)
+                cursor.execute(sql, params)
+                row = cursor.fetchone()
+            if type(row) not in {tuple, list} or len(row) != 1:
+                raise AccountingUnavailable("accounting function result is malformed")
+            value = row[0]
+            if expect_json and type(value) is str:
+                value = json.loads(value)
+            if expect_json and type(value) is not dict:
+                raise AccountingUnavailable("accounting read model is malformed")
+            if write:
+                connection.commit()
+                committed = True
+            return value
+        except AccountingAdminError:
+            raise
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise AccountingUnavailable("accounting read model is malformed") from exc
+        except Exception as exc:
+            raise _database_error(exc) from exc
+        finally:
+            if not committed:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            connection.close()
+
+    def read_pool(self, pool_id: str) -> dict[str, Any]:
+        return self._call(
+            "SELECT public.read_accounting_admin_pool(%s)", (pool_id,),
+            write=False, expect_json=True,
+        )
+
+    def read_spot_universe_coverage(
+        self, pool_id: str, symbols: list[str],
+    ) -> datetime | None:
+        value = self._call(
+            "SELECT public.read_accounting_spot_universe_coverage(%s,%s::jsonb)",
+            (pool_id, json.dumps(symbols, separators=(",", ":"))),
+            write=False,
+        )
+        if value is None:
+            return None
+        if not isinstance(value, datetime) or value.tzinfo is None:
+            raise AccountingUnavailable("Spot universe coverage is malformed")
+        return value.astimezone(timezone.utc)
+
+    def create_preview(self, **kwargs) -> str:
+        value = self._call(
+            "SELECT public.create_accounting_reset_preview(%s,%s,%s,%s,%s,%s,%s::jsonb)",
+            (
+                kwargs["pool_id"], kwargs["payload_hash"], kwargs["source_hash"],
+                kwargs["operator_identity"], kwargs["preview_token_hash"],
+                kwargs["expires_at"], json.dumps(kwargs["audit_payload"], separators=(",", ":")),
+            ), write=True,
+        )
+        return str(value)
+
+    def consume_preview(self, **kwargs) -> bool:
+        return bool(self._call(
+            "SELECT public.consume_accounting_reset_preview(%s,%s,%s,%s,%s,%s::jsonb)",
+            (
+                kwargs["preview_id"], kwargs["payload_hash"], kwargs["source_hash"],
+                kwargs["operator_identity"], kwargs["preview_token_hash"],
+                json.dumps(kwargs["audit_payload"], separators=(",", ":")),
+            ), write=True,
+        ))
+
+    def fail_preview(self, **kwargs) -> bool:
+        return bool(self._call(
+            "SELECT public.finish_accounting_reset_preview(%s,%s,%s,'FAILED',%s,%s::jsonb)",
+            (
+                kwargs["preview_id"], kwargs["operator_identity"],
+                kwargs["preview_token_hash"], kwargs["detail"],
+                json.dumps(kwargs["audit_payload"], separators=(",", ":")),
+            ), write=True,
+        ))
+
+    def activate_reset(self, **kwargs) -> dict[str, Any]:
+        return self._call(
+            "SELECT public.activate_accounting_reset(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)",
+            (
+                kwargs["preview_id"], kwargs["operator_identity"],
+                kwargs["preview_token_hash"], kwargs["source_hash"],
+                kwargs["credential_fingerprint"],
+                kwargs["source_event_time"], kwargs["fetched_at"],
+                kwargs["account_mode"], kwargs["position_mode"],
+                kwargs["baseline_amount"], kwargs["asset"], kwargs["spot_usdt_free"],
+                kwargs["spot_usdt_locked"],
+                json.dumps(kwargs["inventory"], separators=(",", ":")),
+                json.dumps(kwargs["signed_balances"], separators=(",", ":")),
+                json.dumps(kwargs["symbol_universe"], separators=(",", ":")),
+                json.dumps(kwargs["source_payload"], separators=(",", ":")),
+                json.dumps(kwargs["audit_payload"], separators=(",", ":")),
+            ), write=True, expect_json=True,
+        )
+
+    def read_reconciliation(self, pool_id: str) -> dict[str, Any]:
+        return self._call(
+            "SELECT public.read_accounting_pool_reconciliation(%s)", (pool_id,),
+            write=False, expect_json=True,
+        )
+
+
+class AccountingAdminService:
+    """Two-read reset lifecycle with no database transaction around Binance I/O."""
+
+    def __init__(
+        self,
+        *,
+        transport: AccountingAdminTransport | Any,
+        fetch_futures_account=fetch_accounting_futures_account_observation,
+        fetch_spot_account=fetch_accounting_spot_account_observation,
+        fetch_positions=fetch_position_details,
+        fetch_open_orders=fetch_open_orders,
+        fetch_spot_symbol_universe=fetch_accounting_spot_symbol_universe,
+        account_fingerprint=accounting_account_fingerprint,
+        clock=lambda: datetime.now(timezone.utc),
+        token_factory=lambda: secrets.token_urlsafe(32),
+        preview_ttl=timedelta(minutes=5),
+    ) -> None:
+        if not timedelta(seconds=1) <= preview_ttl <= timedelta(minutes=15):
+            raise ValueError("preview_ttl must be between one second and 15 minutes")
+        self.transport = transport
+        self.fetch_futures_account = fetch_futures_account
+        self.fetch_spot_account = fetch_spot_account
+        self.fetch_positions = fetch_positions
+        self.fetch_open_orders = fetch_open_orders
+        self.fetch_spot_symbol_universe = fetch_spot_symbol_universe
+        self.account_fingerprint = account_fingerprint
+        self.clock = clock
+        self.token_factory = token_factory
+        self.preview_ttl = preview_ttl
+
+    def _source(self, pool_id: str) -> dict[str, Any]:
+        pool = self.transport.read_pool(pool_id)
+        kind = pool.get("pool_kind")
+        if kind not in {"FUTURES", "SPOT"}:
+            raise AccountingUnavailable("accounting pool read model is malformed")
+        account_type = kind.lower()
+        identity_observation = self.fetch_spot_account()
+        observation = (
+            self.fetch_futures_account() if kind == "FUTURES" else identity_observation
+        )
+        positions = self.fetch_positions(account_type=account_type)
+        orders = self.fetch_open_orders(account_type=account_type)
+        if (
+            not isinstance(identity_observation, SpotAccountObservation)
+            or observation is None or positions is None or orders is None
+        ):
+            raise AccountingUnavailable("fresh signed Binance reset evidence is unavailable")
+        runtime = resolve_accounting_binance_runtime()
+        binance_environment = accounting_binance_environment_identity(runtime)
+        try:
+            credential_fingerprint = self.account_fingerprint(
+                account_uid=identity_observation.account_uid,
+                runtime=runtime,
+            )
+        except (TypeError, ValueError) as exc:
+            raise AccountingUnavailable("signed Binance account UID is invalid") from exc
+        if pool.get("account_fingerprint") != credential_fingerprint:
+            raise AccountingConflict("accounting pool identity differs from current Binance account")
+        now = self.clock().astimezone(timezone.utc)
+        fetched_at = datetime.fromtimestamp(observation.fetched_at_ms / 1000, tz=timezone.utc)
+        age = now - fetched_at
+        if age < timedelta(seconds=-1) or age > _MAX_SOURCE_AGE:
+            raise AccountingUnavailable("fresh signed Binance reset evidence is stale")
+        if kind == "FUTURES" and positions:
+            raise AccountingConflict("accounting reset requires a flat pool")
+        if orders:
+            raise AccountingConflict("accounting reset requires an orderless pool")
+        if kind == "FUTURES":
+            if not isinstance(observation, FuturesAccountObservation):
+                raise AccountingUnavailable("Futures account evidence is malformed")
+            if observation.asset != "USDT" or not observation.single_asset_eligible:
+                raise AccountingConflict("Futures reset requires eligible single-asset USDT mode")
+            baseline = observation.wallet_balance
+            inventory: list[dict[str, str]] = []
+            signed_balances: list[dict[str, str]] = []
+            symbol_universe = None
+            spot_usdt_free = None
+            spot_usdt_locked = None
+            mode = f"FUTURES_{observation.account_mode.upper()}_{observation.position_mode.upper()}"
+            account_mode = observation.account_mode
+            position_mode = observation.position_mode
+            account_evidence = {
+                "source": observation.source,
+                "asset": observation.asset,
+                "wallet_balance": _decimal_text(observation.wallet_balance),
+                "total_margin_balance": _decimal_text(
+                    observation.total_margin_balance
+                ),
+                "total_unrealized_profit": _decimal_text(
+                    observation.total_unrealized_profit
+                ),
+                "available_balance": _decimal_text(observation.available_balance),
+                "account_mode": observation.account_mode,
+                "position_mode": observation.position_mode,
+                "single_asset_eligible": observation.single_asset_eligible,
+                "source_event_time_ms": observation.source_event_time_ms,
+                "raw_payload_hash": observation.raw_payload_hash,
+            }
+        else:
+            if not isinstance(observation, SpotAccountObservation):
+                raise AccountingUnavailable("Spot account evidence is malformed")
+            baseline = observation.usdt_free + observation.usdt_locked
+            spot_usdt_free = observation.usdt_free
+            spot_usdt_locked = observation.usdt_locked
+            inventory = sorted([
+                {"asset": item.asset, "amount": _decimal_text(item.free + item.locked)}
+                for item in observation.inventory if item.free + item.locked != 0
+            ], key=lambda item: item["asset"])
+            signed_balances = [{
+                "asset": "USDT", "free": _decimal_text(observation.usdt_free),
+                "locked": _decimal_text(observation.usdt_locked),
+                "total": _decimal_text(baseline),
+            }] + sorted([{
+                "asset": item.asset, "free": _decimal_text(item.free),
+                "locked": _decimal_text(item.locked),
+                "total": _decimal_text(item.free + item.locked),
+            } for item in observation.inventory], key=lambda item: item["asset"])
+            markets = self.fetch_spot_symbol_universe()
+            if not markets:
+                raise AccountingUnavailable("complete Spot symbol-universe evidence is unavailable")
+            normalized_markets = []
+            for market in markets:
+                if (
+                    not isinstance(market, (tuple, list)) or len(market) != 4
+                    or not all(isinstance(value, str) and value for value in market)
+                ):
+                    raise AccountingUnavailable("Spot symbol-universe evidence is malformed")
+                normalized_markets.append({
+                    "symbol": market[0], "base_asset": market[1],
+                    "quote_asset": market[2], "status": market[3],
+                })
+            if len({item["symbol"] for item in normalized_markets}) != len(normalized_markets):
+                raise AccountingUnavailable("Spot symbol-universe evidence is ambiguous")
+            normalized_markets.sort(key=lambda item: item["symbol"])
+            universe_payload = {
+                "endpoint": "/api/v3/exchangeInfo", "markets": normalized_markets,
+            }
+            coverage_required_through = datetime.fromtimestamp(
+                observation.source_event_time_ms / 1000, tz=timezone.utc,
+            )
+            coverage_watermark = self.transport.read_spot_universe_coverage(
+                pool_id, [market["symbol"] for market in normalized_markets],
+            )
+            if (
+                coverage_watermark is None
+                or coverage_watermark < coverage_required_through
+            ):
+                raise AccountingUnavailable(
+                    "complete durable Spot symbol-universe coverage is missing or regressed"
+                )
+            symbol_universe = {
+                "complete": True, "endpoint": universe_payload["endpoint"],
+                "markets": normalized_markets,
+                "provenance_hash": _hash(universe_payload),
+                "coverage_required_through": coverage_required_through.isoformat(),
+            }
+            mode = "SPOT_CASH"
+            account_mode = "cash"
+            position_mode = None
+            account_evidence = {
+                "source": observation.source,
+                "asset": observation.asset,
+                "source_event_time_ms": observation.source_event_time_ms,
+                "raw_payload_hash": observation.raw_payload_hash,
+                "signed_balances": signed_balances,
+            }
+        source_payload = {
+            "pool_id": pool_id,
+            "pool_kind": kind,
+            "venue": "BINANCE",
+            "account_evidence": account_evidence,
+            "credential_fingerprint": credential_fingerprint,
+            "account_uid": identity_observation.account_uid,
+            "binance_environment": binance_environment,
+            "signed_balances": signed_balances,
+            "symbol_universe": symbol_universe,
+            "positions": _canonical_rows(positions),
+            "open_orders": _canonical_rows(orders),
+        }
+        return {
+            "pool": pool,
+            "kind": kind,
+            "observation": observation,
+            "baseline": baseline,
+            "inventory": inventory,
+            "signed_balances": signed_balances,
+            "symbol_universe": symbol_universe,
+            "credential_fingerprint": credential_fingerprint,
+            "account_uid": identity_observation.account_uid,
+            "binance_environment": binance_environment,
+            "spot_usdt_free": spot_usdt_free,
+            "spot_usdt_locked": spot_usdt_locked,
+            "mode": mode,
+            "account_mode": account_mode,
+            "position_mode": position_mode,
+            "source_payload": _canonical(source_payload),
+            "source_hash": _hash(source_payload),
+            "source_event_time": datetime.fromtimestamp(
+                observation.source_event_time_ms / 1000, tz=timezone.utc
+            ),
+            "fetched_at": fetched_at,
+        }
+
+    def preview_reset(self, *, pool_id: str, actor: str, reason: str) -> dict[str, Any]:
+        _bounded_text(actor, "actor", maximum=128)
+        _bounded_text(reason, "reason", maximum=256)
+        UUID(str(pool_id))
+        source = self._source(pool_id)
+        opening_house = [{
+            "account_key": "HOUSE/UNATTRIBUTED", "asset": "USDT",
+            "amount": _decimal_text(source["baseline"]),
+            "cost_basis": {
+                "status": "KNOWN", "amount": _decimal_text(source["baseline"]),
+                "source": "SIGNED_CASH",
+            },
+        }]
+        for item in source["inventory"]:
+            opening_house.append({
+                "account_key": f"HOUSE/INVENTORY:{item['asset']}",
+                "asset": item["asset"], "amount": item["amount"],
+                "cost_basis": {
+                    "status": "UNKNOWN", "amount": None,
+                    "source": "SIGNED_QUANTITY_ONLY",
+                },
+            })
+        payload = {
+            "pool_id": pool_id,
+            "mode": source["mode"],
+            "baseline": {"asset": "USDT", "amount": _decimal_text(source["baseline"])},
+            "inventory": source["inventory"],
+            "signed_balances": source["signed_balances"],
+            "symbol_universe": source["symbol_universe"],
+            "opening_house": opening_house,
+            "preconditions": {"fresh": True, "flat": True, "orderless": True},
+            "reason": reason,
+            "source_hash": source["source_hash"],
+            "credential_fingerprint": source["credential_fingerprint"],
+            "account_uid": source["account_uid"],
+            "binance_environment": source["binance_environment"],
+        }
+        payload_hash = _hash(payload)
+        token = self.token_factory()
+        _bounded_text(token, "preview_token", maximum=256)
+        expires_at = self.clock().astimezone(timezone.utc) + self.preview_ttl
+        preview_id = self.transport.create_preview(
+            pool_id=pool_id,
+            payload_hash=payload_hash,
+            source_hash=source["source_hash"],
+            operator_identity=actor,
+            preview_token_hash=_hash(token),
+            expires_at=expires_at,
+            audit_payload={"reason": reason, "payload_hash": payload_hash, "source_hash": source["source_hash"]},
+        )
+        return {
+            **payload,
+            "preview_id": str(preview_id),
+            "preview_token": token,
+            "payload_hash": payload_hash,
+            "expires_at": expires_at.isoformat(),
+        }
+
+    def execute_reset(
+        self, *, pool_id: str, actor: str, request: ResetExecution
+    ) -> dict[str, Any]:
+        _bounded_text(actor, "actor", maximum=128)
+        UUID(str(pool_id))
+        token_hash = _hash(request.preview_token)
+        consumed = self.transport.consume_preview(
+            preview_id=str(request.preview_id), payload_hash=request.payload_hash,
+            source_hash=request.source_hash, operator_identity=actor,
+            preview_token_hash=token_hash,
+            audit_payload={"pool_id": pool_id, "payload_hash": request.payload_hash},
+        )
+        if consumed is not True:
+            raise AccountingConflict("reset preview is expired, changed, or already consumed; refresh preview")
+        try:
+            source = self._source(pool_id)
+        except Exception as exc:
+            self.transport.fail_preview(
+                preview_id=str(request.preview_id), operator_identity=actor,
+                preview_token_hash=token_hash, detail="final signed evidence unavailable",
+                audit_payload={"pool_id": pool_id, "failure": type(exc).__name__},
+            )
+            raise
+        if source["source_hash"] != request.source_hash:
+            self.transport.fail_preview(
+                preview_id=str(request.preview_id), operator_identity=actor,
+                preview_token_hash=token_hash, detail="signed source changed after preview",
+                audit_payload={"pool_id": pool_id, "final_source_hash": source["source_hash"]},
+            )
+            raise AccountingConflict("signed Binance evidence changed; refresh preview")
+        try:
+            return self.transport.activate_reset(
+                preview_id=str(request.preview_id), operator_identity=actor,
+                preview_token_hash=token_hash, source_hash=source["source_hash"],
+                credential_fingerprint=source["credential_fingerprint"],
+                account_uid=source["account_uid"],
+                source_event_time=source["source_event_time"], fetched_at=source["fetched_at"],
+                account_mode=source["account_mode"], position_mode=source["position_mode"],
+                baseline_amount=source["baseline"], asset="USDT",
+                spot_usdt_free=source["spot_usdt_free"],
+                spot_usdt_locked=source["spot_usdt_locked"],
+                inventory=source["inventory"], signed_balances=source["signed_balances"],
+                symbol_universe=source["symbol_universe"],
+                source_payload=source["source_payload"],
+                entry_authorization_enabled=False,
+                audit_payload={"pool_id": pool_id, "payload_hash": request.payload_hash},
+            )
+        except Exception as exc:
+            self.transport.fail_preview(
+                preview_id=str(request.preview_id), operator_identity=actor,
+                preview_token_hash=token_hash, detail="activation transaction rolled back",
+                audit_payload={"pool_id": pool_id, "failure": type(exc).__name__},
+            )
+            raise
+
+    def get_reconciliation(self, *, pool_id: str) -> dict[str, Any]:
+        UUID(str(pool_id))
+        return self.transport.read_reconciliation(pool_id)
+
+
+_default_service = AccountingAdminService(transport=AccountingAdminTransport())

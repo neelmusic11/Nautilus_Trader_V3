@@ -270,70 +270,14 @@ def _read_accounting_account_model(
     now: Optional[datetime] = None,
     accounting_mode: str,
 ) -> dict:
-    """Read the latest Futures pool/epoch/snapshot plus signed epoch income."""
-    cur.execute(
-        """
-        SELECT
-            pool.id::text AS pool_id,
-            pool.pool_key,
-            pool.pool_kind,
-            pool.venue,
-            pool.asset,
-            pool.account_mode AS pool_account_mode,
-            pool.eligibility_state,
-            pool.ineligibility_reason,
-            epoch.id::text AS epoch_id,
-            epoch.state AS epoch_state,
-            epoch.cutoff_at,
-            epoch.is_reconstructed,
-            epoch.reconstruction_method,
-            snapshot.id AS snapshot_id,
-            snapshot.source_endpoint,
-            snapshot.source_event_time,
-            snapshot.fetched_at,
-            snapshot.account_mode AS snapshot_account_mode,
-            snapshot.asset AS snapshot_asset,
-            snapshot.position_mode,
-            snapshot.freshness_state,
-            snapshot.wallet_balance,
-            snapshot.total_margin_balance,
-            snapshot.available_balance,
-            snapshot.total_unrealized_profit,
-            income.realized_pnl
-        FROM public.accounting_pools AS pool
-        LEFT JOIN LATERAL (
-            SELECT epoch.*
-              FROM public.accounting_epochs AS epoch
-             WHERE epoch.pool_id = pool.id AND epoch.state <> 'CLOSED'
-             ORDER BY epoch.created_at DESC
-             LIMIT 1
-        ) AS epoch ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT snapshot.*
-              FROM public.venue_account_snapshots AS snapshot
-             WHERE snapshot.pool_id = pool.id
-               AND snapshot.epoch_id IS NOT DISTINCT FROM epoch.id
-             ORDER BY snapshot.fetched_at DESC, snapshot.id DESC
-             LIMIT 1
-        ) AS snapshot ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT COALESCE(SUM(event.amount), 0) AS realized_pnl
-              FROM public.venue_account_events AS event
-             WHERE event.pool_id = pool.id
-               AND event.epoch_id = epoch.id
-               AND epoch.state = 'ACTIVE'
-               AND event.event_time >= epoch.cutoff_at
-               AND event.asset = pool.asset
-               AND event.event_type IN (%s, %s, %s)
-        ) AS income ON TRUE
-        WHERE pool.pool_kind = 'FUTURES' AND pool.asset = 'USDT'
-        ORDER BY pool.updated_at DESC
-        LIMIT 1
-        """,
-        ("REALIZED_PNL", "FUNDING_FEE", "COMMISSION"),
-    )
+    """Read the bounded manager model through its fixed definer capability."""
+    cur.execute("SELECT * FROM public.read_accounting_manager_account_model()")
+    row = cur.fetchone()
+    model = row.get("model") if isinstance(row, dict) and "model" in row else row
+    if isinstance(model, str):
+        model = json.loads(model)
     return _build_accounting_account_model(
-        cur.fetchone(), now=now, accounting_mode=accounting_mode
+        model, now=now, accounting_mode=accounting_mode
     )
 
 

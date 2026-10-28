@@ -23,14 +23,14 @@ import json
 import logging
 import os
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 try:
@@ -112,6 +112,123 @@ _ACCOUNTING_RATE_LIMIT_SURFACE: ContextVar[bool] = ContextVar(
 )
 
 
+@dataclass(frozen=True)
+class AccountingBinanceRuntime:
+    """Validated mode and endpoint pair shared by accounting adapters."""
+
+    mode: str
+    futures_base_url: str
+    spot_base_url: str
+
+
+def _endpoint_mode(url: str) -> str | None:
+    hostname = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if hostname in {"demo-fapi.binance.com", "demo-api.binance.com"}:
+        return "demo"
+    if hostname in {"fapi.binance.com", "api.binance.com"}:
+        return "live"
+    return None
+
+
+def _normalize_https_base_url(value: str, label: str) -> str:
+    parsed = urlsplit(str(value or "").strip())
+    if (
+        parsed.scheme.lower() != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or parsed.query or parsed.fragment
+    ):
+        raise RuntimeError(f"{label} Binance URL must be an HTTPS base URL")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError(f"{label} Binance URL port is invalid") from exc
+    hostname = parsed.hostname.lower().rstrip(".")
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = host if port in {None, 443} else f"{host}:{port}"
+    path = parsed.path.rstrip("/")
+    return urlunsplit(("https", netloc, path, "", ""))
+
+
+def accounting_binance_environment_identity(
+    runtime: AccountingBinanceRuntime | None = None,
+) -> str:
+    """Return normalized Binance endpoint authority for pool identity."""
+    resolved = runtime or resolve_accounting_binance_runtime()
+    futures_url = _normalize_https_base_url(
+        resolved.futures_base_url, "Futures",
+    )
+    spot_url = _normalize_https_base_url(resolved.spot_base_url, "Spot")
+    if (
+        resolved.mode == "demo"
+        and futures_url == DEMO_BASE_URL
+        and spot_url == DEMO_SPOT_BASE_URL
+    ):
+        return "demo"
+    if (
+        resolved.mode == "live"
+        and futures_url == LIVE_BASE_URL
+        and spot_url == LIVE_SPOT_BASE_URL
+    ):
+        return "live"
+    return f"custom:{resolved.mode}:{futures_url}|{spot_url}"
+
+
+def resolve_accounting_binance_runtime() -> AccountingBinanceRuntime:
+    """Resolve one fail-closed accounting mode and Futures/Spot URL pair.
+
+    When ``ACCOUNTING_BINANCE_MODE`` is present, live accounting never infers
+    endpoints: both URLs must be explicitly supplied. This prevents a live
+    credential secret from reaching a demo default after only the mode is
+    changed. Generic SDK callers without the accounting mode retain the legacy
+    canonical defaults. Custom HTTPS gateways are allowed, but canonical
+    Binance demo/live endpoints must agree with the selected accounting mode.
+    """
+    accounting_mode = os.environ.get("ACCOUNTING_BINANCE_MODE", "").strip().lower()
+    strategy_mode = os.environ.get("STRATEGY_MODE", "").strip().lower()
+    if accounting_mode and strategy_mode and accounting_mode != strategy_mode:
+        raise RuntimeError(
+            "accounting Binance mode is inconsistent with STRATEGY_MODE"
+        )
+    mode = (
+        accounting_mode
+        or strategy_mode
+        or os.environ.get("BINANCE_MODE", "").strip().lower()
+        or "demo"
+    )
+    strict_accounting = bool(accounting_mode)
+    if strict_accounting and mode not in {"demo", "live"}:
+        raise RuntimeError(f"unsupported accounting Binance mode: {mode!r}")
+    effective_mode = "live" if mode == "live" else "demo"
+
+    common_url = os.environ.get("BINANCE_BASE_URL", "").strip()
+    futures_url = os.environ.get("BINANCE_FAPI_BASE_URL", "").strip() or common_url
+    spot_url = os.environ.get("BINANCE_SPOT_BASE_URL", "").strip() or common_url
+    if strict_accounting and mode == "live" and (not futures_url or not spot_url):
+        raise RuntimeError(
+            "live accounting requires explicit Futures and Spot Binance URLs"
+        )
+    if effective_mode == "live":
+        futures_url = futures_url or LIVE_BASE_URL
+        spot_url = spot_url or LIVE_SPOT_BASE_URL
+    else:
+        futures_url = futures_url or DEMO_BASE_URL
+        spot_url = spot_url or DEMO_SPOT_BASE_URL
+
+    for label, url in (("Futures", futures_url), ("Spot", spot_url)):
+        endpoint_mode = _endpoint_mode(url)
+        if strict_accounting and endpoint_mode is not None and endpoint_mode != mode:
+            raise RuntimeError(
+                f"{label} Binance URL is not valid for {mode} accounting mode"
+            )
+        _normalize_https_base_url(url, label)
+
+    return AccountingBinanceRuntime(
+        mode=mode,
+        futures_base_url=_normalize_https_base_url(futures_url, "Futures"),
+        spot_base_url=_normalize_https_base_url(spot_url, "Spot"),
+    )
+
+
 class BinanceRateLimitError(RuntimeError):
     """A Binance 429 response with its server-directed retry delay."""
 
@@ -164,23 +281,12 @@ def _default_base_url(
     if base_url:
         return base_url
     account = _normalise_account_type(account_type)
-    if account == "spot":
-        env_url = (
-            os.environ.get("BINANCE_SPOT_BASE_URL", "").strip()
-            or os.environ.get("BINANCE_BASE_URL", "").strip()
-        )
-        if env_url:
-            return env_url
-        mode = os.environ.get("STRATEGY_MODE", "").strip().lower()
-        return LIVE_SPOT_BASE_URL if mode == "live" else DEMO_SPOT_BASE_URL
-    env_url = (
-        os.environ.get("BINANCE_FAPI_BASE_URL", "").strip()
-        or os.environ.get("BINANCE_BASE_URL", "").strip()
+    runtime = resolve_accounting_binance_runtime()
+    return (
+        runtime.spot_base_url
+        if account == "spot"
+        else runtime.futures_base_url
     )
-    if env_url:
-        return env_url
-    mode = os.environ.get("STRATEGY_MODE", "").strip().lower()
-    return LIVE_BASE_URL if mode == "live" else DEMO_BASE_URL
 
 
 def _decimal_field(row: dict, key: str, default: str = "0") -> Decimal:
@@ -406,6 +512,57 @@ def load_credentials(
     if not key or not sec:
         return None
     return key, sec
+
+
+def accounting_account_fingerprint(
+    *, account_uid: int, account_namespace: str | None = None,
+    venue: str = "BINANCE", environment: str | None = None,
+    runtime: AccountingBinanceRuntime | None = None,
+) -> str:
+    """Return the stable venue/environment identity for a signed account UID.
+
+    ``account_namespace`` is accepted as a deployment label for callers and is
+    deliberately excluded from the identity key. API-key rotation and deployment
+    relabeling therefore cannot split one Binance account into multiple pools,
+    while demo/live/custom endpoint authorities can never share a pool.
+    """
+    if isinstance(account_uid, bool) or not isinstance(account_uid, int) or account_uid <= 0:
+        raise ValueError("account_uid must be a positive integer")
+    normalized_venue = str(venue or "").strip().upper()
+    if not normalized_venue or not normalized_venue.replace("_", "").isalnum():
+        raise ValueError("venue must be a normalized identifier")
+    if environment is not None and runtime is not None:
+        raise ValueError("provide environment or runtime, not both")
+    normalized_environment = (
+        str(environment).strip()
+        if environment is not None
+        else accounting_binance_environment_identity(runtime)
+    )
+    if not normalized_environment:
+        raise ValueError("environment must be non-empty")
+    return hashlib.sha256(
+        (
+            f"nt-v3:venue-account:v2:{normalized_venue}:"
+            f"{normalized_environment}:{account_uid}"
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def accounting_account_fingerprint_v1(
+    *, account_uid: int, account_namespace: str | None = None,
+) -> str:
+    """Return the exact pre-environment UID identity for safe v1 detection.
+
+    This compatibility value is never suitable for new pools. It exists only
+    so the protected database upgrade can prove that an existing pool belongs
+    to the same signed Binance UID before binding it to endpoint authority.
+    """
+    del account_namespace
+    if isinstance(account_uid, bool) or not isinstance(account_uid, int) or account_uid <= 0:
+        raise ValueError("account_uid must be a positive integer")
+    return hashlib.sha256(
+        f"nt-v3:binance-account:v1:BINANCE:{account_uid}".encode("utf-8")
+    ).hexdigest()
 
 
 def _canonical_payload_hash(payload: object) -> str:
@@ -676,7 +833,11 @@ def fetch_spot_account_observation(
                 )
             )
 
+        account_uid = _strict_int(account, "uid")
+        if account_uid <= 0:
+            raise ValueError("uid must be a positive integer")
         return SpotAccountObservation(
+            account_uid=account_uid,
             source="binance_api_v3_account",
             asset="USDT",
             usdt_free=_strict_decimal(usdt_rows[0], "free"),

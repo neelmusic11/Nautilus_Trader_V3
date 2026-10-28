@@ -107,7 +107,8 @@ BEGIN
 END
 $do$;
 GRANT accounting_ingest TO accounting_coordinator;
-GRANT accounting_reader TO accounting_coordinator, accounting_manager;
+GRANT accounting_reader TO accounting_coordinator;
+REVOKE accounting_reader FROM accounting_manager;
 GRANT CONNECT ON DATABASE nt_trading TO accounting_coordinator, accounting_manager;
 GRANT USAGE ON SCHEMA public TO accounting_coordinator, accounting_manager;
 -- component_state is retained in the existing unified event log. Its category

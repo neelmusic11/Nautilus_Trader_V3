@@ -117,7 +117,7 @@ def test_roles_and_explicit_revokes_are_least_privilege() -> None:
         assert f"create role {role} nologin inherit nosuperuser" in compact
     assert "refusing migration 011: accounting role names pre-exist" in compact
     assert "grant accounting_ingest to accounting_coordinator" in compact
-    assert "grant accounting_reader to accounting_manager" in compact
+    assert "grant accounting_reader to accounting_manager" not in compact
     assert "grant accounting_reader to accounting_coordinator" in compact
     for table in TABLES:
         assert f'"{table}"' in compact
@@ -137,7 +137,8 @@ def test_role_separation_workflow_adds_named_manager_and_relay_reads() -> None:
     assert "accounting_coordinator" in compact
     assert "accounting_manager" in compact
     assert "grant select on accounting_pools, accounting_epochs, venue_account_snapshots, venue_account_events, accounting_ingestion_watermarks to relay_rw" in compact
-    assert "grant accounting_reader to accounting_coordinator, accounting_manager" in compact
+    assert "grant accounting_reader to accounting_coordinator" in compact
+    assert "revoke accounting_reader from accounting_manager" in compact
     assert "grant accounting_ingest to accounting_coordinator" in compact
     assert "accounting" not in " ".join(
         re.findall(r"grant (?:insert|update|delete)[^;]* to strategy_user", compact)
@@ -533,7 +534,7 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
             assert cur.fetchone()[0] is False
             for role in ("accounting_manager", "relay_rw"):
                 cur.execute("SELECT has_table_privilege(%s, %s, 'SELECT')", (role, table))
-                assert cur.fetchone()[0] is True
+                assert cur.fetchone()[0] is (role == "relay_rw")
                 cur.execute("SELECT has_table_privilege(%s, %s, 'INSERT') OR has_table_privilege(%s, %s, 'UPDATE') OR has_table_privilege(%s, %s, 'DELETE')", (role, table, role, table, role, table))
                 assert cur.fetchone()[0] is False
             cur.execute("SELECT has_table_privilege('accounting_coordinator', %s, 'DELETE')", (table,))
@@ -577,7 +578,7 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
 
     refused = _manager_alembic(name, "downgrade 010_drop_order_attempts_cluster")
     assert refused.returncode != 0
-    assert "refusing downgrade 011: accounting evidence exists" in refused.stdout + refused.stderr
+    assert "refusing downgrade 012: accounting pool identity exists" in refused.stdout + refused.stderr
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
         assert cur.fetchone()[0] == "012_accounting_journal"

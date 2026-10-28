@@ -93,7 +93,8 @@ def test_no_grant_to_admin_or_superuser_role():
 
 def test_accounting_roles_use_capabilities_and_relay_gets_read_only_access():
     assert "grant accounting_ingest to accounting_coordinator" in NSQL
-    assert "grant accounting_reader to accounting_coordinator, accounting_manager" in NSQL
+    assert "grant accounting_reader to accounting_coordinator" in NSQL
+    assert "revoke accounting_reader from accounting_manager" in NSQL
     assert "grant connect on database nt_trading to accounting_coordinator, accounting_manager" in NSQL
     accounting_reads = " ".join(
         match.group(1)

@@ -123,40 +123,12 @@ def _probe_accounting(pg_pool) -> dict:
     try:
         with pg_pool.connection() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    """
-                    SELECT pool.id::text AS pool_id,
-                           epoch.id::text AS epoch_id,
-                           pool.eligibility_state,
-                           epoch.state AS epoch_state,
-                           snapshot.fetched_at AS snapshot_fetched_at,
-                           watermark.cursor_event_time AS income_covered_through
-                      FROM public.accounting_pools AS pool
-                      LEFT JOIN LATERAL (
-                          SELECT candidate.id, candidate.state
-                            FROM public.accounting_epochs AS candidate
-                           WHERE candidate.pool_id=pool.id
-                             AND candidate.state <> 'CLOSED'
-                           ORDER BY candidate.created_at DESC
-                           LIMIT 1
-                      ) AS epoch ON TRUE
-                      LEFT JOIN LATERAL (
-                          SELECT evidence.fetched_at
-                            FROM public.venue_account_snapshots AS evidence
-                           WHERE evidence.pool_id=pool.id
-                             AND evidence.epoch_id=epoch.id
-                           ORDER BY evidence.fetched_at DESC, evidence.id DESC
-                           LIMIT 1
-                      ) AS snapshot ON TRUE
-                      LEFT JOIN public.accounting_ingestion_watermarks AS watermark
-                        ON watermark.pool_id=pool.id
-                       AND watermark.source_endpoint='binance_fapi_v1_income'
-                     WHERE pool.pool_kind='FUTURES' AND pool.asset='USDT'
-                     ORDER BY pool.updated_at DESC
-                     LIMIT 1
-                    """
-                )
+                cur.execute("SELECT * FROM public.read_accounting_manager_health()")
                 row = cur.fetchone()
+                if isinstance(row, dict) and "health" in row:
+                    row = row["health"]
+                if isinstance(row, str):
+                    row = json.loads(row)
         if not row:
             return {"ok": False, "configured": True, "mode": mode, "state": "UNKNOWN"}
         snapshot_at = row.get("snapshot_fetched_at")

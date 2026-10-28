@@ -173,11 +173,8 @@ def test_futures_realized_is_signed_active_epoch_income_only():
     sql, params = cursor.calls[0]
 
     assert result["realized_pnl"] == "-12.125000000000000000"
-    assert "venue_account_events" in sql
-    assert "event.epoch_id = epoch.id" in sql
-    assert "epoch.state = 'ACTIVE'" in sql
-    assert "event.event_time >= epoch.cutoff_at" in sql
-    assert params[-3:] == ("REALIZED_PNL", "FUNDING_FEE", "COMMISSION")
+    assert "read_accounting_manager_account_model" in sql
+    assert params is None
     assert "nt_core_portfolio_snapshots" not in sql
     assert "live_trades" not in sql
 
@@ -220,7 +217,7 @@ def test_manager_and_relay_sql_readers_have_canonical_parity(monkeypatch, overri
 
     assert manager == relay
     assert manager["status"] == expected
-    assert "epoch.state = 'ACTIVE'" in manager_cursor.calls[0][0]
+    assert "read_accounting_manager_account_model" in manager_cursor.calls[0][0]
     assert "epoch.state = 'ACTIVE'" in relay_cursor.calls[0][0]
 
 

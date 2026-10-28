@@ -40,6 +40,10 @@ os.environ.setdefault("NAUTILUS_UI_SECRET", "identity-repair-db-ui-gate-secret")
 os.environ.setdefault("ACCOUNTING_MODE", "display")
 sys.path.insert(0, str(ROOT))
 
+_mock_accounting_fingerprint = "f" * 64
+_mock_account_uid = 123456789
+_mock_account_source_event_time_ms = 1
+
 # A third-party regular ``tests`` package can otherwise shadow this repository's
 # namespace package under some Python installations.
 tests_package = types.ModuleType("tests")
@@ -52,9 +56,14 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
+from nui.manager.accounting_admin import (  # noqa: E402
+    AccountingAdminService,
+    AccountingAdminTransport,
+)
 from nui.manager.identity_repair import IdentityRepairManagerTransport  # noqa: E402
 from nui.manager import manager as manager_module  # noqa: E402
 from nui.manager.routers.auth import router as auth_router  # noqa: E402
+from nui.manager.routers import accounting as accounting_router  # noqa: E402
 from nui.manager.routers import diagnostics as diagnostics_router  # noqa: E402
 from nui.manager.routers import identity_repairs as identity_router  # noqa: E402
 from nui.manager.routers import reports as reports_router  # noqa: E402
@@ -62,6 +71,11 @@ from nui.manager.ui_assets import _get_dashboard_html  # noqa: E402
 from nui.sdk.identity_repair_observation import (  # noqa: E402
     record_identity_repair_observation,
 )
+from nui.sdk.accounting_types import (  # noqa: E402
+    FuturesAccountObservation,
+    SpotAccountObservation,
+)
+from nui.sdk.venue_binance import accounting_account_fingerprint  # noqa: E402
 from tests.test_reconciliation_identity_repair_pg import (  # noqa: E402
     _fresh_observation_request,
     _insert_live_trade,
@@ -142,7 +156,9 @@ class _FixturePool:
             connection.close()
 
 
-def _insert_accounting_scenario(admin, scenario: str) -> None:
+def _insert_accounting_scenario(admin, scenario: str):
+    global _mock_accounting_fingerprint, _mock_account_source_event_time_ms
+    global _mock_account_uid
     if scenario not in {"fresh", "stale", "reconstructing", "missing", "zero", "invalid_mode"}:
         raise ValueError(f"unsupported accounting scenario: {scenario}")
     now = datetime.now(timezone.utc)
@@ -164,6 +180,11 @@ def _insert_accounting_scenario(admin, scenario: str) -> None:
     available = Decimal("0") if scenario == "zero" else Decimal("389.250000000000000001")
     unrealized = Decimal("0") if scenario == "zero" else Decimal("4.500000000000000001")
     token = uuid.uuid4().hex
+    _mock_account_uid = int(token[:15], 16) + 1
+    _mock_account_source_event_time_ms = int(now.timestamp() * 1000)
+    _mock_accounting_fingerprint = accounting_account_fingerprint(
+        account_uid=_mock_account_uid,
+    )
 
     with admin.cursor() as cursor:
         cursor.execute(
@@ -177,7 +198,7 @@ def _insert_accounting_scenario(admin, scenario: str) -> None:
             """,
             (
                 f"ui-{scenario}-{token}",
-                f"fixture-{token}",
+                _mock_accounting_fingerprint,
                 account_mode,
                 eligibility,
                 "fixture invalid mode" if scenario == "invalid_mode" else None,
@@ -214,6 +235,7 @@ def _insert_accounting_scenario(admin, scenario: str) -> None:
                      total_unrealized_profit, available_balance, raw_payload)
                 VALUES (%s, %s, '/fapi/v2/account', %s, %s, 'ui-fixture', %s,
                         %s, 'HEDGE', %s, 'USDT', %s, %s, %s, %s, '{}'::jsonb)
+                RETURNING id
                 """,
                 (
                     pool_id,
@@ -229,6 +251,20 @@ def _insert_accounting_scenario(admin, scenario: str) -> None:
                     available,
                 ),
             )
+            snapshot_id = cursor.fetchone()[0]
+            if scenario == "fresh":
+                cursor.execute(
+                    "SELECT public.record_account_reconciliation_run("
+                    "%s,'USDT','USDT',%s,%s,%s,%s,%s,'HEALTHY',FALSE)",
+                    (
+                        epoch_id,
+                        snapshot_id,
+                        wallet,
+                        wallet,
+                        observed_at,
+                        f"ui-fixture-{token}",
+                    ),
+                )
         if scenario not in {"missing", "zero"}:
             for event_type, amount in (
                 ("REALIZED_PNL", Decimal("-10")),
@@ -255,6 +291,43 @@ def _insert_accounting_scenario(admin, scenario: str) -> None:
                         f"event-{event_type}-{token}",
                     ),
                 )
+
+    return pool_id
+
+
+def _mock_futures_account() -> FuturesAccountObservation:
+    """Deterministic signed-source-shaped evidence; never reads Binance."""
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    return FuturesAccountObservation(
+        source="mock_signed_binance_futures_account",
+        asset="USDT",
+        wallet_balance=Decimal("421.123456789012345678"),
+        total_margin_balance=Decimal("425.987654321098765432"),
+        total_unrealized_profit=Decimal("4.500000000000000001"),
+        available_balance=Decimal("389.250000000000000001"),
+        account_mode="single_asset",
+        position_mode="hedge",
+        single_asset_eligible=True,
+        source_event_time_ms=_mock_account_source_event_time_ms,
+        fetched_at_ms=now_ms,
+        raw_payload_hash="a" * 64,
+    )
+
+
+def _mock_spot_account() -> SpotAccountObservation:
+    """Signed identity evidence paired to the disposable fixture pool."""
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    return SpotAccountObservation(
+        account_uid=_mock_account_uid,
+        source="mock_signed_binance_spot_account",
+        asset="USDT",
+        usdt_free=Decimal("0"),
+        usdt_locked=Decimal("0"),
+        inventory=(),
+        source_event_time_ms=now_ms,
+        fetched_at_ms=now_ms,
+        raw_payload_hash="b" * 64,
+    )
 
 
 def _start_database():
@@ -372,6 +445,16 @@ def _start_database():
 def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, repair_id: int) -> FastAPI:
     transport = IdentityRepairManagerTransport(dsn_loader=lambda: manager_dsn)
     identity_router.set_identity_repair_transport_for_tests(transport)
+    accounting_transport = AccountingAdminTransport(dsn_loader=lambda: accounting_dsn)
+    accounting_service = AccountingAdminService(
+        transport=accounting_transport,
+        fetch_futures_account=_mock_futures_account,
+        fetch_spot_account=_mock_spot_account,
+        fetch_positions=lambda **_kwargs: [],
+        fetch_open_orders=lambda **_kwargs: [],
+        account_fingerprint=accounting_account_fingerprint,
+    )
+    accounting_router.set_accounting_service_for_tests(accounting_service)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount(
@@ -381,6 +464,7 @@ def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, rep
     )
     app.include_router(auth_router)
     app.include_router(identity_router.router)
+    app.include_router(accounting_router.router)
     app.include_router(diagnostics_router.router)
     app.include_router(reports_router.router)
     manager_module._pg_conn = _FixturePool(admin_dsn)
@@ -435,9 +519,14 @@ def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, rep
             with accounting_check.cursor() as cursor:
                 cursor.execute(
                     "SELECT current_user, has_table_privilege(current_user, "
-                    "'venue_account_snapshots', 'SELECT')",
+                    "'venue_account_snapshots', 'SELECT'), "
+                    "has_function_privilege(current_user, "
+                    "'public.read_accounting_manager_account_model()', 'EXECUTE')",
                 )
-                accounting_role, accounting_snapshot_select = cursor.fetchone()
+                (
+                    accounting_role, accounting_snapshot_select,
+                    accounting_result_function_execute,
+                ) = cursor.fetchone()
         finally:
             accounting_check.close()
         return {
@@ -449,12 +538,52 @@ def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, rep
             "command_lifecycle": lifecycle,
             "accounting_role": accounting_role,
             "accounting_snapshot_select": accounting_snapshot_select,
+            "accounting_result_function_execute": accounting_result_function_execute,
         }
 
     @app.post("/__fixture/accounting/{scenario}")
     def fixture_accounting(scenario: str):
-        _insert_accounting_scenario(admin, scenario)
-        return {"scenario": scenario}
+        pool_id = _insert_accounting_scenario(admin, scenario)
+        return {"scenario": scenario, "pool_id": str(pool_id)}
+
+    @app.get("/__fixture/accounting-reset-state")
+    def fixture_accounting_reset_state():
+        with admin.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT lifecycle_state
+                  FROM public.account_reconciliation_runs
+                 WHERE operation_kind = 'RESET_PREVIEW'
+                 ORDER BY created_at DESC
+                 LIMIT 1
+                """
+            )
+            preview = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT state
+                  FROM public.accounting_epochs
+                 WHERE reconstruction_method = 'EXPLICIT_BINANCE_RESET'
+                 ORDER BY created_at DESC
+                 LIMIT 1
+                """
+            )
+            epoch = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT entry_authorization_enabled
+                  FROM public.account_reconciliation_runs
+                 WHERE operation_kind = 'RECONCILIATION'
+                 ORDER BY created_at DESC
+                 LIMIT 1
+                """
+            )
+            reconciliation = cursor.fetchone()
+        return {
+            "preview_state": preview[0] if preview else None,
+            "epoch_state": epoch[0] if epoch else None,
+            "entry_authorization_enabled": reconciliation[0] if reconciliation else None,
+        }
 
     @app.get("/api/v1/events")
     def events():
@@ -490,6 +619,7 @@ def main() -> int:
         return 0
     finally:
         identity_router.set_identity_repair_transport_for_tests(None)
+        accounting_router.set_accounting_service_for_tests(None)
         if admin is not None:
             try:
                 with admin.cursor() as cursor:

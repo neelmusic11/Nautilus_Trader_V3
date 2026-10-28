@@ -12,11 +12,12 @@ propagate to:
 Plus the NS-side mirror at strategies/shared/dsn.py in the Nautilus_Strategies
 repo (synced manually since it lives in a different git repo).
 
-Four "kinds" semantically distinguished:
+Five "kinds" semantically distinguished:
   - "trading_ops": NT-V3 platform write path (manager, telegram-relay, etc.)
   - "strategy":    Strategy-side PG access (NS containers)
   - "marketdata":  Read-only market data PG (binance-updater, etc.)
   - "accounting":  Dedicated Phase-1 observation coordinator login
+  - "accounting_manager": Isolated accounting read/admin-function login
 
 Under current single-DB V3 topology all kinds connect to nt_trading, while the
 accounting kind deliberately has no universal credential fallback. The `kind`
@@ -52,7 +53,7 @@ from typing import Literal, Optional
 
 log = logging.getLogger(__name__)
 
-Kind = Literal["trading_ops", "strategy", "marketdata", "accounting"]
+Kind = Literal["trading_ops", "strategy", "marketdata", "accounting", "accounting_manager"]
 
 
 class DSNUnresolvedError(RuntimeError):
@@ -64,6 +65,7 @@ _KIND_SECRETS: dict[str, list[str]] = {
     "strategy":     ["/run/secrets/pg_strategy_dsn", "/run/secrets/pg_dsn"],
     "marketdata":   ["/run/secrets/pg_marketdata_dsn"],
     "accounting":   ["/run/secrets/accounting_dsn"],
+    "accounting_manager": ["/run/secrets/accounting_manager_dsn"],
 }
 
 _KIND_ENV_FILES: dict[str, list[str]] = {
@@ -71,6 +73,7 @@ _KIND_ENV_FILES: dict[str, list[str]] = {
     "strategy":     ["POSTGRES_DSN_FILE"],
     "marketdata":   ["PG_MARKETDATA_DSN_FILE"],
     "accounting":   ["ACCOUNTING_DSN_FILE"],
+    "accounting_manager": ["ACCOUNTING_MANAGER_DSN_FILE"],
 }
 
 _KIND_ENVS: dict[str, list[str]] = {
@@ -78,6 +81,7 @@ _KIND_ENVS: dict[str, list[str]] = {
     "strategy":     ["POSTGRES_DSN"],
     "marketdata":   ["PG_MARKETDATA_DSN", "POSTGRES_DSN"],
     "accounting":   ["ACCOUNTING_DSN"],
+    "accounting_manager": ["ACCOUNTING_MANAGER_DSN"],
 }
 
 

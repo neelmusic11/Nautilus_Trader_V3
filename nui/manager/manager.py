@@ -471,7 +471,7 @@ async def lifespan(app: FastAPI):
         label="[PG-MD]",
     )
     _pg_accounting_conn = _init_pg_conn_from_kind(
-        kind="accounting",
+        kind="accounting_manager",
         label="[PG-ACCOUNTING]",
     )
     _start_background_threads()
@@ -951,6 +951,9 @@ app.include_router(_risk_router)
 # pool or the generic durable-command helper.
 from .routers.identity_repairs import router as _identity_repairs_router  # type: ignore
 app.include_router(_identity_repairs_router)
+
+from .routers.accounting import router as _accounting_router  # type: ignore
+app.include_router(_accounting_router)
 
 # A3.T1.7+ chunk 5 — diagnostics router owns 8 read-only endpoints:
 # /account-state, /adapter-config, /component-state, /component-health,

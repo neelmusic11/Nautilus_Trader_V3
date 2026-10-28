@@ -7,6 +7,84 @@ import pytest
 from nui.sdk import venue_binance
 
 
+def test_accounting_account_fingerprint_is_uid_bound_and_ignores_key_rotation():
+    first = venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, account_namespace="deployment-a",
+    )
+    assert len(first) == 64
+    assert "123456789" not in first
+    assert first == venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, account_namespace="deployment-b",
+    )
+    assert venue_binance.accounting_account_fingerprint(
+        account_uid=987654321, account_namespace="deployment-a",
+    ) != first
+    with pytest.raises(ValueError, match="account_uid"):
+        venue_binance.accounting_account_fingerprint(account_uid=0)
+
+
+def test_v1_account_fingerprint_upgrade_is_uid_bound_across_key_rotation():
+    first = venue_binance.accounting_account_fingerprint_v1(
+        account_uid=123456789, account_namespace="deployment-a",
+    )
+    assert first == venue_binance.accounting_account_fingerprint_v1(
+        account_uid=123456789, account_namespace="deployment-b",
+    )
+    assert first != venue_binance.accounting_account_fingerprint_v1(
+        account_uid=987654321, account_namespace="deployment-a",
+    )
+
+
+def test_accounting_account_fingerprint_binds_resolved_binance_environment():
+    demo = venue_binance.AccountingBinanceRuntime(
+        mode="demo",
+        futures_base_url=venue_binance.DEMO_BASE_URL,
+        spot_base_url=venue_binance.DEMO_SPOT_BASE_URL,
+    )
+    live = venue_binance.AccountingBinanceRuntime(
+        mode="live",
+        futures_base_url=venue_binance.LIVE_BASE_URL,
+        spot_base_url=venue_binance.LIVE_SPOT_BASE_URL,
+    )
+
+    demo_fingerprint = venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, runtime=demo,
+    )
+
+    assert demo_fingerprint != venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, runtime=live,
+    )
+    assert venue_binance.accounting_binance_environment_identity(demo) == "demo"
+    assert venue_binance.accounting_binance_environment_identity(live) == "live"
+
+
+def test_custom_binance_environment_identity_normalizes_equivalent_urls():
+    first = venue_binance.AccountingBinanceRuntime(
+        mode="live",
+        futures_base_url="HTTPS://Gateway.Example:443/binance/fapi/",
+        spot_base_url="https://GATEWAY.example/binance/spot///",
+    )
+    second = venue_binance.AccountingBinanceRuntime(
+        mode="live",
+        futures_base_url="https://gateway.example/binance/fapi",
+        spot_base_url="https://gateway.example:443/binance/spot",
+    )
+
+    assert (
+        venue_binance.accounting_binance_environment_identity(first)
+        == venue_binance.accounting_binance_environment_identity(second)
+        == (
+            "custom:live:https://gateway.example/binance/fapi|"
+            "https://gateway.example/binance/spot"
+        )
+    )
+    assert venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, runtime=first,
+    ) == venue_binance.accounting_account_fingerprint(
+        account_uid=123456789, runtime=second,
+    )
+
+
 @pytest.fixture
 def futures_account_payload() -> dict:
     return {
@@ -217,6 +295,7 @@ def test_futures_observation_returns_none_on_timeout_or_rate_limit(monkeypatch, 
 @pytest.fixture
 def spot_account_payload() -> dict:
     return {
+        "uid": 123456789,
         "updateTime": 1_772_100_000_456,
         "balances": [
             {
@@ -249,6 +328,7 @@ def test_spot_observation_keeps_usdt_cash_separate_from_raw_inventory(
     )
 
     assert observation is not None
+    assert observation.account_uid == 123456789
     assert observation.source == "binance_api_v3_account"
     assert observation.asset == "USDT"
     assert observation.usdt_free == Decimal("10.0000000000000001")
@@ -274,6 +354,11 @@ def test_spot_observation_keeps_usdt_cash_separate_from_raw_inventory(
         {
             "updateTime": 123,
             "balances": [{"asset": "USDT", "free": "bad", "locked": "0"}],
+        },
+        {
+            "uid": 0,
+            "updateTime": 123,
+            "balances": [{"asset": "USDT", "free": "1", "locked": "0"}],
         },
         {"balances": [{"asset": "USDT", "free": "1", "locked": "0"}]},
     ],

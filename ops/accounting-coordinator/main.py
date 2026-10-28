@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psycopg2
 
+from nui.sdk.accounting_types import SpotAccountObservation
 from nui.sdk.dsn import resolve_dsn
 from nui.sdk.settings import get_settings
 from nui.sdk.venue_binance import (
@@ -79,6 +80,7 @@ class ObservationCoordinator:
         account_namespace: str,
         pool_key: str,
         fetch_account=fetch_futures_account_observation,
+        fetch_account_identity=fetch_spot_account_observation,
         fetch_income=fetch_futures_income_events,
         clock_ms=lambda: int(time.time() * 1000),
         income_overlap_ms: int = DEFAULT_INCOME_OVERLAP_MS,
@@ -90,6 +92,7 @@ class ObservationCoordinator:
         self.account_namespace = account_namespace
         self.pool_key = pool_key
         self.fetch_account = fetch_account
+        self.fetch_account_identity = fetch_account_identity
         self.fetch_income = fetch_income
         self.clock_ms = clock_ms
         self.income_overlap_ms = income_overlap_ms
@@ -131,10 +134,31 @@ class ObservationCoordinator:
                 pool_id, "STALE", "account observation unavailable"
             )
 
+        identity = self.fetch_account_identity()
+        if not isinstance(identity, SpotAccountObservation):
+            pool_id = (
+                self.repository.pool_id(self.pool_key)
+                if hasattr(self.repository, "pool_id") else None
+            )
+            return self._degraded(
+                pool_id, "STALE", "signed Binance account identity unavailable"
+            )
+        observed_at_ms = self.clock_ms()
+        identity_age_ms = observed_at_ms - identity.fetched_at_ms
+        if identity_age_ms < -1_000 or identity_age_ms > self.stale_after_ms:
+            pool_id = (
+                self.repository.pool_id(self.pool_key)
+                if hasattr(self.repository, "pool_id") else None
+            )
+            return self._degraded(
+                pool_id, "STALE", "signed Binance account identity stale"
+            )
+
         pool_id = self.repository.ensure_pool(
             pool_key=self.pool_key,
             account_namespace=self.account_namespace,
             observation=observation,
+            account_uid=identity.account_uid,
         )
         epoch = self.repository.active_epoch(pool_id)
         observed_epoch = epoch
@@ -156,7 +180,8 @@ class ObservationCoordinator:
             return self._degraded(
                 pool_id, "INELIGIBLE", "single-asset mode unproven", epoch_id
             )
-        if self.clock_ms() - observation.fetched_at_ms > self.stale_after_ms:
+        observation_age_ms = observed_at_ms - observation.fetched_at_ms
+        if observation_age_ms < -1_000 or observation_age_ms > self.stale_after_ms:
             self.repository.persist_account_snapshot(
                 pool_id, epoch_id, observation, freshness_state="STALE"
             )
@@ -171,7 +196,6 @@ class ObservationCoordinator:
             )
             if (
                 epoch is None
-                and self.ledger_mode == "shadow"
                 and isinstance(observed_epoch, ActiveEpoch)
                 and observed_epoch.state == "RECONSTRUCTING"
             ):
@@ -383,7 +407,6 @@ class SpotObservationCoordinator:
             active_epoch = epoch
         if (
             epoch is None
-            and self.ledger_mode == "shadow"
             and active_epoch is not None
             and active_epoch.state == "RECONSTRUCTING"
         ):
@@ -443,7 +466,7 @@ class SpotObservationCoordinator:
         })
         markets_by_symbol.update({
             market[0]: (market[0], market[1], market[2])
-            for market in self.repository.spot_symbol_candidates(pool_id)
+            for market in self.repository.spot_symbol_candidates(pool_id, epoch_id)
         })
         markets_by_symbol.update({
             market[0]: market for market in self.markets
@@ -595,6 +618,7 @@ class SpotObservationCoordinator:
         opening_costs = dict(epoch.spot_opening_costs)
         projection = SpotProjection(
             opening_assets=opening_assets, opening_costs=opening_costs,
+            unknown_basis_assets=epoch.spot_unknown_basis_assets,
         )
         sources = tuple(self.repository.load_spot_sources(epoch_id))
         before = tuple(self.repository.load_journal_events(epoch_id))
@@ -634,7 +658,7 @@ class SpotObservationCoordinator:
                 try:
                     projection.apply_trade(source)
                 except ValueError as exc:
-                    if baseline_usdt is None and _requires_spot_opening_evidence(exc):
+                    if _requires_spot_opening_evidence(exc):
                         opening_evidence_incomplete = True
                         break
                     raise
@@ -730,6 +754,7 @@ class SpotObservationCoordinator:
             result.blocked or not universe_coverage_complete
             or valuation_evidence_incomplete
         )
+        authorization_blocked = blocked or bool(epoch.spot_unknown_basis_assets)
         status = "BROKEN" if blocked else result.status
         self.repository.record_reconciliation(
             epoch_id=epoch_id, currency="USDT", asset="USDT",
@@ -739,14 +764,16 @@ class SpotObservationCoordinator:
                 observation.fetched_at_ms / 1000, tz=timezone.utc
             ), evidence_watermark=rebuilt.content_hash, status=status,
             entry_authorization_enabled=(
-                self.ledger_mode == "active" and not blocked
+                self.ledger_mode == "active" and not authorization_blocked
                 and epoch.state == "ACTIVE"
             ), projection_verified=projection_verified,
         )
         self.repository.mark_pool_state(
-            pool_id, "INELIGIBLE" if blocked else "ELIGIBLE",
+            pool_id, "INELIGIBLE" if authorization_blocked else "ELIGIBLE",
             (
-                None if not blocked
+                "Spot opening cost basis unknown"
+                if epoch.spot_unknown_basis_assets
+                else None if not blocked
                 else "Spot valuation evidence incomplete"
                 if valuation_evidence_incomplete
                 else "Spot universe coverage incomplete"
@@ -796,9 +823,8 @@ class ReconnectingCoordinatorRuntime:
         connection = self.connection_factory()
         self.connection = connection
         try:
-            self.repository = self.repository_factory(
-                connection, revision=self.revision
-            )
+            repository_kwargs = {"revision": self.revision}
+            self.repository = self.repository_factory(connection, **repository_kwargs)
             coordinator_kwargs = dict(
                 repository=self.repository,
                 account_namespace=self.account_namespace,

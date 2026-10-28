@@ -313,11 +313,10 @@ services:
       - telegram_chat_id
       - trading_ops_dsn
       - identity_repair_manager_dsn
-      - source: accounting_manager_dsn
-        target: accounting_dsn
-      - source: binance_demo_api_key
+      - accounting_manager_dsn
+      - source: accounting_binance_api_key
         target: binance_api_key
-      - source: binance_demo_api_secret
+      - source: accounting_binance_api_secret
         target: binance_api_secret
     environment:
       NAUTILUS_UI_PORT:          "8095"
@@ -330,7 +329,7 @@ services:
       TELEGRAM_CHAT_ID_FILE:     /run/secrets/telegram_chat_id
       TRADING_OPS_DSN_FILE:      /run/secrets/trading_ops_dsn
       IDENTITY_REPAIR_MANAGER_DSN_FILE: /run/secrets/identity_repair_manager_dsn
-      ACCOUNTING_DSN_FILE:       /run/secrets/accounting_dsn
+      ACCOUNTING_MANAGER_DSN_FILE: /run/secrets/accounting_manager_dsn
       NAUTILUS_UI_UPNL_STREAM_ENABLED: "true"
       NAUTILUS_UI_UPNL_SSE_HZ:   "1"
       REDIS_HOST:                nt-v3-redis
@@ -340,6 +339,10 @@ services:
       ORDER_RECONCILE_CANCEL_ENABLED: "true"
       ORDER_RECONCILE_INTERVAL_SECS: "300"
       ACCOUNTING_MODE:           "${ACCOUNTING_MODE:-off}"
+      ACCOUNTING_BINANCE_MODE:   "${ACCOUNTING_BINANCE_MODE:-demo}"
+      STRATEGY_MODE:              "${ACCOUNTING_BINANCE_MODE:-demo}"
+      BINANCE_FAPI_BASE_URL:      "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
+      BINANCE_SPOT_BASE_URL:      "${ACCOUNTING_BINANCE_SPOT_BASE_URL:-https://demo-api.binance.com}"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8095/api/v1/healthz"]
       interval: 30s
@@ -401,8 +404,10 @@ services:
       ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
       ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
       ACCOUNTING_POOL_KEY:          "${ACCOUNTING_POOL_KEY:-binance-futures-usdt}"
+      ACCOUNTING_BINANCE_MODE:      "${ACCOUNTING_BINANCE_MODE:-demo}"
       STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
       BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
+      BINANCE_SPOT_BASE_URL:        "${ACCOUNTING_BINANCE_SPOT_BASE_URL:-https://demo-api.binance.com}"
       NTV3_BUILD_REVISION:          "${NTV3_BUILD_COMMIT:-unknown}"
       LOG_LEVEL:                    "${LOG_LEVEL:-INFO}"
     healthcheck:
@@ -452,7 +457,9 @@ services:
       ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
       ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
       ACCOUNTING_POOL_KEY:          "${ACCOUNTING_SPOT_POOL_KEY:-binance-spot-usdt}"
+      ACCOUNTING_BINANCE_MODE:      "${ACCOUNTING_BINANCE_MODE:-demo}"
       STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
+      BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
       BINANCE_SPOT_BASE_URL:        "${ACCOUNTING_BINANCE_SPOT_BASE_URL:-https://demo-api.binance.com}"
       NTV3_BUILD_REVISION:          "${NTV3_BUILD_COMMIT:-unknown}"
       LOG_LEVEL:                    "${LOG_LEVEL:-INFO}"

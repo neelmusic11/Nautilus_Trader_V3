@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from decimal import Decimal
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -96,8 +97,10 @@ def test_security_definer_functions_and_explicit_revokes_are_least_privilege() -
         "record_account_reconciliation_run",
         "create_accounting_reset_preview",
         "consume_accounting_reset_preview",
-        "finish_accounting_reset_preview",
-        "record_accounting_daily_baseline",
+                "finish_accounting_reset_preview",
+                "read_accounting_manager_account_model",
+                "read_accounting_manager_health",
+                "record_accounting_daily_baseline",
         "set_accounting_metadata",
     ):
         assert re.search(
@@ -118,6 +121,48 @@ def test_security_definer_functions_and_explicit_revokes_are_least_privilege() -
     assert "protect_accounting_metadata" in compact
     assert "strategy_id = '__system__'" in compact
     assert "like 'accounting.%'" in compact
+
+
+def test_uid_identity_upgrade_repairs_manager_membership_and_protects_legacy_rebind() -> None:
+    compact = _compact(_migration())
+    upgrade = compact.split("def upgrade()", 1)[1].split("def downgrade()", 1)[0]
+    downgrade = compact.split("def downgrade()", 1)[1]
+    assert "revoke accounting_reader from accounting_manager" in upgrade
+    assert "revoke accounting_reader from accounting_manager" in downgrade
+    assert re.search(
+        r"create or replace function public\.rebind_empty_accounting_pool_identity\(.*?"
+        r"security definer set search_path = pg_catalog, public, pg_temp",
+        upgrade,
+    )
+    for evidence in (
+        "accounting_epochs", "venue_account_snapshots", "venue_account_events",
+        "accounting_ingestion_watermarks", "accounting_journal_events",
+        "account_reconciliation_runs", "accounting_daily_baselines",
+    ):
+        assert evidence in upgrade
+    assert "operator migration required" in upgrade
+    assert "grant execute on function public.rebind_empty_accounting_pool_identity" in upgrade
+    assert "to accounting_ingest" in upgrade
+
+
+def test_v1_uid_rebind_retires_unbound_reconstruction_only() -> None:
+    upgrade = _compact(_migration())
+    function = re.search(
+        r"create or replace function public\.rebind_unbound_accounting_pool_identity\(.*?"
+        r"\$function\$;",
+        upgrade,
+        re.DOTALL,
+    )
+    assert function is not None
+    body = function.group(0)
+    assert "nt-v3:binance-account:v1:binance:" in body
+    assert "baseline_snapshot_id is not null" in body
+    assert "entry_authorization_enabled" in body
+    assert "state = 'closed'" in body
+    assert "'reconstructing', true" in body
+    assert "explicit environment-bound reset required" in body
+    assert "security definer" in body
+    assert "set search_path = pg_catalog, public, pg_temp" in body
 
 
 def test_spot_reconstruction_bootstrap_is_fixed_null_and_coordinator_only() -> None:
@@ -162,9 +207,12 @@ def test_role_separation_workflow_carries_phase2_membership_and_named_reads() ->
 def test_downgrade_refuses_financial_evidence_and_is_empty_fixture_only() -> None:
     compact = _compact(_migration())
     assert "refusing downgrade 012: accounting journal evidence exists" in compact
+    assert "refusing downgrade 012: accounting pool identity exists" in compact
     for table in TABLES:
         assert f"exists (select 1 from public.{table} limit 1)" in compact
+    assert "exists (select 1 from public.accounting_pools limit 1)" in compact
     assert "strategy_id = '__system__' and key like 'accounting.%'" in compact
+    assert "populated accounting downgrade is unsupported" in compact
     assert "preserve the schema and use forward operational rollback" in compact
 
 
@@ -353,6 +401,365 @@ def _posting(scope: str, key: str, component: str, amount: str, currency="USDT",
     }
 
 
+def test_live_uid_rebind_is_limited_to_empty_reconstructing_legacy_pool(
+    accounting_journal_pg,
+) -> None:
+    _, conn = accounting_journal_pg
+    legacy = hashlib.sha256(b"legacy-account").hexdigest()
+    evidence_legacy = hashlib.sha256(b"legacy-evidence").hexdigest()
+    uid_fingerprint = hashlib.sha256(
+        b"nt-v3:binance-account:v1:BINANCE:123456789"
+    ).hexdigest()
+    other_uid_fingerprint = hashlib.sha256(
+        b"nt-v3:binance-account:v1:BINANCE:987654321"
+    ).hexdigest()
+    with conn.cursor() as cur:
+        cur.execute("BEGIN")
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "eligibility_state) VALUES "
+            "('empty-legacy','BINANCE',%s,'FUTURES','USDT','SINGLE_ASSET',"
+            "'RECONSTRUCTING') RETURNING id",
+            (legacy,),
+        )
+        empty_pool_id = cur.fetchone()[0]
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.rebind_empty_accounting_pool_identity(%s,%s,%s)",
+            ("empty-legacy", "legacy-account", uid_fingerprint),
+        )
+        assert cur.fetchone() == (True,)
+        cur.execute(
+            "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
+            (empty_pool_id,),
+        )
+        assert cur.fetchone() == (uid_fingerprint,)
+        cur.execute("SAVEPOINT immutable_identity")
+        with pytest.raises(Exception, match="permission denied|accounting pool identity is immutable"):
+            cur.execute(
+                "UPDATE accounting_pools SET account_fingerprint=%s WHERE id=%s",
+                (other_uid_fingerprint, empty_pool_id),
+            )
+        cur.execute("ROLLBACK TO SAVEPOINT immutable_identity")
+        cur.execute("RESET ROLE")
+
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "eligibility_state) VALUES "
+            "('legacy-with-evidence','BINANCE',%s,'FUTURES','USDT','SINGLE_ASSET',"
+            "'RECONSTRUCTING') RETURNING id",
+            (evidence_legacy,),
+        )
+        evidence_pool_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_epochs "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+            "'2026-10-22 19:11:53+00','schema-test','evidence guard')",
+            (evidence_pool_id,),
+        )
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute("SAVEPOINT evidence_guard")
+        with pytest.raises(Exception, match="operator migration required"):
+            cur.execute(
+                "SELECT public.rebind_empty_accounting_pool_identity(%s,%s,%s)",
+                ("legacy-with-evidence", "legacy-evidence", uid_fingerprint),
+            )
+        cur.execute("ROLLBACK TO SAVEPOINT evidence_guard")
+        cur.execute(
+            "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
+            (evidence_pool_id,),
+        )
+        assert cur.fetchone() == (evidence_legacy,)
+        cur.execute("ROLLBACK")
+
+
+def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
+    accounting_journal_pg,
+) -> None:
+    from tests.accounting import test_observation_coordinator as coordinator_tests
+
+    _, conn = accounting_journal_pg
+    account_uid = 123456789
+    legacy_v1 = hashlib.sha256(
+        f"nt-v3:binance-account:v1:BINANCE:{account_uid}".encode()
+    ).hexdigest()
+    environment_v2 = hashlib.sha256(
+        f"nt-v3:venue-account:v2:BINANCE:demo:{account_uid}".encode()
+    ).hexdigest()
+    with conn.cursor() as cur:
+        cur.execute("BEGIN")
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "position_mode,eligibility_state) VALUES "
+            "('v1-raw-reconstruction','BINANCE',%s,'FUTURES','USDT',"
+            "'SINGLE_ASSET','HEDGE','RECONSTRUCTING') RETURNING id",
+            (legacy_v1,),
+        )
+        pool_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_epochs "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "'approved current-era reconstruction') RETURNING id",
+            (pool_id,),
+        )
+        old_epoch = cur.fetchone()[0]
+        snapshot_id = _snapshot(
+            cur, pool_id, old_epoch, "v1-raw-snapshot", wallet="10",
+        )
+        event_id = _venue_event(
+            cur, pool_id, old_epoch, "v1-raw-income", "DEPOSIT", "1",
+        )
+        cur.execute(
+            "INSERT INTO accounting_ingestion_watermarks "
+            "(pool_id,source_endpoint,cursor_event_time,overlap_boundary,"
+            "last_successful_fetch,coordinator_revision) VALUES "
+            "(%s,'binance_fapi_v1_income','2026-10-28 00:00:00+00',"
+            "'2026-10-27 23:59:00+00',clock_timestamp(),'v1-unbound')",
+            (pool_id,),
+        )
+
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
+            ("v1-raw-reconstruction", account_uid, environment_v2),
+        )
+        assert cur.fetchone() == (True,)
+        cur.execute("RESET ROLE")
+
+        cur.execute(
+            "SELECT account_fingerprint,eligibility_state,ineligibility_reason "
+            "FROM accounting_pools WHERE id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchone() == (
+            environment_v2,
+            "RECONSTRUCTING",
+            "environment identity upgraded; explicit environment-bound reset required",
+        )
+        cur.execute(
+            "SELECT id,state,cutoff_at,reason FROM accounting_epochs "
+            "WHERE pool_id=%s ORDER BY created_at,id",
+            (pool_id,),
+        )
+        epochs = cur.fetchall()
+        assert epochs[0][0:2] == (old_epoch, "CLOSED")
+        assert epochs[1][1] == "RECONSTRUCTING"
+        assert epochs[1][2] > epochs[0][2]
+        assert epochs[1][3] == (
+            "environment identity upgraded; explicit environment-bound reset required"
+        )
+        rebound_epoch = coordinator_tests.repository.AccountingRepository(
+            conn, revision="environment-v2", account_fingerprint=environment_v2,
+        ).reconstructing_epoch(str(pool_id), pool_kind="FUTURES")
+        assert rebound_epoch is not None
+        assert rebound_epoch.id == str(epochs[1][0])
+        assert rebound_epoch.baseline_wallet is None
+        cur.execute(
+            "SELECT (SELECT epoch_id FROM venue_account_snapshots WHERE id=%s),"
+            "(SELECT epoch_id FROM venue_account_events WHERE id=%s),"
+            "(SELECT count(*) FROM accounting_ingestion_watermarks WHERE pool_id=%s)",
+            (snapshot_id, event_id, pool_id),
+        )
+        assert cur.fetchone() == (old_epoch, old_epoch, 0)
+        cur.execute("ROLLBACK")
+
+
+def test_live_v1_uid_rebind_rejects_active_baseline_authority(
+    accounting_journal_pg,
+) -> None:
+    _, conn = accounting_journal_pg
+    account_uid = 987654321
+    legacy_v1 = hashlib.sha256(
+        f"nt-v3:binance-account:v1:BINANCE:{account_uid}".encode()
+    ).hexdigest()
+    environment_v2 = hashlib.sha256(
+        f"nt-v3:venue-account:v2:BINANCE:demo:{account_uid}".encode()
+    ).hexdigest()
+    with conn.cursor() as cur:
+        cur.execute("BEGIN")
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "position_mode,eligibility_state) VALUES "
+            "('v1-active-authority','BINANCE',%s,'FUTURES','USDT',"
+            "'SINGLE_ASSET','HEDGE','ELIGIBLE') RETURNING id",
+            (legacy_v1,),
+        )
+        pool_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_epochs "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "VALUES (%s,'RECONSTRUCTING',FALSE,'EXPLICIT_BINANCE_RESET',"
+            "'2026-10-28 00:00:00+00','operator','signed reset') RETURNING id",
+            (pool_id,),
+        )
+        epoch_id = cur.fetchone()[0]
+        snapshot_id = _snapshot(
+            cur, pool_id, epoch_id, "v1-active-baseline", wallet="10",
+        )
+        cur.execute(
+            "UPDATE accounting_epochs SET state='ACTIVE',baseline_wallet=10,"
+            "baseline_snapshot_id=%s,baseline_source_hash='snapshot-v1-active-baseline',"
+            "tie_out_evidence='{}'::jsonb,activated_at=clock_timestamp() WHERE id=%s",
+            (snapshot_id, epoch_id),
+        )
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute("SAVEPOINT active_authority")
+        with pytest.raises(Exception, match="operator reset/migration required"):
+            cur.execute(
+                "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
+                ("v1-active-authority", account_uid, environment_v2),
+            )
+        cur.execute("ROLLBACK TO SAVEPOINT active_authority")
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchone() == (legacy_v1,)
+        cur.execute(
+            "SELECT state,baseline_snapshot_id FROM accounting_epochs WHERE id=%s",
+            (epoch_id,),
+        )
+        assert cur.fetchone() == ("ACTIVE", snapshot_id)
+        cur.execute("ROLLBACK")
+
+
+def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
+    accounting_journal_pg,
+) -> None:
+    name, conn = accounting_journal_pg
+    account_uid = 51515151
+    environment_v2 = hashlib.sha256(
+        f"nt-v3:venue-account:v2:BINANCE:demo:{account_uid}".encode()
+    ).hexdigest()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "position_mode,eligibility_state) VALUES "
+            "('fresh-env-v2-downgrade-guard','BINANCE',%s,'FUTURES','USDT',"
+            "'SINGLE_ASSET','HEDGE','RECONSTRUCTING') RETURNING id",
+            (environment_v2,),
+        )
+        pool_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_epochs "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "'approved current-era reconstruction') RETURNING id",
+            (pool_id,),
+        )
+        epoch_id = cur.fetchone()[0]
+        snapshot_id = _snapshot(
+            cur, pool_id, epoch_id, "fresh-env-v2-before-journal",
+        )
+        cur.execute(
+            "SELECT state,cutoff_at,closed_at,reason FROM accounting_epochs WHERE id=%s",
+            (epoch_id,),
+        )
+        epoch_before = cur.fetchone()
+
+    refused = _manager_alembic(name, "downgrade 011_accounting_observation")
+    assert refused.returncode != 0
+    assert "accounting pool identity exists" in refused.stdout + refused.stderr
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT version_num FROM alembic_version")
+        assert cur.fetchone() == ("012_accounting_journal",)
+        cur.execute(
+            "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchone() == (environment_v2,)
+        cur.execute(
+            "SELECT state,cutoff_at,closed_at,reason FROM accounting_epochs WHERE id=%s",
+            (epoch_id,),
+        )
+        assert cur.fetchone() == epoch_before
+        cur.execute(
+            "SELECT raw_payload_hash FROM venue_account_snapshots WHERE id=%s",
+            (snapshot_id,),
+        )
+        assert cur.fetchone() == ("snapshot-fresh-env-v2-before-journal",)
+
+
+def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
+    accounting_journal_pg,
+) -> None:
+    name, conn = accounting_journal_pg
+    account_uid = 42424242
+    legacy_v1 = hashlib.sha256(
+        f"nt-v3:binance-account:v1:BINANCE:{account_uid}".encode()
+    ).hexdigest()
+    environment_v2 = hashlib.sha256(
+        f"nt-v3:venue-account:v2:BINANCE:demo:{account_uid}".encode()
+    ).hexdigest()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO accounting_pools "
+            "(pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,"
+            "position_mode,eligibility_state) VALUES "
+            "('v1-downgrade-guard','BINANCE',%s,'FUTURES','USDT',"
+            "'SINGLE_ASSET','HEDGE','RECONSTRUCTING') RETURNING id",
+            (legacy_v1,),
+        )
+        pool_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO accounting_epochs "
+            "(pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,actor,reason) "
+            "VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',"
+            "'2026-10-22 19:11:53+00','accounting-coordinator',"
+            "'approved current-era reconstruction')",
+            (pool_id,),
+        )
+        cur.execute("SET ROLE accounting_coordinator")
+        cur.execute(
+            "SELECT public.rebind_unbound_accounting_pool_identity(%s,%s,%s)",
+            ("v1-downgrade-guard", account_uid, environment_v2),
+        )
+        assert cur.fetchone() == (True,)
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT id,state,cutoff_at,closed_at,reason FROM accounting_epochs "
+            "WHERE pool_id=%s ORDER BY created_at,id",
+            (pool_id,),
+        )
+        epochs_before = cur.fetchall()
+
+    refused = _manager_alembic(name, "downgrade 011_accounting_observation")
+    assert refused.returncode != 0
+    assert "accounting pool identity exists" in refused.stdout + refused.stderr
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT version_num FROM alembic_version")
+        assert cur.fetchone() == ("012_accounting_journal",)
+        cur.execute(
+            "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchone() == (environment_v2,)
+        cur.execute(
+            "SELECT id,state,cutoff_at,closed_at,reason FROM accounting_epochs "
+            "WHERE pool_id=%s ORDER BY created_at,id",
+            (pool_id,),
+        )
+        assert cur.fetchall() == epochs_before
+        cur.execute(
+            "SELECT pg_catalog.to_regprocedure("
+            "'public.rebind_unbound_accounting_pool_identity(text,bigint,text)') "
+            "IS NOT NULL"
+        )
+        assert cur.fetchone() == (True,)
+
+
 def test_live_hostile_default_acls_are_scrubbed_and_membership_fails_closed() -> None:
     _require_docker_and_image()
     _require_manager_image()
@@ -430,7 +837,9 @@ def test_live_hostile_default_acls_are_scrubbed_and_membership_fails_closed() ->
             "'append_accounting_journal_event','record_account_reconciliation_run',"
             "'create_accounting_reset_preview','consume_accounting_reset_preview',"
             "'finish_accounting_reset_preview','record_accounting_daily_baseline',"
-            "'set_accounting_metadata']) "
+            "'set_accounting_metadata','read_accounting_spot_universe_coverage',"
+            "'rebind_empty_accounting_pool_identity',"
+            "'rebind_unbound_accounting_pool_identity']) "
             "AND acl.grantee='hostile_accounting_acl'::regrole; "
             "SELECT pg_has_role('hostile_accounting_acl','accounting_ingest','MEMBER'); "
             "SELECT bool_or(has_table_privilege('hostile_accounting_acl',"
@@ -439,10 +848,13 @@ def test_live_hostile_default_acls_are_scrubbed_and_membership_fails_closed() ->
             "('account_reconciliation_runs'),('accounting_daily_baselines')) tables(table_name); "
             "SELECT has_function_privilege('hostile_accounting_acl',"
             "'public.append_accounting_journal_event(uuid,bigint,text,text,text,numeric,"
-            "text,uuid,timestamp with time zone,jsonb)','EXECUTE');",
+            "text,uuid,timestamp with time zone,jsonb)','EXECUTE'); "
+            "SELECT has_function_privilege('hostile_accounting_acl',"
+            "'public.rebind_empty_accounting_pool_identity(text,text,text)',"
+            "'EXECUTE');",
         )
         assert catalog.returncode == 0, catalog.stderr
-        assert catalog.stdout.strip().splitlines() == ["0", "0", "f", "f", "f"]
+        assert catalog.stdout.strip().splitlines() == ["0", "0", "f", "f", "f", "f"]
     finally:
         _docker("rm", "-f", "-v", name)
 
@@ -550,46 +962,46 @@ def test_live_reset_preview_state_machine_binds_single_use_cas(accounting_journa
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-hash','source-hash','operator-a','token-hash',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
             (pool_id,),
         )
         preview_id = cur.fetchone()[0]
-        cur.execute("RESET ROLE")
-        cur.execute("SET ROLE accounting_coordinator")
         for operator, token in (("operator-b", "token-hash"), ("operator-a", "wrong-token")):
             cur.execute(
                 "SELECT public.consume_accounting_reset_preview("
-                "%s,'payload-hash','source-hash',%s,%s)",
+                "%s,'payload-hash','source-hash',%s,%s,'{}'::jsonb)",
                 (preview_id, operator, token),
             )
             assert cur.fetchone()[0] is False
         cur.execute(
             "SELECT public.consume_accounting_reset_preview("
-            "%s,'payload-hash','source-hash','operator-a','token-hash')",
+            "%s,'payload-hash','source-hash','operator-a','token-hash','{}'::jsonb)",
             (preview_id,),
         )
         assert cur.fetchone()[0] is True
+        cur.execute("RESET ROLE")
         cur.execute(
             "SELECT lifecycle_state, consumed_at IS NOT NULL "
             "FROM account_reconciliation_runs WHERE id=%s",
             (preview_id,),
         )
         assert cur.fetchone() == ("EXECUTING", True)
+        cur.execute("SET ROLE accounting_manager")
         cur.execute(
             "SELECT public.consume_accounting_reset_preview("
-            "%s,'payload-hash','source-hash','operator-a','token-hash')",
+            "%s,'payload-hash','source-hash','operator-a','token-hash','{}'::jsonb)",
             (preview_id,),
         )
         assert cur.fetchone()[0] is False
         cur.execute(
             "SELECT public.finish_accounting_reset_preview("
-            "%s,'operator-a','token-hash','FAILED')",
+            "%s,'operator-a','token-hash','FAILED','test failure','{}'::jsonb)",
             (preview_id,),
         )
         assert cur.fetchone()[0] is True
         cur.execute(
             "SELECT public.finish_accounting_reset_preview("
-            "%s,'operator-a','token-hash','SUCCEEDED')",
+            "%s,'operator-a','token-hash','FAILED','again','{}'::jsonb)",
             (preview_id,),
         )
         assert cur.fetchone()[0] is False
@@ -603,6 +1015,291 @@ def test_live_reset_preview_state_machine_binds_single_use_cas(accounting_journa
         assert cur.fetchone() == (
             "FAILED", "payload-hash", "source-hash", "operator-a", "token-hash", True,
         )
+
+
+def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_journal_pg) -> None:
+    _, conn = accounting_journal_pg
+    source_hash = "a" * 64
+    token_hash = "b" * 64
+    payload_hash = "c" * 64
+    with conn.cursor() as cur:
+        pool_id, old_epoch = _pool_epoch(cur, "activation-futures")
+        cur.execute("SET ROLE accounting_manager")
+        cur.execute(
+            "SELECT public.create_accounting_reset_preview("
+            "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            (pool_id, payload_hash, source_hash, token_hash),
+        )
+        preview_id = cur.fetchone()[0]
+        cur.execute(
+            "SELECT public.consume_accounting_reset_preview("
+            "%s,%s,%s,'operator-a',%s,'{}'::jsonb)",
+            (preview_id, payload_hash, source_hash, token_hash),
+        )
+        assert cur.fetchone()[0] is True
+        cur.execute(
+            "SELECT public.activate_accounting_reset("
+            "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
+            "'single_asset','hedge',321.123456789012345678,'USDT',"
+            "NULL,NULL,'[]'::jsonb,'[]'::jsonb,'null'::jsonb,"
+            "%s::jsonb,'{}'::jsonb)",
+            (
+                preview_id, token_hash, source_hash, "acct-activation-futures",
+                json.dumps({
+                    "credential_fingerprint": "acct-activation-futures",
+                    "venue": "BINANCE", "account_uid": 111,
+                    "binance_environment": "demo",
+                    "account_evidence": {
+                        "wallet_balance": "321.123456789012345678",
+                        "raw_payload_hash": "1" * 64,
+                    },
+                    "signed_balances": [], "symbol_universe": None,
+                    "flat": True, "orderless": True,
+                }),
+            ),
+        )
+        result = cur.fetchone()[0]
+        assert result["preview_id"] == str(preview_id)
+        assert result["state"] == "ACTIVE"
+        new_epoch = result["epoch_id"]
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT id::text,state,baseline_wallet::text,baseline_source_hash,"
+            "tie_out_evidence->>'difference',activated_at IS NOT NULL,"
+            "tie_out_evidence->>'binance_environment' "
+            "FROM accounting_epochs WHERE pool_id=%s ORDER BY created_at",
+            (pool_id,),
+        )
+        epochs = cur.fetchall()
+        assert epochs[0][0:2] == (str(old_epoch), "CLOSED")
+        assert epochs[1] == (
+            new_epoch, "ACTIVE", "321.123456789012345678", source_hash, "0", True,
+            "demo",
+        )
+        cur.execute(
+            "SELECT event_type,event.amount::text,posting.account_scope,posting.account_key,"
+            "posting.amount::text FROM accounting_journal_events event "
+            "JOIN accounting_postings posting ON posting.journal_event_id=event.id "
+            "WHERE event.epoch_id=%s",
+            (new_epoch,),
+        )
+        assert cur.fetchone() == (
+            "OPENING_ALLOCATION", "321.123456789012345678", "HOUSE",
+            "HOUSE/UNATTRIBUTED", "321.123456789012345678",
+        )
+        cur.execute(
+            "SELECT lifecycle_state FROM account_reconciliation_runs WHERE id=%s",
+            (preview_id,),
+        )
+        assert cur.fetchone()[0] == "SUCCEEDED"
+        cur.execute(
+            "SELECT status,entry_authorization_enabled,difference::text "
+            "FROM account_reconciliation_runs WHERE epoch_id=%s",
+            (new_epoch,),
+        )
+        assert cur.fetchone() == ("HEALTHY", False, "0.000000000000000000")
+        cur.execute(
+            "SELECT action FROM nui_audit_log WHERE action LIKE 'accounting_reset_%' ORDER BY id"
+        )
+        assert [row[0] for row in cur.fetchall()] == [
+            "accounting_reset_previewed", "accounting_reset_attempt",
+            "accounting_reset_succeeded",
+        ]
+
+
+def test_live_manager_reads_only_durable_complete_spot_universe_coverage(
+    accounting_journal_pg,
+) -> None:
+    _, conn = accounting_journal_pg
+    with conn.cursor() as cur:
+        pool_id, _ = _pool_epoch(cur, "spot-coverage", kind="SPOT")
+        for symbol, covered_through in (
+            ("BTCUSDT", "2026-10-28 00:00:00+00"),
+            ("ETHUSDT", "2026-10-28 00:01:00+00"),
+        ):
+            cur.execute(
+                "INSERT INTO accounting_ingestion_watermarks "
+                "(pool_id,source_endpoint,cursor_event_time,overlap_boundary,"
+                "last_successful_fetch,coordinator_revision) "
+                "VALUES (%s,%s,%s,%s,clock_timestamp(),'coverage-test')",
+                (
+                    pool_id, f"binance_spot:trades:{symbol}", covered_through,
+                    "2026-10-27 00:00:00+00",
+                ),
+            )
+        cur.execute("SET ROLE accounting_manager")
+        cur.execute(
+            "SELECT public.read_accounting_spot_universe_coverage(%s,%s::jsonb)",
+            (pool_id, json.dumps(["BTCUSDT", "ETHUSDT"])),
+        )
+        assert cur.fetchone()[0].isoformat() == "2026-10-28T00:00:00+00:00"
+        cur.execute(
+            "SELECT public.read_accounting_spot_universe_coverage(%s,%s::jsonb)",
+            (pool_id, json.dumps(["BTCUSDT", "NEWUSDT"])),
+        )
+        assert cur.fetchone()[0] is None
+        with pytest.raises(Exception):
+            cur.execute(
+                "SELECT cursor_event_time FROM accounting_ingestion_watermarks "
+                "WHERE pool_id=%s",
+                (pool_id,),
+            )
+        cur.execute("RESET ROLE")
+
+
+def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_basis(
+    accounting_journal_pg,
+) -> None:
+    from tests.accounting import test_observation_coordinator as coordinator_tests
+
+    _, conn = accounting_journal_pg
+    source_hash = "d" * 64
+    credential = "acct-activation-spot"
+    signed_balances = [
+        {"asset": "USDT", "free": "99.5", "locked": "0.5", "total": "100.0"},
+        {"asset": "BTC", "free": "0.01", "locked": "0.002", "total": "0.012"},
+        {"asset": "ETH", "free": "0", "locked": "0", "total": "0"},
+    ]
+    inventory = [{"asset": "BTC", "amount": "0.012"}]
+    universe = {
+        "complete": True,
+        "endpoint": "/api/v3/exchangeInfo",
+        "markets": [
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT", "status": "TRADING"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT", "status": "TRADING"},
+        ],
+        "provenance_hash": "e" * 64,
+        "coverage_required_through": "2026-10-28T00:00:00+00:00",
+    }
+    source_payload = {
+        "credential_fingerprint": credential,
+        "venue": "BINANCE", "account_uid": 222,
+        "binance_environment": "demo",
+        "account_evidence": {
+            "signed_balances": signed_balances,
+            "raw_payload_hash": "2" * 64,
+        },
+        "signed_balances": signed_balances,
+        "symbol_universe": universe,
+        "flat": True,
+        "orderless": True,
+    }
+    with conn.cursor() as cur:
+        pool_id, _ = _pool_epoch(cur, "activation-spot", kind="SPOT")
+        cur.execute("SET ROLE accounting_manager")
+        cur.execute(
+            "SELECT public.create_accounting_reset_preview("
+            "%s,'payload-spot',%s,'operator-a','token-spot',"
+            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            (pool_id, source_hash),
+        )
+        preview_id = cur.fetchone()[0]
+        cur.execute(
+            "SELECT public.consume_accounting_reset_preview("
+            "%s,'payload-spot',%s,'operator-a','token-spot','{}'::jsonb)",
+            (preview_id, source_hash),
+        )
+        assert cur.fetchone()[0] is True
+        cur.execute(
+            "SELECT public.activate_accounting_reset("
+            "%s,'operator-a','token-spot',%s,%s,'2026-10-28T00:00:00+00',clock_timestamp(),"
+            "'cash',NULL,100.0,'USDT',99.5,0.5,%s::jsonb,%s::jsonb,%s::jsonb,"
+            "%s::jsonb,'{}'::jsonb)",
+            (
+                preview_id, source_hash, credential, json.dumps(inventory),
+                json.dumps(signed_balances), json.dumps(universe), json.dumps(source_payload),
+            ),
+        )
+        result = cur.fetchone()[0]
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT eligibility_state,ineligibility_reason FROM accounting_pools WHERE id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchone() == ("INELIGIBLE", "Spot opening cost basis unknown")
+
+    repo = coordinator_tests.repository.AccountingRepository(
+        conn, revision="test", account_fingerprint=credential,
+    )
+    loaded = repo.approved_active_epoch(str(pool_id), pool_kind="SPOT")
+    assert loaded is not None
+    assert loaded.id == result["epoch_id"]
+    assert loaded.spot_opening_assets == (("BTC", Decimal("0.012")),)
+    assert loaded.spot_opening_costs == ()
+    assert loaded.spot_unknown_basis_assets == ("BTC",)
+    assert loaded.spot_symbol_registry == (
+        ("BTCUSDT", "BTC", "USDT"), ("ETHUSDT", "ETH", "USDT"),
+    )
+    with pytest.raises(RuntimeError, match="signed Binance account UID"):
+        coordinator_tests.repository.AccountingRepository(
+            conn, revision="test", account_fingerprint="different-account",
+        ).approved_active_epoch(str(pool_id), pool_kind="SPOT")
+
+
+def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_change(
+    accounting_journal_pg,
+) -> None:
+    _, conn = accounting_journal_pg
+    source_hash = "9" * 64
+    credential = "acct-invalid-spot"
+    balances = [
+        {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
+        {"asset": "BTC", "free": "0.01", "locked": "0.002", "total": "0.013"},
+    ]
+    universe = {
+        "complete": True, "endpoint": "/api/v3/exchangeInfo",
+        "markets": [{
+            "symbol": "BTCUSDT", "base_asset": "BTC",
+            "quote_asset": "USDT", "status": "TRADING",
+        }],
+        "provenance_hash": "8" * 64,
+        "coverage_required_through": "2026-10-28T00:00:00+00:00",
+    }
+    payload = {
+        "credential_fingerprint": credential,
+        "venue": "BINANCE", "account_uid": 333,
+        "binance_environment": "demo",
+        "account_evidence": {
+            "signed_balances": balances,
+            "raw_payload_hash": "3" * 64,
+        },
+        "signed_balances": balances, "symbol_universe": universe,
+    }
+    with conn.cursor() as cur:
+        pool_id, old_epoch = _pool_epoch(cur, "invalid-spot", kind="SPOT")
+        cur.execute("SET ROLE accounting_manager")
+        cur.execute(
+            "SELECT public.create_accounting_reset_preview("
+            "%s,'payload-invalid',%s,'operator-a','token-invalid',"
+            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
+            (pool_id, source_hash),
+        )
+        preview_id = cur.fetchone()[0]
+        cur.execute(
+            "SELECT public.consume_accounting_reset_preview("
+            "%s,'payload-invalid',%s,'operator-a','token-invalid','{}'::jsonb)",
+            (preview_id, source_hash),
+        )
+        assert cur.fetchone()[0] is True
+        with pytest.raises(Exception, match="signed balances are invalid"):
+            cur.execute(
+                "SELECT public.activate_accounting_reset("
+                "%s,'operator-a','token-invalid',%s,%s,"
+                "'2026-10-28T00:00:00+00',clock_timestamp(),"
+                "'cash',NULL,100,'USDT',100,0,%s::jsonb,%s::jsonb,%s::jsonb,"
+                "%s::jsonb,'{}'::jsonb)",
+                (
+                    preview_id, source_hash, credential,
+                    json.dumps([{"asset": "BTC", "amount": "0.012"}]),
+                    json.dumps(balances), json.dumps(universe), json.dumps(payload),
+                ),
+            )
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT id,state,reconstruction_method FROM accounting_epochs WHERE pool_id=%s",
+            (pool_id,),
+        )
+        assert cur.fetchall() == [(old_epoch, "RECONSTRUCTING", "VENUE_INCOME_REPLAY")]
 
 
 def test_live_concurrent_source_replay_is_idempotent_and_event_time_immutable(accounting_journal_pg) -> None:
@@ -1005,13 +1702,13 @@ def test_live_reset_preview_expiry_is_finite_future_and_bounded(accounting_journ
                 cur.execute(
                     "SELECT public.create_accounting_reset_preview("
                     f"%s,'payload-{identity}','source-{identity}','operator-a',"
-                    f"'token-{identity}',{expiry})",
+                    f"'token-{identity}',{expiry},'{{}}'::jsonb)",
                     (pool_id,),
                 )
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-valid','source-valid','operator-a','token-valid',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
             (pool_id,),
         )
         preview_id = cur.fetchone()[0]
@@ -1206,7 +1903,7 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-hash','source-hash','operator-a','token-hash',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
             (futures_pool,),
         )
         preview_id = cur.fetchone()[0]
@@ -1309,6 +2006,23 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
                 (table, table, table),
             )
             assert cur.fetchone()[0] is False
+        for table in (
+            "accounting_pools", "accounting_epochs", "venue_account_snapshots",
+            "venue_account_events", "accounting_ingestion_watermarks",
+        ):
+            cur.execute(
+                "SELECT has_table_privilege('accounting_manager',%s,'SELECT')",
+                (table,),
+            )
+            assert cur.fetchone()[0] is False
+        cur.execute("SET ROLE accounting_manager")
+        with pytest.raises(Exception, match="permission denied"):
+            cur.execute("SELECT count(*) FROM public.accounting_pools")
+        cur.execute("SELECT * FROM public.read_accounting_manager_account_model()")
+        assert cur.fetchone() is not None
+        cur.execute("SELECT * FROM public.read_accounting_manager_health()")
+        assert cur.fetchone() is not None
+        cur.execute("RESET ROLE")
         cur.execute(
             "SELECT has_function_privilege('accounting_ingest',"
             "'public.append_accounting_journal_event(uuid,bigint,text,text,text,numeric,text,uuid,timestamp with time zone,jsonb)',"
@@ -1334,7 +2048,7 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         assert cur.fetchone()[0] is True
         cur.execute(
             "SELECT has_function_privilege('accounting_reset_intent',"
-            "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone)',"
+            "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone,jsonb)',"
             "'EXECUTE')"
         )
         assert cur.fetchone()[0] is True
@@ -1344,14 +2058,14 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         ):
             cur.execute(
                 "SELECT has_function_privilege(%s,"
-                "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone)',"
+                "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone,jsonb)',"
                 "'EXECUTE')",
                 (role,),
             )
             assert cur.fetchone()[0] is False
         cur.execute(
             "SELECT has_function_privilege('accounting_manager',"
-            "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone)',"
+            "'public.create_accounting_reset_preview(uuid,text,text,text,text,timestamp with time zone,jsonb)',"
             "'EXECUTE')"
         )
         assert cur.fetchone()[0] is True
@@ -1390,6 +2104,9 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
                 "create_accounting_reset_preview",
                 "consume_accounting_reset_preview",
                 "finish_accounting_reset_preview",
+                "read_accounting_spot_universe_coverage",
+                "read_accounting_manager_account_model",
+                "read_accounting_manager_health",
                 "record_accounting_daily_baseline",
                 "set_accounting_metadata",
             ],),
@@ -1407,7 +2124,9 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         cur.execute("DELETE FROM metadata WHERE strategy_id='__system__' AND key LIKE 'accounting.%'")
         cur.execute(
             "TRUNCATE accounting_postings, accounting_journal_events, "
-            "accounting_daily_baselines, account_reconciliation_runs CASCADE"
+            "accounting_daily_baselines, account_reconciliation_runs, "
+            "accounting_ingestion_watermarks, venue_account_events, "
+            "venue_account_snapshots, accounting_epochs, accounting_pools CASCADE"
         )
         cur.execute("SET session_replication_role = origin")
     downgraded = _manager_alembic(name, "downgrade 011_accounting_observation")

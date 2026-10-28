@@ -376,6 +376,7 @@ class SpotProjection:
     def __init__(
         self, *, opening_assets: Mapping[str, Decimal] | None = None,
         opening_costs: Mapping[str, Decimal] | None = None,
+        unknown_basis_assets: Iterable[str] = (),
     ):
         opening_assets = opening_assets or {}
         opening_costs = opening_costs or {}
@@ -383,6 +384,10 @@ class SpotProjection:
             asset: _Inventory(quantity, opening_costs.get(asset, Decimal("0")))
             for asset, quantity in opening_assets.items()
         }
+        for asset in unknown_basis_assets:
+            if asset not in self._inventory:
+                raise ValueError("unknown-basis asset lacks opening quantity")
+            self._inventory[asset].basis_known = False
         self._opening_assets = dict(opening_assets)
         self.usdt_cash_change = Decimal("0")
         self.realized_pnl = Decimal("0")

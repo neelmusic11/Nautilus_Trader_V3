@@ -3069,6 +3069,26 @@ function MobileBottomNav({route, setRoute, onNotif, onKill, unreadCount}){
 // every component. Extracts the strategy code from scope and looks up the
 // real backend strategy_id via NTStore.strategies.
 // ═════════════════════════════════════════════════════════════════════════
+function _accountingExecutionAction(preview, prior) {
+  return {
+    title:"Execute accounting reset",
+    scope:"Accounting pool · "+prior._accountingPoolId,
+    severity:"high",
+    description:"Signed preview baseline: "+preview.baseline.amount+" "+preview.baseline.asset+". The final signed source will be read again before one atomic epoch activation.",
+    effects:[
+      "Close the current accounting epoch",
+      "Open the exact Binance baseline under HOUSE/UNATTRIBUTED",
+      "Start the replacement epoch with entry authorization blocked",
+    ],
+    confirmWord:"RESET",
+    confirmLabel:"Execute reset",
+    _accountingAction:"execute",
+    _accountingPoolId:prior._accountingPoolId,
+    _accountingReason:prior._accountingReason,
+    _accountingPreview:preview,
+  };
+}
+
 function _dispatchAction(action) {
   if (!action || !window.NTBus) return;
   const title = String(action.title || "").toLowerCase().trim();
@@ -3084,6 +3104,18 @@ function _dispatchAction(action) {
   const sid = action._strategyId || (strat && strat.id);
 
   try {
+    // Accounting reset actions are intentionally identified by a private,
+    // explicit discriminator.  Never infer a financial mutation from title text.
+    if (action._accountingAction === "preview") {
+      return NTBus.previewAccountingReset(
+        action._accountingPoolId,
+        action._accountingReason
+      );
+    }
+    if (action._accountingAction === "execute") {
+      return NTBus.executeAccountingReset(action);
+    }
+
     // ── Strategy lifecycle ───────────────────────────────────────────────
     if (title === "start strategy"       && sid) return NTBus.startStrategy(sid);
     if (title === "stop strategy"        && sid) return NTBus.stopStrategy(sid);
@@ -3422,7 +3454,34 @@ function App(){
   useEffect(()=>{localStorage.setItem("v3.route",route);},[route]);
 
   const onAction = (opts) => setPending(opts);
-  const doConfirm = (action) => { setPending(null); _dispatchAction(action); };
+  const doConfirm = (action) => {
+    setPending(null);
+    const dispatched = _dispatchAction(action);
+    if (action._accountingAction === "preview") {
+      Promise.resolve(dispatched).then((preview)=>{
+        setPending(_accountingExecutionAction(preview, action));
+      }).catch((error)=>{
+        NTBus.toast("Accounting reset preview failed", String(error && error.message || error), "neg");
+      });
+      return;
+    }
+    if (action._accountingAction === "execute") {
+      Promise.resolve(dispatched).catch((error)=>{
+        if (error && error.status === 409) {
+          return NTBus.previewAccountingReset(
+            action._accountingPoolId,
+            action._accountingReason
+          ).then((preview)=>{
+            NTBus.toast("Accounting preview refreshed", "Signed evidence changed; review the replacement preview", "warn");
+            setPending(_accountingExecutionAction(preview, action));
+          });
+        }
+        NTBus.toast("Accounting reset failed", String(error && error.message || error), "neg");
+      }).catch((error)=>{
+        NTBus.toast("Accounting preview refresh failed", String(error && error.message || error), "neg");
+      });
+    }
+  };
 
   const handleKill = () => {
     if (killArmed) { handleDisarm(); return; }

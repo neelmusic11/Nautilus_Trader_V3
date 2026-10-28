@@ -701,6 +701,15 @@
   // ===== Recon panel (expanded) =====
   function ReconPanel({ onAction }){
     const recon = NTStore.systemHealth.recon;
+    const accountingPool = NTStore.account && NTStore.account.pool;
+    const accountingPoolId = accountingPool && accountingPool.id;
+    const accountingRecon = NTStore.accountingReconciliation;
+    useEffect(()=>{
+      if (!accountingPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
+      NTBus.refreshAccountingReconciliation(accountingPoolId).catch(function(error){
+        NTBus.toast("Accounting reconciliation unavailable", String(error && error.message || error), "warn");
+      });
+    },[accountingPoolId]);
     const perStrat = NTStore.strategies.map(s => ({
       code: s.code, name: s.name, r: s.reconcile
     }));
@@ -713,6 +722,35 @@
         <div className="hl-cell"><div className="h-l">Conflicts</div><div className="h-v" style={{color: recon.conflicts>0?"var(--warn)":"var(--pos)"}}>{recon.conflicts}</div><div className="h-s">drift &gt; tolerance</div></div>
         <div className="hl-cell"><div className="h-l">State</div><div className="h-v" style={{textTransform:"capitalize"}}>{recon.state}</div><div className="h-s">{recon.detail}</div></div>
       </div>
+
+      {accountingPoolId && <div data-testid="accounting-reset-controls" style={{border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14,padding:14}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
+          <div>
+            <div className="uc dim mb">Accounting pool reset · explicit signed proof</div>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              <span className="chip info">{accountingRecon ? accountingRecon.status : "LOADING"}</span>
+              {accountingRecon && accountingRecon.epoch_state && <span className="chip pos">{accountingRecon.epoch_state}</span>}
+              <span className="mono dim" style={{fontSize:11}}>{accountingPoolId}</span>
+            </div>
+            <div className="dim" style={{fontSize:11,marginTop:6}}>
+              {accountingRecon && accountingRecon.entry_authorization_enabled
+                ? "Entry authorization enabled"
+                : "Entries remain blocked until an independent authorization step"}
+            </div>
+          </div>
+          <button className="btn danger" onClick={()=>onAction({
+            title:"Fetch signed reset preview",
+            scope:"Accounting pool · "+accountingPoolId,
+            severity:"med",
+            description:"Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
+            effects:["Require fresh, flat, orderless signed evidence","Create a short-lived immutable preview","Write an operator audit record"],
+            confirmLabel:"Fetch signed preview",
+            _accountingAction:"preview",
+            _accountingPoolId:accountingPoolId,
+            _accountingReason:"operator-requested reset",
+          })}>Preview accounting reset</button>
+        </div>
+      </div>}
 
       <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:0,border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14}}>
         <div style={{padding:0,borderRight:"1px solid var(--line)"}}>

@@ -1,0 +1,221 @@
+"""Authenticated accounting reset preview, execute, and pool reconciliation API."""
+from __future__ import annotations
+
+from typing import Annotated, Literal, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from nui.manager import recovery_ops
+from nui.manager.accounting_admin import (
+    AccountingAdminService, AccountingConflict, AccountingNotFound,
+    AccountingUnavailable, ResetExecution, _default_service,
+)
+from nui.manager.auth import _SESSION_COOKIE, require_csrf_token, security
+
+
+router = APIRouter(prefix="/api/v1/accounting/pools", tags=["accounting"])
+_service: AccountingAdminService = _default_service
+
+TrimmedReason = Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=256, pattern=r"^\S(?:.*\S)?$")]
+Token = Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=256, pattern=r"^\S+$")]
+Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+UUIDText = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")]
+DecimalText = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$")]
+BoundedText = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+Asset = Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[A-Z0-9]+$")]
+
+
+class StrictResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class MoneyEvidence(StrictResponse):
+    asset: Asset
+    amount: DecimalText
+
+
+class InventoryEvidence(StrictResponse):
+    asset: Asset
+    amount: DecimalText
+
+
+class SignedBalanceEvidence(StrictResponse):
+    asset: Asset
+    free: DecimalText
+    locked: DecimalText
+    total: DecimalText
+
+
+class CostBasisEvidence(StrictResponse):
+    status: Literal["KNOWN", "UNKNOWN"]
+    amount: Optional[DecimalText]
+    source: Literal["SIGNED_CASH", "SIGNED_QUANTITY_ONLY"]
+
+
+class OpeningHouseEvidence(StrictResponse):
+    account_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    asset: Asset
+    amount: DecimalText
+    cost_basis: CostBasisEvidence
+
+
+class ResetPreconditions(StrictResponse):
+    fresh: bool
+    flat: bool
+    orderless: bool
+
+
+class SymbolMarketEvidence(StrictResponse):
+    symbol: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    base_asset: Asset
+    quote_asset: Asset
+    status: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+
+
+class SymbolUniverseEvidence(StrictResponse):
+    complete: Literal[True]
+    endpoint: Literal["/api/v3/exchangeInfo"]
+    markets: Annotated[list[SymbolMarketEvidence], Field(min_length=1, max_length=5000)]
+    provenance_hash: Digest
+    coverage_required_through: Annotated[
+        str, StringConstraints(min_length=20, max_length=64)
+    ]
+
+
+class ResetPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reason: TrimmedReason
+
+
+class ResetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    preview_id: UUIDText
+    preview_token: Token
+    payload_hash: Digest
+    source_hash: Digest
+
+
+class ResetPreviewResponse(StrictResponse):
+    preview_id: UUIDText
+    preview_token: Token
+    pool_id: UUIDText
+    mode: BoundedText
+    baseline: MoneyEvidence
+    inventory: Annotated[list[InventoryEvidence], Field(max_length=1000)]
+    signed_balances: Annotated[list[SignedBalanceEvidence], Field(max_length=1000)]
+    symbol_universe: Optional[SymbolUniverseEvidence]
+    opening_house: Annotated[list[OpeningHouseEvidence], Field(min_length=1, max_length=1001)]
+    preconditions: ResetPreconditions
+    reason: TrimmedReason
+    source_hash: Digest
+    payload_hash: Digest
+    expires_at: Annotated[str, StringConstraints(min_length=20, max_length=64)]
+    credential_fingerprint: Digest
+    account_uid: Annotated[int, Field(strict=True, gt=0)]
+    binance_environment: BoundedText
+
+
+class ResetExecutionResponse(StrictResponse):
+    preview_id: UUIDText
+    epoch_id: UUIDText
+    reconciliation_id: UUIDText
+    state: Literal["ACTIVE"]
+    entry_authorization_enabled: Literal[False]
+
+
+class ReconciliationResponse(StrictResponse):
+    pool_id: UUIDText
+    epoch_id: Optional[UUIDText]
+    epoch_state: Optional[Annotated[str, StringConstraints(max_length=32)]]
+    status: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+    entry_authorization_enabled: bool
+    expected_amount: Optional[DecimalText]
+    observed_amount: Optional[DecimalText]
+    difference: Optional[DecimalText]
+    source_fresh_at: Optional[Annotated[str, StringConstraints(min_length=20, max_length=64)]]
+    evidence_watermark: Optional[Annotated[str, StringConstraints(max_length=256)]]
+
+
+def _require_authed_local(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session_token: Optional[str] = Cookie(default=None, alias=_SESSION_COOKIE),
+) -> dict:
+    from nui.manager.manager import _require_authed as _impl
+    return _impl(credentials=credentials, session_token=session_token)
+
+
+def set_accounting_service_for_tests(service) -> None:
+    global _service
+    _service = service if service is not None else _default_service
+
+
+def _actor(auth: dict) -> str:
+    recovery_ops.require_recovery_admin(auth)
+    principal = auth.get("sub") if type(auth) is dict else None
+    if type(principal) is not str or not principal.strip():
+        raise HTTPException(401, "Authenticated principal is unavailable")
+    return principal
+
+
+def _map_failure(exc: Exception) -> HTTPException:
+    if isinstance(exc, AccountingNotFound):
+        return HTTPException(404, "Accounting pool or reset preview not found")
+    if isinstance(exc, AccountingConflict):
+        return HTTPException(409, str(exc))
+    if isinstance(exc, AccountingUnavailable):
+        return HTTPException(503, "Accounting admin capability or signed venue evidence is unavailable")
+    if isinstance(exc, (TypeError, ValueError)):
+        return HTTPException(422, str(exc))
+    return HTTPException(500, "Accounting admin request failed")
+
+
+@router.post("/{pool_id}/reset/preview", response_model=ResetPreviewResponse)
+def preview_reset(
+    pool_id: UUID,
+    body: ResetPreviewBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return _service.preview_reset(
+            pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.post("/{pool_id}/reset", response_model=ResetExecutionResponse)
+def execute_reset(
+    pool_id: UUID,
+    body: ResetBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return _service.execute_reset(
+            pool_id=str(pool_id), actor=_actor(_auth),
+            request=ResetExecution(
+                preview_id=UUID(body.preview_id), preview_token=body.preview_token,
+                payload_hash=body.payload_hash, source_hash=body.source_hash,
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.get("/{pool_id}/reconciliation", response_model=ReconciliationResponse)
+def pool_reconciliation(
+    pool_id: UUID,
+    _auth: dict = Depends(_require_authed_local),
+):
+    try:
+        return _service.get_reconciliation(pool_id=str(pool_id))
+    except Exception as exc:
+        raise _map_failure(exc) from exc
