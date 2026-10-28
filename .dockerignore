@@ -19,3 +19,8 @@ nautilus_core/**/*.so
 !nui/**
 !alembic/
 !alembic/**
+# Phase 2 builds telegram-relay from the project root so it can reuse nui/.
+# Re-open only the parent path and the relay subtree needed by its Dockerfile.
+!ops/
+!ops/telegram-relay/
+!ops/telegram-relay/**
