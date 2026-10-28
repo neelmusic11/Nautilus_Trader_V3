@@ -75,35 +75,6 @@ input — what's required, what's optional, and where to get each value.
 | 13 | Risk calendar timezone | **required** | detected server IANA timezone | confirm or enter an IANA name such as `UTC` or `Asia/Dubai`; persisted as `RISK_TIMEZONE` in `.env` |
 | 14 | `STRATEGIES_DIR` host path | **required for any strategy to start** | blank | absolute path to the directory holding YOUR strategy code (read-only mounted into every strategy container at `/app/strategies`) |
 
-`NTV3_ACCOUNT_NAMESPACE` is also required before a capacity-aware runner can
-start, but the current 14-question setup script does not prompt for it yet. Edit
-the generated `.env` and assign a stable, non-secret deployment label such as
-`demo-primary`. It must match `^[a-z0-9][a-z0-9_-]{2,63}$`; blank and the
-literal `default` are invalid. Use the same value for every runner sharing one
-Binance credential set and environment, and different values for separate
-credential sets. Never use an API key, account number, secret, container name,
-or strategy ID.
-
-Capacity ownership derives, rather than accepts, its pool key:
-
-```text
-binance:<demo|live>:<namespace>:<usdt_futures|spot>
-```
-
-For example, Demo Futures runners using `demo-primary` share
-`binance:demo:demo-primary:usdt_futures`; Spot is a separate
-`binance:demo:demo-primary:spot` pool. Phase 1 adds the durable schema contract
-but does not activate it on the fleet. Later runner overlays map the canonical
-namespace into each process; until then, an accounting process that still reads
-`ACCOUNTING_ACCOUNT_NAMESPACE` must receive the same label, not an independent
-ownership identity.
-
-For an existing install, adopt the already configured identity: copy the exact
-current `ACCOUNTING_ACCOUNT_NAMESPACE` value to `NTV3_ACCOUNT_NAMESPACE`. Do
-not invent or rotate a label during adoption. `ACCOUNTING_POOL_KEY` is a legacy
-accounting identifier, not the derived capacity pool key; leave it unchanged
-until a separately approved accounting migration explicitly replaces it.
-
 > **Multi-line PEM keys** (Ed25519): if your Binance API key is a multi-line
 > PEM file rather than a single-line HMAC string, press Enter at the prompt to
 > skip, then write the file directly:
@@ -129,20 +100,8 @@ ls -lh secrets/nautilus_ui_password.secret \
        secrets/binance_demo_api_key.secret \
        secrets/binance_demo_api_secret.secret
 
-# Required env other than the namespace:
+# Required env:
 grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NT_V3_MANAGER_PORT|RISK_TIMEZONE)=' .env
-
-# Validate the non-secret namespace value without printing it:
-NTV3_ACCOUNT_NAMESPACE_VALUE=$(
-  sed -n 's/^NTV3_ACCOUNT_NAMESPACE=//p' .env | tail -n 1
-)
-case "$NTV3_ACCOUNT_NAMESPACE_VALUE" in
-  ""|default) echo "invalid NTV3_ACCOUNT_NAMESPACE" >&2; exit 1 ;;
-esac
-printf '%s\n' "$NTV3_ACCOUNT_NAMESPACE_VALUE" \
-  | grep -Eq '^[a-z0-9][a-z0-9_-]{2,63}$' \
-  || { echo "invalid NTV3_ACCOUNT_NAMESPACE" >&2; exit 1; }
-unset NTV3_ACCOUNT_NAMESPACE_VALUE
 ```
 
 ### Existing-install timezone migration
@@ -166,10 +125,8 @@ the metadata row or epoch directly. See the
 
 ### Mandatory minimum to start trading on demo
 
-The base strategy requirement is a valid absolute `STRATEGIES_DIR` from **#14**.
-In addition, the capacity-aware runner rollout requires **#6 + #7 + #13 + a
-valid `NTV3_ACCOUNT_NAMESPACE`** before the first Demo paper order. Telegram,
-CMC, CG, and Binance live can stay blank and be added later by re-running
+Three inputs gate first trade: **#6 + #7 + #13**. Telegram, CMC, CG, and
+Binance live can stay blank and be added later by re-running
 `init-secrets.sh` or writing the file directly.
 
 ## Step 4.5 — Add and deploy your strategies (5–15 min per strategy)
@@ -354,25 +311,10 @@ Switch globally via `.env`:
 
 ```bash
 # in .env
-BINANCE_MODE=demo            # paper trading (Binance Demo keys mounted)
+BINANCE_MODE=demo            # paper trading (testnet keys mounted)
 # or
 BINANCE_MODE=live            # REAL FUNDS (live keys mounted)
 ```
-
-Demo is paper **execution**, not the runner's no-order dry-run mode. The
-runner's required CLI mode flag is authoritative: `--demo` connects to Binance
-Demo and submits paper orders so rejection, fill, position, and reconciliation
-paths are exercised. A Demo strategy YAML must agree with that selected mode:
-
-```yaml
-strategy:
-  dry_run: false
-```
-
-The distinct `--dry-run` CLI mode submits no venue orders. The strategy field
-does not select the venue mode; setting `strategy.dry_run: true` for a
-`--demo` rollout contradicts the Demo contract and would bypass behavior that
-the rollout is meant to verify.
 
 Every strategy overlay's `secrets:` block uses
 `binance_${BINANCE_MODE:-demo}_api_key` so all strategies switch atomically
@@ -394,21 +336,7 @@ secrets:
 > `${BINANCE_MODE:-demo}` ensures a misconfigured deploy never accidentally
 > places live trades.
 
-### 4.5f — Capacity ownership identity
-
-Treat `NTV3_ACCOUNT_NAMESPACE` as immutable once capacity claims exist. It may
-not change while any claim in that ownership domain is not `RELEASED`; a
-restart or `.env` edit does not transfer ownership. Cross-strategy ownership
-transfer is maintenance-only: pause new entries for the account fleet, prove
-the instrument flat with no open orders, stop both the old and candidate owner
-processes, and retain the claim. Phase 1 provides no executable release,
-reassignment, or namespace-transfer command. Keep the affected entries paused
-until Fleet Capacity Phase 6 supplies audited repair tooling and a reviewed
-runbook; do not directly edit the claim table or restart a candidate owner
-under a new namespace. See
-[Operator Guide §4.1](OPERATOR_GUIDE.md#41-durable-capacity-ownership).
-
-### 4.5g — Multiple strategies
+### 4.5f — Multiple strategies
 
 One overlay file per strategy. They run independently — no orchestration
 between them.
@@ -424,7 +352,7 @@ ls strategies.d/
 `./scripts/start.sh` includes them all automatically. Each gets its own
 container, its own log dir, and its own row in the `strategies` PG table.
 
-### 4.5h — Verify the strategy is alive after Step 6
+### 4.5g — Verify the strategy is alive after Step 6
 
 After the platform comes up, your strategy should:
 
@@ -444,7 +372,7 @@ If any of these fail, the recovery path + symptom→fix table is in
 [STRATEGY_DEPLOYMENT.md](STRATEGY_DEPLOYMENT.md#troubleshooting) and
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-### 4.5i — Updating strategy code in production
+### 4.5h — Updating strategy code in production
 
 `${STRATEGIES_DIR}` is bind-mounted **read-only** but **live** — Python
 import order means a code change requires only a container restart, no

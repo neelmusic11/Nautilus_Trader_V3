@@ -24,7 +24,6 @@ requirements.txt installs it, but the test venv may not).
 """
 from __future__ import annotations
 
-import ast
 import pathlib
 import sys
 from unittest import mock
@@ -37,94 +36,11 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-try:
-    # Import real submodules: the repository's local ``alembic/`` directory is
-    # a namespace package and must not be mistaken for the installed library.
-    import alembic.config  # noqa: F401
-    import alembic.runtime.migration  # noqa: F401
-    import alembic.script  # noqa: F401
-except ImportError:
-    HAS_ALEMBIC = False
-else:
-    HAS_ALEMBIC = True
-
-
-def _revision_metadata(migration: pathlib.Path) -> tuple[str, tuple[str, ...]]:
-    """Parse literal Alembic metadata, including annotated assignments."""
-    tree = ast.parse(migration.read_text(encoding="utf-8"), filename=str(migration))
-    assignments: dict[str, ast.expr] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in {
-                    "revision",
-                    "down_revision",
-                }:
-                    assignments[target.id] = node.value
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id in {"revision", "down_revision"}
-            and node.value is not None
-        ):
-            assignments[node.target.id] = node.value
-
-    assert "revision" in assignments, f"unparseable revision declaration: {migration}"
-    assert "down_revision" in assignments, (
-        f"unparseable down_revision declaration: {migration}"
-    )
-    try:
-        revision = ast.literal_eval(assignments["revision"])
-        down_revision = ast.literal_eval(assignments["down_revision"])
-    except (ValueError, TypeError, SyntaxError) as exc:
-        raise AssertionError(f"non-literal revision metadata: {migration}") from exc
-    assert isinstance(revision, str) and revision, migration
-    if down_revision is None:
-        predecessors: tuple[str, ...] = ()
-    elif isinstance(down_revision, str):
-        predecessors = (down_revision,)
-    else:
-        assert isinstance(down_revision, (tuple, list)), migration
-        assert all(isinstance(item, str) and item for item in down_revision), migration
-        predecessors = tuple(down_revision)
-    return revision, predecessors
-
-
-def test_revision_metadata_parser_accepts_annotations_and_rejects_dynamic_values(
-    tmp_path: pathlib.Path,
-) -> None:
-    annotated = tmp_path / "annotated.py"
-    annotated.write_text(
-        'revision: str = "014_position_capacity_claims"\n'
-        'down_revision: str | None = "013_accounting_transfer_type"\n',
-        encoding="utf-8",
-    )
-    assert _revision_metadata(annotated) == (
-        "014_position_capacity_claims",
-        ("013_accounting_transfer_type",),
-    )
-
-    dynamic = tmp_path / "dynamic.py"
-    dynamic.write_text(
-        'revision = make_revision()\ndown_revision = "013_accounting_transfer_type"\n',
-        encoding="utf-8",
-    )
-    with pytest.raises(AssertionError, match="non-literal revision metadata"):
-        _revision_metadata(dynamic)
-
-
-def test_repository_has_exactly_one_position_capacity_head():
-    """Fleet-capacity migration must extend 013, never fork Alembic history."""
-    versions = REPO_ROOT / "alembic" / "versions"
-    revisions: set[str] = set()
-    predecessors: set[str] = set()
-    for migration in versions.glob("*.py"):
-        revision, down_revisions = _revision_metadata(migration)
-        assert revision not in revisions, f"duplicate Alembic revision: {revision}"
-        revisions.add(revision)
-        predecessors.update(down_revisions)
-
-    assert revisions - predecessors == {"014_position_capacity_claims"}
+alembic = pytest.importorskip(
+    "alembic",
+    reason="alembic package not installed in test venv (added to "
+    "nui/manager/requirements.txt; install it locally to run these tests).",
+)
 
 
 @pytest.fixture
@@ -150,18 +66,7 @@ def fake_alembic_environment(tmp_path, monkeypatch):
         "def downgrade(): pass\n"
     )
     monkeypatch.setenv("ALEMBIC_CONFIG_PATH", str(alembic_dir / "alembic.ini"))
-    monkeypatch.setenv(
-        "TRADING_OPS_DSN",
-        "postgresql://fixture:fixture@127.0.0.1:5432/fixture",
-    )
-    # assert_alembic_at_head now probes through a short-lived SQLAlchemy engine.
-    # Keep these message tests connection-free while MigrationContext is mocked
-    # below to provide each exact database-head scenario.
-    with mock.patch("sqlalchemy.create_engine") as create_engine:
-        create_engine.return_value.connect.return_value.__enter__.return_value = (
-            mock.Mock()
-        )
-        yield alembic_dir / "alembic.ini"
+    return alembic_dir / "alembic.ini"
 
 
 def _import_assert():
@@ -174,8 +79,8 @@ def _import_assert():
 
 
 @pytest.mark.skipif(
-    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="Alembic library or nui/manager/db.py is not installed locally.",
+    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
 )
 def test_case_a_db_head_none_says_run_stamp(fake_alembic_environment):
     """Case A: alembic_version row missing → error mentions `stamp 001_baseline`."""
@@ -207,8 +112,8 @@ def test_case_a_db_head_none_says_run_stamp(fake_alembic_environment):
 
 
 @pytest.mark.skipif(
-    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="Alembic library or nui/manager/db.py is not installed locally.",
+    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
 )
 def test_case_b_db_head_unknown_says_rolled_back(fake_alembic_environment):
     """Case B: db_head is a revision unknown to manager image → error
@@ -243,8 +148,8 @@ def test_case_b_db_head_unknown_says_rolled_back(fake_alembic_environment):
 
 
 @pytest.mark.skipif(
-    not HAS_ALEMBIC or not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="Alembic library or nui/manager/db.py is not installed locally.",
+    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
+    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
 )
 def test_case_c_db_head_mismatch_says_upgrade(fake_alembic_environment):
     """Case C: db_head is known but differs from expected_head → error
