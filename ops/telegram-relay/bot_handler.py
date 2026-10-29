@@ -2344,6 +2344,16 @@ def _build_pnl_statement_message(
     if not statement:
         return "\n".join(lines + ["No PnL rows found."])
 
+    projection_statuses = {
+        str(row.get("strategy_accounting_status"))
+        for row in statement.values()
+        if row.get("strategy_accounting_status")
+    }
+    if "shadow" in projection_statuses:
+        lines.append("<b>SHADOW DIAGNOSTIC</b> — strategy allocation truth is not authoritative.\n")
+    elif "unavailable" in projection_statuses:
+        lines.append("<b>UNAVAILABLE</b> — authoritative strategy wallet prerequisites are not met.\n")
+
     evidence_by_strategy = drawdown_evidence or {}
     now = time.time() if server_time is None else float(server_time)
     for sid, row in sorted(statement.items()):

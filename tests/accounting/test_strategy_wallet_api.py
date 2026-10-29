@@ -185,6 +185,27 @@ def test_existing_manager_and_telegram_surfaces_delegate_to_same_projection():
     assert "STRATEGY_ACCOUNTING_MODE" in telegram
 
 
+def test_strategy_profit_shadow_attaches_diagnostics_without_replacing_legacy(monkeypatch):
+    from nui.manager.routers import strategies
+
+    legacy = {"total_profit_abs": 7.5, "realized_pnl": 6.5}
+    monkeypatch.setattr(
+        strategies,
+        "_read_strategy_wallet_for_profit",
+        lambda _sid: {
+            "loss_contribution": "-12.000000000000000000",
+            "realized_wallet": "588.000000000000000000",
+            "authority": "shadow_only",
+        },
+    )
+
+    result = strategies._with_strategy_wallet_profit("S3", legacy)
+
+    assert result["total_profit_abs"] == 7.5
+    assert result["realized_pnl"] == 6.5
+    assert result["strategy_wallet"]["authority"] == "shadow_only"
+
+
 def test_telegram_wallet_statement_renders_unproven_upnl_as_unknown():
     relay_dir = str(ROOT / "ops/telegram-relay")
     if relay_dir not in sys.path:
@@ -199,6 +220,7 @@ def test_telegram_wallet_statement_renders_unproven_upnl_as_unknown():
                 "known_net_pnl": None,
                 "coverage_status": "UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
                 "loss_contribution_rank": 1,
+                "strategy_accounting_status": "shadow",
             }
         },
         n_days=1,
@@ -208,6 +230,7 @@ def test_telegram_wallet_statement_renders_unproven_upnl_as_unknown():
     assert "uPnL:unknown" in message
     assert "Net:unknown" in message
     assert "loss rank #1" in message
+    assert "SHADOW DIAGNOSTIC" in message
 
 
 def test_telegram_money_statement_never_converts_authoritative_money_to_float():

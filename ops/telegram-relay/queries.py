@@ -975,6 +975,17 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                         ("USDT", None, _legacy.get("pool")),
                     )
                     rows = [dict(row) for row in cur.fetchall()]
+            metadata = next(
+                (row for row in rows if row.get("row_kind") == "POOL_STATUS"),
+                {},
+            )
+            database_ready = bool(metadata.get("projection_display_ready"))
+            if strategy_mode == "shadow":
+                projection_status = "shadow"
+            elif database_ready:
+                projection_status = "available"
+            else:
+                projection_status = "unavailable"
             statement: dict[str, dict] = {}
             for row in rows:
                 if row.get("row_kind") != "STRATEGY" or not row.get("strategy_id"):
@@ -997,6 +1008,13 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                     "correction_pnl": _decimal_string(row.get("correction_pnl")),
                     "currency": "USDT",
                     "conversion_applied": False,
+                    "strategy_accounting_status": projection_status,
+                    "strategy_accounting_authoritative": (
+                        strategy_mode == "display" and database_ready
+                    ),
+                    "strategy_accounting_reason": metadata.get(
+                        "projection_unavailable_reason"
+                    ),
                 }
             return statement
         except Exception as exc:

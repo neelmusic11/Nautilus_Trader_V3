@@ -588,11 +588,11 @@ function AggKpi({ compact = false }) {
   const cap = NTStore.capitalSummary || {};
   const strategyAccounting = cap.strategy_accounting || {};
   const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
+  const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
   // These cards remain the explicitly labelled legacy diagnostic surface.
   // Never coerce the authoritative strategy projection's Decimal strings to
   // Number; the exact wallet table below owns that display.
-  const diagnosticCap = strategyAccounting.authoritative === true ?
-  legacySummary || {} : cap;
+  const diagnosticCap = legacySummary || (strategyMode === "off" ? cap : {});
   const capNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
   const capUnreal = capNum("unrealized_pnl");
   const capReal = capNum("realized_pnl");
@@ -697,6 +697,10 @@ function StrategyWalletsPanel() {
   const status = String(accounting.status || "off").toLowerCase();
   const pool = accounting.pool || null;
   const epoch = accounting.epoch || null;
+  const hasScopedRows = rows.length > 0 && rows.every((row) =>
+  typeof row.pool_key === "string" && row.pool_key.trim() !== "" &&
+  typeof row.epoch_id === "string" && row.epoch_id.trim() !== ""
+  );
   const poolKeys = Array.from(new Set(rows.map((r) => r.pool_key).filter(Boolean)));
   const epochIds = Array.from(new Set(rows.map((r) => r.epoch_id).filter(Boolean)));
   const singlePool = poolKeys.length <= 1;
@@ -706,6 +710,7 @@ function StrategyWalletsPanel() {
   const available = accounting.authoritative === true &&
   accounting.display_ready === true &&
   status === "available" &&
+  hasScopedRows &&
   singlePool &&
   selectedPoolMatches &&
   singleEpoch &&
@@ -716,7 +721,9 @@ function StrategyWalletsPanel() {
   status === "shadow" ? "SHADOW" :
   status === "off" ? "OFF" :
   "UNAVAILABLE";
-  const reason = !singlePool || !selectedPoolMatches ?
+  const reason = status === "available" && !hasScopedRows ?
+  "Strategy wallet rows are missing pool or epoch scope." :
+  !singlePool || !selectedPoolMatches ?
   "Mixed or mismatched pool rows are not displayed without an explicit consolidated view." :
   !singleEpoch || !selectedEpochMatches ?
   "Mixed or mismatched epoch rows are not displayed in one loss-contribution ranking." :

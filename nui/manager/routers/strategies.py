@@ -459,13 +459,15 @@ def _with_strategy_wallet_profit(sid: str, legacy: dict) -> dict:
     wallet = _read_strategy_wallet_for_profit(sid)
     if wallet is None:
         return legacy
+    diagnostics = {**legacy, "strategy_wallet": wallet}
+    if wallet.get("authority") != "strategy_allocation_truth":
+        return diagnostics
     return {
-        **legacy,
+        **diagnostics,
         "total_profit_abs": wallet.get("loss_contribution"),
         "realized_pnl": wallet.get("loss_contribution"),
         "current_capital": wallet.get("realized_wallet"),
         "accounting_source": wallet.get("accounting_source"),
-        "strategy_wallet": wallet,
     }
 
 @router.get("/strategies/{sid}/profit")

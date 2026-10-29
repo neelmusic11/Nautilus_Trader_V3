@@ -132,7 +132,8 @@ function displayResponse() {
 
 function unavailableResponse() {
   return {
-    currency: "USDT", conversion_applied: false, account_headline: {}, summary: {}, strategies: [],
+    currency: "USDT", conversion_applied: false, account_headline: {},
+    summary: {allocated_capital:"999.999000000000000000"}, strategies: [],
     strategy_accounting: {
       mode: "shadow", status: "shadow", reason: "operator-approved allocations are missing",
       display_ready: false, authoritative: false,
@@ -140,7 +141,10 @@ function unavailableResponse() {
       epoch: {id:"22222222-2222-2222-2222-222222222222", state:"RECONSTRUCTING"},
       coverage_status: "blocked", unattributed_balance:"14.250000000000000000", rounding_balance:"0.000100000000000000",
     },
-    legacy_diagnostics: {label:"legacy journal estimate — not account authority", authority:"diagnostic_only"},
+    legacy_diagnostics: {
+      label:"legacy journal estimate — not account authority", authority:"diagnostic_only",
+      summary:{allocated_capital:123}, strategies:[],
+    },
   };
 }
 
@@ -153,6 +157,18 @@ function mixedEpochResponse() {
 function selectedEpochMismatchResponse() {
   const response = displayResponse();
   response.strategy_accounting.epoch.id = "44444444-4444-4444-4444-444444444444";
+  return response;
+}
+
+function missingScopeResponse() {
+  const response = displayResponse();
+  response.strategies.push({
+    ...response.strategies[0],
+    strategy_id: "MALFORMED",
+    strategy_name: "Malformed scope",
+    pool_key: null,
+    epoch_id: null,
+  });
   return response;
 }
 
@@ -182,12 +198,12 @@ async function verifyWalletFlow(page, response, flowName, assertion) {
     await shot("after_fill_password");
     await shot("before_click_button_unlock");
     await page.getByRole("button", {name:"Unlock"}).click();
-    await expect(page.getByText("Portfolio", {exact:true}).first()).toBeVisible();
     await shot("after_click_button_unlock");
+    await expect(page.getByText("Portfolio", {exact:true}).first()).toBeVisible();
     await shot("before_click_link_portfolio");
     await page.getByText("Portfolio", {exact:true}).first().click();
-    await assertion();
     await shot("after_click_link_portfolio");
+    await assertion();
     expect(fs.readdirSync(shots).filter(name => name.includes("_error_")).length).toBe(0);
   } catch (error) {
     await shot(`error_${String(error.message || "failure").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60)}`);
@@ -224,6 +240,9 @@ test("shadow mode explains why wallets are unavailable without rendering money",
     await expect(unavailable.getByText(/never authorize display/)).toBeVisible();
     await expect(unavailable).not.toContainText("14.250");
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
+    const allocated = page.locator(".kpi").filter({hasText:"Allocated equity"}).first();
+    await expect(allocated).toContainText("$123");
+    await expect(allocated).not.toContainText("$1,000");
   });
 });
 
@@ -243,6 +262,16 @@ test("display mode fails closed when row epoch differs from selected epoch", asy
     await expect(unavailable).toBeVisible();
     await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
     await expect(unavailable.getByText(/Mixed or mismatched epoch rows/)).toBeVisible();
+    await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
+  });
+});
+
+test("display mode fails closed when any strategy row lacks pool or epoch scope", async ({page}) => {
+  await verifyWalletFlow(page, missingScopeResponse(), "missing_scope_wallets_unavailable", async () => {
+    const unavailable = page.getByTestId("strategy-wallets-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+    await expect(unavailable.getByText(/missing pool or epoch scope/)).toBeVisible();
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
   });
 });
