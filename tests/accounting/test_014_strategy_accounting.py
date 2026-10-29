@@ -536,6 +536,17 @@ def test_live_fill_evidence_and_attribution_are_exact_idempotent_and_least_privi
         )
         assert cursor.fetchone()[0] is not None
         cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT strategy_id,fee_pnl,loss_contribution,realized_wallet,"
+            "unattributed_balance,rounding_balance,loss_contribution_rank "
+            "FROM public.strategy_capital_pnl_summary(%s,%s,%s,true) "
+            "WHERE row_kind='STRATEGY'",
+            ("USDT", None, pool_key),
+        )
+        assert cursor.fetchone() == (
+            "S3", Decimal("-1.124"), Decimal("-1.124"), Decimal("-1.124"),
+            Decimal("0"), Decimal("-0.000456789012345678"), 1,
+        )
 
         invalid_source_id = _venue_event(
             cursor, pool_id, epoch_id, "income-large-rounding", "COMMISSION", "-1.0015"
@@ -837,6 +848,68 @@ def test_role_separation_workflow_reapplies_task31_least_privilege() -> None:
     assert "revoke all on strategy_inventory_lots from strategy_user" in compact
     assert "revoke update on order_events from strategy_user" in compact
     assert "grant select on strategy_instrument_claims to strategy_user" in compact
+    assert (
+        "revoke all on function public.strategy_capital_pnl_summary(text,date,text,boolean) "
+        "from public, strategy_user, accounting_coordinator"
+    ) in compact
+    assert (
+        "grant execute on function public.strategy_capital_pnl_summary(text,date,text,boolean) "
+        "to accounting_manager, relay_rw"
+    ) in compact
+
+
+def test_live_accounting_manager_can_execute_both_projection_modes(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT count(*) FROM public.strategy_capital_pnl_summary(%s,%s,%s,false)",
+            ("USDT", None, None),
+        )
+        assert cursor.fetchone()[0] >= 0
+        cursor.execute(
+            "SELECT count(*) FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
+            ("USDT", None, None),
+        )
+        assert cursor.fetchone()[0] >= 0
+        cursor.execute("RESET ROLE")
+
+
+def test_live_capital_transfer_correction_does_not_rank_as_strategy_loss(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"transfer-correction-{uuid.uuid4().hex[:8]}"
+        _, epoch_id = _pool_epoch(cursor, pool_key)
+        transfer_id = _append(
+            cursor, epoch_id, None, "CAPITAL_TRANSFER", "0",
+            [
+                _posting("STRATEGY", "S3", "CAPITAL_TRANSFER", "10"),
+                _posting("HOUSE", "HOUSE/RESERVE", "CAPITAL_TRANSFER", "-10"),
+            ],
+            key=f"transfer-{uuid.uuid4().hex}",
+        )
+        _append(
+            cursor, epoch_id, None, "CORRECTION", "0",
+            [
+                _posting("STRATEGY", "S3", "CAPITAL_TRANSFER", "-10"),
+                _posting("HOUSE", "HOUSE/RESERVE", "CAPITAL_TRANSFER", "10"),
+            ],
+            key=f"transfer-correction-{uuid.uuid4().hex}",
+            compensates=transfer_id,
+        )
+        cursor.execute(
+            "SELECT capital_transfers,correction_pnl,loss_contribution,realized_wallet "
+            "FROM public.strategy_capital_pnl_summary(%s,%s,%s,true) "
+            "WHERE row_kind='STRATEGY' AND strategy_id='S3'",
+            ("USDT", None, pool_key),
+        )
+        assert cursor.fetchone() == (
+            Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0")
+        )
 
 
 def test_downgrade_is_empty_or_legacy_only_and_refuses_new_evidence() -> None:
@@ -1088,6 +1161,37 @@ def test_live_allocations_claim_conflicts_and_populated_downgrade_refusal(
             "audit_identity) VALUES (%s,%s,%s,'S4',40,1,'hash-1','ACTIVE',400,10,%s,"
             "clock_timestamp(),'operator','audit-6')",
             (*common, s4_40_activation_event_id),
+        )
+        cursor.execute(
+            "SELECT strategy_id,opening_allocation,capital_transfers,"
+            "frozen_allocated_budget,realized_wallet,loss_contribution,"
+            "loss_contribution_rank,projection_display_ready "
+            "FROM public.strategy_capital_pnl_summary(%s,%s,%s,true) "
+            "WHERE row_kind='STRATEGY' ORDER BY strategy_id",
+            ("USDT", None, common[2]),
+        )
+        assert cursor.fetchall() == [
+            (
+                "S3", Decimal("600"), Decimal("0"), Decimal("600"),
+                Decimal("600"), Decimal("0"), 1, False,
+            ),
+            (
+                "S4", Decimal("400"), Decimal("10"), Decimal("410"),
+                Decimal("410"), Decimal("0"), 1, False,
+            ),
+            (
+                "S5", Decimal("410"), Decimal("0"), None,
+                Decimal("410"), Decimal("0"), 1, False,
+            ),
+        ]
+        cursor.execute(
+            "SELECT epoch_id,projection_display_ready,projection_unavailable_reason "
+            "FROM public.strategy_capital_pnl_summary(%s,%s,%s,true) "
+            "WHERE row_kind='POOL_STATUS'",
+            ("USDT", None, common[2]),
+        )
+        assert cursor.fetchone() == (
+            epoch_id, False, "operator-approved allocations are missing"
         )
         with pytest.raises(Exception):
             cursor.execute(
@@ -1455,6 +1559,24 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
     accounting_journal_pg,  # noqa: F811
 ) -> None:
     name, connection = accounting_journal_pg
+    strategy_id = f"legacy-downgrade-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO strategies(id,display_name,status,initial_equity) "
+            "VALUES (%s,'Legacy downgrade parity','offline',123.5)",
+            (strategy_id,),
+        )
+        cursor.execute(
+            "INSERT INTO equity_snapshots(strategy_id,ts_ns,equity,open_pnl) "
+            "VALUES (%s,1,122.25,-1.25)",
+            (strategy_id,),
+        )
+        cursor.execute(
+            "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,false) "
+            "WHERE strategy_id=%s",
+            ("USDT", None, None, strategy_id),
+        )
+        before_downgrade = cursor.fetchone()[:24]
     downgraded = _manager_alembic(name, "downgrade 013_accounting_transfer_type")
     assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
     with connection.cursor() as cursor:
@@ -1471,6 +1593,12 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
             "AND column_name IN ('claim_id','position_side','venue_position_id')"
         )
         assert cursor.fetchall() == []
+        cursor.execute(
+            "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s) "
+            "WHERE strategy_id=%s",
+            ("USDT", None, strategy_id),
+        )
+        assert cursor.fetchone() == before_downgrade
 
     upgraded = _manager_alembic(name, "upgrade head")
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr

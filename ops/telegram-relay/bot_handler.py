@@ -2299,6 +2299,13 @@ def _fmt_usdt(value) -> str:
     return f"${v:+,.2f}"
 
 
+def _money_decimal(value) -> Decimal:
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("0")
+
+
 def _coverage_text(row: dict) -> str:
     coverage = row.get("closed_pnl_coverage") if isinstance(row, dict) else None
     if not isinstance(coverage, dict):
@@ -2325,13 +2332,14 @@ def _build_pnl_statement_message(
     title = "Today" if int(n_days or 1) <= 1 else f"Last {int(n_days)} days"
     lines = [f"<b>PnL — {title}</b> — USDT only · no conversion\n"]
 
-    total_realized = 0.0
-    total_upnl = 0.0
-    total_net = 0.0
+    total_realized = Decimal("0")
+    total_upnl = Decimal("0")
+    total_net = Decimal("0")
     total_open = 0
     total_priced = 0
     total_unpriced = 0
     total_unknown_closed = 0
+    total_wallet_unknown = 0
 
     if not statement:
         return "\n".join(lines + ["No PnL rows found."])
@@ -2340,21 +2348,32 @@ def _build_pnl_statement_message(
     now = time.time() if server_time is None else float(server_time)
     for sid, row in sorted(statement.items()):
         display = _html.escape(str(resolve_name(sid)))
-        realized = float(row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0.0)
-        upnl = float(row.get("open_unrealized_pnl", row.get("open_upnl_usdt")) or 0.0)
-        net = float(row.get("known_net_pnl", row.get("known_net_pnl_usdt")) or (realized + upnl))
+        realized = _money_decimal(
+            row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0
+        )
+        wallet_unknown = row.get("coverage_status") == "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
+        upnl = None if wallet_unknown else _money_decimal(
+            row.get("open_unrealized_pnl", row.get("open_upnl_usdt")) or 0
+        )
+        net_raw = row.get("known_net_pnl", row.get("known_net_pnl_usdt"))
+        net = None if wallet_unknown else (
+            _money_decimal(net_raw)
+            if net_raw
+            else realized + (upnl or Decimal("0"))
+        )
         open_count = int(row.get("open_count") or 0)
         priced = int(row.get("open_priced_count") or 0)
         unpriced = int(row.get("open_unpriced_count") or 0)
         unknown_closed = int(row.get("closed_unknown_count") or 0)
 
         total_realized += realized
-        total_upnl += upnl
-        total_net += net
+        total_upnl += upnl or Decimal("0")
+        total_net += net or Decimal("0")
         total_open += open_count
         total_priced += priced
         total_unpriced += unpriced
         total_unknown_closed += unknown_closed
+        total_wallet_unknown += int(wallet_unknown)
 
         quality_bits = []
         if open_count:
@@ -2366,12 +2385,17 @@ def _build_pnl_statement_message(
             quality_bits.append(coverage)
         if unknown_closed:
             quality_bits.append(f"unknown closed {unknown_closed}")
+        if row.get("loss_contribution_rank") is not None:
+            quality_bits.append(f"loss rank #{int(row['loss_contribution_rank'])}")
         quality = " · " + " · ".join(quality_bits) if quality_bits else ""
 
+        if wallet_unknown:
+            pnl_text = "uPnL:unknown  · Net:unknown"
+        else:
+            pnl_text = f"uPnL: {_fmt_usdt(upnl)}  · Known net: {_fmt_usdt(net)}"
         lines.append(
             f"  <b>{display}</b>\n"
-            f"    Realized: {_fmt_usdt(realized)}  · uPnL: {_fmt_usdt(upnl)}  "
-            f"· Known net: {_fmt_usdt(net)}{quality}"
+            f"    Realized: {_fmt_usdt(realized)}  · {pnl_text}{quality}"
         )
         evidence = evidence_by_strategy.get(sid) or {}
         lifetime = evidence.get("lifetime_high_water") or {}
@@ -2429,11 +2453,17 @@ def _build_pnl_statement_message(
         portfolio_quality.append(f"unknown closed {total_unknown_closed}")
     quality = " · " + " · ".join(portfolio_quality) if portfolio_quality else ""
 
+    if total_wallet_unknown:
+        portfolio_pnl = "uPnL: <b>unknown</b>  · Net: <b>unknown</b>"
+    else:
+        portfolio_pnl = (
+            f"uPnL: <b>{_fmt_usdt(total_upnl)}</b>  · "
+            f"Known net: <b>{_fmt_usdt(total_net)}</b>"
+        )
     lines.append(
         f"\n<b>Portfolio</b>\n"
         f"  Realized: <b>{_fmt_usdt(total_realized)}</b>  · "
-        f"uPnL: <b>{_fmt_usdt(total_upnl)}</b>  · "
-        f"Known net: <b>{_fmt_usdt(total_net)}</b>{quality}"
+        f"{portfolio_pnl}{quality}"
     )
     if total_unpriced or total_unknown_closed:
         lines.append(

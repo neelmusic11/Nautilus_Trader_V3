@@ -965,6 +965,43 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
     It is the Telegram/NUI money statement boundary: verified realized USDT,
     currently known open uPnL, known net, and data-quality counts.
     """
+    strategy_mode = str(os.environ.get("STRATEGY_ACCOUNTING_MODE", "off")).strip().lower()
+    if strategy_mode in {"shadow", "display"}:
+        try:
+            with _pg() as conn:
+                with _dict_cursor(conn) as cur:
+                    cur.execute(
+                        "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
+                        ("USDT", None, _legacy.get("pool")),
+                    )
+                    rows = [dict(row) for row in cur.fetchall()]
+            statement: dict[str, dict] = {}
+            for row in rows:
+                if row.get("row_kind") != "STRATEGY" or not row.get("strategy_id"):
+                    continue
+                sid = str(row["strategy_id"])
+                statement[sid] = {
+                    "realized_pnl": _decimal_string(row.get("loss_contribution")),
+                    "realized_pnl_usdt": _decimal_string(row.get("loss_contribution")),
+                    "open_unrealized_pnl": None,
+                    "open_upnl_usdt": None,
+                    "known_net_pnl": None,
+                    "known_net_pnl_usdt": None,
+                    "coverage_status": row.get("coverage_status"),
+                    "loss_contribution_rank": row.get("loss_contribution_rank"),
+                    "epoch_id": str(row.get("epoch_id")) if row.get("epoch_id") else None,
+                    "pool_key": row.get("pool_key"),
+                    "trade_realized_pnl": _decimal_string(row.get("trade_realized_pnl")),
+                    "fee_pnl": _decimal_string(row.get("fee_pnl")),
+                    "funding_pnl": _decimal_string(row.get("funding_pnl")),
+                    "correction_pnl": _decimal_string(row.get("correction_pnl")),
+                    "currency": "USDT",
+                    "conversion_applied": False,
+                }
+            return statement
+        except Exception as exc:
+            log.warning("[queries] strategy wallet statement failed: %s", exc)
+            return {}
     if _trades_available():
         try:
             return pg_live_trades.get_pnl_statement_all(days=int(days or 1))

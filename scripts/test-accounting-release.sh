@@ -105,8 +105,9 @@ PHASE3_ATTRIBUTION_TESTS=(
   tests/accounting/test_external_activity.py
 )
 
-PHASE3_WALLET_PLANNED=(
+PHASE3_WALLET_TESTS=(
   tests/accounting/test_strategy_wallet_api.py
+  tests/test_capital_summary_core_projection.py
 )
 
 PHASE3_RESET_PLANNED=(
@@ -133,15 +134,13 @@ PHASE3_STRATEGIES_PLANNED=(
   tests/accounting/test_fleet_allocation_config.py
 )
 
-PHASE3_UI_PLANNED=(
+PHASE3_UI_TESTS=(
   tests/ui/accounting_strategy_wallets_manager.spec.js
 )
 
 PHASE3_CHECKPOINT_ABSENT=(
-  tests/accounting/test_strategy_wallet_api.py
   tests/accounting/test_reset_allocations_atomic.py
   tests/accounting/test_fleet_allocation_config.py
-  tests/ui/accounting_strategy_wallets_manager.spec.js
 )
 
 PHASE3_CHECKPOINT_EXISTING_SHA256=(
@@ -202,7 +201,7 @@ list_phase2() {
 print_phase3_planned_section() {
   local section=$1
   shift
-  echo "$section (planned; not collected at Task 3.1+3.2+3.3 checkpoint)"
+  echo "$section (planned; not collected at Task 3.4 checkpoint)"
   local path
   for path in "$@"; do
     printf '  path: %s\n' "$path"
@@ -222,7 +221,9 @@ list_phase3() {
   echo "phase3-attribution (Task 3.3 collected)"
   printf '  path: %s\n' "${PHASE3_ATTRIBUTION_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
-  print_phase3_planned_section phase3-wallet "${PHASE3_WALLET_PLANNED[@]}"
+  echo "phase3-wallet (Task 3.4 collected)"
+  printf '  path: %s\n' "${PHASE3_WALLET_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
   print_phase3_planned_section phase3-reset "${PHASE3_RESET_PLANNED[@]}"
   echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
   printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
@@ -235,7 +236,10 @@ list_phase3() {
   print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
     "${PHASE3_STRATEGIES_TESTS[@]}"
   print_phase3_planned_section phase3-strategies-later "${PHASE3_STRATEGIES_PLANNED[@]}"
-  print_phase3_planned_section phase3-ui "${PHASE3_UI_PLANNED[@]}"
+  echo "phase3-ui (Task 3.4 collected)"
+  printf '  path: %s\n' "${PHASE3_UI_TESTS[@]}"
+  print_command npx playwright test --config tests/ui/playwright.config.js \
+    "${PHASE3_UI_TESTS[@]}"
   echo "phase3-later-task-checkpoint"
   print_command bash scripts/test-accounting-release.sh --check-planned phase3
   echo "phase3-settings-reuse-contract"
@@ -415,7 +419,8 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
       echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
       echo "- Phase 3 Task 3.3 fill/fee/funding attribution: \`COLLECTED\` (\`tests/accounting/test_fill_attribution.py\`; \`Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py\`)"
-      echo "- Phase 3 Tasks 3.4-3.5 modules: \`NOT COLLECTED (checkpoint enforced)\`"
+      echo "- Phase 3 Task 3.4 strategy wallets/UI: \`COLLECTED\` (\`tests/accounting/test_strategy_wallet_api.py\`; \`tests/ui/accounting_strategy_wallets_manager.spec.js\`)"
+      echo "- Phase 3 Task 3.5 reset allocations: \`NOT COLLECTED (checkpoint enforced)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -517,6 +522,13 @@ if [[ "$PHASE" == "phase3" ]]; then
 
   run_child phase3-attribution \
     python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
+
+  run_child phase3-wallet \
+    python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
+
+  run_child phase3-ui \
+    npx playwright test --config tests/ui/playwright.config.js \
+      "${PHASE3_UI_TESTS[@]}"
 
   run_child phase3-core-wheel \
     ./scripts/build-nautilus-wheel.sh

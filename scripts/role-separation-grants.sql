@@ -180,5 +180,12 @@ REVOKE ALL ON strategy_inventory_lots FROM strategy_user;
 REVOKE UPDATE ON order_events FROM strategy_user;
 -- Existing wildcard and exact-side claims share this one canonical registry.
 GRANT SELECT ON strategy_instrument_claims TO strategy_user;
+-- The strategy wallet projection is the only Phase-3 financial read surface.
+-- Reapply its deny-by-default contract after relay role provisioning so a
+-- post-migration bootstrap cannot inherit broad function execution.
+REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+  FROM PUBLIC, strategy_user, accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+  TO accounting_manager, relay_rw;
 
 COMMIT;

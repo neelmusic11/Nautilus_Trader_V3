@@ -28,6 +28,528 @@ def _amount(name: str, *, nullable: bool = True, default: str | None = None) -> 
     )
 
 
+def _replace_strategy_capital_pnl_summary() -> None:
+    """Replace the compatibility projection without creating a second wallet."""
+    op.execute(
+        "DROP FUNCTION IF EXISTS public.strategy_capital_pnl_summary(text,date)"
+    )
+    op.execute(r"""
+CREATE FUNCTION public.strategy_capital_pnl_summary(
+    p_report_currency text DEFAULT 'USDT',
+    p_trade_date_override date DEFAULT NULL,
+    p_pool_key text DEFAULT NULL,
+    p_strategy_accounting boolean DEFAULT false
+)
+RETURNS TABLE (
+    strategy_id text,
+    strategy_name text,
+    allocated_capital numeric,
+    capital_deployed numeric,
+    open_reserved_entry_capital numeric,
+    open_mark_notional numeric,
+    realized_pnl numeric,
+    unrealized_pnl numeric,
+    net_pnl numeric,
+    pnl_7d numeric,
+    realized_capital numeric,
+    current_capital numeric,
+    marked_equity numeric,
+    capital_available numeric,
+    unknown_pnl_rows bigint,
+    closed_verified_count bigint,
+    closed_unknown_count bigint,
+    closed_total_count bigint,
+    open_count bigint,
+    open_priced_count bigint,
+    open_unpriced_count bigint,
+    accounting_source text,
+    report_currency text,
+    capital_currency text,
+    row_kind text,
+    pool_key text,
+    pool_kind text,
+    epoch_id uuid,
+    epoch_state text,
+    pool_eligibility text,
+    allocation_version bigint,
+    allocation_config_hash text,
+    allocation_state text,
+    allocation_pct numeric,
+    opening_allocation numeric,
+    capital_transfers numeric,
+    frozen_allocated_budget numeric,
+    trade_realized_pnl numeric,
+    fee_pnl numeric,
+    funding_pnl numeric,
+    correction_pnl numeric,
+    realized_wallet numeric,
+    unattributed_balance numeric,
+    rounding_balance numeric,
+    loss_contribution numeric,
+    loss_contribution_rank bigint,
+    coverage_status text,
+    projection_display_ready boolean,
+    projection_unavailable_reason text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+WITH
+legacy_latest_equity AS (
+    SELECT DISTINCT ON (strategy_id) strategy_id, open_pnl
+      FROM public.equity_snapshots
+     ORDER BY strategy_id, id DESC
+),
+legacy_trade_pnl AS (
+    SELECT lt.strategy_id,
+           sum(CASE WHEN lt.status='open' THEN COALESCE(
+               lt.stake_amount::numeric,
+               abs(COALESCE(lt.qty_num,lt.qty::numeric,0) *
+                   COALESCE(NULLIF(COALESCE(lt.entry_price_num,lt.entry_price::numeric),0),0)),
+               0) ELSE 0 END) AS open_reserved_entry_capital,
+           sum(CASE WHEN lt.status='open' THEN abs(
+               COALESCE(lt.qty_num,lt.qty::numeric,0) * COALESCE(
+                   NULLIF(lt.current_price::numeric,0),
+                   NULLIF(COALESCE(lt.entry_price_num,lt.entry_price::numeric),0),0
+               )) ELSE 0 END) AS open_mark_notional,
+           sum(CASE WHEN lt.status='open' THEN COALESCE(lt.upnl_usdt::numeric,0)
+                    ELSE 0 END) AS unrealized_pnl,
+           sum(CASE WHEN lt.status<>'open' AND (
+                    p_trade_date_override IS NULL OR
+                    (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                     AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override)
+               THEN public.verified_realized_pnl(
+                   p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+                   lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+                   lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+               ) END) AS realized_pnl,
+           sum(CASE WHEN lt.status<>'open' AND (
+                    (p_trade_date_override IS NULL AND lt.exit_ts >= now()-interval '7 days') OR
+                    (p_trade_date_override IS NOT NULL AND
+                     (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                      AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override))
+               THEN public.verified_realized_pnl(
+                   p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+                   lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+                   lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+               ) END) AS pnl_7d,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           )) AS closed_total_count,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           ) AND public.verified_realized_pnl(
+               p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+               lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+               lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+           ) IS NOT NULL) AS closed_verified_count,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           ) AND public.verified_realized_pnl(
+               p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+               lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+               lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+           ) IS NULL) AS closed_unknown_count,
+           count(*) FILTER (WHERE lt.status='open') AS open_count,
+           count(*) FILTER (WHERE lt.status='open' AND lt.current_price IS NOT NULL
+                            AND lt.upnl_usdt IS NOT NULL) AS open_priced_count,
+           count(*) FILTER (WHERE lt.status='open' AND (lt.current_price IS NULL
+                            OR lt.upnl_usdt IS NULL)) AS open_unpriced_count
+      FROM public.live_trades AS lt GROUP BY lt.strategy_id
+),
+legacy_rows AS (
+    SELECT s.id AS strategy_id, s.display_name AS strategy_name,
+           COALESCE(s.initial_equity,0)::numeric AS allocated_capital,
+           COALESCE(t.open_reserved_entry_capital,0) AS capital_deployed,
+           COALESCE(t.open_reserved_entry_capital,0) AS open_reserved_entry_capital,
+           COALESCE(t.open_mark_notional,0) AS open_mark_notional,
+           COALESCE(t.realized_pnl,0) AS realized_pnl,
+           COALESCE(e.open_pnl,t.unrealized_pnl,0) AS unrealized_pnl,
+           COALESCE(t.pnl_7d,0) AS pnl_7d,
+           COALESCE(t.closed_verified_count,0) AS closed_verified_count,
+           COALESCE(t.closed_unknown_count,0) AS closed_unknown_count,
+           COALESCE(t.closed_total_count,0) AS closed_total_count,
+           COALESCE(t.open_count,0) AS open_count,
+           COALESCE(t.open_priced_count,0) AS open_priced_count,
+           COALESCE(t.open_unpriced_count,0) AS open_unpriced_count,
+           CASE WHEN e.strategy_id IS NULL
+                THEN 'capital_summary_db_function:live_trades_open_pnl_fallback'
+                ELSE 'capital_summary_db_function:equity_snapshot_open_pnl' END AS source
+      FROM public.strategies AS s
+      LEFT JOIN legacy_trade_pnl AS t ON t.strategy_id=s.id
+      LEFT JOIN legacy_latest_equity AS e ON e.strategy_id=s.id
+),
+selected_pool AS (
+    SELECT pool.id AS pool_id,pool.pool_key,pool.pool_kind,pool.eligibility_state,
+           epoch.id AS epoch_id,epoch.state AS epoch_state,
+           epoch.allocation_config_hash
+      FROM public.accounting_pools AS pool
+      LEFT JOIN LATERAL (
+          SELECT candidate.* FROM public.accounting_epochs AS candidate
+           WHERE candidate.pool_id=pool.id AND candidate.state<>'CLOSED'
+           ORDER BY candidate.created_at DESC LIMIT 1
+      ) AS epoch ON true
+     WHERE p_strategy_accounting
+       AND (p_pool_key IS NULL OR lower(pool.pool_key)=lower(trim(p_pool_key)))
+     ORDER BY CASE WHEN lower(pool.pool_key)='binance_usdtm_futures' THEN 0
+                   WHEN pool.pool_kind='FUTURES' THEN 1 ELSE 2 END,
+              pool.updated_at DESC
+     LIMIT 1
+),
+candidate_strategies AS (
+    SELECT allocation.strategy_id FROM selected_pool AS selected
+    JOIN public.strategy_capital_allocations AS allocation
+      ON allocation.pool_id=selected.pool_id AND allocation.epoch_id=selected.epoch_id
+    UNION
+    SELECT posting.account_key FROM selected_pool AS selected
+    JOIN public.accounting_postings AS posting
+      ON posting.pool_id=selected.pool_id AND posting.epoch_id=selected.epoch_id
+     AND posting.account_scope='STRATEGY'
+    UNION
+    SELECT intent.strategy_id FROM selected_pool AS selected
+    JOIN public.order_events AS intent
+      ON intent.pool_id=selected.pool_id AND intent.epoch_id=selected.epoch_id
+     AND intent.event_type='ENTRY_INTENT'
+),
+latest_allocations AS (
+    SELECT DISTINCT ON (allocation.strategy_id)
+           allocation.strategy_id,allocation.allocation_version,
+           allocation.allocation_config_hash,allocation.activation_state,
+           allocation.allocation_pct,allocation.opening_allocation,
+           allocation.approved_capital_transfers,
+           allocation.frozen_allocated_budget
+      FROM selected_pool AS selected
+      JOIN public.strategy_capital_allocations AS allocation
+        ON allocation.pool_id=selected.pool_id AND allocation.epoch_id=selected.epoch_id
+       AND allocation.activation_state IN ('ACTIVE','SHADOW')
+     ORDER BY allocation.strategy_id,
+              CASE allocation.activation_state WHEN 'ACTIVE' THEN 0 ELSE 1 END,
+              allocation.allocation_version DESC
+),
+strategy_components AS (
+    SELECT posting.account_key AS strategy_id,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE event.event_type<>'CORRECTION'
+                 AND posting.component='OPENING_ALLOCATION'),0) AS opening_allocation,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE posting.component='CAPITAL_TRANSFER'),0) AS capital_transfers,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE event.event_type<>'CORRECTION'
+                 AND posting.component='TRADE_REALIZED_PNL'),0) AS trade_realized_pnl,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE event.event_type<>'CORRECTION'
+                 AND posting.component='COMMISSION'),0) AS fee_pnl,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE event.event_type<>'CORRECTION'
+                 AND posting.component='FUNDING'),0) AS funding_pnl,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE event.event_type='CORRECTION'
+                 AND posting.component IN (
+                     'TRADE_REALIZED_PNL','COMMISSION','FUNDING'
+                 )),0) AS correction_pnl
+      FROM selected_pool AS selected
+      JOIN public.accounting_postings AS posting
+        ON posting.pool_id=selected.pool_id AND posting.epoch_id=selected.epoch_id
+       AND posting.account_scope='STRATEGY'
+      JOIN public.accounting_journal_events AS event
+        ON event.id=posting.journal_event_id
+     GROUP BY posting.account_key
+),
+house_components AS (
+    SELECT COALESCE(sum(posting.amount) FILTER (
+               WHERE posting.account_key='HOUSE/UNATTRIBUTED'),0) AS unattributed_balance,
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE posting.account_key='HOUSE/ROUNDING'),0) AS rounding_balance
+      FROM selected_pool AS selected
+      LEFT JOIN public.accounting_postings AS posting
+        ON posting.pool_id=selected.pool_id AND posting.epoch_id=selected.epoch_id
+       AND posting.account_scope='HOUSE'
+),
+ownership_conflicts AS (
+    SELECT count(*) AS conflict_count FROM selected_pool AS selected
+    JOIN public.strategy_instrument_claims AS left_claim
+      ON lower(left_claim.pool_key)=lower(selected.pool_key)
+     AND left_claim.active AND left_claim.lifecycle_state='ACTIVE'
+    JOIN public.strategy_instrument_claims AS right_claim
+      ON right_claim.claim_id>left_claim.claim_id
+     AND lower(right_claim.pool_key)=lower(left_claim.pool_key)
+     AND lower(right_claim.instrument_id)=lower(left_claim.instrument_id)
+     AND right_claim.active AND right_claim.lifecycle_state='ACTIVE'
+     AND right_claim.strategy_id<>left_claim.strategy_id
+     AND (left_claim.position_side='BOTH' OR right_claim.position_side='BOTH'
+          OR left_claim.position_side=right_claim.position_side)
+),
+readiness AS (
+    SELECT selected.*,
+           house.unattributed_balance,house.rounding_balance,
+           (SELECT count(*) FROM candidate_strategies) AS strategy_count,
+           (SELECT count(*) FROM candidate_strategies AS candidate
+             LEFT JOIN latest_allocations AS allocation
+               ON allocation.strategy_id=candidate.strategy_id
+            WHERE allocation.strategy_id IS NULL
+               OR allocation.activation_state<>'ACTIVE'
+               OR allocation.allocation_pct IS NULL
+               OR allocation.allocation_config_hash IS DISTINCT FROM
+                  selected.allocation_config_hash) AS missing_allocation_count,
+           conflicts.conflict_count
+      FROM selected_pool AS selected CROSS JOIN house_components AS house
+      CROSS JOIN ownership_conflicts AS conflicts
+),
+readiness_status AS (
+    SELECT readiness.*,
+           (readiness.epoch_state='ACTIVE'
+            AND readiness.eligibility_state='ELIGIBLE'
+            AND readiness.strategy_count>0
+            AND readiness.missing_allocation_count=0
+            AND readiness.conflict_count=0
+            AND readiness.unattributed_balance=0) AS display_ready,
+           CASE
+             WHEN readiness.epoch_id IS NULL THEN 'active accounting epoch is missing'
+             WHEN readiness.epoch_state<>'ACTIVE' THEN 'accounting epoch is not ACTIVE'
+             WHEN readiness.eligibility_state<>'ELIGIBLE' THEN 'accounting pool is not ELIGIBLE'
+             WHEN readiness.strategy_count=0 THEN 'strategy attribution evidence is missing'
+             WHEN readiness.missing_allocation_count>0 THEN 'operator-approved allocations are missing'
+             WHEN readiness.conflict_count>0 THEN 'same-side ownership conflict is unresolved'
+             WHEN readiness.unattributed_balance<>0 THEN 'HOUSE/UNATTRIBUTED balance is unresolved'
+             ELSE NULL END AS unavailable_reason
+      FROM readiness
+),
+wallet_rows AS (
+    SELECT candidate.strategy_id,COALESCE(strategy.display_name,candidate.strategy_id) AS strategy_name,
+           ready.*,allocation.allocation_version,allocation.allocation_config_hash AS strategy_config_hash,
+           allocation.activation_state,allocation.allocation_pct,
+           COALESCE(component.opening_allocation,0) AS opening_allocation,
+           COALESCE(component.capital_transfers,0) AS capital_transfers,
+           allocation.frozen_allocated_budget,
+           COALESCE(component.trade_realized_pnl,0) AS trade_realized_pnl,
+           COALESCE(component.fee_pnl,0) AS fee_pnl,
+           COALESCE(component.funding_pnl,0) AS funding_pnl,
+           COALESCE(component.correction_pnl,0) AS correction_pnl
+      FROM readiness_status AS ready CROSS JOIN candidate_strategies AS candidate
+      LEFT JOIN public.strategies AS strategy ON strategy.id=candidate.strategy_id
+      LEFT JOIN latest_allocations AS allocation ON allocation.strategy_id=candidate.strategy_id
+      LEFT JOIN strategy_components AS component ON component.strategy_id=candidate.strategy_id
+),
+ranked_wallets AS (
+    SELECT wallet.*,
+           wallet.trade_realized_pnl+wallet.fee_pnl+wallet.funding_pnl+
+             wallet.correction_pnl AS contribution,
+           dense_rank() OVER (ORDER BY
+             wallet.trade_realized_pnl+wallet.fee_pnl+wallet.funding_pnl+
+             wallet.correction_pnl ASC) AS contribution_rank
+      FROM wallet_rows AS wallet
+)
+SELECT legacy.strategy_id,legacy.strategy_name,legacy.allocated_capital,
+       legacy.capital_deployed,legacy.open_reserved_entry_capital,
+       legacy.open_mark_notional,legacy.realized_pnl,legacy.unrealized_pnl,
+       legacy.realized_pnl+legacy.unrealized_pnl,legacy.pnl_7d,
+       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0),
+       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0),
+       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0)+legacy.unrealized_pnl,
+       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0)-
+         legacy.capital_deployed,
+       legacy.closed_unknown_count,legacy.closed_verified_count,
+       legacy.closed_unknown_count,legacy.closed_total_count,legacy.open_count,
+       legacy.open_priced_count,legacy.open_unpriced_count,legacy.source,
+       upper(COALESCE(p_report_currency,'USDT')),
+       upper(COALESCE(p_report_currency,'USDT')),
+       'STRATEGY',NULL::text,NULL::text,NULL::uuid,NULL::text,NULL::text,
+       NULL::bigint,NULL::text,NULL::text,NULL::numeric,NULL::numeric,NULL::numeric,
+       NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,
+       NULL::numeric,NULL::numeric,NULL::numeric,NULL::bigint,NULL::text,
+       false,NULL::text
+  FROM legacy_rows AS legacy WHERE NOT p_strategy_accounting
+UNION ALL
+SELECT wallet.strategy_id,wallet.strategy_name,wallet.frozen_allocated_budget,
+       NULL::numeric,NULL::numeric,NULL::numeric,wallet.contribution,NULL::numeric,
+       NULL::numeric,NULL::numeric,
+       wallet.opening_allocation+wallet.capital_transfers+wallet.contribution,
+       wallet.opening_allocation+wallet.capital_transfers+wallet.contribution,
+       NULL::numeric,NULL::numeric,0::bigint,0::bigint,0::bigint,0::bigint,
+       0::bigint,0::bigint,0::bigint,'strategy_capital_pnl_summary:epoch_journal',
+       upper(COALESCE(p_report_currency,'USDT')),
+       upper(COALESCE(p_report_currency,'USDT')),
+       'STRATEGY',wallet.pool_key,wallet.pool_kind,wallet.epoch_id,wallet.epoch_state,
+       wallet.eligibility_state,wallet.allocation_version,wallet.strategy_config_hash,
+       wallet.activation_state,wallet.allocation_pct,wallet.opening_allocation,
+       wallet.capital_transfers,wallet.frozen_allocated_budget,wallet.trade_realized_pnl,
+       wallet.fee_pnl,wallet.funding_pnl,wallet.correction_pnl,
+       wallet.opening_allocation+wallet.capital_transfers+wallet.contribution,
+       wallet.unattributed_balance,wallet.rounding_balance,wallet.contribution,
+       wallet.contribution_rank::bigint,'UNREALIZED_AND_DEPLOYED_UNAVAILABLE',
+       wallet.display_ready,wallet.unavailable_reason
+  FROM ranked_wallets AS wallet WHERE p_strategy_accounting
+UNION ALL
+SELECT NULL::text,NULL::text,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,
+       NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,
+       NULL::numeric,NULL::numeric,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,
+       0::bigint,0::bigint,'strategy_capital_pnl_summary:epoch_journal',
+       upper(COALESCE(p_report_currency,'USDT')),
+       upper(COALESCE(p_report_currency,'USDT')),
+       'POOL_STATUS',ready.pool_key,ready.pool_kind,ready.epoch_id,ready.epoch_state,
+       ready.eligibility_state,NULL::bigint,ready.allocation_config_hash,NULL::text,
+       NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,NULL::numeric,
+       NULL::numeric,NULL::numeric,NULL::numeric,ready.unattributed_balance,
+       ready.rounding_balance,NULL::numeric,NULL::bigint,
+       'UNREALIZED_AND_DEPLOYED_UNAVAILABLE',ready.display_ready,ready.unavailable_reason
+  FROM readiness_status AS ready WHERE p_strategy_accounting
+$function$;
+ALTER FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+    OWNER TO accounting_owner;
+GRANT SELECT ON TABLE public.strategies, public.equity_snapshots, public.live_trades
+    TO accounting_owner;
+REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+    FROM PUBLIC, strategy_user, marketdata_reader, accounting_coordinator,
+         accounting_ingest, accounting_reader;
+GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+    TO accounting_manager;
+
+DO $relay_grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'relay_rw') THEN
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean) TO relay_rw';
+    END IF;
+END
+$relay_grant$;
+""")
+
+
+def _restore_legacy_strategy_capital_pnl_summary() -> None:
+    """Restore revision-013's two-argument compatibility shape on downgrade."""
+    op.execute(
+        "DROP FUNCTION IF EXISTS public.strategy_capital_pnl_summary(text,date,text,boolean)"
+    )
+    op.execute(r"""
+CREATE FUNCTION public.strategy_capital_pnl_summary(
+    p_report_currency text DEFAULT 'USDT',
+    p_trade_date_override date DEFAULT NULL
+)
+RETURNS TABLE (
+    strategy_id text,strategy_name text,allocated_capital numeric,
+    capital_deployed numeric,open_reserved_entry_capital numeric,
+    open_mark_notional numeric,realized_pnl numeric,unrealized_pnl numeric,
+    net_pnl numeric,pnl_7d numeric,realized_capital numeric,current_capital numeric,
+    marked_equity numeric,capital_available numeric,unknown_pnl_rows bigint,
+    closed_verified_count bigint,closed_unknown_count bigint,closed_total_count bigint,
+    open_count bigint,open_priced_count bigint,open_unpriced_count bigint,
+    accounting_source text,report_currency text,capital_currency text
+)
+LANGUAGE sql STABLE AS $function$
+WITH latest_equity AS (
+    SELECT DISTINCT ON (strategy_id) strategy_id,equity,open_pnl
+      FROM public.equity_snapshots ORDER BY strategy_id,id DESC
+),
+trade_pnl AS (
+    SELECT lt.strategy_id,
+           sum(CASE WHEN lt.status='open' THEN COALESCE(
+               lt.stake_amount::numeric,
+               abs(COALESCE(lt.qty_num,lt.qty::numeric,0) *
+                   COALESCE(NULLIF(COALESCE(lt.entry_price_num,lt.entry_price::numeric),0),0)),
+               0) ELSE 0 END) AS open_reserved_entry_capital,
+           sum(CASE WHEN lt.status='open' THEN abs(
+               COALESCE(lt.qty_num,lt.qty::numeric,0) * COALESCE(
+                   NULLIF(lt.current_price::numeric,0),
+                   NULLIF(COALESCE(lt.entry_price_num,lt.entry_price::numeric),0),0
+               )) ELSE 0 END) AS open_mark_notional,
+           sum(CASE WHEN lt.status='open' THEN COALESCE(lt.upnl_usdt::numeric,0)
+                    ELSE 0 END) AS live_trade_unrealized_pnl,
+           sum(CASE WHEN lt.status<>'open' AND (
+                    p_trade_date_override IS NULL OR
+                    (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                     AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override)
+               THEN public.verified_realized_pnl(
+                   p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+                   lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+                   lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+               ) END) AS realized_pnl,
+           sum(CASE WHEN lt.status<>'open' AND (
+                    (p_trade_date_override IS NULL AND lt.exit_ts >= now()-interval '7 days') OR
+                    (p_trade_date_override IS NOT NULL AND
+                     (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                      AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override))
+               THEN public.verified_realized_pnl(
+                   p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+                   lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+                   lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+               ) END) AS pnl_7d,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           )) AS closed_total_count,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           ) AND public.verified_realized_pnl(
+               p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+               lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+               lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+           ) IS NOT NULL) AS closed_verified_count,
+           count(*) FILTER (WHERE lt.status<>'open' AND (
+               p_trade_date_override IS NULL OR
+               (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override
+           ) AND public.verified_realized_pnl(
+               p_report_currency,lt.pnl_currency,lt.pnl_usdt_num,lt.pnl_usdt,
+               lt.entry_price_num,lt.entry_price,lt.exit_price_num,lt.exit_price,
+               lt.qty_num,lt.qty,lt.fee_usdt_num,lt.fee_usdt,lt.direction,lt.pos_dir
+           ) IS NULL) AS closed_unknown_count,
+           count(*) FILTER (WHERE lt.status='open') AS open_count,
+           count(*) FILTER (WHERE lt.status='open' AND lt.current_price IS NOT NULL
+                            AND lt.upnl_usdt IS NOT NULL) AS open_priced_count,
+           count(*) FILTER (WHERE lt.status='open' AND (lt.current_price IS NULL
+                            OR lt.upnl_usdt IS NULL)) AS open_unpriced_count
+      FROM public.live_trades AS lt GROUP BY lt.strategy_id
+),
+projected AS (
+    SELECT s.id AS strategy_id,s.display_name AS strategy_name,
+           COALESCE(s.initial_equity,0)::numeric AS allocated_capital,
+           COALESCE(t.open_reserved_entry_capital,0) AS open_reserved_entry_capital,
+           COALESCE(t.open_mark_notional,0) AS open_mark_notional,
+           COALESCE(t.realized_pnl,0) AS realized_pnl,
+           COALESCE(e.open_pnl,t.live_trade_unrealized_pnl,0) AS unrealized_pnl,
+           COALESCE(t.pnl_7d,0) AS pnl_7d,
+           COALESCE(t.closed_verified_count,0) AS closed_verified_count,
+           COALESCE(t.closed_unknown_count,0) AS closed_unknown_count,
+           COALESCE(t.closed_total_count,0) AS closed_total_count,
+           COALESCE(t.open_count,0) AS open_count,
+           COALESCE(t.open_priced_count,0) AS open_priced_count,
+           COALESCE(t.open_unpriced_count,0) AS open_unpriced_count,
+           CASE WHEN e.strategy_id IS NULL
+                THEN 'capital_summary_db_function:live_trades_open_pnl_fallback'
+                ELSE 'capital_summary_db_function:equity_snapshot_open_pnl' END AS source
+      FROM public.strategies AS s
+      LEFT JOIN trade_pnl AS t ON t.strategy_id=s.id
+      LEFT JOIN latest_equity AS e ON e.strategy_id=s.id
+)
+SELECT projected.strategy_id,projected.strategy_name,projected.allocated_capital,
+       projected.open_reserved_entry_capital,projected.open_reserved_entry_capital,
+       projected.open_mark_notional,projected.realized_pnl,projected.unrealized_pnl,
+       projected.realized_pnl+projected.unrealized_pnl,projected.pnl_7d,
+       projected.allocated_capital+projected.realized_pnl,
+       projected.allocated_capital+projected.realized_pnl,
+       projected.allocated_capital+projected.realized_pnl+projected.unrealized_pnl,
+       projected.allocated_capital+projected.realized_pnl-
+         projected.open_reserved_entry_capital,
+       projected.closed_unknown_count,projected.closed_verified_count,
+       projected.closed_unknown_count,projected.closed_total_count,
+       projected.open_count,projected.open_priced_count,projected.open_unpriced_count,
+       projected.source,upper(COALESCE(p_report_currency,'USDT')),
+       upper(COALESCE(p_report_currency,'USDT'))
+  FROM projected ORDER BY projected.strategy_name
+$function$;
+""")
+
+
 def _add_order_event_columns() -> None:
     columns = (
         sa.Column("request_id", sa.Text()),
@@ -2164,6 +2686,8 @@ GRANT EXECUTE ON FUNCTION public.consume_strategy_spot_lots(
 ) TO accounting_ingest;
 """)
 
+    _replace_strategy_capital_pnl_summary()
+
     op.execute("ALTER TABLE public.strategy_capital_allocations OWNER TO accounting_owner")
     op.execute("ALTER TABLE public.strategy_inventory_lots OWNER TO accounting_owner")
     op.execute("REVOKE ALL ON TABLE public.strategy_capital_allocations FROM PUBLIC")
@@ -2294,6 +2818,11 @@ BEGIN
 END
 $evidence_guard$;
 """)
+    _restore_legacy_strategy_capital_pnl_summary()
+    op.execute(
+        "REVOKE SELECT ON TABLE public.strategies, public.equity_snapshots, "
+        "public.live_trades FROM accounting_owner"
+    )
     op.execute(
         "DROP FUNCTION public.append_attributed_event_compensation_pair("
         "uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb)"

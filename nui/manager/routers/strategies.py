@@ -86,6 +86,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Optional
 
+import psycopg2.extras
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Path as FPath, Query
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -422,6 +424,50 @@ def get_open_trades(sid: str = Depends(_check_strategy_exists_local)):
 # Analytics (PG-backed via pg_trades)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _read_strategy_wallet_for_profit(sid: str) -> dict | None:
+    """Read the existing projection; off mode leaves legacy analytics untouched."""
+    from nui.manager import manager as _mgr
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+    from nui.sdk.settings import get_settings
+
+    mode = str(getattr(get_settings(), "strategy_accounting_mode", "off"))
+    if mode == "off" or _mgr._pg_accounting_conn is None:
+        return None
+    try:
+        with _mgr._pg_accounting_conn.connection() as connection:
+            with connection.cursor(
+                cursor_factory=psycopg2.extras.RealDictCursor
+            ) as cursor:
+                cursor.execute(
+                    "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
+                    ("USDT", None, None),
+                )
+                payload = _build_strategy_accounting_payload(
+                    [dict(row) for row in cursor.fetchall()],
+                    strategy_accounting_mode=mode,
+                )
+        return next(
+            (row for row in payload["strategies"] if row.get("strategy_id") == sid),
+            None,
+        )
+    except Exception as exc:
+        _mgr.log.warning("[STRATEGIES] strategy wallet read failed for %s: %s", sid, exc)
+        return None
+
+
+def _with_strategy_wallet_profit(sid: str, legacy: dict) -> dict:
+    wallet = _read_strategy_wallet_for_profit(sid)
+    if wallet is None:
+        return legacy
+    return {
+        **legacy,
+        "total_profit_abs": wallet.get("loss_contribution"),
+        "realized_pnl": wallet.get("loss_contribution"),
+        "current_capital": wallet.get("realized_wallet"),
+        "accounting_source": wallet.get("accounting_source"),
+        "strategy_wallet": wallet,
+    }
+
 @router.get("/strategies/{sid}/profit")
 def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     from nui.manager import manager as _mgr
@@ -430,11 +476,11 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     open_cnt = _mgr.pg_trades.open_trade_count(sid)
 
     if not closed:
-        return {
+        return _with_strategy_wallet_profit(sid, {
             "trade_count": 0, "closed_count": 0, "open_count": open_cnt,
             "profit_today": 0.0, "profit_today_realized": 0.0,
             "profit_7d": 0.0, "profit_mtd": 0.0,
-        }
+        })
 
     pnls    = [r["pnl_pct"] for r in closed if r["pnl_pct"] is not None]
     pnl_abs = [r["pnl_abs"] for r in closed if r["pnl_abs"] is not None]
@@ -478,7 +524,7 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     _ann_ret = statistics.mean(_monthly_rets) * 12 if _monthly_rets else 0.0
     calmar   = round(_ann_ret / abs(max_dd), 3) if max_dd < 0 else 0.0
 
-    return {
+    return _with_strategy_wallet_profit(sid, {
         "trade_count":      len(pnls),
         "closed_count":     len(pnls),
         "open_count":       open_cnt,
@@ -501,14 +547,16 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
         "profit_today_realized":  round(profit_today, 4),
         "profit_7d":              round(profit_7d, 4),
         "profit_mtd":             round(profit_mtd, 4),
-    }
+    })
 
 
 @router.get("/strategies/{sid}/profit_all")
 def get_profit_all(sid: str = Depends(_check_strategy_exists_local)):
     """Profit split by direction (long vs short). W2-004: PG-backed."""
     from nui.manager import manager as _mgr
-    return _mgr.pg_trades.profit_by_direction(sid)
+    result = _mgr.pg_trades.profit_by_direction(sid)
+    wallet = _read_strategy_wallet_for_profit(sid)
+    return result if wallet is None else {**result, "strategy_wallet": wallet}
 
 
 @router.get("/strategies/{sid}/stats")
