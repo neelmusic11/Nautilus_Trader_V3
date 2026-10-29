@@ -1495,6 +1495,18 @@ def test_hard_do_not_create_registry(repo_root: Path) -> None:
         ], pattern
 
 
+def test_accounting_coordinator_image_copies_strategy_attribution_module(
+    repo_root: Path,
+) -> None:
+    dockerfile = (
+        repo_root / "ops/accounting-coordinator/Dockerfile"
+    ).read_text()
+    assert (
+        "COPY ops/accounting-coordinator/attribution.py /app/attribution.py"
+        in dockerfile
+    )
+
+
 def test_phase3_hard_do_not_create_registry(repo_root: Path) -> None:
     forbidden_paths = (
         "nui/sdk/strategy_accounting.py",
