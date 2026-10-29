@@ -61,6 +61,7 @@ from nui.manager.accounting_admin import (  # noqa: E402
     AccountingAdminTransport,
 )
 from nui.manager.identity_repair import IdentityRepairManagerTransport  # noqa: E402
+from nui.manager import auth as auth_module  # noqa: E402
 from nui.manager import manager as manager_module  # noqa: E402
 from nui.manager.routers.auth import router as auth_router  # noqa: E402
 from nui.manager.routers import accounting as accounting_router  # noqa: E402
@@ -75,11 +76,18 @@ from nui.sdk.accounting_types import (  # noqa: E402
     FuturesAccountObservation,
     SpotAccountObservation,
 )
+
 from nui.sdk.venue_binance import accounting_account_fingerprint  # noqa: E402
 from tests.test_reconciliation_identity_repair_pg import (  # noqa: E402
     _fresh_observation_request,
     _insert_live_trade,
 )
+
+# This process cannot start without the exact per-run fixture token validated
+# above. Permit the mandatory UI scenarios to create independent authenticated
+# browser contexts without weakening the production five-attempt limit.
+assert FIXTURE_TOKEN
+auth_module._LOGIN_MAX_ATTEMPTS = max(auth_module._LOGIN_MAX_ATTEMPTS, 50)
 
 
 def _docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:

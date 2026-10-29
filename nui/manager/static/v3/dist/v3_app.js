@@ -697,6 +697,11 @@ function StrategyWalletsPanel() {
   const status = String(accounting.status || "off").toLowerCase();
   const pool = accounting.pool || null;
   const epoch = accounting.epoch || null;
+  const hasSelectedScope = typeof (pool && pool.key) === "string" && pool.key.trim() !== "" &&
+  typeof (epoch && epoch.id) === "string" && epoch.id.trim() !== "";
+  const selectionMatchesSummary = hasSelectedScope &&
+  cap.pool_key === pool.key &&
+  cap.epoch_id === epoch.id;
   const hasScopedRows = rows.length > 0 && rows.every((row) =>
   typeof row.pool_key === "string" && row.pool_key.trim() !== "" &&
   typeof row.epoch_id === "string" && row.epoch_id.trim() !== ""
@@ -707,9 +712,11 @@ function StrategyWalletsPanel() {
   const singleEpoch = epochIds.length <= 1;
   const selectedPoolMatches = !pool || !pool.key || poolKeys.length === 0 || poolKeys[0] === pool.key;
   const selectedEpochMatches = !epoch || !epoch.id || epochIds.length === 0 || epochIds[0] === epoch.id;
-  const available = accounting.authoritative === true &&
+  const available = mode === "display" &&
+  accounting.authoritative === true &&
   accounting.display_ready === true &&
   status === "available" &&
+  selectionMatchesSummary &&
   hasScopedRows &&
   singlePool &&
   selectedPoolMatches &&
@@ -721,7 +728,11 @@ function StrategyWalletsPanel() {
   status === "shadow" ? "SHADOW" :
   status === "off" ? "OFF" :
   "UNAVAILABLE";
-  const reason = status === "available" && !hasScopedRows ?
+  const reason = status === "available" && !hasSelectedScope ?
+  "Strategy wallet display requires an explicit pool and epoch selection." :
+  status === "available" && !selectionMatchesSummary ?
+  "Selected pool and epoch do not match the top-level strategy summary." :
+  status === "available" && !hasScopedRows ?
   "Strategy wallet rows are missing pool or epoch scope." :
   !singlePool || !selectedPoolMatches ?
   "Mixed or mismatched pool rows are not displayed without an explicit consolidated view." :

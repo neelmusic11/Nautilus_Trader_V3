@@ -172,6 +172,19 @@ function missingScopeResponse() {
   return response;
 }
 
+function shadowAuthoritativeResponse() {
+  const response = displayResponse();
+  response.strategy_accounting.mode = "shadow";
+  return response;
+}
+
+function missingSummarySelectionResponse() {
+  const response = displayResponse();
+  delete response.summary.pool_key;
+  delete response.summary.epoch_id;
+  return response;
+}
+
 async function verifyWalletFlow(page, response, flowName, assertion) {
   test.setTimeout(120000);
   page.setDefaultTimeout(15000);
@@ -261,7 +274,7 @@ test("display mode fails closed when row epoch differs from selected epoch", asy
     const unavailable = page.getByTestId("strategy-wallets-unavailable");
     await expect(unavailable).toBeVisible();
     await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
-    await expect(unavailable.getByText(/Mixed or mismatched epoch rows/)).toBeVisible();
+    await expect(unavailable.getByText(/do not match the top-level strategy summary/)).toBeVisible();
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
   });
 });
@@ -272,6 +285,26 @@ test("display mode fails closed when any strategy row lacks pool or epoch scope"
     await expect(unavailable).toBeVisible();
     await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
     await expect(unavailable.getByText(/missing pool or epoch scope/)).toBeVisible();
+    await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
+  });
+});
+
+test("shadow mode cannot become authoritative from contradictory availability flags", async ({page}) => {
+  await verifyWalletFlow(page, shadowAuthoritativeResponse(), "shadow_authoritative_wallets_unavailable", async () => {
+    const unavailable = page.getByTestId("strategy-wallets-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+    await expect(unavailable).not.toContainText("AUTHORITATIVE");
+    await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
+  });
+});
+
+test("display mode requires an explicit top-level pool and epoch selection", async ({page}) => {
+  await verifyWalletFlow(page, missingSummarySelectionResponse(), "missing_summary_selection_wallets_unavailable", async () => {
+    const unavailable = page.getByTestId("strategy-wallets-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+    await expect(unavailable).not.toContainText("AUTHORITATIVE");
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
   });
 });
