@@ -371,7 +371,7 @@ This section supersedes the next-session boundary in this document for current w
 | NT-V3 | `/home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase3`, `codex/binance-accounting-phase3` | `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` | `8888e595589339f49f5d7435b31ef87e0a489e59` |
 | Nautilus_Strategies | `/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase3`, `codex/binance-accounting-phase3` | `b3a17e754454557e6ffde727eb707569f4c59927` | `7de4d936a85420d04078cd6f6c29b3fb52da3048` |
 
-Both source branches were pushed. The active runtime integration commit is NT-V3 `679d66614dc5a5475cbefa29fcedd4f892f5f3a3`; the Strategies source checkout resolves to `7de4d936a85420d04078cd6f6c29b3fb52da3048`.
+Both source branches were pushed. The limited-deployment handoff was recorded at NT-V3 runtime commit `a6c07458d96478906a03e8b7a667f3e54fb0dcb9`, which contains the Phase 3 code merge `679d66614dc5a5475cbefa29fcedd4f892f5f3a3` plus the deployment documentation. The corresponding Strategies checkout was `cf404b42d04101d4c67b7a1b71c612acc691a0d7`, which contains the reviewed strategy code `7de4d936a85420d04078cd6f6c29b3fb52da3048` plus its architecture documentation. Later documentation-only continuation commits may advance the branch heads without changing these code authorities.
 
 ### Phase 3 checkpoint result
 
@@ -398,7 +398,7 @@ The complete Phase 3 lane passed 734 tests with one expected skip at NT-V3 `2cda
 - Runners were not recreated. Existing S8 remains unhealthy. The source checkout alone is not proof that runner-loaded Phase 3 code is active.
 - Modes remain Binance `demo`, `ACCOUNTING_MODE=observe`, `ACCOUNTING_LEDGER_MODE=shadow`, and `STRATEGY_ACCOUNTING_MODE=off`.
 
-No signed Binance read, reset, allocation activation, position/order change, submitted-size change, display activation, reservation, or Phase 4 enforcement was performed.
+The deployment did not initiate a new signed Binance read, reset, allocation activation, position/order change, submitted-size change, display activation, reservation, or Phase 4 enforcement. The pre-existing coordinator process was left running on its prior image and was not restarted as part of the rollout.
 
 ### Next authorized checkpoint
 
@@ -411,3 +411,106 @@ Do not begin Phase 4 or claim Phase 3 release completion. The next work requires
 5. exact conservation and rebuild parity;
 6. no unresolved same-side collision and no material `HOUSE/UNATTRIBUTED` balance;
 7. a separate Phase 4 plan/review/deployment authorization.
+
+---
+
+## 9. Next-Session Continuation Runbook
+
+Start the next session here. Phase 3 feature development and review are complete; do not repeat Tasks 3.1–3.5 or create replacement accounting surfaces. The next session is an operator-controlled runtime activation and evidence-collection session, not Phase 4 development.
+
+### 9.1 Source and runtime authority
+
+Use these existing runtime worktrees unless a fresh read-only check proves that the deployment topology changed:
+
+- NT-V3: `/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration`, branch `codex/universal-reconciliation-identity-repair-integration`;
+- Strategies: `/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/universal-reconciliation-identity-repair-routing-integration`, branch `codex/universal-reconciliation-identity-repair-routing-integration`.
+
+At this handoff, the reviewed code authorities are NT-V3 `8888e595589339f49f5d7435b31ef87e0a489e59` and Strategies `7de4d936a85420d04078cd6f6c29b3fb52da3048`. The later commits on the runtime branches are documentation-only. Both Phase 3 source branches and both runtime integration branches are pushed.
+
+Preserve all ignored runtime overlays and untracked `_forensics`/`test-results` trees. Do not clean, stage, rewrite, or relocate them. Do not use `./scripts/start.sh` or an unscoped `docker compose up -d --build`; either command can rebuild/restart unrelated services and can start the intentionally absent Spot accounting coordinator.
+
+### 9.2 Mandatory read-only opening audit
+
+Before any Git, image, Compose, mode, or database mutation:
+
+1. read every applicable `AGENTS.md` and re-read this handoff plus the Phase 3 execution record;
+2. capture both worktree branches, exact HEADs, remotes, and `git status --short --branch`; stop on source drift;
+3. inspect the active Compose project, container image IDs, start times, health, and resolved configuration for manager, relay, Futures accounting coordinator, and all six runners;
+4. confirm database head 014, current pool/epoch state, accounting conservation counts, Phase 3 evidence counts, ownership conflicts, HOUSE/UNATTRIBUTED balances, open trades, and nonterminal orders using local PostgreSQL evidence only;
+5. confirm `ACCOUNTING_MODE=observe`, `ACCOUNTING_LEDGER_MODE=shadow`, Binance `demo`, `RISK_TIMEZONE=Asia/Dubai`, and `STRATEGY_ACCOUNTING_MODE=off` in `.env`, every rendered runner, manager, coordinator, and relay;
+6. verify the existing backup with `gzip -t` and SHA-256 before relying on it; create and verify a fresh backup before any new schema or operationally significant mutation;
+7. confirm whether S8 is still unhealthy and determine the current cause from local logs/health evidence before considering its restart.
+
+The prior deployment map observed open live-trade and nonterminal-order records and an unhealthy S8. Treat those counts as stale historical evidence: re-query them, and do not infer that the account is flat or that runner recreation is neutral.
+
+### 9.3 Explicit authorization gate
+
+Stop after the read-only audit unless the operator explicitly authorizes all relevant boundaries:
+
+- signed Binance account/income/reconciliation reads;
+- deploying/restarting the Futures accounting coordinator;
+- changing `STRATEGY_ACCOUNTING_MODE` from `off` to `shadow`;
+- recreating runners one at a time with the associated reconciliation and order-lifecycle risk.
+
+Authorization to perform one item does not imply authorization for the others. Do not start `spot-accounting-coordinator`; that is a separate signed-Spot boundary. Do not reset accounting, close or cancel anything, switch to display, or enable reservations/enforcement unless those actions receive their own later authorization and prerequisites are proven.
+
+### 9.4 Coordinator-first activation after authorization
+
+The Phase 3 coordinator image was built and staged as `sha256:06f0bf8f74ab6dd9fb4964713a695c98f3503f5d3830a69282930daff76d298f`; the old coordinator remained active at the handoff. Re-resolve the tag and digest before use rather than assuming the staged tag is unchanged.
+
+If signed-read and coordinator-restart authorization is granted:
+
+1. render the exact Compose configuration and prove only the Futures coordinator is targeted;
+2. recreate `accounting-coordinator` with `--no-deps`; do not start the Spot coordinator;
+3. verify the packaged `/app/attribution.py`, image/provenance labels, mode values, database head compatibility, container health, fresh watermark, source/journal/posting conservation, and restart idempotency;
+4. inspect signed comparison results for external/manual/unprovable activity, ownership conflicts, and funding-rate gaps; keep such economics in `HOUSE/UNATTRIBUTED`;
+5. stop and roll forward on any schema, import, deduplication, conservation, or identity failure. Do not compensate or rewrite evidence manually.
+
+Coordinator health alone does not authorize runner recreation or prove strategy-wallet readiness.
+
+### 9.5 Runner shadow rollout after separate authorization
+
+If shadow-mode and runner-restart authorization is also granted:
+
+1. set `STRATEGY_ACCOUNTING_MODE=shadow` once in the runtime `.env`, retain explicit `${STRATEGY_ACCOUNTING_MODE:-off}` wiring in all six overlays, and render every service before applying it;
+2. prove no sizing/config diff beyond the accounting mode and no Phase 4 reservation/enforcement object or setting;
+3. recreate one healthy runner at a time, waiting for execution-engine connection, reconciliation completion, health, and unchanged submitted-size behavior before continuing;
+4. leave S8 until last and restart it only after the existing unhealthy condition is understood and its normal startup prerequisites are satisfied;
+5. verify that each approved entry path records diagnostic evidence before pending-entry registration/submit while the submitted quantity remains identical to the established strategy formula;
+6. verify exact fill/fee/realized/funding evidence and zero-net reclassification without acquiring claims or blocking entries;
+7. on any runner failure, return only that runner to the previous image/mode as appropriate and preserve all evidence for review.
+
+Do not call the rollout complete because source is mounted or a container is running. Prove the loaded commit/image, mode, health, and evidence behavior for each process.
+
+### 9.6 Shadow evidence and allocation gate
+
+After all authorized shadow processes are stable:
+
+- collect at least 24 continuous hours plus one actual funding event;
+- prove source/journal/posting and pool conservation across restarts;
+- prove rebuild parity for Futures, Spot lots, direct fees, realized PnL, and signed-leg funding;
+- quantify every remaining HOUSE/UNATTRIBUTED and HOUSE/ROUNDING balance by immutable source identity;
+- resolve every exact same-side ownership collision or keep display unavailable;
+- obtain operator-approved allocation percentages for Futures S3/S4/S5/S6/S8 and Spot S11, each pool totaling `<=100%`, with the remainder retained as `HOUSE/RESERVE`;
+- bind the exact version/hash/canonical allocation payload into the future reset preview and execute requests. Do not derive percentages from historical `initial_equity`, stake values, wallet balances, or hard-coded amounts.
+
+### 9.7 Reset, display, and Phase 4 boundaries
+
+Only after shadow evidence and approved allocations pass review:
+
+1. prove with fresh signed reads that the relevant pool is flat and orderless;
+2. run reset preview first and review its source hash, allocation version/hash, strategy/HOUSE openings, rounding, and Spot unallocated-assets rows;
+3. execute only the exact bound preview under explicit reset authorization;
+4. prove the reset transaction created one ACTIVE reconciled epoch atomically, with exact conservation and no partial allocation/audit state;
+5. enable `display` only after the projection reports authoritative, complete, same-pool/same-epoch coverage and all blockers are cleared.
+
+Phase 4 remains a separate project. It requires a new reviewed plan, revision 015, reservation/enforcement tests, and explicit authorization. Phase 3 success does not authorize Phase 4 implementation or deployment.
+
+### 9.8 Rollback and next-session report
+
+- Prefer an image/mode forward fix. Do not downgrade revision 014 when Phase 3 evidence exists.
+- A downgrade to 013 is permissible only with the new writers stopped and proof that Phase 3 allocation, lot, intent, funding, and reclassification evidence is empty; it is destructive and requires explicit operator approval.
+- Restoring the database backup is a last-resort operator action because it discards all events written after the backup.
+- Never delete, rewrite, or hand-edit append-only journal/order evidence to make a gate pass.
+
+End the next session with exact source/image digests, authorization received, services actually recreated, mode changes, signed-read scope, before/after database counts, shadow duration/funding-event evidence, conservation/rebuild results, unresolved blockers, and rollback state. Distinguish source deployed, process restarted, shadow observed, display approved, and release approved as separate claims.
