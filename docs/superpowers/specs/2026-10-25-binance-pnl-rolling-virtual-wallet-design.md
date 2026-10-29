@@ -643,3 +643,49 @@ Only two inputs remain that the repository and Binance state cannot determine sa
 2. **Same-side overlap:** this design safely blocks two strategies from simultaneously owning the same Futures symbol and the same LONG/SHORT side, while still allowing opposite sides. Confirm whether that phase-1 restriction is acceptable. Supporting shared same-side ownership would require a later virtual-lot model whose total economic PnL reconciles, but whose realized/unrealized timing cannot exactly match Binance's aggregate-side accounting.
 
 All other design choices are resolved above. The implementation plan should be written only after these two inputs are confirmed.
+
+---
+
+## Phase 3 Implementation Addendum — 2026-10-29
+
+The Phase 3 implementation is code-complete at the review checkpoint. The original audit and design decisions above remain authoritative; this addendum records what was built and the deliberately limited active-runtime boundary.
+
+### Implemented scope
+
+- `STRATEGY_ACCOUNTING_MODE=off|shadow|display` is centrally validated and defaults to `off`.
+- Revision `014_extend_strategy_accounting`, based on `013_accounting_transfer_type`, adds versioned allocation and Spot lot state, exact immutable order/fill evidence, zero-net attribution links, and side-granular claim history while preserving wildcard compatibility.
+- The existing core claim registry and trader facade now understand exact native LONG/SHORT position keys before falling back to the legacy instrument wildcard.
+- All six active strategy entry paths record typed shadow intents after existing readiness/leverage checks and before pending-entry registration/submission. Shadow comparison does not change eligibility or submitted quantity and fails open to existing behavior.
+- Exact fill identity, direct commission, Spot lot economics, and signed-leg funding evidence reclassify the existing pool event from `HOUSE/UNATTRIBUTED` through append-only, zero-net postings. They do not create a second pool-economic event.
+- The existing `strategy_capital_pnl_summary(...)`, capital-summary and strategy-profit APIs, NUI store/components, and Telegram surfaces publish one epoch/pool-scoped projection. Account truth remains separate from strategy allocation truth.
+- Future reset preview/execute contracts bind versioned allocations and create strategy plus HOUSE openings atomically. No reset was executed in this work.
+- Legacy all-history `pnl_carryover` remains only in explicit off/legacy/backtest behavior; every non-off accounting comparison excludes it.
+
+The implementation did not add a reservation system, change a submitted quantity, acquire authoritative claims in shadow, mutate Binance, activate strategy display, or enable Phase 4 behavior.
+
+### Migration numbering deviation
+
+The plan originally named Phase 3 revision 013. Production revision 013 was already deployed as `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The future Phase 4 reservation revision is 015. This is a numbering-only adjustment; revision 013 was not rewritten or renumbered.
+
+### Source and verification checkpoint
+
+NT-V3 was implemented from `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` through `8888e595589339f49f5d7435b31ef87e0a489e59`. Strategies was implemented from the operator-selected `b3a17e754454557e6ffde727eb707569f4c59927` through `7de4d936a85420d04078cd6f6c29b3fb52da3048`.
+
+The final complete local lane at NT-V3 `2cdab790` and Strategies `7de4d936` passed 734 tests with one expected skip, including 356 compiled-core tests in the release-wheel runner image, 96 six-strategy tests, 40 revision/grant tests, 39 attribution tests, 39 reset tests, 71 wallet/API tests, and seven Playwright wallet flows. The final NT-V3 commit `8888e595` only corrected coordinator image packaging. Full command, artifact, task, screenshot, and commit evidence is in [the Phase 3 execution record](../plans/2026-10-25-binance-pnl-rolling-wallet-phased-implementation.md#10-phase-3-implementation-and-limited-runtime-rollout-record--2026-10-29).
+
+### Limited active-runtime boundary
+
+The source branches were pushed and an explicitly authorized limited rollout updated the active demo database, manager, and Telegram relay. The database is at head 014; manager and relay are healthy; manager smoke passed 8/8. The pool/epoch remains `RECONSTRUCTING` with no baseline, and all Phase 3 allocation, inventory-lot, entry-intent, and reclassification counts remain zero.
+
+The Phase 3 coordinator image was staged but not activated, and strategy runners were not recreated because doing so would cross the signed-read/order-lifecycle boundary. Existing S8 remains unhealthy. Runtime modes remain `ACCOUNTING_MODE=observe`, `ACCOUNTING_LEDGER_MODE=shadow`, `STRATEGY_ACCOUNTING_MODE=off`, and Binance environment `demo`. Therefore this is not a claim of full coordinator/runner deployment, shadow soak, authoritative wallet display, Phase 3 release approval, or readiness for Phase 4.
+
+### Gates still outside implementation authority
+
+The following remain operator-only:
+
+- approve per-pool allocations totaling at most 100%, leaving the remainder in `HOUSE/RESERVE`;
+- authorize coordinator/runner restart and signed read-only comparison/backfill;
+- collect at least 24 hours plus one funding event of shadow evidence;
+- perform a separately authorized flat/orderless signed reset and reach an `ACTIVE`, reconciled epoch;
+- prove exact pool conservation/rebuild parity and clear ownership collisions plus material `HOUSE/UNATTRIBUTED` balances;
+- separately authorize Phase 4 reservation/enforcement work and deployment.

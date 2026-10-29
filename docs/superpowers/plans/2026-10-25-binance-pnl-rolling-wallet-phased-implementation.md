@@ -171,7 +171,7 @@ The following names are a hard **do-not-create registry** unless a new audit pro
 ### Mandatory database-security and migration reuse rules
 
 - Reuse migration 58's no-login owner → no-login capability → login-role model for all accounting mutation functions. Every privileged function is `SECURITY DEFINER`, has an explicit fixed `search_path`, is owned by the accounting owner, is revoked from `PUBLIC`, and is granted only to the named capability/login roles.
-- Historical `ALTER DEFAULT PRIVILEGES` currently gives `strategy_user` `SELECT, INSERT, UPDATE` on future tables. Every migration 011–014 must therefore explicitly `REVOKE ALL` from `strategy_user` and `PUBLIC` on every new accounting table and sequence before applying its narrow grants. “Runners get EXECUTE only” is not considered tested until static and live-catalog grant assertions prove it.
+- Historical `ALTER DEFAULT PRIVILEGES` currently gives `strategy_user` `SELECT, INSERT, UPDATE` on future tables. Every accounting migration through the future reservation revision 015 must therefore explicitly `REVOKE ALL` from `strategy_user` and `PUBLIC` on every new accounting table and sequence before applying its narrow grants. “Runners get EXECUTE only” is not considered tested until static and live-catalog grant assertions prove it.
 - Extend both `scripts/provision-db-credentials.sh` and the existing `scripts/role-separation-grants.sql` workflow and baselines. Credentials create/rotate logins; migrations and the role-separation script own authorization. Do not hide authorization changes in secret provisioning.
 - Append-only accounting migrations may downgrade destructively only on a proven-empty disposable fixture. A populated database downgrade must refuse with an actionable message or preserve the schema/data and use forward rollback; it must never drop financial evidence.
 - Reuse the existing psycopg transaction/advisory-lock conventions, but replace single 32-bit `hashtext()` locking for accounting with one documented canonical 64-bit key derivation. A theoretical collision may conservatively serialize unrelated symbols but must never allow two conflicting operations through; test stable derivation across processes and versions.
@@ -570,12 +570,14 @@ flowchart LR
 
 **Activation prerequisite:** Before wallet display is declared complete, the operator supplies allocation percentages for every active strategy in each pool. Futures and Spot totals must each be `<=100%`; any remainder stays `HOUSE/RESERVE`. Phase 3 code may deploy in shadow with allocations missing, but Phase 4 enforcement may not start.
 
+**Implemented numbering adjustment (2026-10-29):** production revision 013 was already occupied by `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The future Phase 4 reservation revision moves from the originally planned 014 to 015. This is a numbering-only deviation; deployed revision 013 was not rewritten or renumbered.
+
 ### Task 3.1 — Extend existing order/ownership contracts and add only allocation/lot state
 
 **Files:**
 
-- Create `alembic/versions/013_extend_strategy_accounting.py`
-- Create `tests/accounting/test_013_strategy_accounting.py`
+- Create `alembic/versions/014_extend_strategy_accounting.py`
+- Create `tests/accounting/test_014_strategy_accounting.py`
 - Extend `scripts/role-separation-grants.sql` and live grant assertions for strategy accounting
 - Modify `nautilus_core/nautilus_trader/execution/engine.pxd`
 - Modify `nautilus_core/nautilus_trader/execution/engine.pyx`
@@ -698,7 +700,7 @@ capital:
 
 **Files:**
 
-- Extend migration `alembic/versions/013_extend_strategy_accounting.py` to transactionally replace the same-named `strategy_capital_pnl_summary(...)` function; PostgreSQL requires drop/recreate if its `RETURNS TABLE` shape changes. Preserve existing defaults/compatibility columns and keep frozen `postgres/init/55_strategy_capital_pnl_summary.sql` untouched.
+- Extend migration `alembic/versions/014_extend_strategy_accounting.py` to transactionally replace the same-named `strategy_capital_pnl_summary(...)` function; PostgreSQL requires drop/recreate if its `RETURNS TABLE` shape changes. Preserve existing defaults/compatibility columns and keep frozen `postgres/init/55_strategy_capital_pnl_summary.sql` untouched.
 - Modify `nui/manager/routers/reports.py`
 - Modify `nui/manager/routers/strategies.py`
 - Modify `nui/manager/static/v3/data/nt_data.js`
@@ -771,8 +773,8 @@ capital:
 
 **Files:**
 
-- Create `alembic/versions/014_capital_reservations.py`
-- Create `tests/accounting/test_014_capital_reservations.py`
+- Create `alembic/versions/015_capital_reservations.py`
+- Create `tests/accounting/test_015_capital_reservations.py`
 - Create `tests/accounting/test_reservation_concurrency_pg.py`
 - Extend `scripts/role-separation-grants.sql` and live grant assertions for reservation/claim/lease functions
 
@@ -1045,3 +1047,104 @@ Required before Phase 3 wallet-display activation and before Phase 4 enforcement
 - Any unallocated percentage automatically remains `HOUSE/RESERVE`.
 
 The plan does not invent these values because they determine how real/demo wallet capital is distributed. The approved Hedge Mode behavior is retained by extending the existing core/durable claim capability in place: opposite LONG/SHORT owners are supported, while shared same-side virtual lots remain out of scope because Binance exposes one account-side aggregate basis.
+
+---
+
+## 10. Phase 3 Implementation and Limited Runtime Rollout Record — 2026-10-29
+
+This section records the implementation result and the later, explicitly authorized limited rollout. It does not change the release gate above and does not claim Phase 3 display activation, soak completion, release approval, or Phase 4 readiness.
+
+### Lineage and review checkpoint
+
+| Repository/surface | Base | Phase 3 source head | Runtime state |
+|---|---|---|---|
+| NT-V3 implementation worktree | `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` | `8888e595589339f49f5d7435b31ef87e0a489e59` on `codex/binance-accounting-phase3` | Source branch pushed. The active runtime integration commit is `679d66614dc5a5475cbefa29fcedd4f892f5f3a3`. |
+| Nautilus_Strategies implementation worktree | `b3a17e754454557e6ffde727eb707569f4c59927` | `7de4d936a85420d04078cd6f6c29b3fb52da3048` on `codex/binance-accounting-phase3` | Source branch pushed and the runtime source checkout resolves to this commit; runner processes were intentionally not recreated. |
+
+The implementation stopped at the Phase 3 review checkpoint. Spec and quality reviews were applied during the task sequence. Review fixes include exact Spot `BOTH` ownership, fail-closed wallet scope/epoch selection, projection parity, allocation-bound reset contracts, and packaging the attribution module in the coordinator image.
+
+### Ordered task commits and files
+
+| Task | NT-V3 commits and principal files | Strategies commits and principal files |
+|---|---|---|
+| Startup and release lane | `bd375059` (`INITIAL_EXECUTION_CHECKLIST.md`, `PROJECT_STARTUP_RECORD.md`, `RISK_SNAPSHOT.md`, startup evidence); `92e2c689` (`scripts/test-accounting-release.sh`, settings/Compose/preflight/default-off wiring and release-lane tests) | `5cdb4bcb` repaired only the stale S8 pause-guard test fixture before feature work. |
+| 3.1 schema, grants and claims | `4a04caef` (`alembic/versions/014_extend_strategy_accounting.py`, role grants, settings, release assertions, core execution/trader claim registry and Binance parser/tests) | `07ac0309` (`capital_policy.py`, `run.py`, shared wiring, canonical and six active configs, config/runner tests). |
+| 3.2 shadow entry intents and parity | `0d65c661` (`nui/sdk/client.py`, migration function contract, client/release/equity-carryover tests) | `94ad968d` (all six entry functions, `strategy_capital.py`, `futures_risk.py`, runner integration and entry-path tests). |
+| 3.3 exact fill, fee, realized and funding attribution | `f15ed3ce` (`attribution.py`, coordinator ledger/repository/main, SDK accounting/venue/trade-writer types, revision 014, fill/funding/external/Spot tests, core funding parser) | `7de4d936` (`nui_bridge_actor.py`, exact fill/funding evidence tests and S11 Spot ownership tests). |
+| 3.4 wallet projection and existing surfaces | `44501bc1`, `263bfd55`, `5f3bf1c9`, `e094cbff`, `0496a65d`, `9d7c20a0` (same-named SQL projection in revision 014; existing reports/profit/Telegram/NUI store/components; rebuilt `dist/v3_app.js`; fixture and Playwright flow; review fixes) | No additional strategy source change. |
+| 3.5 allocation-bound future reset | `2cdab790` (existing accounting admin/router and ledger, revision 014 grants/functions, reset/risk-calendar/atomic rollback tests) | No additional strategy source change. |
+| Packaging closeout | `8888e595` (`ops/accounting-coordinator/Dockerfile`) | No additional strategy source change. |
+
+Revision 014 has `revision = "014_extend_strategy_accounting"` and `down_revision = "013_accounting_transfer_type"`. Disposable PostgreSQL tests covered upgrade, owner/capability/role grants, populated downgrade refusal, empty downgrade, allocation insertion rollback, and retry atomicity. The deployed database now reports head 014; revision 013 was never altered.
+
+### TDD and verification evidence
+
+The first release-lane RED was:
+
+```text
+bash ./scripts/test-accounting-release.sh phase3
+exit 2: unknown accounting release phase: phase3
+```
+
+Focused REDs were also retained for missing attribution modules, exact Spot-side canonicalization, stale S11 fixtures, projection scope/epoch failures, and allocation insertion boundaries. Generated forensic output remains intentionally untracked under `docs/sys_docs/_forensics/accounting/phase3/` and was not staged with source or documentation.
+
+The last complete Phase 3 lane ran at NT-V3 `2cdab790308e5152d6739e7a64c98254f05fee53` against Strategies `7de4d936a85420d04078cd6f6c29b3fb52da3048`:
+
+| Lane section | Result |
+|---|---:|
+| settings/reuse/default-off | 21 passed |
+| revision 014 schema and roles | 40 passed |
+| client/SDK/carryover | 24 passed |
+| fill/funding/external attribution | 39 passed |
+| wallet/API/cross-surface projection | 71 passed |
+| reset/allocation atomicity | 39 passed |
+| frontend build/settings contract | 41 passed, 1 skipped |
+| strategy-wallet Playwright | 7 passed |
+| compiled core in release-wheel runner image | 356 passed |
+| six-strategy policy/entry/fill evidence | 96 passed |
+| **Total** | **734 passed, 1 skipped** |
+
+The exact command was `bash ./scripts/test-accounting-release.sh phase3`. The release-wheel artifact is `runner/wheelhouse/amd64/nautilus_trader-1.224.0-cp312-cp312-manylinux_2_36_x86_64.whl`, SHA-256 `868d50c620dda3257f9f12829b8b94c9c57dbdb8b0d14d0dde583e0418323227`. The tested runner image manifest was `sha256:1acdcbf7d30b9f47b8256ac54a6a6267bfb0334a67a093ab1c908b65ae729879`. Commit `8888e595` was a packaging-only closeout after that lane; its focused release-lane/portability gate passed 69 tests, and the rebuilt coordinator image passed an offline `ACCOUNTING_MODE=off` import/health check. Deployment smoke separately proved the packaged manager/relay path.
+
+The required UI chain is retained locally at:
+
+- `tmp/screenshots/AccountingStrategyWallets/display_futures_strategy_wallets/`
+- `tmp/screenshots/AccountingStrategyWallets/shadow_wallets_unavailable/`
+- the additional mixed/missing scope and epoch failure flows under `tmp/screenshots/AccountingStrategyWallets/`
+- `tmp/screenshots/IdentityRepairDB/restricted_role_operator_flow/` and the existing `tmp/screenshots/identity-repair/` flows.
+
+No separate design reference image exists for this operational screen. Visual comparison against the existing Portfolio and identity-repair surfaces found no unexpected style or layout drift: display fixtures showed the three-decimal Futures ranking, while shadow/missing-scope fixtures showed an explicit unavailable state and no authoritative money. The identity-repair operator flow remained intact. One review-run screenshot-directory failure was captured as the required error frame and then rerun successfully.
+
+### Reuse and do-not-create audit
+
+The release assertions passed. Phase 3 extended the existing `order_events`, `strategy_instrument_claims`, core claim registry/trader facade, `PgTradeWriter`, bridge lifecycle, `strategy_capital_pnl_summary(...)`, capital-summary/profit routes, `NTStore`/`NTBus`, Portfolio/AccountReport, Telegram, auth, DSN, SSE/event bus, and migration-58 security model. It did not create `strategy_capital_accounts`, another wallet/account/profit endpoint, another order-intent or ownership table, another store/poller/modal/auth flow, another Binance signer/client, or a second ledger. No reservation or Phase 4 enforcement surface was enabled.
+
+### Limited active-runtime deployment boundary
+
+Before mutation, the database backup
+`/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration/backups/nt_trading_2026-10-29T02-31-13Z.sql.gz`
+was gzip-verified. It is 187 MiB with SHA-256 `2cd8128c60a0c627d3115e446dc0ec91ef6c8b6884058bf945ba14bc344acc3d`.
+
+| Surface | Verified active state |
+|---|---|
+| Database | Alembic head 014. `strategy_capital_allocations`, `strategy_inventory_lots`, `ENTRY_INTENT`, and attribution reclassification row counts are all zero. The pool/epoch remains `RECONSTRUCTING` with `baseline_wallet IS NULL`. |
+| Manager | Image `sha256:a0ab4e818341f21ccc22c877137eea0364bb5b87cda0ed3ea675f6a61920eda3`; healthy. |
+| Telegram relay | Image `sha256:904caf1bae6e76aa4cc037359b83eecbe0f630f049317aaf195b30700f5f3504`; healthy. |
+| Coordinator | Phase 3 image `sha256:06f0bf8f74ab6dd9fb4964713a695c98f3503f5d3830a69282930daff76d298f` was built/staged but **not deployed**. The older coordinator image remains active. |
+| Strategy runners | Source checkout resolves to Strategies `7de4d936`, but runners were **not recreated**. Existing S8 remains unhealthy. No claim is made that runner-loaded Phase 3 code is active. |
+| Smoke | Existing manager API smoke passed 8/8. |
+| Modes | Binance environment `demo`; `ACCOUNTING_MODE=observe`; `ACCOUNTING_LEDGER_MODE=shadow`; `STRATEGY_ACCOUNTING_MODE=off`. No display or enforcement mode was enabled. |
+
+Coordinator and runner recreation was deliberately withheld because it would cross the signed-read and order-lifecycle boundary. No signed Binance read, accounting reset, position/order action, allocation activation, display activation, reservation, submitted-size change, or Phase 4 enforcement occurred in this rollout.
+
+### Remaining operator-only release gates
+
+Phase 3 is not release-approved and Phase 4 remains prohibited. The remaining gates are:
+
+1. operator-approved Futures and Spot allocation percentages, each pool totaling `<=100%`, with the remainder in `HOUSE/RESERVE`;
+2. at least 24 hours plus one funding event of Phase 3 shadow evidence;
+3. explicit authorization to restart the coordinator/runners and perform signed read-only comparison/backfill;
+4. a separately authorized flat, orderless signed reset that creates an `ACTIVE`, reconciled epoch;
+5. exact pool conservation and projection rebuild parity;
+6. no unresolved same-side ownership collision and no material `HOUSE/UNATTRIBUTED` balance;
+7. separate review and authorization before any Phase 4 reservation/enforcement work or deployment.
