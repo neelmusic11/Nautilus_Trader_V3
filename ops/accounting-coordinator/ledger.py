@@ -24,6 +24,73 @@ class IdentityConflict(ValueError):
     """A stable venue/idempotency identity was replayed with different data."""
 
 
+@dataclass(frozen=True)
+class OpeningStrategyAllocation:
+    strategy_id: str
+    allocation_pct: Decimal
+    unrounded_amount: Decimal
+    opening_amount: Decimal
+    rounding_residual: Decimal
+
+
+@dataclass(frozen=True)
+class OpeningAllocationPlan:
+    baseline: Decimal
+    allocation_total_pct: Decimal
+    allocations: tuple[OpeningStrategyAllocation, ...]
+    house_reserve: Decimal
+
+
+def opening_allocation_plan(
+    baseline: Decimal,
+    allocations: Iterable[tuple[str, Decimal]],
+) -> OpeningAllocationPlan:
+    """Build the exact clean-reset opening split without losing precision."""
+    _decimal_text(baseline)
+    if baseline < 0:
+        raise ValueError("opening baseline cannot be negative")
+    materialized = tuple(allocations)
+    if not materialized:
+        raise ValueError("at least one strategy allocation is required")
+    seen: set[str] = set()
+    total_pct = Decimal("0")
+    planned: list[OpeningStrategyAllocation] = []
+    for strategy_id, allocation_pct in sorted(materialized, key=lambda item: item[0]):
+        if (
+            type(strategy_id) is not str
+            or not strategy_id.strip()
+            or strategy_id != strategy_id.strip()
+        ):
+            raise ValueError("strategy_id must be a non-empty trimmed string")
+        if strategy_id in seen:
+            raise ValueError("duplicate strategy allocation")
+        seen.add(strategy_id)
+        _decimal_text(allocation_pct)
+        if allocation_pct < 0:
+            raise ValueError("allocation percentage cannot be negative")
+        total_pct += allocation_pct
+        if total_pct > 100:
+            raise ValueError("allocation total cannot exceed 100 percent")
+        unrounded = baseline * allocation_pct / Decimal("100")
+        opening = unrounded.quantize(STRATEGY_QUANTUM, rounding=ROUND_DOWN)
+        planned.append(OpeningStrategyAllocation(
+            strategy_id=strategy_id,
+            allocation_pct=allocation_pct,
+            unrounded_amount=unrounded,
+            opening_amount=opening,
+            rounding_residual=unrounded - opening,
+        ))
+    allocated_exact = sum(
+        (item.unrounded_amount for item in planned), Decimal("0")
+    )
+    return OpeningAllocationPlan(
+        baseline=baseline,
+        allocation_total_pct=total_pct,
+        allocations=tuple(planned),
+        house_reserve=baseline - allocated_exact,
+    )
+
+
 def _decimal_text(value: Decimal) -> str:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ValueError("authoritative amounts must be finite Decimal values")

@@ -111,7 +111,7 @@ PHASE3_WALLET_TESTS=(
   tests/test_capital_summary_core_projection.py
 )
 
-PHASE3_RESET_PLANNED=(
+PHASE3_RESET_TESTS=(
   tests/accounting/test_accounting_reset_api.py
   tests/accounting/test_reset_allocations_atomic.py
 )
@@ -145,13 +145,10 @@ PHASE3_UI_CONTRACT_TESTS=(
 )
 
 PHASE3_CHECKPOINT_ABSENT=(
-  tests/accounting/test_reset_allocations_atomic.py
   tests/accounting/test_fleet_allocation_config.py
 )
 
-PHASE3_CHECKPOINT_EXISTING_SHA256=(
-  "tests/accounting/test_accounting_reset_api.py=8bf2bf110b2b9f472186982ab2443feda27639c668d841532151ecabe195a458"
-)
+PHASE3_CHECKPOINT_EXISTING_SHA256=()
 
 PHASE3_STRATEGIES_CHECKPOINT_ABSENT=()
 
@@ -207,7 +204,7 @@ list_phase2() {
 print_phase3_planned_section() {
   local section=$1
   shift
-  echo "$section (planned; not collected at Task 3.4 checkpoint)"
+  echo "$section (planned; not collected at Task 3.5 checkpoint)"
   local path
   for path in "$@"; do
     printf '  path: %s\n' "$path"
@@ -230,7 +227,9 @@ list_phase3() {
   echo "phase3-wallet (Task 3.4 collected)"
   printf '  path: %s\n' "${PHASE3_WALLET_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
-  print_phase3_planned_section phase3-reset "${PHASE3_RESET_PLANNED[@]}"
+  echo "phase3-reset (Task 3.5 collected)"
+  printf '  path: %s\n' "${PHASE3_RESET_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
   echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
   printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
   print_command ./scripts/build-nautilus-wheel.sh
@@ -256,7 +255,7 @@ list_phase3() {
     tests/accounting/test_release_lane.py::test_phase3_plan_is_explicitly_scoped \
     tests/accounting/test_release_lane.py::test_phase3_checkpoint_is_clear_before_feature_artifacts_exist \
     tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_materialized_planned_artifact \
-    tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_changed_existing_planned_artifact \
+    tests/accounting/test_release_lane.py::test_phase3_checkpoint_accepts_collected_reset_artifacts \
     tests/accounting/test_release_lane.py::test_preflight_validates_resolved_runner_environment_not_raw_occurrences \
     tests/accounting/test_release_lane.py::test_phase3_platform_and_runner_mode_wiring_defaults_off \
     tests/accounting/test_release_lane.py::test_hard_do_not_create_registry \
@@ -307,11 +306,11 @@ check_phase3_planned_artifacts() {
     return 0
   fi
   if [[ ${#materialized[@]} -ne 0 ]]; then
-    echo "Phase 3 Task 3.1+3.2+3.3 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.5 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${materialized[@]}" >&2
   fi
   if [[ ${#changed[@]} -ne 0 ]]; then
-    echo "Phase 3 Task 3.1+3.2+3.3 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
+    echo "Phase 3 Task 3.5 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
     printf '  %s\n' "${changed[@]}" >&2
   fi
   return 5
@@ -429,7 +428,7 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
       echo "- Phase 3 Task 3.3 fill/fee/funding attribution: \`COLLECTED\` (\`tests/accounting/test_fill_attribution.py\`; \`Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py\`)"
       echo "- Phase 3 Task 3.4 strategy wallets/UI: \`COLLECTED\` (\`tests/accounting/test_strategy_wallet_api.py\`; \`tests/ui/accounting_strategy_wallets_manager.spec.js\`)"
-      echo "- Phase 3 Task 3.5 reset allocations: \`NOT COLLECTED (checkpoint enforced)\`"
+      echo "- Phase 3 Task 3.5 reset allocations: \`COLLECTED\` (\`tests/accounting/test_accounting_reset_api.py\`; \`tests/accounting/test_reset_allocations_atomic.py\`)"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -507,7 +506,7 @@ if [[ "$PHASE" == "phase3" ]]; then
       tests/accounting/test_release_lane.py::test_phase3_plan_is_explicitly_scoped \
       tests/accounting/test_release_lane.py::test_phase3_checkpoint_is_clear_before_feature_artifacts_exist \
       tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_materialized_planned_artifact \
-      tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_changed_existing_planned_artifact \
+      tests/accounting/test_release_lane.py::test_phase3_checkpoint_accepts_collected_reset_artifacts \
       tests/accounting/test_release_lane.py::test_preflight_validates_resolved_runner_environment_not_raw_occurrences \
       tests/accounting/test_release_lane.py::test_phase3_platform_and_runner_mode_wiring_defaults_off \
       tests/accounting/test_release_lane.py::test_hard_do_not_create_registry \
@@ -534,6 +533,9 @@ if [[ "$PHASE" == "phase3" ]]; then
 
   run_child phase3-wallet \
     python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
+
+  run_child phase3-reset \
+    python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
 
   run_child phase3-ui-build \
     npm --prefix nui/manager/static/v3 run build

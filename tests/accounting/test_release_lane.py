@@ -128,6 +128,7 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "phase3-client-sdk (Task 3.2 collected)" in result.stdout
     assert "phase3-attribution (Task 3.3 collected)" in result.stdout
     assert "phase3-wallet (Task 3.4 collected)" in result.stdout
+    assert "phase3-reset (Task 3.5 collected)" in result.stdout
     assert "phase3-ui (Task 3.4 collected)" in result.stdout
     assert "npm --prefix nui/manager/static/v3 run build" in result.stdout
     assert "tests/test_frontend_build.py" in result.stdout
@@ -141,7 +142,7 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "STRATEGIES_REPO required)"
         in result.stdout
     )
-    assert "not collected at Task 3.4 checkpoint" in result.stdout
+    assert "not collected at Task 3.5 checkpoint" in result.stdout
     assert "test_settings_imports_from_runner_sdk_bind_mount_topology" in result.stdout
     assert "phase3-schema (planned; not collected" not in result.stdout
     assert "phase3-core (planned; not collected" not in result.stdout
@@ -245,7 +246,7 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
     script = tmp_path / "scripts/test-accounting-release.sh"
     script.parent.mkdir(parents=True)
     script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
-    planned = tmp_path / "tests/accounting/test_reset_allocations_atomic.py"
+    planned = tmp_path / "tests/accounting/test_fleet_allocation_config.py"
     planned.parent.mkdir(parents=True)
     planned.write_text("# intentionally materialized planned Phase 3 test\n")
 
@@ -259,33 +260,25 @@ def test_phase3_checkpoint_rejects_materialized_planned_artifact(
 
     assert result.returncode != 0
     assert "integrate planned later-task artifact into lane" in result.stderr
-    assert "tests/accounting/test_reset_allocations_atomic.py" in result.stderr
+    assert "tests/accounting/test_fleet_allocation_config.py" in result.stderr
 
 
-@pytest.mark.parametrize(
-    "changed_path",
-    [
-        "tests/accounting/test_accounting_reset_api.py",
-    ],
-)
-def test_phase3_checkpoint_rejects_changed_existing_planned_artifact(
+def test_phase3_checkpoint_accepts_collected_reset_artifacts(
     repo_root: Path,
     tmp_path: Path,
-    changed_path: str,
 ) -> None:
     script = tmp_path / "scripts/test-accounting-release.sh"
     script.parent.mkdir(parents=True)
     script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
-    existing_planned = (
+    collected_reset = (
         "tests/accounting/test_accounting_reset_api.py",
+        "tests/accounting/test_reset_allocations_atomic.py",
     )
-    for relative in existing_planned:
+    for relative in collected_reset:
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo_root / relative, target)
 
-    changed = tmp_path / changed_path
-    changed.write_text(changed.read_text() + "\n# simulated Phase 3 integration\n")
     result = subprocess.run(
         ["bash", str(script), "--check-planned", "phase3"],
         cwd=tmp_path,
@@ -294,9 +287,7 @@ def test_phase3_checkpoint_rejects_changed_existing_planned_artifact(
         check=False,
     )
 
-    assert result.returncode != 0
-    assert "integrate changed planned later-task artifact into lane" in result.stderr
-    assert changed_path in result.stderr
+    assert result.returncode == 0, result.stderr
 
 
 def _preflight_compose_validator(repo_root: Path) -> str:
@@ -417,7 +408,7 @@ def test_phase2_evidence_marks_authorization_gates_not_exercised(
     assert "Result: `FAIL (exit 97)`" in evidence
 
 
-def test_phase3_evidence_names_task31_through_task34_collected_scope(
+def test_phase3_evidence_names_task31_through_task35_collected_scope(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -441,7 +432,7 @@ def test_phase3_evidence_names_task31_through_task34_collected_scope(
     assert "Phase 3 Task 3.2 client/SDK and strategy entry paths: `COLLECTED`" in evidence
     assert "Phase 3 Task 3.3 fill/fee/funding attribution: `COLLECTED`" in evidence
     assert "Phase 3 Task 3.4 strategy wallets/UI: `COLLECTED`" in evidence
-    assert "Phase 3 Task 3.5 reset allocations: `NOT COLLECTED" in evidence
+    assert "Phase 3 Task 3.5 reset allocations: `COLLECTED`" in evidence
     assert "Phase 3 later-task modules" not in evidence
 
 

@@ -945,6 +945,11 @@ def _extend_funding_adjustments() -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '3s'")
+    op.add_column(
+        "account_reconciliation_runs",
+        sa.Column("reset_allocation_config", postgresql.JSONB()),
+        schema="public",
+    )
 
     op.create_table(
         "strategy_capital_allocations",
@@ -1183,7 +1188,10 @@ BEGIN
             RAISE EXCEPTION 'active strategy allocation requires ACTIVE epoch state'
                 USING ERRCODE = '23514';
         END IF;
-        IF pool_eligibility IS DISTINCT FROM 'ELIGIBLE' THEN
+        IF pool_eligibility IS DISTINCT FROM 'ELIGIBLE'
+           AND COALESCE(current_setting(
+               'nt.accounting_reset_allocation_activation', true
+           ), 'off') <> 'on' THEN
             RAISE EXCEPTION 'active strategy allocation requires ELIGIBLE pool eligibility'
                 USING ERRCODE = '23514';
         END IF;
@@ -2710,6 +2718,402 @@ GRANT EXECUTE ON FUNCTION public.consume_strategy_spot_lots(
 ) TO accounting_ingest;
 """)
 
+    # Bind allocation authority to the immutable reset-control row. Audit rows
+    # remain evidence and cannot authorize a different allocation snapshot.
+    op.execute(r"""
+CREATE OR REPLACE FUNCTION public.create_accounting_reset_preview(
+    p_pool_id uuid, p_payload_hash text, p_source_hash text,
+    p_operator_identity text, p_token_hash text, p_expires_at timestamptz,
+    p_audit_payload jsonb
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    pool_currency text;
+    preview_id uuid;
+    allocation_config jsonb;
+BEGIN
+    SELECT asset INTO pool_currency
+      FROM public.accounting_pools WHERE id=p_pool_id;
+    allocation_config := pg_catalog.jsonb_build_object(
+        'allocation_version',p_audit_payload->'allocation_version',
+        'allocation_config_hash',p_audit_payload->'allocation_config_hash',
+        'allocations',p_audit_payload->'allocations'
+    );
+    IF NOT FOUND
+       OR p_expires_at IS NULL
+       OR NOT pg_catalog.isfinite(p_expires_at)
+       OR p_expires_at <= pg_catalog.clock_timestamp()
+       OR p_expires_at > pg_catalog.clock_timestamp()+interval '15 minutes'
+       OR allocation_config->'allocation_version' IS NULL
+       OR allocation_config->'allocation_config_hash' IS NULL
+       OR allocation_config->'allocations' IS NULL THEN
+        RAISE EXCEPTION 'reset preview requires finite expiry and allocation authority'
+            USING ERRCODE='23514';
+    END IF;
+    INSERT INTO public.account_reconciliation_runs(
+        pool_id,operation_kind,status,currency,asset,lifecycle_state,
+        preview_payload_hash,preview_source_hash,operator_identity,
+        preview_token_hash,expires_at,reset_allocation_config
+    ) VALUES (
+        p_pool_id,'RESET_PREVIEW','RECONSTRUCTING',pool_currency,pool_currency,
+        'PREVIEWED',p_payload_hash,p_source_hash,p_operator_identity,
+        p_token_hash,p_expires_at,allocation_config
+    ) RETURNING id INTO preview_id;
+    INSERT INTO public.nui_audit_log(
+        source,actor,action,payload,result,detail
+    ) VALUES (
+        'accounting_manager',p_operator_identity,'accounting_reset_previewed',
+        p_audit_payload::text,'previewed',preview_id::text
+    );
+    RETURN preview_id;
+END
+$function$;
+ALTER FUNCTION public.create_accounting_reset_preview(
+    uuid,text,text,text,text,timestamptz,jsonb
+) OWNER TO accounting_owner;
+""")
+
+    # Allocation-bound clean reset: call the Phase-2 signed reset inside this
+    # transaction, retaining its accounting_reset_succeeded hash-chain audit,
+    # then atomically install the versioned strategy openings. The returned
+    # contract remains entry_authorization_enabled', FALSE (Phase 4 forbidden).
+    op.execute(r"""
+CREATE OR REPLACE FUNCTION public.protect_accounting_epoch_allocation_hash()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+    IF OLD.allocation_config_hash IS NOT NULL
+       AND NEW.allocation_config_hash IS DISTINCT FROM OLD.allocation_config_hash THEN
+        RAISE EXCEPTION 'epoch allocation configuration hash is immutable'
+            USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_accounting_epoch_allocation_hash()
+    OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_accounting_epoch_allocation_hash() FROM PUBLIC;
+CREATE TRIGGER trg_protect_accounting_epoch_allocation_hash
+BEFORE UPDATE OF allocation_config_hash ON public.accounting_epochs
+FOR EACH ROW EXECUTE FUNCTION public.protect_accounting_epoch_allocation_hash();
+
+CREATE OR REPLACE FUNCTION public.activate_accounting_reset(
+    p_preview_id uuid, p_operator_identity text, p_token_hash text,
+    p_source_hash text, p_credential_fingerprint text,
+    p_source_event_time timestamptz, p_fetched_at timestamptz,
+    p_account_mode text, p_position_mode text, p_baseline_amount numeric,
+    p_asset text, p_spot_usdt_free numeric, p_spot_usdt_locked numeric,
+    p_inventory jsonb, p_signed_balances jsonb, p_symbol_universe jsonb,
+    p_source_payload jsonb, p_audit_payload jsonb,
+    p_allocation_version bigint, p_allocation_config_hash text,
+    p_allocations jsonb
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+    result jsonb;
+    candidate_epoch uuid;
+    target_pool public.accounting_pools%ROWTYPE;
+    allocation jsonb;
+    inventory_item jsonb;
+    canonical_allocations jsonb;
+    control_config jsonb;
+    canonical_hash_input text;
+    computed_config_hash text;
+    strategy_id text;
+    allocation_pct numeric;
+    inventory_asset text;
+    inventory_amount numeric;
+    allocation_total numeric;
+    unrounded_opening numeric;
+    strategy_opening numeric;
+    opening_residual numeric;
+    activation_event_id uuid;
+    allocation_count bigint;
+    account_total numeric;
+    pool_total numeric;
+    unattributed_total numeric;
+BEGIN
+    IF p_allocation_version IS NULL OR p_allocation_version <= 0
+       OR p_allocation_config_hash !~ '^[0-9a-f]{64}$'
+       OR jsonb_typeof(p_allocations) <> 'array'
+       OR jsonb_array_length(p_allocations) = 0
+       OR jsonb_array_length(p_allocations) > 256 THEN
+        RAISE EXCEPTION 'versioned strategy allocations are required for reset'
+            USING ERRCODE='23514';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.jsonb_array_elements(p_allocations) AS item
+         WHERE jsonb_typeof(item) <> 'object'
+            OR (SELECT pg_catalog.array_agg(key ORDER BY key)
+                  FROM pg_catalog.jsonb_object_keys(item) AS key)
+               IS DISTINCT FROM ARRAY['allocation_pct','strategy_id']::text[]
+            OR jsonb_typeof(item->'strategy_id') IS DISTINCT FROM 'string'
+            OR jsonb_typeof(item->'allocation_pct') IS DISTINCT FROM 'string'
+            OR item->>'strategy_id' IS NULL
+            OR item->>'strategy_id' <> pg_catalog.btrim(item->>'strategy_id')
+            OR item->>'strategy_id'
+               !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+            OR COALESCE(item->>'allocation_pct','')
+               !~ '^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$'
+            OR (item->>'allocation_pct' LIKE '%.%'
+                AND pg_catalog.right(item->>'allocation_pct',1)='0')
+    ) THEN
+        RAISE EXCEPTION 'strategy allocation rows are not canonical'
+            USING ERRCODE='23514';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.jsonb_array_elements(p_allocations) AS item
+         GROUP BY item->>'strategy_id' HAVING count(*) <> 1
+    ) THEN
+        RAISE EXCEPTION 'duplicate strategy allocation'
+            USING ERRCODE='23514';
+    END IF;
+    SELECT COALESCE(sum((item->>'allocation_pct')::numeric),0),
+           pg_catalog.jsonb_agg(
+               item ORDER BY (item->>'strategy_id') COLLATE "C"
+           )
+      INTO allocation_total,canonical_allocations
+      FROM pg_catalog.jsonb_array_elements(p_allocations) AS item;
+    IF allocation_total < 0 OR allocation_total > 100 THEN
+        RAISE EXCEPTION 'strategy allocation total must be between zero and 100 percent'
+            USING ERRCODE='23514';
+    END IF;
+    SELECT '{"allocation_version":' || p_allocation_version::text ||
+           ',"allocations":[' || pg_catalog.string_agg(
+               '{"allocation_pct":' ||
+               pg_catalog.to_json(item->>'allocation_pct')::text ||
+               ',"strategy_id":' ||
+               pg_catalog.to_json(item->>'strategy_id')::text || '}',
+               ',' ORDER BY (item->>'strategy_id') COLLATE "C"
+           ) || ']}'
+      INTO canonical_hash_input
+      FROM pg_catalog.jsonb_array_elements(canonical_allocations) AS item;
+    computed_config_hash := pg_catalog.encode(
+        public.digest(pg_catalog.convert_to(canonical_hash_input,'UTF8'),'sha256'),
+        'hex'
+    );
+    IF computed_config_hash IS DISTINCT FROM p_allocation_config_hash THEN
+        RAISE EXCEPTION 'strategy allocation configuration hash is stale'
+            USING ERRCODE='23514';
+    END IF;
+    SELECT reset_allocation_config INTO control_config
+      FROM public.account_reconciliation_runs
+     WHERE id=p_preview_id
+       AND operation_kind='RESET_PREVIEW'
+       AND lifecycle_state='EXECUTING'
+     FOR UPDATE;
+    IF NOT FOUND OR control_config IS DISTINCT FROM pg_catalog.jsonb_build_object(
+           'allocation_version',p_allocation_version,
+           'allocation_config_hash',p_allocation_config_hash,
+           'allocations',canonical_allocations
+       ) THEN
+        RAISE EXCEPTION 'reset allocation configuration differs from preview authority'
+            USING ERRCODE='40001';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM public.nui_audit_log AS audit
+         WHERE audit.source='accounting_manager'
+           AND audit.action='accounting_reset_previewed'
+           AND audit.detail=p_preview_id::text
+           AND (audit.payload::jsonb)->>'allocation_version'
+               = p_allocation_version::text
+           AND (audit.payload::jsonb)->>'allocation_config_hash'
+               = p_allocation_config_hash
+           AND (audit.payload::jsonb)->'allocations' = canonical_allocations
+    ) OR p_audit_payload->>'allocation_version' IS DISTINCT FROM
+            p_allocation_version::text
+       OR p_audit_payload->>'allocation_config_hash' IS DISTINCT FROM
+            p_allocation_config_hash
+       OR p_audit_payload->'allocations' IS DISTINCT FROM canonical_allocations THEN
+        RAISE EXCEPTION 'reset allocation configuration differs from preview authority'
+            USING ERRCODE='40001';
+    END IF;
+
+    result := public.activate_accounting_reset(
+        p_preview_id,p_operator_identity,p_token_hash,p_source_hash,
+        p_credential_fingerprint,p_source_event_time,p_fetched_at,
+        p_account_mode,p_position_mode,p_baseline_amount,p_asset,
+        p_spot_usdt_free,p_spot_usdt_locked,p_inventory,p_signed_balances,
+        p_symbol_universe,p_source_payload,p_audit_payload
+    );
+    candidate_epoch := (result->>'epoch_id')::uuid;
+    SELECT pool.* INTO target_pool
+      FROM public.accounting_pools AS pool
+      JOIN public.accounting_epochs AS epoch ON epoch.pool_id=pool.id
+     WHERE epoch.id=candidate_epoch AND epoch.state='ACTIVE'
+     FOR UPDATE OF pool;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'allocation reset candidate is not active'
+            USING ERRCODE='40001';
+    END IF;
+    UPDATE public.accounting_epochs
+       SET allocation_config_hash=p_allocation_config_hash,
+           tie_out_evidence=tie_out_evidence || pg_catalog.jsonb_build_object(
+               'allocation_version',p_allocation_version,
+               'allocation_config_hash',p_allocation_config_hash,
+               'allocation_total_pct',allocation_total::text
+           )
+     WHERE id=candidate_epoch AND allocation_config_hash IS NULL;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'epoch allocation authority was already initialized'
+            USING ERRCODE='40001';
+    END IF;
+
+    PERFORM public.append_accounting_journal_event(
+        candidate_epoch,NULL,'CAPITAL_TRANSFER',target_pool.asset,p_asset,0,
+        'reset-reserve:' || p_preview_id::text,NULL,p_source_event_time,
+        pg_catalog.jsonb_build_array(
+            pg_catalog.jsonb_build_object(
+                'currency',target_pool.asset,'asset',p_asset,
+                'account_scope','HOUSE','account_key','HOUSE/UNATTRIBUTED',
+                'component','CAPITAL_TRANSFER','amount',(-p_baseline_amount)::text
+            ),
+            pg_catalog.jsonb_build_object(
+                'currency',target_pool.asset,'asset',p_asset,
+                'account_scope','HOUSE','account_key','HOUSE/RESERVE',
+                'component','CAPITAL_TRANSFER','amount',p_baseline_amount::text
+            )
+        )
+    );
+    PERFORM pg_catalog.set_config(
+        'nt.accounting_reset_allocation_activation','on',true
+    );
+    FOR inventory_item IN
+        SELECT item FROM pg_catalog.jsonb_array_elements(p_inventory) AS item
+         ORDER BY item->>'asset'
+    LOOP
+        inventory_asset := inventory_item->>'asset';
+        inventory_amount := (inventory_item->>'amount')::numeric;
+        PERFORM public.append_accounting_journal_event(
+            candidate_epoch,NULL,'CAPITAL_TRANSFER',target_pool.asset,
+            inventory_asset,0,
+            'reset-unallocated-inventory:' || p_preview_id::text || ':' ||
+                inventory_asset,
+            NULL,p_source_event_time,
+            pg_catalog.jsonb_build_array(
+                pg_catalog.jsonb_build_object(
+                    'currency',target_pool.asset,'asset',inventory_asset,
+                    'account_scope','HOUSE',
+                    'account_key','HOUSE/INVENTORY:' || inventory_asset,
+                    'component','CAPITAL_TRANSFER',
+                    'amount',(-inventory_amount)::text
+                ),
+                pg_catalog.jsonb_build_object(
+                    'currency',target_pool.asset,'asset',inventory_asset,
+                    'account_scope','HOUSE',
+                    'account_key','HOUSE/UNALLOCATED_ASSETS',
+                    'component','CAPITAL_TRANSFER',
+                    'amount',inventory_amount::text
+                )
+            )
+        );
+    END LOOP;
+    FOR allocation IN
+        SELECT item FROM pg_catalog.jsonb_array_elements(canonical_allocations) AS item
+         ORDER BY (item->>'strategy_id') COLLATE "C"
+    LOOP
+        strategy_id := allocation->>'strategy_id';
+        allocation_pct := (allocation->>'allocation_pct')::numeric;
+        unrounded_opening := p_baseline_amount * allocation_pct / 100;
+        strategy_opening := trunc(unrounded_opening,3);
+        opening_residual := unrounded_opening-strategy_opening;
+        activation_event_id := public.append_accounting_journal_event(
+            candidate_epoch,NULL,'OPENING_ALLOCATION',target_pool.asset,p_asset,0,
+            'reset-allocation:' || p_preview_id::text || ':' || strategy_id,
+            NULL,p_source_event_time,
+            pg_catalog.jsonb_build_array(
+                pg_catalog.jsonb_build_object(
+                    'currency',target_pool.asset,'asset',p_asset,
+                    'account_scope','STRATEGY','account_key',strategy_id,
+                    'component','OPENING_ALLOCATION','amount',strategy_opening::text
+                ),
+                pg_catalog.jsonb_build_object(
+                    'currency',target_pool.asset,'asset',p_asset,
+                    'account_scope','HOUSE','account_key','HOUSE/RESERVE',
+                    'component','OPENING_ALLOCATION','amount',(-unrounded_opening)::text
+                )
+            ) || CASE WHEN opening_residual=0 THEN '[]'::jsonb ELSE
+                pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+                    'currency',target_pool.asset,'asset',p_asset,
+                    'account_scope','HOUSE','account_key','HOUSE/ROUNDING',
+                    'component','ROUNDING','amount',opening_residual::text
+                )) END
+        );
+        INSERT INTO public.strategy_capital_allocations(
+            pool_id,epoch_id,pool_key,strategy_id,allocation_pct,
+            allocation_version,allocation_config_hash,activation_state,
+            activation_journal_event_id,opening_allocation,
+            approved_capital_transfers,effective_at,activated_at,actor,reason,
+            audit_identity
+        ) VALUES (
+            target_pool.id,candidate_epoch,target_pool.pool_key,strategy_id,
+            allocation_pct,p_allocation_version,p_allocation_config_hash,'ACTIVE',
+            activation_event_id,strategy_opening,0,p_source_event_time,
+            pg_catalog.clock_timestamp(),p_operator_identity,
+            'explicit signed Binance reset opening allocation',
+            'reset:' || p_preview_id::text || ':' || strategy_id
+        );
+    END LOOP;
+
+    SELECT count(*) INTO allocation_count
+      FROM public.strategy_capital_allocations
+     WHERE pool_id=target_pool.id AND epoch_id=candidate_epoch
+       AND activation_state='ACTIVE'
+       AND allocation_version=p_allocation_version
+       AND allocation_config_hash=p_allocation_config_hash;
+    SELECT COALESCE(sum(posting.amount),0),
+           COALESCE(sum(event.amount),0),
+           COALESCE(sum(posting.amount) FILTER (
+               WHERE posting.account_scope='HOUSE'
+                 AND posting.account_key='HOUSE/UNATTRIBUTED'
+                 AND posting.asset=p_asset
+           ),0)
+      INTO account_total,pool_total,unattributed_total
+      FROM public.accounting_journal_events AS event
+      JOIN public.accounting_postings AS posting ON posting.journal_event_id=event.id
+     WHERE event.epoch_id=candidate_epoch AND event.asset=p_asset;
+    IF allocation_count <> jsonb_array_length(canonical_allocations)
+       OR account_total IS DISTINCT FROM p_baseline_amount
+       OR pool_total IS DISTINCT FROM p_baseline_amount
+       OR unattributed_total IS DISTINCT FROM 0
+       OR EXISTS (
+           SELECT 1 FROM public.strategy_capital_allocations AS snapshot
+            WHERE snapshot.epoch_id=candidate_epoch
+              AND snapshot.activation_state='ACTIVE'
+              AND snapshot.allocation_config_hash IS DISTINCT FROM
+                  p_allocation_config_hash
+       ) THEN
+        RAISE EXCEPTION 'allocation reset conservation or snapshot invariant failed'
+            USING ERRCODE='23514';
+    END IF;
+    RETURN result;
+END
+$function$;
+ALTER FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) FROM PUBLIC,strategy_user,accounting_manager,accounting_coordinator;
+REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) FROM accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) TO accounting_reset_intent;
+""")
+
     _replace_strategy_capital_pnl_summary()
 
     op.execute("ALTER TABLE public.strategy_capital_allocations OWNER TO accounting_owner")
@@ -2812,6 +3216,10 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.strategy_capital_allocations LIMIT 1)
        OR EXISTS (SELECT 1 FROM public.strategy_inventory_lots LIMIT 1)
        OR EXISTS (
+            SELECT 1 FROM public.account_reconciliation_runs
+             WHERE reset_allocation_config IS NOT NULL LIMIT 1
+       )
+       OR EXISTS (
             SELECT 1 FROM public.accounting_journal_events
              WHERE reclassifies_event_id IS NOT NULL
                 OR source_evidence_event_id IS NOT NULL LIMIT 1
@@ -2842,6 +3250,50 @@ BEGIN
 END
 $evidence_guard$;
 """)
+    op.execute(r"""
+REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) FROM accounting_reset_intent;
+DROP FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+);
+DROP TRIGGER trg_protect_accounting_epoch_allocation_hash
+    ON public.accounting_epochs;
+DROP FUNCTION public.protect_accounting_epoch_allocation_hash();
+CREATE OR REPLACE FUNCTION public.create_accounting_reset_preview(
+    p_pool_id uuid, p_payload_hash text, p_source_hash text,
+    p_operator_identity text, p_token_hash text, p_expires_at timestamptz,
+    p_audit_payload jsonb
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE preview_id uuid;
+BEGIN
+    preview_id := public.create_accounting_reset_preview(
+        p_pool_id,p_payload_hash,p_source_hash,p_operator_identity,
+        p_token_hash,p_expires_at
+    );
+    INSERT INTO public.nui_audit_log(
+        source,actor,action,payload,result,detail
+    ) VALUES (
+        'accounting_manager',p_operator_identity,'accounting_reset_previewed',
+        p_audit_payload::text,'previewed',preview_id::text
+    );
+    RETURN preview_id;
+END
+$function$;
+GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+    uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+    numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) TO accounting_reset_intent;
+""")
+    op.drop_column(
+        "account_reconciliation_runs", "reset_allocation_config", schema="public"
+    )
     _restore_legacy_strategy_capital_pnl_summary()
     op.execute(
         "REVOKE SELECT ON TABLE public.strategies, public.equity_snapshots, "

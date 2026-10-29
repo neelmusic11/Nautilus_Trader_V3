@@ -24,6 +24,8 @@ from tests.accounting.test_012_accounting_journal import (
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
 TABLES = {"strategy_capital_allocations", "strategy_inventory_lots"}
+CONFIG_HASH_1 = "1" * 64
+CONFIG_HASH_2 = "2" * 64
 
 
 def _migration() -> str:
@@ -856,6 +858,13 @@ def test_role_separation_workflow_reapplies_task31_least_privilege() -> None:
         "grant execute on function public.strategy_capital_pnl_summary(text,date,text,boolean) "
         "to accounting_manager, relay_rw"
     ) in compact
+    legacy_reset = (
+        "public.activate_accounting_reset( uuid,text,text,text,text,timestamptz,"
+        "timestamptz,text,text,numeric,text, numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb )"
+    )
+    allocated_reset = legacy_reset[:-2] + ",bigint,text,jsonb )"
+    assert f"revoke execute on function {legacy_reset} from accounting_reset_intent" in compact
+    assert f"grant execute on function {allocated_reset} to accounting_reset_intent" in compact
 
 
 def test_live_accounting_manager_can_execute_both_projection_modes(
@@ -1395,28 +1404,28 @@ def test_live_active_allocation_requires_display_prerequisites(
             )
 
         with pytest.raises(Exception, match="epoch state"):
-            insert_active(pool_key, "config-1", "prereq-reconstructing")
+            insert_active(pool_key, CONFIG_HASH_1, "prereq-reconstructing")
 
         cursor.execute("UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s", (epoch_id,))
         with pytest.raises(Exception, match="pool eligibility"):
-            insert_active(pool_key, "config-1", "prereq-ineligible")
+            insert_active(pool_key, CONFIG_HASH_1, "prereq-ineligible")
 
         cursor.execute(
             "UPDATE accounting_pools SET eligibility_state='ELIGIBLE' WHERE id=%s",
             (pool_id,),
         )
         with pytest.raises(Exception, match="config hash"):
-            insert_active(pool_key, "config-1", "prereq-null-config")
+            insert_active(pool_key, CONFIG_HASH_1, "prereq-null-config")
 
         cursor.execute(
-            "UPDATE accounting_epochs SET allocation_config_hash='config-1' WHERE id=%s",
-            (epoch_id,),
+            "UPDATE accounting_epochs SET allocation_config_hash=%s WHERE id=%s",
+            (CONFIG_HASH_1, epoch_id),
         )
         with pytest.raises(Exception, match="pool key"):
-            insert_active("wrong-pool-key", "config-1", "prereq-pool-key")
+            insert_active("wrong-pool-key", CONFIG_HASH_1, "prereq-pool-key")
         with pytest.raises(Exception, match="config hash"):
-            insert_active(pool_key, "config-2", "prereq-config-mismatch")
-        insert_active(pool_key, "config-1", "prereq-valid")
+            insert_active(pool_key, CONFIG_HASH_2, "prereq-config-mismatch")
+        insert_active(pool_key, CONFIG_HASH_1, "prereq-valid")
 
 
 def test_live_claim_conflicts_normalize_pool_and_instrument_case(

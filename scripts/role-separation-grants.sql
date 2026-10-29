@@ -187,5 +187,16 @@ REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolea
   FROM PUBLIC, strategy_user, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
   TO accounting_manager, relay_rw;
+-- Reset intent may only invoke the allocation-bound Phase-3 overload. Reapply
+-- both sides so a post-migration grant repair cannot reopen allocation-free
+-- epoch activation.
+REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
+  uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+  numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) FROM accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+  uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+  numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) TO accounting_reset_intent;
 
 COMMIT;

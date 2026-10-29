@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import hashlib
 import json
+import re
 import secrets
 from typing import Any, Callable
 from uuid import UUID
@@ -38,6 +39,8 @@ from nui.sdk.venue_binance import (
 
 
 _APPLICATION_NAME = "ntv3-accounting-manager"
+_MAX_BIGINT = 9223372036854775807
+_ALLOCATION_STRATEGY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX_SOURCE_AGE = timedelta(seconds=30)
 
 
@@ -63,6 +66,9 @@ class ResetExecution:
     preview_token: str
     payload_hash: str
     source_hash: str
+    allocation_version: int
+    allocation_config_hash: str
+    allocations: tuple[tuple[str, str], ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.preview_id, UUID):
@@ -70,6 +76,19 @@ class ResetExecution:
         _bounded_text(self.preview_token, "preview_token", maximum=256)
         _sha256_text(self.payload_hash, "payload_hash")
         _sha256_text(self.source_hash, "source_hash")
+        canonical = canonical_reset_allocation_config(
+            allocation_version=self.allocation_version,
+            allocation_config_hash=self.allocation_config_hash,
+            allocations=[
+                {"strategy_id": strategy_id, "allocation_pct": allocation_pct}
+                for strategy_id, allocation_pct in self.allocations
+            ],
+        )
+        if self.allocations != tuple(
+            (row["strategy_id"], row["allocation_pct"])
+            for row in canonical["allocations"]
+        ):
+            raise ValueError("reset allocations must be in canonical strategy order")
 
 
 def _bounded_text(value: object, name: str, *, maximum: int) -> str:
@@ -121,6 +140,68 @@ def _hash(value: object) -> str:
         _canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _canonical_percentage(value: object) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise ValueError("allocation_pct must be a canonical decimal string")
+    try:
+        amount = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError("allocation_pct must be a canonical decimal string") from exc
+    if not amount.is_finite() or amount < 0 or amount > 100:
+        raise ValueError("allocation_pct must be finite and between 0 and 100")
+    exponent = amount.as_tuple().exponent
+    if exponent < -6:
+        raise ValueError("allocation_pct supports at most six decimal places")
+    canonical = "0" if amount.is_zero() else format(amount.normalize(), "f")
+    if value != canonical:
+        raise ValueError("allocation_pct must use canonical decimal text")
+    return canonical
+
+
+def canonical_reset_allocation_config(
+    *, allocation_version: object, allocation_config_hash: object,
+    allocations: object,
+) -> dict[str, Any]:
+    """Validate and canonicalize an operator-approved reset allocation snapshot."""
+    if (
+        type(allocation_version) is not int
+        or allocation_version <= 0
+        or allocation_version > _MAX_BIGINT
+    ):
+        raise ValueError("allocation_version must be a positive BIGINT")
+    _sha256_text(allocation_config_hash, "allocation_config_hash")
+    if type(allocations) not in {list, tuple} or not allocations:
+        raise ValueError("at least one strategy allocation is required")
+    if len(allocations) > 256:
+        raise ValueError("too many strategy allocations")
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    total = Decimal("0")
+    for item in allocations:
+        if type(item) is not dict or set(item) != {"strategy_id", "allocation_pct"}:
+            raise ValueError("allocation rows require only strategy_id and allocation_pct")
+        strategy_id = _bounded_text(item["strategy_id"], "strategy_id", maximum=128)
+        if _ALLOCATION_STRATEGY_ID.fullmatch(strategy_id) is None:
+            raise ValueError("strategy_id must use canonical ASCII identifier text")
+        if strategy_id in seen:
+            raise ValueError("duplicate strategy allocation")
+        seen.add(strategy_id)
+        pct = _canonical_percentage(item["allocation_pct"])
+        total += Decimal(pct)
+        if total > 100:
+            raise ValueError("allocation total cannot exceed 100 percent")
+        normalized.append({"strategy_id": strategy_id, "allocation_pct": pct})
+    normalized.sort(key=lambda row: row["strategy_id"])
+    hash_payload = {
+        "allocation_version": allocation_version,
+        "allocations": normalized,
+    }
+    expected_hash = _hash(hash_payload)
+    if allocation_config_hash != expected_hash:
+        raise ValueError("allocation_config_hash does not match canonical allocations")
+    return {**hash_payload, "allocation_config_hash": expected_hash}
 
 
 def _canonical_rows(rows: list[dict]) -> list[dict]:
@@ -193,7 +274,10 @@ class AccountingAdminTransport:
     def _prepare(cursor) -> None:
         cursor.execute("SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '2s'")
 
-    def _call(self, sql: str, params: tuple, *, write: bool, expect_json=False):
+    def _call(
+        self, sql: str, params: tuple, *, write: bool, expect_json=False,
+        validator: Callable[[Any], Any] | None = None,
+    ):
         connection = self._connect()
         committed = False
         try:
@@ -208,6 +292,8 @@ class AccountingAdminTransport:
                 value = json.loads(value)
             if expect_json and type(value) is not dict:
                 raise AccountingUnavailable("accounting read model is malformed")
+            if validator is not None:
+                value = validator(value)
             if write:
                 connection.commit()
                 committed = True
@@ -247,15 +333,23 @@ class AccountingAdminTransport:
         return value.astimezone(timezone.utc)
 
     def create_preview(self, **kwargs) -> str:
+        def validate(value: Any) -> str:
+            try:
+                return str(UUID(str(value)))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise AccountingUnavailable(
+                    "accounting reset preview result is malformed"
+                ) from exc
+
         value = self._call(
             "SELECT public.create_accounting_reset_preview(%s,%s,%s,%s,%s,%s,%s::jsonb)",
             (
                 kwargs["pool_id"], kwargs["payload_hash"], kwargs["source_hash"],
                 kwargs["operator_identity"], kwargs["preview_token_hash"],
                 kwargs["expires_at"], json.dumps(kwargs["audit_payload"], separators=(",", ":")),
-            ), write=True,
+            ), write=True, validator=validate,
         )
-        return str(value)
+        return value
 
     def consume_preview(self, **kwargs) -> bool:
         return bool(self._call(
@@ -278,10 +372,35 @@ class AccountingAdminTransport:
         ))
 
     def activate_reset(self, **kwargs) -> dict[str, Any]:
+        expected_preview_id = str(UUID(str(kwargs["preview_id"])))
+
+        def validate(value: Any) -> dict[str, Any]:
+            required = {
+                "preview_id", "epoch_id", "reconciliation_id", "state",
+                "entry_authorization_enabled",
+            }
+            try:
+                if type(value) is not dict or set(value) != required:
+                    raise ValueError("unexpected reset result fields")
+                preview_id = str(UUID(str(value["preview_id"])))
+                UUID(str(value["epoch_id"]))
+                UUID(str(value["reconciliation_id"]))
+                if (
+                    preview_id != expected_preview_id
+                    or value["state"] != "ACTIVE"
+                    or value["entry_authorization_enabled"] is not False
+                ):
+                    raise ValueError("unexpected reset result state")
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise AccountingUnavailable(
+                    "accounting reset activation result is malformed"
+                ) from exc
+            return value
+
         audit_payload = dict(kwargs["audit_payload"])
         audit_payload["risk_timezone"] = kwargs["risk_timezone"]
         return self._call(
-            "SELECT public.activate_accounting_reset(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)",
+            "SELECT public.activate_accounting_reset(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb)",
             (
                 kwargs["preview_id"], kwargs["operator_identity"],
                 kwargs["preview_token_hash"], kwargs["source_hash"],
@@ -295,7 +414,9 @@ class AccountingAdminTransport:
                 json.dumps(kwargs["symbol_universe"], separators=(",", ":")),
                 json.dumps(kwargs["source_payload"], separators=(",", ":")),
                 json.dumps(audit_payload, separators=(",", ":")),
-            ), write=True, expect_json=True,
+                kwargs["allocation_version"], kwargs["allocation_config_hash"],
+                json.dumps(kwargs["allocations"], separators=(",", ":")),
+            ), write=True, expect_json=True, validator=validate,
         )
 
     def read_reconciliation(self, pool_id: str) -> dict[str, Any]:
@@ -524,22 +645,58 @@ class AccountingAdminService:
             "fetched_at": fetched_at,
         }
 
-    def preview_reset(self, *, pool_id: str, actor: str, reason: str) -> dict[str, Any]:
+    def preview_reset(
+        self, *, pool_id: str, actor: str, reason: str,
+        allocation_version: int, allocation_config_hash: str,
+        allocations: list[dict[str, str]],
+    ) -> dict[str, Any]:
         _bounded_text(actor, "actor", maximum=128)
         _bounded_text(reason, "reason", maximum=256)
         UUID(str(pool_id))
+        allocation_config = canonical_reset_allocation_config(
+            allocation_version=allocation_version,
+            allocation_config_hash=allocation_config_hash,
+            allocations=allocations,
+        )
         source = self._source(pool_id)
+        database_quantum = Decimal("0.000000000000000001")
+        reserve_opening = source["baseline"].quantize(
+            database_quantum, rounding=ROUND_HALF_UP,
+        )
+        rounding_opening = Decimal("0")
+        for row in allocation_config["allocations"]:
+            unrounded = (
+                source["baseline"] * Decimal(row["allocation_pct"]) / Decimal("100")
+            )
+            reserve_opening -= unrounded.quantize(
+                database_quantum, rounding=ROUND_HALF_UP,
+            )
+            strategy_opening = unrounded.quantize(
+                Decimal("0.001"), rounding=ROUND_DOWN,
+            )
+            rounding_opening += (unrounded - strategy_opening).quantize(
+                database_quantum, rounding=ROUND_HALF_UP,
+            )
         opening_house = [{
-            "account_key": "HOUSE/UNATTRIBUTED", "asset": "USDT",
-            "amount": _decimal_text(source["baseline"]),
+            "account_key": "HOUSE/RESERVE", "asset": "USDT",
+            "amount": _decimal_text(reserve_opening),
             "cost_basis": {
-                "status": "KNOWN", "amount": _decimal_text(source["baseline"]),
+                "status": "KNOWN", "amount": _decimal_text(reserve_opening),
                 "source": "SIGNED_CASH",
             },
         }]
+        if rounding_opening:
+            opening_house.append({
+                "account_key": "HOUSE/ROUNDING", "asset": "USDT",
+                "amount": _decimal_text(rounding_opening),
+                "cost_basis": {
+                    "status": "KNOWN", "amount": _decimal_text(rounding_opening),
+                    "source": "ALLOCATION_TRUNCATION",
+                },
+            })
         for item in source["inventory"]:
             opening_house.append({
-                "account_key": f"HOUSE/INVENTORY:{item['asset']}",
+                "account_key": "HOUSE/UNALLOCATED_ASSETS",
                 "asset": item["asset"], "amount": item["amount"],
                 "cost_basis": {
                     "status": "UNKNOWN", "amount": None,
@@ -562,6 +719,7 @@ class AccountingAdminService:
             "account_uid": source["account_uid"],
             "binance_environment": source["binance_environment"],
             "risk_timezone": risk_timezone,
+            **allocation_config,
         }
         payload_hash = _hash(payload)
         token = self.token_factory()
@@ -578,6 +736,7 @@ class AccountingAdminService:
                 "reason": reason, "payload_hash": payload_hash,
                 "source_hash": source["source_hash"],
                 "risk_timezone": risk_timezone,
+                **allocation_config,
             },
         )
         return {
@@ -593,6 +752,14 @@ class AccountingAdminService:
     ) -> dict[str, Any]:
         _bounded_text(actor, "actor", maximum=128)
         UUID(str(pool_id))
+        allocation_config = canonical_reset_allocation_config(
+            allocation_version=request.allocation_version,
+            allocation_config_hash=request.allocation_config_hash,
+            allocations=[
+                {"strategy_id": strategy_id, "allocation_pct": allocation_pct}
+                for strategy_id, allocation_pct in request.allocations
+            ],
+        )
         token_hash = _hash(request.preview_token)
         consumed = self.transport.consume_preview(
             preview_id=str(request.preview_id), payload_hash=request.payload_hash,
@@ -634,9 +801,11 @@ class AccountingAdminService:
                 source_payload=source["source_payload"],
                 risk_timezone=get_settings().risk_timezone,
                 entry_authorization_enabled=False,
+                **allocation_config,
                 audit_payload={
                     "pool_id": pool_id, "payload_hash": request.payload_hash,
                     "risk_timezone": get_settings().risk_timezone,
+                    **allocation_config,
                 },
             )
         except Exception as exc:
