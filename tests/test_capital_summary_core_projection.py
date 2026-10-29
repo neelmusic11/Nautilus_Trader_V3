@@ -38,8 +38,12 @@ def test_capital_summary_trade_date_override_remains_in_legacy_projection():
     assert "p_trade_date_override" in migration
     assert "AT TIME ZONE 'Asia/Dubai'" in migration
     assert "COALESCE(t.realized_pnl,0) AS realized_pnl" in migration
-    assert "COALESCE(e.open_pnl,t.unrealized_pnl,0) AS unrealized_pnl" in migration
-    assert "COALESCE(t.open_reserved_entry_capital,0) AS capital_deployed" in migration
+    assert (
+        "COALESCE(core.unrealized_pnl,t.unrealized_pnl,0)"
+        in migration
+    )
+    assert "COALESCE(t.open_mark_notional,0) AS capital_deployed" in migration
+    assert "nt_core_portfolio_pnl_live_trades_deployed" in migration
 
 
 def test_capital_summary_exposes_usdt_only_coverage_and_degraded_reporting_guard():

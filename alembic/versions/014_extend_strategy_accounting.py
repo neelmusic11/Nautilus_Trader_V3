@@ -97,10 +97,12 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 WITH
-legacy_latest_equity AS (
-    SELECT DISTINCT ON (strategy_id) strategy_id, open_pnl
-      FROM public.equity_snapshots
-     ORDER BY strategy_id, id DESC
+legacy_latest_core AS (
+    SELECT DISTINCT ON (snapshot.strategy_id,snapshot.currency)
+           snapshot.strategy_id,snapshot.realized_pnl,snapshot.unrealized_pnl
+      FROM public.nt_core_portfolio_snapshots AS snapshot
+     WHERE snapshot.currency=upper(COALESCE(p_report_currency,'USDT'))
+     ORDER BY snapshot.strategy_id,snapshot.currency,snapshot.created_at DESC
 ),
 legacy_trade_pnl AS (
     SELECT lt.strategy_id,
@@ -111,10 +113,14 @@ legacy_trade_pnl AS (
                0) ELSE 0 END) AS open_reserved_entry_capital,
            sum(CASE WHEN lt.status='open' THEN abs(
                COALESCE(lt.qty_num,lt.qty::numeric,0) * COALESCE(
-                   NULLIF(lt.current_price::numeric,0),
+                   NULLIF(COALESCE(lt.current_price_num,lt.current_price::numeric),0),
                    NULLIF(COALESCE(lt.entry_price_num,lt.entry_price::numeric),0),0
                )) ELSE 0 END) AS open_mark_notional,
-           sum(CASE WHEN lt.status='open' THEN COALESCE(lt.upnl_usdt::numeric,0)
+           sum(CASE WHEN lt.status='open' AND (
+                    p_trade_date_override IS NULL OR
+                    (COALESCE(lt.exit_ts,lt.created_ts,lt.entry_ts)
+                     AT TIME ZONE 'Asia/Dubai')::date=p_trade_date_override)
+               THEN COALESCE(lt.upnl_usdt_num,lt.upnl_usdt::numeric,0)
                     ELSE 0 END) AS unrealized_pnl,
            sum(CASE WHEN lt.status<>'open' AND (
                     p_trade_date_override IS NULL OR
@@ -168,11 +174,17 @@ legacy_trade_pnl AS (
 legacy_rows AS (
     SELECT s.id AS strategy_id, s.display_name AS strategy_name,
            COALESCE(s.initial_equity,0)::numeric AS allocated_capital,
-           COALESCE(t.open_reserved_entry_capital,0) AS capital_deployed,
+           COALESCE(t.open_mark_notional,0) AS capital_deployed,
            COALESCE(t.open_reserved_entry_capital,0) AS open_reserved_entry_capital,
            COALESCE(t.open_mark_notional,0) AS open_mark_notional,
-           COALESCE(t.realized_pnl,0) AS realized_pnl,
-           COALESCE(e.open_pnl,t.unrealized_pnl,0) AS unrealized_pnl,
+           CASE WHEN p_trade_date_override IS NULL
+                THEN COALESCE(core.realized_pnl,t.realized_pnl,0)
+                WHEN COALESCE(t.closed_unknown_count,0)>0
+                     AND COALESCE(t.closed_verified_count,0)=0 THEN NULL
+                ELSE COALESCE(t.realized_pnl,0) END AS realized_pnl,
+           CASE WHEN p_trade_date_override IS NULL
+                THEN COALESCE(core.unrealized_pnl,t.unrealized_pnl,0)
+                ELSE COALESCE(t.unrealized_pnl,0) END AS unrealized_pnl,
            COALESCE(t.pnl_7d,0) AS pnl_7d,
            COALESCE(t.closed_verified_count,0) AS closed_verified_count,
            COALESCE(t.closed_unknown_count,0) AS closed_unknown_count,
@@ -180,12 +192,14 @@ legacy_rows AS (
            COALESCE(t.open_count,0) AS open_count,
            COALESCE(t.open_priced_count,0) AS open_priced_count,
            COALESCE(t.open_unpriced_count,0) AS open_unpriced_count,
-           CASE WHEN e.strategy_id IS NULL
-                THEN 'capital_summary_db_function:live_trades_open_pnl_fallback'
-                ELSE 'capital_summary_db_function:equity_snapshot_open_pnl' END AS source
+           CASE WHEN p_trade_date_override IS NOT NULL
+                THEN 'live_trades_day:' || p_trade_date_override::text || chr(58) || 'Asia/Dubai'
+                WHEN core.strategy_id IS NOT NULL
+                THEN 'nt_core_portfolio_pnl_live_trades_deployed'
+                ELSE 'live_trades_fallback' END AS source
       FROM public.strategies AS s
       LEFT JOIN legacy_trade_pnl AS t ON t.strategy_id=s.id
-      LEFT JOIN legacy_latest_equity AS e ON e.strategy_id=s.id
+      LEFT JOIN legacy_latest_core AS core ON core.strategy_id=s.id
 ),
 selected_pool AS (
     SELECT pool.id AS pool_id,pool.pool_key,pool.pool_kind,pool.eligibility_state,
@@ -218,6 +232,11 @@ candidate_strategies AS (
     JOIN public.order_events AS intent
       ON intent.pool_id=selected.pool_id AND intent.epoch_id=selected.epoch_id
      AND intent.event_type='ENTRY_INTENT'
+    UNION
+    SELECT claim.strategy_id FROM selected_pool AS selected
+    JOIN public.strategy_instrument_claims AS claim
+      ON lower(claim.pool_key)=lower(selected.pool_key)
+     AND claim.active AND claim.lifecycle_state='ACTIVE'
 ),
 latest_allocations AS (
     SELECT DISTINCT ON (allocation.strategy_id)
@@ -290,6 +309,7 @@ ownership_conflicts AS (
 readiness AS (
     SELECT selected.*,
            house.unattributed_balance,house.rounding_balance,
+           false AS complete_wallet_coverage,
            (SELECT count(*) FROM candidate_strategies) AS strategy_count,
            (SELECT count(*) FROM candidate_strategies AS candidate
              LEFT JOIN latest_allocations AS allocation
@@ -310,7 +330,8 @@ readiness_status AS (
             AND readiness.strategy_count>0
             AND readiness.missing_allocation_count=0
             AND readiness.conflict_count=0
-            AND readiness.unattributed_balance=0) AS display_ready,
+            AND readiness.unattributed_balance=0
+            AND readiness.complete_wallet_coverage) AS display_ready,
            CASE
              WHEN readiness.epoch_id IS NULL THEN 'active accounting epoch is missing'
              WHEN readiness.epoch_state<>'ACTIVE' THEN 'accounting epoch is not ACTIVE'
@@ -319,6 +340,8 @@ readiness_status AS (
              WHEN readiness.missing_allocation_count>0 THEN 'operator-approved allocations are missing'
              WHEN readiness.conflict_count>0 THEN 'same-side ownership conflict is unresolved'
              WHEN readiness.unattributed_balance<>0 THEN 'HOUSE/UNATTRIBUTED balance is unresolved'
+             WHEN NOT readiness.complete_wallet_coverage
+               THEN 'unrealized and deployed capital sources are not authoritative'
              ELSE NULL END AS unavailable_reason
       FROM readiness
 ),
@@ -354,7 +377,7 @@ SELECT legacy.strategy_id,legacy.strategy_name,legacy.allocated_capital,
        legacy.allocated_capital+COALESCE(legacy.realized_pnl,0),
        legacy.allocated_capital+COALESCE(legacy.realized_pnl,0),
        legacy.allocated_capital+COALESCE(legacy.realized_pnl,0)+legacy.unrealized_pnl,
-       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0)-
+       legacy.allocated_capital+COALESCE(legacy.realized_pnl,0)+legacy.unrealized_pnl-
          legacy.capital_deployed,
        legacy.closed_unknown_count,legacy.closed_verified_count,
        legacy.closed_unknown_count,legacy.closed_total_count,legacy.open_count,
@@ -404,7 +427,8 @@ SELECT NULL::text,NULL::text,NULL::numeric,NULL::numeric,NULL::numeric,NULL::num
 $function$;
 ALTER FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
     OWNER TO accounting_owner;
-GRANT SELECT ON TABLE public.strategies, public.equity_snapshots, public.live_trades
+GRANT SELECT ON TABLE public.strategies, public.equity_snapshots, public.live_trades,
+    public.nt_core_portfolio_snapshots
     TO accounting_owner;
 REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
     FROM PUBLIC, strategy_user, marketdata_reader, accounting_coordinator,
@@ -2821,7 +2845,7 @@ $evidence_guard$;
     _restore_legacy_strategy_capital_pnl_summary()
     op.execute(
         "REVOKE SELECT ON TABLE public.strategies, public.equity_snapshots, "
-        "public.live_trades FROM accounting_owner"
+        "public.live_trades, public.nt_core_portfolio_snapshots FROM accounting_owner"
     )
     op.execute(
         "DROP FUNCTION public.append_attributed_event_compensation_pair("

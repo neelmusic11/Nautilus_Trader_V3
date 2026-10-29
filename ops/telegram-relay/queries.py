@@ -968,54 +968,79 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
     strategy_mode = str(os.environ.get("STRATEGY_ACCOUNTING_MODE", "off")).strip().lower()
     if strategy_mode in {"shadow", "display"}:
         try:
+            requested_pool = _legacy.get("pool")
+            pool_keys = (
+                (requested_pool,)
+                if requested_pool
+                else ("binance_usdtm_futures", "binance_spot")
+            )
+            statement: dict[str, dict] = {}
             with _pg() as conn:
                 with _dict_cursor(conn) as cur:
-                    cur.execute(
-                        "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
-                        ("USDT", None, _legacy.get("pool")),
-                    )
-                    rows = [dict(row) for row in cur.fetchall()]
-            metadata = next(
-                (row for row in rows if row.get("row_kind") == "POOL_STATUS"),
-                {},
-            )
-            database_ready = bool(metadata.get("projection_display_ready"))
-            if strategy_mode == "shadow":
-                projection_status = "shadow"
-            elif database_ready:
-                projection_status = "available"
-            else:
-                projection_status = "unavailable"
-            statement: dict[str, dict] = {}
-            for row in rows:
-                if row.get("row_kind") != "STRATEGY" or not row.get("strategy_id"):
-                    continue
-                sid = str(row["strategy_id"])
-                statement[sid] = {
-                    "realized_pnl": _decimal_string(row.get("loss_contribution")),
-                    "realized_pnl_usdt": _decimal_string(row.get("loss_contribution")),
-                    "open_unrealized_pnl": None,
-                    "open_upnl_usdt": None,
-                    "known_net_pnl": None,
-                    "known_net_pnl_usdt": None,
-                    "coverage_status": row.get("coverage_status"),
-                    "loss_contribution_rank": row.get("loss_contribution_rank"),
-                    "epoch_id": str(row.get("epoch_id")) if row.get("epoch_id") else None,
-                    "pool_key": row.get("pool_key"),
-                    "trade_realized_pnl": _decimal_string(row.get("trade_realized_pnl")),
-                    "fee_pnl": _decimal_string(row.get("fee_pnl")),
-                    "funding_pnl": _decimal_string(row.get("funding_pnl")),
-                    "correction_pnl": _decimal_string(row.get("correction_pnl")),
-                    "currency": "USDT",
-                    "conversion_applied": False,
-                    "strategy_accounting_status": projection_status,
-                    "strategy_accounting_authoritative": (
-                        strategy_mode == "display" and database_ready
-                    ),
-                    "strategy_accounting_reason": metadata.get(
-                        "projection_unavailable_reason"
-                    ),
-                }
+                    for pool_key in pool_keys:
+                        cur.execute(
+                            "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
+                            ("USDT", None, pool_key),
+                        )
+                        rows = [dict(row) for row in cur.fetchall()]
+                        metadata = next(
+                            (row for row in rows if row.get("row_kind") == "POOL_STATUS"),
+                            {},
+                        )
+                        coverage_status = metadata.get("coverage_status")
+                        coverage_ready = coverage_status not in {
+                            None, "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
+                        }
+                        database_ready = (
+                            bool(metadata.get("projection_display_ready"))
+                            and coverage_ready
+                        )
+                        unavailable_reason = metadata.get(
+                            "projection_unavailable_reason"
+                        )
+                        if not coverage_ready:
+                            unavailable_reason = (
+                                "unrealized and deployed capital sources are not authoritative"
+                            )
+                        projection_status = (
+                            "shadow" if strategy_mode == "shadow" else
+                            "available" if database_ready else "unavailable"
+                        )
+                        for row in rows:
+                            if row.get("row_kind") != "STRATEGY" or not row.get("strategy_id"):
+                                continue
+                            sid = str(row["strategy_id"])
+                            wallet_row = {
+                                "strategy_id": sid,
+                                "realized_pnl": _decimal_string(row.get("loss_contribution")),
+                                "realized_pnl_usdt": _decimal_string(row.get("loss_contribution")),
+                                "open_unrealized_pnl": None,
+                                "open_upnl_usdt": None,
+                                "known_net_pnl": None,
+                                "known_net_pnl_usdt": None,
+                                "coverage_status": row.get("coverage_status"),
+                                "loss_contribution_rank": row.get("loss_contribution_rank"),
+                                "epoch_id": str(row.get("epoch_id")) if row.get("epoch_id") else None,
+                                "pool_key": row.get("pool_key"),
+                                "trade_realized_pnl": _decimal_string(row.get("trade_realized_pnl")),
+                                "fee_pnl": _decimal_string(row.get("fee_pnl")),
+                                "funding_pnl": _decimal_string(row.get("funding_pnl")),
+                                "correction_pnl": _decimal_string(row.get("correction_pnl")),
+                                "currency": "USDT",
+                                "conversion_applied": False,
+                                "strategy_accounting_status": projection_status,
+                                "strategy_accounting_authoritative": (
+                                    strategy_mode == "display" and database_ready
+                                ),
+                                "strategy_accounting_reason": unavailable_reason,
+                            }
+                            if sid in statement:
+                                previous = statement.pop(sid)
+                                previous_pool = previous.get("pool_key") or "unknown_pool"
+                                statement[f"{previous_pool}:{sid}"] = previous
+                                statement[f"{pool_key}:{sid}"] = wallet_row
+                            else:
+                                statement[sid] = wallet_row
             return statement
         except Exception as exc:
             log.warning("[queries] strategy wallet statement failed: %s", exc)
@@ -1025,6 +1050,34 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
             return pg_live_trades.get_pnl_statement_all(days=int(days or 1))
         except Exception as exc:
             log.warning(f"[queries] PG pnl_statement failed: {exc}")
+    return {}
+
+
+def get_strategy_pnl_statement_row(
+    statement: dict[str, dict], strategy_id: str
+) -> dict:
+    """Select one pool-scoped row or return an explicit ambiguity diagnostic."""
+    sid = str(strategy_id or "")
+    direct = statement.get(sid)
+    if direct:
+        return direct
+    matches = [
+        row for row in statement.values()
+        if str(row.get("strategy_id") or "") == sid
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return {
+            "strategy_id": sid,
+            "strategy_accounting_status": "unavailable",
+            "strategy_accounting_authoritative": False,
+            "strategy_accounting_ambiguous": True,
+            "strategy_accounting_reason": "strategy is present in multiple accounting pools",
+            "accounting_pool_keys": sorted({
+                str(row.get("pool_key")) for row in matches if row.get("pool_key")
+            }),
+        }
     return {}
 
 

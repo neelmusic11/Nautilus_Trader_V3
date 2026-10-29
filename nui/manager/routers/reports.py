@@ -147,8 +147,14 @@ def _build_strategy_accounting_payload(
         (dict(row) for row in rows if row.get("row_kind") == "POOL_STATUS"),
         strategy_rows[0] if strategy_rows else {},
     )
-    database_ready = bool(metadata.get("projection_display_ready"))
+    coverage_status = metadata.get("coverage_status")
+    coverage_ready = coverage_status not in {
+        None, "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
+    }
+    database_ready = bool(metadata.get("projection_display_ready")) and coverage_ready
     reason = metadata.get("projection_unavailable_reason")
+    if not coverage_ready:
+        reason = "unrealized and deployed capital sources are not authoritative"
     if mode == "off":
         status = "off"
         reason = "strategy accounting mode is off"

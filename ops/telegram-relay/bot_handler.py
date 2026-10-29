@@ -794,6 +794,7 @@ class BotHandler:
             m_badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            pnl_unavailable = _pnl_statement_is_unavailable(pnl_row)
             realized = float(pnl_row.get("realized_pnl_usdt") or 0.0)
             upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
             net = float(pnl_row.get("known_net_pnl_usdt") or (realized + upnl))
@@ -811,11 +812,16 @@ class BotHandler:
             if unknown_open or unknown_closed:
                 gap = f"  · Unknown: {unknown_open} open/{unknown_closed} closed"
 
+            pnl_text = (
+                "PnL: unavailable — multiple accounting pools"
+                if pnl_unavailable else
+                f"Realized: {_fmt_usdt(realized)}  · uPnL: {_fmt_usdt(upnl)}  "
+                f"· Known net: {_fmt_usdt(net)}"
+            )
+
             lines.append(
                 f"{icon} <b>{name}</b>  {m_badge}{paused_badge}\n"
-                f"  Positions: {n_pos}  · Realized: {_fmt_usdt(realized)}  · "
-                f"uPnL: {_fmt_usdt(upnl)}  · Known net: {_fmt_usdt(net)}  "
-                f"· Equity: {eq_str}{gap}"
+                f"  Positions: {n_pos}  · {pnl_text}  · Equity: {eq_str}{gap}"
             )
 
         # Portfolio totals
@@ -859,13 +865,19 @@ class BotHandler:
             mode = s["mode"][:5]
             n    = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            pnl_unavailable = _pnl_statement_is_unavailable(pnl_row)
             pnl = float(pnl_row.get("realized_pnl_usdt") or 0.0)
             upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
             net = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
             eq   = equity_map.get(sid, 0.0)
-            lines.append(
-                f"{name:<24}{mode:<6}{n:<5}{pnl:>+10.2f}{upnl:>+10.2f}{net:>+10.2f}{eq:>9,.0f}$"
-            )
+            if pnl_unavailable:
+                lines.append(
+                    f"{name:<24}{mode:<6}{n:<5}{'N/A':>10}{'N/A':>10}{'N/A':>10}{eq:>9,.0f}$"
+                )
+            else:
+                lines.append(
+                    f"{name:<24}{mode:<6}{n:<5}{pnl:>+10.2f}{upnl:>+10.2f}{net:>+10.2f}{eq:>9,.0f}$"
+                )
         lines.append("</pre>")
         self._send(chat_id, "\n".join(lines))
 
@@ -912,6 +924,7 @@ class BotHandler:
         n_pos   = summary["n_positions"]
         pnl_stmt = await loop.run_in_executor(None, lambda: _q.get_pnl_statement(1))
         pnl_row = _pnl_statement_row(pnl_stmt, sid)
+        pnl_unavailable = _pnl_statement_is_unavailable(pnl_row)
         realized = float(pnl_row.get("realized_pnl_usdt") or 0.0)
         upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
         net = float(pnl_row.get("known_net_pnl_usdt") or (realized + upnl))
@@ -931,11 +944,16 @@ class BotHandler:
         paused = _is_paused(sid)
         paused_str = "\n<b>Entries paused</b>" if paused else ""
 
+        pnl_text = (
+            "PnL: <b>unavailable — multiple accounting pools</b>"
+            if pnl_unavailable else
+            f"Realized today: <b>{_fmt_usdt(realized)}</b> "
+            f"· uPnL: <b>{_fmt_usdt(upnl)}</b> · Known net: <b>{_fmt_usdt(net)}</b>"
+        )
         lines = [
             f"<b>{name}</b>  {m_badge}\n",
             f"Status: {status_str}  · Regime: State {regime}",
-            f"Equity: <b>${eq:,.2f}</b> · Realized today: <b>{_fmt_usdt(realized)}</b> "
-            f"· uPnL: <b>{_fmt_usdt(upnl)}</b> · Known net: <b>{_fmt_usdt(net)}</b>",
+            f"Equity: <b>${eq:,.2f}</b> · {pnl_text}",
             f"Positions: {n_pos}{paused_str}",
         ]
         if unknown_open or unknown_closed:
@@ -995,15 +1013,21 @@ class BotHandler:
             uptime = _fmt_uptime(c["uptime_h"])
             n_pos  = sum(1 for p in open_pos if p["strategy_id"] == sid)
             pnl_row = _pnl_statement_row(pnl_stmt, sid)
+            pnl_unavailable = _pnl_statement_is_unavailable(pnl_row)
             pnl = float(pnl_row.get("realized_pnl_usdt") or 0.0)
             upnl = float(pnl_row.get("open_upnl_usdt") or 0.0)
             net = float(pnl_row.get("known_net_pnl_usdt") or (pnl + upnl))
 
+            pnl_text = (
+                "PnL unavailable — multiple accounting pools"
+                if pnl_unavailable else
+                f"Realized: {_fmt_usdt(pnl)}  uPnL: {_fmt_usdt(upnl)}  "
+                f"Net: {_fmt_usdt(net)}"
+            )
             lines.append(
                 f"{icon} <b>{display}</b> <code>{cname}</code>\n"
                 f"  Status: {status}  Health: {health}  Up: {uptime}\n"
-                f"  Pos: {n_pos}  Realized: {_fmt_usdt(pnl)}  "
-                f"uPnL: {_fmt_usdt(upnl)}  Net: {_fmt_usdt(net)}  "
+                f"  Pos: {n_pos}  {pnl_text}  "
                 f"CPU: {c['cpu_pct']:.1f}% Mem: {c['mem_mb']:.0f}/{c['mem_limit_mb']:.0f}MB  "
                 f"Restarts: {c['restart_count']}"
             )
@@ -2357,7 +2381,8 @@ def _build_pnl_statement_message(
     evidence_by_strategy = drawdown_evidence or {}
     now = time.time() if server_time is None else float(server_time)
     for sid, row in sorted(statement.items()):
-        display = _html.escape(str(resolve_name(sid)))
+        strategy_id = str(row.get("strategy_id") or sid)
+        display = _html.escape(str(resolve_name(strategy_id)))
         realized = _money_decimal(
             row.get("realized_pnl", row.get("realized_pnl_usdt")) or 0
         )
@@ -2397,6 +2422,8 @@ def _build_pnl_statement_message(
             quality_bits.append(f"unknown closed {unknown_closed}")
         if row.get("loss_contribution_rank") is not None:
             quality_bits.append(f"loss rank #{int(row['loss_contribution_rank'])}")
+        if row.get("pool_key"):
+            quality_bits.append(f"pool {_html.escape(str(row['pool_key']))}")
         quality = " · " + " · ".join(quality_bits) if quality_bits else ""
 
         if wallet_unknown:
@@ -2407,7 +2434,7 @@ def _build_pnl_statement_message(
             f"  <b>{display}</b>\n"
             f"    Realized: {_fmt_usdt(realized)}  · {pnl_text}{quality}"
         )
-        evidence = evidence_by_strategy.get(sid) or {}
+        evidence = evidence_by_strategy.get(strategy_id) or {}
         lifetime = evidence.get("lifetime_high_water") or {}
         operator = evidence.get("operator_approval") or {}
         restart = evidence.get("container_restart") or {}
@@ -2484,7 +2511,12 @@ def _build_pnl_statement_message(
 
 
 def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
-    return statement.get(sid) or {
+    import queries as _queries
+
+    selected = _queries.get_strategy_pnl_statement_row(statement, sid)
+    if selected:
+        return selected
+    return {
         "realized_pnl": 0.0,
         "realized_pnl_usdt": 0.0,
         "open_unrealized_pnl": 0.0,
@@ -2501,6 +2533,10 @@ def _pnl_statement_row(statement: dict[str, dict], sid: str) -> dict:
         "conversion_applied": False,
         "closed_pnl_coverage": {"verified": 0, "unknown": 0, "total": 0},
     }
+
+
+def _pnl_statement_is_unavailable(row: dict) -> bool:
+    return bool(row.get("strategy_accounting_ambiguous"))
 
 def _ascii_bar(pnl: float, width: int = 8) -> str:
     """Simple ASCII bar for daily PnL display."""

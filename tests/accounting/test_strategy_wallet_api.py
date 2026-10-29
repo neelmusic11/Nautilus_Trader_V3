@@ -6,6 +6,7 @@ import importlib
 from pathlib import Path
 import re
 import sys
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +47,7 @@ def _projection_row(**overrides):
         "rounding_balance": Decimal("0.000400000000000000"),
         "loss_contribution": Decimal("-11.970000000000000000"),
         "loss_contribution_rank": 1,
-        "coverage_status": "UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
+        "coverage_status": "COMPLETE",
         "projection_display_ready": True,
         "projection_unavailable_reason": None,
         "report_currency": "USDT",
@@ -74,7 +75,7 @@ def test_payload_keeps_account_truth_separate_and_money_decimal_exact():
             "eligibility_state": "ELIGIBLE",
         },
         "epoch": {"id": "epoch-1", "state": "ACTIVE"},
-        "coverage_status": "UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
+        "coverage_status": "COMPLETE",
         "unattributed_balance": "0.000000000000000000",
         "rounding_balance": "0.000400000000000000",
     }
@@ -163,9 +164,10 @@ def test_revision_014_preserves_legacy_off_mode_projection_formulas():
 
     assert "coalesce(t.realized_pnl,0) as realized_pnl" in compact
     assert (
-        "legacy.allocated_capital+coalesce(legacy.realized_pnl,0)- "
+        "legacy.allocated_capital+coalesce(legacy.realized_pnl,0)+legacy.unrealized_pnl- "
         "legacy.capital_deployed"
     ) in compact
+    assert "nt_core_portfolio_pnl_live_trades_deployed" in compact
     assert (
         "p_trade_date_override is null or (coalesce(lt.exit_ts,lt.created_ts,lt.entry_ts) "
         "at time zone 'asia/dubai')::date=p_trade_date_override"
@@ -206,6 +208,124 @@ def test_strategy_profit_shadow_attaches_diagnostics_without_replacing_legacy(mo
     assert result["strategy_wallet"]["authority"] == "shadow_only"
 
 
+def test_strategy_profit_all_authoritative_wallet_replaces_only_all_profit(monkeypatch):
+    from nui.manager.routers import strategies
+
+    legacy = {
+        "all": {"profit_abs": 7.5, "trade_count": 4},
+        "long": {"profit_abs": 5.0},
+        "short": {"profit_abs": 2.5},
+    }
+    monkeypatch.setattr(
+        strategies,
+        "_read_strategy_wallet_for_profit",
+        lambda _sid: {
+            "loss_contribution": "-12.000000000000000000",
+            "accounting_source": "strategy_capital_pnl_summary:epoch_journal",
+            "authority": "strategy_allocation_truth",
+        },
+    )
+
+    result = strategies._with_strategy_wallet_profit_all("S3", legacy)
+
+    assert result["all"]["profit_abs"] == "-12.000000000000000000"
+    assert result["all"]["trade_count"] == 4
+    assert result["long"] == legacy["long"]
+    assert result["short"] == legacy["short"]
+    assert result["strategy_wallet"]["authority"] == "strategy_allocation_truth"
+
+
+def test_strategy_profit_all_shadow_does_not_replace_legacy(monkeypatch):
+    from nui.manager.routers import strategies
+
+    legacy = {"all": {"profit_abs": 7.5}}
+    monkeypatch.setattr(
+        strategies,
+        "_read_strategy_wallet_for_profit",
+        lambda _sid: {
+            "loss_contribution": "-12.000000000000000000",
+            "authority": "shadow_only",
+        },
+    )
+
+    result = strategies._with_strategy_wallet_profit_all("S3", legacy)
+
+    assert result["all"]["profit_abs"] == 7.5
+    assert result["strategy_wallet"]["authority"] == "shadow_only"
+
+
+def test_strategy_profit_nonoff_missing_accounting_pool_is_explicit(monkeypatch):
+    from nui.manager import manager
+    from nui.manager.routers import strategies
+    from nui.sdk import settings
+
+    monkeypatch.setattr(
+        settings,
+        "get_settings",
+        lambda: SimpleNamespace(strategy_accounting_mode="display"),
+    )
+    monkeypatch.setattr(manager, "_pg_accounting_conn", None)
+
+    wallet = strategies._read_strategy_wallet_for_profit("S3")
+
+    assert wallet["status"] == "unavailable"
+    assert wallet["availability_status"] == "unavailable"
+    assert wallet["authority"] == "shadow_only"
+
+
+def test_strategy_profit_queries_futures_and_spot_before_selecting_wallet(monkeypatch):
+    from nui.manager import manager
+    from nui.manager.routers import strategies
+    from nui.sdk import settings
+
+    calls = []
+
+    class _Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _sql, params):
+            calls.append(params[2])
+
+        def fetchall(self):
+            pool_key = calls[-1]
+            if pool_key == "binance_spot":
+                return [_projection_row(
+                    strategy_id="S11", pool_key="binance_spot", pool_kind="SPOT"
+                )]
+            return []
+
+    class _Connection:
+        def cursor(self, **_kwargs):
+            return _Cursor()
+
+    class _ConnectionContext:
+        def __enter__(self):
+            return _Connection()
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(
+        settings,
+        "get_settings",
+        lambda: SimpleNamespace(strategy_accounting_mode="shadow"),
+    )
+    monkeypatch.setattr(
+        manager, "_pg_accounting_conn",
+        SimpleNamespace(connection=lambda: _ConnectionContext()),
+    )
+
+    wallet = strategies._read_strategy_wallet_for_profit("S11")
+
+    assert calls == ["binance_usdtm_futures", "binance_spot"]
+    assert wallet["strategy_id"] == "S11"
+    assert wallet["pool_key"] == "binance_spot"
+
+
 def test_telegram_wallet_statement_renders_unproven_upnl_as_unknown():
     relay_dir = str(ROOT / "ops/telegram-relay")
     if relay_dir not in sys.path:
@@ -231,6 +351,139 @@ def test_telegram_wallet_statement_renders_unproven_upnl_as_unknown():
     assert "Net:unknown" in message
     assert "loss rank #1" in message
     assert "SHADOW DIAGNOSTIC" in message
+    assert "pool binance_spot" in bot_handler._build_pnl_statement_message(
+        {
+            "binance_spot:S11": {
+                "strategy_id": "S11",
+                "realized_pnl": "1.000000000000000000",
+                "coverage_status": "UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
+                "pool_key": "binance_spot",
+                "loss_contribution_rank": 1,
+                "strategy_accounting_status": "shadow",
+            }
+        },
+        n_days=1,
+        resolve_name=lambda sid: sid,
+    )
+
+
+def test_telegram_wallet_query_retains_same_strategy_in_both_pools(monkeypatch):
+    relay_dir = str(ROOT / "ops/telegram-relay")
+    if relay_dir not in sys.path:
+        sys.path.insert(0, relay_dir)
+    queries = importlib.import_module("queries")
+
+    class _Context:
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self.value
+
+        def __exit__(self, *_args):
+            return False
+
+    class _Cursor:
+        pool_key = None
+
+        def execute(self, _sql, params):
+            self.pool_key = params[2]
+
+        def fetchall(self):
+            return [
+                {
+                    "row_kind": "POOL_STATUS",
+                    "pool_key": self.pool_key,
+                    "coverage_status": "UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
+                    "projection_display_ready": True,
+                    "projection_unavailable_reason": "coverage unavailable",
+                },
+                _projection_row(
+                    pool_key=self.pool_key,
+                    pool_kind=("SPOT" if self.pool_key == "binance_spot" else "FUTURES"),
+                    coverage_status="UNREALIZED_AND_DEPLOYED_UNAVAILABLE",
+                    projection_display_ready=False,
+                ),
+            ]
+
+    cursor = _Cursor()
+    monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", "display")
+    monkeypatch.setattr(queries, "_pg", lambda: _Context(object()))
+    monkeypatch.setattr(queries, "_dict_cursor", lambda _conn: _Context(cursor))
+
+    statement = queries.get_pnl_statement(1)
+
+    assert set(statement) == {
+        "binance_usdtm_futures:S3",
+        "binance_spot:S3",
+    }
+    assert {row["pool_key"] for row in statement.values()} == {
+        "binance_usdtm_futures",
+        "binance_spot",
+    }
+    assert {row["strategy_accounting_status"] for row in statement.values()} == {
+        "unavailable"
+    }
+    assert not any(
+        row["strategy_accounting_authoritative"] for row in statement.values()
+    )
+
+    selected = queries.get_strategy_pnl_statement_row(statement, "S3")
+    assert selected["strategy_accounting_status"] == "unavailable"
+    assert selected["strategy_accounting_ambiguous"] is True
+    assert selected["accounting_pool_keys"] == [
+        "binance_spot",
+        "binance_usdtm_futures",
+    ]
+    assert "realized_pnl" not in selected
+    bot_handler = importlib.import_module("bot_handler")
+    bot_selected = bot_handler._pnl_statement_row(statement, "S3")
+    assert bot_handler._pnl_statement_is_unavailable(bot_selected) is True
+    assert "realized_pnl_usdt" not in bot_selected
+
+
+def test_daily_summary_marks_cross_pool_strategy_unavailable(monkeypatch):
+    relay_dir = str(ROOT / "ops/telegram-relay")
+    if relay_dir not in sys.path:
+        sys.path.insert(0, relay_dir)
+    queries = importlib.import_module("queries")
+    daily_summary = importlib.import_module("daily_summary")
+
+    statement = {
+        "binance_usdtm_futures:S3": {
+            "strategy_id": "S3", "pool_key": "binance_usdtm_futures",
+            "realized_pnl": "1.000000000000000000",
+        },
+        "binance_spot:S3": {
+            "strategy_id": "S3", "pool_key": "binance_spot",
+            "realized_pnl": "2.000000000000000000",
+        },
+    }
+    monkeypatch.setattr(
+        queries, "get_all_strategies",
+        lambda: [{"id": "S3", "display_name": "Strategy 3", "mode": "live"}],
+    )
+    monkeypatch.setattr(queries, "get_open_positions", lambda: [])
+    monkeypatch.setattr(queries, "get_pnl_statement", lambda _days: statement)
+    monkeypatch.setattr(queries, "get_pnl_today", lambda: {})
+    monkeypatch.setattr(queries, "get_unrealized_pnl_open", lambda: {})
+    monkeypatch.setattr(queries, "get_nui_equity", lambda: {})
+    monkeypatch.setattr(queries, "get_nui_equity_with_peak", lambda: {})
+    monkeypatch.setattr(
+        queries, "get_data_freshness",
+        lambda: {
+            "candles_age_h": 0, "funding_age_h": 0,
+            "candles_ok": True, "funding_ok": True,
+        },
+    )
+
+    message = daily_summary._build_daily_summary(
+        SimpleNamespace(_kill_switch_state=None)
+    )
+
+    assert "PnL: unavailable — multiple accounting pools" in message
+    strategy_block = message.split("<b>Strategy 3</b>", 1)[1].split("\n<b>Portfolio</b>", 1)[0]
+    assert "Realized: $+0.00" not in strategy_block
 
 
 def test_telegram_money_statement_never_converts_authoritative_money_to_float():

@@ -107,6 +107,7 @@ PHASE3_ATTRIBUTION_TESTS=(
 
 PHASE3_WALLET_TESTS=(
   tests/accounting/test_strategy_wallet_api.py
+  tests/accounting/test_accounting_account_api.py
   tests/test_capital_summary_core_projection.py
 )
 

@@ -1598,7 +1598,23 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
             "WHERE strategy_id=%s",
             ("USDT", None, strategy_id),
         )
-        assert cursor.fetchone() == before_downgrade
+        after_downgrade = cursor.fetchone()
+        # Revision 014's four-argument legacy branch preserves the pre-Task-3.4
+        # API contract: without a per-strategy core row, uPnL comes from live
+        # trades rather than equity_snapshots. Downgrade restores revision 013's
+        # frozen two-argument function, including its older equity fallback.
+        assert before_downgrade[7] == Decimal("0")
+        assert before_downgrade[8] == Decimal("0")
+        assert before_downgrade[12] == Decimal("123.50000000")
+        assert before_downgrade[13] == Decimal("123.50000000")
+        assert before_downgrade[21] == "live_trades_fallback"
+        assert after_downgrade[7] == Decimal("-1.25000000")
+        assert after_downgrade[8] == Decimal("-1.25000000")
+        assert after_downgrade[12] == Decimal("122.25000000")
+        assert after_downgrade[13] == Decimal("123.50000000")
+        assert after_downgrade[21] == "capital_summary_db_function:equity_snapshot_open_pnl"
+        for index in set(range(24)) - {7, 8, 12, 21}:
+            assert after_downgrade[index] == before_downgrade[index]
 
     upgraded = _manager_alembic(name, "upgrade head")
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
