@@ -87,8 +87,73 @@ PHASE2_REBUILD_RECONCILIATION_TESTS=(
   tests/accounting/test_observation_coordinator.py
 )
 
+PHASE3_SCHEMA_TESTS=(
+  alembic/versions/014_extend_strategy_accounting.py
+  tests/accounting/test_014_strategy_accounting.py
+  tests/test_p1_05_role_separation_grants.py
+)
+
+PHASE3_CLIENT_SDK_TESTS=(
+  tests/accounting/test_strategy_accounting_client.py
+  tests/test_sdk_equity_drawdown_reporting.py
+  tests/test_sdk_pre_session_pnl_source.py
+)
+
+PHASE3_ATTRIBUTION_TESTS=(
+  tests/accounting/test_fill_attribution.py
+  tests/accounting/test_funding_attribution.py
+  tests/accounting/test_external_activity.py
+)
+
+PHASE3_WALLET_TESTS=(
+  tests/accounting/test_strategy_wallet_api.py
+  tests/accounting/test_accounting_account_api.py
+  tests/test_capital_summary_core_projection.py
+)
+
+PHASE3_RESET_TESTS=(
+  tests/accounting/test_accounting_reset_api.py
+  tests/accounting/test_reset_allocations_atomic.py
+)
+
+PHASE3_CORE_TESTS=(
+  nautilus_core/tests/unit_tests/execution/test_engine.py
+  nautilus_core/tests/unit_tests/live/test_execution_engine.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_parsing_common.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_parsing_ws.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py
+)
+
+PHASE3_STRATEGIES_TESTS=(
+  tests/test_strategy_accounting_runner.py
+  tests/test_strategy_capital_config.py
+  tests/test_strategy_accounting_entry_paths.py
+  tests/test_phase3_fill_funding_evidence.py
+)
+
+PHASE3_STRATEGIES_PLANNED=(
+  tests/accounting/test_fleet_allocation_config.py
+)
+
+PHASE3_UI_TESTS=(
+  tests/ui/accounting_strategy_wallets_manager.spec.js
+)
+
+PHASE3_UI_CONTRACT_TESTS=(
+  tests/test_frontend_build.py
+  tests/test_sdk_settings.py
+)
+
+PHASE3_CHECKPOINT_ABSENT=(
+  tests/accounting/test_fleet_allocation_config.py
+)
+
+PHASE3_CHECKPOINT_EXISTING_SHA256=()
+
+PHASE3_STRATEGIES_CHECKPOINT_ABSENT=()
+
 usage() {
-  echo "usage: $0 [--list] phase1|phase2" >&2
+  echo "usage: $0 [--list|--check-planned] phase1|phase2|phase3" >&2
 }
 
 print_command() {
@@ -104,8 +169,7 @@ list_phase1() {
   print_command python3 -m pytest -q tests/accounting/test_release_lane.py -k \
     "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
   echo "safety-regressions"
-  print_command python3 -m pytest -q "${SAFETY_TESTS[@]}" \
-    --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+  print_command python3 -m pytest -q "${SAFETY_TESTS[@]}"
   echo "strategy-safety-regressions (when STRATEGIES_REPO is set)"
   print_command python3 -m pytest -q "${STRATEGY_TESTS[@]}"
   echo "vendored-core (runner build: NT_CORE_BUILD_MODE=local)"
@@ -137,9 +201,128 @@ list_phase2() {
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
 
+print_phase3_planned_section() {
+  local section=$1
+  shift
+  echo "$section (planned; not collected at Task 3.5 checkpoint)"
+  local path
+  for path in "$@"; do
+    printf '  path: %s\n' "$path"
+  done
+}
+
+list_phase3() {
+  echo "phase3-schema (Task 3.1 collected)"
+  printf '  path: %s\n' "${PHASE3_SCHEMA_TESTS[@]}"
+  print_command python3 -m pytest -q \
+    tests/accounting/test_014_strategy_accounting.py \
+    tests/test_p1_05_role_separation_grants.py
+  echo "  down_revision: 013_accounting_transfer_type"
+  echo "phase3-client-sdk (Task 3.2 collected)"
+  printf '  path: %s\n' "${PHASE3_CLIENT_SDK_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
+  echo "phase3-attribution (Task 3.3 collected)"
+  printf '  path: %s\n' "${PHASE3_ATTRIBUTION_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
+  echo "phase3-wallet (Task 3.4 collected)"
+  printf '  path: %s\n' "${PHASE3_WALLET_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
+  echo "phase3-reset (Task 3.5 collected)"
+  printf '  path: %s\n' "${PHASE3_RESET_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
+  echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
+  printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
+  print_command ./scripts/build-nautilus-wheel.sh
+  print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
+    -f runner/Dockerfile .
+  print_command python -m pytest -q --import-mode=importlib "${PHASE3_CORE_TESTS[@]}"
+  echo "phase3-strategies (Tasks 3.2+3.3 paths/evidence collected; STRATEGIES_REPO required)"
+  printf '  path: Nautilus_Strategies/%s\n' "${PHASE3_STRATEGIES_TESTS[@]}"
+  print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
+    "${PHASE3_STRATEGIES_TESTS[@]}"
+  print_phase3_planned_section phase3-strategies-later "${PHASE3_STRATEGIES_PLANNED[@]}"
+  echo "phase3-ui (Task 3.4 collected)"
+  printf '  path: %s\n' "${PHASE3_UI_TESTS[@]}"
+  printf '  path: %s\n' "${PHASE3_UI_CONTRACT_TESTS[@]}"
+  print_command npm --prefix nui/manager/static/v3 run build
+  print_command python3 -m pytest -q "${PHASE3_UI_CONTRACT_TESTS[@]}"
+  print_command npx playwright test --config tests/ui/playwright.config.js \
+    "${PHASE3_UI_TESTS[@]}"
+  echo "phase3-later-task-checkpoint"
+  print_command bash scripts/test-accounting-release.sh --check-planned phase3
+  echo "phase3-settings-reuse-contract"
+  print_command python3 -m pytest -q \
+    tests/accounting/test_release_lane.py::test_phase3_plan_is_explicitly_scoped \
+    tests/accounting/test_release_lane.py::test_phase3_checkpoint_is_clear_before_feature_artifacts_exist \
+    tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_materialized_planned_artifact \
+    tests/accounting/test_release_lane.py::test_phase3_checkpoint_accepts_collected_reset_artifacts \
+    tests/accounting/test_release_lane.py::test_preflight_validates_resolved_runner_environment_not_raw_occurrences \
+    tests/accounting/test_release_lane.py::test_phase3_platform_and_runner_mode_wiring_defaults_off \
+    tests/accounting/test_release_lane.py::test_hard_do_not_create_registry \
+    tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry \
+    tests/accounting/test_release_lane.py::test_phase3_wallet_route_guard_catches_decorator_bypass_forms \
+    tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical \
+    tests/test_sdk_settings.py::test_from_env_defaults_when_unset \
+    tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_accepts_only_supported_values \
+    tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable \
+    tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values \
+    tests/test_sdk_settings.py::test_settings_imports_from_runner_sdk_bind_mount_topology \
+    tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import
+}
+
+check_phase3_planned_artifacts() {
+  local materialized=()
+  local changed=()
+  local checkpoint
+  local digest_output
+  local expected
+  local actual
+  local relative
+  for relative in "${PHASE3_CHECKPOINT_ABSENT[@]}"; do
+    [[ -e "$ROOT_DIR/$relative" ]] && materialized+=("$relative")
+  done
+  for checkpoint in "${PHASE3_CHECKPOINT_EXISTING_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      changed+=("$relative (missing)")
+      continue
+    fi
+    if ! digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"; then
+      changed+=("$relative (unreadable)")
+      continue
+    fi
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && changed+=("$relative")
+  done
+  if [[ -n "${STRATEGIES_REPO:-}" ]]; then
+    for relative in "${PHASE3_STRATEGIES_CHECKPOINT_ABSENT[@]}"; do
+      if [[ -e "$STRATEGIES_REPO/$relative" ]]; then
+        materialized+=("Nautilus_Strategies/$relative")
+      fi
+    done
+  fi
+  if [[ ${#materialized[@]} -eq 0 && ${#changed[@]} -eq 0 ]]; then
+    return 0
+  fi
+  if [[ ${#materialized[@]} -ne 0 ]]; then
+    echo "Phase 3 Task 3.5 checkpoint is stale; integrate planned later-task artifact into lane before claiming the lane passes:" >&2
+    printf '  %s\n' "${materialized[@]}" >&2
+  fi
+  if [[ ${#changed[@]} -ne 0 ]]; then
+    echo "Phase 3 Task 3.5 checkpoint is stale; integrate changed planned later-task artifact into lane before claiming the lane passes:" >&2
+    printf '  %s\n' "${changed[@]}" >&2
+  fi
+  return 5
+}
+
 LIST_ONLY=0
+CHECK_PLANNED_ONLY=0
 if [[ "${1:-}" == "--list" ]]; then
   LIST_ONLY=1
+  shift
+elif [[ "${1:-}" == "--check-planned" ]]; then
+  CHECK_PLANNED_ONLY=1
   shift
 fi
 
@@ -149,19 +332,35 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 case "$PHASE" in
-  phase1|phase2) ;;
+  phase1|phase2|phase3) ;;
   *)
     echo "unknown accounting release phase: $PHASE" >&2
     exit 2
     ;;
 esac
-if [[ "$LIST_ONLY" -eq 1 ]]; then
-  if [[ "$PHASE" == "phase1" ]]; then
-    list_phase1
-  else
-    list_phase2
+if [[ "$CHECK_PLANNED_ONLY" -eq 1 ]]; then
+  if [[ "$PHASE" != "phase3" ]]; then
+    echo "planned-artifact checkpoint is only defined for phase3" >&2
+    exit 2
   fi
+  check_phase3_planned_artifacts
+  exit $?
+fi
+if [[ "$LIST_ONLY" -eq 1 ]]; then
+  case "$PHASE" in
+    phase1) list_phase1 ;;
+    phase2) list_phase2 ;;
+    phase3) list_phase3 ;;
+  esac
   exit 0
+fi
+
+if [[ "$PHASE" == "phase3" ]]; then
+  check_phase3_planned_artifacts
+  if [[ -z "${STRATEGIES_REPO:-}" ]]; then
+    echo "STRATEGIES_REPO is required for phase3" >&2
+    exit 3
+  fi
 fi
 
 NT_COMMIT="$(git rev-parse HEAD)"
@@ -183,6 +382,22 @@ if [[ -n "${STRATEGIES_REPO:-}" ]]; then
     echo "STRATEGIES_COMMIT $STRATEGIES_COMMIT does not match checkout HEAD $STRATEGIES_REFERENCE_SHA" >&2
     exit 3
   fi
+  if [[ "$PHASE" == "phase3" ]]; then
+    STRATEGIES_INITIAL_STATUS=""
+    if STRATEGIES_INITIAL_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_INITIAL_STATUS_CODE=0
+    else
+      STRATEGIES_INITIAL_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_INITIAL_STATUS_CODE" -ne 0 ]]; then
+      echo "Unable to verify Strategies checkout status for phase3: $STRATEGIES_REPO" >&2
+      exit 3
+    fi
+    if [[ -n "$STRATEGIES_INITIAL_STATUS" ]]; then
+      echo "Strategies checkout must be clean for phase3: $STRATEGIES_REPO" >&2
+      exit 3
+    fi
+  fi
   STRATEGY_SECTION_RESULT="NOT EXERCISED (lane ended before section)"
 fi
 IMAGE_REVISION="not-participating"
@@ -200,15 +415,24 @@ mkdir -p "$EVIDENCE_DIR"
   fi
   echo "- UTC run time: \`$RUN_UTC\`"
   echo "- Exact command: \`$ACTUAL_COMMAND\`"
-  if [[ "$PHASE" == "phase2" ]]; then
-    echo "- Runner build mode: \`not-participating\`"
-    echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (outside Phase 2 selection; no additional exclusion)"
-    echo "- Demo accounting reset: \`NOT EXERCISED (authorization-gated)\`"
-    echo "- Operator canary: \`NOT EXERCISED (authorization-gated)\`"
-    echo "- Soak: \`NOT EXERCISED (out of scope)\`"
+  if [[ "$PHASE" == "phase2" || "$PHASE" == "phase3" ]]; then
+    if [[ "$PHASE" == "phase2" ]]; then
+      echo "- Runner build mode: \`not-participating\`"
+      echo "- Init schema count: \`57 (verified; no deselection)\`"
+      echo "- Demo accounting reset: \`NOT EXERCISED (authorization-gated)\`"
+      echo "- Operator canary: \`NOT EXERCISED (authorization-gated)\`"
+      echo "- Soak: \`NOT EXERCISED (out of scope)\`"
+    else
+      echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
+      echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
+      echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
+      echo "- Phase 3 Task 3.3 fill/fee/funding attribution: \`COLLECTED\` (\`tests/accounting/test_fill_attribution.py\`; \`Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py\`)"
+      echo "- Phase 3 Task 3.4 strategy wallets/UI: \`COLLECTED\` (\`tests/accounting/test_strategy_wallet_api.py\`; \`tests/ui/accounting_strategy_wallets_manager.spec.js\`)"
+      echo "- Phase 3 Task 3.5 reset allocations: \`COLLECTED\` (\`tests/accounting/test_accounting_reset_api.py\`; \`tests/accounting/test_reset_allocations_atomic.py\`)"
+    fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
-    echo "- Known baseline debt: \`tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file\` (stale expected-count assertion, deselected only here)"
+    echo "- Init schema count: \`57 (verified; no deselection)\`"
   fi
   echo
   echo "## Output"
@@ -276,6 +500,152 @@ run_child() {
   "$@"
 }
 
+if [[ "$PHASE" == "phase3" ]]; then
+  run_child phase3-settings-reuse-contract \
+    python3 -m pytest -q \
+      tests/accounting/test_release_lane.py::test_phase3_plan_is_explicitly_scoped \
+      tests/accounting/test_release_lane.py::test_phase3_checkpoint_is_clear_before_feature_artifacts_exist \
+      tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_materialized_planned_artifact \
+      tests/accounting/test_release_lane.py::test_phase3_checkpoint_accepts_collected_reset_artifacts \
+      tests/accounting/test_release_lane.py::test_preflight_validates_resolved_runner_environment_not_raw_occurrences \
+      tests/accounting/test_release_lane.py::test_phase3_platform_and_runner_mode_wiring_defaults_off \
+      tests/accounting/test_release_lane.py::test_hard_do_not_create_registry \
+      tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry \
+      tests/accounting/test_release_lane.py::test_phase3_wallet_route_guard_catches_decorator_bypass_forms \
+      tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical \
+      tests/test_sdk_settings.py::test_from_env_defaults_when_unset \
+      tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_accepts_only_supported_values \
+      tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable \
+      tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values \
+      tests/test_sdk_settings.py::test_settings_imports_from_runner_sdk_bind_mount_topology \
+      tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import
+
+  run_child phase3-schema \
+    python3 -m pytest -q \
+      tests/accounting/test_014_strategy_accounting.py \
+      tests/test_p1_05_role_separation_grants.py
+
+  run_child phase3-client-sdk \
+    python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
+
+  run_child phase3-attribution \
+    python3 -m pytest -q "${PHASE3_ATTRIBUTION_TESTS[@]}"
+
+  run_child phase3-wallet \
+    python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
+
+  run_child phase3-reset \
+    python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
+
+  run_child phase3-ui-build \
+    npm --prefix nui/manager/static/v3 run build
+
+  run_child phase3-ui-contract \
+    python3 -m pytest -q "${PHASE3_UI_CONTRACT_TESTS[@]}"
+
+  run_child phase3-ui \
+    npx playwright test --config tests/ui/playwright.config.js \
+      "${PHASE3_UI_TESTS[@]}"
+
+  run_child phase3-core-wheel \
+    ./scripts/build-nautilus-wheel.sh
+
+  CORE_IMAGE="nt-v3-accounting-phase3-core:$SHORT_COMMIT"
+  run_child phase3-core-image \
+    docker build \
+      --build-arg NT_CORE_BUILD_MODE=release-wheel \
+      --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+      --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase3 \
+      --tag "$CORE_IMAGE" \
+      --file runner/Dockerfile \
+      .
+  IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+
+  PHASE3_CORE_PATHS=()
+  for test_path in "${PHASE3_CORE_TESTS[@]}"; do
+    PHASE3_CORE_PATHS+=(
+      "/opt/ntv3-venv/lib/python3.12/site-packages/tests/${test_path#nautilus_core/tests/}"
+    )
+  done
+  run_child phase3-core-tests \
+    docker run --rm --user 0 \
+      --volume "$ROOT_DIR:/work:ro" \
+      --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+      --workdir /tmp \
+      --entrypoint /bin/sh \
+      "$CORE_IMAGE" \
+      -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0" && exec python -m pytest -q -p no:cacheprovider --import-mode=importlib "$@"' \
+      accounting-phase3-core-tests "${PHASE3_CORE_PATHS[@]}"
+
+  if [[ -n "${STRATEGIES_REPO:-}" ]]; then
+    if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
+      echo "Unable to verify Strategies checkout HEAD before Phase 3 tests" >&2
+      exit 4
+    fi
+    if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+      echo "Strategies checkout HEAD changed before Phase 3 tests" >&2
+      exit 4
+    fi
+    STRATEGIES_PRETEST_STATUS=""
+    if STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_PRETEST_STATUS_CODE=0
+    else
+      STRATEGIES_PRETEST_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_PRETEST_STATUS_CODE" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test status unreadable)"
+      echo "Unable to verify Strategies checkout status before Phase 3 tests" >&2
+      exit 4
+    fi
+    if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
+      echo "Strategies checkout must be clean before Phase 3 tests" >&2
+      exit 4
+    fi
+    pushd "$STRATEGIES_REPO" >/dev/null
+    STRATEGY_SECTION_RESULT="STARTED (Phase 3 Tasks 3.2+3.3 strategy paths/evidence)"
+    if run_child phase3-strategies \
+      env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
+        "${PHASE3_STRATEGIES_TESTS[@]}"; then
+      STRATEGY_TEST_STATUS=0
+    else
+      STRATEGY_TEST_STATUS=$?
+    fi
+    popd >/dev/null
+    if ! STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (post-test HEAD unreadable)"
+      exit 4
+    fi
+    STRATEGIES_POSTTEST_STATUS=""
+    if STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+      STRATEGIES_POSTTEST_STATUS_CODE=0
+    else
+      STRATEGIES_POSTTEST_STATUS_CODE=$?
+    fi
+    if [[ "$STRATEGIES_POSTTEST_STATUS_CODE" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="UNVERIFIED (post-test status unreadable)"
+      exit 4
+    fi
+    if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]] \
+       || [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
+      STRATEGY_SECTION_RESULT="UNSTABLE (checkout changed during Phase 3 tests)"
+      exit 4
+    fi
+    STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
+    if [[ "$STRATEGY_TEST_STATUS" -ne 0 ]]; then
+      STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
+      exit "$STRATEGY_TEST_STATUS"
+    fi
+    STRATEGY_SECTION_RESULT="PASSED (Phase 3 Tasks 3.2+3.3 strategy paths/evidence; clean stable checkout)"
+  else
+    echo
+    echo "== phase3-strategies =="
+    echo "SKIP: set STRATEGIES_REPO to collect the external Phase 3 strategy tests"
+  fi
+  exit 0
+fi
+
 if [[ "$PHASE" == "phase2" ]]; then
   run_child phase2-schema \
     python3 -m pytest -q "${PHASE2_SCHEMA_TESTS[@]}"
@@ -320,8 +690,7 @@ run_child source-schema-reuse \
   "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
 
 run_child safety-regressions \
-  python3 -m pytest -q "${SAFETY_TESTS[@]}" \
-  --deselect tests/test_terminal_kill_latch_schema.py::test_init_count_is_updated_for_the_new_latched_schema_file
+  python3 -m pytest -q "${SAFETY_TESTS[@]}"
 
 if [[ -n "${STRATEGIES_REPO:-}" ]]; then
   if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then

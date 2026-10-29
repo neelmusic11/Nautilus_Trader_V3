@@ -24,6 +24,73 @@ class IdentityConflict(ValueError):
     """A stable venue/idempotency identity was replayed with different data."""
 
 
+@dataclass(frozen=True)
+class OpeningStrategyAllocation:
+    strategy_id: str
+    allocation_pct: Decimal
+    unrounded_amount: Decimal
+    opening_amount: Decimal
+    rounding_residual: Decimal
+
+
+@dataclass(frozen=True)
+class OpeningAllocationPlan:
+    baseline: Decimal
+    allocation_total_pct: Decimal
+    allocations: tuple[OpeningStrategyAllocation, ...]
+    house_reserve: Decimal
+
+
+def opening_allocation_plan(
+    baseline: Decimal,
+    allocations: Iterable[tuple[str, Decimal]],
+) -> OpeningAllocationPlan:
+    """Build the exact clean-reset opening split without losing precision."""
+    _decimal_text(baseline)
+    if baseline < 0:
+        raise ValueError("opening baseline cannot be negative")
+    materialized = tuple(allocations)
+    if not materialized:
+        raise ValueError("at least one strategy allocation is required")
+    seen: set[str] = set()
+    total_pct = Decimal("0")
+    planned: list[OpeningStrategyAllocation] = []
+    for strategy_id, allocation_pct in sorted(materialized, key=lambda item: item[0]):
+        if (
+            type(strategy_id) is not str
+            or not strategy_id.strip()
+            or strategy_id != strategy_id.strip()
+        ):
+            raise ValueError("strategy_id must be a non-empty trimmed string")
+        if strategy_id in seen:
+            raise ValueError("duplicate strategy allocation")
+        seen.add(strategy_id)
+        _decimal_text(allocation_pct)
+        if allocation_pct < 0:
+            raise ValueError("allocation percentage cannot be negative")
+        total_pct += allocation_pct
+        if total_pct > 100:
+            raise ValueError("allocation total cannot exceed 100 percent")
+        unrounded = baseline * allocation_pct / Decimal("100")
+        opening = unrounded.quantize(STRATEGY_QUANTUM, rounding=ROUND_DOWN)
+        planned.append(OpeningStrategyAllocation(
+            strategy_id=strategy_id,
+            allocation_pct=allocation_pct,
+            unrounded_amount=unrounded,
+            opening_amount=opening,
+            rounding_residual=unrounded - opening,
+        ))
+    allocated_exact = sum(
+        (item.unrounded_amount for item in planned), Decimal("0")
+    )
+    return OpeningAllocationPlan(
+        baseline=baseline,
+        allocation_total_pct=total_pct,
+        allocations=tuple(planned),
+        house_reserve=baseline - allocated_exact,
+    )
+
+
 def _decimal_text(value: Decimal) -> str:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ValueError("authoritative amounts must be finite Decimal values")
@@ -72,6 +139,7 @@ class JournalEvent:
     source_identity: str | None = None
     source_payload_hash: str | None = None
     compensates_identity: str | None = None
+    reclassifies_identity: str | None = None
 
     def __post_init__(self) -> None:
         _decimal_text(self.amount)
@@ -84,6 +152,13 @@ class JournalEvent:
             for posting in self.postings
         ):
             raise ValueError("posting domain differs from journal event domain")
+        if self.reclassifies_identity is not None:
+            if self.amount != 0:
+                raise ValueError("strategy reclassification must be zero-net")
+            if self.source_identity is not None or self.compensates_identity is not None:
+                raise ValueError(
+                    "strategy reclassification cannot be a source event or compensation"
+                )
 
     def canonical_bytes(self) -> bytes:
         value = {
@@ -96,6 +171,7 @@ class JournalEvent:
             "source_identity": self.source_identity,
             "source_payload_hash": self.source_payload_hash,
             "compensates_identity": self.compensates_identity,
+            "reclassifies_identity": self.reclassifies_identity,
             "postings": [posting.payload() for posting in self.postings],
         }
         return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
@@ -155,7 +231,7 @@ def economically_effective_events(
     require its immutable sum to be either exactly zero or exactly the root.
     """
     materialized = tuple(events)
-    effective_keys = effective_original_event_keys(materialized)
+    effective_keys = validate_attribution_correction_topology(materialized)
     return tuple(
         event for event in materialized
         if event.event_type != "CORRECTION"
@@ -249,6 +325,27 @@ def effective_original_event_keys(
     return frozenset(effective)
 
 
+def validate_attribution_correction_topology(
+    events: Iterable[JournalEvent],
+) -> frozenset[str]:
+    """Require reclassification and source root to share effective state."""
+    materialized = tuple(events)
+    effective = effective_original_event_keys(materialized)
+    by_key = {event.idempotency_key: event for event in materialized}
+    for event in materialized:
+        root_key = event.reclassifies_identity
+        if root_key is None:
+            continue
+        if root_key not in by_key:
+            raise ValueError("strategy reclassification root is missing")
+        if ((event.idempotency_key in effective)
+                != (root_key in effective)):
+            raise ValueError(
+                "strategy reclassification and source root have unequal effective state"
+            )
+    return effective
+
+
 def cash_movement_journal_event(
     *, identity: str, event_type: str, asset: str, amount: Decimal,
     event_time_ms: int, currency: str = "USDT", payload_hash: str | None = None,
@@ -331,6 +428,34 @@ def compensate_event(
     )
 
 
+def compensate_attributed_event(
+    original: JournalEvent,
+    reclassification: JournalEvent,
+    *,
+    identity: str,
+    event_time_ms: int,
+) -> tuple[JournalEvent, JournalEvent]:
+    """Build the only safe correction order for an attributed economic root."""
+    if (
+        reclassification.reclassifies_identity != original.idempotency_key
+        or reclassification.event_type != original.event_type
+        or reclassification.amount != 0
+    ):
+        raise ValueError("attribution does not belong to the economic root")
+    return (
+        compensate_event(
+            reclassification,
+            identity=f"{identity}:attribution",
+            event_time_ms=event_time_ms,
+        ),
+        compensate_event(
+            original,
+            identity=f"{identity}:root",
+            event_time_ms=event_time_ms,
+        ),
+    )
+
+
 BalanceKey = tuple[str, str, str, str, str]
 
 
@@ -377,8 +502,12 @@ class LedgerProjection:
 
 
 def rebuild_projection(events: Iterable[JournalEvent]) -> LedgerProjection:
+    materialized = tuple(events)
+    validate_attribution_correction_topology(materialized)
     projection = LedgerProjection()
-    for event in sorted(events, key=lambda item: (item.event_time_ms, item.idempotency_key)):
+    for event in sorted(
+        materialized, key=lambda item: (item.event_time_ms, item.idempotency_key)
+    ):
         projection.apply(event)
     return projection
 
@@ -695,9 +824,23 @@ def rebuild_spot_projection(
     opening_costs: Mapping[str, Decimal] | None = None,
 ) -> SpotProjection:
     projection = SpotProjection(opening_assets=opening_assets, opening_costs=opening_costs)
-    for trade in sorted(trades, key=lambda item: (item.event_time_ms, item.venue_identity)):
+    for trade in sorted(trades, key=spot_source_sort_key):
         projection.apply_trade(trade)
     return projection
+
+
+def spot_source_sort_key(source) -> tuple:
+    """Order signed Spot trades by Binance's numeric id within one millisecond."""
+    symbol = str(getattr(source, "symbol", "") or "").strip().upper()
+    trade_id = getattr(source, "trade_id", None)
+    if isinstance(trade_id, str) and trade_id.isdigit():
+        return (
+            source.event_time_ms, symbol, 0, int(trade_id),
+            str(source.venue_identity),
+        )
+    return (
+        source.event_time_ms, symbol, 1, 0, str(source.venue_identity),
+    )
 
 
 def spot_trade_journal_events(
@@ -738,24 +881,18 @@ def spot_trade_journal_events(
             ))
     if trade.commission:
         components.append(("fee", trade.commission_asset, -trade.commission, "COMMISSION"))
+        if trade.commission_asset != "USDT":
+            quote_value = spot_fee_usdt_value(trade)
+            if quote_value is None:
+                raise ValueError("non-USDT fee lacks exact contemporaneous valuation")
+            components.append(("fee_value", "USDT", -quote_value, "COMMISSION"))
         if trade.commission_asset not in {trade.base_asset, trade.quote_asset}:
-            quote_value = getattr(trade, "commission_quote_value", None)
-            if (
-                quote_value is None
-                or getattr(trade, "commission_valuation_time_ms", None)
-                != trade.event_time_ms
-                or not getattr(trade, "commission_valuation_hash", None)
-            ):
-                raise ValueError(
-                    "third-asset fee requires exact timestamped valuation evidence"
-                )
             if fee_disposal_pnl is None:
                 raise ValueError(
                     "third-asset fee journal requires exact WAC disposal economics"
                 )
-            components.extend((
-                ("fee_value", "USDT", -quote_value, "COMMISSION"),
-                ("fee_disposal", "USDT", fee_disposal_pnl, "REALIZED_PNL"),
+            components.append((
+                "fee_disposal", "USDT", fee_disposal_pnl, "REALIZED_PNL",
             ))
     events = []
     for suffix, asset, amount, component in components:
@@ -772,6 +909,56 @@ def spot_trade_journal_events(
     return tuple(events)
 
 
+def spot_fee_usdt_value(trade) -> Decimal | None:
+    """Return only a contemporaneous exact USDT value for a Spot fee."""
+    if not trade.commission:
+        return Decimal("0")
+    if trade.commission_asset == "USDT":
+        return trade.commission
+    if trade.commission_asset == trade.base_asset:
+        quote_value = (
+            trade.quote_quantity
+            if trade.quote_asset == "USDT"
+            else getattr(trade, "quote_usdt_value", None)
+        )
+        if quote_value is None or trade.quote_quantity <= 0 or trade.price <= 0:
+            return None
+        value = trade.commission * trade.price * quote_value / trade.quote_quantity
+    elif trade.commission_asset == trade.quote_asset:
+        quote_value = getattr(trade, "quote_usdt_value", None)
+        if quote_value is None or trade.quote_quantity <= 0:
+            return None
+        value = trade.commission * quote_value / trade.quote_quantity
+    else:
+        value = getattr(trade, "commission_quote_value", None)
+        if (
+            value is None
+            or getattr(trade, "commission_valuation_time_ms", None)
+            != trade.event_time_ms
+            or not getattr(trade, "commission_valuation_hash", None)
+        ):
+            return None
+    _decimal_text(value)
+    return value if value >= 0 else None
+
+
+def spot_strategy_realized_journal_event(trade, amount: Decimal) -> JournalEvent:
+    """Return the source-backed Spot WAC realized result for later reclassification."""
+    _decimal_text(amount)
+    identity = f"{trade.venue_identity}:strategy_realized"
+    return JournalEvent(
+        idempotency_key=f"venue:{identity}",
+        event_type="TRADE_REALIZED_PNL", currency="USDT", asset="USDT",
+        amount=amount, event_time_ms=trade.event_time_ms,
+        source_identity=trade.venue_identity,
+        source_payload_hash=trade.raw_payload_hash,
+        postings=(Posting(
+            "HOUSE", HOUSE_UNATTRIBUTED, "TRADE_REALIZED_PNL", amount,
+            "USDT", "USDT",
+        ),),
+    )
+
+
 def spot_source_expected_journal_keys(source) -> tuple[str, ...]:
     """Return the exact journal child identities required by one raw source."""
     if not hasattr(source, "is_buyer"):
@@ -783,10 +970,12 @@ def spot_source_expected_journal_keys(source) -> tuple[str, ...]:
             suffixes.append("quote_disposal")
     if source.commission:
         suffixes.append("fee")
+        if source.commission_asset != "USDT":
+            suffixes.append("fee_value")
         if source.commission_asset not in {
             source.base_asset, source.quote_asset,
         }:
-            suffixes.extend(("fee_value", "fee_disposal"))
+            suffixes.append("fee_disposal")
     return tuple(
         f"venue:{source.venue_identity}:{suffix}" for suffix in suffixes
     )

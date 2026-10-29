@@ -104,6 +104,10 @@ from nautilus_trader.model.position import Position
 _POSITION_READINESS_GENERATIONS = count(1)
 
 
+class _ExternalOrderClaimRecoveryRequired(RuntimeError):
+    """Raised when exact claim ownership cannot be resolved without guessing a side."""
+
+
 class LiveExecutionEngine(ExecutionEngine):
     """
     Provides a high-performance asynchronous live execution engine.
@@ -3330,6 +3334,12 @@ class LiveExecutionEngine(ExecutionEngine):
         if self._is_shutting_down:
             return True  # Skip reconciliation during shutdown
 
+        try:
+            self._validate_external_order_claim_identity(report)
+        except _ExternalOrderClaimRecoveryRequired as exc:
+            self._log.error(str(exc))
+            return False
+
         client_order_id = self._resolve_client_order_id(report)
 
         # Reset retry count
@@ -3337,6 +3347,13 @@ class LiveExecutionEngine(ExecutionEngine):
 
         self._log.debug(f"Reconciling order for {client_order_id!r}", LogColor.MAGENTA)
         order: Order = self._cache.order(client_order_id)
+
+        if order is not None:
+            try:
+                self._validate_cached_external_order_claim_owner(report, order)
+            except _ExternalOrderClaimRecoveryRequired as exc:
+                self._log.error(str(exc))
+                return False
 
         if order is None:
             instrument = self._cache.instrument(report.instrument_id)
@@ -3347,7 +3364,11 @@ class LiveExecutionEngine(ExecutionEngine):
                 )
                 return True  # Filtered instrument not loaded
 
-            order = self._generate_order(report, is_external)
+            try:
+                order = self._generate_order(report, is_external)
+            except _ExternalOrderClaimRecoveryRequired as exc:
+                self._log.error(str(exc))
+                return False
 
             if order is None:
                 # External order dropped
@@ -3778,6 +3799,42 @@ class LiveExecutionEngine(ExecutionEngine):
 
     # -- ORDER AND EVENTS GENERATION ---------------------------------------------------------------
 
+    def _validate_external_order_claim_identity(self, report: OrderStatusReport) -> None:
+        if not self.has_external_order_claims_exact(report.instrument_id):
+            return
+
+        venue_position_id = report.venue_position_id
+        canonical_long = f"{report.instrument_id}-LONG"
+        canonical_short = f"{report.instrument_id}-SHORT"
+        if venue_position_id is None or venue_position_id.value not in (
+            canonical_long,
+            canonical_short,
+        ):
+            raise _ExternalOrderClaimRecoveryRequired(
+                f"Cannot reconcile external order {report.client_order_id} for "
+                f"{report.instrument_id}: exact claims exist but venue position side "
+                f"{venue_position_id!r} is missing or contradictory; recovery is required",
+            )
+
+    def _validate_cached_external_order_claim_owner(
+        self,
+        report: OrderStatusReport,
+        order: Order,
+    ) -> None:
+        if not self.has_external_order_claims_exact(report.instrument_id):
+            return
+
+        strategy_id = self.get_external_order_claim(
+            report.instrument_id,
+            report.venue_position_id,
+        )
+        if strategy_id is not None and strategy_id != order.strategy_id:
+            raise _ExternalOrderClaimRecoveryRequired(
+                f"Cannot reconcile cached external order {order.client_order_id} for "
+                f"{report.instrument_id}: exact claim owner {strategy_id} differs from "
+                f"cached strategy {order.strategy_id}; recovery is required",
+            )
+
     def _generate_order(
         self,
         report: OrderStatusReport,
@@ -3817,7 +3874,12 @@ class LiveExecutionEngine(ExecutionEngine):
 
         # Check if any strategy has claimed external orders for this instrument
         # This allows strategies to resume managing existing orders on restart
-        strategy_id = self.get_external_order_claim(report.instrument_id)
+        self._validate_external_order_claim_identity(report)
+
+        strategy_id = self.get_external_order_claim(
+            report.instrument_id,
+            report.venue_position_id,
+        )
 
         if strategy_id is None:
             # All unclaimed reconciliation uses EXTERNAL strategy ID

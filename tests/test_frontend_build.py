@@ -108,6 +108,25 @@ class TestSourceFiles:
             "No .woff2 font files found in static/fonts/"
         )
 
+    def test_phase3_strategy_wallets_extend_existing_portfolio_store(self):
+        """Phase 3 reuses Portfolio + NTStore.capitalSummary for wallet display."""
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(app_path) as f:
+            app = f.read()
+        with open(data_path) as f:
+            data = f.read()
+
+        assert "function StrategyWalletsPanel" in app
+        assert 'data-testid="strategy-wallets"' in app
+        assert 'data-testid="strategy-wallets-unavailable"' in app
+        assert "loss_contribution_rank" in app
+        assert 'if (mode === "off" || status === "off") return null;' in app
+        assert "cap.legacy_diagnostics.summary" in app
+        assert "NTStore.capitalSummary" in app
+        assert "strategyWallet" not in data
+        assert 'apiFetch("/api/v1/reports/capital-summary")' in data
+
 
 class TestPackageFiles:
     def test_package_json_exists(self):

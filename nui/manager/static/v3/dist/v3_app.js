@@ -586,7 +586,14 @@ function MarketTickerBillboard() {
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
   const cap = NTStore.capitalSummary || {};
-  const capNum = (k) => cap[k] != null && Number.isFinite(Number(cap[k])) ? Number(cap[k]) : null;
+  const strategyAccounting = cap.strategy_accounting || {};
+  const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
+  const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
+  // These cards remain the explicitly labelled legacy diagnostic surface.
+  // Never coerce the authoritative strategy projection's Decimal strings to
+  // Number; the exact wallet table below owns that display.
+  const diagnosticCap = legacySummary || (strategyMode === "off" ? cap : {});
+  const capNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
   const capUnreal = capNum("unrealized_pnl");
   const capReal = capNum("realized_pnl");
   const capPnl7d = capNum("pnl_7d");
@@ -595,7 +602,7 @@ function AggKpi({ compact = false }) {
   const real = capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
   const pnl7d = capPnl7d != null ? capPnl7d : agg.aggPnl7d;
   const netPnl = capNet != null ? capNet : real + unreal;
-  const coverage = cap.coverage || {};
+  const coverage = diagnosticCap.coverage || {};
   const closedTotal = Number(coverage.closed_total) || 0;
   const closedVerified = Number(coverage.closed_verified) || 0;
   const closedUnknown = Number(coverage.closed_unknown) || 0;
@@ -679,6 +686,148 @@ function AggKpi({ compact = false }) {
   React.createElement("div", { className: "kpi", title: "Exact Binance-authoritative total margin balance. For the full signed venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Margin balance"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: marginTone } }, walletAvailable ? NTDecimal.usd(marginBalance, 2) : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletAvailable ? "authoritative signed account value" : "authoritative wallet unavailable"))
   )
   );
+
+}
+
+function StrategyWalletsPanel() {
+  const cap = NTStore.capitalSummary || {};
+  const accounting = cap.strategy_accounting || {};
+  const rows = Array.isArray(cap.strategies) ? cap.strategies : [];
+  const mode = String(accounting.mode || "off").toLowerCase();
+  const status = String(accounting.status || "off").toLowerCase();
+  const pool = accounting.pool || null;
+  const epoch = accounting.epoch || null;
+  const hasSelectedScope = typeof (pool && pool.key) === "string" && pool.key.trim() !== "" &&
+  typeof (epoch && epoch.id) === "string" && epoch.id.trim() !== "";
+  const selectionMatchesSummary = hasSelectedScope &&
+  cap.pool_key === pool.key &&
+  cap.epoch_id === epoch.id;
+  const hasScopedRows = rows.length > 0 && rows.every((row) =>
+  typeof row.pool_key === "string" && row.pool_key.trim() !== "" &&
+  typeof row.epoch_id === "string" && row.epoch_id.trim() !== ""
+  );
+  const poolKeys = Array.from(new Set(rows.map((r) => r.pool_key).filter(Boolean)));
+  const epochIds = Array.from(new Set(rows.map((r) => r.epoch_id).filter(Boolean)));
+  const singlePool = poolKeys.length <= 1;
+  const singleEpoch = epochIds.length <= 1;
+  const selectedPoolMatches = !pool || !pool.key || poolKeys.length === 0 || poolKeys[0] === pool.key;
+  const selectedEpochMatches = !epoch || !epoch.id || epochIds.length === 0 || epochIds[0] === epoch.id;
+  const available = mode === "display" &&
+  accounting.authoritative === true &&
+  accounting.display_ready === true &&
+  status === "available" &&
+  selectionMatchesSummary &&
+  hasScopedRows &&
+  singlePool &&
+  selectedPoolMatches &&
+  singleEpoch &&
+  selectedEpochMatches;
+  const statusTone = available ? "pos" : status === "shadow" ? "warn" : status === "off" ? "info" : "neg";
+  const statusLabel = available ?
+  "AVAILABLE" :
+  status === "shadow" ? "SHADOW" :
+  status === "off" ? "OFF" :
+  "UNAVAILABLE";
+  const reason = status === "available" && !hasSelectedScope ?
+  "Strategy wallet display requires an explicit pool and epoch selection." :
+  status === "available" && !selectionMatchesSummary ?
+  "Selected pool and epoch do not match the top-level strategy summary." :
+  status === "available" && !hasScopedRows ?
+  "Strategy wallet rows are missing pool or epoch scope." :
+  !singlePool || !selectedPoolMatches ?
+  "Mixed or mismatched pool rows are not displayed without an explicit consolidated view." :
+  !singleEpoch || !selectedEpochMatches ?
+  "Mixed or mismatched epoch rows are not displayed in one loss-contribution ranking." :
+  String(accounting.reason || "Strategy wallet display prerequisites are not satisfied.");
+  const money = (value) => value == null ? "—" : NTDecimal.usd(value, 3);
+  const pct = (value) => value == null ? "—" : NTDecimal.number(value, 3) + "%";
+  const tone = (value) => value == null ? "var(--text-2)" : NTDecimal.isNegative(value) ? "var(--neg)" : "var(--text)";
+
+  // Default-off is a strict compatibility contract: existing operators see
+  // no new strategy-accounting surface until shadow/display is selected.
+  if (mode === "off" || status === "off") return null;
+
+  if (!available) {
+    return (/*#__PURE__*/
+      React.createElement("section", { "data-testid": "strategy-wallets-unavailable", "aria-labelledby": "strategy-wallets-title" }, /*#__PURE__*/
+      React.createElement("div", { className: "sect", id: "strategy-wallets-title", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } }, /*#__PURE__*/
+      React.createElement("span", null, "Strategy virtual wallets \xB7 loss contribution"), /*#__PURE__*/
+      React.createElement("span", { className: "chip " + statusTone }, statusLabel || "UNAVAILABLE")
+      ), /*#__PURE__*/
+      React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "12px 14px" } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 650 } }, "Authoritative strategy allocation display unavailable"), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 12, marginTop: 4 } }, reason), /*#__PURE__*/
+      React.createElement("div", { className: "mono dim", style: { fontSize: 10, marginTop: 8 } }, "mode ",
+      mode, " \xB7 pool ", pool && pool.key || "unselected", " \xB7 epoch ", epoch && epoch.id || "none", " \xB7 coverage ", accounting.coverage_status || "unavailable"
+      ), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 8 } }, "Shadow diagnostics never authorize display, change submitted quantity, or replace the separate Binance account report."
+
+      )
+      )
+      ));
+
+  }
+
+  return (/*#__PURE__*/
+    React.createElement("section", { "data-testid": "strategy-wallets", "aria-labelledby": "strategy-wallets-title" }, /*#__PURE__*/
+    React.createElement("div", { className: "sect", id: "strategy-wallets-title", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("span", null, "Strategy virtual wallets \xB7 loss contribution"), /*#__PURE__*/
+    React.createElement("span", { className: "chip pos" }, "AUTHORITATIVE STRATEGY PROJECTION")
+    ), /*#__PURE__*/
+    React.createElement("div", { "data-testid": "strategy-wallets-scope", style: { border: "1px solid var(--line)", borderBottom: "none", background: "var(--bg-2)", padding: "9px 12px", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("b", null, pool && pool.kind || "Strategy", " pool"), /*#__PURE__*/
+    React.createElement("span", { className: "mono dim", style: { fontSize: 10, marginLeft: 8 } }, pool && pool.key || rows[0] && rows[0].pool_key || "—")
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "mono dim", style: { fontSize: 10, textAlign: "right" } }, /*#__PURE__*/
+    React.createElement("div", null, "epoch ", epoch && epoch.id || rows[0] && rows[0].epoch_id || "—", " \xB7 ", epoch && epoch.state || rows[0] && rows[0].epoch_state || "—", " \xB7 coverage ", accounting.coverage_status || "unknown"), /*#__PURE__*/
+    React.createElement("div", null, "HOUSE unattributed ", money(accounting.unattributed_balance), " \xB7 rounding ", money(accounting.rounding_balance))
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Loss rank"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Opening"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Allocation"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Transfers"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Trade PnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fees"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Funding"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Corrections"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Loss contribution"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Realized wallet"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "uPnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Capital state")
+    )), /*#__PURE__*/
+    React.createElement("tbody", null,
+    rows.length === 0 ? /*#__PURE__*/
+    React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "13", className: "dim", style: { padding: 14 } }, "No strategy allocations are available for the selected pool and epoch.")) :
+    rows.map((row) => /*#__PURE__*/
+    React.createElement("tr", { key: (row.pool_key || "") + "|" + (row.epoch_id || "") + "|" + row.strategy_id }, /*#__PURE__*/
+    React.createElement("td", { "data-label": "Loss rank", className: "r mono" }, row.loss_contribution_rank == null ? "—" : "#" + row.loss_contribution_rank), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Strategy" }, /*#__PURE__*/
+    React.createElement("div", { style: { fontWeight: 650 } }, row.strategy_name || row.strategy_id), /*#__PURE__*/
+    React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, row.strategy_id), /*#__PURE__*/
+    React.createElement("div", { "data-testid": "strategy-wallet-coverage", className: "mono dim", style: { fontSize: 9, marginTop: 3 } }, row.coverage_status || "unknown"),
+    row.availability_reason && /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10, marginTop: 3 } }, row.availability_reason)
+    ), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Opening", className: "r mono" }, money(row.opening_allocation)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Allocation", className: "r mono" }, pct(row.allocation_pct)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Transfers", className: "r mono", style: { color: tone(row.capital_transfers) } }, money(row.capital_transfers)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Trade PnL", className: "r mono", style: { color: tone(row.trade_realized_pnl) } }, money(row.trade_realized_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Fees", className: "r mono", style: { color: tone(row.fee_pnl) } }, money(row.fee_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Funding", className: "r mono", style: { color: tone(row.funding_pnl) } }, money(row.funding_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Corrections", className: "r mono", style: { color: tone(row.correction_pnl) } }, money(row.correction_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Loss contribution", className: "r mono", style: { color: tone(row.loss_contribution) } }, money(row.loss_contribution)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Realized wallet", className: "r mono", style: { color: tone(row.realized_wallet) } }, money(row.realized_wallet)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "uPnL", className: "r mono", style: { color: tone(row.unrealized_pnl) } }, money(row.unrealized_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Capital state", "data-testid": "strategy-wallet-capital-state", className: "r mono", style: { fontSize: 10, lineHeight: 1.65 } }, /*#__PURE__*/
+    React.createElement("div", { style: { color: tone(row.marked_equity) } }, "Marked ", money(row.marked_equity)), /*#__PURE__*/
+    React.createElement("div", null, "Deployed ", money(row.capital_deployed)), /*#__PURE__*/
+    React.createElement("div", null, "Available ", money(row.capital_available))
+    )
+    )
+    )
+    )
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 10, marginTop: 6 } }, "Strategy allocation truth only. Binance wallet, margin, and available balance remain in Logs & Reports \u2192 Account."
+
+    )
+    ));
 
 }
 
@@ -902,6 +1051,8 @@ function PortfolioPage({ setRoute, onAction }) {
   )
   ), /*#__PURE__*/
   React.createElement(AggKpi, null), /*#__PURE__*/
+
+  React.createElement(StrategyWalletsPanel, null), /*#__PURE__*/
 
   React.createElement(BtcRegimePanel, null),
 

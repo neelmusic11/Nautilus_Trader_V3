@@ -1,9 +1,13 @@
+import ast
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+
+import pytest
 
 
 def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
@@ -24,6 +28,7 @@ def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "python3 -m pytest nautilus_core" not in result.stdout
     assert "nautilus_core/tests/unit_tests/accounting" in result.stdout
     assert "NT_CORE_BUILD_MODE=local" in result.stdout
+    assert "--deselect" not in result.stdout
 
 
 def test_phase2_plan_is_explicitly_scoped(repo_root: Path) -> None:
@@ -65,6 +70,311 @@ def test_phase2_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "designated_reuse_seams_remain_canonical" in result.stdout
 
 
+def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase3"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for section in (
+        "phase3-schema",
+        "phase3-client-sdk",
+        "phase3-attribution",
+        "phase3-wallet",
+        "phase3-reset",
+        "phase3-core",
+        "phase3-strategies",
+        "phase3-ui",
+        "phase3-later-task-checkpoint",
+        "phase3-settings-reuse-contract",
+    ):
+        assert section in result.stdout
+    for collected_path in (
+        "alembic/versions/014_extend_strategy_accounting.py",
+        "tests/accounting/test_014_strategy_accounting.py",
+        "tests/accounting/test_strategy_accounting_client.py",
+        "tests/test_sdk_equity_drawdown_reporting.py",
+        "tests/test_sdk_pre_session_pnl_source.py",
+        "nautilus_core/tests/unit_tests/execution/test_engine.py",
+        "nautilus_core/tests/unit_tests/live/test_execution_engine.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_parsing_common.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_parsing_ws.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
+        "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
+        "Nautilus_Strategies/tests/test_strategy_capital_config.py",
+        "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
+        "Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py",
+        "tests/accounting/test_strategy_wallet_api.py",
+        "tests/test_capital_summary_core_projection.py",
+        "tests/ui/accounting_strategy_wallets_manager.spec.js",
+    ):
+        assert collected_path in result.stdout
+    for planned_path in (
+        "tests/accounting/test_fill_attribution.py",
+        "tests/accounting/test_funding_attribution.py",
+        "tests/accounting/test_external_activity.py",
+        "tests/accounting/test_accounting_reset_api.py",
+        "tests/accounting/test_reset_allocations_atomic.py",
+        "tests/accounting/test_fleet_allocation_config.py",
+        "tests/ui/accounting_strategy_wallets_manager.spec.js",
+    ):
+        assert planned_path in result.stdout
+    assert "down_revision: 013_accounting_transfer_type" in result.stdout
+    assert "phase3-schema (Task 3.1 collected)" in result.stdout
+    assert "phase3-client-sdk (Task 3.2 collected)" in result.stdout
+    assert "phase3-attribution (Task 3.3 collected)" in result.stdout
+    assert "phase3-wallet (Task 3.4 collected)" in result.stdout
+    assert "phase3-reset (Task 3.5 collected)" in result.stdout
+    assert "phase3-ui (Task 3.4 collected)" in result.stdout
+    assert "npm --prefix nui/manager/static/v3 run build" in result.stdout
+    assert "tests/test_frontend_build.py" in result.stdout
+    assert "tests/test_sdk_settings.py" in result.stdout
+    assert (
+        "phase3-core (Task 3.1 collected; runner build: "
+        "NT_CORE_BUILD_MODE=release-wheel)" in result.stdout
+    )
+    assert (
+        "phase3-strategies (Tasks 3.2+3.3 paths/evidence collected; "
+        "STRATEGIES_REPO required)"
+        in result.stdout
+    )
+    assert "not collected at Task 3.5 checkpoint" in result.stdout
+    assert "test_settings_imports_from_runner_sdk_bind_mount_topology" in result.stdout
+    assert "phase3-schema (planned; not collected" not in result.stdout
+    assert "phase3-core (planned; not collected" not in result.stdout
+    assert "tests/migration" not in result.stdout
+
+
+def test_phase3_requires_strategies_checkout_before_running(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    env = os.environ.copy()
+    env.pop("STRATEGIES_REPO", None)
+    env.update(
+        ACCOUNTING_EVIDENCE_ROOT=str(tmp_path / "evidence"),
+        ACCOUNTING_RELEASE_INJECT_FAIL_SECTION="phase3-settings-reuse-contract",
+    )
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 3
+    assert "STRATEGIES_REPO is required for phase3" in result.stderr
+    assert "injecting deliberate test failure" not in result.stdout
+
+
+def test_phase3_rejects_unverifiable_strategy_status_before_running(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    env = _fast_lane_env(tmp_path, strategies_repo, status_error_on_call=1)
+    env["ACCOUNTING_RELEASE_INJECT_FAIL_SECTION"] = "phase3-settings-reuse-contract"
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Unable to verify Strategies checkout status" in output
+    assert "injecting deliberate test failure" not in output
+    assert "tests/test_identity_repair_executor.py" not in result.stdout
+
+
+def test_phase3_checkpoint_is_clear_before_feature_artifacts_exist(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase3"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_phase3_checkpoint_accepts_collected_strategy_policy_tests(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "Nautilus_Strategies"
+    tests_dir = strategies_repo / "tests"
+    tests_dir.mkdir(parents=True)
+    for filename in (
+        "test_strategy_accounting_runner.py",
+        "test_strategy_capital_config.py",
+        "test_strategy_accounting_entry_paths.py",
+    ):
+        (tests_dir / filename).write_text("# collected Phase 3 strategy test\n")
+
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase3"],
+        cwd=repo_root,
+        env={**os.environ, "STRATEGIES_REPO": str(strategies_repo)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_phase3_checkpoint_rejects_materialized_planned_artifact(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "scripts/test-accounting-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
+    planned = tmp_path / "tests/accounting/test_fleet_allocation_config.py"
+    planned.parent.mkdir(parents=True)
+    planned.write_text("# intentionally materialized planned Phase 3 test\n")
+
+    result = subprocess.run(
+        ["bash", str(script), "--check-planned", "phase3"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "integrate planned later-task artifact into lane" in result.stderr
+    assert "tests/accounting/test_fleet_allocation_config.py" in result.stderr
+
+
+def test_phase3_checkpoint_accepts_collected_reset_artifacts(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "scripts/test-accounting-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
+    collected_reset = (
+        "tests/accounting/test_accounting_reset_api.py",
+        "tests/accounting/test_reset_allocations_atomic.py",
+    )
+    for relative in collected_reset:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo_root / relative, target)
+
+    result = subprocess.run(
+        ["bash", str(script), "--check-planned", "phase3"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def _preflight_compose_validator(repo_root: Path) -> str:
+    source = (repo_root / "scripts/preflight.sh").read_text()
+    start_marker = "# BEGIN_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR"
+    end_marker = "# END_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR"
+    assert start_marker in source
+    assert end_marker in source
+    return source.split(start_marker, 1)[1].split(end_marker, 1)[0]
+
+
+def test_preflight_validates_resolved_runner_environment_not_raw_occurrences(
+    repo_root: Path,
+) -> None:
+    validator = _preflight_compose_validator(repo_root)
+
+    def validate(payload: dict, expected: str = "off") -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["python3", "-c", validator, expected],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    runner = {
+        "image": "nt-v3-nautilus-runner:latest",
+        "labels": {"nautilus.strategy_id": "S11"},
+        "environment": {"STRATEGY_ACCOUNTING_MODE": "off"},
+    }
+    assert validate({"services": {"s11": runner}}).returncode == 0
+
+    for invalid_runner in (
+        {**runner, "environment": {}},
+        {**runner, "environment": {"STRATEGY_ACCOUNTING_MODE": "shadow"}},
+    ):
+        payload = {
+            "x-raw-extension": {"STRATEGY_ACCOUNTING_MODE": "off"},
+            "services": {
+                "unrelated": {
+                    "environment": {"STRATEGY_ACCOUNTING_MODE": "off"},
+                },
+                "s11": invalid_runner,
+            },
+        }
+        result = validate(payload)
+        assert result.returncode != 0
+        assert "s11" in result.stderr
+
+
+def test_phase3_platform_and_runner_mode_wiring_defaults_off(repo_root: Path) -> None:
+    compose = (repo_root / "docker-compose.yml").read_text()
+    for service in (
+        "manager",
+        "accounting-coordinator",
+        "spot-accounting-coordinator",
+        "telegram-relay",
+    ):
+        match = re.search(
+            rf"^  {re.escape(service)}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+            compose,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert match is not None, service
+        assert (
+            'STRATEGY_ACCOUNTING_MODE: "${STRATEGY_ACCOUNTING_MODE:-off}"'
+            in match.group("body")
+        ), service
+
+    for relative in (
+        "strategies.d/ns4dca-ctl.yml",
+        "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example",
+    ):
+        overlay = (repo_root / relative).read_text()
+        assert "STRATEGY_ACCOUNTING_MODE: ${STRATEGY_ACCOUNTING_MODE:-off}" in overlay
+
+    preflight = (repo_root / "scripts/preflight.sh").read_text()
+    assert "STRATEGY_ACCOUNTING_MODE" in preflight
+    assert 'STRATEGY_ACCOUNTING_MODE="${STRATEGY_ACCOUNTING_MODE-off}"' in preflight
+    assert "off|shadow|display" in preflight
+    assert 'source "$REPO_ROOT/scripts/lib/_overlay_args.sh"' in preflight
+    assert "collect_overlay_names RUNNER_OVERLAYS" in preflight
+    assert "docker compose" in preflight
+    assert "config --format json" in preflight
+    assert "grep -E" not in preflight
+
+
 def test_phase2_evidence_marks_authorization_gates_not_exercised(
     repo_root: Path,
     tmp_path: Path,
@@ -92,9 +402,38 @@ def test_phase2_evidence_marks_authorization_gates_not_exercised(
     assert "Operator canary: `NOT EXERCISED (authorization-gated)`" in evidence
     assert "Soak: `NOT EXERCISED (out of scope)`" in evidence
     assert "Runner build mode: `not-participating`" in evidence
-    assert "outside Phase 2 selection; no additional exclusion" in evidence
+    assert "Init schema count: `57 (verified; no deselection)`" in evidence
+    assert "Known baseline debt" not in evidence
     assert "Strategy section: `SKIP (reference-only; STRATEGIES_REPO not set)`" in evidence
     assert "Result: `FAIL (exit 97)`" in evidence
+
+
+def test_phase3_evidence_names_task31_through_task35_collected_scope(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    env = _fast_lane_env(tmp_path, strategies_repo)
+    env["ACCOUNTING_RELEASE_INJECT_FAIL_SECTION"] = "phase3-settings-reuse-contract"
+
+    result = subprocess.run(
+        ["./scripts/test-accounting-release.sh", "phase3"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 97
+    evidence = next((tmp_path / "evidence/phase3").glob("*.md")).read_text()
+    assert "Phase 3 Task 3.1 schema/core: `COLLECTED`" in evidence
+    assert "Phase 3 Task 3.2 client/SDK and strategy entry paths: `COLLECTED`" in evidence
+    assert "Phase 3 Task 3.3 fill/fee/funding attribution: `COLLECTED`" in evidence
+    assert "Phase 3 Task 3.4 strategy wallets/UI: `COLLECTED`" in evidence
+    assert "Phase 3 Task 3.5 reset allocations: `COLLECTED`" in evidence
+    assert "Phase 3 later-task modules" not in evidence
 
 
 def test_unknown_phase_is_rejected(repo_root: Path) -> None:
@@ -1154,6 +1493,174 @@ def test_hard_do_not_create_registry(repo_root: Path) -> None:
             for base in (repo_root / "nui", repo_root / "ops")
             for path in base.rglob(pattern)
         ], pattern
+
+
+def test_accounting_coordinator_image_copies_strategy_attribution_module(
+    repo_root: Path,
+) -> None:
+    dockerfile = (
+        repo_root / "ops/accounting-coordinator/Dockerfile"
+    ).read_text()
+    assert (
+        "COPY ops/accounting-coordinator/attribution.py /app/attribution.py"
+        in dockerfile
+    )
+
+
+def test_phase3_hard_do_not_create_registry(repo_root: Path) -> None:
+    forbidden_paths = (
+        "nui/sdk/strategy_accounting.py",
+        "strategies/shared/strategy_accounting.py",
+        "nui/manager/routers/strategy_wallets.py",
+        "nui/manager/static/v3/data/strategy_wallet_store.js",
+        "nui/manager/static/v3/data/strategy_wallet_poller.js",
+        "nui/manager/static/v3/components/strategy_wallet_modal.jsx",
+        "nui/manager/strategy_wallet_auth.py",
+        "ops/accounting-coordinator/strategy_wallet_ledger.py",
+    )
+    for relative in forbidden_paths:
+        assert not (repo_root / relative).exists(), relative
+
+    schema_files = [
+        *repo_root.glob("postgres/**/*.sql"),
+        *repo_root.glob("alembic/versions/*.py"),
+    ]
+    schema = "\n".join(path.read_text(errors="replace") for path in schema_files)
+    for relation in (
+        "strategy_order_intents",
+        "strategy_position_claims",
+        "strategy_capital_accounts",
+    ):
+        assert re.search(rf"\b{relation}\b", schema) is None, relation
+
+    assert _wallet_route_violations(repo_root / "nui/manager") == []
+
+    for root, suffixes in (
+        (repo_root / "nui/manager/static/v3", {".js", ".jsx"}),
+        (repo_root / "nui/manager", {".py"}),
+        (repo_root / "ops/accounting-coordinator", {".py"}),
+    ):
+        for path in root.rglob("*"):
+            if path.suffix not in suffixes:
+                continue
+            compact_name = re.sub(r"[^a-z0-9]", "", path.stem.lower())
+            assert not (
+                "wallet" in compact_name
+                and any(
+                    owner in compact_name
+                    for owner in ("store", "poller", "modal", "auth", "ledger")
+                )
+            ), path.relative_to(repo_root).as_posix()
+
+
+def _wallet_route_violations(manager_root: Path) -> list[str]:
+    """Return decorated or registered constant wallet routes in manager code."""
+    route_methods = {
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "options",
+        "head",
+        "api_route",
+    }
+    registration_methods = {"add_api_route", "add_route"}
+
+    def constant_path(call: ast.Call) -> str | None:
+        route_node = call.args[0] if call.args else None
+        if route_node is None:
+            route_node = next(
+                (
+                    keyword.value
+                    for keyword in call.keywords
+                    if keyword.arg == "path"
+                ),
+                None,
+            )
+        if isinstance(route_node, ast.Constant) and isinstance(route_node.value, str):
+            return route_node.value
+        return None
+
+    violations: list[str] = []
+    for path in manager_root.rglob("*.py"):
+        source = path.read_text(errors="replace")
+        tree = ast.parse(source, filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                calls = node.decorator_list
+                allowed_methods = route_methods
+            elif isinstance(node, ast.Call):
+                calls = (node,)
+                allowed_methods = registration_methods
+            else:
+                continue
+            for call in calls:
+                if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                    continue
+                method = call.func.attr.lower()
+                route_path = constant_path(call)
+                if (
+                    method in allowed_methods
+                    and route_path is not None
+                    and "wallet" in route_path.lower()
+                ):
+                    violations.append(f"{path.name}:{method}:{route_path}")
+    return violations
+
+
+def test_phase3_wallet_route_guard_catches_decorator_bypass_forms(
+    tmp_path: Path,
+) -> None:
+    manager_root = tmp_path / "nui/manager"
+    router_root = manager_root / "routers"
+    router_root.mkdir(parents=True)
+    (router_root / "canonical.py").write_text(
+        "@router.get('/reports/capital-summary')\n"
+        "def capital_summary(): ...\n"
+        "@router.get('/strategies/{sid}/profit')\n"
+        "def profit(): ...\n"
+    )
+    bypasses = {
+        "get_double.py": '@other.get("/wallet")\ndef route(): ...\n',
+        "post_single.py": "@wallet_router.post('/strategy-wallet')\ndef route(): ...\n",
+        "put.py": "@api.put('/wallet/allocation')\ndef route(): ...\n",
+        "patch.py": "@api.patch('/wallet/allocation')\ndef route(): ...\n",
+        "delete.py": "@api.delete('/wallet/allocation')\ndef route(): ...\n",
+        "head_keyword.py": "@api.head(path='/wallet')\ndef route(): ...\n",
+        "options.py": '@other.options("/wallet/options")\ndef route(): ...\n',
+        "api_route.py": (
+            "@custom.api_route('/wallet/rebuild', methods=['PUT'])\n"
+            "def route(): ...\n"
+        ),
+    }
+    for name, source in bypasses.items():
+        (router_root / name).write_text(source)
+
+    (manager_root / "outside_router.py").write_text(
+        "@legacy_wallet_router.get('/wallet/outside-router')\n"
+        "def route(): ...\n"
+    )
+    (manager_root / "registrations.py").write_text(
+        "router.add_api_route('/wallet/programmatic', handler, methods=['GET'])\n"
+        'app.add_route("/wallet/raw", handler)\n'
+    )
+    (manager_root / "plain_strings.py").write_text(
+        "# /wallet/comment-only\n"
+        "WALLET_HELP = '/wallet/not-a-route'\n"
+    )
+    bypasses.update(
+        {
+            "outside_router.py": "",
+            "registrations.py": "",
+        }
+    )
+
+    violating_files = {
+        violation.split(":", 1)[0]
+        for violation in _wallet_route_violations(manager_root)
+    }
+    assert violating_files == set(bypasses)
 
 
 def test_designated_reuse_seams_remain_canonical(repo_root: Path) -> None:

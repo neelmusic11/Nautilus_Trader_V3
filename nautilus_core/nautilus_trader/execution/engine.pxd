@@ -54,6 +54,7 @@ cdef class ExecutionEngine(Component):
     cdef readonly dict[Venue, ExecutionClient] _routing_map
     cdef readonly dict[StrategyId, OmsType] _oms_overrides
     cdef readonly dict[InstrumentId, StrategyId] _external_order_claims
+    cdef readonly dict _external_order_claims_exact
     cdef readonly PositionIdGenerator _pos_id_generator
     cdef readonly str snapshot_positions_timer_name
     cdef list[PositionEvent] _pending_position_events
@@ -91,8 +92,9 @@ cdef class ExecutionEngine(Component):
     cpdef bint check_disconnected(self)
     cpdef bint check_residuals(self)
     cpdef set[ClientId] get_external_client_ids(self)
-    cpdef StrategyId get_external_order_claim(self, InstrumentId instrument_id)
+    cpdef StrategyId get_external_order_claim(self, InstrumentId instrument_id, PositionId venue_position_id=*)
     cpdef set[InstrumentId] get_external_order_claims_instruments(self)
+    cpdef bint has_external_order_claims_exact(self, InstrumentId instrument_id)
     cpdef set[ExecutionClient] get_clients_for_orders(self, list[Order] orders)
     cpdef void set_manage_own_order_books(self, bint value)
     cpdef void set_convert_quote_qty_to_base(self, bint value)
@@ -104,6 +106,8 @@ cdef class ExecutionEngine(Component):
     cpdef void register_venue_routing(self, ExecutionClient client, Venue venue)
     cpdef void register_oms_type(self, Strategy strategy)
     cpdef void register_external_order_claims(self, Strategy strategy)
+    cpdef void register_external_order_claim(self, StrategyId strategy_id, InstrumentId instrument_id, PositionId venue_position_id=*)
+    cpdef void unregister_external_order_claim(self, StrategyId strategy_id, InstrumentId instrument_id, PositionId venue_position_id=*)
     cpdef void deregister_client(self, ExecutionClient client)
 
 # -- ABSTRACT METHODS -----------------------------------------------------------------------------

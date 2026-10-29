@@ -45,6 +45,13 @@ def _migration() -> str:
     return MIGRATION.read_text(encoding="utf-8")
 
 
+def _phase3_reset_allocation(strategy_id: str) -> tuple[list[dict[str, str]], str]:
+    allocations = [{"strategy_id": strategy_id, "allocation_pct": "0"}]
+    canonical = {"allocation_version": 1, "allocations": allocations}
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
+    return allocations, hashlib.sha256(encoded).hexdigest()
+
+
 def _compact(text: str) -> str:
     return re.sub(r"\s+", " ", text).lower()
 
@@ -937,7 +944,7 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("013_accounting_transfer_type",)
+        assert cur.fetchone() == ("014_extend_strategy_accounting",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1011,7 +1018,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("013_accounting_transfer_type",)
+        assert cur.fetchone() == ("014_extend_strategy_accounting",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1314,6 +1321,11 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
     source_hash = "a" * 64
     token_hash = "b" * 64
     payload_hash = "c" * 64
+    allocations, allocation_hash = _phase3_reset_allocation("RESET-COMPAT")
+    reset_audit = {
+        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
+        "allocation_config_hash": allocation_hash, "allocations": allocations,
+    }
     with conn.cursor() as cur:
         pool_id, old_epoch = _pool_epoch(cur, "activation-futures")
         cur.execute("SET ROLE accounting_manager")
@@ -1324,8 +1336,8 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes',"
-            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
-            (pool_id, payload_hash, source_hash, token_hash),
+            "%s::jsonb)",
+            (pool_id, payload_hash, source_hash, token_hash, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         cur.execute(
@@ -1339,7 +1351,7 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
             "'single_asset','hedge',321.123456789012345678,'USDT',"
             "NULL,NULL,'[]'::jsonb,'[]'::jsonb,'null'::jsonb,"
-            "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
+            "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)",
             (
                 preview_id, token_hash, source_hash, "acct-activation-futures",
                 json.dumps({
@@ -1353,6 +1365,7 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
                     "signed_balances": [], "symbol_universe": None,
                     "flat": True, "orderless": True,
                 }),
+                json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
             ),
         )
         result = cur.fetchone()[0]
@@ -1374,16 +1387,16 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             "demo",
         )
         cur.execute(
-            "SELECT event_type,event.amount::text,posting.account_scope,posting.account_key,"
-            "posting.amount::text FROM accounting_journal_events event "
-            "JOIN accounting_postings posting ON posting.journal_event_id=event.id "
-            "WHERE event.epoch_id=%s",
+            "SELECT account_scope,account_key,sum(amount)::text "
+            "FROM accounting_postings WHERE epoch_id=%s "
+            "GROUP BY account_scope,account_key ORDER BY account_scope,account_key",
             (new_epoch,),
         )
-        assert cur.fetchone() == (
-            "OPENING_ALLOCATION", "321.123456789012345678", "HOUSE",
-            "HOUSE/UNATTRIBUTED", "321.123456789012345678",
-        )
+        assert cur.fetchall() == [
+            ("HOUSE", "HOUSE/RESERVE", "321.123456789012345678"),
+            ("HOUSE", "HOUSE/UNATTRIBUTED", "0.000000000000000000"),
+            ("STRATEGY", "RESET-COMPAT", "0.000000000000000000"),
+        ]
         cur.execute(
             "SELECT lifecycle_state FROM account_reconciliation_runs WHERE id=%s",
             (preview_id,),
@@ -1511,6 +1524,11 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
     _, conn = accounting_journal_pg
     source_hash = "d" * 64
     credential = "acct-activation-spot"
+    allocations, allocation_hash = _phase3_reset_allocation("S11")
+    reset_audit = {
+        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
+        "allocation_config_hash": allocation_hash, "allocations": allocations,
+    }
     signed_balances = [
         {"asset": "USDT", "free": "99.5", "locked": "0.5", "total": "100.0"},
         {"asset": "BTC", "free": "0.01", "locked": "0.002", "total": "0.012"},
@@ -1551,8 +1569,8 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-spot',%s,'operator-a','token-spot',"
             "clock_timestamp()+interval '5 minutes',"
-            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
-            (pool_id, source_hash),
+            "%s::jsonb)",
+            (pool_id, source_hash, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         cur.execute(
@@ -1565,10 +1583,11 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
             "SELECT public.activate_accounting_reset("
             "%s,'operator-a','token-spot',%s,%s,'2026-10-28T00:00:00+00',clock_timestamp(),"
             "'cash',NULL,100.0,'USDT',99.5,0.5,%s::jsonb,%s::jsonb,%s::jsonb,"
-            "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
+            "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)",
             (
                 preview_id, source_hash, credential, json.dumps(inventory),
                 json.dumps(signed_balances), json.dumps(universe), json.dumps(source_payload),
+                json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
             ),
         )
         result = cur.fetchone()[0]
@@ -1603,6 +1622,11 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
     _, conn = accounting_journal_pg
     source_hash = "9" * 64
     credential = "acct-invalid-spot"
+    allocations, allocation_hash = _phase3_reset_allocation("S11")
+    reset_audit = {
+        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
+        "allocation_config_hash": allocation_hash, "allocations": allocations,
+    }
     balances = [
         {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
         {"asset": "BTC", "free": "0.01", "locked": "0.002", "total": "0.013"},
@@ -1637,8 +1661,8 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-invalid',%s,'operator-a','token-invalid',"
             "clock_timestamp()+interval '5 minutes',"
-            "'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
-            (pool_id, source_hash),
+            "%s::jsonb)",
+            (pool_id, source_hash, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         cur.execute(
@@ -1653,11 +1677,12 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
                 "%s,'operator-a','token-invalid',%s,%s,"
                 "'2026-10-28T00:00:00+00',clock_timestamp(),"
                 "'cash',NULL,100,'USDT',100,0,%s::jsonb,%s::jsonb,%s::jsonb,"
-                "%s::jsonb,'{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)",
+                "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)",
                 (
                     preview_id, source_hash, credential,
                     json.dumps([{"asset": "BTC", "amount": "0.012"}]),
                     json.dumps(balances), json.dumps(universe), json.dumps(payload),
+                    json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
                 ),
             )
         cur.execute("RESET ROLE")

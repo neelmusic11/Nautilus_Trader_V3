@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg2
@@ -20,6 +21,7 @@ from nui.sdk.venue_binance import (
     BinanceRateLimitError,
     fetch_accounting_deposit_events as fetch_deposit_events,
     fetch_accounting_futures_account_observation as fetch_futures_account_observation,
+    fetch_accounting_futures_funding_rate_events as fetch_futures_funding_rate_events,
     fetch_accounting_futures_income_events as fetch_futures_income_events,
     fetch_accounting_internal_transfer_events as fetch_internal_transfer_events,
     fetch_accounting_spot_account_observation as fetch_spot_account_observation,
@@ -33,9 +35,21 @@ from ledger import (
     SpotProjection, cashflow_journal_event,
     effective_original_event_keys,
     futures_income_journal_event, rebuild_projection, spot_trade_journal_events,
+    spot_fee_usdt_value,
+    spot_source_sort_key,
+    spot_strategy_realized_journal_event,
     spot_source_expected_journal_keys,
 )
 from reconciliation import reconcile_futures, reconcile_spot
+from attribution import (
+    AttributionUnavailable,
+    FillEvidence,
+    FundingLeg,
+    attribute_fill,
+    attribute_funding,
+    attribute_spot_economic_event,
+    attribution_readiness,
+)
 
 
 log = logging.getLogger("accounting_coordinator")
@@ -45,8 +59,275 @@ DEFAULT_STALE_AFTER_MS = 30 * 1000
 DEFAULT_SPOT_OVERLAP_MS = 5 * 60 * 1000
 SPOT_CASH_REQUEST_WINDOW_MS = 90 * 24 * 60 * 60 * 1000 - 1
 MAX_SPOT_SYMBOLS_PER_CYCLE = 10
+MAX_FUNDING_RATE_BACKFILL_PER_CYCLE = 100
 SPOT_UNIVERSE_REFRESH_MS = 5 * 60 * 1000
 HEALTH_PATH = Path("/tmp/accounting_coordinator_health")
+
+
+def _canonical_binance_instrument_id(symbol: str | None, *, futures: bool) -> str:
+    value = str(symbol or "").strip().upper()
+    if not value or not value.isalnum():
+        return ""
+    return f"{value}{'-PERP' if futures else ''}.BINANCE"
+
+
+def _fetch_and_persist_funding_rate_backfill(
+    *, repository, pool_id: str, epoch_id: str, requests, fetch,
+) -> None:
+    """Persist each successful unsigned rate before attempting the next request."""
+    for symbol, funding_time in requests:
+        fetched = fetch(
+            symbol=symbol, start_time_ms=funding_time,
+            end_time_ms=funding_time,
+        )
+        if fetched:
+            repository.persist_funding_rate_batch(
+                pool_id=pool_id, epoch_id=epoch_id, events=fetched,
+            )
+
+
+def _append_exact_fill_attributions(
+    *, repository, epoch_id: str, durable_sources, incremental,
+) -> None:
+    """Append only exact trade -> fill -> ENTRY_INTENT reclassifications."""
+    if not hasattr(repository, "load_exact_fill_evidence"):
+        return
+    current = tuple(repository.load_journal_events(epoch_id))
+    journal_keys = {event.idempotency_key for event in current}
+    already_reclassified = {
+        event.reclassifies_identity
+        for event in current
+        if event.reclassifies_identity is not None
+    }
+    for source in durable_sources:
+        venue_trade_id = getattr(source, "venue_trade_id", None)
+        if source.income_type not in {"REALIZED_PNL", "COMMISSION"} or not venue_trade_id:
+            continue
+        original = futures_income_journal_event(source)
+        if (
+            original.idempotency_key not in journal_keys
+            or original.idempotency_key in already_reclassified
+        ):
+            continue
+        evidence_row = repository.load_exact_fill_evidence(
+            epoch_id=epoch_id,
+            instrument_id=_canonical_binance_instrument_id(
+                getattr(source, "symbol", None), futures=True,
+            ),
+            venue_trade_id=venue_trade_id,
+            venue_order_id=None,
+        )
+        if evidence_row is None:
+            continue
+        try:
+            attributed = attribute_fill(
+                original,
+                venue_trade_id=venue_trade_id,
+                evidence=FillEvidence(**evidence_row),
+            )
+        except AttributionUnavailable as exc:
+            log.info(
+                "Strategy attribution remains HOUSE/UNATTRIBUTED for %s: %s",
+                source.venue_identity, exc,
+            )
+            continue
+        incremental.apply(attributed)
+        repository.append_journal_event(
+            epoch_id=epoch_id, source_event_id=None, event=attributed,
+        )
+        already_reclassified.add(original.idempotency_key)
+
+
+def _append_exact_funding_attributions(
+    *, repository, epoch_id: str, durable_sources, incremental,
+) -> None:
+    """Append funding only from a complete exact-time signed-leg snapshot."""
+    if (
+        not hasattr(repository, "load_exact_funding_legs")
+        or not hasattr(repository, "load_exact_funding_rate")
+    ):
+        return
+    current = tuple(repository.load_journal_events(epoch_id))
+    journal_keys = {event.idempotency_key for event in current}
+    already_reclassified = {
+        event.reclassifies_identity
+        for event in current
+        if event.reclassifies_identity is not None
+    }
+    for source in durable_sources:
+        if source.income_type != "FUNDING_FEE" or not source.symbol:
+            continue
+        original = futures_income_journal_event(source)
+        if (
+            original.idempotency_key not in journal_keys
+            or original.idempotency_key in already_reclassified
+        ):
+            continue
+        leg_rows = repository.load_exact_funding_legs(
+            epoch_id=epoch_id,
+            symbol=source.symbol,
+            event_time_ms=source.event_time_ms,
+        )
+        if leg_rows is None:
+            continue
+        funding_rate = repository.load_exact_funding_rate(
+            epoch_id=epoch_id, symbol=source.symbol,
+            event_time_ms=source.event_time_ms,
+        )
+        if funding_rate is None:
+            continue
+        try:
+            attributed = attribute_funding(
+                original, legs=tuple(FundingLeg(**row) for row in leg_rows),
+                funding_rate=funding_rate,
+            )
+        except AttributionUnavailable as exc:
+            log.info(
+                "Funding attribution remains HOUSE/UNATTRIBUTED for %s: %s",
+                source.venue_identity, exc,
+            )
+            continue
+        incremental.apply(attributed)
+        repository.append_journal_event(
+            epoch_id=epoch_id, source_event_id=None, event=attributed,
+        )
+        already_reclassified.add(original.idempotency_key)
+
+
+def _append_exact_spot_attributions(
+    *, repository, epoch_id: str, trades, incremental,
+) -> tuple[str, ...]:
+    """Append owned Spot lots and zero-net realized/direct-fee attribution."""
+    materialized = tuple(trades)
+    unresolved = {trade.venue_identity for trade in materialized}
+    if not all(hasattr(repository, name) for name in (
+        "load_exact_fill_evidence", "record_strategy_spot_buy_lot",
+        "consume_strategy_spot_lots",
+    )):
+        return tuple(sorted(unresolved))
+    current = tuple(repository.load_journal_events(epoch_id))
+    by_key = {event.idempotency_key: event for event in current}
+    attributed_roots = {
+        event.reclassifies_identity for event in current
+        if event.reclassifies_identity is not None
+    }
+    for trade in sorted(materialized, key=spot_source_sort_key):
+        evidence = repository.load_exact_fill_evidence(
+            epoch_id=epoch_id,
+            instrument_id=_canonical_binance_instrument_id(
+                trade.symbol, futures=False,
+            ),
+            venue_trade_id=trade.trade_id,
+            venue_order_id=trade.order_id,
+        )
+        if evidence is None or evidence["venue_order_id"] != trade.order_id:
+            continue
+        quote_value = (
+            trade.quote_quantity if trade.quote_asset == "USDT"
+            else trade.quote_usdt_value
+        )
+        if quote_value is None:
+            continue
+        try:
+            if trade.is_buyer:
+                received = trade.quantity - (
+                    trade.commission
+                    if trade.commission_asset == trade.base_asset
+                    else Decimal("0")
+                )
+                # Lots retain gross trade cost.  Direct commission is a
+                # separate journal component and is reclassified below, so
+                # folding it into basis would charge the strategy twice.
+                cost = quote_value
+                if trade.commission_asset == trade.base_asset:
+                    fee_value = spot_fee_usdt_value(trade)
+                    if fee_value is None or fee_value > cost:
+                        continue
+                    cost -= fee_value
+                repository.record_strategy_spot_buy_lot(
+                    epoch_id=epoch_id, trade=trade, evidence=evidence,
+                    cost_amount=cost, base_quantity=received,
+                )
+            else:
+                removed = trade.quantity + (
+                    trade.commission
+                    if trade.commission_asset == trade.base_asset
+                    else Decimal("0")
+                )
+                sold_cost = repository.consume_strategy_spot_lots(
+                    epoch_id=epoch_id, trade=trade, evidence=evidence,
+                    base_quantity=removed,
+                )
+                # Keep realized trading PnL gross of direct commission; the
+                # exact fee event is attributed independently below.
+                net_proceeds = quote_value
+                if trade.commission_asset == trade.base_asset:
+                    fee_value = spot_fee_usdt_value(trade)
+                    if fee_value is None:
+                        continue
+                    # The DB consumes both the sold quantity and the native
+                    # fee. Add its exact contemporaneous value back to gross
+                    # realized PnL; the direct fee event is posted separately.
+                    net_proceeds += fee_value
+                realized = spot_strategy_realized_journal_event(
+                    trade, net_proceeds-sold_cost,
+                )
+                if realized.idempotency_key not in by_key:
+                    incremental.apply(realized)
+                    repository.append_journal_event(
+                        epoch_id=epoch_id,
+                        # The Phase-2 base leg owns the unique direct source
+                        # FK. Migration 014's insert trigger attaches this
+                        # economic sibling to the same immutable Spot source.
+                        source_event_id=None,
+                        event=realized,
+                    )
+                    by_key[realized.idempotency_key] = realized
+                if realized.idempotency_key not in attributed_roots:
+                    reclassified = attribute_spot_economic_event(
+                        realized, strategy_id=evidence["strategy_id"],
+                    )
+                    incremental.apply(reclassified)
+                    repository.append_journal_event(
+                        epoch_id=epoch_id, source_event_id=None,
+                        event=reclassified,
+                    )
+                    attributed_roots.add(realized.idempotency_key)
+        except Exception as exc:
+            log.info(
+                "Spot strategy attribution remains HOUSE/UNATTRIBUTED for %s: %s",
+                trade.venue_identity, exc,
+            )
+            continue
+
+        fee_suffix = None
+        if trade.commission and trade.commission_asset == "USDT":
+            fee_suffix = "fee"
+        elif trade.commission and spot_fee_usdt_value(trade) is not None:
+            fee_suffix = "fee_value"
+        if fee_suffix is None:
+            if not trade.commission:
+                unresolved.discard(trade.venue_identity)
+            continue
+        fee_key = f"venue:{trade.venue_identity}:{fee_suffix}"
+        fee_event = by_key.get(fee_key)
+        if fee_event is None or fee_key in attributed_roots:
+            if fee_key in attributed_roots:
+                unresolved.discard(trade.venue_identity)
+            continue
+        try:
+            reclassified_fee = attribute_spot_economic_event(
+                fee_event, strategy_id=evidence["strategy_id"],
+            )
+        except AttributionUnavailable:
+            continue
+        incremental.apply(reclassified_fee)
+        repository.append_journal_event(
+            epoch_id=epoch_id, source_event_id=None, event=reclassified_fee,
+        )
+        attributed_roots.add(fee_key)
+        unresolved.discard(trade.venue_identity)
+    return tuple(sorted(unresolved))
 
 
 def _initialize_risk_timezone(repository, configured_timezone: str) -> str:
@@ -97,12 +378,14 @@ class ObservationCoordinator:
         fetch_account=fetch_futures_account_observation,
         fetch_account_identity=fetch_spot_account_observation,
         fetch_income=fetch_futures_income_events,
+        fetch_funding_rates=fetch_futures_funding_rate_events,
         clock_ms=lambda: int(time.time() * 1000),
         income_overlap_ms: int = DEFAULT_INCOME_OVERLAP_MS,
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
         ledger_mode: str | None = None,
         pool_kind: str = "FUTURES",
         risk_timezone: str = "UTC",
+        strategy_accounting_mode: str = "off",
     ):
         self.repository = repository
         self.account_namespace = account_namespace
@@ -110,6 +393,7 @@ class ObservationCoordinator:
         self.fetch_account = fetch_account
         self.fetch_account_identity = fetch_account_identity
         self.fetch_income = fetch_income
+        self.fetch_funding_rates = fetch_funding_rates
         self.clock_ms = clock_ms
         self.income_overlap_ms = income_overlap_ms
         self.stale_after_ms = stale_after_ms
@@ -120,6 +404,9 @@ class ObservationCoordinator:
         self.ledger_mode = ledger_mode
         self.pool_kind = pool_kind
         self.risk_timezone = validate_iana_timezone(risk_timezone)
+        if strategy_accounting_mode not in {"off", "shadow", "display"}:
+            raise ValueError("invalid strategy accounting mode")
+        self.strategy_accounting_mode = strategy_accounting_mode
         self._risk_timezone_initialized = False
         self._leader = False
 
@@ -283,6 +570,27 @@ class ObservationCoordinator:
             overlap_boundary=datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc),
             covered_through=covered_through,
         )
+        if self.strategy_accounting_mode != "off":
+            if hasattr(
+                self.repository, "load_unresolved_funding_rate_requests"
+            ):
+                funding_rate_requests = (
+                    self.repository.load_unresolved_funding_rate_requests(
+                        epoch_id,
+                        limit=MAX_FUNDING_RATE_BACKFILL_PER_CYCLE,
+                    )
+                )
+            else:
+                funding_rate_requests = sorted({
+                    (event.symbol, event.event_time_ms)
+                    for event in events
+                    if event.income_type == "FUNDING_FEE" and event.symbol
+                })
+            _fetch_and_persist_funding_rate_backfill(
+                repository=self.repository, pool_id=pool_id, epoch_id=epoch_id,
+                requests=funding_rate_requests, fetch=self.fetch_funding_rates,
+            )
+        attribution_status = None
         if self.ledger_mode is not None and ledger_ready:
             if self.pool_kind != "FUTURES":
                 raise RuntimeError("Spot pool requires the Spot coordinator adapter")
@@ -308,7 +616,23 @@ class ObservationCoordinator:
                     source_event_id=source.source_event_id,
                     event=journal_event,
                 )
+                persisted_keys.add(journal_event.idempotency_key)
+            if self.strategy_accounting_mode != "off":
+                _append_exact_fill_attributions(
+                    repository=self.repository,
+                    epoch_id=epoch_id,
+                    durable_sources=durable_sources,
+                    incremental=incremental,
+                )
+                _append_exact_funding_attributions(
+                    repository=self.repository,
+                    epoch_id=epoch_id,
+                    durable_sources=durable_sources,
+                    incremental=incremental,
+                )
             persisted_journal = tuple(self.repository.load_journal_events(epoch_id))
+            if self.strategy_accounting_mode != "off":
+                attribution_status = attribution_readiness(persisted_journal)
             rebuilt = rebuild_projection(persisted_journal)
             projection_verified = (
                 incremental.canonical_bytes() == rebuilt.canonical_bytes()
@@ -326,6 +650,14 @@ class ObservationCoordinator:
                     last_account_read_ms=observation.fetched_at_ms,
                     income_watermark_ms=end_ms,
                     lag_ms=max(0, end_ms - observation.fetched_at_ms),
+                    strategy_display_eligible=(
+                        attribution_status.authoritative_display_eligible
+                        if attribution_status is not None else None
+                    ),
+                    strategy_display_block_reason=(
+                        attribution_status.block_reason
+                        if attribution_status is not None else None
+                    ),
                 )
                 return "leader"
             result = reconcile_futures(
@@ -390,6 +722,14 @@ class ObservationCoordinator:
             last_account_read_ms=observation.fetched_at_ms,
             income_watermark_ms=end_ms,
             lag_ms=max(0, end_ms - observation.fetched_at_ms),
+            strategy_display_eligible=(
+                attribution_status.authoritative_display_eligible
+                if attribution_status is not None else None
+            ),
+            strategy_display_block_reason=(
+                attribution_status.block_reason
+                if attribution_status is not None else None
+            ),
         )
         return "leader"
 
@@ -409,6 +749,7 @@ class SpotObservationCoordinator:
         clock_ms=lambda: int(time.time() * 1000),
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
         risk_timezone: str = "UTC",
+        strategy_accounting_mode: str = "off",
     ):
         if ledger_mode not in {"shadow", "active"} or not markets:
             raise ValueError("Spot accounting requires a ledger mode and markets")
@@ -426,6 +767,9 @@ class SpotObservationCoordinator:
         self.clock_ms = clock_ms
         self.stale_after_ms = stale_after_ms
         self.risk_timezone = validate_iana_timezone(risk_timezone)
+        if strategy_accounting_mode not in {"off", "shadow", "display"}:
+            raise ValueError("invalid strategy accounting mode")
+        self.strategy_accounting_mode = strategy_accounting_mode
         self._risk_timezone_initialized = False
         self._leader = False
         self._symbol_universe = ()
@@ -687,19 +1031,26 @@ class SpotObservationCoordinator:
         durable_cashflows = []
         missing_journal_keys = {}
         opening_evidence_incomplete = False
-        for source in sorted(
-            sources, key=lambda item: (item.event_time_ms, item.venue_identity)
-        ):
+        for source in sorted(sources, key=spot_source_sort_key):
             expected_keys = set(spot_source_expected_journal_keys(source))
+            allowed_keys = set(expected_keys)
+            if (
+                self.strategy_accounting_mode != "off"
+                and hasattr(source, "is_buyer")
+                and not source.is_buyer
+            ):
+                allowed_keys.add(
+                    f"venue:{source.venue_identity}:strategy_realized"
+                )
             persisted_keys = journal_keys_by_source.get(
                 source.venue_identity, set()
             )
-            unexpected_keys = persisted_keys - expected_keys
+            unexpected_keys = persisted_keys - allowed_keys
             if unexpected_keys:
                 raise RuntimeError(
                     "persisted Spot source has unexpected journal children"
                 )
-            compensated_source_keys = persisted_keys - effective_keys
+            compensated_source_keys = (persisted_keys & expected_keys) - effective_keys
             if compensated_source_keys and compensated_source_keys != expected_keys:
                 raise RuntimeError("partial Spot source compensation is invalid")
             if compensated_source_keys == expected_keys:
@@ -776,11 +1127,22 @@ class SpotObservationCoordinator:
             self.repository.append_journal_event(
                 epoch_id=epoch_id, source_event_id=source_id, event=event
             )
+        unresolved_strategy_activity: tuple[str, ...] = ()
+        if self.strategy_accounting_mode != "off":
+            unresolved_strategy_activity = _append_exact_spot_attributions(
+                repository=self.repository, epoch_id=epoch_id,
+                trades=durable_trades, incremental=incremental,
+            )
         persisted_journal = tuple(self.repository.load_journal_events(epoch_id))
         rebuilt = rebuild_projection(persisted_journal)
         projection_verified = incremental.canonical_bytes() == rebuilt.canonical_bytes()
         if not projection_verified:
             raise RuntimeError("incremental and rebuilt Spot journals differ")
+        strategy_attribution_status = (
+            attribution_readiness(persisted_journal)
+            if self.strategy_accounting_mode != "off"
+            else None
+        )
         if baseline_usdt is None:
             self.repository.mark_pool_state(
                 pool_id, "RECONSTRUCTING",
@@ -861,6 +1223,23 @@ class SpotObservationCoordinator:
         self.repository.advance_spot_watermarks(
             pool_id=pool_id, coverage=committable_coverage,
         )
+        self.repository.publish_component_state(
+            state="RUNNING", pool_id=pool_id, epoch_id=epoch_id,
+            leader=True, last_account_read_ms=observation.fetched_at_ms,
+            strategy_display_eligible=(
+                not unresolved_strategy_activity
+                and strategy_attribution_status.authoritative_display_eligible
+                if strategy_attribution_status is not None else None
+            ),
+            strategy_display_block_reason=(
+                "unresolved external/manual Spot strategy activity"
+                if unresolved_strategy_activity
+                else (
+                    strategy_attribution_status.block_reason
+                    if strategy_attribution_status is not None else None
+                )
+            ),
+        )
         return "leader"
 
 
@@ -881,6 +1260,7 @@ class ReconnectingCoordinatorRuntime:
         pool_kind: str = "FUTURES",
         spot_markets: tuple[tuple[str, str, str], ...] = (),
         risk_timezone: str = "UTC",
+        strategy_accounting_mode: str = "off",
     ):
         self.connection_factory = connection_factory
         self.repository_factory = repository_factory
@@ -893,6 +1273,9 @@ class ReconnectingCoordinatorRuntime:
         self.pool_kind = pool_kind
         self.spot_markets = spot_markets
         self.risk_timezone = validate_iana_timezone(risk_timezone)
+        if strategy_accounting_mode not in {"off", "shadow", "display"}:
+            raise ValueError("invalid strategy accounting mode")
+        self.strategy_accounting_mode = strategy_accounting_mode
         self.connection = None
         self.repository = None
         self.coordinator = None
@@ -909,6 +1292,7 @@ class ReconnectingCoordinatorRuntime:
                 account_namespace=self.account_namespace,
                 pool_key=self.pool_key,
                 risk_timezone=self.risk_timezone,
+                strategy_accounting_mode=self.strategy_accounting_mode,
             )
             if self.ledger_mode is not None:
                 if self.pool_kind == "SPOT":
@@ -1060,6 +1444,7 @@ def run() -> None:
         pool_kind=pool_kind,
         spot_markets=spot_markets,
         risk_timezone=settings.risk_timezone,
+        strategy_accounting_mode=settings.strategy_accounting_mode,
     )
     try:
         while True:

@@ -31,6 +31,7 @@ import threading
 import uuid
 from datetime import datetime, timezone, timedelta  # T-P2-05: timedelta for lease_expires_ts
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Optional, Any, Callable
 
 import psycopg2
@@ -159,6 +160,18 @@ class NautilusUIClient:
                 from dsn import resolve_dsn
         return resolve_dsn("trading_ops")
 
+    @staticmethod
+    def _strategy_accounting_mode() -> str:
+        """Return the immutable Phase-3 mode from the canonical Settings."""
+        try:
+            from .settings import get_settings
+        except ImportError:
+            try:
+                from nui.sdk.settings import get_settings
+            except ImportError:
+                from settings import get_settings
+        return get_settings().strategy_accounting_mode
+
     def _conn(self):
         """Return a thread-local PGConnection, opening one on first call per thread.
 
@@ -223,6 +236,181 @@ class NautilusUIClient:
                 delattr(self._thread_local, "nui_conn")
             except AttributeError:
                 pass
+
+    @staticmethod
+    def _require_decimal(name: str, value: Decimal, *, positive: bool = False) -> Decimal:
+        """Validate and exactly normalize NUMERIC(38,18) evidence without floats."""
+        if not isinstance(value, Decimal):
+            raise TypeError(f"{name} must be Decimal, got {type(value).__name__}")
+        if not value.is_finite():
+            raise ValueError(f"{name} must be finite")
+        sign, digits, exponent = value.as_tuple()
+        digits = list(digits)
+        while exponent < 0 and digits and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        normalized = Decimal((sign, tuple(digits) or (0,), exponent))
+        if exponent < -18 or (normalized != 0 and normalized.adjusted() >= 20):
+            raise ValueError(f"{name} must be exactly representable as NUMERIC(38,18)")
+        if (positive and normalized <= 0) or (not positive and normalized < 0):
+            comparator = "positive" if positive else "non-negative"
+            raise ValueError(f"{name} must be {comparator}")
+        return normalized
+
+    def record_strategy_entry_intent(
+        self,
+        *,
+        request_id: str,
+        pool: str,
+        client_order_id: str,
+        instrument_id: str,
+        side: str,
+        position_side: str,
+        desired_capital: Decimal,
+        desired_quantity: Decimal,
+        desired_notional: Decimal,
+        leverage: Optional[Decimal],
+        margin_mode: Optional[str],
+        intent_config_hash: str,
+        price_evidence: Optional[Decimal] = None,
+        price_evidence_source: Optional[str] = None,
+        price_evidence_at: Optional[datetime] = None,
+        trader_id: Optional[str] = None,
+        order_type: Optional[str] = None,
+    ) -> bool:
+        """Append immutable entry evidence without authorizing or resizing an order.
+
+        Off mode is an exact no-op. In Phase-3 shadow (and the separately
+        gated display mode), an unavailable/invalid accounting write is
+        diagnostic only: it is logged and False is returned so existing
+        readiness, sizing and submission behavior remains unchanged. A paired
+        unknown leverage/margin value is durable shadow evidence; it is never
+        guessed and remains ineligible for later authoritative display.
+        """
+        mode = self._strategy_accounting_mode()
+        if mode == "off":
+            return False
+
+        connection = None
+        try:
+            desired_capital = self._require_decimal("desired_capital", desired_capital)
+            desired_quantity = self._require_decimal(
+                "desired_quantity", desired_quantity, positive=True
+            )
+            desired_notional = self._require_decimal("desired_notional", desired_notional)
+            if (leverage is None) != (margin_mode is None):
+                raise ValueError(
+                    "leverage and margin_mode must both be known or both be unknown"
+                )
+            if leverage is not None:
+                leverage = self._require_decimal("leverage", leverage, positive=True)
+            if price_evidence is not None:
+                price_evidence = self._require_decimal("price_evidence", price_evidence)
+            if price_evidence_at is not None and (
+                price_evidence_at.tzinfo is None
+                or price_evidence_at.utcoffset() is None
+            ):
+                raise ValueError("price_evidence_at must be timezone-aware")
+
+            params = (
+                str(pool).strip(),
+                self.strategy_id,
+                str(request_id).strip(),
+                str(client_order_id).strip(),
+                str(instrument_id).strip(),
+                str(side).strip().upper(),
+                str(position_side).strip().upper(),
+                None if trader_id is None else str(trader_id).strip(),
+                desired_capital,
+                desired_quantity,
+                desired_notional,
+                leverage,
+                None if margin_mode is None else str(margin_mode).strip().upper(),
+                price_evidence,
+                None if price_evidence_source is None else str(price_evidence_source).strip(),
+                price_evidence_at,
+                str(intent_config_hash).strip(),
+                None if order_type is None else str(order_type).strip().upper(),
+            )
+            with self._lock:
+                connection = self._conn()
+                row = connection.execute(
+                    "SELECT public.record_strategy_entry_intent("
+                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    params,
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("entry intent function returned no identity")
+                connection.commit()
+            return True
+        except Exception as exc:  # noqa: BLE001 - Phase-3 shadow is diagnostic only
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            _log.warning(
+                "[ACCOUNTING] %s entry intent was not recorded for %s/%s: %s; "
+                "submission remains governed only by existing Phase-3 controls",
+                mode,
+                self.strategy_id,
+                client_order_id,
+                exc,
+            )
+            return False
+
+    def read_strategy_capital_snapshot(self, *, pool: str) -> Optional[dict[str, Any]]:
+        """Read the allocation basis through its named database capability.
+
+        Decimal values are returned unchanged. The Phase-3 caller may compare
+        this snapshot with its legacy sizing result, but this method never
+        reserves capital, acquires a claim, or changes submitted quantity.
+        """
+        mode = self._strategy_accounting_mode()
+        if mode == "off":
+            return None
+        try:
+            with self._lock:
+                connection = self._conn()
+                try:
+                    row = connection.execute(
+                        "SELECT * FROM public.read_strategy_capital_snapshot(?,?)",
+                        (str(pool).strip(), self.strategy_id),
+                    ).fetchone()
+                except Exception:
+                    try:
+                        connection.rollback()
+                    except Exception:
+                        pass
+                    raise
+                connection.rollback()
+            if row is None:
+                return None
+            if hasattr(row, "keys"):
+                return {key: row[key] for key in row.keys()}
+            keys = (
+                "pool_key",
+                "epoch_id",
+                "epoch_state",
+                "pool_eligibility",
+                "allocation_version",
+                "allocation_config_hash",
+                "activation_state",
+                "allocation_pct",
+                "opening_allocation",
+                "approved_capital_transfers",
+                "frozen_allocated_budget",
+            )
+            return dict(zip(keys, row))
+        except Exception as exc:  # noqa: BLE001 - Phase-3 shadow is diagnostic only
+            _log.warning(
+                "[ACCOUNTING] %s capital snapshot unavailable for %s/%s: %s",
+                mode,
+                self.strategy_id,
+                pool,
+                exc,
+            )
+            return None
 
     def _default_entry_time(self) -> str:
         return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -524,44 +712,53 @@ class NautilusUIClient:
         self._init_pg_writer()
 
         # Item 45: snapshot pre-session realized PnL so report_equity can
-        # compound across restarts. NT cache loses closed positions on
-        # restart, so cache.realized_pnl alone returns 0 for trades that
-        # closed in earlier sessions. PG live_trades is the durable source.
-        try:
+        # compound across restarts only in the explicit legacy/off mode.
+        # Every non-off accounting mode uses epoch journal comparisons and
+        # must not reintroduce all-history live_trades PnL.
+        if self._strategy_accounting_mode() == "off":
             try:
-                from .pnl_carryover import load_pre_session_realized_pnl
-            except ImportError:
                 try:
-                    from nui.sdk.pnl_carryover import load_pre_session_realized_pnl
+                    from .pnl_carryover import load_pre_session_realized_pnl
                 except ImportError:
-                    from pnl_carryover import load_pre_session_realized_pnl
-            with self._lock:
-                conn = self._conn()
-                carryover = load_pre_session_realized_pnl(conn, self.strategy_id)
-            self._pre_session_realized_pnl = carryover.pnl
-            try:
-                self.set_metadata("accounting_carryover_source", carryover.source)
-                self.set_metadata("accounting_carryover_rows_counted", carryover.rows_counted)
-                self.set_metadata("accounting_carryover_rows_skipped", carryover.rows_skipped)
-                self.set_metadata("accounting_carryover_schema_mode", carryover.schema_mode)
-            except Exception as meta_exc:  # noqa: BLE001 - audit metadata is advisory
-                _log.warning(
-                    "[SDK] pre-session realized PnL metadata write failed for %s: %s",
-                    self.strategy_id,
-                    meta_exc,
-                )
-            if self._pre_session_realized_pnl != 0.0:
-                self.log(
-                    "INFO",
-                    f"[EQUITY] Pre-session realized PnL carryover: "
-                    f"${self._pre_session_realized_pnl:+,.2f} "
-                    f"(source={carryover.source}, counted={carryover.rows_counted}, "
-                    f"skipped={carryover.rows_skipped}, schema={carryover.schema_mode}; "
-                    f"banked across previous sessions, will compound into reported equity)"
-                )
-        except Exception as exc:
-            _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")
+                    try:
+                        from nui.sdk.pnl_carryover import load_pre_session_realized_pnl
+                    except ImportError:
+                        from pnl_carryover import load_pre_session_realized_pnl
+                with self._lock:
+                    conn = self._conn()
+                    carryover = load_pre_session_realized_pnl(conn, self.strategy_id)
+                self._pre_session_realized_pnl = carryover.pnl
+                try:
+                    self.set_metadata("accounting_carryover_source", carryover.source)
+                    self.set_metadata("accounting_carryover_rows_counted", carryover.rows_counted)
+                    self.set_metadata("accounting_carryover_rows_skipped", carryover.rows_skipped)
+                    self.set_metadata("accounting_carryover_schema_mode", carryover.schema_mode)
+                except Exception as meta_exc:  # noqa: BLE001 - audit metadata is advisory
+                    _log.warning(
+                        "[SDK] pre-session realized PnL metadata write failed for %s: %s",
+                        self.strategy_id,
+                        meta_exc,
+                    )
+                if self._pre_session_realized_pnl != 0.0:
+                    self.log(
+                        "INFO",
+                        f"[EQUITY] Pre-session realized PnL carryover: "
+                        f"${self._pre_session_realized_pnl:+,.2f} "
+                        f"(source={carryover.source}, counted={carryover.rows_counted}, "
+                        f"skipped={carryover.rows_skipped}, schema={carryover.schema_mode}; "
+                        f"banked across previous sessions, will compound into reported equity)"
+                    )
+            except Exception as exc:
+                _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")
+                self._pre_session_realized_pnl = 0.0
+        else:
             self._pre_session_realized_pnl = 0.0
+            self.log(
+                "INFO",
+                "[EQUITY] all-history pnl_carryover disabled for STRATEGY_ACCOUNTING_MODE="
+                f"{self._strategy_accounting_mode()}; "
+                "epoch journal values remain separate accounting authority",
+            )
 
         # Publish an initial exchange-truth account snapshot when the strategy
         # opts into account telemetry and before the first UI poll lands.
@@ -1247,13 +1444,16 @@ class NautilusUIClient:
     ):
         """Call each poll cycle to build the equity curve and update peak.
 
-        Item 45: adds the pre-session realized PnL carryover so dashboard
-        equity reflects compounding across strategy restarts. The
-        carryover is queried once at register() and never updated, so
-        intra-session closes (which the strategy's _current_equity already
-        captures via NT cache.realized_pnl) are NOT double-counted.
+        Item 45: adds the pre-session realized PnL carryover only in explicit
+        legacy/off mode. Every non-off strategy-accounting mode excludes it so
+        pre-reset rows cannot reappear in compared or displayed wallet values.
         """
-        equity = float(equity) + self._pre_session_realized_pnl
+        carryover = (
+            self._pre_session_realized_pnl
+            if self._strategy_accounting_mode() == "off"
+            else 0.0
+        )
+        equity = float(equity) + carryover
         # T-P2-04: equity + open_pnl are NUMERIC(20,8) post-migration 004, which REJECTS
         # Infinity (and NaN is a meaningless equity/PnL). A non-finite value would raise
         # `cannot convert infinity to numeric` on INSERT and fail the whole txn (the UPDATE

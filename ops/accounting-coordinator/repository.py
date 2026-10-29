@@ -10,7 +10,7 @@ from typing import Iterable, Mapping
 
 from nui.sdk.accounting_types import (
     BinanceCashflowEvent as CashflowEvent,
-    FuturesAccountObservation, FuturesIncomeEvent,
+    FuturesAccountObservation, FuturesFundingRateEvent, FuturesIncomeEvent,
     SpotAccountObservation, SpotTradeEvent,
 )
 from nui.sdk.risk_calendar import validate_iana_timezone
@@ -21,10 +21,22 @@ from nui.sdk.venue_binance import (
 
 
 INCOME_SOURCE = "binance_fapi_v1_income"
+FUNDING_RATE_SOURCE = "binance_fapi_v1_funding_rate"
 APPROVED_RECONSTRUCTION_CUTOFF = datetime(
     2026, 10, 22, 19, 11, 53, tzinfo=timezone.utc
 )
 APPROVED_RECONSTRUCTION_METHOD = "VENUE_INCOME_REPLAY"
+
+
+def _binance_futures_symbol(instrument_id: str) -> str:
+    """Return the exact Binance ticker encoded by one NT futures instrument."""
+    value = str(instrument_id or "").strip().upper()
+    if not value.endswith(".BINANCE"):
+        return ""
+    value = value[:-len(".BINANCE")]
+    if value.endswith("-PERP"):
+        value = value[:-len("-PERP")]
+    return value if value and "." not in value and "-" not in value else ""
 
 
 def stable_advisory_lock_key(pool_key: str) -> int:
@@ -703,6 +715,38 @@ class AccountingRepository:
         event_time = _utc_from_ms(event.event_time_ms)
         with self.connection:
             with self.connection.cursor() as cur:
+                if event.reclassifies_identity is not None:
+                    if source_event_id is not None or event.amount != 0:
+                        raise RuntimeError(
+                            "strategy attribution cannot create pool source economics"
+                        )
+                    cur.execute(
+                        """
+                        SELECT id::text
+                          FROM public.accounting_journal_events
+                         WHERE epoch_id=%s AND idempotency_key=%s
+                        """,
+                        (epoch_id, event.reclassifies_identity),
+                    )
+                    original = cur.fetchone()
+                    if original is None:
+                        raise RuntimeError(
+                            "reclassified journal event does not exist"
+                        )
+                    cur.execute(
+                        """
+                        SELECT public.append_strategy_attribution_event(
+                            %s,%s,%s,%s::jsonb
+                        )::text
+                        """,
+                        (epoch_id, str(original[0]), event.idempotency_key, postings),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError(
+                            "protected strategy attribution returned no event"
+                        )
+                    return str(row[0])
                 compensates_event_id = None
                 if event.compensates_identity is not None:
                     cur.execute(
@@ -740,6 +784,54 @@ class AccountingRepository:
                 if row is None:
                     raise RuntimeError("protected journal append returned no event")
                 return str(row[0])
+
+    def compensate_attributed_event(
+        self, *, epoch_id: str, inverse, root_correction,
+    ) -> tuple[str, str]:
+        """Append corresponding attribution/source chain corrections atomically."""
+        if (
+            inverse.event_type != "CORRECTION"
+            or root_correction.event_type != "CORRECTION"
+            or not inverse.compensates_identity
+            or not root_correction.compensates_identity
+            or inverse.reclassifies_identity is not None
+            or root_correction.reclassifies_identity is not None
+        ):
+            raise ValueError("invalid attributed compensation pair")
+        inverse_postings = json.dumps(
+            [posting.payload() for posting in inverse.postings],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        root_postings = json.dumps(
+            [posting.payload() for posting in root_correction.postings],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT inverse_event_id::text, root_event_id::text
+                      FROM public.append_attributed_event_compensation_pair(
+                        %s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s::jsonb
+                      )
+                    """,
+                    (
+                        epoch_id, inverse.compensates_identity,
+                        root_correction.compensates_identity,
+                        inverse.idempotency_key,
+                        _utc_from_ms(inverse.event_time_ms), inverse_postings,
+                        root_correction.idempotency_key,
+                        _utc_from_ms(root_correction.event_time_ms), root_postings,
+                    ),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        "protected attributed compensation returned no events"
+                    )
+                return str(row[0]), str(row[1])
 
     def persist_account_snapshot(
         self,
@@ -1103,6 +1195,371 @@ class AccountingRepository:
             ))
         return tuple(sources)
 
+    def persist_funding_rate_batch(
+        self, *, pool_id: str, epoch_id: str,
+        events: Iterable[FuturesFundingRateEvent],
+    ) -> None:
+        """Persist unsigned public rate evidence without advancing signed watermarks."""
+        unique = {}
+        for event in events:
+            prior = unique.get(event.venue_identity)
+            if prior and prior.raw_payload_hash != event.raw_payload_hash:
+                raise RuntimeError("conflicting funding-rate payload")
+            unique[event.venue_identity] = event
+        with self.connection:
+            with self.connection.cursor() as cur:
+                for event in sorted(
+                    unique.values(),
+                    key=lambda item: (item.event_time_ms, item.venue_identity),
+                ):
+                    cur.execute(
+                        """
+                        INSERT INTO public.venue_account_events
+                            (pool_id,epoch_id,source_endpoint,event_type,asset,
+                             symbol,venue_transaction_id,venue_identity,event_time,
+                             amount,fetched_at,raw_payload_hash,raw_payload)
+                        VALUES (%s,%s,%s,'FUNDING_RATE','RATE',%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                        ON CONFLICT (pool_id,source_endpoint,venue_identity)
+                        DO NOTHING RETURNING raw_payload_hash
+                        """,
+                        (
+                            pool_id, epoch_id, event.source, event.symbol,
+                            str(event.event_time_ms), event.venue_identity,
+                            _utc_from_ms(event.event_time_ms), event.funding_rate,
+                            _utc_from_ms(event.fetched_at_ms), event.raw_payload_hash,
+                            _json_payload(event),
+                        ),
+                    )
+                    inserted = cur.fetchone()
+                    if inserted is None:
+                        cur.execute(
+                            """
+                            SELECT raw_payload_hash FROM public.venue_account_events
+                             WHERE pool_id=%s AND source_endpoint=%s
+                               AND venue_identity=%s
+                            """,
+                            (pool_id, event.source, event.venue_identity),
+                        )
+                        existing = cur.fetchone()
+                        if not existing or existing[0] != event.raw_payload_hash:
+                            raise RuntimeError("conflicting persisted funding-rate payload")
+
+    def load_exact_funding_rate(
+        self, *, epoch_id: str, symbol: str, event_time_ms: int,
+    ) -> Decimal | None:
+        """Return one exact immutable public rate, failing closed on ambiguity."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT amount
+                  FROM public.venue_account_events
+                 WHERE epoch_id=%s AND source_endpoint=%s
+                   AND event_type='FUNDING_RATE' AND symbol=%s
+                   AND event_time=%s
+                 ORDER BY id
+                """,
+                (
+                    epoch_id, FUNDING_RATE_SOURCE, symbol,
+                    _utc_from_ms(event_time_ms),
+                ),
+            )
+            rows = cur.fetchall()
+        return Decimal(rows[0][0]) if len(rows) == 1 else None
+
+    def load_unresolved_funding_rate_requests(
+        self, epoch_id: str, *, limit: int,
+    ) -> tuple[tuple[str, int], ...]:
+        """Return bounded durable funding times still lacking exact public rates."""
+        if type(limit) is not int or not 0 < limit <= 1000:
+            raise ValueError("funding-rate backfill limit must be between 1 and 1000")
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT income.symbol,
+                       (extract(epoch FROM income.event_time) * 1000)::bigint
+                  FROM public.venue_account_events AS income
+                 WHERE income.epoch_id=%s
+                   AND income.source_endpoint=%s
+                   AND income.event_type='FUNDING_FEE'
+                   AND income.symbol IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM public.venue_account_events AS rate
+                        WHERE rate.epoch_id=income.epoch_id
+                          AND rate.source_endpoint=%s
+                          AND rate.event_type='FUNDING_RATE'
+                          AND rate.symbol=income.symbol
+                          AND rate.event_time=income.event_time
+                   )
+                 ORDER BY income.event_time, income.id
+                 LIMIT %s
+                """,
+                (epoch_id, INCOME_SOURCE, FUNDING_RATE_SOURCE, limit),
+            )
+            rows = cur.fetchall()
+        return tuple(dict.fromkeys(
+            (str(symbol), int(event_time_ms))
+            for symbol, event_time_ms in rows
+        ))
+
+    def load_exact_fill_evidence(
+        self, *, epoch_id: str, instrument_id: str, venue_trade_id: str,
+        venue_order_id: str | None = None,
+    ) -> dict | None:
+        """Resolve one venue trade through fill -> ENTRY_INTENT identity.
+
+        The native fill row's strategy_id is an NT actor identity and is not
+        capital ownership.  The returned strategy_id comes only from the exact
+        same-pool/epoch/client/instrument/side ENTRY_INTENT row.
+        """
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                WITH target_fill AS (
+                    SELECT *
+                      FROM public.order_events
+                     WHERE event_type = 'FILLED'
+                       AND epoch_id = %s
+                       AND venue_trade_id = %s
+                       AND instrument_id = %s
+                       AND (%s IS NULL OR venue_order_id = %s)
+                ), direct_candidates AS (
+                    SELECT intent.strategy_id
+                      FROM target_fill AS fill
+                      JOIN public.order_events AS intent
+                        ON intent.event_type = 'ENTRY_INTENT'
+                       AND intent.pool_id = fill.pool_id
+                       AND intent.epoch_id = fill.epoch_id
+                       AND intent.client_order_id = fill.client_order_id
+                       AND intent.instrument_id = fill.instrument_id
+                       AND intent.position_side = fill.position_side
+                ), position_candidates AS (
+                    SELECT intent.strategy_id
+                      FROM target_fill AS fill
+                      JOIN public.order_events AS opening_fill
+                        ON opening_fill.event_type = 'FILLED'
+                       AND opening_fill.pool_id = fill.pool_id
+                       AND opening_fill.epoch_id = fill.epoch_id
+                       AND opening_fill.instrument_id = fill.instrument_id
+                       AND opening_fill.position_side = fill.position_side
+                       AND (
+                            (fill.position_id IS NOT NULL
+                             AND opening_fill.position_id = fill.position_id)
+                            OR (fill.position_id IS NULL
+                                AND fill.venue_position_id IS NOT NULL
+                                AND opening_fill.venue_position_id = fill.venue_position_id)
+                       )
+                      JOIN public.order_events AS intent
+                        ON intent.event_type = 'ENTRY_INTENT'
+                       AND intent.pool_id = opening_fill.pool_id
+                       AND intent.epoch_id = opening_fill.epoch_id
+                       AND intent.client_order_id = opening_fill.client_order_id
+                       AND intent.instrument_id = opening_fill.instrument_id
+                       AND intent.position_side = opening_fill.position_side
+                ), direct_owner AS (
+                    SELECT min(strategy_id) AS strategy_id,
+                           count(DISTINCT strategy_id) AS owner_count
+                      FROM direct_candidates
+                ), position_owner AS (
+                    SELECT min(strategy_id) AS strategy_id,
+                           count(DISTINCT strategy_id) AS owner_count
+                      FROM position_candidates
+                ), exact_owner AS (
+                    SELECT CASE
+                               WHEN fill.position_id IS NOT NULL
+                                 OR fill.venue_position_id IS NOT NULL
+                               THEN position_owner.strategy_id
+                               ELSE direct_owner.strategy_id
+                           END AS strategy_id
+                      FROM target_fill AS fill
+                      CROSS JOIN direct_owner
+                      CROSS JOIN position_owner
+                     WHERE (
+                         (fill.position_id IS NOT NULL
+                          OR fill.venue_position_id IS NOT NULL)
+                         AND position_owner.owner_count = 1
+                         AND (
+                             direct_owner.owner_count = 0
+                             OR (
+                                 direct_owner.owner_count = 1
+                                 AND direct_owner.strategy_id =
+                                     position_owner.strategy_id
+                             )
+                         )
+                     ) OR (
+                         fill.position_id IS NULL
+                         AND fill.venue_position_id IS NULL
+                         AND direct_owner.owner_count = 1
+                     )
+                )
+                SELECT exact_owner.strategy_id,
+                       fill.client_order_id,
+                       fill.venue_order_id,
+                       fill.venue_trade_id,
+                       fill.instrument_id,
+                       fill.position_side,
+                       fill.commission_amount,
+                       fill.commission_asset,
+                       fill.commission_currency,
+                       fill.fee_price,
+                       fill.fee_price_source,
+                       fill.fee_price_at,
+                       fill.id,
+                       fill.pool_id
+                  FROM target_fill AS fill
+                  CROSS JOIN exact_owner
+                 ORDER BY fill.id
+                """,
+                (
+                    epoch_id, venue_trade_id, instrument_id,
+                    venue_order_id, venue_order_id,
+                ),
+            )
+            rows = cur.fetchall()
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        return {
+            "strategy_id": str(row[0]),
+            "client_order_id": str(row[1]),
+            "venue_order_id": str(row[2]),
+            "venue_trade_id": str(row[3]),
+            "instrument_id": str(row[4]),
+            "position_side": str(row[5]),
+            "commission_amount": (
+                Decimal(row[6]) if row[6] is not None else None
+            ),
+            "commission_asset": str(row[7]) if row[7] is not None else None,
+            "commission_currency": str(row[8]) if row[8] is not None else None,
+            "fee_price": Decimal(row[9]) if row[9] is not None else None,
+            "fee_price_source": str(row[10]) if row[10] is not None else None,
+            "fee_price_at_ms": (
+                int(row[11].timestamp() * 1000) if row[11] is not None else None
+            ),
+            "order_event_id": int(row[12]),
+            "pool_id": str(row[13]),
+        }
+
+    def record_strategy_spot_buy_lot(
+        self, *, epoch_id: str, trade, evidence: dict, cost_amount: Decimal,
+        base_quantity: Decimal,
+    ) -> str:
+        """Append one immutable owned Spot lot through the protected API."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.record_strategy_spot_buy_lot(
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    )
+                    """,
+                    (
+                        evidence["pool_id"], epoch_id, evidence["order_event_id"],
+                        evidence["strategy_id"], evidence["instrument_id"],
+                        trade.base_asset, base_quantity, cost_amount,
+                        trade.commission, trade.commission_asset,
+                        trade.quote_asset, evidence["client_order_id"],
+                        evidence["venue_order_id"], trade.trade_id,
+                        _utc_from_ms(trade.event_time_ms),
+                    ),
+                )
+                return str(cur.fetchone()[0])
+
+    def consume_strategy_spot_lots(
+        self, *, epoch_id: str, trade, evidence: dict,
+        base_quantity: Decimal,
+    ) -> Decimal:
+        """Consume only exact same-owner current lot tips using DB WAC."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.consume_strategy_spot_lots(
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    )
+                    """,
+                    (
+                        evidence["pool_id"], epoch_id, evidence["order_event_id"],
+                        evidence["strategy_id"], evidence["instrument_id"],
+                        trade.base_asset, base_quantity,
+                        evidence["client_order_id"], evidence["venue_order_id"],
+                        trade.trade_id, _utc_from_ms(trade.event_time_ms),
+                    ),
+                )
+                return Decimal(cur.fetchone()[0])
+
+    def load_exact_funding_legs(
+        self, *, epoch_id: str, symbol: str, event_time_ms: int,
+    ) -> tuple[dict, ...] | None:
+        """Load a complete exact-time signed-leg set for one funding event."""
+        event_time_ns = event_time_ms * 1_000_000
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT funding.id,
+                       funding.position_id,
+                       funding.strategy_id,
+                       funding.instrument_id,
+                       funding.pnl_change,
+                       funding.position_side,
+                       funding.signed_quantity,
+                       funding.quantity_at_ns,
+                       funding.expected_leg_count,
+                       funding.margin_type,
+                       funding.evidence_source,
+                       ARRAY(
+                           SELECT DISTINCT intent.strategy_id
+                             FROM public.order_events AS opening_fill
+                             JOIN public.order_events AS intent
+                               ON intent.event_type = 'ENTRY_INTENT'
+                              AND intent.pool_id = opening_fill.pool_id
+                              AND intent.epoch_id = opening_fill.epoch_id
+                              AND intent.client_order_id = opening_fill.client_order_id
+                              AND intent.instrument_id = opening_fill.instrument_id
+                              AND intent.position_side = opening_fill.position_side
+                            WHERE opening_fill.event_type = 'FILLED'
+                              AND opening_fill.epoch_id = %s
+                              AND opening_fill.instrument_id = funding.instrument_id
+                              AND opening_fill.position_side = funding.position_side
+                              AND opening_fill.position_id = funding.position_id
+                              AND opening_fill.strategy_id = funding.strategy_id
+                            ORDER BY intent.strategy_id
+                       ) AS manager_owners
+                  FROM public.funding_adjustments AS funding
+                 WHERE funding.adjustment_type = 2
+                   AND funding.ts_event = %s
+                 ORDER BY funding.id
+                """,
+                (epoch_id, event_time_ns),
+            )
+            rows = cur.fetchall()
+
+        target_symbol = str(symbol or "").strip().upper()
+        matching = tuple(
+            row for row in rows
+            if _binance_futures_symbol(str(row[3])) == target_symbol
+        )
+        if not target_symbol or not matching:
+            return None
+        legs = []
+        for row in matching:
+            owners = tuple(str(owner) for owner in (row[11] or ()))
+            if (
+                len(owners) != 1
+                or any(row[index] is None for index in range(5, 11))
+                or int(row[7]) != event_time_ns
+                or int(row[8]) != len(matching)
+                or str(row[9]) != "ISOLATED"
+                or str(row[10]) != "BINANCE_ACCOUNT_UPDATE_FUNDING_FEE"
+            ):
+                return None
+            legs.append({
+                "strategy_id": owners[0],
+                "position_side": str(row[5]),
+                "signed_quantity": Decimal(row[6]),
+            })
+        return tuple(legs)
+
     def advance_spot_watermarks(
         self, *, pool_id: str, coverage: Mapping[str, tuple[int, int]]
     ) -> None:
@@ -1292,7 +1749,8 @@ class AccountingRepository:
                                 source_group.venue_identity),
                        COALESCE(source.raw_payload_hash,
                                 source_group.raw_payload_hash),
-                       original.idempotency_key
+                       original.idempotency_key,
+                       reclassified.idempotency_key
                   FROM public.accounting_journal_events AS event
                   LEFT JOIN public.venue_account_events AS source
                     ON source.id=event.source_event_id
@@ -1311,6 +1769,8 @@ class AccountingRepository:
                   ) AS source_group ON source.id IS NULL
                   LEFT JOIN public.accounting_journal_events AS original
                     ON original.id=event.compensates_event_id
+                  LEFT JOIN public.accounting_journal_events AS reclassified
+                    ON reclassified.id=event.reclassifies_event_id
                  WHERE event.epoch_id=%s
                  ORDER BY event.event_time, event.idempotency_key
                 """,
@@ -1343,6 +1803,7 @@ class AccountingRepository:
                 source_identity=str(row[7]) if row[7] is not None else None,
                 source_payload_hash=str(row[8]) if row[8] is not None else None,
                 compensates_identity=str(row[9]) if row[9] is not None else None,
+                reclassifies_identity=str(row[10]) if row[10] is not None else None,
             )
             for row in event_rows
         )
@@ -1403,6 +1864,8 @@ class AccountingRepository:
         last_account_read_ms: int | None = None,
         income_watermark_ms: int | None = None,
         lag_ms: int | None = None,
+        strategy_display_eligible: bool | None = None,
+        strategy_display_block_reason: str | None = None,
     ) -> None:
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         payload = {
@@ -1419,6 +1882,8 @@ class AccountingRepository:
             "last_successful_account_read_ms": last_account_read_ms,
             "income_watermark_ms": income_watermark_ms,
             "lag_ms": lag_ms,
+            "strategy_display_eligible": strategy_display_eligible,
+            "strategy_display_block_reason": strategy_display_block_reason,
             "coordinator_revision": self.revision,
             "ts_event": now_ms * 1_000_000,
             "ts_init": now_ms * 1_000_000,

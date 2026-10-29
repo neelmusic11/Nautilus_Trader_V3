@@ -340,6 +340,7 @@ services:
       ORDER_RECONCILE_INTERVAL_SECS: "300"
       ACCOUNTING_MODE:           "${ACCOUNTING_MODE:-off}"
       ACCOUNTING_LEDGER_MODE:    "${ACCOUNTING_LEDGER_MODE:-shadow}"
+      STRATEGY_ACCOUNTING_MODE: "${STRATEGY_ACCOUNTING_MODE:-off}"
       # Keep missing distinct from explicit UTC so the Alembic upgrade can
       # refuse an unconfirmed legacy-epoch calendar atomically.
       RISK_TIMEZONE:             "${RISK_TIMEZONE-}"
@@ -403,6 +404,7 @@ services:
     environment:
       ACCOUNTING_MODE:              "${ACCOUNTING_MODE:-off}"
       ACCOUNTING_LEDGER_MODE:       "${ACCOUNTING_LEDGER_MODE:-shadow}"
+      STRATEGY_ACCOUNTING_MODE: "${STRATEGY_ACCOUNTING_MODE:-off}"
       RISK_TIMEZONE:                "${RISK_TIMEZONE:-UTC}"
       ACCOUNTING_POOL_KIND:         "${ACCOUNTING_POOL_KIND:-futures}"
       ACCOUNTING_SPOT_MARKETS:      "${ACCOUNTING_SPOT_MARKETS:-}"
@@ -457,6 +459,7 @@ services:
     environment:
       ACCOUNTING_MODE:              "${ACCOUNTING_MODE:-off}"
       ACCOUNTING_LEDGER_MODE:       "${ACCOUNTING_LEDGER_MODE:-shadow}"
+      STRATEGY_ACCOUNTING_MODE: "${STRATEGY_ACCOUNTING_MODE:-off}"
       RISK_TIMEZONE:                "${RISK_TIMEZONE:-UTC}"
       ACCOUNTING_POOL_KIND:         spot
       ACCOUNTING_SPOT_MARKETS:      "${ACCOUNTING_SPOT_MARKETS:-BTCUSDT:BTC:USDT}"
@@ -736,6 +739,7 @@ services:
       # Persisted relay state (chat_id, etc.) — bind-mounted writable dir
       TELEGRAM_CHAT_ID_WRITE_PATH: /relay_state/telegram_chat_id.secret
       ACCOUNTING_MODE:             "${ACCOUNTING_MODE:-off}"
+      STRATEGY_ACCOUNTING_MODE: "${STRATEGY_ACCOUNTING_MODE:-off}"
       RISK_TIMEZONE:               "${RISK_TIMEZONE:-UTC}"
     volumes:
       - ./relay_state:/relay_state:rw

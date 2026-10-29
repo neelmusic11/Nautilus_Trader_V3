@@ -3084,6 +3084,7 @@ class TestBinanceFuturesExecutionClient:
         assert report is not None
         assert report.client_order_id == ClientOrderId("O-20251224-071254-eK0z-000-1")
         assert report.venue_order_id == VenueOrderId("12345")
+        assert report.venue_position_id is None  # BOTH uses the legacy wildcard
 
     @pytest.mark.asyncio
     async def test_generate_order_status_report_does_not_query_algo_when_regular_found(

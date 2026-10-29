@@ -38,6 +38,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import psycopg2.extras
@@ -102,117 +103,6 @@ def _require_usdt_currency(currency: str | None) -> str:
     return "USDT"
 
 
-def _capital_summary_sql(*, use_core: bool, trade_date_override: str | None = None) -> str:
-    from nui.manager.pg_trades import _DERIVED_PNL_SQL
-
-    core_cte = ""
-    core_join = ""
-    realized_expr = (
-        "CASE WHEN COALESCE(t.closed_unknown_count, 0) > 0 "
-        "AND COALESCE(t.closed_verified_count, 0) = 0 "
-        "THEN NULL ELSE COALESCE(t.realized_pnl, 0) END"
-    )
-    unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
-    deployed_expr = "COALESCE(t.capital_deployed, 0)"
-    source_expr = "'live_trades_fallback'"
-    realized_condition = "status <> 'open'"
-    unrealized_condition = "status = 'open'"
-    pnl_7d_condition = "status <> 'open' AND exit_ts >= NOW() - INTERVAL '7 days'"
-    if trade_date_override:
-        # Instance-only escape hatch: keep current deployed capital from open
-        # live_trades, but display PnL from a specific Dubai-local journal day.
-        trade_date_condition = (
-            "(COALESCE(exit_ts, created_ts, entry_ts) "
-            f"AT TIME ZONE 'Asia/Dubai')::date = DATE '{trade_date_override}'"
-        )
-        realized_condition = f"status <> 'open' AND {trade_date_condition}"
-        unrealized_condition = f"status = 'open' AND {trade_date_condition}"
-        pnl_7d_condition = f"status <> 'open' AND {trade_date_condition}"
-        realized_expr = (
-            "CASE WHEN COALESCE(t.closed_unknown_count, 0) > 0 "
-            "AND COALESCE(t.closed_verified_count, 0) = 0 "
-            "THEN NULL ELSE COALESCE(t.realized_pnl, 0) END"
-        )
-        unrealized_expr = "COALESCE(t.unrealized_pnl, 0)"
-        source_expr = f"'live_trades_day:{trade_date_override}:Asia/Dubai'"
-    if use_core:
-        core_cte = """
-                    latest_core AS (
-                        SELECT DISTINCT ON (strategy_id, currency)
-                            strategy_id,
-                            currency,
-                            realized_pnl,
-                            unrealized_pnl,
-                            total_pnl,
-                            net_exposure,
-                            created_at
-                        FROM nt_core_portfolio_snapshots
-                        WHERE currency = 'USDT'
-                        ORDER BY strategy_id, currency, created_at DESC
-                    ),
-        """
-        core_join = "LEFT JOIN latest_core c ON c.strategy_id = s.id"
-        if not trade_date_override:
-            realized_expr = "COALESCE(c.realized_pnl, t.realized_pnl, 0)"
-            unrealized_expr = "COALESCE(c.unrealized_pnl, t.unrealized_pnl, 0)"
-            source_expr = (
-                "CASE WHEN c.strategy_id IS NOT NULL THEN 'nt_core_portfolio_pnl_live_trades_deployed' "
-                "ELSE 'live_trades_fallback' END"
-            )
-
-    return f"""
-                    WITH
-                    {core_cte}
-                    trade_pnl AS (
-                        SELECT
-                            strategy_id,
-                            SUM(CASE WHEN status = 'open'
-                                THEN abs(COALESCE(qty_num, qty::numeric, 0) *
-                                         COALESCE(
-                                             NULLIF(COALESCE(current_price_num, current_price::numeric), 0),
-                                             NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0),
-                                             0
-                                         ))
-                                ELSE 0 END) AS capital_deployed,
-                            SUM(CASE WHEN {unrealized_condition}
-                                THEN COALESCE(upnl_usdt_num, upnl_usdt::numeric, 0)
-                                ELSE 0 END) AS unrealized_pnl,
-                            SUM(CASE WHEN {realized_condition}
-                                THEN {_DERIVED_PNL_SQL} END) AS realized_pnl,
-                            SUM(CASE WHEN {pnl_7d_condition}
-                                THEN {_DERIVED_PNL_SQL} END) AS pnl_7d,
-                            COUNT(*) FILTER (WHERE {realized_condition}) AS closed_total_count,
-                            COUNT(*) FILTER (
-                                WHERE {realized_condition}
-                                  AND ({_DERIVED_PNL_SQL}) IS NOT NULL
-                            ) AS closed_verified_count,
-                            COUNT(*) FILTER (
-                                WHERE {realized_condition}
-                                  AND ({_DERIVED_PNL_SQL}) IS NULL
-                            ) AS closed_unknown_count
-                        FROM live_trades
-                        GROUP BY strategy_id
-                    )
-                    SELECT
-                        s.id AS strategy_id,
-                        s.display_name AS strategy_name,
-                        COALESCE(s.initial_equity, 0)::numeric AS allocated_capital,
-                        {deployed_expr} AS capital_deployed,
-                        {realized_expr} AS realized_pnl,
-                        {unrealized_expr} AS unrealized_pnl,
-                        COALESCE(t.pnl_7d, 0) AS pnl_7d,
-                        COALESCE(t.closed_total_count, 0) AS closed_total_count,
-                        COALESCE(t.closed_verified_count, 0) AS closed_verified_count,
-                        COALESCE(t.closed_unknown_count, 0) AS closed_unknown_count,
-                        COALESCE(t.closed_unknown_count, 0) AS unknown_pnl_rows,
-                        {source_expr} AS accounting_source
-                    FROM strategies s
-                    LEFT JOIN trade_pnl t ON t.strategy_id = s.id
-                    {core_join}
-                    ORDER BY s.display_name
-                    """
-
-
 def _read_capital_summary_trade_date_override(cur) -> str | None:
     cur.execute(
         """
@@ -231,6 +121,145 @@ def _read_capital_summary_trade_date_override(cur) -> str | None:
         return datetime.strptime(raw, "%Y-%m-%d").date().isoformat()
     except ValueError:
         return None
+
+
+def _exact_decimal(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _exact_money(value) -> str | None:
+    decimal_value = _exact_decimal(value)
+    return None if decimal_value is None else format(decimal_value, ".18f")
+
+
+def _build_strategy_accounting_payload(
+    rows: list[dict], *, strategy_accounting_mode: str
+) -> dict:
+    """Adapt the protected projection without converting authority to float."""
+    mode = str(strategy_accounting_mode or "off").strip().lower()
+    strategy_rows = [dict(row) for row in rows if row.get("row_kind") == "STRATEGY"]
+    metadata = next(
+        (dict(row) for row in rows if row.get("row_kind") == "POOL_STATUS"),
+        strategy_rows[0] if strategy_rows else {},
+    )
+    coverage_status = metadata.get("coverage_status")
+    coverage_ready = coverage_status not in {
+        None, "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
+    }
+    database_ready = bool(metadata.get("projection_display_ready")) and coverage_ready
+    reason = metadata.get("projection_unavailable_reason")
+    if not coverage_ready:
+        reason = "unrealized and deployed capital sources are not authoritative"
+    if mode == "off":
+        status = "off"
+        reason = "strategy accounting mode is off"
+    elif mode == "shadow":
+        status = "shadow"
+        reason = "strategy accounting shadow mode"
+    elif mode == "display" and database_ready:
+        status = "available"
+        reason = None
+    else:
+        status = "unavailable"
+        reason = reason or "strategy accounting projection is unavailable"
+    authoritative = mode == "display" and database_ready
+    money_fields = (
+        "allocation_pct", "opening_allocation", "capital_transfers",
+        "frozen_allocated_budget", "trade_realized_pnl", "fee_pnl",
+        "funding_pnl", "correction_pnl", "realized_wallet",
+        "unattributed_balance", "rounding_balance", "loss_contribution",
+    )
+    compatibility_money = (
+        "allocated_capital", "capital_deployed", "capital_available",
+        "realized_pnl", "known_realized_pnl", "unrealized_pnl", "net_pnl",
+        "pnl_7d", "current_capital", "marked_equity",
+    )
+    strategies = []
+    for row in strategy_rows:
+        item = {
+            "strategy_id": row.get("strategy_id"),
+            "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+            "pool_key": row.get("pool_key"),
+            "pool_kind": row.get("pool_kind"),
+            "epoch_id": str(row.get("epoch_id")) if row.get("epoch_id") else None,
+            "epoch_state": row.get("epoch_state"),
+            "pool_eligibility": row.get("pool_eligibility"),
+            "allocation_version": row.get("allocation_version"),
+            "allocation_config_hash": row.get("allocation_config_hash"),
+            "allocation_state": row.get("allocation_state"),
+            "loss_contribution_rank": row.get("loss_contribution_rank"),
+            "coverage_status": row.get("coverage_status"),
+            "availability_status": "available" if authoritative else "unavailable",
+            "availability_reason": None if authoritative else reason,
+            "accounting_source": row.get("accounting_source"),
+            "currency": "USDT",
+            "conversion_applied": False,
+            "authority": "strategy_allocation_truth" if authoritative else "shadow_only",
+            "authority_label": (
+                "epoch journal strategy allocation truth"
+                if authoritative else "shadow strategy allocation projection"
+            ),
+            "coverage": {"closed_total": 0, "closed_verified": 0, "closed_unknown": 0},
+            "status": status,
+            "risk_capital_complete": False,
+            "risk_capital_contract": "reporting_only_not_risk_capital",
+        }
+        for field in money_fields:
+            item[field] = _exact_money(row.get(field))
+        item.update({
+            "allocated_capital": item["frozen_allocated_budget"],
+            "capital_deployed": None,
+            "capital_available": None,
+            "realized_pnl": item["loss_contribution"],
+            "known_realized_pnl": item["loss_contribution"],
+            "unrealized_pnl": None,
+            "net_pnl": None,
+            "pnl_7d": None,
+            "current_capital": item["realized_wallet"],
+            "marked_equity": None,
+        })
+        strategies.append(item)
+
+    total_fields = (
+        "allocated_capital", "opening_allocation", "capital_transfers",
+        "frozen_allocated_budget", "trade_realized_pnl", "fee_pnl", "funding_pnl",
+        "correction_pnl", "realized_wallet", "loss_contribution",
+    )
+    totals: dict[str, object] = {}
+    for field in total_fields:
+        values = [_exact_decimal(item.get(field)) for item in strategies]
+        totals[field] = _exact_money(sum((value for value in values if value is not None), Decimal(0)))
+    for field in compatibility_money:
+        totals.setdefault(field, None)
+    totals.update({
+        "pool_key": metadata.get("pool_key"),
+        "epoch_id": str(metadata.get("epoch_id")) if metadata.get("epoch_id") else None,
+        "currency": "USDT", "conversion_applied": False,
+        "coverage_status": metadata.get("coverage_status"),
+        "status": status, "risk_capital_complete": False,
+        "risk_capital_contract": "reporting_only_not_risk_capital",
+        "authority": "strategy_allocation_truth" if authoritative else "shadow_only",
+    })
+    strategy_accounting = {
+        "mode": mode, "status": status, "reason": reason,
+        "display_ready": authoritative, "authoritative": authoritative,
+        "pool": ({
+            "key": metadata.get("pool_key"), "kind": metadata.get("pool_kind"),
+            "eligibility_state": metadata.get("pool_eligibility"),
+        } if metadata.get("pool_key") else None),
+        "epoch": ({
+            "id": str(metadata.get("epoch_id")), "state": metadata.get("epoch_state"),
+        } if metadata.get("epoch_id") else None),
+        "coverage_status": metadata.get("coverage_status"),
+        "unattributed_balance": _exact_money(metadata.get("unattributed_balance")),
+        "rounding_balance": _exact_money(metadata.get("rounding_balance")),
+    }
+    return {"strategy_accounting": strategy_accounting, "summary": totals, "strategies": strategies}
 
 
 def _accounting_drift_sql(*, use_core: bool, use_ledger: bool) -> str:
@@ -550,17 +579,66 @@ def _fetch_trade_journal(
 # Reports — Orders / Order-events / Fills / Positions / Account
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _build_legacy_capital_payload(rows: list[dict]) -> dict:
+    strategies = []
+    totals = {key: 0.0 for key in (
+        "allocated_capital", "capital_deployed", "capital_available",
+        "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_7d", "current_capital",
+    )}
+    for row in rows:
+        allocated = _num(row.get("allocated_capital"))
+        deployed = _num(row.get("capital_deployed"))
+        closed_total = int(row.get("closed_total_count") or 0)
+        closed_verified = int(row.get("closed_verified_count") or 0)
+        closed_unknown = int(row.get("closed_unknown_count") or row.get("unknown_pnl_rows") or 0)
+        realized_raw = row.get("realized_pnl")
+        realized = _num(realized_raw)
+        unrealized = _num(row.get("unrealized_pnl"))
+        pnl_7d = _num(row.get("pnl_7d"))
+        net = realized + unrealized
+        item = {
+            "strategy_id": row.get("strategy_id"),
+            "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
+            "allocated_capital": allocated, "capital_deployed": deployed,
+            "capital_available": allocated + net - deployed,
+            "realized_pnl": None if realized_raw is None and closed_unknown and not closed_verified else realized,
+            "known_realized_pnl": realized, "unrealized_pnl": unrealized,
+            "net_pnl": net, "pnl_7d": pnl_7d, "current_capital": allocated + net,
+            "accounting_source": row.get("accounting_source") or "live_trades_fallback",
+            "currency": "USDT", "conversion_applied": False,
+            "coverage": {"closed_total": closed_total, "closed_verified": closed_verified,
+                         "closed_unknown": closed_unknown},
+            "status": "degraded" if closed_unknown > 0 else "ok",
+            "risk_capital_complete": False,
+            "risk_capital_contract": "reporting_only_not_risk_capital",
+            "authority": "diagnostic_only",
+            "authority_label": "legacy journal estimate — not account authority",
+        }
+        strategies.append(item)
+        for key in totals:
+            totals[key] += _num(item[key])
+    closed_total = sum(item["coverage"]["closed_total"] for item in strategies)
+    closed_verified = sum(item["coverage"]["closed_verified"] for item in strategies)
+    closed_unknown = sum(item["coverage"]["closed_unknown"] for item in strategies)
+    totals.update({
+        "currency": "USDT", "conversion_applied": False,
+        "coverage": {"closed_total": closed_total, "closed_verified": closed_verified,
+                     "closed_unknown": closed_unknown},
+        "status": "degraded" if closed_unknown > 0 else "ok",
+        "risk_capital_complete": False,
+        "risk_capital_contract": "reporting_only_not_risk_capital",
+        "authority": "diagnostic_only",
+        "authority_label": "legacy journal estimate — not account authority",
+    })
+    return {"summary": totals, "strategies": strategies}
+
 @router.get("/reports/capital-summary")
 def get_capital_summary(
     currency: str = Query(default="USDT"),
+    pool: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_.:-]+$"),
     _=Depends(_require_authed_local),
 ):
-    """Allocated capital/PnL summary for the NUI top-left capital table.
-
-    Allocated capital is immutable strategy config (`strategies.initial_equity`).
-    PnL is shown beside it and affects available/current capital, never the
-    allocation number itself.
-    """
+    """Existing capital summary, backed by the canonical wallet projection."""
     from nui.manager import manager as _mgr
     from nui.manager.routers.diagnostics import (
         _build_accounting_account_model,
@@ -569,24 +647,38 @@ def get_capital_summary(
     from nui.sdk.settings import get_settings
 
     _require_usdt_currency(currency)
+    settings = get_settings()
+    strategy_mode = str(getattr(settings, "strategy_accounting_mode", "off"))
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
+        # Legacy diagnostics intentionally remain on the manager's established
+        # connection.  The Phase-3 wallet projection uses only the scoped
+        # accounting-manager pool; account and allocation truth never share a
+        # query or silently inherit one another's authority.
         with _mgr._pg_conn.connection() as pg_conn:
             with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                # _capital_summary_sql preserves the zero-price fallback contract:
-                # NULLIF(COALESCE(current_price_num, current_price::numeric), 0)
-                # NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0)
-                cur.execute("SELECT to_regclass('public.nt_core_portfolio_snapshots') AS core_table")
-                probe = cur.fetchone() or {}
-                use_core = bool(probe.get("core_table"))
                 trade_date_override = _read_capital_summary_trade_date_override(cur)
-                cur.execute(_capital_summary_sql(
-                    use_core=use_core,
-                    trade_date_override=trade_date_override,
-                ))
-                rows = [dict(r) for r in cur.fetchall()]
-        accounting_mode = get_settings().accounting_mode
+                cur.execute(
+                    "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,false)",
+                    ("USDT", trade_date_override, pool),
+                )
+                legacy_rows = [dict(row) for row in cur.fetchall()]
+        strategy_rows = []
+        if strategy_mode != "off" and _mgr._pg_accounting_conn is not None:
+            with _mgr._pg_accounting_conn.connection() as accounting_conn:
+                with accounting_conn.cursor(
+                    cursor_factory=psycopg2.extras.RealDictCursor
+                ) as cur:
+                    cur.execute(
+                        "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
+                        ("USDT", None, pool),
+                    )
+                    strategy_rows = [dict(row) for row in cur.fetchall()]
+        if pool is not None and strategy_mode != "off" and not strategy_rows:
+            raise HTTPException(status_code=422, detail="Unknown accounting pool")
+        legacy = _build_legacy_capital_payload(legacy_rows)
+        accounting_mode = settings.accounting_mode
         account_headline = _build_accounting_account_model(
             None, accounting_mode=accounting_mode
         )
@@ -603,87 +695,33 @@ def get_capital_summary(
                 _mgr.log.warning(
                     f"[REPORTS] accounting headline read failed: {exc}"
                 )
-        strategies = []
-        totals = {
-            "allocated_capital": 0.0,
-            "capital_deployed": 0.0,
-            "capital_available": 0.0,
-            "realized_pnl": 0.0,
-            "unrealized_pnl": 0.0,
-            "net_pnl": 0.0,
-            "pnl_7d": 0.0,
-            "current_capital": 0.0,
-        }
-        for row in rows:
-            allocated = _num(row.get("allocated_capital"))
-            deployed = _num(row.get("capital_deployed"))
-            closed_total = int(row.get("closed_total_count") or 0)
-            closed_verified = int(row.get("closed_verified_count") or 0)
-            closed_unknown = int(row.get("closed_unknown_count") or row.get("unknown_pnl_rows") or 0)
-            realized_raw = row.get("realized_pnl")
-            realized = _num(realized_raw)
-            unrealized = _num(row.get("unrealized_pnl"))
-            pnl_7d = _num(row.get("pnl_7d"))
-            net = realized + unrealized
-            item = {
-                "strategy_id": row.get("strategy_id"),
-                "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
-                "allocated_capital": allocated,
-                "capital_deployed": deployed,
-                "capital_available": allocated + net - deployed,
-                "realized_pnl": None if realized_raw is None and closed_unknown and not closed_verified else realized,
-                "known_realized_pnl": realized,
-                "unrealized_pnl": unrealized,
-                "net_pnl": net,
-                "pnl_7d": pnl_7d,
-                "current_capital": allocated + net,
-                "accounting_source": row.get("accounting_source") or "live_trades_fallback",
-                "currency": "USDT",
-                "conversion_applied": False,
-                "coverage": {
-                    "closed_total": closed_total,
-                    "closed_verified": closed_verified,
-                    "closed_unknown": closed_unknown,
+        if strategy_mode == "off":
+            current = {
+                "strategy_accounting": {
+                    "mode": "off", "status": "off", "reason": None,
+                    "display_ready": False, "authoritative": False,
+                    "pool": None, "epoch": None, "coverage_status": None,
+                    "unattributed_balance": None, "rounding_balance": None,
                 },
-                "status": "degraded" if closed_unknown > 0 else "ok",
-                "risk_capital_complete": False,
-                "risk_capital_contract": "reporting_only_not_risk_capital",
-                "authority": "diagnostic_only",
-                "authority_label": "legacy journal estimate — not account authority",
+                **legacy,
             }
-            strategies.append(item)
-            for key in totals:
-                totals[key] += _num(item[key])
-        closed_total = sum(s["coverage"]["closed_total"] for s in strategies)
-        closed_verified = sum(s["coverage"]["closed_verified"] for s in strategies)
-        closed_unknown = sum(s["coverage"]["closed_unknown"] for s in strategies)
-        totals.update({
-            "currency": "USDT",
-            "conversion_applied": False,
-            "coverage": {
-                "closed_total": closed_total,
-                "closed_verified": closed_verified,
-                "closed_unknown": closed_unknown,
-            },
-            "status": "degraded" if closed_unknown > 0 else "ok",
-            "risk_capital_complete": False,
-            "risk_capital_contract": "reporting_only_not_risk_capital",
-            "authority": "diagnostic_only",
-            "authority_label": "legacy journal estimate — not account authority",
-        })
+        else:
+            current = _build_strategy_accounting_payload(
+                strategy_rows, strategy_accounting_mode=strategy_mode
+            )
         return {
             "currency": "USDT",
             "conversion_applied": False,
             "account_headline": account_headline,
-            "summary": totals,
-            "strategies": strategies,
+            **current,
             "legacy_diagnostics": {
                 "label": "legacy journal estimate — not account authority",
                 "authority": "diagnostic_only",
-                "summary": totals,
-                "strategies": strategies,
+                **legacy,
             },
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         _mgr.log.error(f"[REPORTS] capital summary query failed: {exc}")
         raise HTTPException(status_code=500, detail="Capital summary failed")

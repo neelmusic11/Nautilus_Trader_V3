@@ -157,4 +157,46 @@ GRANT EXECUTE ON FUNCTION public.set_accounting_risk_timezone(text,text,jsonb)
 GRANT EXECUTE ON FUNCTION public.initialize_accounting_risk_timezone(text)
   TO accounting_coordinator;
 
+-- ── Phase-3 strategy accounting schema/core capability boundary ──────────
+-- Revision 014 owns the protected objects and column-scoped lifecycle grant.
+-- This operator workflow reapplies the negative grants so role drift cannot
+-- restore the init-era broad UPDATE privilege on order_events.
+DO $do$
+BEGIN
+  IF to_regclass('public.strategy_capital_allocations') IS NULL
+     OR to_regclass('public.strategy_inventory_lots') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'order_events'
+          AND column_name = 'request_id'
+     ) THEN
+    RAISE EXCEPTION
+      'strategy accounting schema is absent; apply Alembic revision 014 first';
+  END IF;
+END
+$do$;
+REVOKE ALL ON strategy_capital_allocations FROM strategy_user;
+REVOKE ALL ON strategy_inventory_lots FROM strategy_user;
+REVOKE UPDATE ON order_events FROM strategy_user;
+-- Existing wildcard and exact-side claims share this one canonical registry.
+GRANT SELECT ON strategy_instrument_claims TO strategy_user;
+-- The strategy wallet projection is the only Phase-3 financial read surface.
+-- Reapply its deny-by-default contract after relay role provisioning so a
+-- post-migration bootstrap cannot inherit broad function execution.
+REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+  FROM PUBLIC, strategy_user, accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
+  TO accounting_manager, relay_rw;
+-- Reset intent may only invoke the allocation-bound Phase-3 overload. Reapply
+-- both sides so a post-migration grant repair cannot reopen allocation-free
+-- epoch activation.
+REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
+  uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+  numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
+) FROM accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+  uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+  numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) TO accounting_reset_intent;
+
 COMMIT;

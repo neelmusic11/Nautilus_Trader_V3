@@ -66,6 +66,13 @@ window.NTStore = {
     current_capital: 0, currency: "USDT", conversion_applied: false,
     coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 },
     status: "ok", risk_capital_complete: false,
+    strategies: [],
+    strategy_accounting: {
+      mode: "off", status: "off", reason: "strategy accounting is off",
+      display_ready: false, authoritative: false, pool: null, epoch: null,
+      coverage_status: "unavailable", unattributed_balance: null,
+      rounding_balance: null,
+    },
   },
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
@@ -2248,8 +2255,24 @@ window.NTDecimal = (function () {
 
       apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
         .then(function (d) {
-          window.NTStore.capitalSummary = (d && d.summary) || window.NTStore.capitalSummary;
-          NTData._capitalSummaryByStrategy = (d && d.strategies) || [];
+          if (!d) return;
+          var summary = d.summary || {};
+          var strategies = Array.isArray(d.strategies) ? d.strategies : [];
+          var strategyAccounting = d.strategy_accounting || {
+            mode: "off", status: "off", reason: "strategy accounting is off",
+            display_ready: false, authoritative: false, pool: null, epoch: null,
+            coverage_status: "unavailable", unattributed_balance: null,
+            rounding_balance: null,
+          };
+          // Keep the established capitalSummary store. Phase 3 augments it with
+          // the server-owned projection and availability vocabulary; it does not
+          // introduce a second wallet store or client-side accounting model.
+          window.NTStore.capitalSummary = Object.assign({}, summary, {
+            strategies: strategies,
+            strategy_accounting: strategyAccounting,
+            legacy_diagnostics: d.legacy_diagnostics || null,
+          });
+          NTData._capitalSummaryByStrategy = strategies;
         })
         .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
 

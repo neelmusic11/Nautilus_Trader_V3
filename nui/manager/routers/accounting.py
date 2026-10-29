@@ -1,6 +1,7 @@
 """Authenticated accounting reset preview, execute, and pool reconciliation API."""
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 
@@ -27,6 +28,11 @@ UUIDText = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[
 DecimalText = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$")]
 BoundedText = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Asset = Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[A-Z0-9]+$")]
+StrategyId = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"),
+]
+AllocationPct = Annotated[str, StringConstraints(pattern=r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$")]
 
 
 class StrictResponse(BaseModel):
@@ -53,7 +59,7 @@ class SignedBalanceEvidence(StrictResponse):
 class CostBasisEvidence(StrictResponse):
     status: Literal["KNOWN", "UNKNOWN"]
     amount: Optional[DecimalText]
-    source: Literal["SIGNED_CASH", "SIGNED_QUANTITY_ONLY"]
+    source: Literal["SIGNED_CASH", "SIGNED_QUANTITY_ONLY", "ALLOCATION_TRUNCATION"]
 
 
 class OpeningHouseEvidence(StrictResponse):
@@ -86,9 +92,26 @@ class SymbolUniverseEvidence(StrictResponse):
     ]
 
 
+class ResetAllocation(StrictResponse):
+    strategy_id: StrategyId
+    allocation_pct: AllocationPct
+
+    @field_validator("allocation_pct")
+    @classmethod
+    def _canonical_pct(cls, value: str) -> str:
+        if value.endswith("0") and "." in value:
+            raise ValueError("allocation_pct must use canonical decimal text")
+        if Decimal(value) > 100:
+            raise ValueError("allocation_pct cannot exceed 100")
+        return value
+
+
 class ResetPreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     reason: TrimmedReason
+    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+    allocation_config_hash: Digest
+    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
 
 
 class ResetBody(BaseModel):
@@ -97,6 +120,9 @@ class ResetBody(BaseModel):
     preview_token: Token
     payload_hash: Digest
     source_hash: Digest
+    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+    allocation_config_hash: Digest
+    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
 
 
 class ResetPreviewResponse(StrictResponse):
@@ -118,6 +144,9 @@ class ResetPreviewResponse(StrictResponse):
     account_uid: Annotated[int, Field(strict=True, gt=0)]
     binance_environment: BoundedText
     risk_timezone: BoundedText
+    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+    allocation_config_hash: Digest
+    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
 
 
 class RiskTimezoneBody(BaseModel):
@@ -218,7 +247,10 @@ def preview_reset(
 ):
     try:
         return _service.preview_reset(
-            pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason
+            pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason,
+            allocation_version=body.allocation_version,
+            allocation_config_hash=body.allocation_config_hash,
+            allocations=[row.model_dump() for row in body.allocations],
         )
     except HTTPException:
         raise
@@ -239,6 +271,11 @@ def execute_reset(
             request=ResetExecution(
                 preview_id=UUID(body.preview_id), preview_token=body.preview_token,
                 payload_hash=body.payload_hash, source_hash=body.source_hash,
+                allocation_version=body.allocation_version,
+                allocation_config_hash=body.allocation_config_hash,
+                allocations=tuple(
+                    (row.strategy_id, row.allocation_pct) for row in body.allocations
+                ),
             ),
         )
     except HTTPException:

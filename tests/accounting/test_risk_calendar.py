@@ -202,8 +202,9 @@ def test_typed_accounting_timezone_api_validates_and_uses_narrow_service(monkeyp
 
 
 def test_reset_preview_and_activation_bind_the_validated_timezone(monkeypatch):
-    from tests.accounting.test_accounting_reset_api import FakeTransport, POOL_ID, _service
-    from nui.manager.accounting_admin import ResetExecution
+    from tests.accounting.test_accounting_reset_api import (
+        FakeTransport, POOL_ID, _allocation_config, _reset_execution, _service,
+    )
     from nui.sdk.settings import reset_settings_cache_for_tests
     from uuid import UUID
 
@@ -211,12 +212,15 @@ def test_reset_preview_and_activation_bind_the_validated_timezone(monkeypatch):
     reset_settings_cache_for_tests()
     transport = FakeTransport()
     service = _service(transport)
-    preview = service.preview_reset(pool_id=POOL_ID, actor="admin", reason="calendar-bound reset")
+    preview = service.preview_reset(
+        pool_id=POOL_ID, actor="admin", reason="calendar-bound reset",
+        **_allocation_config(),
+    )
     assert preview["risk_timezone"] == "Asia/Dubai"
     service.execute_reset(
         pool_id=POOL_ID,
         actor="admin",
-        request=ResetExecution(
+        request=_reset_execution(
             preview_id=UUID(preview["preview_id"]),
             preview_token=preview["preview_token"],
             payload_hash=preview["payload_hash"],

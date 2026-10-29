@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from nui.sdk.accounting_types import FuturesAccountObservation, FuturesIncomeEvent
+from nui.sdk.accounting_types import (
+    FuturesAccountObservation, FuturesFundingRateEvent, FuturesIncomeEvent,
+)
 from nui.sdk.accounting_types import (
     BinanceCashflowEvent, SpotAccountObservation, SpotAssetBalance, SpotTradeEvent,
 )
@@ -995,6 +997,127 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
     assert len([call for call in repo.calls if call[0] == "rebuild"]) == 4
     assert not any(call[0] == "ensure_epoch" for call in repo.calls)
     assert ("state", "ELIGIBLE", None) in repo.calls
+
+
+def test_shadow_retries_durable_unresolved_funding_rate_after_overlap_window():
+    class FundingRecoveryRepository(LedgerFakeRepository):
+        def __init__(self):
+            super().__init__()
+            self.rates = []
+
+        def load_unresolved_funding_rate_requests(self, epoch_id, *, limit):
+            assert epoch_id == "ledger-epoch"
+            assert 0 < limit <= main.MAX_FUNDING_RATE_BACKFILL_PER_CYCLE
+            if self.rates:
+                return ()
+            return (("BTCUSDT", funding_time),)
+
+        def persist_funding_rate_batch(self, *, pool_id, epoch_id, events):
+            assert (pool_id, epoch_id) == ("pool-id", "ledger-epoch")
+            self.rates.extend(events)
+
+    repo = FundingRecoveryRepository()
+    cutoff_ms = int(
+        repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000
+    )
+    funding_time = cutoff_ms + 1_000
+    funding = replace(
+        _income(identity="durable-funding-income"),
+        income_type="FUNDING_FEE", amount=Decimal("0"),
+        event_time_ms=funding_time, fetched_at_ms=funding_time + 1,
+        raw_payload_hash="durable-funding-hash",
+    )
+    rate = FuturesFundingRateEvent(
+        source="binance_fapi_v1_funding_rate", symbol="BTCUSDT",
+        venue_identity=f"binance_futures_funding_rate:BTCUSDT:{funding_time}",
+        event_time_ms=funding_time, fetched_at_ms=funding_time + 700_000,
+        funding_rate=Decimal("0.0001"), raw_payload_hash="rate-hash",
+    )
+    income_cycles = iter(([funding], []))
+    rate_calls = []
+    current_time = [funding_time + 600_000]
+
+    def fetch_rates(**kwargs):
+        rate_calls.append(kwargs)
+        return None if len(rate_calls) == 1 else (rate,)
+
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        strategy_accounting_mode="shadow",
+        fetch_account=lambda: _account(
+            wallet_balance=Decimal("100"), total_margin_balance=Decimal("100"),
+            total_unrealized_profit=Decimal("0"),
+            source_event_time_ms=current_time[0] - 1_000,
+            fetched_at_ms=current_time[0] - 500,
+        ),
+        fetch_account_identity=lambda: _identity(
+            fetched_at_ms=current_time[0] - 400,
+        ),
+        fetch_income=lambda **_: next(income_cycles),
+        fetch_funding_rates=fetch_rates,
+        clock_ms=lambda: current_time[0], stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    current_time[0] = funding_time + 1_200_000
+    assert coordinator.run_once() == "leader"
+    assert rate_calls == [
+        {
+            "symbol": "BTCUSDT", "start_time_ms": funding_time,
+            "end_time_ms": funding_time,
+        },
+        {
+            "symbol": "BTCUSDT", "start_time_ms": funding_time,
+            "end_time_ms": funding_time,
+        },
+    ]
+    assert repo.rates == [rate]
+
+
+def test_funding_rate_backfill_persists_partial_success_before_rate_limit():
+    funding_time = 1_800_000_000_000
+    btc_rate = FuturesFundingRateEvent(
+        source="binance_fapi_v1_funding_rate", symbol="BTCUSDT",
+        venue_identity=f"binance_futures_funding_rate:BTCUSDT:{funding_time}",
+        event_time_ms=funding_time, fetched_at_ms=funding_time + 1,
+        funding_rate=Decimal("0.0001"), raw_payload_hash="btc-rate",
+    )
+    eth_rate = replace(
+        btc_rate, symbol="ETHUSDT",
+        venue_identity=f"binance_futures_funding_rate:ETHUSDT:{funding_time}",
+        raw_payload_hash="eth-rate",
+    )
+
+    class Repo:
+        def __init__(self): self.persisted = []
+        def persist_funding_rate_batch(self, *, pool_id, epoch_id, events):
+            assert (pool_id, epoch_id) == ("pool", "epoch")
+            self.persisted.extend(events)
+
+    calls = []
+
+    def rate_limited_fetch(**kwargs):
+        calls.append(kwargs["symbol"])
+        if kwargs["symbol"] == "BTCUSDT":
+            return (btc_rate,)
+        raise main.BinanceRateLimitError(23)
+
+    repo = Repo()
+    with pytest.raises(main.BinanceRateLimitError):
+        main._fetch_and_persist_funding_rate_backfill(
+            repository=repo, pool_id="pool", epoch_id="epoch",
+            requests=(("BTCUSDT", funding_time), ("ETHUSDT", funding_time)),
+            fetch=rate_limited_fetch,
+        )
+    assert calls == ["BTCUSDT", "ETHUSDT"]
+    assert repo.persisted == [btc_rate]
+
+    main._fetch_and_persist_funding_rate_backfill(
+        repository=repo, pool_id="pool", epoch_id="epoch",
+        requests=(("ETHUSDT", funding_time),), fetch=lambda **_: (eth_rate,),
+    )
+    assert repo.persisted == [btc_rate, eth_rate]
 
 
 def test_shadow_ledger_reconstructing_epoch_posts_without_authorizing():

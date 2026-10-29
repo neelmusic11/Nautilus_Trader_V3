@@ -62,6 +62,20 @@ class FuturesIncomeEvent:
     fetched_at_ms: int
     amount: Decimal
     raw_payload_hash: str
+    venue_trade_id: str | None = None
+
+
+@dataclass(frozen=True)
+class FuturesFundingRateEvent:
+    """Unsigned public funding-rate evidence at one Binance funding time."""
+
+    source: str
+    symbol: str
+    venue_identity: str
+    event_time_ms: int
+    fetched_at_ms: int
+    funding_rate: Decimal
+    raw_payload_hash: str
 
 
 @dataclass(frozen=True)

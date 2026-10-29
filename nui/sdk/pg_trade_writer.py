@@ -32,6 +32,7 @@ import json
 import logging
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,213 @@ except ImportError:
 def _ns_to_timestamptz(ts_ns: int) -> datetime:
     """Convert unix nanoseconds to UTC-aware datetime."""
     return datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc)
+
+
+def _exact_accounting_decimal(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError("fill accounting evidence must use finite Decimal values")
+    return value
+
+
+def record_order_fill_evidence(
+    connection,
+    *,
+    order_event_id: int,
+    pool_key: str,
+    strategy_id: str,
+    client_order_id: str,
+    instrument_id: str,
+    venue_order_id: str,
+    venue_trade_id: str,
+    venue_fill_id: str | None,
+    venue_event_id: str | None,
+    position_id: str | None,
+    venue_position_id: str | None,
+    position_side: str,
+    commission_amount: Decimal | None,
+    commission_asset: str | None,
+    commission_currency: str | None,
+    fee_price: Decimal | None = None,
+    fee_price_source: str | None = None,
+    fee_price_at: datetime | None = None,
+) -> bool:
+    """Best-effort exact enrichment of one existing native fill row.
+
+    The bridge passes its existing connection; this helper never creates a
+    second writer or connection.  PostgreSQL owns immutable replay validation
+    through ``record_strategy_fill_evidence``.  Failure is deliberately
+    evidence-only/fail-open in Phase 3 shadow mode: rollback, log and return
+    ``False`` without affecting execution.
+    """
+    try:
+        commission_amount = _exact_accounting_decimal(commission_amount)
+        fee_price = _exact_accounting_decimal(fee_price)
+        if (
+            connection is None
+            or getattr(connection, "closed", False)
+            or isinstance(order_event_id, bool)
+            or not isinstance(order_event_id, int)
+            or order_event_id <= 0
+        ):
+            return False
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT public.record_strategy_fill_evidence(
+                    %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                    %s,%s,%s,%s,%s,%s
+                )
+                """,
+                (
+                    order_event_id, pool_key, strategy_id, client_order_id,
+                    instrument_id, venue_order_id, venue_trade_id,
+                    venue_fill_id, venue_event_id, position_id,
+                    venue_position_id, position_side, commission_amount,
+                    commission_asset, commission_currency, fee_price,
+                    fee_price_source, fee_price_at,
+                ),
+            )
+            row = cur.fetchone()
+            if row is None or int(row[0]) != order_event_id:
+                raise RuntimeError("protected fill evidence returned an unexpected row")
+        connection.commit()
+        return True
+    except Exception as exc:
+        try:
+            if connection is not None:
+                connection.rollback()
+        except Exception:
+            pass
+        log.warning(
+            "[PG] record_order_fill_evidence(%s): %s | strategy_id=%s "
+            "error_code=ORDER_FILL_EVIDENCE_FAIL severity=WARNING",
+            order_event_id, exc, strategy_id,
+        )
+        return False
+
+
+def record_strategy_funding_evidence(
+    connection,
+    *,
+    position_id: str,
+    strategy_id: str,
+    instrument_id: str,
+    position_side: str,
+    signed_quantity: Decimal,
+    funding_timestamp_ns: int,
+    observed_at_ns: int,
+    expected_leg_count: int,
+    margin_type: str,
+    evidence_source: str,
+) -> bool:
+    """Append one exact Binance ``FUNDING_FEE`` position leg."""
+    try:
+        quantity = _exact_accounting_decimal(signed_quantity)
+        integer_values = (
+            funding_timestamp_ns, observed_at_ns, expected_leg_count,
+        )
+        if (
+            connection is None
+            or getattr(connection, "closed", False)
+            or quantity is None
+            or any(isinstance(value, bool) or not isinstance(value, int)
+                   for value in integer_values)
+        ):
+            return False
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT public.record_strategy_funding_evidence(
+                    %s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                )
+                """,
+                (
+                    position_id, strategy_id, instrument_id, position_side,
+                    quantity,
+                    funding_timestamp_ns, observed_at_ns, expected_leg_count,
+                    margin_type, evidence_source,
+                ),
+            )
+            row = cur.fetchone()
+            if row is None or isinstance(row[0], bool) or int(row[0]) <= 0:
+                raise RuntimeError(
+                    "protected funding evidence returned an unexpected row"
+                )
+        connection.commit()
+        return True
+    except Exception as exc:
+        try:
+            if connection is not None:
+                connection.rollback()
+        except Exception:
+            pass
+        log.warning(
+            "[PG] record_strategy_funding_evidence(%s,%s): %s | "
+            "strategy_id=%s error_code=STRATEGY_FUNDING_EVIDENCE_FAIL "
+            "severity=WARNING",
+            position_id, funding_timestamp_ns, exc, strategy_id,
+        )
+        return False
+
+
+def record_strategy_funding_adjustment(
+    connection,
+    *,
+    position_id: str,
+    strategy_id: str,
+    instrument_id: str,
+    pnl_change: Decimal,
+    cumulative_pnl: Decimal | None,
+    funding_timestamp_ns: int,
+    observed_at_ns: int,
+) -> bool:
+    """Race-safely corroborate exact funding evidence with native PnL."""
+    try:
+        pnl = _exact_accounting_decimal(pnl_change)
+        cumulative = _exact_accounting_decimal(cumulative_pnl)
+        integer_values = (funding_timestamp_ns, observed_at_ns)
+        if (
+            connection is None
+            or getattr(connection, "closed", False)
+            or pnl is None
+            or any(isinstance(value, bool) or not isinstance(value, int)
+                   for value in integer_values)
+        ):
+            return False
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT public.record_strategy_funding_adjustment(
+                    %s,%s,%s,%s,%s,%s,%s
+                )
+                """,
+                (
+                    position_id, strategy_id, instrument_id, pnl, cumulative,
+                    funding_timestamp_ns, observed_at_ns,
+                ),
+            )
+            row = cur.fetchone()
+            if row is None or isinstance(row[0], bool) or int(row[0]) <= 0:
+                raise RuntimeError(
+                    "protected funding adjustment returned an unexpected row"
+                )
+        connection.commit()
+        return True
+    except Exception as exc:
+        try:
+            if connection is not None:
+                connection.rollback()
+        except Exception:
+            pass
+        log.warning(
+            "[PG] record_strategy_funding_adjustment(%s,%s): %s | "
+            "strategy_id=%s error_code=STRATEGY_FUNDING_ADJUSTMENT_FAIL "
+            "severity=WARNING",
+            position_id, funding_timestamp_ns, exc, strategy_id,
+        )
+        return False
 
 
 # SET clause for log_trade_close — shared across the three UPDATE match paths
@@ -914,6 +1122,14 @@ class PgTradeWriter:
                 " error_code=ORDER_EVENT_INSERT_FAIL severity=WARNING",
                 event_type, client_order_id, exc, self._strategy_id,
             )
+
+    def record_order_fill_evidence(self, **evidence) -> bool:
+        """Use this writer's existing connection for protected fill evidence."""
+        if not self.connected:
+            return False
+        return record_order_fill_evidence(
+            self._conn, strategy_id=self._strategy_id, **evidence
+        )
 
     # ── regime_log ────────────────────────────────────────────────────────────
 

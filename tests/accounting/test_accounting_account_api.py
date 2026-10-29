@@ -579,7 +579,13 @@ def test_capital_summary_uses_separate_legacy_and_accounting_pools(monkeypatch):
     accounting_pool = _RoutePool("accounting")
     monkeypatch.setattr(manager_module, "_pg_conn", legacy_pool)
     monkeypatch.setattr(manager_module, "_pg_accounting_conn", accounting_pool)
-    monkeypatch.setattr(settings, "get_settings", lambda: SimpleNamespace(accounting_mode="display"))
+    monkeypatch.setattr(
+        settings,
+        "get_settings",
+        lambda: SimpleNamespace(
+            accounting_mode="display", strategy_accounting_mode="shadow"
+        ),
+    )
     observed = []
 
     def read_accounting(cur, **_kwargs):
@@ -595,8 +601,14 @@ def test_capital_summary_uses_separate_legacy_and_accounting_pools(monkeypatch):
 
     assert code == 200
     assert observed == ["accounting"]
-    assert any("FROM strategies" in sql for sql in legacy_pool.calls)
-    assert accounting_pool.calls == []
+    assert any(
+        "strategy_capital_pnl_summary" in sql and ",false)" in sql
+        for sql in legacy_pool.calls
+    )
+    assert any(
+        "strategy_capital_pnl_summary" in sql and ",true)" in sql
+        for sql in accounting_pool.calls
+    )
     assert body["legacy_diagnostics"]["summary"]["allocated_capital"] == 0.0
 
 
