@@ -129,6 +129,9 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "phase3-attribution (Task 3.3 collected)" in result.stdout
     assert "phase3-wallet (Task 3.4 collected)" in result.stdout
     assert "phase3-ui (Task 3.4 collected)" in result.stdout
+    assert "npm --prefix nui/manager/static/v3 run build" in result.stdout
+    assert "tests/test_frontend_build.py" in result.stdout
+    assert "tests/test_sdk_settings.py" in result.stdout
     assert (
         "phase3-core (Task 3.1 collected; runner build: "
         "NT_CORE_BUILD_MODE=release-wheel)" in result.stdout

@@ -138,6 +138,11 @@ PHASE3_UI_TESTS=(
   tests/ui/accounting_strategy_wallets_manager.spec.js
 )
 
+PHASE3_UI_CONTRACT_TESTS=(
+  tests/test_frontend_build.py
+  tests/test_sdk_settings.py
+)
+
 PHASE3_CHECKPOINT_ABSENT=(
   tests/accounting/test_reset_allocations_atomic.py
   tests/accounting/test_fleet_allocation_config.py
@@ -238,6 +243,9 @@ list_phase3() {
   print_phase3_planned_section phase3-strategies-later "${PHASE3_STRATEGIES_PLANNED[@]}"
   echo "phase3-ui (Task 3.4 collected)"
   printf '  path: %s\n' "${PHASE3_UI_TESTS[@]}"
+  printf '  path: %s\n' "${PHASE3_UI_CONTRACT_TESTS[@]}"
+  print_command npm --prefix nui/manager/static/v3 run build
+  print_command python3 -m pytest -q "${PHASE3_UI_CONTRACT_TESTS[@]}"
   print_command npx playwright test --config tests/ui/playwright.config.js \
     "${PHASE3_UI_TESTS[@]}"
   echo "phase3-later-task-checkpoint"
@@ -525,6 +533,12 @@ if [[ "$PHASE" == "phase3" ]]; then
 
   run_child phase3-wallet \
     python3 -m pytest -q "${PHASE3_WALLET_TESTS[@]}"
+
+  run_child phase3-ui-build \
+    npm --prefix nui/manager/static/v3 run build
+
+  run_child phase3-ui-contract \
+    python3 -m pytest -q "${PHASE3_UI_CONTRACT_TESTS[@]}"
 
   run_child phase3-ui \
     npx playwright test --config tests/ui/playwright.config.js \
