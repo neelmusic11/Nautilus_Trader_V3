@@ -357,3 +357,57 @@ The implementing session must leave a concise report containing:
 8. operator-only canary/deployment steps still pending.
 
 Do not claim Phase 1 deployed, soaked, or production-approved merely because its code and local tests are complete.
+
+---
+
+## 8. Superseding Phase 3 Handoff — 2026-10-29
+
+This section supersedes the next-session boundary in this document for current work. Sections 1–7 remain historical Phase 1 execution guidance. A later operator instruction authorized a limited demo-runtime rollout after Phase 3 development; it did not authorize an accounting reset, signed-read restart, strategy display, soak waiver, or Phase 4 enforcement.
+
+### Current source authority
+
+| Repository | Worktree and branch | Base | Review-checkpoint head |
+|---|---|---|---|
+| NT-V3 | `/home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase3`, `codex/binance-accounting-phase3` | `9d123768111c7e866d8ceaece5cafc9eb0d3b51a` | `8888e595589339f49f5d7435b31ef87e0a489e59` |
+| Nautilus_Strategies | `/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase3`, `codex/binance-accounting-phase3` | `b3a17e754454557e6ffde727eb707569f4c59927` | `7de4d936a85420d04078cd6f6c29b3fb52da3048` |
+
+Both source branches were pushed. The active runtime integration commit is NT-V3 `679d66614dc5a5475cbefa29fcedd4f892f5f3a3`; the Strategies source checkout resolves to `7de4d936a85420d04078cd6f6c29b3fb52da3048`.
+
+### Phase 3 checkpoint result
+
+Tasks 3.1–3.5 are implemented and reviewed:
+
+1. revision 014 adds allocation/lot state, exact order evidence, exact-side/wildcard claim compatibility, grants, and core claim/parser support;
+2. one typed capital policy and the six approved entry paths record fail-open shadow intents and compare the frozen allocation basis without changing submitted quantity;
+3. exact fill/fee/realized/Spot-lot/funding evidence produces append-only zero-net reclassification while external or unprovable economics remain HOUSE;
+4. the same-named wallet projection feeds the existing report, profit, NUI, and Telegram surfaces with fail-closed pool/epoch/display coverage;
+5. future reset preview/execute binds versioned allocations and atomically creates strategy/HOUSE openings with rollback at every insertion boundary.
+
+The Phase 3 migration is `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. Production 013 was already occupied and was not rewritten. Future Phase 4 reservations must use revision 015.
+
+The complete Phase 3 lane passed 734 tests with one expected skip at NT-V3 `2cdab790` and Strategies `7de4d936`. The exact release-wheel, runner-image, migration, UI screenshot, ordered commit, reuse, and test evidence is recorded in [the phased plan execution record](2026-10-25-binance-pnl-rolling-wallet-phased-implementation.md#10-phase-3-implementation-and-limited-runtime-rollout-record--2026-10-29).
+
+### Verified limited deployment state
+
+- Pre-change backup: `/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration/backups/nt_trading_2026-10-29T02-31-13Z.sql.gz`, 187 MiB, gzip verified, SHA-256 `2cd8128c60a0c627d3115e446dc0ec91ef6c8b6884058bf945ba14bc344acc3d`.
+- Database head: 014. Phase 3 allocation/lot/`ENTRY_INTENT`/reclassification row counts: `0/0/0/0`. Epoch state: `RECONSTRUCTING`; `baseline_wallet` remains `NULL`.
+- Manager: healthy on image `sha256:a0ab4e818341f21ccc22c877137eea0364bb5b87cda0ed3ea675f6a61920eda3`.
+- Telegram relay: healthy on image `sha256:904caf1bae6e76aa4cc037359b83eecbe0f630f049317aaf195b30700f5f3504`.
+- Manager API smoke: 8/8 passed.
+- Phase 3 coordinator image `sha256:06f0bf8f74ab6dd9fb4964713a695c98f3503f5d3830a69282930daff76d298f` is staged, not deployed; the older coordinator remains active.
+- Runners were not recreated. Existing S8 remains unhealthy. The source checkout alone is not proof that runner-loaded Phase 3 code is active.
+- Modes remain Binance `demo`, `ACCOUNTING_MODE=observe`, `ACCOUNTING_LEDGER_MODE=shadow`, and `STRATEGY_ACCOUNTING_MODE=off`.
+
+No signed Binance read, reset, allocation activation, position/order change, submitted-size change, display activation, reservation, or Phase 4 enforcement was performed.
+
+### Next authorized checkpoint
+
+Do not begin Phase 4 or claim Phase 3 release completion. The next work requires explicit operator authorization and all of the following:
+
+1. allocation percentages for Futures S3/S4/S5/S6/S8 and Spot S11, with each pool total `<=100%` and the remainder in `HOUSE/RESERVE`;
+2. coordinator/runner restart authorization covering signed read-only behavior and order-lifecycle risk;
+3. at least 24 hours plus one funding event of shadow evidence;
+4. a flat/orderless signed reset yielding an `ACTIVE`, reconciled epoch;
+5. exact conservation and rebuild parity;
+6. no unresolved same-side collision and no material `HOUSE/UNATTRIBUTED` balance;
+7. a separate Phase 4 plan/review/deployment authorization.
