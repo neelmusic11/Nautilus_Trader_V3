@@ -155,8 +155,60 @@ PHASE3_CHECKPOINT_EXISTING_SHA256=()
 
 PHASE3_STRATEGIES_CHECKPOINT_ABSENT=()
 
+PHASE4_SETTINGS_TESTS=(
+  tests/test_sdk_settings.py
+  tests/accounting/test_release_lane.py
+)
+
+PHASE4_STRATEGIES_TESTS=(
+  tests/test_strategy_accounting_runner.py
+  tests/test_strategy_capital_config.py
+)
+
+PHASE4_CHECKPOINT_ABSENT=(
+  alembic/versions/016_fixed_capital_reservations.py
+  tests/accounting/test_016_fixed_capital_reservations.py
+  tests/accounting/test_capital_transfers_atomic.py
+  tests/accounting/test_reservation_concurrency_pg.py
+)
+
+PHASE4_CHECKPOINT_EXISTING_SHA256=(
+  "scripts/role-separation-grants.sql=46238c70f037e6c61e5a407f0bec5af3161930ed8e63a703d810a10630ae8ea0"
+  "tests/test_p1_05_role_separation_grants.py=61e3a54d6f8cf03be31b6c8afe7defd9c0c04ef8fbf95661e0e5d7a1c000be0d"
+  "nui/sdk/client.py=0448c869bbd82da7cb4d0ac637977cfe37dfa48a23a528347740ce2368178d13"
+  "nautilus_core/nautilus_trader/adapters/binance/config.py=247de174ffb39857df9d7f8761cb3a70080d6e8bbf66ca29a29d85cdfd80f95f"
+  "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=55d60c3831a28a0bf6db58533c2355cf4de9618e3a033ac8f123c3fc37499c4b"
+  "nui/manager/accounting_admin.py=7b40f822689ce1b68d6d5e138212c6410535ed01808e0949c7d49c2e95c8d177"
+  "nui/manager/routers/accounting.py=76fe0bbd53e3097eb8d9d24e193418b7d3bafd3de5c761fb7083edf3cbc5c8fb"
+  "nui/manager/routers/reports.py=4a5d73fc9701ece9f92a411e5b4995b45522f8b08f9bf667c9acf58b1b97376e"
+  "nui/manager/static/v3/data/nt_data.js=beff63bd783bdd08547fd940b1be8b839a912ce63178e7d53d010dc3769df7f0"
+  "nui/manager/static/v3/components/v3_app.jsx=d8f037e8fc5f59e07ab54c3446c86f8bbacc0257b699b482c6db38f768b79a84"
+  "nui/manager/static/v3/dist/v3_app.js=a80a863db94b4a0fb7d8d4524024d68b2c79fe3f050b7f4069fa2de05cf6f8a2"
+  "nui/manager/static/v3/dist/v3_ext.js=297f27c0ea93a8edc4d6fdc8030ebd755ef33ceca29b8861842be69076de5615"
+  "tests/test_frontend_build.py=5f730f97a2ac6d2580a2eb40447c76478dfad67c23654308578716fbe2226de7"
+  "tests/test_capital_summary_core_projection.py=a86c4134a9131c4e0257fc991762781506abc06902bcb933e656194a57afce24"
+  "tests/ui/manager_db_fixture_server.py=03ac0bcfc31e971f173f363902674fc850dbff4664d2483a4a06667a6b5a5f1c"
+  "ops/telegram-relay/queries.py=537ccb8df03bdab17ab32dbb2c80f819e96fdb1dad9add293d87c3423cac7eb7"
+  "ops/telegram-relay/formatter.py=a1671ef4ac8c221f742ef8876df12658bfb02d2a9dda68d1f468bd1d80e62673"
+)
+
+PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256=(
+  "strategies/shared/strategy_capital.py=d02e0c3fff351c4e8410e4e9a8d63a29f33634b50a43d1e769aa5d0cd687a16e"
+  "strategies/shared/futures_risk.py=f332f776dd5c625e7b23627068653be17428c9504db49248d855be904b13d13a"
+  "strategies/shared/order_sizing.py=bb999e7037c4053d614bf33d577ddc368a6cbd4cd646b34ec6b43113223a0c02"
+  "strategies/run.py=4c9bd21b123739d7f0515e1347662240c43bc7ffeffdd230f192328322e838f5"
+)
+
+PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
+  at-v11-ho.yml
+  s3-machete-v8b.yml
+  s4-ralli-v1.yml
+  s5-elliot-v5ho-30m.yml
+  s8-elliotv5ho-5m.yml
+)
+
 usage() {
-  echo "usage: $0 [--list|--check-planned] phase1|phase2|phase3" >&2
+  echo "usage: $0 [--list|--check-planned] phase1|phase2|phase3|phase4" >&2
 }
 
 print_command() {
@@ -275,6 +327,44 @@ list_phase3() {
     tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import
 }
 
+list_phase4() {
+  echo "phase4-settings (Task 4.1 collected; CAPITAL_RESERVATION_MODE default off)"
+  printf '  path: %s\n' nui/sdk/settings.py "${PHASE4_SETTINGS_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_SETTINGS_TESTS[@]}"
+  echo "phase4-compose (Task 4.1 tracked evidence only: base services + tracked S11/template)"
+  printf '  path: %s\n' docker-compose.yml scripts/preflight.sh \
+    strategies.d/ns4dca-ctl.yml strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example
+  print_command docker compose config
+  echo "phase4-compose-tracked-s11 (Task 4.1 tracked evidence only)"
+  print_command env STRATEGIES_DIR='${STRATEGIES_REPO}' docker compose \
+    -f docker-compose.yml -f strategies.d/ns4dca-ctl.yml config
+  echo "phase4-compose-runner-template (Task 4.1 tracked evidence only)"
+  print_command env STRATEGIES_DIR='${STRATEGIES_REPO}' docker compose \
+    -f docker-compose.yml -f strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example config
+  echo "  fleet propagation is Task 4.7 deployment work"
+  local operator_overlay
+  for operator_overlay in "${PHASE4_OPERATOR_OVERLAY_CHECKPOINTS[@]}"; do
+    printf '  operator overlay checkpoint: %s\n' "$operator_overlay"
+  done
+  echo "phase4-strategies (Task 4.1 collected; STRATEGIES_REPO required)"
+  printf '  path: Nautilus_Strategies/%s\n' "${PHASE4_STRATEGIES_TESTS[@]}"
+  print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
+    "${PHASE4_STRATEGIES_TESTS[@]}"
+  echo "phase4-reuse-do-not-create (Task 4.1 collected)"
+  print_command python3 -m pytest -q \
+    tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
+  echo "phase4-later-task-checkpoint (Task 4.2+ checkpoint; not collected)"
+  printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
+  local checkpoint
+  for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
+    printf '  existing path: %s\n' "${checkpoint%%=*}"
+  done
+  for checkpoint in "${PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256[@]}"; do
+    printf '  existing path: Nautilus_Strategies/%s\n' "${checkpoint%%=*}"
+  done
+  print_command bash scripts/test-accounting-release.sh --check-planned phase4
+}
+
 check_phase3_planned_artifacts() {
   local materialized=()
   local changed=()
@@ -321,6 +411,60 @@ check_phase3_planned_artifacts() {
   return 5
 }
 
+check_phase4_planned_artifacts() {
+  local materialized=()
+  local changed=()
+  local checkpoint relative expected actual digest_output
+  local strategies_status
+  if [[ -z "${STRATEGIES_REPO:-}" ]]; then
+    echo "STRATEGIES_REPO is required for the Phase 4 checkpoint" >&2
+    return 3
+  fi
+  if ! git -C "$STRATEGIES_REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "STRATEGIES_REPO is not a readable git checkout: $STRATEGIES_REPO" >&2
+    return 3
+  fi
+  if ! strategies_status="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
+    echo "Unable to verify Strategies checkout status for Phase 4: $STRATEGIES_REPO" >&2
+    return 3
+  fi
+  if [[ -n "$strategies_status" ]]; then
+    echo "Strategies checkout must be clean for the Phase 4 checkpoint: $STRATEGIES_REPO" >&2
+    return 3
+  fi
+  for relative in "${PHASE4_CHECKPOINT_ABSENT[@]}"; do
+    [[ -e "$ROOT_DIR/$relative" ]] && materialized+=("$relative")
+  done
+  for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      changed+=("$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && changed+=("$relative")
+  done
+  for checkpoint in "${PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$STRATEGIES_REPO/$relative" ]]; then
+      changed+=("Nautilus_Strategies/$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$STRATEGIES_REPO/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && changed+=("Nautilus_Strategies/$relative")
+  done
+  if [[ ${#materialized[@]} -eq 0 && ${#changed[@]} -eq 0 ]]; then
+    return 0
+  fi
+  echo "Phase 4 Task 4.2+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
+  printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
+  return 5
+}
+
 LIST_ONLY=0
 CHECK_PLANNED_ONLY=0
 if [[ "${1:-}" == "--list" ]]; then
@@ -337,18 +481,21 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 case "$PHASE" in
-  phase1|phase2|phase3) ;;
+  phase1|phase2|phase3|phase4) ;;
   *)
     echo "unknown accounting release phase: $PHASE" >&2
     exit 2
     ;;
 esac
 if [[ "$CHECK_PLANNED_ONLY" -eq 1 ]]; then
-  if [[ "$PHASE" != "phase3" ]]; then
-    echo "planned-artifact checkpoint is only defined for phase3" >&2
-    exit 2
-  fi
-  check_phase3_planned_artifacts
+  case "$PHASE" in
+    phase3) check_phase3_planned_artifacts ;;
+    phase4) check_phase4_planned_artifacts ;;
+    *)
+      echo "planned-artifact checkpoint is only defined for phase3 or phase4" >&2
+      exit 2
+      ;;
+  esac
   exit $?
 fi
 if [[ "$LIST_ONLY" -eq 1 ]]; then
@@ -356,14 +503,19 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then
     phase1) list_phase1 ;;
     phase2) list_phase2 ;;
     phase3) list_phase3 ;;
+    phase4) list_phase4 ;;
   esac
   exit 0
 fi
 
-if [[ "$PHASE" == "phase3" ]]; then
-  check_phase3_planned_artifacts
+if [[ "$PHASE" == "phase3" || "$PHASE" == "phase4" ]]; then
+  if [[ "$PHASE" == "phase3" ]]; then
+    check_phase3_planned_artifacts
+  else
+    check_phase4_planned_artifacts
+  fi
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
-    echo "STRATEGIES_REPO is required for phase3" >&2
+    echo "STRATEGIES_REPO is required for $PHASE" >&2
     exit 3
   fi
 fi
@@ -387,7 +539,7 @@ if [[ -n "${STRATEGIES_REPO:-}" ]]; then
     echo "STRATEGIES_COMMIT $STRATEGIES_COMMIT does not match checkout HEAD $STRATEGIES_REFERENCE_SHA" >&2
     exit 3
   fi
-  if [[ "$PHASE" == "phase3" ]]; then
+  if [[ "$PHASE" == "phase3" || "$PHASE" == "phase4" ]]; then
     STRATEGIES_INITIAL_STATUS=""
     if STRATEGIES_INITIAL_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"; then
       STRATEGIES_INITIAL_STATUS_CODE=0
@@ -395,11 +547,11 @@ if [[ -n "${STRATEGIES_REPO:-}" ]]; then
       STRATEGIES_INITIAL_STATUS_CODE=$?
     fi
     if [[ "$STRATEGIES_INITIAL_STATUS_CODE" -ne 0 ]]; then
-      echo "Unable to verify Strategies checkout status for phase3: $STRATEGIES_REPO" >&2
+      echo "Unable to verify Strategies checkout status for $PHASE: $STRATEGIES_REPO" >&2
       exit 3
     fi
     if [[ -n "$STRATEGIES_INITIAL_STATUS" ]]; then
-      echo "Strategies checkout must be clean for phase3: $STRATEGIES_REPO" >&2
+      echo "Strategies checkout must be clean for $PHASE: $STRATEGIES_REPO" >&2
       exit 3
     fi
   fi
@@ -420,20 +572,25 @@ mkdir -p "$EVIDENCE_DIR"
   fi
   echo "- UTC run time: \`$RUN_UTC\`"
   echo "- Exact command: \`$ACTUAL_COMMAND\`"
-  if [[ "$PHASE" == "phase2" || "$PHASE" == "phase3" ]]; then
+  if [[ "$PHASE" == "phase2" || "$PHASE" == "phase3" || "$PHASE" == "phase4" ]]; then
     if [[ "$PHASE" == "phase2" ]]; then
       echo "- Runner build mode: \`not-participating\`"
       echo "- Init schema count: \`57 (verified; no deselection)\`"
       echo "- Demo accounting reset: \`NOT EXERCISED (authorization-gated)\`"
       echo "- Operator canary: \`NOT EXERCISED (authorization-gated)\`"
       echo "- Soak: \`NOT EXERCISED (out of scope)\`"
-    else
+    elif [[ "$PHASE" == "phase3" ]]; then
       echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
       echo "- Phase 3 Task 3.1 schema/core: \`COLLECTED\`"
       echo "- Phase 3 Task 3.2 client/SDK and strategy entry paths: \`COLLECTED\` (\`tests/accounting/test_strategy_accounting_client.py\`; \`Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py\`)"
       echo "- Phase 3 Task 3.3 fill/fee/funding attribution: \`COLLECTED\` (\`tests/accounting/test_fill_attribution.py\`; \`Nautilus_Strategies/tests/test_phase3_fill_funding_evidence.py\`)"
       echo "- Phase 3 Task 3.4 strategy wallets/UI: \`COLLECTED\` (\`tests/accounting/test_strategy_wallet_api.py\`; \`tests/ui/accounting_strategy_wallets_manager.spec.js\`)"
       echo "- Phase 3 Task 3.5 reset allocations: \`COLLECTED\` (\`tests/accounting/test_accounting_reset_api.py\`; \`tests/accounting/test_reset_allocations_atomic.py\`)"
+      echo "- Phase 4 prerequisite NUI PnL repair: \`COLLECTED\` (\`alembic/versions/015_fix_nui_pnl_misattribution.py\`; \`tests/accounting/test_015_nui_pnl_misattribution.py\`)"
+    else
+      echo "- Runner build mode: \`not-participating\`"
+      echo "- Phase 4 Task 4.1 immutable reservation lane: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.2+: \`CHECKPOINT ONLY (not collected)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -504,6 +661,63 @@ run_child() {
   fi
   "$@"
 }
+
+if [[ "$PHASE" == "phase4" ]]; then
+  run_child phase4-settings \
+    python3 -m pytest -q "${PHASE4_SETTINGS_TESTS[@]}"
+
+  run_child phase4-compose docker compose config
+
+  run_child phase4-compose-tracked-s11 \
+    env STRATEGIES_DIR="$STRATEGIES_REPO" docker compose \
+      -f docker-compose.yml -f strategies.d/ns4dca-ctl.yml config
+
+  run_child phase4-compose-runner-template \
+    env STRATEGIES_DIR="$STRATEGIES_REPO" docker compose \
+      -f docker-compose.yml -f strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example config
+
+  run_child phase4-reuse-do-not-create \
+    python3 -m pytest -q \
+      tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
+
+  if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+    STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
+    exit 4
+  fi
+  if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+    STRATEGY_SECTION_RESULT="UNSTABLE (HEAD changed before tests)"
+    exit 4
+  fi
+  STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
+  if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
+    STRATEGY_SECTION_RESULT="DIRTY (checkout dirty before tests)"
+    exit 4
+  fi
+  pushd "$STRATEGIES_REPO" >/dev/null
+  STRATEGY_SECTION_RESULT="STARTED (Phase 4 Task 4.1 immutable reservation lane)"
+  if run_child phase4-strategies \
+    env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
+      "${PHASE4_STRATEGIES_TESTS[@]}"; then
+    STRATEGY_TEST_STATUS=0
+  else
+    STRATEGY_TEST_STATUS=$?
+  fi
+  popd >/dev/null
+  STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"
+  STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
+  if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]] \
+     || [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
+    STRATEGY_SECTION_RESULT="UNSTABLE (checkout changed during Phase 4 tests)"
+    exit 4
+  fi
+  STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
+  if [[ "$STRATEGY_TEST_STATUS" -ne 0 ]]; then
+    STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
+    exit "$STRATEGY_TEST_STATUS"
+  fi
+  STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.1; clean stable checkout)"
+  exit 0
+fi
 
 if [[ "$PHASE" == "phase3" ]]; then
   run_child phase3-settings-reuse-contract \

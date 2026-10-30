@@ -58,6 +58,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelna
 
 API_VER = "1.0"
 
+# Validate immutable rollout configuration before importing auth, whose module
+# initialization reads dashboard credential files.  get_settings() is cached,
+# so all later consumers share this exact boot snapshot.
+from nui.sdk.settings import get_settings
+_SETTINGS = get_settings()
+
 
 # Symbol normalization extracted to nui/manager/symbol_utils.py.
 try:

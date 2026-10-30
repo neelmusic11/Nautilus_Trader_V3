@@ -40,6 +40,7 @@ import formatter
 
 # ── Local imports ─────────────────────────────────────────────────────────────
 import sender
+from nui.sdk.settings import get_settings
 from bot_handler import BotHandler
 from chat_id_store import ChatIdStore
 from daily_summary import run_daily_summary_task
@@ -88,6 +89,9 @@ class Relay:
     """
 
     def __init__(self) -> None:
+        # Fail invalid immutable rollout configuration before credentials or
+        # database capability paths are read.
+        self._settings = get_settings()
         self._token    = _read_secret("TELEGRAM_BOT_TOKEN",  "TELEGRAM_BOT_TOKEN_FILE")
         # AUD-025: canonical DSN resolver. Returns "" on miss (graceful-degrade
         # preserved — relay run() at :379-385 skips pg_subscriber on empty DSN).

@@ -14,8 +14,9 @@ warn() { echo -e "${YEL}[warn]${RST} $*"; WARN=$((WARN+1)); }
 fail() { echo -e "${RED}[FAIL]${RST} $*"; FAIL=$((FAIL+1)); }
 
 validate_strategy_accounting_runner_envs() {
-  local expected_mode=$1
-  shift
+  local expected_accounting_mode=$1
+  local expected_reservation_mode=$2
+  shift 2
   "$@" config --format json | python3 -c '
 # BEGIN_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
 import json
@@ -35,7 +36,14 @@ def as_mapping(value):
     return {}
 
 
-expected = sys.argv[1]
+expected_accounting = sys.argv[1]
+expected_reservation = sys.argv[2]
+if expected_accounting not in {"off", "shadow", "display"}:
+    print("STRATEGY_ACCOUNTING_MODE expectation is invalid", file=sys.stderr)
+    raise SystemExit(1)
+if expected_reservation not in {"off", "observe", "enforce"}:
+    print("CAPITAL_RESERVATION_MODE expectation is invalid", file=sys.stderr)
+    raise SystemExit(1)
 try:
     model = json.load(sys.stdin)
 except json.JSONDecodeError:
@@ -54,19 +62,25 @@ if not runner_services:
 
 invalid = []
 for name, environment in runner_services:
-    actual = environment.get("STRATEGY_ACCOUNTING_MODE")
-    if actual != expected:
+    actual_accounting = environment.get("STRATEGY_ACCOUNTING_MODE")
+    actual_reservation = environment.get("CAPITAL_RESERVATION_MODE")
+    if (
+        actual_accounting not in {"off", "shadow", "display"}
+        or actual_reservation not in {"off", "observe", "enforce"}
+        or actual_accounting != expected_accounting
+        or actual_reservation != expected_reservation
+    ):
         invalid.append(name)
 
 if invalid:
     print(
-        "rendered runner service has missing/incorrect STRATEGY_ACCOUNTING_MODE: "
+        "rendered runner service has missing/empty/invalid STRATEGY_ACCOUNTING_MODE or CAPITAL_RESERVATION_MODE: "
         + ", ".join(sorted(invalid)),
         file=sys.stderr,
     )
     raise SystemExit(1)
 # END_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
-' "$expected_mode"
+' "$expected_accounting_mode" "$expected_reservation_mode"
 }
 
 echo -e "${BLU}NT-V3 preflight${RST}"
@@ -131,6 +145,7 @@ SECRETS=(
 )
 ACCOUNTING_MODE="${ACCOUNTING_MODE:-off}"
 STRATEGY_ACCOUNTING_MODE="${STRATEGY_ACCOUNTING_MODE-off}"
+CAPITAL_RESERVATION_MODE="${CAPITAL_RESERVATION_MODE-off}"
 if [[ -z "${RISK_TIMEZONE:-}" ]]; then
   fail "RISK_TIMEZONE is required; rerun ./scripts/init-secrets.sh"
 elif ! python3 - "${RISK_TIMEZONE}" <<'PY'
@@ -157,6 +172,10 @@ esac
 case "$STRATEGY_ACCOUNTING_MODE" in
   off|shadow|display) ;;
   *) fail "STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} is invalid (expected off|shadow|display)" ;;
+esac
+case "$CAPITAL_RESERVATION_MODE" in
+  off|observe|enforce) ;;
+  *) fail "CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE} is invalid (expected off|observe|enforce)" ;;
 esac
 if [[ "$ACCOUNTING_MODE" != "off" ]]; then
   SECRETS+=(accounting_dsn accounting_manager_dsn "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_key" "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_secret")
@@ -192,10 +211,11 @@ if [[ "$overlay_count" -eq 0 ]]; then
 else
   chk "$overlay_count strategy overlay(s) found in strategies.d/"
   if validate_strategy_accounting_runner_envs \
-    "$STRATEGY_ACCOUNTING_MODE" docker compose "${RUNNER_COMPOSE_ARGS[@]}"; then
-    chk "rendered runner environments set STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE}"
+    "$STRATEGY_ACCOUNTING_MODE" "$CAPITAL_RESERVATION_MODE" \
+    docker compose "${RUNNER_COMPOSE_ARGS[@]}"; then
+    chk "rendered runner environments set STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} and CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE}"
   else
-    fail "rendered runner environments must explicitly receive STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE}"
+    fail "rendered runner environments must explicitly receive STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} and CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE}"
   fi
   if [[ -z "${STRATEGIES_DIR:-}" ]]; then
     fail "STRATEGIES_DIR not set in .env — overlays will fail to mount strategy code. Set STRATEGIES_DIR=<absolute host path to your strategy code repo> in .env."

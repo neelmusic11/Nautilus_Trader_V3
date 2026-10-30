@@ -60,6 +60,7 @@ services:
       NAUTILUS_UI_STRATEGY_ID: "REPLACE_ME_strategy_id"    # stable, unique (quoted: avoids YAML type-coercion)
       STRATEGY_MODE:           ${BINANCE_MODE:-demo}
       STRATEGY_ACCOUNTING_MODE: ${STRATEGY_ACCOUNTING_MODE:-off}
+      CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE-off}
       POSTGRES_DSN_FILE:       /run/secrets/pg_dsn
       TRADING_OPS_DSN_FILE:    /run/secrets/trading_ops_dsn
       # Audited Binance Futures identity-repair executor only. Leave both

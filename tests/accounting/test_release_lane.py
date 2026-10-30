@@ -253,6 +253,181 @@ def test_phase4_lane_orders_current_revision_015_before_revision_016(
     )
 
 
+def test_phase4_plan_collects_task41_and_checkpoints_later_tasks(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for section in (
+        "phase4-settings",
+        "phase4-compose",
+        "phase4-compose-tracked-s11",
+        "phase4-compose-runner-template",
+        "phase4-strategies",
+        "phase4-reuse-do-not-create",
+        "phase4-later-task-checkpoint",
+    ):
+        assert section in result.stdout
+    for collected_path in (
+        "nui/sdk/settings.py",
+        "tests/test_sdk_settings.py",
+        "tests/accounting/test_release_lane.py",
+        "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
+        "Nautilus_Strategies/tests/test_strategy_capital_config.py",
+    ):
+        assert collected_path in result.stdout
+    for planned_path in (
+        "alembic/versions/016_fixed_capital_reservations.py",
+        "tests/accounting/test_016_fixed_capital_reservations.py",
+        "tests/accounting/test_capital_transfers_atomic.py",
+        "tests/accounting/test_reservation_concurrency_pg.py",
+    ):
+        assert planned_path in result.stdout
+    assert "Task 4.1 collected" in result.stdout
+    assert "Task 4.2+ checkpoint" in result.stdout
+    assert "CAPITAL_RESERVATION_MODE" in result.stdout
+    assert "tracked evidence only" in result.stdout
+    assert "strategies.d/ns4dca-ctl.yml config" in result.stdout
+    assert "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example config" in result.stdout
+    assert "fleet propagation is Task 4.7 deployment work" in result.stdout
+    for operator_overlay in (
+        "at-v11-ho.yml",
+        "s3-machete-v8b.yml",
+        "s4-ralli-v1.yml",
+        "s5-elliot-v5ho-30m.yml",
+        "s8-elliotv5ho-5m.yml",
+    ):
+        assert f"operator overlay checkpoint: {operator_overlay}" in result.stdout
+    assert "tests/migration" not in result.stdout
+
+
+def test_phase4_checkpoint_requires_explicit_strategies_checkout(
+    repo_root: Path,
+) -> None:
+    env = os.environ.copy()
+    env.pop("STRATEGIES_REPO", None)
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase4"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 3
+    assert "STRATEGIES_REPO is required" in result.stderr
+
+
+def test_phase4_checkpoint_rejects_dirty_strategies_checkout(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    (strategies_repo / "dirty.txt").write_text("not committed\n")
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase4"],
+        cwd=repo_root,
+        env={**os.environ, "STRATEGIES_REPO": str(strategies_repo)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 3
+    assert "Strategies checkout must be clean" in result.stderr
+
+
+def test_phase4_manifest_names_every_explicit_later_task_artifact(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    for relative in (
+        "scripts/role-separation-grants.sql",
+        "tests/test_p1_05_role_separation_grants.py",
+        "nui/sdk/client.py",
+        "nautilus_core/nautilus_trader/adapters/binance/config.py",
+        "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py",
+        "Nautilus_Strategies/strategies/shared/strategy_capital.py",
+        "Nautilus_Strategies/strategies/shared/futures_risk.py",
+        "Nautilus_Strategies/strategies/shared/order_sizing.py",
+        "Nautilus_Strategies/strategies/run.py",
+        "nui/manager/accounting_admin.py",
+        "nui/manager/routers/accounting.py",
+        "nui/manager/routers/reports.py",
+        "nui/manager/static/v3/data/nt_data.js",
+        "nui/manager/static/v3/components/v3_app.jsx",
+        "nui/manager/static/v3/dist/v3_app.js",
+        "nui/manager/static/v3/dist/v3_ext.js",
+        "tests/test_frontend_build.py",
+        "tests/test_capital_summary_core_projection.py",
+        "tests/ui/manager_db_fixture_server.py",
+        "ops/telegram-relay/queries.py",
+        "ops/telegram-relay/formatter.py",
+    ):
+        assert relative in result.stdout, relative
+
+
+def test_phase4_plan_defers_operator_overlay_mutation_to_deployment(
+    repo_root: Path,
+) -> None:
+    plan = (
+        repo_root
+        / "docs/superpowers/plans/2026-10-30-binance-pnl-phase4-execution.md"
+    ).read_text()
+    task41 = plan[plan.index("### Task 4.1"):plan.index("### Task 4.2")]
+    task47 = plan[plan.index("### Task 4.7"):plan.index("## Handoff after Phase 4")]
+    assert "tracked S11 overlay and runner template" in task41
+    assert "Do not claim all six operator-managed overlays" in task41
+    for overlay in (
+        "at-v11-ho.yml",
+        "s3-machete-v8b.yml",
+        "s4-ralli-v1.yml",
+        "s5-elliot-v5ho-30m.yml",
+        "s8-elliotv5ho-5m.yml",
+    ):
+        assert overlay in task47
+
+
+def test_phase4_checkpoint_rejects_materialized_later_artifact(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "scripts/test-accounting-release.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
+    planned = tmp_path / "alembic/versions/016_fixed_capital_reservations.py"
+    planned.parent.mkdir(parents=True)
+    planned.write_text("# intentionally materialized Phase 4 Task 4.2 artifact\n")
+
+    strategies_repo = tmp_path / "strategies"
+    _init_git_repo(strategies_repo)
+    result = subprocess.run(
+        ["bash", str(script), "--check-planned", "phase4"],
+        cwd=tmp_path,
+        env={**os.environ, "STRATEGIES_REPO": str(strategies_repo)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Phase 4 Task 4.2+ checkpoint is stale" in result.stderr
+    assert "alembic/versions/016_fixed_capital_reservations.py" in result.stderr
+
+
 def test_phase3_requires_strategies_checkout_before_running(
     repo_root: Path,
     tmp_path: Path,
@@ -408,9 +583,16 @@ def test_preflight_validates_resolved_runner_environment_not_raw_occurrences(
 ) -> None:
     validator = _preflight_compose_validator(repo_root)
 
-    def validate(payload: dict, expected: str = "off") -> subprocess.CompletedProcess:
+    def validate(
+        payload: dict,
+        expected_accounting: str = "off",
+        expected_reservation: str = "off",
+    ) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["python3", "-c", validator, expected],
+            [
+                "python3", "-c", validator,
+                expected_accounting, expected_reservation,
+            ],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -420,13 +602,43 @@ def test_preflight_validates_resolved_runner_environment_not_raw_occurrences(
     runner = {
         "image": "nt-v3-nautilus-runner:latest",
         "labels": {"nautilus.strategy_id": "S11"},
-        "environment": {"STRATEGY_ACCOUNTING_MODE": "off"},
+        "environment": {
+            "STRATEGY_ACCOUNTING_MODE": "off",
+            "CAPITAL_RESERVATION_MODE": "off",
+        },
     }
     assert validate({"services": {"s11": runner}}).returncode == 0
 
     for invalid_runner in (
         {**runner, "environment": {}},
-        {**runner, "environment": {"STRATEGY_ACCOUNTING_MODE": "shadow"}},
+        {
+            **runner,
+            "environment": {
+                "STRATEGY_ACCOUNTING_MODE": "shadow",
+                "CAPITAL_RESERVATION_MODE": "off",
+            },
+        },
+        {
+            **runner,
+            "environment": {
+                "STRATEGY_ACCOUNTING_MODE": "off",
+                "CAPITAL_RESERVATION_MODE": "observe",
+            },
+        },
+        {
+            **runner,
+            "environment": {
+                "STRATEGY_ACCOUNTING_MODE": "off",
+                "CAPITAL_RESERVATION_MODE": "",
+            },
+        },
+        {
+            **runner,
+            "environment": {
+                "STRATEGY_ACCOUNTING_MODE": "off",
+                "CAPITAL_RESERVATION_MODE": "invalid",
+            },
+        },
     ):
         payload = {
             "x-raw-extension": {"STRATEGY_ACCOUNTING_MODE": "off"},
@@ -440,6 +652,10 @@ def test_preflight_validates_resolved_runner_environment_not_raw_occurrences(
         result = validate(payload)
         assert result.returncode != 0
         assert "s11" in result.stderr
+
+    result = validate({"services": {"s11": runner}}, expected_reservation="")
+    assert result.returncode != 0
+    assert "CAPITAL_RESERVATION_MODE" in result.stderr
 
 
 def test_phase3_platform_and_runner_mode_wiring_defaults_off(repo_root: Path) -> None:
@@ -477,6 +693,91 @@ def test_phase3_platform_and_runner_mode_wiring_defaults_off(repo_root: Path) ->
     assert "docker compose" in preflight
     assert "config --format json" in preflight
     assert "grep -E" not in preflight
+
+
+def test_phase4_platform_and_tracked_runner_mode_wiring_preserves_explicit_empty(
+    repo_root: Path,
+) -> None:
+    compose = (repo_root / "docker-compose.yml").read_text()
+    for service in (
+        "manager",
+        "accounting-coordinator",
+        "spot-accounting-coordinator",
+        "telegram-relay",
+    ):
+        match = re.search(
+            rf"^  {re.escape(service)}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+            compose,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert match is not None, service
+        assert (
+            'CAPITAL_RESERVATION_MODE: "${CAPITAL_RESERVATION_MODE-off}"'
+            in match.group("body")
+        )
+        assert "${CAPITAL_RESERVATION_MODE:-off}" not in match.group("body")
+
+    for relative in (
+        "strategies.d/ns4dca-ctl.yml",
+        "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example",
+    ):
+        overlay = (repo_root / relative).read_text()
+        assert "CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE-off}" in overlay
+        assert "${CAPITAL_RESERVATION_MODE:-off}" not in overlay
+
+    preflight = (repo_root / "scripts/preflight.sh").read_text()
+    assert 'CAPITAL_RESERVATION_MODE="${CAPITAL_RESERVATION_MODE-off}"' in preflight
+    assert "off|observe|enforce" in preflight
+
+
+def test_phase4_invalid_mode_is_validated_before_manager_relay_and_coordinator_io(
+    repo_root: Path,
+) -> None:
+    manager = (repo_root / "nui/manager/manager.py").read_text()
+    assert manager.index("_SETTINGS = get_settings()") < manager.index(
+        "from .auth import"
+    )
+
+    relay = (repo_root / "ops/telegram-relay/relay.py").read_text()
+    relay_init = relay[relay.index("    def __init__(self) -> None:"):relay.index("    def _validate_token_on_startup")]
+    assert relay_init.index("get_settings()") < relay_init.index("_read_secret(")
+    assert relay_init.index("get_settings()") < relay_init.index("resolve_dsn_or_none(")
+
+    coordinator = (repo_root / "ops/accounting-coordinator/main.py").read_text()
+    run = coordinator[coordinator.index("def run() -> None:"):]
+    assert run.index("settings = get_settings()") < run.index("psycopg2.connect(")
+
+
+def test_phase4_reuses_existing_capabilities_without_parallel_owners(
+    repo_root: Path,
+) -> None:
+    semantic_audit = _boundary_auditor(repo_root, "audit_hard_do_not_create_registry")
+    assert semantic_audit(repo_root) == []
+    reuse_audit = _boundary_auditor(repo_root, "audit_accounting_reuse")
+    assert reuse_audit(repo_root) == []
+
+    source = "\n".join(
+        path.read_text(errors="replace")
+        for base in (repo_root / "nui", repo_root / "ops")
+        for path in base.rglob("*.py")
+    )
+    assert source.count('@router.get("/account-state")') == 1
+    assert source.count('@router.get("/reports/capital-summary")') == 1
+    assert source.count("window.NTStore = {") == 0  # JavaScript is checked below.
+
+    ui_source = "\n".join(
+        path.read_text(errors="replace")
+        for path in (repo_root / "nui/manager/static/v3").rglob("*")
+        if path.is_file() and path.suffix in {".js", ".jsx"}
+    )
+    assert ui_source.count("window.NTStore = {") == 1
+    assert ui_source.count("window.NTBus = {") == 1
+
+    canonical = (repo_root / "nui/sdk/venue_binance.py").read_text()
+    assert "def _make_signer(" in canonical
+    assert "def _credentials_and_signer(" in canonical
+    assert not (repo_root / "nui/sdk/capital_reservation_client.py").exists()
+    assert not (repo_root / "ops/accounting-coordinator/claim_registry.py").exists()
 
 
 def test_phase2_evidence_marks_authorization_gates_not_exercised(

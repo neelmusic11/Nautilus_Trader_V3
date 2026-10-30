@@ -153,6 +153,16 @@ class Settings(BaseModel):
             "Reads STRATEGY_ACCOUNTING_MODE and fails validation on any other value."
         ),
     )
+    capital_reservation_mode: Literal["off", "observe", "enforce"] = Field(
+        default="off",
+        description=(
+            "Phase-4 reservation rollout mode. 'off' is an exact no-op, "
+            "'observe' records future reservation decisions without enforcing "
+            "them, and 'enforce' enables the future submit-boundary fence. Reads "
+            "CAPITAL_RESERVATION_MODE; an explicitly empty or unknown value "
+            "fails validation."
+        ),
+    )
     risk_timezone: str = Field(
         default="UTC",
         description=(
@@ -305,6 +315,11 @@ class Settings(BaseModel):
             if "STRATEGY_ACCOUNTING_MODE" in os.environ
             else "off"
         )
+        capital_reservation_mode = (
+            os.environ["CAPITAL_RESERVATION_MODE"].strip().lower()
+            if "CAPITAL_RESERVATION_MODE" in os.environ
+            else "off"
+        )
         accounting_pool_kind = (
             os.environ.get("ACCOUNTING_POOL_KIND", "futures") or "futures"
         ).strip().lower()
@@ -328,6 +343,7 @@ class Settings(BaseModel):
             accounting_mode=accounting_mode,  # type: ignore[arg-type]
             accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
             strategy_accounting_mode=strategy_accounting_mode,  # type: ignore[arg-type]
+            capital_reservation_mode=capital_reservation_mode,  # type: ignore[arg-type]
             risk_timezone=(os.environ.get("RISK_TIMEZONE", "UTC") or "UTC").strip(),
             accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
             accounting_spot_markets=os.environ.get(

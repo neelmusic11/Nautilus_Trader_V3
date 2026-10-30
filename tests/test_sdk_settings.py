@@ -68,6 +68,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     for key in (
         "BINANCE_MODE", "STRATEGY_MODE", "ACCOUNTING_MODE",
         "ACCOUNTING_LEDGER_MODE", "STRATEGY_ACCOUNTING_MODE",
+        "CAPITAL_RESERVATION_MODE",
         "ACCOUNTING_POOL_KIND",
         "ACCOUNTING_SPOT_MARKETS", "INSTRUMENT_PROVIDER_URL",
         "INSTRUMENT_PROVIDER_CA_PATH", "INSTRUMENT_PROVIDER_CLIENT_CERT_PATH",
@@ -82,6 +83,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     assert s.accounting_mode == "off"
     assert s.accounting_ledger_mode == "shadow"
     assert s.strategy_accounting_mode == "off"
+    assert s.capital_reservation_mode == "off"
     assert s.accounting_pool_kind == "futures"
     assert s.instrument_provider_url == ""
     assert s.redis_mem_warn_bytes == 1536 * 1024 * 1024
@@ -188,6 +190,46 @@ def test_phase3_strategy_accounting_mode_rejects_unsupported_values(
     monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
     with pytest.raises(ValidationError):
         Settings.from_env()
+
+
+@pytest.mark.parametrize("mode", ["off", "observe", "enforce"])
+def test_phase4_capital_reservation_mode_accepts_only_supported_values(
+    monkeypatch,
+    mode: str,
+) -> None:
+    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", mode)
+    assert Settings.from_env().capital_reservation_mode == mode
+
+
+def test_phase4_capital_reservation_mode_defaults_off_and_is_immutable(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("CAPITAL_RESERVATION_MODE", raising=False)
+    settings = Settings.from_env()
+    assert settings.capital_reservation_mode == "off"
+    with pytest.raises(ValidationError):
+        settings.capital_reservation_mode = "observe"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("mode", ["", "shadow", "display", "active", "enabled"])
+def test_phase4_capital_reservation_mode_rejects_empty_and_unsupported_values(
+    monkeypatch,
+    mode: str,
+) -> None:
+    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", mode)
+    with pytest.raises(ValidationError):
+        Settings.from_env()
+
+
+def test_phase4_capital_reservation_mode_is_read_once_by_cached_settings(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", "observe")
+    first = get_settings()
+    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", "enforce")
+    second = get_settings()
+    assert first is second
+    assert second.capital_reservation_mode == "observe"
 
 
 def test_malformed_int_env_falls_back_with_warning(monkeypatch, caplog) -> None:
