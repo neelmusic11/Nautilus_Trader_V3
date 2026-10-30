@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError
+import copy
 from decimal import Decimal
 from urllib.error import HTTPError
 
@@ -102,6 +103,18 @@ def futures_account_payload() -> dict:
                 "updateTime": 1_772_000_000_123,
             },
         ],
+        "positions": [
+            {
+                "symbol": "BTCUSDT", "positionSide": "LONG",
+                "positionAmt": "0.125000000000000001",
+                "leverage": "10", "marginType": "isolated",
+            },
+            {
+                "symbol": "ETHUSDT", "positionSide": "SHORT",
+                "positionAmt": "0",
+                "leverage": "5", "marginType": "cross",
+            },
+        ],
     }
 
 
@@ -110,7 +123,7 @@ def _install_signed_responses(monkeypatch, responses):
 
     def fake_signed_get(base_url, api_key, sign, path, params, timeout):
         calls.append((base_url, api_key, path, params, timeout))
-        response = responses[path]
+        response = responses.get(path, [])
         if isinstance(response, BaseException):
             raise response
         return response
@@ -127,6 +140,13 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
         {
             "/fapi/v2/account": futures_account_payload,
             "/fapi/v1/positionSide/dual": {"dualSidePosition": False},
+            "/fapi/v1/openOrders": [{
+                "symbol": "BTCUSDT", "clientOrderId": "client-1",
+                "orderId": 7001, "side": "BUY", "positionSide": "LONG",
+                "status": "NEW", "origQty": "0.250000000000000001",
+                "executedQty": "0.125000000000000001",
+            }],
+            "/fapi/v1/openAlgoOrders": [],
         },
     )
     monkeypatch.setattr(venue_binance.time, "time", lambda: 1_772_000_001.987)
@@ -152,6 +172,30 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
     assert observation.position_mode == "one_way"
     assert observation.single_asset_eligible is True
     assert observation.source_event_time_ms == 1_772_000_000_123
+    assert [
+        (
+            row.symbol, row.client_order_id, row.venue_order_id, row.side,
+            row.position_side, row.status, row.original_quantity,
+            row.executed_quantity,
+        )
+        for row in observation.open_orders
+    ] == [(
+        "BTCUSDT", "client-1", "7001", "BUY", "LONG", "NEW",
+        Decimal("0.250000000000000001"), Decimal("0.125000000000000001"),
+    )]
+    assert [
+        (
+            row.symbol, row.position_side, row.quantity,
+            row.leverage, row.margin_mode,
+        )
+        for row in observation.positions
+    ] == [
+        (
+            "BTCUSDT", "LONG", Decimal("0.125000000000000001"),
+            Decimal("10"), "ISOLATED",
+        ),
+        ("ETHUSDT", "SHORT", Decimal("0"), Decimal("5"), "CROSS"),
+    ]
     assert "USDT assets[].updateTime" in (observation.__class__.__doc__ or "")
     assert observation.fetched_at_ms == 1_772_000_001_987
     assert len(observation.raw_payload_hash) == 64
@@ -165,12 +209,99 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
         )
     )
     assert [call[2] for call in calls] == [
+        "/fapi/v1/openOrders",
+        "/fapi/v1/openAlgoOrders",
         "/fapi/v2/account",
         "/fapi/v1/positionSide/dual",
     ]
     assert all(call[3] == {} for call in calls)
     with pytest.raises(FrozenInstanceError):
         observation.wallet_balance = Decimal("0")
+
+
+def test_futures_observation_reads_open_orders_before_authoritative_positions(
+    monkeypatch, futures_account_payload
+):
+    futures_account_payload["positions"][0]["positionAmt"] = "0"
+    calls = []
+
+    def racing_signed_get(_base, _key, _sign, path, _params, timeout):
+        calls.append(path)
+        if path == "/fapi/v1/openOrders":
+            futures_account_payload["positions"][0]["positionAmt"] = "1"
+            return []
+        if path == "/fapi/v1/openAlgoOrders":
+            return []
+        if path == "/fapi/v2/account":
+            return copy.deepcopy(futures_account_payload)
+        if path == "/fapi/v1/positionSide/dual":
+            return {"dualSidePosition": False}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(venue_binance, "_source_signed_get", racing_signed_get)
+    observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+
+    assert observation is not None
+    assert calls == [
+        "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders",
+        "/fapi/v2/account", "/fapi/v1/positionSide/dual",
+    ]
+    assert observation.positions[0].quantity == Decimal("1")
+
+
+def test_futures_observation_normalizes_close_position_algo_without_fake_qty(
+    monkeypatch, futures_account_payload
+):
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": [],
+            "/fapi/v1/openAlgoOrders": [{
+                "symbol": "BTCUSDT", "clientAlgoId": "close-long",
+                "algoId": 9001, "side": "SELL", "positionSide": "LONG",
+                "algoStatus": "NEW", "closePosition": True,
+                "algoType": "CONDITIONAL", "triggerPrice": "100000.1",
+            }],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        },
+    )
+
+    observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+
+    assert observation is not None
+    assert len(observation.open_orders) == 1
+    algo = observation.open_orders[0]
+    assert (
+        algo.client_order_id, algo.venue_order_id, algo.status,
+        algo.close_position, algo.original_quantity, algo.executed_quantity,
+    ) == ("close-long", "9001", "NEW", True, None, None)
+
+
+def test_futures_observation_rejects_quantityless_non_close_algo(
+    monkeypatch, futures_account_payload
+):
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": [],
+            "/fapi/v1/openAlgoOrders": [{
+                "symbol": "BTCUSDT", "clientAlgoId": "bad-algo",
+                "algoId": 9002, "side": "SELL", "positionSide": "LONG",
+                "algoStatus": "NEW", "closePosition": False,
+            }],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        },
+    )
+
+    assert venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    ) is None
 
 
 def test_futures_observation_reports_multi_asset_and_hedge_mode(
@@ -317,7 +448,14 @@ def test_spot_observation_keeps_usdt_cash_separate_from_raw_inventory(
     monkeypatch, spot_account_payload
 ):
     calls = _install_signed_responses(
-        monkeypatch, {"/api/v3/account": spot_account_payload}
+        monkeypatch, {
+            "/api/v3/account": spot_account_payload,
+            "/api/v3/openOrders": [{
+                "symbol": "BTCUSDT", "clientOrderId": "spot-client",
+                "orderId": 8001, "side": "SELL", "status": "NEW",
+                "origQty": "0.001", "executedQty": "0.0002",
+            }],
+        }
     )
     monkeypatch.setattr(venue_binance.time, "time", lambda: 1_772_100_001.001)
 
@@ -341,7 +479,19 @@ def test_spot_observation_keeps_usdt_cash_separate_from_raw_inventory(
         ("BTC", Decimal("0.001234567890123456"), Decimal("0.000000000000000001")),
         ("ETH", Decimal("0"), Decimal("0.00")),
     ]
-    assert calls[0][2:] == ("/api/v3/account", {}, 10.0)
+    assert [call[2] for call in calls] == [
+        "/api/v3/account", "/api/v3/openOrders",
+    ]
+    assert [
+        (
+            row.symbol, row.client_order_id, row.venue_order_id,
+            row.position_side, row.original_quantity, row.executed_quantity,
+        )
+        for row in observation.open_orders
+    ] == [(
+        "BTCUSDT", "spot-client", "8001", "BOTH",
+        Decimal("0.001"), Decimal("0.0002"),
+    )]
     with pytest.raises(FrozenInstanceError):
         observation.inventory[0].free = Decimal("0")
 

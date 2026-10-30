@@ -165,21 +165,20 @@ PHASE4_STRATEGIES_TESTS=(
   tests/test_strategy_capital_config.py
 )
 
-PHASE4_CHECKPOINT_ABSENT=(
-  alembic/versions/016_fixed_capital_reservations.py
+PHASE4_TASK42_TESTS=(
   tests/accounting/test_016_fixed_capital_reservations.py
   tests/accounting/test_capital_transfers_atomic.py
   tests/accounting/test_reservation_concurrency_pg.py
+  tests/accounting/test_capital_adjustment_api.py
+  tests/test_p1_05_role_separation_grants.py
 )
 
+PHASE4_CHECKPOINT_ABSENT=()
+
 PHASE4_CHECKPOINT_EXISTING_SHA256=(
-  "scripts/role-separation-grants.sql=46238c70f037e6c61e5a407f0bec5af3161930ed8e63a703d810a10630ae8ea0"
-  "tests/test_p1_05_role_separation_grants.py=61e3a54d6f8cf03be31b6c8afe7defd9c0c04ef8fbf95661e0e5d7a1c000be0d"
   "nui/sdk/client.py=0448c869bbd82da7cb4d0ac637977cfe37dfa48a23a528347740ce2368178d13"
   "nautilus_core/nautilus_trader/adapters/binance/config.py=247de174ffb39857df9d7f8761cb3a70080d6e8bbf66ca29a29d85cdfd80f95f"
   "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=55d60c3831a28a0bf6db58533c2355cf4de9618e3a033ac8f123c3fc37499c4b"
-  "nui/manager/accounting_admin.py=7b40f822689ce1b68d6d5e138212c6410535ed01808e0949c7d49c2e95c8d177"
-  "nui/manager/routers/accounting.py=76fe0bbd53e3097eb8d9d24e193418b7d3bafd3de5c761fb7083edf3cbc5c8fb"
   "nui/manager/routers/reports.py=4a5d73fc9701ece9f92a411e5b4995b45522f8b08f9bf667c9acf58b1b97376e"
   "nui/manager/static/v3/data/nt_data.js=beff63bd783bdd08547fd940b1be8b839a912ce63178e7d53d010dc3769df7f0"
   "nui/manager/static/v3/components/v3_app.jsx=d8f037e8fc5f59e07ab54c3446c86f8bbacc0257b699b482c6db38f768b79a84"
@@ -353,8 +352,16 @@ list_phase4() {
   echo "phase4-reuse-do-not-create (Task 4.1 collected)"
   print_command python3 -m pytest -q \
     tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
-  echo "phase4-later-task-checkpoint (Task 4.2+ checkpoint; not collected)"
-  printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
+  echo "phase4-fixed-capital-reservations (Task 4.2 collected)"
+  printf '  path: %s\n' alembic/versions/016_fixed_capital_reservations.py \
+    scripts/role-separation-grants.sql nui/manager/accounting_admin.py \
+    nui/manager/routers/accounting.py "${PHASE4_TASK42_TESTS[@]}"
+  echo "  revision: 016_fixed_capital_reservations; down_revision: 015_fix_nui_pnl_misattribution"
+  print_command python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
+  echo "phase4-later-task-checkpoint (Task 4.3+ checkpoint; not collected)"
+  if [[ ${#PHASE4_CHECKPOINT_ABSENT[@]} -gt 0 ]]; then
+    printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
+  fi
   local checkpoint
   for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
     printf '  existing path: %s\n' "${checkpoint%%=*}"
@@ -460,7 +467,7 @@ check_phase4_planned_artifacts() {
   if [[ ${#materialized[@]} -eq 0 && ${#changed[@]} -eq 0 ]]; then
     return 0
   fi
-  echo "Phase 4 Task 4.2+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
+  echo "Phase 4 Task 4.3+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
   printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
   return 5
 }
@@ -590,7 +597,8 @@ mkdir -p "$EVIDENCE_DIR"
     else
       echo "- Runner build mode: \`not-participating\`"
       echo "- Phase 4 Task 4.1 immutable reservation lane: \`COLLECTED\`"
-      echo "- Phase 4 Task 4.2+: \`CHECKPOINT ONLY (not collected)\`"
+      echo "- Phase 4 Task 4.2 fixed capital/reservations: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.3+: \`CHECKPOINT ONLY (not collected)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -679,6 +687,9 @@ if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-reuse-do-not-create \
     python3 -m pytest -q \
       tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
+
+  run_child phase4-fixed-capital-reservations \
+    python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
 
   if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
     STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"

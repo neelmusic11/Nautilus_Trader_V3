@@ -46,6 +46,75 @@ def test_strategy_accounting_topups_preserve_claim_read_and_revoke_financial_dml
     assert "grant insert, update on strategy_inventory_lots to strategy_user" not in NSQL
 
 
+def test_phase4_reservation_grants_are_named_capabilities_without_direct_dml():
+    assert "apply alembic revision 016 first" in NSQL
+    for table in ("capital_reservations", "symbol_risk_configuration_leases"):
+        assert f"revoke all on {table} from strategy_user" in NSQL
+        assert f"revoke all on {table} from accounting_manager" in NSQL
+        assert f"grant insert on {table}" not in NSQL
+        assert f"grant update on {table}" not in NSQL
+    for function in (
+        "evaluate_strategy_capital_reservation",
+        "reserve_strategy_capital",
+        "mark_strategy_reservation_submitting",
+        "mark_strategy_reservation_submitted",
+        "consume_strategy_reservation",
+        "amend_strategy_reservation",
+        "release_strategy_reservation",
+        "activate_strategy_instrument_claim",
+        "finalize_strategy_instrument_claim_release",
+        "authorize_symbol_risk_configuration",
+        "commit_symbol_risk_configuration",
+        "read_strategy_reservation_bootstrap",
+    ):
+        assert function in NSQL
+        assert "to strategy_user" in NSQL
+    for function in (
+        "create_capital_adjustment_preview",
+        "execute_capital_adjustment",
+        "fail_capital_adjustment_preview",
+        "read_capital_adjustment_preview",
+        "recover_orphaned_capital_reservation",
+        "recover_symbol_risk_configuration",
+    ):
+        assert function in NSQL
+        assert "to accounting_manager" in NSQL
+    assert "read_capital_reservation_reconciliation_candidates" in NSQL
+    assert (
+        "grant execute on function public.read_capital_reservation_reconciliation_candidates(uuid,uuid) "
+        "to accounting_coordinator" in NSQL
+    )
+    assert (
+        "public.read_capital_reservation_reconciliation_candidates(uuid,uuid) "
+        "from strategy_user, accounting_manager" in NSQL
+    )
+    assert (
+        "grant execute on function public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint) "
+        "to accounting_coordinator" in NSQL
+    )
+    assert (
+        "grant execute on function public.release_symbol_risk_configuration(uuid,bigint,timestamptz) "
+        "to accounting_coordinator" in NSQL
+    )
+    assert (
+        "revoke execute on function public.release_symbol_risk_configuration(uuid,bigint,timestamptz) "
+        "from strategy_user, accounting_manager" in NSQL
+    )
+    assert (
+        "grant execute on function public.read_symbol_risk_configuration_release_candidates( "
+        "uuid,uuid,timestamptz) to accounting_coordinator" in NSQL
+    )
+    assert (
+        "revoke execute on function public.read_symbol_risk_configuration_release_candidates( "
+        "uuid,uuid,timestamptz) from strategy_user, accounting_manager, accounting_ingest"
+        in NSQL
+    )
+    assert (
+        "public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint) "
+        "from strategy_user, accounting_manager" in NSQL
+    )
+
+
 def test_marketdata_writer_topups():
     # instruments upsert (ON CONFLICT DO UPDATE) + backfill sentinel table
     assert "grant update on instruments to marketdata_writer" in NSQL

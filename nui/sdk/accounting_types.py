@@ -7,6 +7,32 @@ from decimal import Decimal
 
 
 @dataclass(frozen=True)
+class SignedOpenOrderEvidence:
+    """Normalized identity and exact quantities from one signed open-order row."""
+
+    symbol: str
+    client_order_id: str
+    venue_order_id: str
+    side: str
+    position_side: str
+    status: str
+    original_quantity: Decimal | None
+    executed_quantity: Decimal | None
+    close_position: bool = False
+
+
+@dataclass(frozen=True)
+class SignedFuturesPositionEvidence:
+    """Normalized exact position identity from the signed Futures account row."""
+
+    symbol: str
+    position_side: str
+    quantity: Decimal
+    leverage: Decimal | None = None
+    margin_mode: str | None = None
+
+
+@dataclass(frozen=True)
 class FuturesAccountObservation:
     """Signed account snapshot whose source time is USDT assets[].updateTime."""
 
@@ -22,6 +48,8 @@ class FuturesAccountObservation:
     source_event_time_ms: int
     fetched_at_ms: int
     raw_payload_hash: str
+    open_orders: tuple[SignedOpenOrderEvidence, ...] = ()
+    positions: tuple[SignedFuturesPositionEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -42,6 +70,7 @@ class SpotAccountObservation:
     source_event_time_ms: int
     fetched_at_ms: int
     raw_payload_hash: str
+    open_orders: tuple[SignedOpenOrderEvidence, ...] = ()
 
     @property
     def total_usdt_cash(self) -> Decimal:

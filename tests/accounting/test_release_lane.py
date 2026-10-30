@@ -8,9 +8,6 @@ import re
 import shutil
 import subprocess
 
-import pytest
-
-
 def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     lane = repo_root / "scripts" / "test-accounting-release.sh"
     assert lane.is_file(), "the dedicated accounting release lane is missing"
@@ -253,7 +250,7 @@ def test_phase4_lane_orders_current_revision_015_before_revision_016(
     )
 
 
-def test_phase4_plan_collects_task41_and_checkpoints_later_tasks(
+def test_phase4_plan_collects_task42_and_checkpoints_later_tasks(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -272,6 +269,7 @@ def test_phase4_plan_collects_task41_and_checkpoints_later_tasks(
         "phase4-compose-runner-template",
         "phase4-strategies",
         "phase4-reuse-do-not-create",
+        "phase4-fixed-capital-reservations",
         "phase4-later-task-checkpoint",
     ):
         assert section in result.stdout
@@ -281,17 +279,19 @@ def test_phase4_plan_collects_task41_and_checkpoints_later_tasks(
         "tests/accounting/test_release_lane.py",
         "Nautilus_Strategies/tests/test_strategy_accounting_runner.py",
         "Nautilus_Strategies/tests/test_strategy_capital_config.py",
-    ):
-        assert collected_path in result.stdout
-    for planned_path in (
         "alembic/versions/016_fixed_capital_reservations.py",
         "tests/accounting/test_016_fixed_capital_reservations.py",
         "tests/accounting/test_capital_transfers_atomic.py",
         "tests/accounting/test_reservation_concurrency_pg.py",
+        "tests/accounting/test_capital_adjustment_api.py",
+        "tests/test_p1_05_role_separation_grants.py",
+        "nui/manager/accounting_admin.py",
+        "nui/manager/routers/accounting.py",
     ):
-        assert planned_path in result.stdout
+        assert collected_path in result.stdout
     assert "Task 4.1 collected" in result.stdout
-    assert "Task 4.2+ checkpoint" in result.stdout
+    assert "Task 4.2 collected" in result.stdout
+    assert "Task 4.3+ checkpoint" in result.stdout
     assert "CAPITAL_RESERVATION_MODE" in result.stdout
     assert "tracked evidence only" in result.stdout
     assert "strategies.d/ns4dca-ctl.yml config" in result.stdout
@@ -402,16 +402,16 @@ def test_phase4_plan_defers_operator_overlay_mutation_to_deployment(
         assert overlay in task47
 
 
-def test_phase4_checkpoint_rejects_materialized_later_artifact(
+def test_phase4_checkpoint_rejects_changed_later_artifact(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
     script = tmp_path / "scripts/test-accounting-release.sh"
     script.parent.mkdir(parents=True)
     script.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
-    planned = tmp_path / "alembic/versions/016_fixed_capital_reservations.py"
+    planned = tmp_path / "nui/sdk/client.py"
     planned.parent.mkdir(parents=True)
-    planned.write_text("# intentionally materialized Phase 4 Task 4.2 artifact\n")
+    planned.write_text("# intentionally changed Phase 4 Task 4.3 artifact\n")
 
     strategies_repo = tmp_path / "strategies"
     _init_git_repo(strategies_repo)
@@ -424,8 +424,8 @@ def test_phase4_checkpoint_rejects_materialized_later_artifact(
         check=False,
     )
     assert result.returncode != 0
-    assert "Phase 4 Task 4.2+ checkpoint is stale" in result.stderr
-    assert "alembic/versions/016_fixed_capital_reservations.py" in result.stderr
+    assert "Phase 4 Task 4.3+ checkpoint is stale" in result.stderr
+    assert "nui/sdk/client.py" in result.stderr
 
 
 def test_phase3_requires_strategies_checkout_before_running(

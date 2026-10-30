@@ -90,10 +90,12 @@ def test_futures_accounting_identity_lookup_uses_resolved_spot_url(monkeypatch):
     monkeypatch.setenv("STRATEGY_MODE", "live")
     monkeypatch.setenv("BINANCE_FAPI_BASE_URL", venue_binance.LIVE_BASE_URL)
     monkeypatch.setenv("BINANCE_SPOT_BASE_URL", venue_binance.LIVE_SPOT_BASE_URL)
-    captured = {}
+    captured = []
 
     def fake_source(base_url, api_key, sign, path, params, timeout):
-        captured.update(base_url=base_url, path=path)
+        captured.append({"base_url": base_url, "path": path})
+        if path == "/api/v3/openOrders":
+            return []
         return {
             "uid": 123456789,
             "updateTime": 1,
@@ -107,10 +109,16 @@ def test_futures_accounting_identity_lookup_uses_resolved_spot_url(monkeypatch):
     )
 
     assert result is not None
-    assert captured == {
-        "base_url": venue_binance.LIVE_SPOT_BASE_URL,
-        "path": "/api/v3/account",
-    }
+    assert captured == [
+        {
+            "base_url": venue_binance.LIVE_SPOT_BASE_URL,
+            "path": "/api/v3/account",
+        },
+        {
+            "base_url": venue_binance.LIVE_SPOT_BASE_URL,
+            "path": "/api/v3/openOrders",
+        },
+    ]
 
 
 def test_signed_get_url_encodes_base64_signature_reserved_chars(monkeypatch):

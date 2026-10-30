@@ -1,0 +1,2879 @@
+"""Static/concurrency safety contract for revision 016.
+
+The disposable PostgreSQL behavior is exercised by the revision test module;
+this file keeps the lock/lifecycle protocol independently visible to the
+Phase-4 release lane.
+"""
+from pathlib import Path
+import copy
+import re
+from types import SimpleNamespace
+
+from decimal import Decimal
+from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+import uuid
+
+import pytest
+
+from nui.sdk import venue_binance
+from tests.accounting.test_012_accounting_journal import (
+    _mapped_port,
+    _pool_epoch,
+    _reconcile,
+    _snapshot,
+    accounting_journal_pg,  # noqa: F401
+)
+from tests.accounting.test_observation_coordinator import (
+    repository as coordinator_repository,
+)
+from tests.accounting.test_capital_transfers_atomic import (
+    _append,
+    _fixed_allocation,
+    _posting,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATION = ROOT / "alembic/versions/016_fixed_capital_reservations.py"
+
+
+def _entry_intent(
+    cursor, pool_key: str, request_id: str, client_order_id: str,
+    instrument_id: str, *, side: str = "BUY", position_side: str = "LONG",
+    quantity: str = "1", notional: str = "100", leverage: str | None = "10",
+    strategy_id: str = "S3",
+):
+    cursor.execute(
+        "SELECT public.record_strategy_entry_intent("
+        "%s,%s,%s,%s,%s,%s,%s,%s,10,%s,%s,%s,%s,100,'test-price',"
+        "clock_timestamp(),%s,'MARKET')",
+        (
+            pool_key, strategy_id, request_id, client_order_id, instrument_id, side,
+            position_side, strategy_id, Decimal(quantity), Decimal(notional),
+            None if leverage is None else Decimal(leverage),
+            None if leverage is None else "ISOLATED",
+            "b" * 64,
+        ),
+    )
+
+
+def _persist_signed_reconciliation(
+    connection, *, pool_id, epoch_id, observation, entry_authorization=False,
+    expected_amount=Decimal("500"), observed_amount=Decimal("500"),
+):
+    writer = coordinator_repository.AccountingRepository(
+        connection, revision="reservation-evidence-test",
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE accounting_coordinator")
+    snapshot_id = writer.persist_account_snapshot(
+        str(pool_id), str(epoch_id), observation, freshness_state="FRESH",
+    )
+    writer.record_reconciliation(
+        epoch_id=str(epoch_id), currency="USDT", asset="USDT",
+        source_snapshot_id=snapshot_id,
+        expected_amount=expected_amount, observed_amount=observed_amount,
+        source_fresh_at=datetime.fromtimestamp(
+            observation.fetched_at_ms / 1000, tz=timezone.utc,
+        ),
+        evidence_watermark=observation.raw_payload_hash,
+        status="HEALTHY", entry_authorization_enabled=entry_authorization,
+        projection_verified=True,
+    )
+    result = writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+    return writer, result
+
+
+def test_pool_epoch_lock_is_shared_by_adjustments_reservations_and_writers():
+    compact = re.sub(r"\s+", " ", MIGRATION.read_text().lower())
+    assert "lock_accounting_pool_epoch" in compact
+    assert compact.count("perform public.lock_accounting_pool_epoch") >= 5
+    for function in (
+        "create_capital_adjustment_preview", "execute_capital_adjustment",
+        "evaluate_strategy_capital_reservation", "reserve_strategy_capital",
+        "append_accounting_journal_event", "append_strategy_attribution_event",
+        "append_attributed_event_compensation_pair",
+    ):
+        assert function in compact
+    assert "pg_advisory_xact_lock" in compact
+
+
+def test_claim_fk_and_spot_inventory_lock_are_domain_safe():
+    compact = re.sub(r"\s+", " ", MIGRATION.read_text().lower())
+    assert "fk_strategy_instrument_claims_reservation" in compact
+    assert "reservation_id" in compact
+    assert "spot_sell" in compact
+    assert "strategy_inventory_lots" in compact
+    assert "unknown" in compact and "expired_blocked" in compact
+
+
+def test_spot_sell_api_names_the_native_reservation_asset():
+    compact = re.sub(r"\s+", " ", MIGRATION.read_text().lower())
+    assert "reservation_asset" in compact
+    assert "intent.desired_notional/intent.requested_leverage" in compact
+    assert "intent.desired_quantity" in compact
+    reserve = compact.split(
+        "create or replace function public.reserve_strategy_capital", 1
+    )[1].split("alter function public.reserve_strategy_capital", 1)[0]
+    assert "p_risk_usdt" not in reserve
+
+
+def test_live_direct_economic_insert_serializes_on_pool_epoch_lock(
+    accounting_journal_pg,  # noqa: F811
+):
+    name, connection = accounting_journal_pg
+    psycopg2 = pytest.importorskip("psycopg2")
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, f"lock-{uuid.uuid4().hex[:8]}")
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+    blocker = psycopg2.connect(dsn, connect_timeout=10)
+    worker = psycopg2.connect(dsn, connect_timeout=10)
+    blocker.autocommit = False
+    worker.autocommit = True
+    try:
+        with blocker.cursor() as cursor:
+            cursor.execute(
+                "SELECT public.lock_accounting_pool_epoch(%s,%s)",
+                (pool_id, epoch_id),
+            )
+        with worker.cursor() as cursor:
+            cursor.execute("SET statement_timeout='500ms'")
+            with pytest.raises(Exception, match="statement timeout"):
+                cursor.execute(
+                    "INSERT INTO venue_account_events("
+                    "pool_id,epoch_id,source_endpoint,event_type,asset,venue_identity,"
+                    "event_time,fetched_at,amount,raw_payload_hash,raw_payload) VALUES("
+                    "%s,%s,'lock-test','DEPOSIT','USDT','blocked-direct',"
+                    "clock_timestamp(),clock_timestamp(),1,'lock-hash','{}')",
+                    (pool_id, epoch_id),
+                )
+        blocker.rollback()
+        with worker.cursor() as cursor:
+            cursor.execute("SET statement_timeout=0")
+            cursor.execute(
+                "INSERT INTO venue_account_events("
+                "pool_id,epoch_id,source_endpoint,event_type,asset,venue_identity,"
+                "event_time,fetched_at,amount,raw_payload_hash,raw_payload) VALUES("
+                "%s,%s,'lock-test','DEPOSIT','USDT','released-direct',"
+                "clock_timestamp(),clock_timestamp(),1,'lock-hash-2','{}')",
+                (pool_id, epoch_id),
+            )
+    finally:
+        blocker.close()
+        worker.close()
+
+
+def test_live_reservation_derives_risk_from_intent_and_rejects_unknown_leverage(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"derived-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "derived", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "derived-risk", "derived-client",
+            "BTCUSDT-PERP.BINANCE", notional="1000", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','derived-risk','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        derived = cursor.fetchone()[0]
+        assert derived["eligible"] is True
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT requested_quantity,risk_valuation_usdt FROM capital_reservations "
+            "WHERE reservation_id=%s", (derived["reservation_id"],),
+        )
+        assert cursor.fetchone() == (Decimal("100"), Decimal("100"))
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT physical_headroom,max_deployable,block_reason "
+            "FROM public.read_strategy_capital_snapshot(%s,'S3')", (pool_key,),
+        )
+        physical, deployable, reason = cursor.fetchone()
+        assert physical == Decimal("400")
+        assert deployable == Decimal("0")
+        assert reason is None
+        _entry_intent(
+            cursor, pool_key, "unknown-risk", "unknown-client",
+            "ETHUSDT-PERP.BINANCE", notional="1000", leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','unknown-risk','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        unknown = cursor.fetchone()[0]
+        assert unknown["eligible"] is False
+        assert "leverage and margin evidence" in unknown["block_reason"]
+        cursor.execute("RESET ROLE")
+
+
+def test_live_frozen_nonzero_buffer_increases_hold_and_protects_free_capital(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"buffer-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(
+            cursor, pool_id, epoch_id, safety_buffer_pct="10.00",
+            capital_policy_hash="b" * 64,
+        )
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "buffer", wallet="500", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "buffered-risk", "buffered-client",
+            "BTCUSDT-PERP.BINANCE", notional="800", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','buffered-risk','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        assert reservation["eligible"] is True
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT requested_quantity,risk_valuation_usdt FROM capital_reservations "
+            "WHERE reservation_id=%s", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == (Decimal("88"), Decimal("88"))
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT max_deployable FROM public.read_strategy_capital_snapshot(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0] == Decimal("2")
+        cursor.execute("RESET ROLE")
+        _append(
+            cursor, epoch_id, None, "COMMISSION", "-10",
+            [_posting("STRATEGY", "S3", "COMMISSION", "-10")],
+            key=f"buffer-loss-{uuid.uuid4()}",
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT max_deployable FROM public.read_strategy_capital_snapshot(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0] == Decimal("0")
+        cursor.execute("RESET ROLE")
+
+        blocked_pool = f"house-floor-{uuid.uuid4().hex[:8]}"
+        blocked_pool_id, blocked_epoch_id = _pool_epoch(cursor, blocked_pool)
+        _fixed_allocation(
+            cursor, blocked_pool_id, blocked_epoch_id,
+            house_reserve_floor="401.000",
+        )
+        blocked_at = datetime.now(timezone.utc).isoformat()
+        blocked_snapshot = _snapshot(
+            cursor, blocked_pool_id, blocked_epoch_id, "house-floor", wallet="500",
+            fetched_at=blocked_at,
+        )
+        _reconcile(
+            cursor, blocked_epoch_id, blocked_snapshot,
+            expected="500", observed="500", source_fresh_at=blocked_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, blocked_pool, "house-floor-risk", "house-floor-client",
+            "ETHUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','house-floor-risk','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (blocked_pool,),
+        )
+        blocked = cursor.fetchone()[0]
+        assert blocked["eligible"] is False
+        assert "house reserve" in blocked["block_reason"].lower()
+        cursor.execute("RESET ROLE")
+
+        negative_pool = f"negative-house-{uuid.uuid4().hex[:8]}"
+        negative_pool_id, negative_epoch_id = _pool_epoch(cursor, negative_pool)
+        _fixed_allocation(cursor, negative_pool_id, negative_epoch_id)
+        _append(
+            cursor, negative_epoch_id, None, "CAPITAL_TRANSFER", "0",
+            [
+                _posting("HOUSE", "HOUSE/RESERVE", "CAPITAL_TRANSFER", "-401"),
+                _posting("HOUSE", "HOUSE/UNATTRIBUTED", "CAPITAL_TRANSFER", "401"),
+            ], key=f"negative-house-{uuid.uuid4()}",
+        )
+        negative_at = datetime.now(timezone.utc).isoformat()
+        negative_snapshot = _snapshot(
+            cursor, negative_pool_id, negative_epoch_id, "negative-house",
+            wallet="500", fetched_at=negative_at,
+        )
+        _reconcile(
+            cursor, negative_epoch_id, negative_snapshot,
+            expected="500", observed="500", source_fresh_at=negative_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, negative_pool, "negative-house-risk", "negative-house-client",
+            "ADAUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3','negative-house-risk','ADAUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (negative_pool,),
+        )
+        negative = cursor.fetchone()[0]
+        assert negative["eligible"] is False
+        assert "house reserve" in negative["block_reason"].lower()
+        cursor.execute("RESET ROLE")
+
+
+def test_live_reservation_rejects_two_day_old_authoritative_snapshot(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"stale-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "stale", wallet="500",
+            fetched_at="2026-10-28 00:00:01+00",
+        )
+        _reconcile(cursor, epoch_id, snapshot_id, expected="500", observed="500")
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "stale-risk", "stale-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','stale-risk','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        result = cursor.fetchone()[0]
+        assert result["eligible"] is False
+        assert "stale" in result["block_reason"]
+        cursor.execute("RESET ROLE")
+
+        future_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        future_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "future", wallet="500",
+            fetched_at=future_at,
+        )
+        _reconcile(
+            cursor, epoch_id, future_snapshot, expected="500", observed="500",
+            source_fresh_at=future_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT max_deployable,block_reason "
+            "FROM public.read_strategy_capital_snapshot(%s,'S3')", (pool_key,),
+        )
+        deployable, reason = cursor.fetchone()
+        assert deployable is None
+        assert "stale or incomplete" in reason
+        _entry_intent(
+            cursor, pool_key, "future-risk", "future-client",
+            "ETHUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','future-risk','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0]["eligible"] is False
+        cursor.execute("RESET ROLE")
+
+
+def test_live_runner_cannot_spoof_reflection_and_signed_evidence_is_required(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"reflection-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "reflection-empty", wallet="500",
+            fetched_at=fresh_at, raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "reflect-request", "reflect-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','reflect-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'reflect-client')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        with pytest.raises(Exception, match="does not exist|permission denied"):
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitted("
+                "%s,'reflect-client','reflect-venue',clock_timestamp())",
+                (reservation["reservation_id"],),
+            )
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'reflect-client','reflect-venue')",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTED"
+        cursor.execute(
+            "SELECT physical_headroom FROM public.read_strategy_capital_snapshot(%s,'S3')",
+            (pool_key,),
+        )
+        before = cursor.fetchone()[0]
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.reflect_strategy_reservation_from_reconciliation(%s)",
+                (reservation["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT binance_reflected_at FROM capital_reservations WHERE reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0] is None
+        cursor.execute(
+            "SELECT physical_headroom FROM public.read_strategy_capital_snapshot(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0] == before
+        cursor.execute("SET ROLE accounting_ingest")
+        with pytest.raises(Exception, match="signed venue reflection evidence is missing"):
+            cursor.execute(
+                "SELECT public.reflect_strategy_reservation_from_reconciliation(%s)",
+                (reservation["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+
+        reflected_at = datetime.now(timezone.utc).isoformat()
+        reflected_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "reflection-open-order", wallet="500",
+            fetched_at=reflected_at,
+            raw_payload={
+                "open_orders": [{
+                    "instrument_id": "BTCUSDT-PERP.BINANCE",
+                    "client_order_id": "reflect-client",
+                    "venue_order_id": "reflect-venue",
+                    "position_side": "LONG",
+                }],
+                "positions": [],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, reflected_snapshot, expected="500", observed="500",
+            source_fresh_at=reflected_at,
+        )
+        cursor.execute("SET ROLE accounting_ingest")
+        cursor.execute(
+            "SELECT public.reflect_strategy_reservation_from_reconciliation(%s)",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["reflected"] is True
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT binance_reflected_at IS NOT NULL FROM capital_reservations "
+            "WHERE reservation_id=%s", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0] is True
+
+
+def test_live_spot_sell_rejects_native_oversell_without_owned_lot(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"spot-reserve-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "spot-reserve", wallet=None,
+            spot_free="500", spot_locked="0",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "spot-oversell", "spot-client", "BTCUSDT.BINANCE",
+            side="SELL", position_side="BOTH", quantity="0.01", notional="5",
+            leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','spot-oversell','BTCUSDT.BINANCE','BOTH','SPOT_SELL','SELL',"
+            "clock_timestamp()+interval '5 minutes')", (pool_key,),
+        )
+        oversell = cursor.fetchone()[0]
+        assert oversell["eligible"] is False
+        assert "oversell" in oversell["block_reason"]
+        cursor.execute("RESET ROLE")
+
+
+def test_live_coordinator_finalizes_only_terminal_flat_reservations(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"terminal-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        initial_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "terminal-initial", wallet="500",
+            fetched_at=fresh_at, raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, initial_snapshot, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "terminal-request", "terminal-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','terminal-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'terminal-client')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'terminal-client','terminal-venue')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT-PERP.BINANCE','terminal-client',"
+            "'terminal-venue',1,1700000000000000010,1700000000000000011,%s,%s,"
+            "'LONG','terminal-fill')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'terminal-venue','terminal-fill',0.001,NULL)",
+            (reservation["reservation_id"],),
+        )
+        filled = cursor.fetchone()[0]
+        assert filled["state"] == "FILLED"
+        assert Decimal(filled["committed_quantity"]) == Decimal("10")
+        cursor.execute("RESET ROLE")
+
+        flat_at = datetime.now(timezone.utc).isoformat()
+        flat_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "terminal-flat", wallet="500",
+            fetched_at=flat_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "instrument_id": "BTCUSDT-PERP.BINANCE",
+                    "position_side": "LONG",
+                    "quantity": "0",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, flat_snapshot, expected="500", observed="500",
+            source_fresh_at=flat_at, entry_authorization=False,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.finalize_strategy_reservation_terminal(%s)",
+                (reservation["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.finalize_strategy_reservation_terminal(%s)",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT r.state,r.held_quantity,r.committed_quantity,c.lifecycle_state,c.active "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == (
+            "RELEASED", Decimal("0"), Decimal("0"), "RELEASED", False,
+        )
+
+        _reconcile(
+            cursor, epoch_id, flat_snapshot, expected="500", observed="500",
+            source_fresh_at=flat_at, entry_authorization=True,
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "uncertain-request", "uncertain-client",
+            "ETHUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','uncertain-request','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        uncertain = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'uncertain-client')",
+            (uncertain["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'uncertain-client','uncertain-venue')",
+            (uncertain["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="terminal signed venue evidence is incomplete"):
+            cursor.execute(
+                "SELECT public.finalize_strategy_reservation_terminal(%s)",
+                (uncertain["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,held_quantity FROM capital_reservations WHERE reservation_id=%s",
+            (uncertain["reservation_id"],),
+        )
+        state, held = cursor.fetchone()
+        assert state == "SUBMITTED"
+        assert held > 0
+
+
+def test_live_signed_futures_observation_drives_reflection_finalization_and_replay(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"signed-futures-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "signed-futures-initial", wallet="500",
+            fetched_at=datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat(),
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=datetime.fromtimestamp(
+                now_ms / 1000, tz=timezone.utc,
+            ).isoformat(),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "signed-request", "signed-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','signed-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'signed-client')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'signed-client','7001')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+
+    responses = {
+        "/fapi/v2/account": {
+            "multiAssetsMargin": False,
+            "assets": [{
+                "asset": "USDT", "walletBalance": "500",
+                "updateTime": now_ms,
+            }],
+            "totalMarginBalance": "500", "totalUnrealizedProfit": "0",
+            "availableBalance": "500",
+            "positions": [{
+                "symbol": "BTCUSDT", "positionSide": "LONG",
+                "positionAmt": "0",
+            }],
+        },
+        "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        "/fapi/v1/openOrders": [],
+        "/fapi/v1/openAlgoOrders": [],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    uncertain_observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert uncertain_observation is not None
+    _, uncertain_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=uncertain_observation,
+    )
+    assert uncertain_result == {"candidates": 0, "reflected": 0, "finalized": 0}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT state,binance_reflected_at FROM capital_reservations "
+            "WHERE reservation_id=%s", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("SUBMITTED", None)
+
+    responses["/fapi/v1/openOrders"] = [{
+        "symbol": "BTCUSDT", "clientOrderId": "signed-client",
+        "orderId": 7001, "side": "BUY", "positionSide": "LONG",
+        "status": "NEW", "origQty": "1", "executedQty": "0",
+    }]
+    reflected_observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert reflected_observation is not None
+    writer, reflected_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=reflected_observation,
+    )
+    assert reflected_result == {"candidates": 1, "reflected": 1, "finalized": 0}
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT-PERP.BINANCE','signed-client',"
+            "'7001',1,1700000000000000010,1700000000000000011,%s,%s,"
+            "'LONG','signed-fill')", (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'7001','signed-fill',0,NULL)", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "FILLED"
+        cursor.execute("RESET ROLE")
+
+    responses["/fapi/v1/openOrders"] = []
+    terminal_observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert terminal_observation is not None
+    restarted_writer, terminal_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=terminal_observation,
+        entry_authorization=False,
+    )
+    assert terminal_result == {"candidates": 1, "reflected": 0, "finalized": 1}
+    assert restarted_writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 0, "reflected": 0, "finalized": 0}
+
+
+def test_live_futures_fill_between_order_and_account_reads_cannot_release_early(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"signed-race-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "signed-race-initial", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "race-request", "race-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','race-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'race-client')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'race-client','7101')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'CANCELED','TRADER','S3','BTCUSDT-PERP.BINANCE','race-client',"
+            "'7101',1700000000000000010,1700000000000000011,%s,%s,'LONG')",
+            (pool_id, epoch_id),
+        )
+
+    account = {
+        "multiAssetsMargin": False,
+        "assets": [{
+            "asset": "USDT", "walletBalance": "500", "updateTime": now_ms,
+        }],
+        "totalMarginBalance": "500", "totalUnrealizedProfit": "0",
+        "availableBalance": "500",
+        "positions": [{
+            "symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0",
+        }],
+    }
+
+    def racing_signed_get(_host, _key, _sign, path, _params, *, timeout):
+        if path == "/fapi/v1/openOrders":
+            account["positions"][0]["positionAmt"] = "1"
+            return []
+        if path == "/fapi/v1/openAlgoOrders":
+            return []
+        if path == "/fapi/v2/account":
+            return copy.deepcopy(account)
+        if path == "/fapi/v1/positionSide/dual":
+            return {"dualSidePosition": True}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(venue_binance, "_source_signed_get", racing_signed_get)
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert observation is not None
+    assert observation.positions[0].quantity == Decimal("1")
+    _, result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=observation, entry_authorization=False,
+    )
+    assert result == {"candidates": 0, "reflected": 0, "finalized": 0}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT state,held_quantity FROM capital_reservations "
+            "WHERE reservation_id=%s", (reservation["reservation_id"],),
+        )
+        state, held = cursor.fetchone()
+        assert state == "SUBMITTED"
+        assert held > 0
+
+
+def test_live_signed_spot_observation_drives_reflection_and_terminal_release(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"signed-spot-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "signed-spot-initial", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute(
+            "INSERT INTO strategy_inventory_lots("
+            "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,"
+            "cost_amount,cost_currency,remaining_base_quantity,fee_amount,"
+            "client_order_id,venue_order_id,trade_id,lot_state,acquired_at) VALUES("
+            "%s,%s,'S3','BTCUSDT.BINANCE','BTC',1,10,'USDT',1,0,"
+            "'owned-client','owned-venue','owned-trade','OPEN',clock_timestamp())",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "spot-signed-request", "spot-signed-client",
+            "BTCUSDT.BINANCE", side="SELL", position_side="BOTH",
+            quantity="0.5", notional="5", leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','spot-signed-request','BTCUSDT.BINANCE','BOTH',"
+            "'SPOT_SELL','SELL',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting("
+            "%s,'spot-signed-client')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'spot-signed-client','8001')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+
+    responses = {
+        "/api/v3/account": {
+            "uid": 42, "updateTime": now_ms,
+            "balances": [
+                {"asset": "USDT", "free": "500", "locked": "0"},
+                {"asset": "BTC", "free": "0.5", "locked": "0.5"},
+            ],
+        },
+        "/api/v3/openOrders": [{
+            "symbol": "BTCUSDT", "clientOrderId": "spot-signed-client",
+            "orderId": 8001, "side": "SELL", "status": "NEW",
+            "origQty": "0.5", "executedQty": "0",
+        }],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    reflected_observation = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert reflected_observation is not None
+    _, reflected_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=reflected_observation,
+    )
+    assert reflected_result == {"candidates": 1, "reflected": 1, "finalized": 0}
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','spot-signed-client',"
+            "'8001',0.5,1700000000000000010,1700000000000000011,%s,%s,"
+            "'BOTH','spot-signed-fill')", (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'8001','spot-signed-fill',0,NULL)",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "FILLED"
+        cursor.execute("RESET ROLE")
+
+    responses["/api/v3/account"]["balances"][1] = {
+        "asset": "BTC", "free": "0.5", "locked": "0",
+    }
+    responses["/api/v3/openOrders"] = []
+    terminal_observation = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert terminal_observation is not None
+    _, terminal_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=terminal_observation, entry_authorization=False,
+    )
+    assert terminal_result == {"candidates": 1, "reflected": 0, "finalized": 1}
+
+
+def test_live_signed_spot_buy_fill_retains_commitment_but_no_fill_cancel_releases(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    """A filled BUY remains occupied until exact linked reduction evidence exists."""
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"spot-buy-retain-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        s4_opening = _append(
+            cursor, epoch_id, None, "OPENING_ALLOCATION", "0",
+            [
+                _posting("STRATEGY", "S4", "OPENING_ALLOCATION", "100"),
+                _posting("HOUSE", "HOUSE/RESERVE", "OPENING_ALLOCATION", "-100"),
+            ],
+            key=f"spot-buy-s4-opening-{uuid.uuid4()}",
+        )
+        cursor.execute("SET LOCAL nt.accounting_reset_allocation_activation='on'")
+        cursor.execute(
+            "INSERT INTO strategy_capital_allocations("
+            "pool_id,epoch_id,pool_key,strategy_id,allocation_pct,allocation_version,"
+            "allocation_config_hash,allocation_basis,activation_state,"
+            "activation_journal_event_id,opening_allocation,approved_capital_transfers,"
+            "frozen_safety_buffer_pct,capital_policy_hash,effective_at,activated_at,"
+            "actor,reason,audit_identity) VALUES("
+            "%s,%s,%s,'S4',NULL,1,%s,'FIXED_AMOUNT','ACTIVE',%s,100,0,0,%s,"
+            "clock_timestamp(),clock_timestamp(),'operator','fixed reset',%s)",
+            (
+                pool_id, epoch_id, pool_key, "a" * 64, s4_opening, "b" * 64,
+                f"fixed-s4:{uuid.uuid4()}",
+            ),
+        )
+        fresh_at = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "spot-buy-retain-initial", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for label, instrument in (
+            ("filled", "BTCUSDT.BINANCE"),
+            ("canceled", "ETHUSDT.BINANCE"),
+        ):
+            _entry_intent(
+                cursor, pool_key, f"spot-buy-{label}", f"spot-buy-{label}-client",
+                instrument, side="BUY", position_side="BOTH",
+                quantity="0.01", notional="5", leverage=None,
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'BOTH','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"spot-buy-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (
+                    reservations[label]["reservation_id"],
+                    f"spot-buy-{label}-client",
+                ),
+            )
+            cursor.fetchone()
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitted(%s,%s,%s)",
+                (
+                    reservations[label]["reservation_id"],
+                    f"spot-buy-{label}-client",
+                    "8201" if label == "filled" else "8202",
+                ),
+            )
+            cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id,venue_trade_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','spot-buy-filled-client',"
+            "'8201',0.01,1700000000000000010,1700000000000000011,%s,%s,"
+            "'BOTH','spot-buy-fill','spot-buy-trade') RETURNING id",
+            (pool_id, epoch_id),
+        )
+        buy_fill_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'CANCELED','TRADER','S3','ETHUSDT.BINANCE',"
+            "'spot-buy-canceled-client','8202',1700000000000000012,"
+            "1700000000000000013,%s,%s,'BOTH')", (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'8201','spot-buy-fill',0,NULL)",
+            (reservations["filled"]["reservation_id"],),
+        )
+        consumed = cursor.fetchone()[0]
+        assert consumed["state"] == "FILLED"
+        assert Decimal(consumed["committed_quantity"]) == Decimal("5")
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT public.record_strategy_spot_buy_lot("
+            "%s,%s,%s,'S3','BTCUSDT.BINANCE','BTC',0.01,5,0,'USDT','USDT',"
+            "'spot-buy-filled-client','8201','spot-buy-trade',clock_timestamp())",
+            (pool_id, epoch_id, buy_fill_id),
+        )
+        cursor.fetchone()
+
+    responses = {
+        "/api/v3/account": {
+            "uid": 42, "updateTime": now_ms,
+            "balances": [
+                {"asset": "USDT", "free": "495", "locked": "0"},
+                {"asset": "BTC", "free": "0.01", "locked": "0"},
+                {"asset": "ETH", "free": "0", "locked": "0"},
+            ],
+        },
+        "/api/v3/openOrders": [],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    observation = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert observation is not None
+    writer, result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=observation, entry_authorization=True,
+        expected_amount=Decimal("495"), observed_amount=Decimal("495"),
+    )
+    assert result == {"candidates": 2, "reflected": 1, "finalized": 1}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.state,r.held_quantity,r.committed_quantity,r.binance_reflected_at,"
+            "c.lifecycle_state,c.active "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (reservations["filled"]["reservation_id"],),
+        )
+        filled_state = cursor.fetchone()
+        assert filled_state[:3] == ("FILLED", Decimal("0"), Decimal("5"))
+        assert filled_state[3] is not None
+        assert filled_state[4:] == ("ACTIVE", True)
+        cursor.execute(
+            "SELECT r.state,c.lifecycle_state,c.active "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (reservations["canceled"]["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("RELEASED", "RELEASED", False)
+        cursor.execute(
+            "SELECT physical_headroom,max_deployable FROM "
+            "public.read_strategy_capital_snapshot(%s,'S4')", (pool_key,),
+        )
+        assert cursor.fetchone() == (Decimal("495"), Decimal("100"))
+    assert writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 0, "reflected": 0, "finalized": 0}
+
+
+def test_live_partial_spot_buy_terminal_releases_only_obsolete_held_remainder(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"spot-buy-partial-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "spot-buy-partial-initial", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "spot-buy-partial", "spot-buy-partial-client",
+            "BTCUSDT.BINANCE", side="BUY", position_side="BOTH",
+            quantity="0.02", notional="10", leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','spot-buy-partial','BTCUSDT.BINANCE','BOTH',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting("
+            "%s,'spot-buy-partial-client')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'spot-buy-partial-client','8301')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','spot-buy-partial-client',"
+            "'8301',0.01,1700000000000000020,1700000000000000021,%s,%s,"
+            "'BOTH','spot-buy-partial-fill')", (pool_id, epoch_id),
+        )
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'CANCELED','TRADER','S3','BTCUSDT.BINANCE',"
+            "'spot-buy-partial-client','8301',1700000000000000022,"
+            "1700000000000000023,%s,%s,'BOTH')", (pool_id, epoch_id),
+        )
+
+    responses = {
+        "/api/v3/account": {
+            "uid": 42, "updateTime": now_ms,
+            "balances": [
+                {"asset": "USDT", "free": "495", "locked": "0"},
+                {"asset": "BTC", "free": "0.01", "locked": "0"},
+            ],
+        },
+        "/api/v3/openOrders": [],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    observation = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    writer, result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=observation, entry_authorization=False,
+        expected_amount=Decimal("495"), observed_amount=Decimal("495"),
+    )
+    assert result == {"candidates": 0, "reflected": 0, "finalized": 0}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.state,r.held_quantity,r.committed_quantity,c.lifecycle_state,c.active "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == (
+            "SUBMITTED", Decimal("10"), Decimal("0"), "ACTIVE", True,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'8301','spot-buy-partial-fill',0,NULL)",
+            (reservation["reservation_id"],),
+        )
+        partial = cursor.fetchone()[0]
+        assert partial["state"] == "PARTIALLY_FILLED"
+        assert Decimal(partial["held_quantity"]) == Decimal("5")
+        assert Decimal(partial["committed_quantity"]) == Decimal("5")
+        cursor.execute("RESET ROLE")
+    assert writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 1, "reflected": 0, "finalized": 1}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.state,r.held_quantity,r.committed_quantity,"
+            "c.lifecycle_state,c.active FROM capital_reservations r "
+            "JOIN strategy_instrument_claims c ON c.reservation_id=r.reservation_id "
+            "WHERE r.reservation_id=%s", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == (
+            "FILLED", Decimal("0"), Decimal("5"), "ACTIVE", True,
+        )
+    assert writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 0, "reflected": 0, "finalized": 0}
+
+
+def test_live_spot_buy_reflection_requires_account_wide_asset_conservation(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pool_key = f"spot-conservation-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        s4_opening = _append(
+            cursor, epoch_id, None, "OPENING_ALLOCATION", "0",
+            [
+                _posting("STRATEGY", "S4", "OPENING_ALLOCATION", "100"),
+                _posting("HOUSE", "HOUSE/RESERVE", "OPENING_ALLOCATION", "-100"),
+            ], key=f"spot-conservation-s4-{uuid.uuid4()}",
+        )
+        cursor.execute("SET LOCAL nt.accounting_reset_allocation_activation='on'")
+        cursor.execute(
+            "INSERT INTO strategy_capital_allocations("
+            "pool_id,epoch_id,pool_key,strategy_id,allocation_pct,allocation_version,"
+            "allocation_config_hash,allocation_basis,activation_state,"
+            "activation_journal_event_id,opening_allocation,approved_capital_transfers,"
+            "frozen_safety_buffer_pct,capital_policy_hash,effective_at,activated_at,"
+            "actor,reason,audit_identity) VALUES("
+            "%s,%s,%s,'S4',NULL,1,%s,'FIXED_AMOUNT','ACTIVE',%s,100,0,0,%s,"
+            "clock_timestamp(),clock_timestamp(),'operator','fixed reset',%s)",
+            (
+                pool_id, epoch_id, pool_key, "a" * 64, s4_opening, "b" * 64,
+                f"fixed-s4:{uuid.uuid4()}",
+            ),
+        )
+        _append(
+            cursor, epoch_id, None, "CAPITAL_TRANSFER", "0",
+            [
+                _posting(
+                    "HOUSE", "HOUSE/INVENTORY:BTC", "CAPITAL_TRANSFER", "-0.01",
+                    asset="BTC",
+                ),
+                _posting(
+                    "HOUSE", "HOUSE/UNALLOCATED_ASSETS", "CAPITAL_TRANSFER", "0.01",
+                    asset="BTC",
+                ),
+            ], key=f"spot-conservation-house-btc-{uuid.uuid4()}", asset="BTC",
+        )
+        initial_at = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "spot-conservation-initial", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        reservations = {}
+        unmaterialized_lot = None
+        for strategy_id, label, instrument, venue_order_id, materialize in (
+            ("S3", "s3", "BTCUSDT.BINANCE", "8601", True),
+            ("S4", "s4", "BTCFDUSD.BINANCE", "8602", True),
+            ("S3", "s3-pending", "BTCTUSD.BINANCE", "8603", False),
+        ):
+            cursor.execute("SET ROLE strategy_user")
+            _entry_intent(
+                cursor, pool_key, f"spot-conservation-{label}",
+                f"spot-conservation-{label}-client", instrument,
+                side="BUY", position_side="BOTH", quantity="0.01", notional="5",
+                leverage=None, strategy_id=strategy_id,
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,%s,%s,%s,'BOTH','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, strategy_id, f"spot-conservation-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (
+                    reservations[label]["reservation_id"],
+                    f"spot-conservation-{label}-client",
+                ),
+            )
+            cursor.fetchone()
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitted(%s,%s,%s)",
+                (
+                    reservations[label]["reservation_id"],
+                    f"spot-conservation-{label}-client", venue_order_id,
+                ),
+            )
+            cursor.fetchone()
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+                "position_side,venue_fill_id,venue_trade_id) VALUES("
+                "'FILLED','TRADER',%s,%s,%s,%s,0.01,1700000000000000100,"
+                "1700000000000000101,%s,%s,'BOTH',%s,%s) RETURNING id",
+                (
+                    strategy_id, instrument, f"spot-conservation-{label}-client",
+                    venue_order_id, pool_id, epoch_id,
+                    f"spot-conservation-{label}-fill",
+                    f"spot-conservation-{label}-trade",
+                ),
+            )
+            fill_id = cursor.fetchone()[0]
+            cursor.execute("SET ROLE strategy_user")
+            cursor.execute(
+                "SELECT public.consume_strategy_reservation(%s,%s,%s,0,NULL)",
+                (
+                    reservations[label]["reservation_id"], venue_order_id,
+                    f"spot-conservation-{label}-fill",
+                ),
+            )
+            assert cursor.fetchone()[0]["state"] == "FILLED"
+            cursor.execute("RESET ROLE")
+            lot_args = (
+                pool_id, epoch_id, fill_id, strategy_id, instrument,
+                f"spot-conservation-{label}-client", venue_order_id,
+                f"spot-conservation-{label}-trade",
+            )
+            if materialize:
+                cursor.execute(
+                    "SELECT public.record_strategy_spot_buy_lot("
+                    "%s,%s,%s,%s,%s,'BTC',0.01,5,0,'USDT','USDT',%s,%s,%s,"
+                    "clock_timestamp())", lot_args,
+                )
+                cursor.fetchone()
+            else:
+                unmaterialized_lot = lot_args
+
+    responses = {
+        "/api/v3/account": {
+            "uid": 42, "updateTime": now_ms,
+            "balances": [
+                {"asset": "USDT", "free": "490", "locked": "0"},
+                {"asset": "BTC", "free": "0.02", "locked": "0"},
+            ],
+        },
+        "/api/v3/openOrders": [],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: now_ms / 1000)
+    insufficient = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert insufficient is not None
+    writer, first_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id, observation=insufficient,
+        entry_authorization=True, expected_amount=Decimal("490"),
+        observed_amount=Decimal("490"),
+    )
+    assert first_result == {"candidates": 0, "reflected": 0, "finalized": 0}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM capital_reservations WHERE pool_id=%s "
+            "AND binance_reflected_at IS NOT NULL", (pool_id,),
+        )
+        assert cursor.fetchone()[0] == 0
+
+    responses["/api/v3/account"]["balances"][1]["free"] = "0.04"
+    sufficient = venue_binance.fetch_spot_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert sufficient is not None
+    _, second_result = _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id, observation=sufficient,
+        entry_authorization=True, expected_amount=Decimal("490"),
+        observed_amount=Decimal("490"),
+    )
+    assert second_result == {"candidates": 2, "reflected": 2, "finalized": 0}
+    assert unmaterialized_lot is not None
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT public.record_strategy_spot_buy_lot("
+            "%s,%s,%s,%s,%s,'BTC',0.01,5,0,'USDT','USDT',%s,%s,%s,"
+            "clock_timestamp())", unmaterialized_lot,
+        )
+        cursor.fetchone()
+    assert writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 1, "reflected": 1, "finalized": 0}
+    assert writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    ) == {"candidates": 0, "reflected": 0, "finalized": 0}
+
+
+def test_live_exact_spot_reduction_releases_linked_buy_commitment_once(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"spot-linked-exit-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "spot-linked-exit", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "linked-buy", "linked-buy-client",
+            "BTCUSDT.BINANCE", side="BUY", position_side="BOTH",
+            quantity="1", notional="10", leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','linked-buy','BTCUSDT.BINANCE','BOTH',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        buy = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'linked-buy-client')",
+            (buy["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'linked-buy-client','8401')", (buy["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id,venue_trade_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','linked-buy-client','8401',"
+            "1,1700000000000000030,1700000000000000031,%s,%s,'BOTH',"
+            "'linked-buy-fill','linked-buy-trade') RETURNING id",
+            (pool_id, epoch_id),
+        )
+        buy_fill_id = cursor.fetchone()[0]
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'8401','linked-buy-fill',0,NULL)", (buy["reservation_id"],),
+        )
+        assert Decimal(cursor.fetchone()[0]["committed_quantity"]) == Decimal("10")
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT public.record_strategy_spot_buy_lot("
+            "%s,%s,%s,'S3','BTCUSDT.BINANCE','BTC',1,10,0,'USDT','USDT',"
+            "'linked-buy-client','8401','linked-buy-trade',clock_timestamp())",
+            (pool_id, epoch_id, buy_fill_id),
+        )
+        cursor.fetchone()
+
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.begin_strategy_instrument_claim_release(%s)",
+            (buy["reservation_id"],),
+        )
+        release_begin = cursor.fetchone()[0]
+        assert release_begin["claim_state"] == "RELEASING"
+        _entry_intent(
+            cursor, pool_key, "linked-sell", "linked-sell-client",
+            "BTCUSDT.BINANCE", side="SELL", position_side="BOTH",
+            quantity="1", notional="12", leverage=None,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','linked-sell','BTCUSDT.BINANCE','BOTH',"
+            "'SPOT_SELL','SELL',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        sell = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'linked-sell-client')",
+            (sell["reservation_id"],),
+        )
+        submitting = cursor.fetchone()[0]
+        assert submitting["claim_id"] == release_begin["claim_id"]
+        assert submitting["claim_state"] == "RELEASING"
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'linked-sell-client','8402')", (sell["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT reservation_id FROM public.read_strategy_reservation_bootstrap("
+            "%s,'S3') ORDER BY reservation_id", (pool_key,),
+        )
+        assert {row[0] for row in cursor.fetchall()} == {
+            buy["reservation_id"], sell["reservation_id"],
+        }
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id,venue_trade_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','linked-sell-client','8402',"
+            "1,1700000000000000032,1700000000000000033,%s,%s,'BOTH',"
+            "'linked-sell-fill','linked-sell-trade') RETURNING id",
+            (pool_id, epoch_id),
+        )
+        sell_fill_id = cursor.fetchone()[0]
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'8402','linked-sell-fill',0,NULL)", (sell["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "FILLED"
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+                (pool_id, epoch_id, sell_fill_id),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_manager")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+                (pool_id, epoch_id, sell_fill_id),
+            )
+        cursor.execute("RESET ROLE")
+
+    writer = coordinator_repository.AccountingRepository(
+        connection, revision="spot-linked-release-test",
+    )
+    sold_cost = writer.consume_strategy_spot_lots(
+        epoch_id=str(epoch_id),
+        trade=SimpleNamespace(
+            base_asset="BTC", trade_id="linked-sell-trade",
+            event_time_ms=1_700_000_000_000, commission=Decimal("0"),
+        ),
+        evidence={
+            "pool_id": str(pool_id), "order_event_id": sell_fill_id,
+            "strategy_id": "S3", "instrument_id": "BTCUSDT.BINANCE",
+            "client_order_id": "linked-sell-client", "venue_order_id": "8402",
+        },
+        base_quantity=Decimal("1"),
+    )
+    assert sold_cost == Decimal("10")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.state,r.committed_quantity,c.lifecycle_state,c.active,"
+            "jsonb_path_query_array(r.consumed_fill_evidence,"
+            " '$[*] ? (@.evidence_kind == \"SPOT_REDUCTION_RELEASE\")') "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (buy["reservation_id"],),
+        )
+        state, committed, claim_state, active, releases = cursor.fetchone()
+        assert (state, committed, claim_state, active) == (
+            "RELEASED", Decimal("0"), "RELEASED", False,
+        )
+        assert len(releases) == 1
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+            (pool_id, epoch_id, sell_fill_id),
+        )
+        replay = cursor.fetchone()[0]
+        assert replay["replayed"] is True
+        assert Decimal(replay["released_commitment"]) == Decimal("0")
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','linked-sell','BTCUSDT.BINANCE','BOTH',"
+            "'SPOT_SELL','SELL',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0]["reservation_id"] == sell["reservation_id"]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s "
+            "AND instrument_id='BTCUSDT.BINANCE' AND active", (epoch_id,),
+        )
+        assert cursor.fetchone()[0] == 0
+
+
+def test_live_split_spot_reductions_exhaust_exact_linked_commitment_without_residue(
+    accounting_journal_pg,  # noqa: F811
+):
+    """Final immutable root-lot exhaustion absorbs 18dp proportional residue."""
+    _, connection = accounting_journal_pg
+    pool_key = f"spot-split-exit-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id,venue_trade_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','split-buy-client','8451',"
+            "3,1700000000000000034,1700000000000000035,%s,%s,'BOTH',"
+            "'split-buy-fill','split-buy-trade') RETURNING id",
+            (pool_id, epoch_id),
+        )
+        buy_fill_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO capital_reservations("
+            "pool_id,epoch_id,pool_key,strategy_id,request_id,instrument_id,"
+            "position_side,order_class,side,reservation_asset,requested_quantity,"
+            "approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,"
+            "risk_valuation_at,state,client_order_id,venue_order_id,"
+            "consumed_fill_evidence,expires_at) VALUES("
+            "%s,%s,%s,'S3','split-buy','BTCUSDT.BINANCE','BOTH',"
+            "'ENTRY_INCREASE','BUY','USDT',7,7,0,7,7,clock_timestamp(),'FILLED',"
+            "'split-buy-client','8451',jsonb_build_array(jsonb_build_object("
+            "'order_event_id',%s,'venue_fill_id','split-buy-fill',"
+            "'filled_quantity','3','consumed_requirement','7')),"
+            "clock_timestamp()+interval '5 minutes') RETURNING reservation_id",
+            (pool_id, epoch_id, pool_key, buy_fill_id),
+        )
+        buy_reservation_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO strategy_instrument_claims("
+            "strategy_id,instrument_id,account_type,venue,source,active,updated_at,"
+            "note,request_id,pool_key,epoch_id,position_side,venue_position_id,"
+            "reservation_id,lifecycle_state,created_at) VALUES("
+            "'S3','BTCUSDT.BINANCE','spot','BINANCE','test',true,clock_timestamp(),"
+            "'split precision','split-buy',%s,%s,'BOTH',NULL,%s,"
+            "'ACTIVE',clock_timestamp())",
+            (pool_key, epoch_id, buy_reservation_id),
+        )
+        cursor.execute(
+            "INSERT INTO strategy_inventory_lots("
+            "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,"
+            "cost_amount,cost_currency,remaining_base_quantity,fee_amount,"
+            "client_order_id,venue_order_id,trade_id,order_event_id,lot_state,"
+            "acquired_at) VALUES("
+            "%s,%s,'S3','BTCUSDT.BINANCE','BTC',3,7,'USDT',3,0,"
+            "'split-buy-client','8451','split-buy-trade',%s,'OPEN',"
+            "clock_timestamp()) RETURNING lot_id",
+            (pool_id, epoch_id, buy_fill_id),
+        )
+        predecessor_lot_id = cursor.fetchone()[0]
+
+        expected_committed = (
+            Decimal("4.666666666666666667"),
+            Decimal("2.333333333333333334"),
+            Decimal("0"),
+        )
+        expected_released = (
+            Decimal("2.333333333333333333"),
+            Decimal("2.333333333333333333"),
+            Decimal("2.333333333333333334"),
+        )
+        for index, (remaining, committed, released) in enumerate(
+            zip((Decimal("2"), Decimal("1"), Decimal("0")),
+                expected_committed, expected_released),
+            start=1,
+        ):
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+                "position_side,venue_fill_id,venue_trade_id) VALUES("
+                "'FILLED','TRADER','S3','BTCUSDT.BINANCE',%s,%s,1,%s,%s,%s,%s,"
+                "'BOTH',%s,%s) RETURNING id",
+                (
+                    f"split-sell-client-{index}", f"845{index + 1}",
+                    1700000000000000035 + index * 2,
+                    1700000000000000036 + index * 2,
+                    pool_id, epoch_id, f"split-sell-fill-{index}",
+                    f"split-sell-trade-{index}",
+                ),
+            )
+            sell_fill_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO capital_reservations("
+                "pool_id,epoch_id,pool_key,strategy_id,request_id,instrument_id,"
+                "position_side,order_class,side,reservation_asset,requested_quantity,"
+                "approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,"
+                "risk_valuation_at,state,client_order_id,venue_order_id,"
+                "consumed_fill_evidence,expires_at) VALUES("
+                "%s,%s,%s,'S3',%s,'BTCUSDT.BINANCE','BOTH','SPOT_SELL','SELL',"
+                "'BTC',1,1,0,1,1,clock_timestamp(),'FILLED',%s,%s,"
+                "jsonb_build_array(jsonb_build_object('order_event_id',%s,"
+                "'venue_fill_id',%s,'filled_quantity','1',"
+                "'consumed_requirement','1')),clock_timestamp()+interval '5 minutes')",
+                (
+                    pool_id, epoch_id, pool_key, f"split-sell-{index}",
+                    f"split-sell-client-{index}", f"845{index + 1}",
+                    sell_fill_id, f"split-sell-fill-{index}",
+                ),
+            )
+            cursor.execute(
+                "INSERT INTO strategy_inventory_lots("
+                "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,"
+                "cost_amount,cost_currency,remaining_base_quantity,"
+                "remaining_cost_amount,consumed_cost_amount,fee_amount,"
+                "client_order_id,venue_order_id,trade_id,order_event_id,"
+                "supersedes_lot_id,lot_state,acquired_at) VALUES("
+                "%s,%s,'S3','BTCUSDT.BINANCE','BTC',3,7,'USDT',%s,%s,1,0,"
+                "%s,%s,%s,%s,%s,%s,clock_timestamp()) RETURNING lot_id",
+                (
+                    pool_id, epoch_id, remaining, remaining,
+                    f"split-sell-client-{index}", f"845{index + 1}",
+                    f"split-sell-trade-{index}:{predecessor_lot_id}",
+                    sell_fill_id, predecessor_lot_id,
+                    "CLOSED" if remaining == 0 else "OPEN",
+                ),
+            )
+            predecessor_lot_id = cursor.fetchone()[0]
+            cursor.execute("SET ROLE accounting_coordinator")
+            cursor.execute(
+                "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+                (pool_id, epoch_id, sell_fill_id),
+            )
+            result = cursor.fetchone()[0]
+            assert result["replayed"] is False
+            cursor.execute(
+                "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+                (pool_id, epoch_id, sell_fill_id),
+            )
+            replay = cursor.fetchone()[0]
+            assert replay["replayed"] is True
+            assert Decimal(replay["released_commitment"]) == Decimal("0")
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT state,committed_quantity,"
+                "consumed_fill_evidence->-1->>'released_commitment' "
+                "FROM capital_reservations "
+                "WHERE reservation_id=%s", (buy_reservation_id,),
+            )
+            state, actual_committed, actual_released = cursor.fetchone()
+            assert actual_committed == committed
+            assert Decimal(actual_released) == released
+            assert state == ("RELEASED" if committed == 0 else "FILLED")
+
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE reservation_id=%s", (buy_reservation_id,),
+        )
+        assert cursor.fetchone() == ("RELEASED", False)
+
+
+def test_live_spot_reduction_over_release_conflict_is_atomic(
+    accounting_journal_pg,  # noqa: F811
+):
+    """Persisted reduction evidence cannot consume more than current occupancy."""
+    _, connection = accounting_journal_pg
+    pool_key = f"spot-release-conflict-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        cursor.execute(
+            "INSERT INTO capital_reservations("
+            "pool_id,epoch_id,pool_key,strategy_id,request_id,instrument_id,"
+            "position_side,order_class,side,reservation_asset,requested_quantity,"
+            "approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,"
+            "risk_valuation_at,state,client_order_id,venue_order_id,"
+            "consumed_fill_evidence,expires_at) VALUES("
+            "%s,%s,%s,'S3','conflict-buy','BTCUSDT.BINANCE','BOTH',"
+            "'ENTRY_INCREASE','BUY','USDT',10,10,0,1,10,clock_timestamp(),'FILLED',"
+            "'conflict-buy-client','8501',"
+            "jsonb_build_array(jsonb_build_object('order_event_id',900001,"
+            "'venue_fill_id','conflict-buy-fill','filled_quantity','1',"
+            "'consumed_requirement','10')),clock_timestamp()+interval '5 minutes') "
+            "RETURNING reservation_id", (pool_id, epoch_id, pool_key),
+        )
+        buy_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO strategy_instrument_claims("
+            "strategy_id,instrument_id,account_type,venue,source,active,updated_at,"
+            "note,request_id,pool_key,epoch_id,position_side,venue_position_id,"
+            "reservation_id,lifecycle_state,created_at) VALUES("
+            "'S3','BTCUSDT.BINANCE','spot','BINANCE','test',true,clock_timestamp(),"
+            "'conflict','conflict-buy',%s,%s,'BOTH',NULL,%s,"
+            "'ACTIVE',clock_timestamp())", (pool_key, epoch_id, buy_id),
+        )
+        cursor.execute(
+            "INSERT INTO order_events(id,event_type,trader_id,strategy_id,instrument_id,"
+            "client_order_id,venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id,venue_trade_id) OVERRIDING SYSTEM VALUE VALUES("
+            "900001,'FILLED','TRADER','S3','BTCUSDT.BINANCE','conflict-buy-client',"
+            "'8501',1,1700000000000000040,1700000000000000041,%s,%s,'BOTH',"
+            "'conflict-buy-fill','conflict-buy-trade')", (pool_id, epoch_id),
+        )
+        cursor.execute(
+            "INSERT INTO strategy_inventory_lots("
+            "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,cost_amount,"
+            "cost_currency,remaining_base_quantity,fee_amount,client_order_id,"
+            "venue_order_id,trade_id,order_event_id,lot_state,acquired_at) VALUES("
+            "%s,%s,'S3','BTCUSDT.BINANCE','BTC',1,10,'USDT',1,0,"
+            "'conflict-buy-client','8501','conflict-buy-trade',900001,'OPEN',"
+            "clock_timestamp()) RETURNING lot_id", (pool_id, epoch_id),
+        )
+        root_lot_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,position_side,"
+            "venue_fill_id,venue_trade_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT.BINANCE','conflict-sell-client','8502',"
+            "1,1700000000000000042,1700000000000000043,%s,%s,'BOTH',"
+            "'conflict-sell-fill','conflict-sell-trade') RETURNING id",
+            (pool_id, epoch_id),
+        )
+        sell_fill_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO capital_reservations("
+            "pool_id,epoch_id,pool_key,strategy_id,request_id,instrument_id,"
+            "position_side,order_class,side,reservation_asset,requested_quantity,"
+            "approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,"
+            "risk_valuation_at,state,client_order_id,venue_order_id,"
+            "consumed_fill_evidence,expires_at) VALUES("
+            "%s,%s,%s,'S3','conflict-sell','BTCUSDT.BINANCE','BOTH','SPOT_SELL',"
+            "'SELL','BTC',1,1,0,1,10,clock_timestamp(),'FILLED',"
+            "'conflict-sell-client','8502',"
+            "jsonb_build_array(jsonb_build_object('order_event_id',%s,"
+            "'venue_fill_id','conflict-sell-fill','filled_quantity','1',"
+            "'consumed_requirement','1')),clock_timestamp()+interval '5 minutes')",
+            (pool_id, epoch_id, pool_key, sell_fill_id),
+        )
+        cursor.execute(
+            "INSERT INTO strategy_inventory_lots("
+            "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,cost_amount,"
+            "cost_currency,remaining_base_quantity,remaining_cost_amount,"
+            "consumed_cost_amount,fee_amount,client_order_id,venue_order_id,trade_id,"
+            "order_event_id,supersedes_lot_id,lot_state,acquired_at) VALUES("
+            "%s,%s,'S3','BTCUSDT.BINANCE','BTC',1,10,'USDT',0,0,10,0,"
+            "'conflict-sell-client','8502',%s,%s,%s,'CLOSED',clock_timestamp())",
+            (
+                pool_id, epoch_id, f"conflict-sell-trade:{root_lot_id}",
+                sell_fill_id, root_lot_id,
+            ),
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="exceeds committed occupancy"):
+            cursor.execute(
+                "SELECT public.release_spot_buy_commitments_from_reduction(%s,%s,%s)",
+                (pool_id, epoch_id, sell_fill_id),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT committed_quantity,jsonb_array_length(consumed_fill_evidence) "
+            "FROM capital_reservations WHERE reservation_id=%s", (buy_id,),
+        )
+        assert cursor.fetchone() == (Decimal("1"), 1)
+
+
+def test_live_concurrent_spot_sell_reservations_cannot_cumulatively_oversell(
+    accounting_journal_pg,  # noqa: F811
+):
+    name, connection = accounting_journal_pg
+    psycopg2 = pytest.importorskip("psycopg2")
+    pool_key = f"spot-race-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind="SPOT")
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "spot-race", wallet=None,
+            spot_free="500", spot_locked="0", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute(
+            "INSERT INTO strategy_inventory_lots("
+            "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,"
+            "cost_amount,cost_currency,remaining_base_quantity,fee_amount,"
+            "client_order_id,venue_order_id,trade_id,lot_state,acquired_at) VALUES("
+            "%s,%s,'S3','BTCUSDT.BINANCE','BTC',1,10,'USDT',1,0,"
+            "'owned-client','owned-venue','owned-trade','OPEN',clock_timestamp())",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        for suffix in ("a", "b"):
+            _entry_intent(
+                cursor, pool_key, f"spot-race-{suffix}", f"spot-race-client-{suffix}",
+                "BTCUSDT.BINANCE", side="SELL", position_side="BOTH",
+                quantity="0.6", notional="6", leverage=None,
+            )
+        cursor.execute("RESET ROLE")
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+
+    def reserve(suffix: str):
+        worker = psycopg2.connect(dsn, connect_timeout=10)
+        worker.autocommit = True
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SET ROLE strategy_user")
+                cursor.execute(
+                    "SELECT public.reserve_strategy_capital("
+                    "%s,'S3',%s,'BTCUSDT.BINANCE','BOTH','SPOT_SELL','SELL',"
+                    "clock_timestamp()+interval '5 minutes')",
+                    (pool_key, f"spot-race-{suffix}"),
+                )
+                return cursor.fetchone()[0]
+        finally:
+            worker.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(reserve, ("a", "b")))
+    assert sum(result["eligible"] is True for result in results) == 1
+    blocked = next(result for result in results if result["eligible"] is False)
+    assert "oversell" in blocked["block_reason"]
+
+
+def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"reserve-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "reserve", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "request-1", "client-1",
+            "BTCUSDT-PERP.BINANCE", notional="800", leverage="10",
+        )
+        call = (
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,'BTCUSDT-PERP.BINANCE','LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')"
+        )
+        cursor.execute(call, (pool_key, "request-1"))
+        first = cursor.fetchone()[0]
+        assert first["eligible"] is True
+        assert Decimal(first["max_deployable"]) == Decimal("100")
+        _entry_intent(
+            cursor, pool_key, "request-2", "client-2",
+            "BTCUSDT-PERP.BINANCE", notional="300", leverage="10",
+        )
+        cursor.execute(call, (pool_key, "request-2"))
+        blocked = cursor.fetchone()[0]
+        assert blocked["eligible"] is False
+        assert "unproven" in blocked["block_reason"]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,'client-1')",
+            (first["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'client-1','venue-1')",
+            (first["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT-PERP.BINANCE','client-1',"
+            "'venue-1',0.375,1700000000000000000,1700000000000000001,%s,%s,"
+            "'LONG','fill-1')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'venue-1','fill-1',30,clock_timestamp())",
+            (first["reservation_id"],),
+        )
+        partial = cursor.fetchone()[0]
+        assert partial["state"] == "PARTIALLY_FILLED"
+        assert Decimal(partial["held_quantity"]) == Decimal("50")
+        assert Decimal(partial["committed_quantity"]) == Decimal("30")
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT-PERP.BINANCE','client-1',"
+            "'venue-1',0.125,1700000000000000002,1700000000000000003,%s,%s,"
+            "'LONG','fill-2')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'venue-1','fill-2',0.001,clock_timestamp())",
+            (first["reservation_id"],),
+        )
+        second_fill = cursor.fetchone()[0]
+        assert Decimal(second_fill["held_quantity"]) == Decimal("40")
+        assert Decimal(second_fill["committed_quantity"]) == Decimal("40")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'venue-1','fill-1',999,clock_timestamp())",
+            (first["reservation_id"],),
+        )
+        replay_a = cursor.fetchone()[0]
+        assert replay_a["replayed"] is True
+        assert Decimal(replay_a["held_quantity"]) == Decimal("40")
+        assert Decimal(replay_a["committed_quantity"]) == Decimal("40")
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,quantity,ts_event,ts_init,pool_id,epoch_id,position_side) "
+            "VALUES('UPDATED','TRADER','S3','BTCUSDT-PERP.BINANCE','client-1',"
+            "'venue-1',0.875,1700000000000000004,1700000000000000005,%s,%s,'LONG')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.amend_strategy_reservation("
+            "%s,999,0,NULL)", (first["reservation_id"],),
+        )
+        amended = cursor.fetchone()[0]
+        assert Decimal(amended["held_quantity"]) == Decimal("30")
+        cursor.execute(
+            "SELECT public.begin_strategy_instrument_claim_release(%s)",
+            (first["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["claim_state"] == "RELEASING"
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.finalize_strategy_instrument_claim_release("
+                "%s,clock_timestamp(),'caller timestamp is not proof')",
+                (first["reservation_id"],),
+            )
+        _entry_intent(
+            cursor, pool_key, "request-unknown", "client-unknown",
+            "ETHUSDT-PERP.BINANCE", notional="200", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','request-unknown','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        unknown = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at=clock_timestamp()-interval '1 second' "
+            "WHERE reservation_id=%s", (unknown["reservation_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.expire_strategy_reservations(%s)", (pool_key,),
+        )
+        assert cursor.fetchone()[0] == 1
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,held_quantity,block_reason FROM capital_reservations "
+            "WHERE reservation_id=%s", (unknown["reservation_id"],),
+        )
+        state, held, reason = cursor.fetchone()
+        assert state == "EXPIRED_BLOCKED"
+        assert held == Decimal("20")
+        assert "unknown submission outcome" in reason
+        cursor.execute(
+            "INSERT INTO capital_reservations("
+            "pool_id,epoch_id,pool_key,strategy_id,request_id,instrument_id,"
+            "position_side,order_class,side,reservation_asset,requested_quantity,"
+            "approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,"
+            "risk_valuation_at,state,expires_at) VALUES("
+            "%s,%s,%s,'S4','s4-bootstrap','SOLUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY','USDT',10,10,10,0,10,clock_timestamp(),"
+            "'HELD',clock_timestamp()+interval '5 minutes') RETURNING reservation_id",
+            (pool_id, epoch_id, pool_key),
+        )
+        s4_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO strategy_instrument_claims("
+            "strategy_id,instrument_id,account_type,venue,source,active,updated_at,"
+            "note,request_id,pool_key,epoch_id,position_side,venue_position_id,"
+            "reservation_id,lifecycle_state,created_at) VALUES("
+            "'S4','SOLUSDT-PERP.BINANCE','futures','BINANCE','test',true,"
+            "clock_timestamp(),'isolation','s4-bootstrap',%s,%s,'LONG',"
+            "'SOLUSDT-PERP.BINANCE-LONG',%s,'PROVISIONAL',clock_timestamp())",
+            (pool_key, epoch_id, s4_reservation),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT strategy_id,reservation_id,claim_lifecycle_state,reservation_state "
+            "FROM public.read_strategy_reservation_bootstrap(%s,'S3')",
+            (pool_key,),
+        )
+        bootstrap = cursor.fetchall()
+        assert bootstrap == [
+            ("S3", first["reservation_id"], "RELEASING", "RELEASE_PENDING"),
+            ("S3", unknown["reservation_id"], "RECOVERY_REQUIRED", "EXPIRED_BLOCKED"),
+        ]
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_manager")
+        with pytest.raises(Exception, match="terminal venue order evidence is missing"):
+            cursor.execute(
+                "SELECT public.recover_orphaned_capital_reservation(%s,'no proof')",
+                (unknown["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'REJECTED','TRADER','S3','ETHUSDT-PERP.BINANCE','client-unknown',"
+            "1700000000000000006,1700000000000000007,%s,%s,'LONG')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_orphaned_capital_reservation(%s,'persisted reject')",
+            (unknown["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute("SELECT * FROM capital_reservations")
+        _entry_intent(
+            cursor, pool_key, "lease-request", "lease-client",
+            "ADAUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-request','ADAUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        lease_reservation = cursor.fetchone()[0]
+        with pytest.raises(Exception, match="reservation is missing"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-a',"
+                "clock_timestamp()+interval '5 minutes')",
+                (str(uuid.uuid4()), pool_key),
+            )
+        with pytest.raises(Exception, match="exact held reservation and claim"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,'ADAUSDT-PERP.BINANCE','S4','runner-a',"
+                "clock_timestamp()+interval '5 minutes')",
+                (lease_reservation["reservation_id"], pool_key),
+            )
+        for invalid_expiry in (
+            "'infinity'::timestamptz",
+            "clock_timestamp()-interval '1 second'",
+            "clock_timestamp()+interval '1 day'",
+        ):
+            with pytest.raises(Exception, match="finite future bounded expiry"):
+                cursor.execute(
+                    "SELECT public.authorize_symbol_risk_configuration("
+                    "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-a',"
+                    f"{invalid_expiry})",
+                    (lease_reservation["reservation_id"], pool_key),
+                )
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-a',"
+            "clock_timestamp()+interval '5 minutes')",
+            (lease_reservation["reservation_id"], pool_key),
+        )
+        lease = cursor.fetchone()[0]
+        assert lease["fencing_generation"] == 1
+        cursor.execute(
+            "SELECT lease_id,lease_fencing_generation FROM "
+            "public.read_strategy_reservation_bootstrap(%s,'S3') "
+            "WHERE reservation_id=%s",
+            (pool_key, lease_reservation["reservation_id"]),
+        )
+        assert cursor.fetchone() == (
+            str(lease["lease_id"]), lease["fencing_generation"],
+        )
+        with pytest.raises(Exception, match="fencing conflict"):
+            cursor.execute(
+                "SELECT public.commit_symbol_risk_configuration("
+                "%s,2,'LEVERAGE')", (lease["lease_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases "
+            "SET expires_at=clock_timestamp()-interval '1 second' WHERE lease_id=%s",
+            (lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.expire_symbol_risk_configuration_leases(%s)",
+                (pool_key,),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.expire_symbol_risk_configuration_leases(%s)",
+            (pool_key,),
+        )
+        assert cursor.fetchone()[0] == 1
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET state='SUBMITTED',"
+            "client_order_id='lease-uncertain-client' WHERE reservation_id=%s",
+            (lease_reservation["reservation_id"],),
+        )
+        cursor.execute("SET ROLE accounting_manager")
+        with pytest.raises(Exception, match="lacks fenced signed readback"):
+            cursor.execute(
+                "SELECT public.recover_symbol_risk_configuration("
+                "%s,1,clock_timestamp(),'unsafe submitted recovery')",
+                (lease["lease_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET state='HELD',client_order_id=NULL "
+            "WHERE reservation_id=%s", (lease_reservation["reservation_id"],),
+        )
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_symbol_risk_configuration("
+            "%s,1,clock_timestamp(),'signed leverage readback')",
+            (lease["lease_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-b',"
+            "clock_timestamp()+interval '5 minutes')",
+            (lease_reservation["reservation_id"], pool_key),
+        )
+        restarted = cursor.fetchone()[0]
+        assert restarted["fencing_generation"] == 2
+        cursor.execute(
+            "SELECT public.commit_symbol_risk_configuration(%s,2,'LEVERAGE')",
+            (restarted["lease_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        cursor.execute("RESET ROLE")
+        release_at = datetime.now(timezone.utc)
+        release_text = release_at.isoformat()
+        release_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-restart-release", wallet="500",
+            fetched_at=release_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ADAUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "10", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, release_snapshot, expected="500", observed="500",
+            source_fresh_at=release_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,2,%s)",
+            (restarted["lease_id"], release_at),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT reservation_id,lifecycle_state,position_side FROM "
+            "strategy_instrument_claims WHERE reservation_id=%s",
+            (first["reservation_id"],),
+        )
+        assert cursor.fetchone() == (first["reservation_id"], "RELEASING", "LONG")
+
+
+@pytest.mark.parametrize(
+    "expiry_sql",
+    ("'infinity'::timestamptz", "clock_timestamp()-interval '1 second'",
+     "clock_timestamp()+interval '1 day'"),
+)
+def test_live_reservation_expiry_must_be_finite_future_and_bounded(
+    accounting_journal_pg, expiry_sql,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"bounded-expiry-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "bounded-expiry", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "bounded-expiry", "bounded-expiry-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        with pytest.raises(Exception, match="finite future bounded expiry"):
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3','bounded-expiry','BTCUSDT-PERP.BINANCE','LONG',"
+                f"'ENTRY_INCREASE','BUY',{expiry_sql})",
+                (pool_key,),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM capital_reservations WHERE request_id='bounded-expiry'",
+        )
+        assert cursor.fetchone()[0] == 0
+
+
+def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-readback-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        before_lease = datetime.now(timezone.utc)
+        before_text = before_lease.isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "lease-before", wallet="500",
+            fetched_at=before_text, raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=before_text,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-readback-held", "lease-readback-held-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-readback-held','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        held_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'BTCUSDT-PERP.BINANCE','S3','runner-held',"
+            "clock_timestamp()+interval '5 minutes')",
+            (held_reservation["reservation_id"], pool_key),
+        )
+        held_lease = cursor.fetchone()[0]
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (held_lease["lease_id"], before_lease),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_coordinator")
+        for invalid_readback in (
+            before_lease,
+            datetime.now(timezone.utc),
+            datetime.now(timezone.utc) + timedelta(seconds=10),
+        ):
+            with pytest.raises(Exception, match="durable signed readback"):
+                cursor.execute(
+                    "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                    (held_lease["lease_id"], invalid_readback),
+                )
+        cursor.execute("RESET ROLE")
+
+        held_empty_at = datetime.now(timezone.utc)
+        held_empty_text = held_empty_at.isoformat()
+        held_empty_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-held-empty", wallet="500",
+            fetched_at=held_empty_text,
+            raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, held_empty_snapshot, expected="500", observed="500",
+            source_fresh_at=held_empty_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="durable signed readback"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (held_lease["lease_id"], held_empty_at),
+            )
+        cursor.execute("RESET ROLE")
+
+        held_wrong_at = datetime.now(timezone.utc)
+        held_wrong_text = held_wrong_at.isoformat()
+        held_wrong_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-held-wrong", wallet="500",
+            fetched_at=held_wrong_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "BTCUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "5", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, held_wrong_snapshot, expected="500", observed="500",
+            source_fresh_at=held_wrong_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="durable signed readback"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (held_lease["lease_id"], held_wrong_at),
+            )
+        cursor.execute("RESET ROLE")
+
+        held_fresh = datetime.now(timezone.utc)
+        held_fresh_text = held_fresh.isoformat()
+        held_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-held-fresh", wallet="500",
+            fetched_at=held_fresh_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "BTCUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "10", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, held_snapshot, expected="500", observed="500",
+            source_fresh_at=held_fresh_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (held_lease["lease_id"], held_fresh),
+        )
+        released = cursor.fetchone()[0]
+        assert released["state"] == "RELEASED"
+        assert released["replayed"] is False
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (held_lease["lease_id"], held_fresh),
+        )
+        assert cursor.fetchone()[0]["replayed"] is True
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+            (held_reservation["reservation_id"], "lease-readback-held-client"),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        cursor.execute("RESET ROLE")
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-readback-mutating",
+            "lease-readback-mutating-client", "ETHUSDT-PERP.BINANCE",
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-readback-mutating','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        mutating_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ETHUSDT-PERP.BINANCE','S3','runner-mutating',"
+            "clock_timestamp()+interval '5 minutes')",
+            (mutating_reservation["reservation_id"], pool_key),
+        )
+        mutating_lease = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
+            (mutating_lease["lease_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        with pytest.raises(Exception, match="claim activation or reservation hold is stale"):
+            cursor.execute(
+                "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+                (
+                    mutating_reservation["reservation_id"],
+                    "lease-readback-mutating-client",
+                ),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="durable signed readback"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (mutating_lease["lease_id"], held_fresh),
+            )
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET created_at="
+            "clock_timestamp()-interval '45 seconds',updated_at="
+            "clock_timestamp()-interval '40 seconds' WHERE lease_id=%s",
+            (mutating_lease["lease_id"],),
+        )
+        stale_at = datetime.now(timezone.utc) - timedelta(seconds=35)
+        stale_text = stale_at.isoformat()
+        stale_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-mutating-stale", wallet="500",
+            fetched_at=stale_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ETHUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "10", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, stale_snapshot, expected="500", observed="500",
+            source_fresh_at=stale_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="durable signed readback"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (mutating_lease["lease_id"], stale_at),
+            )
+        cursor.execute("RESET ROLE")
+
+        wrong_at = datetime.now(timezone.utc)
+        wrong_text = wrong_at.isoformat()
+        wrong_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-mutating-wrong", wallet="500",
+            fetched_at=wrong_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ETHUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "5", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, wrong_snapshot, expected="500", observed="500",
+            source_fresh_at=wrong_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        with pytest.raises(Exception, match="durable signed readback"):
+            cursor.execute(
+                "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+                (mutating_lease["lease_id"], wrong_at),
+            )
+        cursor.execute("RESET ROLE")
+
+        valid_at = datetime.now(timezone.utc)
+        valid_text = valid_at.isoformat()
+        valid_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-mutating-valid", wallet="500",
+            fetched_at=valid_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ETHUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "10", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, valid_snapshot, expected="500", observed="500",
+            source_fresh_at=valid_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (mutating_lease["lease_id"], valid_at),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-readback-expired",
+            "lease-readback-expired-client", "ADAUSDT-PERP.BINANCE",
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-readback-expired','ADAUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        expired_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-expired',"
+            "clock_timestamp()+interval '5 minutes')",
+            (expired_reservation["reservation_id"], pool_key),
+        )
+        expired_lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE lease_id=%s",
+            (expired_lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (expired_lease["lease_id"], valid_at),
+        )
+        expired = cursor.fetchone()[0]
+        assert expired["state"] == "RECOVERY_REQUIRED"
+        assert expired["replayed"] is False
+        cursor.execute("RESET ROLE")
+
+
+def test_live_signed_reconciliation_releases_lease_through_repository_after_restart(
+    accounting_journal_pg, monkeypatch,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-repository-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc)
+        initial_text = initial_at.isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-repository-initial", wallet="500",
+            fetched_at=initial_text,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_text,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-repository-request",
+            "lease-repository-client", "SOLUSDT-PERP.BINANCE",
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-repository-request','SOLUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'SOLUSDT-PERP.BINANCE','S3','runner-repository',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservation["reservation_id"], pool_key),
+        )
+        lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.read_symbol_risk_configuration_release_candidates("
+                "%s,%s,%s)", (pool_id, epoch_id, initial_at),
+            )
+        cursor.execute("RESET ROLE")
+
+    signed_at = datetime.now(timezone.utc) + timedelta(milliseconds=500)
+    signed_at_ms = int(signed_at.timestamp() * 1000)
+    responses = {
+        "/fapi/v2/account": {
+            "multiAssetsMargin": False,
+            "assets": [{
+                "asset": "USDT", "walletBalance": "500",
+                "updateTime": signed_at_ms,
+            }],
+            "totalMarginBalance": "500", "totalUnrealizedProfit": "0",
+            "availableBalance": "500",
+            "positions": [{
+                "symbol": "SOLUSDT", "positionSide": "LONG",
+                "positionAmt": "0", "leverage": "10",
+                "marginType": "isolated",
+            }],
+        },
+        "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        "/fapi/v1/openOrders": [],
+        "/fapi/v1/openAlgoOrders": [],
+    }
+    monkeypatch.setattr(
+        venue_binance, "_source_signed_get",
+        lambda _host, _key, _sign, path, _params, *, timeout: responses[path],
+    )
+    monkeypatch.setattr(venue_binance.time, "time", lambda: signed_at_ms / 1000)
+    observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+    assert observation is not None
+    signed_readback_at = datetime.fromtimestamp(
+        observation.fetched_at_ms / 1000, tz=timezone.utc,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE accounting_coordinator")
+    writer = coordinator_repository.AccountingRepository(
+        connection, revision="lease-repository-production-path",
+    )
+    snapshot_id = writer.persist_account_snapshot(
+        str(pool_id), str(epoch_id), observation, freshness_state="FRESH",
+    )
+    writer.record_reconciliation(
+        epoch_id=str(epoch_id), currency="USDT", asset="USDT",
+        source_snapshot_id=snapshot_id,
+        expected_amount=Decimal("500"), observed_amount=Decimal("500"),
+        source_fresh_at=signed_readback_at,
+        evidence_watermark=observation.raw_payload_hash,
+        status="HEALTHY", entry_authorization_enabled=False,
+        projection_verified=True,
+    )
+    assert writer.reconcile_symbol_risk_configuration_leases(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+        signed_readback_at=signed_readback_at,
+    ) == {"candidates": 1, "released": 1}
+    restarted_writer = coordinator_repository.AccountingRepository(
+        connection, revision="lease-repository-restart",
+    )
+    assert restarted_writer.reconcile_symbol_risk_configuration_leases(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+        signed_readback_at=signed_readback_at,
+    ) == {"candidates": 0, "released": 0}
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,confirmed_at FROM symbol_risk_configuration_leases "
+            "WHERE lease_id=%s", (lease["lease_id"],),
+        )
+        state, confirmed_at = cursor.fetchone()
+        assert state == "RELEASED"
+        assert confirmed_at == signed_readback_at

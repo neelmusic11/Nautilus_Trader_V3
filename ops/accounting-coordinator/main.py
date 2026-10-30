@@ -667,14 +667,15 @@ class ObservationCoordinator:
                 unrealized_pnl=observation.total_unrealized_profit,
                 observed_margin_balance=observation.total_margin_balance,
             )
+            signed_readback_at = datetime.fromtimestamp(
+                observation.fetched_at_ms / 1000, tz=timezone.utc
+            )
             reconciliation_id = self.repository.record_reconciliation(
                 epoch_id=epoch_id, currency="USDT", asset="USDT",
                 source_snapshot_id=snapshot_id,
                 expected_amount=result.expected_wallet,
                 observed_amount=result.observed_wallet,
-                source_fresh_at=datetime.fromtimestamp(
-                    observation.fetched_at_ms / 1000, tz=timezone.utc
-                ),
+                source_fresh_at=signed_readback_at,
                 evidence_watermark=rebuilt.content_hash if hasattr(rebuilt, "content_hash") else rebuilt.canonical_bytes().hex(),
                 status=result.status,
                 entry_authorization_enabled=(
@@ -682,6 +683,13 @@ class ObservationCoordinator:
                     and epoch.state == "ACTIVE"
                 ),
                 projection_verified=projection_verified,
+            )
+            self.repository.reconcile_symbol_risk_configuration_leases(
+                pool_id=pool_id, epoch_id=epoch_id,
+                signed_readback_at=signed_readback_at,
+            )
+            self.repository.reconcile_capital_reservations(
+                pool_id=pool_id, epoch_id=epoch_id,
             )
             calendar_timezone = epoch.risk_timezone
             persisted_timezone = calendar_timezone
@@ -1172,17 +1180,26 @@ class SpotObservationCoordinator:
         )
         authorization_blocked = blocked or bool(epoch.spot_unknown_basis_assets)
         status = "BROKEN" if blocked else result.status
+        signed_readback_at = datetime.fromtimestamp(
+            observation.fetched_at_ms / 1000, tz=timezone.utc
+        )
         reconciliation_id = self.repository.record_reconciliation(
             epoch_id=epoch_id, currency="USDT", asset="USDT",
             source_snapshot_id=snapshot_id, expected_amount=result.expected_usdt,
             observed_amount=result.observed_usdt,
-            source_fresh_at=datetime.fromtimestamp(
-                observation.fetched_at_ms / 1000, tz=timezone.utc
-            ), evidence_watermark=rebuilt.content_hash, status=status,
+            source_fresh_at=signed_readback_at,
+            evidence_watermark=rebuilt.content_hash, status=status,
             entry_authorization_enabled=(
                 self.ledger_mode == "active" and not authorization_blocked
                 and epoch.state == "ACTIVE"
             ), projection_verified=projection_verified,
+        )
+        self.repository.reconcile_symbol_risk_configuration_leases(
+            pool_id=pool_id, epoch_id=epoch_id,
+            signed_readback_at=signed_readback_at,
+        )
+        self.repository.reconcile_capital_reservations(
+            pool_id=pool_id, epoch_id=epoch_id,
         )
         calendar_timezone = epoch.risk_timezone
         persisted_timezone = calendar_timezone

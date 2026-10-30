@@ -16,6 +16,7 @@ import yaml
 from nui.sdk import venue_binance
 from nui.sdk.accounting_types import (
     FuturesAccountObservation, FuturesFundingRateEvent, FuturesIncomeEvent,
+    SignedFuturesPositionEvidence, SignedOpenOrderEvidence,
 )
 from nui.sdk.accounting_types import (
     BinanceCashflowEvent, SpotAccountObservation, SpotAssetBalance, SpotTradeEvent,
@@ -417,6 +418,116 @@ def test_snapshot_persists_source_fetch_revision_and_invalid_mode():
     assert params[4] == datetime.fromtimestamp(1_700_000_000.5, tz=timezone.utc)
     assert params[5] == "revision-7"
     assert params[9] == "INVALID_MODE"
+
+
+def test_snapshot_persists_normalized_signed_order_position_and_inventory_evidence():
+    conn = Connection()
+    repo = repository.AccountingRepository(conn, revision="revision-evidence")
+    repo.persist_account_snapshot(
+        "pool-id", "epoch-id", _account(
+            open_orders=(SignedOpenOrderEvidence(
+                symbol="BTCUSDT", client_order_id="client-1",
+                venue_order_id="venue-1", side="BUY", position_side="LONG",
+                status="NEW", original_quantity=Decimal("0.100000000000000001"),
+                executed_quantity=Decimal("0.000000000000000001"),
+            ),),
+            positions=(SignedFuturesPositionEvidence(
+                symbol="BTCUSDT", position_side="LONG",
+                quantity=Decimal("0.099999999999999999"),
+                leverage=Decimal("10"), margin_mode="ISOLATED",
+            ),),
+        ), freshness_state="FRESH",
+    )
+    _, futures_params = next(
+        call for call in conn.calls if "venue_account_snapshots" in call[0]
+    )
+    futures_payload = json.loads(futures_params[17])
+    assert futures_payload["open_orders"] == [{
+        "client_order_id": "client-1", "close_position": False,
+        "executed_quantity": "1E-18",
+        "original_quantity": "0.100000000000000001", "position_side": "LONG",
+        "side": "BUY", "status": "NEW", "symbol": "BTCUSDT",
+        "venue_order_id": "venue-1",
+    }]
+    assert futures_payload["positions"] == [{
+        "leverage": "10", "margin_mode": "ISOLATED", "position_side": "LONG",
+        "quantity": "0.099999999999999999", "symbol": "BTCUSDT",
+    }]
+
+    spot_conn = Connection()
+    spot_repo = repository.AccountingRepository(
+        spot_conn, revision="revision-evidence",
+    )
+    spot_repo.persist_account_snapshot(
+        "pool-id", "epoch-id", SpotAccountObservation(
+            account_uid=7, source="binance_api_v3_account", asset="USDT",
+            usdt_free=Decimal("90"), usdt_locked=Decimal("10"),
+            inventory=(SpotAssetBalance(
+                "BTC", Decimal("1.000000000000000001"), Decimal("0.25"),
+            ),),
+            source_event_time_ms=1_700_000_000_000,
+            fetched_at_ms=1_700_000_000_500, raw_payload_hash="spot-hash",
+            open_orders=(SignedOpenOrderEvidence(
+                symbol="BTCUSDT", client_order_id="spot-client",
+                venue_order_id="spot-venue", side="SELL", position_side="BOTH",
+                status="NEW", original_quantity=Decimal("0.5"),
+                executed_quantity=Decimal("0"),
+            ),),
+        ), freshness_state="FRESH",
+    )
+    _, spot_params = next(
+        call for call in spot_conn.calls if "venue_account_snapshots" in call[0]
+    )
+    spot_payload = json.loads(spot_params[17])
+    assert spot_payload["inventory"] == [{
+        "asset": "BTC", "free": "1.000000000000000001", "locked": "0.25",
+    }]
+    assert "positions" not in spot_payload
+    assert spot_payload["open_orders"][0]["close_position"] is False
+
+
+def test_repository_reconciles_reservations_only_through_protected_functions():
+    reservation_id = "00000000-0000-0000-0000-000000000016"
+    conn = Connection(rows=[
+        ([{"reservation_id": reservation_id, "reflect": True, "finalize": True}],),
+        ({"reservation_id": reservation_id, "reflected": True},),
+        ({"reservation_id": reservation_id, "state": "RELEASED"},),
+    ])
+    repo = repository.AccountingRepository(conn, revision="revision-evidence")
+    assert repo.reconcile_capital_reservations(
+        pool_id="00000000-0000-0000-0000-000000000001",
+        epoch_id="00000000-0000-0000-0000-000000000002",
+    ) == {"candidates": 1, "reflected": 1, "finalized": 1}
+    sql = " ".join(call[0] for call in conn.calls)
+    assert "read_capital_reservation_reconciliation_candidates" in sql
+    assert "reflect_strategy_reservation_from_reconciliation" in sql
+    assert "finalize_strategy_reservation_terminal" in sql
+    assert "FROM public.capital_reservations" not in sql
+    assert "UPDATE public.capital_reservations" not in sql
+
+
+def test_repository_releases_symbol_leases_only_through_protected_functions():
+    lease_id = "00000000-0000-0000-0000-000000000116"
+    signed_readback_at = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
+    conn = Connection(rows=[
+        ([{"lease_id": lease_id, "fencing_generation": 7}],),
+        ({
+            "lease_id": lease_id, "fencing_generation": 7,
+            "state": "RELEASED", "replayed": False,
+        },),
+    ])
+    repo = repository.AccountingRepository(conn, revision="revision-evidence")
+
+    assert repo.reconcile_symbol_risk_configuration_leases(
+        pool_id="00000000-0000-0000-0000-000000000001",
+        epoch_id="00000000-0000-0000-0000-000000000002",
+        signed_readback_at=signed_readback_at,
+    ) == {"candidates": 1, "released": 1}
+    sql = " ".join(call[0] for call in conn.calls)
+    assert "read_symbol_risk_configuration_release_candidates" in sql
+    assert "release_symbol_risk_configuration" in sql
+    assert "FROM public.symbol_risk_configuration_leases" not in sql
+    assert "UPDATE public.symbol_risk_configuration_leases" not in sql
 
 
 def test_ensure_pool_is_provisional_until_observation_cycle_commits():
@@ -859,8 +970,24 @@ class LedgerFakeRepository(FakeRepository):
         return tuple(self.journal.values())
 
     def record_reconciliation(self, **kwargs):
+        self.calls.append((
+            "reconciliation", kwargs["source_fresh_at"],
+            kwargs["source_snapshot_id"],
+        ))
         self.reconciliations.append(kwargs)
         return "reconciliation-id"
+
+    def reconcile_symbol_risk_configuration_leases(
+        self, *, pool_id, epoch_id, signed_readback_at,
+    ):
+        self.calls.append((
+            "symbol_leases", pool_id, epoch_id, signed_readback_at,
+        ))
+        return {"candidates": 0, "released": 0}
+
+    def reconcile_capital_reservations(self, *, pool_id, epoch_id):
+        self.calls.append(("capital_reservations", pool_id, epoch_id))
+        return {"candidates": 0, "reflected": 0, "finalized": 0}
 
     def spot_watermarks(self, _pool_id):
         return {}
@@ -996,6 +1123,32 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
     assert repo.reconciliations[-1]["status"] == "HEALTHY"
     assert repo.reconciliations[-1]["entry_authorization_enabled"] is False
     assert repo.reconciliations[-1]["projection_verified"] is True
+    assert len([
+        call for call in repo.calls
+        if call == ("capital_reservations", "pool-id", "ledger-epoch")
+    ]) == 2
+    signed_readback_at = datetime.fromtimestamp(
+        (cutoff_ms + 9_500) / 1000, tz=timezone.utc,
+    )
+    assert len([
+        call for call in repo.calls
+        if call == (
+            "symbol_leases", "pool-id", "ledger-epoch", signed_readback_at,
+        )
+    ]) == 2
+    first_reconciliation = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "reconciliation"
+    )
+    first_lease_release = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "symbol_leases"
+    )
+    first_reservation_reconciliation = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "capital_reservations"
+    )
+    assert first_reconciliation < first_lease_release < first_reservation_reconciliation
     assert len([call for call in repo.calls if call[0] == "rebuild"]) == 4
     assert not any(call[0] == "ensure_epoch" for call in repo.calls)
     assert ("state", "ELIGIBLE", None) in repo.calls
@@ -2360,6 +2513,10 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
     assert set(calls) - first
     assert repo.reconciliations[-1]["status"] == "HEALTHY"
     assert repo.reconciliations[-1]["entry_authorization_enabled"] is True
+    assert len([
+        call for call in repo.calls
+        if call == ("capital_reservations", "pool-id", "ledger-epoch")
+    ]) == 2
     assert all(
         symbol.endswith("BTC") or symbol in {"BTCUSDT", "CONFIGUSDT"}
         for symbol in first | set(calls)

@@ -52,6 +52,56 @@ def _phase3_reset_allocation(strategy_id: str) -> tuple[list[dict[str, str]], st
     return allocations, hashlib.sha256(encoded).hexdigest()
 
 
+def _fixed_reset_allocation(
+    strategy_id: str, amount: str = "0.000",
+) -> tuple[list[dict[str, str]], str]:
+    targets = [{"strategy_id": strategy_id, "target_realized_wallet": amount}]
+    canonical = {"capital_version": 1, "targets": targets}
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
+    return targets, hashlib.sha256(encoded).hexdigest()
+
+
+def _capital_policy_metadata(
+    cursor, strategy_id: str, pool_key: str, *, safety_buffer_pct: str = "0.00",
+    updated_at_sql: str = "clock_timestamp()",
+) -> str:
+    """Publish the exact existing Strategies runtime policy metadata atomically."""
+    policy = {
+        "allocation_pct": None,
+        "compounding": "realized_only",
+        "compounding_enabled": False,
+        "pool": pool_key,
+        "safety_buffer_pct": safety_buffer_pct,
+        "sizing_basis": "realized_wallet",
+        "slicing": {"fraction": None, "mode": "equal_max_open_trade_fraction"},
+    }
+    policy_hash = hashlib.sha256(
+        json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    values = (
+        ("config_capital_pool", pool_key),
+        ("config_capital_allocation_pct", ""),
+        ("config_capital_compounding", "realized_only"),
+        ("config_capital_compounding_enabled", "false"),
+        ("config_capital_safety_buffer_pct", safety_buffer_pct),
+        ("config_capital_sizing_basis", "realized_wallet"),
+        ("config_capital_slicing_mode", "equal_max_open_trade_fraction"),
+        ("config_capital_slicing_fraction", ""),
+        ("config_capital_policy_hash", policy_hash),
+    )
+    cursor.execute(
+        "WITH authority_time AS (SELECT " + updated_at_sql + " AS updated_at) "
+        "INSERT INTO metadata(strategy_id,key,value,updated_at) "
+        "SELECT %s,v.key,v.value,authority_time.updated_at FROM (VALUES "
+        + ",".join(["(%s,%s)"] * len(values))
+        + ") AS v(key,value) CROSS JOIN authority_time "
+        "ON CONFLICT(strategy_id,key) DO UPDATE SET value=EXCLUDED.value,"
+        "updated_at=EXCLUDED.updated_at",
+        (strategy_id, *(item for pair in values for item in pair)),
+    )
+    return policy_hash
+
+
 def _compact(text: str) -> str:
     return re.sub(r"\s+", " ", text).lower()
 
@@ -572,6 +622,7 @@ def _snapshot(
     spot_free: str | None = None,
     spot_locked: str | None = None,
     fetched_at: str = "2026-10-28 00:00:01+00",
+    raw_payload: dict | None = None,
 ):
     cur.execute(
         "INSERT INTO venue_account_snapshots "
@@ -579,16 +630,17 @@ def _snapshot(
         "coordinator_revision,raw_payload_hash,account_mode,position_mode,"
         "freshness_state,asset,wallet_balance,total_margin_balance,"
         "total_unrealized_profit,available_balance,spot_free,spot_locked,raw_payload) "
-        "VALUES (%s,%s,'schema-test','2026-10-28 00:00:00+00',%s,"
-        "'schema-test',%s,'SINGLE_ASSET','HEDGE',%s,%s,%s,%s,0,%s,%s,%s,'{}') "
+        "VALUES (%s,%s,'schema-test',%s,%s,"
+        "'schema-test',%s,'SINGLE_ASSET','HEDGE',%s,%s,%s,%s,0,%s,%s,%s,%s::jsonb) "
         "RETURNING id",
         (
-            pool_id, epoch_id, fetched_at, f"snapshot-{identity}", freshness, asset,
+            pool_id, epoch_id, fetched_at, fetched_at, f"snapshot-{identity}", freshness, asset,
             None if wallet is None else Decimal(wallet),
             None if wallet is None else Decimal(wallet),
             None if wallet is None else Decimal(wallet),
             None if spot_free is None else Decimal(spot_free),
             None if spot_locked is None else Decimal(spot_locked),
+            json.dumps(raw_payload or {}),
         ),
     )
     return cur.fetchone()[0]
@@ -944,7 +996,7 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("014_extend_strategy_accounting",)
+        assert cur.fetchone() == ("016_fixed_capital_reservations",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1018,7 +1070,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("014_extend_strategy_accounting",)
+        assert cur.fetchone() == ("016_fixed_capital_reservations",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1252,14 +1304,20 @@ def test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction(
 
 def test_live_reset_preview_state_machine_binds_single_use_cas(accounting_journal_pg) -> None:
     _, conn = accounting_journal_pg
+    allocations, allocation_hash = _phase3_reset_allocation("PREVIEW-COMPAT")
+    reset_audit = {
+        "allocation_version": 1,
+        "allocation_config_hash": allocation_hash,
+        "allocations": allocations,
+    }
     with conn.cursor() as cur:
         pool_id, _ = _pool_epoch(cur, "preview-futures")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-hash','source-hash','operator-a','token-hash',"
-            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
-            (pool_id,),
+            "clock_timestamp()+interval '5 minutes',%s::jsonb)",
+            (pool_id, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         for operator, token in (("operator-b", "token-hash"), ("operator-a", "wrong-token")):
@@ -1321,20 +1379,47 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
     source_hash = "a" * 64
     token_hash = "b" * 64
     payload_hash = "c" * 64
-    allocations, allocation_hash = _phase3_reset_allocation("RESET-COMPAT")
+    targets, capital_hash = _fixed_reset_allocation("RESET-COMPAT")
     reset_audit = {
-        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
-        "allocation_config_hash": allocation_hash, "allocations": allocations,
+        "risk_timezone": "Asia/Dubai", "capital_version": 1,
+        "capital_hash": capital_hash, "targets": targets,
     }
     with conn.cursor() as cur:
         pool_id, old_epoch = _pool_epoch(cur, "activation-futures")
+        _capital_policy_metadata(
+            cur, "RESET-COMPAT", "activation-futures", safety_buffer_pct="7.50",
+            updated_at_sql="clock_timestamp()-interval '1 day'",
+        )
+        source_payload = {
+            "credential_fingerprint": "acct-activation-futures",
+            "venue": "BINANCE", "account_uid": 111,
+            "binance_environment": "demo",
+            "account_evidence": {
+                "wallet_balance": "321.123456789012345678",
+                "raw_payload_hash": "1" * 64,
+            },
+            "signed_balances": [], "symbol_universe": None,
+            "flat": True, "orderless": True,
+        }
+        activation_sql = (
+            "SELECT public.activate_fixed_accounting_reset("
+            "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
+            "'single_asset','hedge',321.123456789012345678,'USDT',"
+            "NULL,NULL,'[]'::jsonb,'[]'::jsonb,'null'::jsonb,"
+            "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)"
+        )
+        activation_params = (
+            None, token_hash, source_hash, "acct-activation-futures",
+            json.dumps(source_payload), json.dumps(reset_audit), capital_hash,
+            json.dumps(targets),
+        )
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
             "SELECT public.set_accounting_risk_timezone("
             "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
         )
         cur.execute(
-            "SELECT public.create_accounting_reset_preview("
+            "SELECT public.create_fixed_accounting_reset_preview("
             "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes',"
             "%s::jsonb)",
             (pool_id, payload_hash, source_hash, token_hash, json.dumps(reset_audit)),
@@ -1346,28 +1431,26 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             (preview_id, payload_hash, source_hash, token_hash),
         )
         assert cur.fetchone()[0] is True
-        cur.execute(
-            "SELECT public.activate_accounting_reset("
-            "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
-            "'single_asset','hedge',321.123456789012345678,'USDT',"
-            "NULL,NULL,'[]'::jsonb,'[]'::jsonb,'null'::jsonb,"
-            "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)",
-            (
-                preview_id, token_hash, source_hash, "acct-activation-futures",
-                json.dumps({
-                    "credential_fingerprint": "acct-activation-futures",
-                    "venue": "BINANCE", "account_uid": 111,
-                    "binance_environment": "demo",
-                    "account_evidence": {
-                        "wallet_balance": "321.123456789012345678",
-                        "raw_payload_hash": "1" * 64,
-                    },
-                    "signed_balances": [], "symbol_universe": None,
-                    "flat": True, "orderless": True,
-                }),
-                json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
-            ),
+        activation_params = (preview_id, *activation_params[1:])
+        with pytest.raises(Exception, match="canonical recent strategy capital metadata"):
+            cur.execute(activation_sql, activation_params)
+        cur.execute("RESET ROLE")
+        policy_hash = _capital_policy_metadata(
+            cur, "RESET-COMPAT", "activation-futures", safety_buffer_pct="7.50",
         )
+        cur.execute(
+            "UPDATE metadata SET value=%s WHERE strategy_id='RESET-COMPAT' "
+            "AND key='config_capital_policy_hash'", ("f" * 64,),
+        )
+        cur.execute("SET ROLE accounting_manager")
+        with pytest.raises(Exception, match="capital policy metadata hash mismatch"):
+            cur.execute(activation_sql, activation_params)
+        cur.execute("RESET ROLE")
+        policy_hash = _capital_policy_metadata(
+            cur, "RESET-COMPAT", "activation-futures", safety_buffer_pct="7.50",
+        )
+        cur.execute("SET ROLE accounting_manager")
+        cur.execute(activation_sql, activation_params)
         result = cur.fetchone()[0]
         assert result["preview_id"] == str(preview_id)
         assert result["state"] == "ACTIVE"
@@ -1397,6 +1480,16 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
             ("HOUSE", "HOUSE/UNATTRIBUTED", "0.000000000000000000"),
             ("STRATEGY", "RESET-COMPAT", "0.000000000000000000"),
         ]
+        cur.execute(
+            "SELECT frozen_safety_buffer_pct,capital_policy_hash,"
+            "e.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor' "
+            "FROM strategy_capital_allocations a JOIN accounting_epochs e "
+            "ON e.id=a.epoch_id WHERE a.epoch_id=%s AND a.strategy_id='RESET-COMPAT'",
+            (new_epoch,),
+        )
+        assert cur.fetchone() == (
+            Decimal("7.50"), policy_hash, "321.123456789012345678",
+        )
         cur.execute(
             "SELECT lifecycle_state FROM account_reconciliation_runs WHERE id=%s",
             (preview_id,),
@@ -1524,10 +1617,10 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
     _, conn = accounting_journal_pg
     source_hash = "d" * 64
     credential = "acct-activation-spot"
-    allocations, allocation_hash = _phase3_reset_allocation("S11")
+    targets, capital_hash = _fixed_reset_allocation("S11")
     reset_audit = {
-        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
-        "allocation_config_hash": allocation_hash, "allocations": allocations,
+        "risk_timezone": "Asia/Dubai", "capital_version": 1,
+        "capital_hash": capital_hash, "targets": targets,
     }
     signed_balances = [
         {"asset": "USDT", "free": "99.5", "locked": "0.5", "total": "100.0"},
@@ -1560,13 +1653,14 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
     }
     with conn.cursor() as cur:
         pool_id, _ = _pool_epoch(cur, "activation-spot", kind="SPOT")
+        _capital_policy_metadata(cur, "S11", "activation-spot")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
             "SELECT public.set_accounting_risk_timezone("
             "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
         )
         cur.execute(
-            "SELECT public.create_accounting_reset_preview("
+            "SELECT public.create_fixed_accounting_reset_preview("
             "%s,'payload-spot',%s,'operator-a','token-spot',"
             "clock_timestamp()+interval '5 minutes',"
             "%s::jsonb)",
@@ -1580,14 +1674,14 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
         )
         assert cur.fetchone()[0] is True
         cur.execute(
-            "SELECT public.activate_accounting_reset("
+            "SELECT public.activate_fixed_accounting_reset("
             "%s,'operator-a','token-spot',%s,%s,'2026-10-28T00:00:00+00',clock_timestamp(),"
             "'cash',NULL,100.0,'USDT',99.5,0.5,%s::jsonb,%s::jsonb,%s::jsonb,"
             "%s::jsonb,%s::jsonb,1,%s,%s::jsonb)",
             (
                 preview_id, source_hash, credential, json.dumps(inventory),
                 json.dumps(signed_balances), json.dumps(universe), json.dumps(source_payload),
-                json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
+                json.dumps(reset_audit), capital_hash, json.dumps(targets),
             ),
         )
         result = cur.fetchone()[0]
@@ -1622,10 +1716,10 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
     _, conn = accounting_journal_pg
     source_hash = "9" * 64
     credential = "acct-invalid-spot"
-    allocations, allocation_hash = _phase3_reset_allocation("S11")
+    targets, capital_hash = _fixed_reset_allocation("S11")
     reset_audit = {
-        "risk_timezone": "Asia/Dubai", "allocation_version": 1,
-        "allocation_config_hash": allocation_hash, "allocations": allocations,
+        "risk_timezone": "Asia/Dubai", "capital_version": 1,
+        "capital_hash": capital_hash, "targets": targets,
     }
     balances = [
         {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
@@ -1652,13 +1746,14 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
     }
     with conn.cursor() as cur:
         pool_id, old_epoch = _pool_epoch(cur, "invalid-spot", kind="SPOT")
+        _capital_policy_metadata(cur, "S11", "invalid-spot")
         cur.execute("SET ROLE accounting_manager")
         cur.execute(
             "SELECT public.set_accounting_risk_timezone("
             "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
         )
         cur.execute(
-            "SELECT public.create_accounting_reset_preview("
+            "SELECT public.create_fixed_accounting_reset_preview("
             "%s,'payload-invalid',%s,'operator-a','token-invalid',"
             "clock_timestamp()+interval '5 minutes',"
             "%s::jsonb)",
@@ -1673,7 +1768,7 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
         assert cur.fetchone()[0] is True
         with pytest.raises(Exception, match="signed balances are invalid"):
             cur.execute(
-                "SELECT public.activate_accounting_reset("
+                "SELECT public.activate_fixed_accounting_reset("
                 "%s,'operator-a','token-invalid',%s,%s,"
                 "'2026-10-28T00:00:00+00',clock_timestamp(),"
                 "'cash',NULL,100,'USDT',100,0,%s::jsonb,%s::jsonb,%s::jsonb,"
@@ -1682,7 +1777,7 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
                     preview_id, source_hash, credential,
                     json.dumps([{"asset": "BTC", "amount": "0.012"}]),
                     json.dumps(balances), json.dumps(universe), json.dumps(payload),
-                    json.dumps(reset_audit), allocation_hash, json.dumps(allocations),
+                    json.dumps(reset_audit), capital_hash, json.dumps(targets),
                 ),
             )
         cur.execute("RESET ROLE")
@@ -2099,6 +2194,12 @@ def test_live_all_accounting_money_rejects_nonfinite_and_preserves_zero(
 
 def test_live_reset_preview_expiry_is_finite_future_and_bounded(accounting_journal_pg) -> None:
     _, conn = accounting_journal_pg
+    allocations, allocation_hash = _phase3_reset_allocation("PREVIEW-EXPIRY")
+    reset_audit = {
+        "allocation_version": 1,
+        "allocation_config_hash": allocation_hash,
+        "allocations": allocations,
+    }
     with conn.cursor() as cur:
         pool_id, _ = _pool_epoch(cur, "preview-expiry-futures")
         cur.execute("SET ROLE accounting_manager")
@@ -2112,14 +2213,14 @@ def test_live_reset_preview_expiry_is_finite_future_and_bounded(accounting_journ
                 cur.execute(
                     "SELECT public.create_accounting_reset_preview("
                     f"%s,'payload-{identity}','source-{identity}','operator-a',"
-                    f"'token-{identity}',{expiry},'{{}}'::jsonb)",
-                    (pool_id,),
+                    f"'token-{identity}',{expiry},%s::jsonb)",
+                    (pool_id, json.dumps(reset_audit)),
                 )
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-valid','source-valid','operator-a','token-valid',"
-            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
-            (pool_id,),
+            "clock_timestamp()+interval '5 minutes',%s::jsonb)",
+            (pool_id, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         cur.execute("RESET ROLE")
@@ -2184,6 +2285,12 @@ def test_live_postings_have_journal_event_lookup_index(accounting_journal_pg) ->
 
 def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_journal_pg) -> None:
     name, conn = accounting_journal_pg
+    allocations, allocation_hash = _phase3_reset_allocation("JOURNAL-COMPAT")
+    reset_audit = {
+        "allocation_version": 1,
+        "allocation_config_hash": allocation_hash,
+        "allocations": allocations,
+    }
     with conn.cursor() as cur:
         futures_pool, futures_epoch = _pool_epoch(cur, "journal-futures")
         spot_pool, spot_epoch = _pool_epoch(cur, "journal-spot", "SPOT")
@@ -2313,8 +2420,8 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         cur.execute(
             "SELECT public.create_accounting_reset_preview("
             "%s,'payload-hash','source-hash','operator-a','token-hash',"
-            "clock_timestamp()+interval '5 minutes','{}'::jsonb)",
-            (futures_pool,),
+            "clock_timestamp()+interval '5 minutes',%s::jsonb)",
+            (futures_pool, json.dumps(reset_audit)),
         )
         preview_id = cur.fetchone()[0]
         with pytest.raises(Exception, match="permission denied"):
@@ -2538,7 +2645,25 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
 
     populated = _manager_alembic(name, "downgrade 011_accounting_observation")
     assert populated.returncode != 0
-    assert "refusing downgrade 012: accounting journal evidence exists" in populated.stdout + populated.stderr
+    assert "refusing downgrade 014: strategy accounting evidence exists" in (
+        populated.stdout + populated.stderr
+    )
+
+    with conn.cursor() as cur:
+        cur.execute("SET session_replication_role = replica")
+        cur.execute(
+            "UPDATE account_reconciliation_runs SET reset_allocation_config=NULL"
+        )
+        cur.execute("SET session_replication_role = origin")
+    phase3_downgraded = _manager_alembic(name, "downgrade 013_accounting_transfer_type")
+    assert phase3_downgraded.returncode == 0, (
+        phase3_downgraded.stdout + phase3_downgraded.stderr
+    )
+    journal_populated = _manager_alembic(name, "downgrade 011_accounting_observation")
+    assert journal_populated.returncode != 0
+    assert "refusing downgrade 012: accounting journal evidence exists" in (
+        journal_populated.stdout + journal_populated.stderr
+    )
 
     with conn.cursor() as cur:
         # Empty this disposable fixture under the superuser-only replication

@@ -39,6 +39,8 @@ try:
         FuturesAccountObservation,
         FuturesFundingRateEvent,
         FuturesIncomeEvent,
+        SignedFuturesPositionEvidence,
+        SignedOpenOrderEvidence,
         SpotAccountObservation,
         SpotAssetBalance,
         SpotTradeEvent,
@@ -49,6 +51,8 @@ except ImportError:  # pragma: no cover - direct SDK module import fallback
         FuturesAccountObservation,
         FuturesFundingRateEvent,
         FuturesIncomeEvent,
+        SignedFuturesPositionEvidence,
+        SignedOpenOrderEvidence,
         SpotAccountObservation,
         SpotAssetBalance,
         SpotTradeEvent,
@@ -620,6 +624,117 @@ def _strict_int(row: dict, key: str) -> int:
     return value
 
 
+def _normalized_open_orders(
+    rows: object, *, account_type: str,
+) -> tuple[SignedOpenOrderEvidence, ...]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{account_type} open orders response was not a list")
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError(f"{account_type} open order row was not an object")
+        symbol = row.get("symbol")
+        client_order_id = row.get("clientOrderId") or row.get("clientAlgoId")
+        venue_order_id = row.get("orderId") or row.get("algoId")
+        side = row.get("side")
+        position_side = row.get("positionSide", "BOTH")
+        status = row.get("status") or row.get("orderStatus") or row.get("algoStatus")
+        is_algo = "algoId" in row or "clientAlgoId" in row
+        close_position = row.get("closePosition", False)
+        original_key = (
+            "origQty" if "origQty" in row
+            else "quantity" if "quantity" in row
+            else None
+        )
+        executed_key = (
+            "executedQty" if "executedQty" in row
+            else "actualQty" if "actualQty" in row
+            else None
+        )
+        if (
+            not isinstance(symbol, str) or not symbol
+            or not isinstance(client_order_id, str) or not client_order_id
+            or isinstance(venue_order_id, bool)
+            or not isinstance(venue_order_id, (int, str))
+            or not str(venue_order_id).strip()
+            or side not in {"BUY", "SELL"}
+            or position_side not in {"BOTH", "LONG", "SHORT"}
+            or not isinstance(status, str) or not status
+            or not isinstance(close_position, bool)
+            or (
+                (original_key is None or executed_key is None)
+                and not (is_algo and close_position)
+            )
+        ):
+            raise ValueError(f"{account_type} open order identity is incomplete")
+        normalized.append(SignedOpenOrderEvidence(
+            symbol=symbol,
+            client_order_id=client_order_id,
+            venue_order_id=str(venue_order_id),
+            side=side,
+            position_side=position_side,
+            status=status,
+            original_quantity=(
+                _strict_unsigned_decimal(row, original_key)
+                if original_key is not None else None
+            ),
+            executed_quantity=(
+                _strict_unsigned_decimal(row, executed_key)
+                if executed_key is not None else None
+            ),
+            close_position=close_position,
+        ))
+    return tuple(sorted(
+        normalized,
+        key=lambda item: (
+            item.symbol, item.client_order_id, item.venue_order_id,
+        ),
+    ))
+
+
+def _normalized_futures_positions(
+    rows: object,
+) -> tuple[SignedFuturesPositionEvidence, ...]:
+    if not isinstance(rows, list):
+        raise ValueError("futures account positions are missing")
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("futures position row was not an object")
+        symbol = row.get("symbol")
+        position_side = row.get("positionSide")
+        if (
+            not isinstance(symbol, str) or not symbol
+            or position_side not in {"BOTH", "LONG", "SHORT"}
+        ):
+            raise ValueError("futures position identity is incomplete")
+        leverage_value = row.get("leverage")
+        margin_value = row.get("marginType")
+        if (leverage_value is None) != (margin_value is None):
+            raise ValueError("futures leverage and margin evidence must be paired")
+        leverage = None
+        margin_mode = None
+        if leverage_value is not None:
+            leverage = _strict_unsigned_decimal(row, "leverage", allow_zero=False)
+            if not isinstance(margin_value, str) or not margin_value.strip():
+                raise ValueError("futures margin mode is invalid")
+            margin_mode = margin_value.strip().upper()
+            if margin_mode not in {"ISOLATED", "CROSS", "CROSSED"}:
+                raise ValueError("futures margin mode is invalid")
+            if margin_mode == "CROSSED":
+                margin_mode = "CROSS"
+        normalized.append(SignedFuturesPositionEvidence(
+            symbol=symbol,
+            position_side=position_side,
+            quantity=_strict_decimal(row, "positionAmt"),
+            leverage=leverage,
+            margin_mode=margin_mode,
+        ))
+    return tuple(sorted(
+        normalized, key=lambda item: (item.symbol, item.position_side),
+    ))
+
+
 def _valid_account_namespace(value: str) -> bool:
     return (
         isinstance(value, str)
@@ -738,6 +853,12 @@ def fetch_futures_account_observation(
             api_key, api_secret = creds
         _, sign = _make_signer(api_secret)
         host = _default_base_url(base_url, "futures")
+        regular_open_orders = _source_signed_get(
+            host, api_key, sign, "/fapi/v1/openOrders", {}, timeout=timeout
+        )
+        algo_open_orders = _source_signed_get(
+            host, api_key, sign, "/fapi/v1/openAlgoOrders", {}, timeout=timeout
+        )
         account = _source_signed_get(
             host, api_key, sign, "/fapi/v2/account", {}, timeout=timeout
         )
@@ -751,6 +872,8 @@ def fetch_futures_account_observation(
         )
         if not all(isinstance(payload, dict) for payload in (account, position_mode)):
             raise ValueError("futures account or mode response was not an object")
+        if not isinstance(regular_open_orders, list) or not isinstance(algo_open_orders, list):
+            raise ValueError("futures open-order evidence was not a list")
 
         multi_assets = account.get("multiAssetsMargin")
         dual_side = position_mode.get("dualSidePosition")
@@ -771,7 +894,13 @@ def fetch_futures_account_observation(
         raw_evidence = {
             "account": account,
             "position_mode": position_mode,
+            "regular_open_orders": regular_open_orders,
+            "algo_open_orders": algo_open_orders,
         }
+        open_orders = _normalized_open_orders(
+            regular_open_orders + algo_open_orders, account_type="futures",
+        )
+        positions = _normalized_futures_positions(account.get("positions"))
         return FuturesAccountObservation(
             source="binance_fapi_v2_account",
             asset="USDT",
@@ -785,6 +914,8 @@ def fetch_futures_account_observation(
             source_event_time_ms=_strict_int(usdt_rows[0], "updateTime"),
             fetched_at_ms=int(time.time() * 1000),
             raw_payload_hash=_canonical_payload_hash(raw_evidence),
+            open_orders=open_orders,
+            positions=positions,
         )
     except BinanceRateLimitError:
         raise
@@ -814,13 +945,17 @@ def fetch_spot_account_observation(
                 return None
             api_key, api_secret = creds
         _, sign = _make_signer(api_secret)
+        host = _default_base_url(base_url, "spot")
         account = _source_signed_get(
-            _default_base_url(base_url, "spot"),
+            host,
             api_key,
             sign,
             "/api/v3/account",
             {},
             timeout=timeout,
+        )
+        open_order_rows = _source_signed_get(
+            host, api_key, sign, "/api/v3/openOrders", {}, timeout=timeout
         )
         if not isinstance(account, dict):
             raise ValueError("spot account response was not an object")
@@ -864,7 +999,12 @@ def fetch_spot_account_observation(
             inventory=tuple(inventory),
             source_event_time_ms=_strict_int(account, "updateTime"),
             fetched_at_ms=int(time.time() * 1000),
-            raw_payload_hash=_canonical_payload_hash(account),
+            raw_payload_hash=_canonical_payload_hash({
+                "account": account, "open_orders": open_order_rows,
+            }),
+            open_orders=_normalized_open_orders(
+                open_order_rows, account_type="spot",
+            ),
         )
     except BinanceRateLimitError:
         raise

@@ -885,6 +885,104 @@ class AccountingRepository:
                 row = cur.fetchone()
                 return int(row[0]) if row else None
 
+    def reconcile_capital_reservations(
+        self, *, pool_id: str, epoch_id: str,
+    ) -> dict[str, int]:
+        """Apply only database-proven reservation transitions after reconciliation."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    "SELECT public.read_capital_reservation_reconciliation_candidates(%s,%s)",
+                    (pool_id, epoch_id),
+                )
+                row = cur.fetchone()
+        candidates = row[0] if row else []
+        if not isinstance(candidates, list):
+            raise RuntimeError("protected reservation candidates are malformed")
+        reflected = 0
+        finalized = 0
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                raise RuntimeError("protected reservation candidate is malformed")
+            reservation_id = candidate.get("reservation_id")
+            if not isinstance(reservation_id, str) or not reservation_id:
+                raise RuntimeError("protected reservation identity is malformed")
+            if candidate.get("reflect") is True:
+                with self.connection:
+                    with self.connection.cursor() as cur:
+                        cur.execute(
+                            "SELECT public.reflect_strategy_reservation_from_reconciliation(%s)",
+                            (reservation_id,),
+                        )
+                        result = cur.fetchone()
+                if result and isinstance(result[0], dict) and result[0].get("reflected") is True:
+                    reflected += 1
+            if candidate.get("finalize") is True:
+                with self.connection:
+                    with self.connection.cursor() as cur:
+                        cur.execute(
+                            "SELECT public.finalize_strategy_reservation_terminal(%s)",
+                            (reservation_id,),
+                        )
+                        result = cur.fetchone()
+                if (
+                    result and isinstance(result[0], dict)
+                    and (
+                        result[0].get("state") == "RELEASED"
+                        or result[0].get("released_remainder") is True
+                    )
+                ):
+                    finalized += 1
+        return {
+            "candidates": len(candidates),
+            "reflected": reflected,
+            "finalized": finalized,
+        }
+
+    def reconcile_symbol_risk_configuration_leases(
+        self, *, pool_id: str, epoch_id: str,
+        signed_readback_at: datetime,
+    ) -> dict[str, int]:
+        """Release only leases proven by the just-persisted signed readback."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.read_symbol_risk_configuration_release_candidates(
+                        %s,%s,%s
+                    )
+                    """,
+                    (pool_id, epoch_id, signed_readback_at),
+                )
+                row = cur.fetchone()
+        candidates = row[0] if row else []
+        if not isinstance(candidates, list):
+            raise RuntimeError("protected symbol lease candidates are malformed")
+        released = 0
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                raise RuntimeError("protected symbol lease candidate is malformed")
+            lease_id = candidate.get("lease_id")
+            generation = candidate.get("fencing_generation")
+            if (
+                not isinstance(lease_id, str) or not lease_id
+                or not isinstance(generation, int) or generation <= 0
+            ):
+                raise RuntimeError("protected symbol lease identity is malformed")
+            with self.connection:
+                with self.connection.cursor() as cur:
+                    cur.execute(
+                        "SELECT public.release_symbol_risk_configuration(%s,%s,%s)",
+                        (lease_id, generation, signed_readback_at),
+                    )
+                    result = cur.fetchone()
+            if (
+                result and isinstance(result[0], dict)
+                and result[0].get("state") == "RELEASED"
+            ):
+                released += 1
+        return {"candidates": len(candidates), "released": released}
+
     def source_event_ids(
         self, *, pool_id: str, epoch_id: str, identities: Iterable[str]
     ) -> dict[str, int]:
@@ -1486,7 +1584,29 @@ class AccountingRepository:
                         trade.trade_id, _utc_from_ms(trade.event_time_ms),
                     ),
                 )
-                return Decimal(cur.fetchone()[0])
+                sold_cost = Decimal(cur.fetchone()[0])
+                cur.execute(
+                    "SELECT to_regprocedure("
+                    "'public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint)'"
+                    ")"
+                )
+                if cur.fetchone()[0] is not None:
+                    cur.execute(
+                        """
+                        SELECT public.release_spot_buy_commitments_from_reduction(
+                            %s,%s,%s
+                        )
+                        """,
+                        (
+                            evidence["pool_id"], epoch_id,
+                            evidence["order_event_id"],
+                        ),
+                    )
+                    if cur.fetchone() is None:
+                        raise RuntimeError(
+                            "protected Spot commitment release returned no result"
+                        )
+                return sold_cost
 
     def load_exact_funding_legs(
         self, *, epoch_id: str, symbol: str, event_time_ms: int,

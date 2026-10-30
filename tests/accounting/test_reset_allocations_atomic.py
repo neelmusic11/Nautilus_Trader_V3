@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from tests.accounting.test_012_accounting_journal import (
+    _capital_policy_metadata,
     _pool_epoch,
     accounting_journal_pg,  # noqa: F401
 )
@@ -32,6 +33,15 @@ def _config_hash(version: int, allocations: list[dict[str, str]]) -> str:
     payload = {
         "allocation_version": version,
         "allocations": sorted(allocations, key=lambda row: row["strategy_id"]),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _fixed_config_hash(version: int, targets: list[dict[str, str]]) -> str:
+    payload = {
+        "capital_version": version,
+        "targets": sorted(targets, key=lambda row: row["strategy_id"]),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -94,55 +104,38 @@ def test_revision_014_installs_only_allocation_bound_reset_and_restores_legacy_g
     assert f"grant execute on function {legacy}" in compact.split("def downgrade()", 1)[1]
 
 
-def test_allocation_config_hash_is_canonical_and_order_independent():
-    from nui.manager.accounting_admin import canonical_reset_allocation_config
+def test_fixed_capital_target_vector_is_canonical_and_sorted():
+    from nui.manager.accounting_admin import canonical_capital_target_vector
 
     rows = [
-        {"strategy_id": "S8", "allocation_pct": "16.666667"},
-        {"strategy_id": "S3", "allocation_pct": "33.333333"},
+        {"strategy_id": "S3", "target_realized_wallet": "30.000"},
+        {"strategy_id": "S8", "target_realized_wallet": "20.000"},
     ]
-    expected_hash = _config_hash(7, rows)
-    first = canonical_reset_allocation_config(
-        allocation_version=7,
-        allocation_config_hash=expected_hash,
-        allocations=rows,
-    )
-    second = canonical_reset_allocation_config(
-        allocation_version=7,
-        allocation_config_hash=expected_hash,
-        allocations=list(reversed(rows)),
-    )
-    assert first == second
-    assert first["allocation_config_hash"] == expected_hash
-    assert [row["strategy_id"] for row in first["allocations"]] == ["S3", "S8"]
+    first = canonical_capital_target_vector(capital_version=1, targets=rows)
+    assert first["capital_version"] == 1
+    assert len(first["capital_hash"]) == 64
+    assert first["targets"] == rows
+    with pytest.raises(ValueError, match="canonical strategy order"):
+        canonical_capital_target_vector(capital_version=1, targets=list(reversed(rows)))
 
 
-def test_allocation_config_rejects_stale_hash_and_precision_aliases():
-    from nui.manager.accounting_admin import canonical_reset_allocation_config
+def test_fixed_capital_target_vector_rejects_aliases_and_invalid_version():
+    from nui.manager.accounting_admin import canonical_capital_target_vector
 
-    with pytest.raises(ValueError, match="hash"):
-        canonical_reset_allocation_config(
-            allocation_version=1,
-            allocation_config_hash="0" * 64,
-            allocations=[{"strategy_id": "S3", "allocation_pct": "10"}],
-        )
-    with pytest.raises(ValueError, match="canonical"):
-        canonical_reset_allocation_config(
-            allocation_version=1,
-            allocation_config_hash="0" * 64,
-            allocations=[{"strategy_id": "S3", "allocation_pct": "10.0"}],
+    with pytest.raises(ValueError, match="three-decimal"):
+        canonical_capital_target_vector(
+            capital_version=1,
+            targets=[{"strategy_id": "S3", "target_realized_wallet": "10.0"}],
         )
     with pytest.raises(ValueError, match="ASCII"):
-        canonical_reset_allocation_config(
-            allocation_version=1,
-            allocation_config_hash="0" * 64,
-            allocations=[{"strategy_id": "策略-α", "allocation_pct": "10"}],
+        canonical_capital_target_vector(
+            capital_version=1,
+            targets=[{"strategy_id": "策略-α", "target_realized_wallet": "10.000"}],
         )
-    with pytest.raises(ValueError, match="allocation_version"):
-        canonical_reset_allocation_config(
-            allocation_version=9223372036854775808,
-            allocation_config_hash="0" * 64,
-            allocations=[{"strategy_id": "S3", "allocation_pct": "10"}],
+    with pytest.raises(ValueError, match="capital_version"):
+        canonical_capital_target_vector(
+            capital_version=9223372036854775808,
+            targets=[{"strategy_id": "S3", "target_realized_wallet": "10.000"}],
         )
 
 
@@ -240,11 +233,11 @@ def test_live_allocation_reset_rolls_back_each_insert_boundary_then_retries_once
     accounting_journal_pg,  # noqa: F811
 ):
     _, connection = accounting_journal_pg
-    allocations = [
-        {"strategy_id": "S3", "allocation_pct": "33.333333"},
-        {"strategy_id": "S8", "allocation_pct": "16.666667"},
+    targets = [
+        {"strategy_id": "S3", "target_realized_wallet": "140.374"},
+        {"strategy_id": "S8", "target_realized_wallet": "70.187"},
     ]
-    config_hash = _config_hash(7, allocations)
+    config_hash = _fixed_config_hash(7, targets)
     source_hash = "a" * 64
     token_hash = "b" * 64
     payload_hash = "c" * 64
@@ -252,6 +245,8 @@ def test_live_allocation_reset_rolls_back_each_insert_boundary_then_retries_once
     with connection.cursor() as cursor:
         pool_key = "atomic-allocation-reset"
         pool_id, old_epoch = _pool_epoch(cursor, pool_key)
+        for strategy_id in ("S3", "S8"):
+            _capital_policy_metadata(cursor, strategy_id, pool_key)
         credential = f"acct-{pool_key}"
         cursor.execute("""
 CREATE OR REPLACE FUNCTION public.test_fail_reset_allocation_ordinal()
@@ -287,9 +282,9 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
 """)
         audit = {
             "risk_timezone": "Asia/Dubai",
-            "allocation_version": 7,
-            "allocation_config_hash": config_hash,
-            "allocations": allocations,
+            "capital_version": 7,
+            "capital_hash": config_hash,
+            "targets": targets,
         }
         source_payload = {
             "credential_fingerprint": credential,
@@ -309,7 +304,7 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
             "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
         )
         cursor.execute(
-            "SELECT public.create_accounting_reset_preview("
+            "SELECT public.create_fixed_accounting_reset_preview("
             "%s,%s,%s,'operator-a',%s,clock_timestamp()+interval '5 minutes',%s::jsonb)",
             (pool_id, payload_hash, source_hash, token_hash, json.dumps(audit)),
         )
@@ -322,7 +317,7 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
         assert cursor.fetchone()[0] is True
 
         activation_sql = (
-            "SELECT public.activate_accounting_reset("
+            "SELECT public.activate_fixed_accounting_reset("
             "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
             "'single_asset','hedge',%s,'USDT',NULL,NULL,'[]'::jsonb,'[]'::jsonb,"
             "'null'::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb)"
@@ -330,14 +325,14 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
         activation_params = (
             preview_id, token_hash, source_hash, credential, baseline,
             json.dumps(source_payload), json.dumps(audit), 7, config_hash,
-            json.dumps(allocations),
+            json.dumps(targets),
         )
-        stale_hash = _config_hash(8, allocations)
-        stale_audit = {**audit, "allocation_version": 8, "allocation_config_hash": stale_hash}
+        stale_hash = _fixed_config_hash(8, targets)
+        stale_audit = {**audit, "capital_version": 8, "capital_hash": stale_hash}
         stale_params = (
             preview_id, token_hash, source_hash, credential, baseline,
             json.dumps(source_payload), json.dumps(stale_audit), 8, stale_hash,
-            json.dumps(allocations),
+            json.dumps(targets),
         )
         with pytest.raises(Exception, match="preview authority"):
             cursor.execute(activation_sql, stale_params)
@@ -351,7 +346,7 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
         cursor.execute("SET ROLE accounting_manager")
         with pytest.raises(Exception, match="preview authority"):
             cursor.execute(activation_sql, stale_params)
-        for ordinal in range(1, len(allocations) + 1):
+        for ordinal in range(1, len(targets) + 1):
             cursor.execute(
                 "SELECT set_config('test.fail_allocation_ordinal',%s,false)",
                 (str(ordinal),),
@@ -400,13 +395,13 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
         assert result["entry_authorization_enabled"] is False
         cursor.execute("RESET ROLE")
         cursor.execute(
-            "SELECT count(*),min(allocation_config_hash),sum(allocation_pct)::text "
+            "SELECT count(*),min(allocation_config_hash),count(allocation_pct) "
             "FROM strategy_capital_allocations WHERE epoch_id=%s",
             (result["epoch_id"],),
         )
-        assert cursor.fetchone() == (2, config_hash, "50.000000")
+        assert cursor.fetchone() == (2, config_hash, 0)
         cursor.execute(
-            "SELECT allocation_config_hash,tie_out_evidence->>'allocation_version' "
+            "SELECT allocation_config_hash,tie_out_evidence->>'capital_version' "
             "FROM accounting_epochs WHERE id=%s",
             (result["epoch_id"],),
         )
@@ -433,8 +428,8 @@ def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
     accounting_journal_pg,  # noqa: F811
 ):
     _, connection = accounting_journal_pg
-    allocations = [{"strategy_id": "S11", "allocation_pct": "75"}]
-    config_hash = _config_hash(3, allocations)
+    targets = [{"strategy_id": "S11", "target_realized_wallet": "75.000"}]
+    config_hash = _fixed_config_hash(3, targets)
     source_hash = "4" * 64
     credential = "acct-atomic-spot-reset"
     signed_balances = [
@@ -466,19 +461,20 @@ def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
     }
     audit = {
         "risk_timezone": "Asia/Dubai",
-        "allocation_version": 3,
-        "allocation_config_hash": config_hash,
-        "allocations": allocations,
+        "capital_version": 3,
+        "capital_hash": config_hash,
+        "targets": targets,
     }
     with connection.cursor() as cursor:
         pool_id, _ = _pool_epoch(cursor, "atomic-spot-reset", kind="SPOT")
+        _capital_policy_metadata(cursor, "S11", "atomic-spot-reset")
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.set_accounting_risk_timezone("
             "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
         )
         cursor.execute(
-            "SELECT public.create_accounting_reset_preview("
+            "SELECT public.create_fixed_accounting_reset_preview("
             "%s,'spot-payload',%s,'operator-a','spot-token',"
             "clock_timestamp()+interval '5 minutes',%s::jsonb)",
             (pool_id, source_hash, json.dumps(audit)),
@@ -491,7 +487,7 @@ def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
         )
         assert cursor.fetchone()[0] is True
         cursor.execute(
-            "SELECT public.activate_accounting_reset("
+            "SELECT public.activate_fixed_accounting_reset("
             "%s,'operator-a','spot-token',%s,%s,'2026-10-28T00:00:00+00',"
             "clock_timestamp(),'cash',NULL,100.0,'USDT',99.5,0.5,%s::jsonb,%s::jsonb,"
             "%s::jsonb,%s::jsonb,%s::jsonb,3,%s,%s::jsonb)",
@@ -499,7 +495,7 @@ def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
                 preview_id, source_hash, credential, json.dumps(inventory),
                 json.dumps(signed_balances), json.dumps(universe),
                 json.dumps(source_payload), json.dumps(audit), config_hash,
-                json.dumps(allocations),
+                json.dumps(targets),
             ),
         )
         result = cursor.fetchone()[0]
@@ -537,10 +533,14 @@ def test_live_reset_role_can_only_execute_allocation_bound_overload(
         "jsonb,jsonb)"
     )
     allocated = legacy[:-1] + ",bigint,text,jsonb)"
+    fixed = allocated.replace(
+        "public.activate_accounting_reset", "public.activate_fixed_accounting_reset"
+    )
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT has_function_privilege('accounting_reset_intent',%s,'EXECUTE'),"
+            "has_function_privilege('accounting_reset_intent',%s,'EXECUTE'),"
             "has_function_privilege('accounting_reset_intent',%s,'EXECUTE')",
-            (legacy, allocated),
+            (legacy, allocated, fixed),
         )
-        assert cursor.fetchone() == (False, True)
+        assert cursor.fetchone() == (False, False, True)

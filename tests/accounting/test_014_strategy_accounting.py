@@ -863,8 +863,12 @@ def test_role_separation_workflow_reapplies_task31_least_privilege() -> None:
         "timestamptz,text,text,numeric,text, numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb )"
     )
     allocated_reset = legacy_reset[:-2] + ",bigint,text,jsonb )"
+    fixed_reset = allocated_reset.replace(
+        "public.activate_accounting_reset", "public.activate_fixed_accounting_reset",
+    )
     assert f"revoke execute on function {legacy_reset} from accounting_reset_intent" in compact
-    assert f"grant execute on function {allocated_reset} to accounting_reset_intent" in compact
+    assert f"revoke execute on function {allocated_reset} from accounting_reset_intent" in compact
+    assert f"grant execute on function {fixed_reset} to accounting_reset_intent" in compact
 
 
 def test_live_accounting_manager_can_execute_both_projection_modes(
@@ -1629,7 +1633,7 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("015_fix_nui_pnl_misattribution",)
+        assert cursor.fetchone() == ("016_fixed_capital_reservations",)
         cursor.execute(
             "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,false) "
             "WHERE strategy_id=%s",

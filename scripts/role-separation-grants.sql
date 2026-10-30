@@ -187,16 +187,107 @@ REVOKE ALL ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolea
   FROM PUBLIC, strategy_user, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.strategy_capital_pnl_summary(text,date,text,boolean)
   TO accounting_manager, relay_rw;
--- Reset intent may only invoke the allocation-bound Phase-3 overload. Reapply
--- both sides so a post-migration grant repair cannot reopen allocation-free
--- epoch activation.
+-- Reset intent may only invoke the fixed-opening Phase-4 wrapper. Reapply all
+-- denials so a post-migration grant repair cannot reopen either legacy path.
 REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
   uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
   numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb
 ) FROM accounting_reset_intent;
-GRANT EXECUTE ON FUNCTION public.activate_accounting_reset(
+REVOKE EXECUTE ON FUNCTION public.activate_accounting_reset(
+  uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
+  numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
+) FROM accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.activate_fixed_accounting_reset(
   uuid,text,text,text,text,timestamptz,timestamptz,text,text,numeric,text,
   numeric,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,bigint,text,jsonb
 ) TO accounting_reset_intent;
+GRANT EXECUTE ON FUNCTION public.create_fixed_accounting_reset_preview(
+  uuid,text,text,text,text,timestamptz,jsonb
+) TO accounting_manager;
+
+-- ── Phase-4 fixed-capital reservation capabilities ───────────────────────
+DO $do$
+BEGIN
+  IF to_regclass('public.capital_reservations') IS NULL
+     OR to_regclass('public.symbol_risk_configuration_leases') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='strategy_capital_allocations'
+          AND column_name='allocation_basis'
+     ) THEN
+    RAISE EXCEPTION
+      'fixed-capital reservation schema is absent; apply Alembic revision 016 first';
+  END IF;
+END
+$do$;
+REVOKE ALL ON capital_reservations FROM strategy_user;
+REVOKE ALL ON capital_reservations FROM accounting_manager;
+REVOKE ALL ON symbol_risk_configuration_leases FROM strategy_user;
+REVOKE ALL ON symbol_risk_configuration_leases FROM accounting_manager;
+GRANT EXECUTE ON FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric)
+  TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.reserve_strategy_capital(
+  text,text,text,text,text,text,text,timestamptz
+) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.mark_strategy_reservation_submitting(uuid,text),
+  public.activate_strategy_instrument_claim(uuid,text),
+  public.mark_strategy_reservation_submitted(uuid,text,text),
+  public.consume_strategy_reservation(uuid,text,text,numeric,timestamptz),
+  public.amend_strategy_reservation(uuid,numeric,numeric,timestamptz),
+  public.expire_strategy_reservations(text),
+  public.begin_strategy_instrument_claim_release(uuid),
+  public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz),
+  public.commit_symbol_risk_configuration(uuid,bigint,text)
+TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
+TO accounting_ingest, accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.finalize_strategy_reservation_terminal(uuid)
+TO accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint)
+TO accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.read_capital_reservation_reconciliation_candidates(uuid,uuid)
+TO accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.expire_symbol_risk_configuration_leases(text)
+TO accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz)
+TO accounting_coordinator;
+GRANT EXECUTE ON FUNCTION public.read_symbol_risk_configuration_release_candidates(
+  uuid,uuid,timestamptz)
+TO accounting_coordinator;
+REVOKE EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid),
+  public.finalize_strategy_reservation_terminal(uuid),
+  public.expire_symbol_risk_configuration_leases(text),
+  public.read_capital_reservation_reconciliation_candidates(uuid,uuid)
+FROM strategy_user, accounting_manager;
+REVOKE EXECUTE ON FUNCTION
+  public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint)
+FROM strategy_user, accounting_manager;
+REVOKE EXECUTE ON FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz)
+FROM strategy_user, accounting_manager;
+REVOKE EXECUTE ON FUNCTION public.read_symbol_risk_configuration_release_candidates(
+  uuid,uuid,timestamptz)
+FROM strategy_user, accounting_manager, accounting_ingest;
+REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,text),
+  public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text),
+  public.recover_strategy_instrument_claim(uuid,text,timestamptz,text)
+FROM strategy_user;
+GRANT EXECUTE ON FUNCTION public.read_strategy_reservation_bootstrap(text,text)
+TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.create_capital_adjustment_preview(
+  uuid,text,text,jsonb,text,timestamptz
+) TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.execute_capital_adjustment(
+  uuid,uuid,text,text,text,jsonb
+) TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.fail_capital_adjustment_preview(
+  uuid,uuid,text,text,text
+) TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.read_capital_adjustment_preview(uuid)
+  TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.recover_orphaned_capital_reservation(uuid,text)
+  TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.recover_symbol_risk_configuration(
+  uuid,bigint,timestamptz,text
+) TO accounting_manager;
 
 COMMIT;

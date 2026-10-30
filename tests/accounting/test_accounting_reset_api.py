@@ -27,30 +27,31 @@ ACCOUNT_UID_B = 987654321
 ACCOUNT_FINGERPRINT_A = accounting_account_fingerprint(account_uid=ACCOUNT_UID_A)
 BINANCE_ENVIRONMENT = "demo"
 SPOT_COVERAGE_WATERMARK = datetime(2026, 10, 27, 23, 59, tzinfo=timezone.utc)
-RESET_ALLOCATIONS = [
-    {"strategy_id": "S3", "allocation_pct": "33.333333"},
-    {"strategy_id": "S8", "allocation_pct": "16.666667"},
+RESET_TARGETS = [
+    {"strategy_id": "S3", "target_realized_wallet": "30.000"},
+    {"strategy_id": "S8", "target_realized_wallet": "20.000"},
 ]
-RESET_ALLOCATION_VERSION = 7
-RESET_ALLOCATION_HASH = "030019a8fdf8c86f25c7e7b88aa1c5f96a4e856851a24ab6bccbe2a9c0d7afbd"
+RESET_CAPITAL_VERSION = 1
+RESET_CAPITAL_HASH = hashlib.sha256(json.dumps(
+    {"capital_version": RESET_CAPITAL_VERSION, "targets": RESET_TARGETS},
+    sort_keys=True, separators=(",", ":"),
+).encode()).hexdigest()
 
 
 def _allocation_config():
-    return {
-        "allocation_version": RESET_ALLOCATION_VERSION,
-        "allocation_config_hash": RESET_ALLOCATION_HASH,
-        "allocations": RESET_ALLOCATIONS,
-    }
+    return {"targets": RESET_TARGETS}
 
 
 def _reset_execution(**kwargs):
     from nui.manager.accounting_admin import ResetExecution
 
-    kwargs.setdefault("allocation_version", RESET_ALLOCATION_VERSION)
-    kwargs.setdefault("allocation_config_hash", RESET_ALLOCATION_HASH)
+    kwargs.setdefault("reason", "operator reset")
     kwargs.setdefault(
-        "allocations",
-        tuple((row["strategy_id"], row["allocation_pct"]) for row in RESET_ALLOCATIONS),
+        "targets",
+        tuple(
+            (row["strategy_id"], row["target_realized_wallet"])
+            for row in RESET_TARGETS
+        ),
     )
     return ResetExecution(**kwargs)
 
@@ -124,8 +125,8 @@ class FakeTransport:
             return self.coverage_watermarks.pop(0)
         return self.coverage_watermarks[0]
 
-    def create_preview(self, **kwargs):
-        self.calls.append(("create_preview", kwargs))
+    def create_fixed_preview(self, **kwargs):
+        self.calls.append(("create_fixed_preview", kwargs))
         return PREVIEW_ID
 
     def consume_preview(self, **kwargs):
@@ -136,12 +137,17 @@ class FakeTransport:
         self.calls.append(("fail_preview", kwargs))
         return True
 
-    def activate_reset(self, **kwargs):
-        self.calls.append(("activate_reset", kwargs))
+    def activate_fixed_reset(self, **kwargs):
+        self.calls.append(("activate_fixed_reset", kwargs))
         return {
             "preview_id": PREVIEW_ID,
             "epoch_id": "33333333-3333-4333-8333-333333333333",
+            "reconciliation_id": "44444444-4444-4444-8444-444444444444",
             "state": "ACTIVE",
+            "entry_authorization_enabled": False,
+            "allocation_basis": "FIXED_AMOUNT",
+            "capital_version": 1,
+            "capital_hash": RESET_CAPITAL_HASH,
         }
 
     def read_reconciliation(self, pool_id):
@@ -189,6 +195,37 @@ def _service(
     )
 
 
+def test_head_reset_contract_is_fixed_amount_only():
+    from nui.manager.routers import accounting as router_module
+
+    body = router_module.ResetPreviewBody(
+        reason="fixed opening",
+        targets=[
+            {"strategy_id": "S3", "target_realized_wallet": "100.000"},
+            {"strategy_id": "S8", "target_realized_wallet": "50.000"},
+        ],
+    )
+    assert [row.model_dump() for row in body.targets] == [
+        {"strategy_id": "S3", "target_realized_wallet": "100.000"},
+        {"strategy_id": "S8", "target_realized_wallet": "50.000"},
+    ]
+    with pytest.raises(ValidationError):
+        router_module.ResetPreviewBody(
+            reason="legacy percentage is not head authority",
+            allocation_version=1,
+            allocation_config_hash="a" * 64,
+            allocations=[{"strategy_id": "S3", "allocation_pct": "100"}],
+        )
+
+    root = Path(__file__).resolve().parents[2]
+    router_source = (root / "nui/manager/routers/accounting.py").read_text()
+    admin_source = (root / "nui/manager/accounting_admin.py").read_text()
+    assert "allocation_pct" not in router_source
+    assert "SELECT public.create_fixed_accounting_reset_preview" in admin_source
+    assert "SELECT public.activate_fixed_accounting_reset" in admin_source
+    assert "SELECT public.activate_accounting_reset" not in admin_source
+
+
 def test_preview_requires_fresh_signed_flat_and_orderless_proof():
     from nui.manager.accounting_admin import AccountingConflict, AccountingUnavailable
 
@@ -205,7 +242,7 @@ def test_preview_requires_fresh_signed_flat_and_orderless_proof():
                 pool_id=POOL_ID, actor="admin", reason="operator reset",
                 **_allocation_config(),
             )
-        assert not any(call[0] == "create_preview" for call in transport.calls)
+        assert not any(call[0] == "create_fixed_preview" for call in transport.calls)
 
 
 def test_preview_returns_exact_binance_baseline_and_persists_only_hashes_and_expiry():
@@ -224,18 +261,10 @@ def test_preview_returns_exact_binance_baseline_and_persists_only_hashes_and_exp
     assert response["opening_house"] == [
         {
             "account_key": "HOUSE/RESERVE", "asset": "USDT",
-            "amount": "210.561728394506172839",
+            "amount": "371.123456789012345678",
             "cost_basis": {
-                "status": "KNOWN", "amount": "210.561728394506172839",
+                "status": "KNOWN", "amount": "371.123456789012345678",
                 "source": "SIGNED_CASH",
-            },
-        },
-        {
-            "account_key": "HOUSE/ROUNDING", "asset": "USDT",
-            "amount": "0.000728394506172839",
-            "cost_basis": {
-                "status": "KNOWN", "amount": "0.000728394506172839",
-                "source": "ALLOCATION_TRUNCATION",
             },
         },
     ]
@@ -243,7 +272,7 @@ def test_preview_returns_exact_binance_baseline_and_persists_only_hashes_and_exp
     ResetPreviewResponse.model_validate(response)
     assert response["inventory"] == []
     assert response["preconditions"] == {"fresh": True, "flat": True, "orderless": True}
-    create = next(call[1] for call in transport.calls if call[0] == "create_preview")
+    create = next(call[1] for call in transport.calls if call[0] == "create_fixed_preview")
     assert create["operator_identity"] == "admin"
     assert create["preview_token_hash"] != response["preview_token"]
     assert len(create["preview_token_hash"]) == 64
@@ -251,11 +280,11 @@ def test_preview_returns_exact_binance_baseline_and_persists_only_hashes_and_exp
     assert create["source_hash"] == response["source_hash"]
     assert response["credential_fingerprint"] == ACCOUNT_FINGERPRINT_A
     assert response["account_uid"] == ACCOUNT_UID_A
-    assert response["allocation_version"] == RESET_ALLOCATION_VERSION
-    assert response["allocation_config_hash"] == RESET_ALLOCATION_HASH
-    assert response["allocations"] == RESET_ALLOCATIONS
-    assert create["audit_payload"]["allocation_config_hash"] == RESET_ALLOCATION_HASH
-    assert create["audit_payload"]["allocations"] == RESET_ALLOCATIONS
+    assert response["capital_version"] == RESET_CAPITAL_VERSION
+    assert response["capital_hash"] == RESET_CAPITAL_HASH
+    assert response["targets"] == RESET_TARGETS
+    assert create["audit_payload"]["capital_hash"] == RESET_CAPITAL_HASH
+    assert create["audit_payload"]["targets"] == RESET_TARGETS
     assert create["expires_at"] == datetime.fromtimestamp(2_000, tz=timezone.utc) + timedelta(minutes=5)
     assert set(create) == {
         "pool_id", "payload_hash", "source_hash", "operator_identity",
@@ -263,47 +292,38 @@ def test_preview_returns_exact_binance_baseline_and_persists_only_hashes_and_exp
     }
 
 
-def test_preview_matches_per_strategy_database_scale_rounding_exactly():
-    allocations = [
-        {"strategy_id": "S3", "allocation_pct": "0.000001"},
-        {"strategy_id": "S8", "allocation_pct": "0.000003"},
+def test_preview_uses_exact_fixed_targets_and_rejects_overallocation():
+    targets = [
+        {"strategy_id": "S3", "target_realized_wallet": "0.001"},
+        {"strategy_id": "S8", "target_realized_wallet": "0.003"},
     ]
-    version = 11
-    encoded = json.dumps(
-        {"allocation_version": version, "allocations": allocations},
-        sort_keys=True, separators=(",", ":"),
-    ).encode()
-    config = {
-        "allocation_version": version,
-        "allocation_config_hash": hashlib.sha256(encoded).hexdigest(),
-        "allocations": allocations,
-    }
     transport = FakeTransport()
     response = _service(
         transport,
         observations=[_futures_observation(wallet="0.142857142857142858")],
     ).preview_reset(
-        pool_id=POOL_ID, actor="admin", reason="per-row rounding", **config,
+        pool_id=POOL_ID, actor="admin", reason="exact fixed targets", targets=targets,
     )
 
-    assert response["opening_house"][:2] == [
+    assert response["opening_house"] == [
         {
             "account_key": "HOUSE/RESERVE", "asset": "USDT",
-            "amount": "0.142857137142857143",
+            "amount": "0.138857142857142858",
             "cost_basis": {
-                "status": "KNOWN", "amount": "0.142857137142857143",
+                "status": "KNOWN", "amount": "0.138857142857142858",
                 "source": "SIGNED_CASH",
             },
         },
-        {
-            "account_key": "HOUSE/ROUNDING", "asset": "USDT",
-            "amount": "0.000000005714285715",
-            "cost_basis": {
-                "status": "KNOWN", "amount": "0.000000005714285715",
-                "source": "ALLOCATION_TRUNCATION",
-            },
-        },
     ]
+    from nui.manager.accounting_admin import AccountingConflict
+
+    with pytest.raises(AccountingConflict, match="exceeds"):
+        _service(
+            FakeTransport(), observations=[_futures_observation(wallet="49.999")],
+        ).preview_reset(
+            pool_id=POOL_ID, actor="admin", reason="over target",
+            **_allocation_config(),
+        )
 
 
 def test_spot_preview_uses_free_plus_locked_and_books_inventory_to_house():
@@ -325,7 +345,7 @@ def test_spot_preview_uses_free_plus_locked_and_books_inventory_to_house():
             "total": "0.00000000",
         },
     ]
-    assert response["opening_house"][2] == {
+    assert response["opening_house"][1] == {
         "account_key": "HOUSE/UNALLOCATED_ASSETS", "asset": "BTC", "amount": "0.012",
         "cost_basis": {
             "status": "UNKNOWN", "amount": None,
@@ -342,7 +362,6 @@ def test_spot_preview_uses_free_plus_locked_and_books_inventory_to_house():
 
 
 def test_spot_preview_execute_hash_ignores_local_fetch_wall_clock():
-    from nui.manager.accounting_admin import ResetExecution
 
     transport = FakeTransport(
         pool_kind="SPOT",
@@ -384,7 +403,7 @@ def test_spot_preview_execute_hash_ignores_local_fetch_wall_clock():
     )
 
     assert result["state"] == "ACTIVE"
-    activation = next(call[1] for call in transport.calls if call[0] == "activate_reset")
+    activation = next(call[1] for call in transport.calls if call[0] == "activate_fixed_reset")
     assert activation["source_hash"] == preview["source_hash"]
     assert (
         activation["source_payload"]["account_evidence"]["source_event_time_ms"]
@@ -395,7 +414,7 @@ def test_spot_preview_execute_hash_ignores_local_fetch_wall_clock():
 
 
 def test_spot_execute_rejects_coverage_regressed_before_preview_requirement():
-    from nui.manager.accounting_admin import AccountingUnavailable, ResetExecution
+    from nui.manager.accounting_admin import AccountingUnavailable
 
     source_event_time_ms = 1_772_000_000_123
     required = datetime.fromtimestamp(source_event_time_ms / 1000, tz=timezone.utc)
@@ -425,11 +444,11 @@ def test_spot_execute_rejects_coverage_regressed_before_preview_requirement():
                 source_hash=preview["source_hash"],
             ),
         )
-    assert "activate_reset" not in [call[0] for call in transport.calls]
+    assert "activate_fixed_reset" not in [call[0] for call in transport.calls]
 
 
 def test_spot_execute_rejects_new_uncovered_universe_symbol():
-    from nui.manager.accounting_admin import AccountingUnavailable, ResetExecution
+    from nui.manager.accounting_admin import AccountingUnavailable
 
     transport = FakeTransport(pool_kind="SPOT")
 
@@ -463,11 +482,11 @@ def test_spot_execute_rejects_new_uncovered_universe_symbol():
                 source_hash=preview["source_hash"],
             ),
         )
-    assert "activate_reset" not in [call[0] for call in transport.calls]
+    assert "activate_fixed_reset" not in [call[0] for call in transport.calls]
 
 
 def test_spot_universe_drift_after_preview_conflicts():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport(pool_kind="SPOT")
     service = _service(
@@ -499,7 +518,7 @@ def test_spot_universe_drift_after_preview_conflicts():
 
 
 def test_spot_balance_drift_after_preview_conflicts_even_with_reused_raw_hash():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport(pool_kind="SPOT")
     service = _service(
@@ -527,7 +546,7 @@ def test_spot_balance_drift_after_preview_conflicts_even_with_reused_raw_hash():
 
 
 def test_order_drift_after_preview_conflicts_before_activation():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport()
     service = _service(
@@ -549,7 +568,7 @@ def test_order_drift_after_preview_conflicts_before_activation():
                 source_hash=preview["source_hash"],
             ),
         )
-    assert "activate_reset" not in [call[0] for call in transport.calls]
+    assert "activate_fixed_reset" not in [call[0] for call in transport.calls]
 
 
 def test_spot_preview_requires_durable_complete_universe_coverage():
@@ -576,11 +595,10 @@ def test_preview_is_bound_to_signed_binance_account_uid():
             pool_id=POOL_ID, actor="admin", reason="wrong account",
             **_allocation_config(),
         )
-    assert not any(call[0] == "create_preview" for call in transport.calls)
+    assert not any(call[0] == "create_fixed_preview" for call in transport.calls)
 
 
 def test_reset_consumes_preview_before_final_signed_reread_and_activates_atomically():
-    from nui.manager.accounting_admin import ResetExecution
 
     transport = FakeTransport()
     service = _service(transport, observations=[_futures_observation(), _futures_observation()])
@@ -600,19 +618,19 @@ def test_reset_consumes_preview_before_final_signed_reread_and_activates_atomica
     )
     execute_calls = transport.calls[before_execute:]
     assert execute_calls[0][0] == "consume_preview"
-    assert execute_calls[-1][0] == "activate_reset"
+    assert execute_calls[-1][0] == "activate_fixed_reset"
     assert result["state"] == "ACTIVE"
     activation = execute_calls[-1][1]
     assert activation["baseline_amount"] == Decimal("421.123456789012345678")
     assert activation["source_hash"] == preview["source_hash"]
     assert activation["entry_authorization_enabled"] is False
-    assert activation["allocation_version"] == RESET_ALLOCATION_VERSION
-    assert activation["allocation_config_hash"] == RESET_ALLOCATION_HASH
-    assert activation["allocations"] == RESET_ALLOCATIONS
+    assert activation["capital_version"] == RESET_CAPITAL_VERSION
+    assert activation["capital_hash"] == RESET_CAPITAL_HASH
+    assert activation["targets"] == RESET_TARGETS
 
 
 def test_final_signed_drift_marks_consumed_control_failed_and_creates_no_epoch():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport()
     service = _service(
@@ -638,11 +656,11 @@ def test_final_signed_drift_marks_consumed_control_failed_and_creates_no_epoch()
         )
     names = [call[0] for call in transport.calls]
     assert names.index("consume_preview") < names.index("fail_preview")
-    assert "activate_reset" not in names
+    assert "activate_fixed_reset" not in names
 
 
 def test_preview_under_account_uid_a_cannot_activate_under_account_uid_b():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport()
     service = _service(
@@ -666,12 +684,11 @@ def test_preview_under_account_uid_a_cannot_activate_under_account_uid_b():
                 source_hash=preview["source_hash"],
             ),
         )
-    assert "activate_reset" not in [call[0] for call in transport.calls]
+    assert "activate_fixed_reset" not in [call[0] for call in transport.calls]
     assert [call[0] for call in transport.calls][-1] == "fail_preview"
 
 
 def test_api_key_rotation_with_same_signed_account_uid_can_activate():
-    from nui.manager.accounting_admin import ResetExecution
 
     transport = FakeTransport()
     service = _service(
@@ -699,7 +716,7 @@ def test_api_key_rotation_with_same_signed_account_uid_can_activate():
 
 
 def test_single_use_compare_and_swap_conflict_never_fetches_final_source():
-    from nui.manager.accounting_admin import AccountingConflict, ResetExecution
+    from nui.manager.accounting_admin import AccountingConflict
 
     transport = FakeTransport()
     transport.consume_result = False
@@ -725,24 +742,21 @@ def test_router_models_forbid_extra_validate_ids_and_require_auth_csrf_and_admin
     body = router_module.ResetPreviewBody(reason="approved reset", **_allocation_config())
     assert body.reason == "approved reset"
     with pytest.raises(ValidationError):
-        router_module.ResetPreviewBody(reason="missing allocations")
+        router_module.ResetPreviewBody(reason="missing targets")
     with pytest.raises(ValidationError):
         router_module.ResetPreviewBody(
-            reason="noncanonical", allocation_version=1,
-            allocation_config_hash="a" * 64,
-            allocations=[{"strategy_id": "S3", "allocation_pct": "10.0"}],
+            reason="noncanonical",
+            targets=[{"strategy_id": "S3", "target_realized_wallet": "10.0"}],
         )
     with pytest.raises(ValidationError):
         router_module.ResetPreviewBody(
-            reason="nonascii", allocation_version=1,
-            allocation_config_hash="a" * 64,
-            allocations=[{"strategy_id": "策略-α", "allocation_pct": "10"}],
+            reason="nonascii",
+            targets=[{"strategy_id": "策略-α", "target_realized_wallet": "10.000"}],
         )
     with pytest.raises(ValidationError):
         router_module.ResetPreviewBody(
-            reason="version overflow", allocation_version=9223372036854775808,
-            allocation_config_hash="a" * 64,
-            allocations=[{"strategy_id": "S3", "allocation_pct": "10"}],
+            reason="negative",
+            targets=[{"strategy_id": "S3", "target_realized_wallet": "-10.000"}],
         )
     with pytest.raises(ValidationError):
         router_module.ResetPreviewBody(reason="approved", actor="attacker")
@@ -827,7 +841,7 @@ def test_transport_rolls_back_malformed_write_results_before_commit():
         connector=lambda *_args, **_kwargs: preview_connection,
     )
     with pytest.raises(AccountingUnavailable, match="malformed"):
-        preview_transport.create_preview(
+        preview_transport.create_fixed_preview(
             pool_id=POOL_ID, payload_hash="a" * 64, source_hash="b" * 64,
             operator_identity="admin", preview_token_hash="c" * 64,
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
@@ -846,7 +860,7 @@ def test_transport_rolls_back_malformed_write_results_before_commit():
         connector=lambda *_args, **_kwargs: activation_connection,
     )
     with pytest.raises(AccountingUnavailable, match="malformed"):
-        activation_transport.activate_reset(
+        activation_transport.activate_fixed_reset(
             preview_id=PREVIEW_ID, operator_identity="admin",
             preview_token_hash="c" * 64, source_hash="b" * 64,
             credential_fingerprint="d" * 64,
@@ -856,7 +870,9 @@ def test_transport_rolls_back_malformed_write_results_before_commit():
             spot_usdt_free=None, spot_usdt_locked=None, inventory=[],
             signed_balances=[], symbol_universe=None, source_payload={},
             risk_timezone="Asia/Dubai", audit_payload={},
-            **_allocation_config(),
+            capital_version=RESET_CAPITAL_VERSION,
+            capital_hash=RESET_CAPITAL_HASH,
+            targets=RESET_TARGETS,
         )
     assert activation_connection.commits == 0
     assert activation_connection.rollbacks == 1
@@ -906,6 +922,18 @@ def test_database_reset_functions_are_fixed_search_path_atomic_and_manager_narro
     assert "grant execute on function public.activate_accounting_reset" in migration
     assert "to accounting_reset_intent" in migration
     assert "grant accounting_ingest to accounting_manager" not in migration
+
+    fixed = re.sub(
+        r"\s+", " ",
+        (root / "alembic/versions/016_fixed_capital_reservations.py").read_text(),
+    ).lower()
+    assert "function public.create_fixed_accounting_reset_preview" in fixed
+    assert "function public.activate_fixed_accounting_reset" in fixed
+    assert "revoke execute on function public.activate_accounting_reset" in fixed
+    assert (
+        "grant execute on function public.activate_fixed_accounting_reset" in fixed
+    )
+    assert "to accounting_reset_intent" in fixed
 
     source = (root / "nui/manager/accounting_admin.py").read_text()
     for forbidden in (

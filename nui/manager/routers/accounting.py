@@ -1,7 +1,6 @@
 """Authenticated accounting reset preview, execute, and pool reconciliation API."""
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 
@@ -32,7 +31,9 @@ StrategyId = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"),
 ]
-AllocationPct = Annotated[str, StringConstraints(pattern=r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$")]
+FixedCapital = Annotated[
+    str, StringConstraints(pattern=r"^(?:0|[1-9][0-9]*)\.[0-9]{3}$")
+]
 
 
 class StrictResponse(BaseModel):
@@ -92,26 +93,15 @@ class SymbolUniverseEvidence(StrictResponse):
     ]
 
 
-class ResetAllocation(StrictResponse):
+class CapitalTarget(StrictResponse):
     strategy_id: StrategyId
-    allocation_pct: AllocationPct
-
-    @field_validator("allocation_pct")
-    @classmethod
-    def _canonical_pct(cls, value: str) -> str:
-        if value.endswith("0") and "." in value:
-            raise ValueError("allocation_pct must use canonical decimal text")
-        if Decimal(value) > 100:
-            raise ValueError("allocation_pct cannot exceed 100")
-        return value
+    target_realized_wallet: FixedCapital
 
 
 class ResetPreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     reason: TrimmedReason
-    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
-    allocation_config_hash: Digest
-    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
+    targets: Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]
 
 
 class ResetBody(BaseModel):
@@ -120,9 +110,22 @@ class ResetBody(BaseModel):
     preview_token: Token
     payload_hash: Digest
     source_hash: Digest
-    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
-    allocation_config_hash: Digest
-    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
+    reason: TrimmedReason
+    targets: Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]
+
+
+class CapitalAdjustmentPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reason: TrimmedReason
+    targets: Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]
+
+
+class CapitalAdjustmentExecuteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    preview_id: UUIDText
+    preview_token: Token
+    reason: TrimmedReason
+    targets: Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]
 
 
 class ResetPreviewResponse(StrictResponse):
@@ -144,9 +147,9 @@ class ResetPreviewResponse(StrictResponse):
     account_uid: Annotated[int, Field(strict=True, gt=0)]
     binance_environment: BoundedText
     risk_timezone: BoundedText
-    allocation_version: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
-    allocation_config_hash: Digest
-    allocations: Annotated[list[ResetAllocation], Field(min_length=1, max_length=256)]
+    capital_version: Literal[1]
+    capital_hash: Digest
+    targets: Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]
 
 
 class RiskTimezoneBody(BaseModel):
@@ -172,6 +175,9 @@ class ResetExecutionResponse(StrictResponse):
     reconciliation_id: UUIDText
     state: Literal["ACTIVE"]
     entry_authorization_enabled: Literal[False]
+    allocation_basis: Literal["FIXED_AMOUNT"]
+    capital_version: Literal[1]
+    capital_hash: Digest
 
 
 class ReconciliationResponse(StrictResponse):
@@ -185,6 +191,11 @@ class ReconciliationResponse(StrictResponse):
     difference: Optional[DecimalText]
     source_fresh_at: Optional[Annotated[str, StringConstraints(min_length=20, max_length=64)]]
     evidence_watermark: Optional[Annotated[str, StringConstraints(max_length=256)]]
+
+
+class CapitalAdjustmentResponse(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+    preview_id: UUIDText
 
 
 def _require_authed_local(
@@ -248,9 +259,7 @@ def preview_reset(
     try:
         return _service.preview_reset(
             pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason,
-            allocation_version=body.allocation_version,
-            allocation_config_hash=body.allocation_config_hash,
-            allocations=[row.model_dump() for row in body.allocations],
+            targets=[row.model_dump() for row in body.targets],
         )
     except HTTPException:
         raise
@@ -271,10 +280,10 @@ def execute_reset(
             request=ResetExecution(
                 preview_id=UUID(body.preview_id), preview_token=body.preview_token,
                 payload_hash=body.payload_hash, source_hash=body.source_hash,
-                allocation_version=body.allocation_version,
-                allocation_config_hash=body.allocation_config_hash,
-                allocations=tuple(
-                    (row.strategy_id, row.allocation_pct) for row in body.allocations
+                reason=body.reason,
+                targets=tuple(
+                    (row.strategy_id, row.target_realized_wallet)
+                    for row in body.targets
                 ),
             ),
         )
@@ -291,5 +300,48 @@ def pool_reconciliation(
 ):
     try:
         return _service.get_reconciliation(pool_id=str(pool_id))
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.post(
+    "/pools/{pool_id}/capital-adjustments/preview",
+    response_model=CapitalAdjustmentResponse,
+)
+def preview_capital_adjustment(
+    pool_id: UUID,
+    body: CapitalAdjustmentPreviewBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return _service.preview_capital_adjustment(
+            pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason,
+            targets=[row.model_dump() for row in body.targets],
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.post(
+    "/pools/{pool_id}/capital-adjustments/execute",
+    response_model=CapitalAdjustmentResponse,
+)
+def execute_capital_adjustment(
+    pool_id: UUID,
+    body: CapitalAdjustmentExecuteBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return _service.execute_capital_adjustment(
+            pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason,
+            preview_id=UUID(body.preview_id), preview_token=body.preview_token,
+            targets=[row.model_dump() for row in body.targets],
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _map_failure(exc) from exc

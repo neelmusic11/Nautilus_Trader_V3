@@ -1,16 +1,17 @@
-"""Phase-4 integration contracts for revision 016.
-
-These tests intentionally precede the production migration.
-"""
+"""Revision-016 fixed-capital and reservation schema contracts."""
 from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
+import re
 import uuid
+
+import pytest
 
 from tests.accounting.test_012_accounting_journal import (
     _manager_alembic,
-    accounting_journal_pg,  # noqa: F401 - registered for request.getfixturevalue
+    _pool_epoch,
+    accounting_journal_pg,  # noqa: F401
 )
 from tests.accounting.test_015_nui_pnl_misattribution import (
     INIT_55,
@@ -30,10 +31,16 @@ ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "alembic/versions/016_fixed_capital_reservations.py"
 
 
-def test_revision_016_chains_from_current_nui_projection_revision() -> None:
-    assert MIGRATION.is_file(), "revision 016 has not been ported"
-    source = MIGRATION.read_text(encoding="utf-8")
+def _source() -> str:
+    return MIGRATION.read_text(encoding="utf-8")
 
+
+def _compact() -> str:
+    return re.sub(r"\s+", " ", _source()).lower()
+
+
+def test_revision_016_chains_from_current_nui_projection_revision() -> None:
+    source = _source()
     assert 'revision = "016_fixed_capital_reservations"' in source
     assert 'down_revision = "015_fix_nui_pnl_misattribution"' in source
     assert "015_fix_strategy_pnl_provenance" not in source
@@ -42,7 +49,6 @@ def test_revision_016_chains_from_current_nui_projection_revision() -> None:
 def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
     request,
 ) -> None:
-    assert MIGRATION.is_file(), "revision 016 has not been ported"
     name, connection = request.getfixturevalue("accounting_journal_pg")
     immutable_hashes = (
         _git_blob_hash(REVISION_014),
@@ -94,3 +100,250 @@ def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
         cursor.execute("SELECT version_num FROM alembic_version")
         assert cursor.fetchone() == ("016_fixed_capital_reservations",)
     assert (_git_blob_hash(REVISION_014), _git_blob_hash(INIT_55)) == immutable_hashes
+
+
+def test_revision_016_is_additive_and_creates_only_reservation_and_lease_tables():
+    source = _source()
+    assert 'revision = "016_fixed_capital_reservations"' in source
+    assert 'down_revision = "015_fix_nui_pnl_misattribution"' in source
+    assert set(re.findall(r'op\.create_table\(\s*"([^"]+)"', source)) == {
+        "capital_reservations", "symbol_risk_configuration_leases",
+    }
+    assert "strategy_capital_accounts" not in source
+
+
+def test_fixed_allocation_branch_and_adjustment_control_are_exact_and_versioned():
+    compact = _compact()
+    for marker in (
+        "allocation_basis", "percentage_legacy", "fixed_amount",
+        "capital_adjustment_version", "capital_adjustment_hash",
+        "capital_adjustment_control", "target_realized_wallet",
+        "capital-adjustment:", "capital_transfer", "house/reserve",
+        "expected_version", "next_version", "evidence_watermark",
+    ):
+        assert marker in compact
+    assert "allocation_pct is null" in compact
+    assert "opening_allocation" in compact
+    assert "approved_capital_transfers" in compact
+    assert "sqlstate" not in compact or "23514" in compact
+    assert "jsonb_array_length" in compact and "256" in compact
+    assert "collate \"c\"" in compact
+
+
+def test_fixed_reset_wrapper_uses_exact_opening_targets_and_disables_legacy_capability():
+    compact = _compact()
+    assert "function public.create_fixed_accounting_reset_preview" in compact
+    assert "function public.activate_fixed_accounting_reset" in compact
+    assert "fixed reset target total exceeds signed baseline" in compact
+    assert "allocation_basis" in compact and "'fixed_amount'" in compact
+    assert "revoke execute on function public.activate_accounting_reset" in compact
+    assert "grant execute on function public.activate_fixed_accounting_reset" in compact
+
+
+def test_reservation_and_lease_lifecycle_is_fenced_and_decimal_only():
+    compact = _compact()
+    for state in (
+        "held", "submitting", "submitted", "partially_filled", "filled",
+        "release_pending", "released", "expired_blocked",
+        "mutating", "recovery_required",
+    ):
+        assert state in compact
+    for marker in (
+        "held_quantity", "committed_quantity", "risk_valuation_at",
+        "binance_reflected_at", "fencing_generation",
+        "evaluate_strategy_capital_reservation",
+        "reserve_strategy_capital", "read_strategy_capital_snapshot",
+    ):
+        assert marker in compact
+    assert "numeric(38, 18)" in compact
+    assert "double precision" not in compact
+
+
+def test_authoritative_lifecycle_functions_are_named_and_narrow():
+    compact = _compact()
+    for function in (
+        "mark_strategy_reservation_submitting",
+        "mark_strategy_reservation_submitted",
+        "consume_strategy_reservation",
+        "release_strategy_reservation",
+        "expire_strategy_reservations",
+        "activate_strategy_instrument_claim",
+        "begin_strategy_instrument_claim_release",
+        "finalize_strategy_instrument_claim_release",
+        "release_spot_buy_commitments_from_reduction",
+        "recover_strategy_instrument_claim",
+        "authorize_symbol_risk_configuration",
+        "commit_symbol_risk_configuration",
+        "release_symbol_risk_configuration",
+        "recover_symbol_risk_configuration",
+    ):
+        assert f"function public.{function}" in compact
+    assert "unknown submission outcome requires venue recovery" in compact
+    assert "partial fill" in compact
+    assert "function public.read_strategy_reservation_bootstrap" in compact
+
+
+def test_security_and_downgrade_contract_is_fail_closed():
+    compact = _compact()
+    assert "security definer" in compact
+    assert "set search_path = pg_catalog, public, pg_temp" in compact
+    assert "owner to accounting_owner" in compact
+    assert "revoke all on table public.capital_reservations from public" in compact
+    assert "revoke all on table public.symbol_risk_configuration_leases from public" in compact
+    assert "to strategy_user" in compact
+    assert "to accounting_manager" in compact
+    assert "refusing downgrade 016" in compact
+    assert "capital_reservations" in compact.split("def downgrade", 1)[1]
+    assert "symbol_risk_configuration_leases" in compact.split("def downgrade", 1)[1]
+
+
+def test_review_hardening_contract_is_persisted_and_fail_closed():
+    compact = _compact()
+    for marker in (
+        "consumed_fill_evidence",
+        "capital_risk_policy",
+        "freshness_max_age_ms",
+        "strategy_safety_buffer",
+        "house_reserve_floor",
+        "pool_safety_buffer",
+        "interval '30 seconds'",
+        "'correction'",
+        "projection_fixed_basis",
+        "allocation.allocation_basis<>''fixed_amount''",
+    ):
+        assert marker in compact
+    assert "terminal venue order evidence is missing" in compact
+    assert "r.binance_reflected_at is not null" not in compact.split(
+        "create or replace function public.recover_orphaned_capital_reservation", 1
+    )[1].split("alter function public.recover_orphaned_capital_reservation", 1)[0]
+
+
+def test_second_review_authority_boundaries_are_explicit_and_fail_closed():
+    compact = _compact()
+    submitted = compact.split(
+        "create or replace function public.mark_strategy_reservation_submitted", 1
+    )[1].split("alter function public.mark_strategy_reservation_submitted", 1)[0]
+    assert "p_binance_reflected_at" not in submitted
+    assert "binance_reflected_at=" not in submitted
+    assert "reflect_strategy_reservation_from_reconciliation" in compact
+    assert "finalize_strategy_reservation_terminal" in compact
+    assert (
+        "grant execute on function public.reflect_strategy_reservation_from_reconciliation(uuid) "
+        "to accounting_ingest,accounting_coordinator"
+    ) in compact
+    assert (
+        "grant execute on function public.finalize_strategy_reservation_terminal(uuid) "
+        "to accounting_coordinator"
+    ) in compact
+    assert "frozen_safety_buffer_pct" in compact
+    assert "capital_policy_hash" in compact
+    assert "config_capital_safety_buffer_pct" in compact
+    assert "config_capital_policy_hash" in compact
+    assert "clock_timestamp()+interval '1 second'" in compact
+    snapshot = compact.split(
+        "create function public.read_strategy_capital_snapshot", 1
+    )[1].split("alter function public.read_strategy_capital_snapshot", 1)[0]
+    assert "greatest(0,least(" in snapshot
+    assert "fetched_at>clock_timestamp()+interval '1 second'" in snapshot
+    assert "source_event_time>clock_timestamp()+interval '1 second'" in snapshot
+
+
+def test_downgrade_restores_revision_015_functions_before_dropping_columns():
+    downgrade = _compact().split("def downgrade", 1)[1]
+    restore_validator = downgrade.index(
+        "create or replace function public.validate_strategy_capital_allocation"
+    )
+    restore_reconciliation = downgrade.index(
+        "create or replace function public.protect_account_reconciliation_run"
+    )
+    drop_basis = downgrade.index(
+        'op.drop_column("strategy_capital_allocations", "allocation_basis"'
+    )
+    drop_control = downgrade.index(
+        'op.drop_column("account_reconciliation_runs", "capital_adjustment_control"'
+    )
+    assert restore_validator < drop_basis
+    assert restore_reconciliation < drop_control
+
+
+def test_live_revision_016_catalog_and_direct_dml_are_fail_closed(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='strategy_capital_allocations' "
+            "AND column_name='allocation_basis'"
+        )
+        assert cursor.fetchone() == ("allocation_basis",)
+        cursor.execute(
+            "SELECT to_regclass('public.capital_reservations'),"
+            "to_regclass('public.symbol_risk_configuration_leases')"
+        )
+        assert cursor.fetchone() == (
+            "capital_reservations", "symbol_risk_configuration_leases",
+        )
+        cursor.execute("SET ROLE strategy_user")
+        for table in ("capital_reservations", "symbol_risk_configuration_leases"):
+            with pytest.raises(Exception, match="permission denied"):
+                cursor.execute(f"INSERT INTO {table} DEFAULT VALUES")
+        cursor.execute("RESET ROLE")
+
+
+def test_live_database_rejects_noncanonical_target_types_before_cast(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    invalid = [
+        '[{"strategy_id":"S3","target_realized_wallet":1.0}]',
+        '[{"strategy_id":"S3","target_realized_wallet":"1.00"}]',
+        '[{"strategy_id":"S3","target_realized_wallet":"-1.000"}]',
+        '[{"strategy_id":true,"target_realized_wallet":"1.000"}]',
+    ]
+    with connection.cursor() as cursor:
+        for payload in invalid:
+            with pytest.raises(Exception) as raised:
+                cursor.execute(
+                    "SELECT public.canonical_capital_target_vector(1,%s,%s::jsonb)",
+                    ("0" * 64, payload),
+                )
+            assert getattr(raised.value, "pgcode", None) == "23514"
+
+
+def test_live_empty_downgrade_restores_mutable_015_contract_and_reupgrades(
+    accounting_journal_pg,  # noqa: F811
+):
+    name, connection = accounting_journal_pg
+    downgraded = _manager_alembic(name, "downgrade 015_fix_nui_pnl_misattribution")
+    assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT version_num FROM alembic_version")
+        assert cursor.fetchone() == ("015_fix_nui_pnl_misattribution",)
+        cursor.execute(
+            "SELECT pg_get_functiondef('public.validate_strategy_capital_allocation()'::regprocedure),"
+            "pg_get_functiondef('public.protect_account_reconciliation_run()'::regprocedure)"
+        )
+        validator, protector = cursor.fetchone()
+        assert "allocation_basis" not in validator
+        assert "CAPITAL_ADJUSTMENT_PREVIEW" not in protector
+        pool_id, epoch_id = _pool_epoch(cursor, f"downgrade-016-{__import__('uuid').uuid4().hex[:8]}")
+        cursor.execute("SELECT pool_key FROM accounting_pools WHERE id=%s", (pool_id,))
+        pool_key = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO strategy_capital_allocations("
+            "pool_id,epoch_id,pool_key,strategy_id,allocation_pct,allocation_version,"
+            "allocation_config_hash,activation_state,opening_allocation,"
+            "approved_capital_transfers,actor,reason,audit_identity) VALUES("
+            "%s,%s,%s,'S3',10,1,%s,'SHADOW',0,0,'operator','before','downgrade-mutation')",
+            (pool_id, epoch_id, pool_key, "a" * 64),
+        )
+        cursor.execute(
+            "UPDATE strategy_capital_allocations SET reason='after' "
+            "WHERE pool_id=%s AND strategy_id='S3'", (pool_id,),
+        )
+    reupgraded = _manager_alembic(name, "upgrade 016_fixed_capital_reservations")
+    assert reupgraded.returncode == 0, reupgraded.stdout + reupgraded.stderr
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT version_num FROM alembic_version")
+        assert cursor.fetchone() == ("016_fixed_capital_reservations",)
