@@ -411,3 +411,190 @@ Do not begin Phase 4 or claim Phase 3 release completion. The next work requires
 5. exact conservation and rebuild parity;
 6. no unresolved same-side collision and no material `HOUSE/UNATTRIBUTED` balance;
 7. a separate Phase 4 plan/review/deployment authorization.
+
+---
+
+## 9. Superseding NUI PnL Incident Handoff — 2026-10-30
+
+This section supersedes the runtime observations in Section 8 for the immediate next session. It records a read-only investigation of the PnL currently shown by NUI. The investigation did not change code, containers, modes, orders, positions, allocations, accounting state, or Binance state and did not initiate a new signed Binance read.
+
+### Incident verdict
+
+The NUI legacy capital cards are materially wrong as per-strategy and account PnL. They do **not** prove that the Binance account was blown or liquidated.
+
+At approximately `2026-10-30T05:45Z`, NUI displayed roughly:
+
+- allocated equity: `2400 USDT`;
+- realized PnL: `-1229.88 USDT`;
+- unrealized PnL: `-349.93 USDT`;
+- deployed notional: `1455 USDT`;
+- allocated free: approximately `-635 USDT`;
+- margin balance: unavailable because the authoritative signed account observation was stale.
+
+The negative allocated-free headline is arithmetic over incompatible diagnostic inputs:
+
+```text
+2400 allocation - 1229.88 reported realized - 349.93 reported unrealized
+- 1455 deployed notional ~= -635 allocated free
+```
+
+It is not a Binance wallet balance. The API explicitly labels the result `diagnostic_only` and `legacy journal estimate — not account authority`, with `STRATEGY_ACCOUNTING_MODE=off`.
+
+### Decisive contradiction
+
+The latest `nt_core_portfolio_snapshots` values summed exactly to the bad NUI headline:
+
+```text
+ui_source_realized   -1229.8797
+ui_source_unrealized  -349.9316
+```
+
+The strongest impossible row was S4:
+
+```text
+strategy                    core realized  core unrealized  core exposure  closed  open
+s4_ralli_v1_binance_nt          -496.0442           -7.5256       281.3318       0     0
+```
+
+S4 cannot have `-496.04` of strategy realized PnL while its own `live_trades` history contains zero closed trades. This alone invalidates the NUI headline as strategy PnL.
+
+Independent sources disagreed materially:
+
+- `nt_core_closed_position_ledger`: `358` rows totaling `-60.7103 USDT` across S3/S5/S8;
+- `/api/v1/reports/portfolio-realized-pnl?range=All&period=day`: `-5.00404383 USDT`, with one unknown bucket;
+- legacy NUI capital summary: approximately `-1229.88 USDT`;
+- legacy coverage: `330/381` verified closed trades and `51` unknown, so no exact realized-total claim is currently justified.
+
+Do not substitute `-60.7103` or `-5.0040` as the final authoritative answer. The correct conclusion is that the `-1229.88` headline is disproven and the exact strategy-realized total remains unresolved until the sources reconcile.
+
+### Account-not-blown evidence and limitation
+
+The environment remains Binance `demo`, not live funds. Current runner-published shared-account metadata around `2026-10-30T05:45Z` reported:
+
+- Futures net capital approximately `4931.8–4932.5 USDT`;
+- Futures available capital approximately `4782.7–4826.1 USDT`;
+- Futures unrealized PnL approximately `-7.0–-7.4 USDT`;
+- Spot total value approximately `10020.13 USDT`, including `5000 USDC` and other demo assets.
+
+These runner values are corroborating metadata, not the accounting authority, and the Futures rows are repeated views of one shared account; never sum them across strategies. They provide strong evidence against an account blow-up, but they do not certify the exact current venue wallet.
+
+The authoritative signed Futures observation was approximately 26 hours stale:
+
+```text
+wallet/margin/available  4999.92581093 USDT
+fetched_at               2026-10-29T03:45:18.616Z
+pool eligibility         STALE
+reason                   income observation unavailable
+epoch                    RECONSTRUCTING
+baseline_wallet          NULL
+display_authoritative    false
+```
+
+The old `nt-v3-accounting-coordinator` was exited with code `137` and was not OOM-killed. Before exit its logs repeatedly reported `income history invalid: conflicting rows shared an income identity`. A fresh signed read would be required to certify the present Binance balance. Do not restart the coordinator or runners without explicit signed-read and order-lifecycle authorization.
+
+### Confirmed root cause
+
+The Strategies bridge publishes whole process/reconciled portfolio aggregates under one actor strategy ID:
+
+- `strategies/shared/nui_bridge_actor.py::_publish_core_portfolio_snapshot()` calls `portfolio.realized_pnls()`, `unrealized_pnls()`, `total_pnls()`, and `net_exposures()`;
+- it writes those values to `nt_core_portfolio_snapshots` with `strategy_id = self._strategy_id`;
+- the reconciled portfolio can contain shared-account or external state and is not proof of an isolated strategy wallet.
+
+The deployed `strategy_capital_pnl_summary(...)` in revision 014 then prefers that mislabeled snapshot over the strategy-owned `live_trades` projection:
+
+```sql
+COALESCE(core.realized_pnl, t.realized_pnl, 0)
+COALESCE(core.unrealized_pnl, t.unrealized_pnl, 0)
+```
+
+NUI sums those rows, duplicating or misattributing account/process economics as strategy PnL. The S4 contradiction proves this is active, not hypothetical.
+
+The currently modified `nui/sdk/pnl_carryover.py` is not the root cause. Runner metadata reported `accounting_carryover_source=none`, while the erroneous headline exactly matched the latest core portfolio snapshots.
+
+### Current source and dirty-state boundary
+
+At investigation time:
+
+| Repository | Worktree | Branch | HEAD |
+|---|---|---|---|
+| NT-V3 runtime | `/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration` | `codex/universal-reconciliation-identity-repair-integration` | `a6c07458d96478906a03e8b7a667f3e54fb0dcb9` before this handoff commit |
+| Strategies runtime | `/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/universal-reconciliation-identity-repair-routing-integration` | `codex/universal-reconciliation-identity-repair-routing-integration` | `cf404b42d04101d4c67b7a1b71c612acc691a0d7` |
+
+Both runtime worktrees contain unrelated operator/user changes. Preserve them exactly:
+
+- NT-V3 modified: `nui/sdk/pnl_carryover.py`, `runner/Dockerfile`, `tests/test_sdk_pnl_carryover.py`;
+- NT-V3 untracked: `tests/test_runner_runtime_dependencies.py`, historical `_forensics`, and `test-results/`;
+- Strategies modified: `strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py`;
+- Strategies untracked: `tests/test_s11_nui_sdk_import.py`.
+
+Do not clean, reset, overwrite, stage, or fold those paths into the PnL fix. Create clean isolated fix worktrees from the recorded committed heads after rechecking for source drift.
+
+### Evidence and reproducibility
+
+Live UI evidence is retained outside the repositories:
+
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/008_before_click_logs.png` — current legacy PnL cards;
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/009_after_click_logs.png` — Logs & Reports;
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/010_before_click_account.png`;
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/011_after_click_account.png` — stale authoritative account panel;
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/012_after_account_text_capture.png`;
+- `/home/neelesh/tmp/screenshots/LiveNuiPnlInvestigation/current_portfolio_pnl/live_api_payloads.json` — authenticated local manager payloads captured during the investigation.
+
+The screenshot chain includes error frames `002`, `004`, and `005` for failed setup attempts, as required by the UI verification protocol. No reference-image visual comparison applies to this live operational diagnosis.
+
+Read-only database reproduction:
+
+```bash
+docker exec nt-v3-postgres psql -U nt_trading_ops -d nt_trading \
+  -v ON_ERROR_STOP=1 -P pager=off -c "
+WITH latest AS (
+  SELECT DISTINCT ON (strategy_id)
+         strategy_id, realized_pnl, unrealized_pnl, net_exposure, ts_calculated
+    FROM nt_core_portfolio_snapshots
+   WHERE currency='USDT'
+   ORDER BY strategy_id, ts_calculated DESC
+), trade AS (
+  SELECT strategy_id,
+         count(*) FILTER (WHERE status<>'open') AS closed_count,
+         count(*) FILTER (WHERE status='open') AS open_count
+    FROM live_trades GROUP BY strategy_id
+)
+SELECT l.strategy_id, l.realized_pnl, l.unrealized_pnl, l.net_exposure,
+       COALESCE(t.closed_count,0), COALESCE(t.open_count,0)
+  FROM latest l LEFT JOIN trade t USING(strategy_id)
+ ORDER BY l.strategy_id;"
+```
+
+### Required next-session workflow
+
+Treat this as a cross-repository accounting defect. Use the development governor, isolated worktrees, TDD, sequential spec/quality review, and verification-before-completion.
+
+1. **Reconfirm without mutation.** Recheck both runtime HEAD/status values, modes, container/image state, the S4 contradiction, and the stale coordinator boundary. Stop on unexplained source drift.
+2. **Create isolated fix worktrees.** Suggested branches are `codex/fix-nui-pnl-misattribution` in NT-V3 and Strategies, based on the committed heads above. Do not use the dirty runtime worktrees for implementation.
+3. **Capture focused RED tests before production changes.** At minimum prove:
+   - a strategy with zero strategy-owned closed/open trades cannot receive nonzero strategy PnL or exposure from a shared core snapshot;
+   - two runners observing one shared account cannot cause the account PnL to be summed twice as strategy PnL;
+   - legacy/off-mode summary uses only strategy-owned, coverage-aware evidence;
+   - unknown closed PnL remains unknown rather than silently zero or core-substituted;
+   - account truth stays separate from allocation/strategy truth;
+   - no report-only change can affect entry, quantity, claims, reservations, orders, or positions.
+4. **Fix provenance at the producer and consumer boundaries.** Do not merely hide the bad total in React. Stop publishing unscoped `Portfolio` aggregates as per-strategy authority, and make `strategy_capital_pnl_summary(...)` fail closed or use strategy-owned evidence when a core snapshot is not provably strategy-scoped.
+5. **Do not rewrite deployed revision 014.** If the PostgreSQL projection/function definition must change, create revision 015 as an accounting bug-fix migration with downgrade coverage. Update the prior documentation statement so future Phase 4 reservations start at revision 016.
+6. **Keep the existing surfaces.** Reuse `strategy_capital_pnl_summary(...)`, `/reports/capital-summary`, the existing NUI store/panel, profit routes, and Telegram queries. Do not create another PnL endpoint, client store, ledger, or ownership lookup.
+7. **Add consistency diagnostics.** A nonzero core realized value with zero strategy-owned closes, or nonzero core exposure with zero strategy-owned opens, must be unavailable/degraded rather than `status=ok`. Cross-source disagreement must be visible and must block authoritative display.
+8. **Investigate coordinator conflict separately.** Reproduce `conflicting rows shared an income identity` with fixtures and local tests. Do not weaken exact income identity or deduplication to make the warning disappear. Restoring signed observation is a separate operational checkpoint after code review and explicit signed-read authorization.
+9. **Run the full affected verification.** Include accounting projection/report/profit/Telegram tests, `tests/accounting -k 'strategy or attribution or funding or external_activity or wallet'`, frontend build/settings tests, the complete Phase 3 release lane, and mandatory Playwright before/after/error screenshots for both the Portfolio and Account flows.
+10. **Stop at review-ready code.** Do not reset accounting, fabricate allocations/baselines, enable `STRATEGY_ACCOUNTING_MODE=display`, restart signed-read services, close orders/positions, deploy, or begin Phase 4 without separate operator authorization.
+
+### Acceptance criteria
+
+The issue is fixed only when all of the following are demonstrated:
+
+- S4 no longer displays realized PnL or exposure that it cannot own;
+- the legacy/off-mode headline is rebuilt from strategy-owned evidence with explicit unknown coverage and cannot sum shared account state per runner;
+- the Account panel remains independently sourced and does not reuse strategy allocation totals;
+- cross-source disagreement produces an unavailable/degraded diagnostic, never a plausible-looking authoritative number;
+- Decimal precision and existing Phase 2/3 append-only accounting semantics remain intact;
+- all six runners preserve submitted quantities and default-off behavior;
+- no live reset, signed-read restart, trading mutation, or Phase 4 enforcement occurs during development;
+- spec and quality reviews are clean and the final handoff records RED/GREEN commands, migration evidence if used, screenshots, commits, and remaining operator-only steps.
