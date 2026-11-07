@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
+REVISION_014 = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
+MIGRATION = ROOT / "alembic/versions/015_fix_nui_pnl_misattribution.py"
 REPORTS = ROOT / "nui/manager/routers/reports.py"
 STRATEGIES = ROOT / "nui/manager/routers/strategies.py"
 TELEGRAM_QUERIES = ROOT / "ops/telegram-relay/queries.py"
@@ -139,19 +140,25 @@ def test_display_is_unavailable_when_allocations_or_epoch_prerequisites_fail():
     assert payload["strategies"][0]["availability_status"] == "unavailable"
 
 
-def test_revision_014_replaces_projection_in_place_and_grants_only_read_surfaces():
+def test_revision_015_replaces_projection_in_place_and_preserves_grants():
+    assert MIGRATION.exists()
     source = MIGRATION.read_text(encoding="utf-8")
     compact = re.sub(r"\s+", " ", source.lower())
 
-    assert "drop function if exists public.strategy_capital_pnl_summary" in compact
+    assert 'revision = "015_fix_nui_pnl_misattribution"' in source
+    assert 'down_revision = "014_extend_strategy_accounting"' in source
+    assert "drop function if exists " in compact
+    assert "public.strategy_capital_pnl_summary(text,date,text,boolean)" in compact
     assert "create function public.strategy_capital_pnl_summary(" in compact
     assert "p_pool_key text default null" in compact
     assert "p_strategy_accounting boolean default false" in compact
-    assert "dense_rank() over" in compact
-    assert "loss_contribution_rank" in compact
-    assert "house/unattributed" in compact
-    assert "house/rounding" in compact
-    assert "unrealized_and_deployed_unavailable" in compact
+    for appended in (
+        "pnl_7d_unknown_count", "diagnostic_core_realized_pnl",
+        "diagnostic_core_unrealized_pnl", "diagnostic_core_net_exposure",
+        "diagnostic_core_source", "core_scope_status",
+        "core_consistency_status", "attribution_conflict",
+    ):
+        assert appended in compact
     assert "grant execute on function public.strategy_capital_pnl_summary" in compact
     assert "to accounting_manager" in compact
     assert "rolname = 'relay_rw'" in compact
@@ -159,19 +166,34 @@ def test_revision_014_replaces_projection_in_place_and_grants_only_read_surfaces
     assert "postgres/init/55_strategy_capital_pnl_summary.sql" not in source
 
 
-def test_revision_014_preserves_legacy_off_mode_projection_formulas():
-    compact = re.sub(r"\s+", " ", MIGRATION.read_text(encoding="utf-8").lower())
+def test_revision_015_legacy_off_mode_uses_only_strategy_owned_economics():
+    source = MIGRATION.read_text(encoding="utf-8")
+    upgrade = source.split('_REVISION_015_FUNCTION = r"""', 1)[1].split(
+        '"""\n\n\n_REVISION_014_FUNCTION', 1
+    )[0]
+    compact = re.sub(r"\s+", " ", upgrade.lower())
 
-    assert "coalesce(t.realized_pnl,0) as realized_pnl" in compact
-    assert (
-        "legacy.allocated_capital+coalesce(legacy.realized_pnl,0)+legacy.unrealized_pnl- "
-        "legacy.capital_deployed"
-    ) in compact
-    assert "nt_core_portfolio_pnl_live_trades_deployed" in compact
+    assert "live_trades_strategy_owned" in compact
+    assert "coalesce(core.realized_pnl,t.realized_pnl,0)" not in compact
+    assert "coalesce(core.unrealized_pnl,t.unrealized_pnl,0)" not in compact
+    assert "closed_unknown_count" in compact
+    assert "open_unpriced_count" in compact
+    assert "pnl_7d_unknown_count" in compact
     assert (
         "p_trade_date_override is null or (coalesce(lt.exit_ts,lt.created_ts,lt.entry_ts) "
         "at time zone 'asia/dubai')::date=p_trade_date_override"
     ) in compact
+
+
+def test_revision_015_embeds_revision_014_downgrade_without_mutating_predecessor():
+    source = MIGRATION.read_text(encoding="utf-8")
+    predecessor = REVISION_014.read_text(encoding="utf-8")
+    compact = re.sub(r"\s+", " ", source.lower())
+
+    assert "def downgrade()" in source
+    assert "nt_core_portfolio_pnl_live_trades_deployed" in compact
+    assert "coalesce(core.realized_pnl,t.realized_pnl,0)" in compact
+    assert 'revision = "014_extend_strategy_accounting"' in predecessor
 
 
 def test_existing_manager_and_telegram_surfaces_delegate_to_same_projection():

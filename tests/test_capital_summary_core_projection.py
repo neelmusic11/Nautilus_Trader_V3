@@ -3,7 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "nui/manager/routers/reports.py"
-MIGRATION = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
+REVISION_014 = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
+MIGRATION = ROOT / "alembic/versions/015_fix_nui_pnl_misattribution.py"
 
 
 def test_capital_summary_reuses_the_single_database_projection():
@@ -32,18 +33,22 @@ def test_capital_summary_keeps_legacy_and_strategy_authority_pools_separate():
     assert "account and allocation truth never share" in handler
 
 
-def test_capital_summary_trade_date_override_remains_in_legacy_projection():
+def test_capital_summary_trade_date_override_remains_strategy_owned_and_fail_closed():
+    assert MIGRATION.exists()
     migration = MIGRATION.read_text()
+    upgrade_sql = migration.split('_REVISION_015_FUNCTION = r"""', 1)[1].split(
+        '"""\n\n\n_REVISION_014_FUNCTION', 1
+    )[0]
 
-    assert "p_trade_date_override" in migration
-    assert "AT TIME ZONE 'Asia/Dubai'" in migration
-    assert "COALESCE(t.realized_pnl,0) AS realized_pnl" in migration
-    assert (
-        "COALESCE(core.unrealized_pnl,t.unrealized_pnl,0)"
-        in migration
-    )
-    assert "COALESCE(t.open_mark_notional,0) AS capital_deployed" in migration
-    assert "nt_core_portfolio_pnl_live_trades_deployed" in migration
+    assert "p_trade_date_override" in upgrade_sql
+    assert "AT TIME ZONE 'Asia/Dubai'" in upgrade_sql
+    assert "live_trades_strategy_owned" in upgrade_sql
+    assert "diagnostic_core_realized_pnl" in upgrade_sql
+    assert "diagnostic_core_unrealized_pnl" in upgrade_sql
+    assert "diagnostic_core_net_exposure" in upgrade_sql
+    assert "COALESCE(core.realized_pnl,t.realized_pnl,0)" not in upgrade_sql
+    assert "COALESCE(core.unrealized_pnl,t.unrealized_pnl,0)" not in upgrade_sql
+    assert "attribution_conflict" in upgrade_sql
 
 
 def test_capital_summary_exposes_usdt_only_coverage_and_degraded_reporting_guard():
@@ -61,7 +66,32 @@ def test_capital_summary_exposes_usdt_only_coverage_and_degraded_reporting_guard
     assert '"status": "degraded"' in src
     assert '"risk_capital_complete": False' in src
     assert '"reporting_only_not_risk_capital"' in src
-    assert "UNREALIZED_AND_DEPLOYED_UNAVAILABLE" in MIGRATION.read_text()
+    migration = MIGRATION.read_text()
+    assert "INCOMPLETE" in migration
+    assert "ATTRIBUTION_CONFLICT" in migration
+    assert "pnl_7d_unknown_count" in migration
+
+
+def test_legacy_projection_does_not_consume_account_truth_surfaces():
+    migration = MIGRATION.read_text()
+    upgrade = migration.split('_REVISION_015_FUNCTION = r"""', 1)[1].split(
+        '"""\n\n\n_REVISION_014_FUNCTION', 1
+    )[0]
+
+    for forbidden in (
+        "venue_account_snapshots",
+        "venue_account_events",
+        "read_accounting_manager_account_model",
+        "account_reconciliation_runs",
+    ):
+        assert forbidden not in upgrade
+
+
+def test_revision_014_is_left_as_the_immutable_downgrade_contract():
+    source = REVISION_014.read_text()
+    assert 'revision = "014_extend_strategy_accounting"' in source
+    assert "COALESCE(core.realized_pnl,t.realized_pnl,0)" in source
+    assert "nt_core_portfolio_pnl_live_trades_deployed" in source
 
 
 def test_unknown_pnl_candidate_report_is_read_only_and_period_scoped():
