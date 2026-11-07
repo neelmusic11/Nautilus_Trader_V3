@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "nui" / "manager" / "routers" / "reports.py"
 NT_DATA = ROOT / "nui" / "manager" / "static" / "v3" / "data" / "nt_data.js"
 APP = ROOT / "nui" / "manager" / "static" / "v3" / "components" / "v3_app.jsx"
+MIGRATION = ROOT / "alembic" / "versions" / "015_fix_nui_pnl_misattribution.py"
 
 
 def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
@@ -59,7 +60,12 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     agg = src[agg_start:portfolio_start]
 
     assert "CapitalSummaryTable" not in src
-    assert "<table" not in agg
+    assert "function CapitalSummaryTable" not in src
+    assert "const cap = NTStore.capitalSummary || {};" in agg
+    assert agg.count('className={"kpi-strip"') == 1
+    assert agg.count('<table className="row-tbl">') == 1
+    assert "Strategy virtual wallets · loss contribution" in agg
+    assert '<th className="r">Loss rank</th>' in agg
     assert "MarketTickerBillboard" in agg
     assert "BTC" in ticker
     assert "ETH" in ticker
@@ -67,8 +73,8 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "ageLabel" in ticker
     assert "stale" in ticker
     assert "source" in ticker
-    assert "Allocated capital" in agg
-    assert "Capital available" in agg
+    assert "Allocated equity" in agg
+    assert "Allocated free" in agg
     assert "Capital deployed" in agg
     assert "7d rolling PnL" in agg
     assert "Realized PnL" in agg
@@ -82,11 +88,29 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
 
 
 def test_capital_summary_treats_zero_current_price_as_missing() -> None:
-    src = REPORTS.read_text(encoding="utf-8")
-    block = src[src.index('def get_capital_summary') : src.index('@router.get("/reports/portfolio-realized-pnl")')]
+    reports = REPORTS.read_text(encoding="utf-8")
+    handler = reports[
+        reports.index("def get_capital_summary")
+        : reports.index('@router.get("/reports/accounting-drift")')
+    ]
+    migration = MIGRATION.read_text(encoding="utf-8")
+    upgrade_sql = migration.split('_REVISION_015_FUNCTION = r"""', 1)[1].split(
+        '"""\n\n\n_REVISION_014_FUNCTION', 1
+    )[0]
+    compact_upgrade = "".join(upgrade_sql.lower().split())
+    zero_price_guard = (
+        "nullif(coalesce(lt.current_price_num,lt.current_price::numeric),0)"
+    )
 
-    assert "NULLIF(COALESCE(current_price_num, current_price::numeric), 0)" in block
-    assert "NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0)" in block
+    assert handler.count("strategy_capital_pnl_summary") == 2
+    assert "strategy_capital_pnl_summary(%s,%s,%s,false)" in handler
+    assert "strategy_capital_pnl_summary(%s,%s,%s,true)" in handler
+    assert "live_trades" not in handler
+    assert zero_price_guard in compact_upgrade
+    assert compact_upgrade.count(zero_price_guard) >= 4
+    assert f"{zero_price_guard}isnotnull" in compact_upgrade
+    assert f"{zero_price_guard}isnull" in compact_upgrade
+    assert "asopen_unpriced_count" in compact_upgrade
 
 
 def test_account_report_dedupes_shared_strategy_wallet_snapshots() -> None:
