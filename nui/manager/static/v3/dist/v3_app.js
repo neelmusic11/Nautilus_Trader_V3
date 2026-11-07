@@ -585,29 +585,51 @@ function MarketTickerBillboard() {
 
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
-  const cap = NTStore.capitalSummary || {};
+  const hasCapitalSummary = NTStore.capitalSummary != null;
+  const cap = hasCapitalSummary ? NTStore.capitalSummary : {};
   const strategyAccounting = cap.strategy_accounting || {};
   const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
+  const hasLegacySummary = legacySummary != null;
+  const missingLegacySummary = hasCapitalSummary && !hasLegacySummary;
+  const allowLegacyStoreFallback = !hasCapitalSummary;
   const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
   // These cards remain the explicitly labelled legacy diagnostic surface.
   // Never coerce the authoritative strategy projection's Decimal strings to
   // Number; the exact wallet table below owns that display.
-  const diagnosticCap = legacySummary || (strategyMode === "off" ? cap : {});
+  const diagnosticCap = hasLegacySummary ? legacySummary : allowLegacyStoreFallback && strategyMode === "off" ? cap : {};
   const capNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
+  const signedMoneyOrDash = (value) => value == null ? "—" : $fmt.signedUsd(value, 0);
+  const moneyOrDash = (value) => value == null ? "—" : $fmt.usd(value, 0);
   const capUnreal = capNum("unrealized_pnl");
   const capReal = capNum("realized_pnl");
   const capPnl7d = capNum("pnl_7d");
   const capNet = capNum("net_pnl");
-  const unreal = capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0);
-  const real = capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0);
-  const pnl7d = capPnl7d != null ? capPnl7d : agg.aggPnl7d;
-  const netPnl = capNet != null ? capNet : real + unreal;
+  const unreal = allowLegacyStoreFallback ? capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0) : capUnreal;
+  const real = allowLegacyStoreFallback ? capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0) : capReal;
+  const pnl7d = allowLegacyStoreFallback ? capPnl7d != null ? capPnl7d : agg.aggPnl7d : capPnl7d;
+  const netPnl = allowLegacyStoreFallback ? capNet != null ? capNet : real + unreal : capNet;
   const coverage = diagnosticCap.coverage || {};
   const closedTotal = Number(coverage.closed_total) || 0;
   const closedVerified = Number(coverage.closed_verified) || 0;
   const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const pnl7dUnknown = Number(coverage.pnl_7d_unknown) || 0;
   const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
   const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
+  const pnl7dUnknownText = pnl7dUnknown ? `${pnl7dUnknown} unknown in rolling 7d` : "0 unknown in rolling 7d";
+  const diagnosticStatus = String(diagnosticCap.status || "").toLowerCase();
+  const coverageStatus = String(diagnosticCap.coverage_status || "").toUpperCase();
+  const unavailableReason = missingLegacySummary ?
+  "Capital summary diagnostic payload is unavailable" :
+  diagnosticCap.projection_unavailable_reason || null;
+  const knownRealized = capNum("known_realized_pnl");
+  const diagnosticUnavailable = missingLegacySummary || hasLegacySummary && (
+  diagnosticStatus === "unavailable" || coverageStatus === "ATTRIBUTION_CONFLICT" ||
+  coverageStatus === "INCOMPLETE" || real == null || unreal == null ||
+  pnl7d == null || capNum("capital_deployed") == null ||
+  capNum("capital_available") == null);
+
+  const diagnosticStatusLabel = missingLegacySummary || coverageStatus === "ATTRIBUTION_CONFLICT" || diagnosticStatus === "unavailable" ?
+  "UNAVAILABLE" : "DEGRADED";
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -617,7 +639,9 @@ function AggKpi({ compact = false }) {
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
   const capAllocated = capNum("allocated_capital");
-  const allocatedCapital = capAllocated != null ? capAllocated : NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0);
+  const allocatedCapital = allowLegacyStoreFallback ?
+  capAllocated != null ? capAllocated : NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0) :
+  capAllocated;
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -632,7 +656,7 @@ function AggKpi({ compact = false }) {
   const capUsed = capNum("capital_deployed");
   const capFree = capNum("capital_available");
   let legacyUsed = 0,legacyFree = 0;
-  if (capUsed == null || capFree == null) {
+  if (allowLegacyStoreFallback && (capUsed == null || capFree == null)) {
     NTStore.strategies.forEach((s) => {
       const slice = s.initEquity || 0;
       const used = usedByStrat[s.code] || 0;
@@ -640,8 +664,8 @@ function AggKpi({ compact = false }) {
       legacyFree += Math.max(0, slice - used);
     });
   }
-  const allocUsed = capUsed != null ? capUsed : legacyUsed;
-  const allocFree = capFree != null ? capFree : legacyFree;
+  const allocUsed = allowLegacyStoreFallback ? capUsed != null ? capUsed : legacyUsed : capUsed;
+  const allocFree = allowLegacyStoreFallback ? capFree != null ? capFree : legacyFree : capFree;
   // Canonical venue values remain decimal strings. Do not derive a ratio via
   // IEEE-754; surface the exact signed margin balance instead.
   const account = NTStore.account || {};
@@ -652,6 +676,11 @@ function AggKpi({ compact = false }) {
   React.createElement(MarketTickerBillboard, null), /*#__PURE__*/
   React.createElement("div", { className: "dim", style: { border: "1px solid var(--line)", borderBottom: "none", background: "var(--bg-2)", padding: "5px 10px", fontSize: 10 } }, "Strategy capital and PnL cards below are a legacy journal estimate \u2014 not account authority. Binance account truth is shown in Logs & Reports \u2192 Account."
 
+  ),
+  diagnosticUnavailable && /*#__PURE__*/React.createElement("div", { "data-testid": "legacy-pnl-unavailable", style: { border: "1px solid var(--warn)", borderBottom: "none", background: "var(--bg-2)", padding: "8px 10px", fontSize: 11 } }, /*#__PURE__*/
+  React.createElement("span", { className: "chip warn", style: { marginRight: 8 } }, diagnosticStatusLabel), /*#__PURE__*/
+  React.createElement("span", null, unavailableReason || "Strategy-owned PnL coverage is incomplete"), /*#__PURE__*/
+  React.createElement("span", { className: "dim" }, " \xB7 ", coverageText, " \xB7 ", unknownText, " \xB7 ", pnl7dUnknownText, " \xB7 Known realized subtotal ", signedMoneyOrDash(knownRealized))
   ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), style: { gridTemplateColumns: "repeat(7, minmax(118px, 1fr))", overflowX: "auto" }, "aria-live": "polite", "aria-atomic": "false" },
 
@@ -660,14 +689,14 @@ function AggKpi({ compact = false }) {
 
 
   (() => {
-    const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
+    const overLeveraged = allocUsed == null || allocatedCapital == null ? 0 : Math.max(0, allocUsed - allocatedCapital);
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
 
 
 
 
-    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocatedCapital, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
-    React.createElement("div", { className: "kpi", title: "Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocFree, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 USDT only \xB7 no conversion")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated equity"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, moneyOrDash(allocatedCapital)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, (NTStore.strategies || []).length, " strategies \xB7 ", runningN, " running")), /*#__PURE__*/
+    React.createElement("div", { className: "kpi", title: "Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Allocated free"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum" }, moneyOrDash(allocFree)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, allocFree != null && allocatedCapital > 0 ? (allocFree / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 USDT only \xB7 no conversion")), /*#__PURE__*/
     React.createElement("div", { className: "kpi", title: "Capital deployed: sum of |qty × LTP| across all open positions." }, /*#__PURE__*/
     React.createElement("div", { className: "k-l", style: { display: "flex", alignItems: "center", gap: 6 } }, "Capital deployed",
 
@@ -675,14 +704,14 @@ function AggKpi({ compact = false }) {
       title: `Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged, 0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.` },
     "OVER-LEV ", $fmt.usd(overLeveraged, 0))
     ), /*#__PURE__*/
-    React.createElement("div", { className: "k-v tnum" }, $fmt.usd(allocUsed, 0)), /*#__PURE__*/
-    React.createElement("div", { className: "k-s" }, allocatedCapital > 0 ? (allocUsed / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")
+    React.createElement("div", { className: "k-v tnum" }, moneyOrDash(allocUsed)), /*#__PURE__*/
+    React.createElement("div", { className: "k-s" }, allocUsed != null && allocatedCapital > 0 ? (allocUsed / allocatedCapital * 100).toFixed(0) + "% of total" : "—", " \xB7 open notional")
     )
     );
   })(), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(pnl7d, 0)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window")), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, coverageText, " \xB7 ", unknownText)), /*#__PURE__*/
-  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "7d rolling PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: pnl7d == null ? "var(--warn)" : pnl7d >= 0 ? "var(--pos)" : "var(--neg)" } }, signedMoneyOrDash(pnl7d)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, "closed trades \xB7 rolling window \xB7 ", pnl7dUnknownText)), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Realized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: real == null ? "var(--warn)" : real >= 0 ? "var(--pos)" : "var(--neg)" } }, signedMoneyOrDash(real)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, coverageText, " \xB7 ", unknownText)), /*#__PURE__*/
+  React.createElement("div", { className: "kpi", title: "Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Unrealized PnL"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: unreal == null ? "var(--warn)" : unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, signedMoneyOrDash(unreal)), /*#__PURE__*/React.createElement("div", { className: "k-s" }, openN, " open position", openN === 1 ? "" : "s")), /*#__PURE__*/
   React.createElement("div", { className: "kpi", title: "Exact Binance-authoritative total margin balance. For the full signed venue snapshot, see Logs & Reports → Account." }, /*#__PURE__*/React.createElement("div", { className: "k-l" }, "Margin balance"), /*#__PURE__*/React.createElement("div", { className: "k-v tnum", style: { color: marginTone } }, walletAvailable ? NTDecimal.usd(marginBalance, 2) : "—"), /*#__PURE__*/React.createElement("div", { className: "k-s" }, walletAvailable ? "authoritative signed account value" : "authoritative wallet unavailable"))
   )
   );

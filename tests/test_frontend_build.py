@@ -124,8 +124,24 @@ class TestSourceFiles:
         assert 'if (mode === "off" || status === "off") return null;' in app
         assert "cap.legacy_diagnostics.summary" in app
         assert "NTStore.capitalSummary" in app
+        assert 'data-testid="legacy-pnl-unavailable"' in app
+        assert 'value == null ? "—"' in app
+        assert "legacySummary != null" in app
+        assert "NTStore.capitalSummary != null" in app
+        assert "Capital summary diagnostic payload is unavailable" in app
+        assert "Known realized subtotal" in app
         assert "strategyWallet" not in data
         assert 'apiFetch("/api/v1/reports/capital-summary")' in data
+
+    def test_nui_pnl_misattribution_fixture_is_explicitly_environment_gated(self):
+        fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
+        with open(fixture_path) as f:
+            fixture = f.read()
+
+        assert 'os.environ.get("NUI_PNL_MISATTRIBUTION_FIXTURE") == "1"' in fixture
+        assert "_insert_pnl_misattribution_scenario(admin)" in fixture
+        assert '_insert_accounting_scenario(admin, "stale")' in fixture
+        assert "nt_core_reconciled_portfolio_unscoped" in fixture
 
 
 class TestPackageFiles:

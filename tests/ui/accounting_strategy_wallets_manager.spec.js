@@ -63,6 +63,7 @@ test.beforeAll(async () => {
       MANAGER_UI_FIXTURE_TOKEN: fixtureToken,
       ACCOUNTING_MODE: "display",
       STRATEGY_ACCOUNTING_MODE: "display",
+      NUI_PNL_MISATTRIBUTION_FIXTURE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -148,6 +149,30 @@ function unavailableResponse() {
   };
 }
 
+function missingLegacySummaryResponse() {
+  return {
+    currency: "USDT", conversion_applied: false, account_headline: {},
+    allocated_capital: "7593.000000000000000000",
+    realized_pnl: "-1229.879724870000000000",
+    unrealized_pnl: "-349.930000000000000000",
+    pnl_7d: "-18.000000000000000000",
+    capital_deployed: "1455.000000000000000000",
+    capital_available: "-635.000000000000000000",
+    strategies: [],
+    strategy_accounting: {
+      mode: "off", status: "off", reason: null, display_ready: false,
+      authoritative: false, pool: null, epoch: null, coverage_status: null,
+      unattributed_balance: null, rounding_balance: null,
+    },
+    legacy_diagnostics: {
+      label: "legacy journal estimate — not account authority",
+      authority: "diagnostic_only",
+      summary: null,
+      strategies: [],
+    },
+  };
+}
+
 function mixedEpochResponse() {
   const response = displayResponse();
   response.strategies[1].epoch_id = "33333333-3333-3333-3333-333333333333";
@@ -199,11 +224,13 @@ async function verifyWalletFlow(page, response, flowName, assertion) {
       fullPage: true,
     });
   };
-  await page.route("**/api/v1/reports/capital-summary*", route => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify(response),
-  }));
+  if (response !== null) {
+    await page.route("**/api/v1/reports/capital-summary*", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(response),
+    }));
+  }
   try {
     await page.goto(base, {waitUntil:"networkidle"});
     await shot("after_visit_root");
@@ -307,4 +334,98 @@ test("display mode requires an explicit top-level pool and epoch selection", asy
     await expect(unavailable).not.toContainText("AUTHORITATIVE");
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
   });
+});
+
+test("present capital response without legacy summary fails closed instead of falling back", async ({page}) => {
+  await verifyWalletFlow(page, missingLegacySummaryResponse(), "missing_legacy_summary_fails_closed", async () => {
+    const unavailable = page.getByTestId("legacy-pnl-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+    await expect(unavailable).toContainText("Capital summary diagnostic payload is unavailable");
+
+    for (const label of [
+      "Allocated equity", "Allocated free", "Capital deployed",
+      "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+    ]) {
+      const card = page.locator(".kpi").filter({hasText:label}).first();
+      await expect(card).toContainText("—");
+    }
+    await expect(page.locator("body")).not.toContainText("-1229");
+    await expect(page.locator("body")).not.toContainText("1,455");
+  });
+});
+
+test("disposable DB incident fixture preserves unknown PnL and independent account truth", async ({request}) => {
+  const login = await request.post(`${base}/api/v1/token/login`, {
+    data: {password: "db-gate-password"},
+  });
+  expect(login.ok()).toBeTruthy();
+
+  const response = await request.get(`${base}/api/v1/reports/capital-summary`);
+  expect(response.ok()).toBeTruthy();
+  const payload = await response.json();
+  const summary = payload.legacy_diagnostics.summary;
+
+  expect(summary).toMatchObject({
+    realized_pnl: null,
+    known_realized_pnl: -17.25,
+    unrealized_pnl: null,
+    pnl_7d: null,
+    capital_deployed: null,
+    capital_available: null,
+    status: "unavailable",
+    coverage: {
+      closed_total: 2,
+      closed_verified: 1,
+      closed_unknown: 1,
+      pnl_7d_unknown: 1,
+    },
+    consistency: {attribution_conflict: true},
+  });
+  expect(summary.projection_unavailable_reason).toBe(
+    "unscoped core observation contradicts zero strategy-owned open/closed trades",
+  );
+  expect(payload.account_headline).toMatchObject({
+    source: "binance_futures_signed_account",
+    status: "stale",
+    display_authoritative: false,
+  });
+});
+
+test("incomplete shared-core PnL fails closed across Portfolio and Account", async ({page, request}) => {
+  const seeded = await request.post(`${base}/__fixture/accounting/stale`);
+  expect(seeded.ok()).toBeTruthy();
+  await verifyWalletFlow(
+    page,
+    null,
+    "incomplete_shared_core_pnl_fails_closed",
+    async () => {
+      const unavailable = page.getByTestId("legacy-pnl-unavailable");
+      await expect(unavailable).toBeVisible();
+      await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+      await expect(unavailable).toContainText("unscoped core observation contradicts zero strategy-owned open/closed trades");
+      await expect(unavailable).toContainText("Closed PnL coverage 1/2 verified/total");
+      await expect(unavailable).toContainText("1 unknown closed");
+      await expect(unavailable).toContainText("1 unknown in rolling 7d");
+      await expect(unavailable).toContainText("Known realized subtotal -$17");
+
+      for (const label of [
+        "Allocated free", "Capital deployed", "7d rolling PnL",
+        "Realized PnL", "Unrealized PnL",
+      ]) {
+        const card = page.locator(".kpi").filter({hasText:label}).first();
+        await expect(card).toContainText("—");
+        await expect(card).not.toContainText("$0");
+      }
+      await expect(page.locator("body")).not.toContainText("-1229");
+      await expect(page.locator("body")).not.toContainText("-$1,229");
+
+      await page.getByText("Logs & Reports", {exact:true}).first().click();
+      await page.getByRole("button", {name:"Account", exact:true}).click();
+      const authority = page.getByTestId("account-authority-state");
+      await expect(authority.getByText("STALE", {exact:true})).toBeVisible();
+      await expect(authority).toContainText("source binance_futures_signed_account");
+      await expect(page.getByTestId("account-wallet-balance")).toContainText("—");
+    },
+  );
 });
