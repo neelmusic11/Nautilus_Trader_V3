@@ -1,11 +1,16 @@
 """Executable contracts for revision 015's fail-closed PnL projection."""
 from __future__ import annotations
 
+import asyncio
+import csv
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
+import io
+import json
 from pathlib import Path
+from urllib.parse import urlsplit
 import uuid
 
 import pytest
@@ -13,6 +18,7 @@ import pytest
 from tests.accounting.test_012_accounting_journal import (
     _database_at_accounting_observation,
     _manager_alembic,
+    _mapped_port,
 )
 
 
@@ -183,6 +189,73 @@ def _projection(
     return {description.name: value for description, value in zip(cursor.description, row)}
 
 
+class _DisposableDatabasePool:
+    """Manager pool adapter that opens real connections to the test database."""
+
+    def __init__(self, dsn: str):
+        self._dsn = dsn
+
+    @contextmanager
+    def connection(self):
+        psycopg2 = pytest.importorskip("psycopg2")
+        connection = psycopg2.connect(self._dsn, connect_timeout=10)
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+async def _asgi_get(app, url: str) -> tuple[int, dict[str, str], bytes]:
+    """Issue a real ASGI GET without adding an HTTP-client test dependency."""
+    parsed = urlsplit(url)
+    messages = []
+    request_sent = False
+
+    async def receive():
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        messages.append(message)
+
+    await app(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": parsed.path,
+            "raw_path": parsed.path.encode(),
+            "query_string": parsed.query.encode(),
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 50000),
+            "server": ("test", 80),
+        },
+        receive,
+        send,
+    )
+    start = next(message for message in messages if message["type"] == "http.response.start")
+    body = b"".join(
+        message.get("body", b"")
+        for message in messages
+        if message["type"] == "http.response.body"
+    )
+    headers = {
+        key.decode("latin-1"): value.decode("latin-1")
+        for key, value in start.get("headers", [])
+    }
+    return start["status"], headers, body
+
+
 def test_immutable_predecessor_and_init_projection_remain_frozen() -> None:
     assert _git_blob_hash(REVISION_014) == REVISION_014_HASH
     assert _git_blob_hash(INIT_55) == INIT_55_HASH
@@ -195,6 +268,129 @@ def test_revision_015_declares_only_the_forward_projection_revision() -> None:
     assert 'down_revision = "014_extend_strategy_accounting"' in source
     assert "op.create_table" not in source
     assert "op.add_column" not in source
+
+
+def test_trade_journal_unknowns_survive_real_postgres_json_and_csv(
+    revision_015_pg,
+    monkeypatch,
+) -> None:
+    """Prove SQL NULLs survive the real query and both HTTP representations."""
+    from fastapi import FastAPI
+
+    from nui.manager import manager as manager_module
+    from nui.manager.routers import reports
+
+    database_name, connection = revision_015_pg
+    strategy_id = f"journal-null-{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc)
+    with connection.cursor() as cursor:
+        _insert_strategy(cursor, strategy_id)
+        cursor.execute(
+            """
+            INSERT INTO live_trades (
+                strategy_id, symbol, venue, side, pos_dir, direction, status,
+                entry_price, entry_price_num, exit_price, exit_price_num,
+                qty, qty_num, pnl_usdt, pnl_usdt_num, pnl_currency,
+                entry_ts, exit_ts
+            ) VALUES (
+                %s, 'UNKNOWN-CLOSED', 'BINANCE', 'sell', 1, 'long', 'closed',
+                100, 100, NULL, NULL, 1, 1, NULL, NULL, 'USDT', %s, %s
+            )
+            """,
+            (strategy_id, now - timedelta(hours=3), now - timedelta(hours=2)),
+        )
+        cursor.execute(
+            """
+            INSERT INTO live_trades (
+                strategy_id, symbol, venue, side, pos_dir, direction, status,
+                entry_price, entry_price_num, current_price, current_price_num,
+                qty, qty_num, upnl_usdt, upnl_usdt_num, entry_ts
+            ) VALUES (
+                %s, 'UNPRICED-OPEN', 'BINANCE', 'buy', 1, 'long', 'open',
+                100, 100, NULL, NULL, 1, 1, NULL, NULL, %s
+            )
+            """,
+            (strategy_id, now - timedelta(hours=1)),
+        )
+        cursor.execute(
+            """
+            INSERT INTO live_trades (
+                strategy_id, symbol, venue, side, pos_dir, direction, status,
+                entry_price, entry_price_num, exit_price, exit_price_num,
+                qty, qty_num, pnl_usdt, pnl_usdt_num, pnl_currency,
+                entry_ts, exit_ts
+            ) VALUES (
+                %s, 'KNOWN-ZERO', 'BINANCE', 'sell', 1, 'long', 'closed',
+                100, 100, 100, 100, 1, 1, 0, 0, 'USDT', %s, %s
+            )
+            """,
+            (strategy_id, now - timedelta(minutes=45), now - timedelta(minutes=30)),
+        )
+
+    monkeypatch.setattr(
+        manager_module,
+        "_pg_conn",
+        _DisposableDatabasePool(
+            "postgresql://nt_trading_ops:accounting-schema-gate@"
+            f"127.0.0.1:{_mapped_port(database_name)}/nt_trading"
+        ),
+    )
+
+    rows, total = reports._fetch_trade_journal(
+        strategy=strategy_id,
+        status="all",
+        symbol=None,
+        limit=100,
+        offset=0,
+    )
+    assert total == 3
+    by_symbol = {row["symbol"]: row for row in rows}
+    assert by_symbol["UNKNOWN-CLOSED"]["realized_pnl"] is None
+    assert by_symbol["UNKNOWN-CLOSED"]["unrealized_pnl"] == 0.0
+    assert by_symbol["UNKNOWN-CLOSED"]["net_pnl"] is None
+    assert by_symbol["UNPRICED-OPEN"]["realized_pnl"] == 0.0
+    assert by_symbol["UNPRICED-OPEN"]["unrealized_pnl"] is None
+    assert by_symbol["UNPRICED-OPEN"]["net_pnl"] is None
+    assert by_symbol["KNOWN-ZERO"]["realized_pnl"] == 0.0
+    assert by_symbol["KNOWN-ZERO"]["unrealized_pnl"] == 0.0
+    assert by_symbol["KNOWN-ZERO"]["net_pnl"] == 0.0
+
+    app = FastAPI()
+    app.include_router(reports.router)
+    app.dependency_overrides[reports._require_authed_local] = lambda: None
+    url = f"/api/v1/reports/trade-journal?strategy={strategy_id}&status=all"
+    status, _headers, body = asyncio.run(_asgi_get(app, url))
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["total"] == 3
+    http_by_symbol = {row["symbol"]: row for row in payload["journal"]}
+    assert http_by_symbol["UNKNOWN-CLOSED"]["realized_pnl"] is None
+    assert http_by_symbol["UNKNOWN-CLOSED"]["unrealized_pnl"] == 0.0
+    assert http_by_symbol["UNKNOWN-CLOSED"]["net_pnl"] is None
+    assert http_by_symbol["UNPRICED-OPEN"]["realized_pnl"] == 0.0
+    assert http_by_symbol["UNPRICED-OPEN"]["unrealized_pnl"] is None
+    assert http_by_symbol["UNPRICED-OPEN"]["net_pnl"] is None
+    assert http_by_symbol["KNOWN-ZERO"]["realized_pnl"] == 0.0
+    assert http_by_symbol["KNOWN-ZERO"]["unrealized_pnl"] == 0.0
+    assert http_by_symbol["KNOWN-ZERO"]["net_pnl"] == 0.0
+
+    csv_url = f"/api/v1/reports/trade-journal.csv?strategy={strategy_id}&status=all"
+    csv_status, csv_headers, csv_body = asyncio.run(_asgi_get(app, csv_url))
+    assert csv_status == 200
+    assert csv_headers["content-type"].startswith("text/csv")
+    exported = {
+        row["symbol"]: row
+        for row in csv.DictReader(io.StringIO(csv_body.decode("utf-8")))
+    }
+    assert exported["UNKNOWN-CLOSED"]["realized_pnl"] == ""
+    assert float(exported["UNKNOWN-CLOSED"]["unrealized_pnl"]) == 0.0
+    assert exported["UNKNOWN-CLOSED"]["net_pnl"] == ""
+    assert float(exported["UNPRICED-OPEN"]["realized_pnl"]) == 0.0
+    assert exported["UNPRICED-OPEN"]["unrealized_pnl"] == ""
+    assert exported["UNPRICED-OPEN"]["net_pnl"] == ""
+    assert float(exported["KNOWN-ZERO"]["realized_pnl"]) == 0.0
+    assert float(exported["KNOWN-ZERO"]["unrealized_pnl"]) == 0.0
+    assert float(exported["KNOWN-ZERO"]["net_pnl"]) == 0.0
 
 
 def test_live_nonzero_core_realized_with_zero_closed_evidence_names_closed_trades(
