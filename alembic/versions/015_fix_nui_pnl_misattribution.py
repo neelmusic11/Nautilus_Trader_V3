@@ -337,7 +337,22 @@ legacy_rows AS (
            END AS coverage_status,
            CASE
              WHEN classified.attribution_conflict
-               THEN 'unscoped core observation contradicts zero strategy-owned open/closed trades'
+               THEN CASE
+                 -- Diagnose only the missing strategy-owned evidence that made
+                 -- the unscoped core observation impossible to attribute.
+                 WHEN classified.diagnostic_core_realized_pnl<>0
+                  AND classified.all_time_closed_count=0
+                  AND (
+                    classified.diagnostic_core_unrealized_pnl<>0
+                    OR classified.diagnostic_core_net_exposure<>0
+                  )
+                  AND classified.open_count=0
+                   THEN 'unscoped core observation contradicts zero strategy-owned open and closed trades'
+                 WHEN classified.diagnostic_core_realized_pnl<>0
+                  AND classified.all_time_closed_count=0
+                   THEN 'unscoped core realized PnL contradicts zero strategy-owned closed trades'
+                 ELSE 'unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades'
+               END
              WHEN classified.closed_unknown_count>0
                OR classified.pnl_7d_unknown_count>0
                OR classified.open_unpriced_count>0

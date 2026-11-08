@@ -383,7 +383,7 @@ test("disposable DB incident fixture preserves unknown PnL and independent accou
     consistency: {attribution_conflict: true},
   });
   expect(summary.projection_unavailable_reason).toBe(
-    "unscoped core observation contradicts zero strategy-owned open/closed trades",
+    "unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades",
   );
   expect(payload.account_headline).toMatchObject({
     source: "binance_futures_signed_account",
@@ -403,7 +403,7 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
       const unavailable = page.getByTestId("legacy-pnl-unavailable");
       await expect(unavailable).toBeVisible();
       await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
-      await expect(unavailable).toContainText("unscoped core observation contradicts zero strategy-owned open/closed trades");
+      await expect(unavailable).toContainText("unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades");
       await expect(unavailable).toContainText("Closed PnL coverage 1/2 verified/total");
       await expect(unavailable).toContainText("1 unknown closed");
       await expect(unavailable).toContainText("1 unknown in rolling 7d");

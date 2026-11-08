@@ -197,14 +197,14 @@ def test_revision_015_declares_only_the_forward_projection_revision() -> None:
     assert "op.add_column" not in source
 
 
-def test_live_zero_owned_nonzero_core_is_an_explicit_attribution_conflict(
+def test_live_nonzero_core_realized_with_zero_closed_evidence_names_closed_trades(
     revision_015_pg,
 ) -> None:
     _, connection = revision_015_pg
-    strategy_id = f"s4-conflict-{uuid.uuid4().hex[:8]}"
+    strategy_id = f"closed-conflict-{uuid.uuid4().hex[:8]}"
     with connection.cursor() as cursor:
         _insert_strategy(cursor, strategy_id)
-        _insert_core(cursor, strategy_id, realized="-496.04419356", exposure="281.61859")
+        _insert_core(cursor, strategy_id, realized="-496.04419356")
         row = _projection(cursor, strategy_id)
 
     assert row["realized_pnl"] is None
@@ -214,7 +214,60 @@ def test_live_zero_owned_nonzero_core_is_an_explicit_attribution_conflict(
     assert row["core_scope_status"] == "UNSCOPED"
     assert row["core_consistency_status"] == "IMPOSSIBLE_ATTRIBUTION"
     assert row["coverage_status"] == "ATTRIBUTION_CONFLICT"
-    assert "zero strategy-owned" in row["projection_unavailable_reason"]
+    assert row["projection_unavailable_reason"] == (
+        "unscoped core realized PnL contradicts zero strategy-owned closed trades"
+    )
+
+
+def test_live_nonzero_core_open_values_with_zero_open_evidence_names_open_trades(
+    revision_015_pg,
+) -> None:
+    _, connection = revision_015_pg
+    strategy_id = f"open-conflict-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        _insert_strategy(cursor, strategy_id)
+        _insert_closed(cursor, strategy_id, realized="-17.25")
+        _insert_core(cursor, strategy_id, unrealized="-12.5", exposure="281.61859")
+        row = _projection(cursor, strategy_id)
+
+    assert row["realized_pnl"] is None
+    assert row["unrealized_pnl"] is None
+    assert row["capital_deployed"] is None
+    assert row["attribution_conflict"] is True
+    assert row["core_scope_status"] == "UNSCOPED"
+    assert row["core_consistency_status"] == "IMPOSSIBLE_ATTRIBUTION"
+    assert row["coverage_status"] == "ATTRIBUTION_CONFLICT"
+    assert row["projection_unavailable_reason"] == (
+        "unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades"
+    )
+
+
+def test_live_nonzero_core_values_with_zero_evidence_names_open_and_closed_trades(
+    revision_015_pg,
+) -> None:
+    _, connection = revision_015_pg
+    strategy_id = f"both-conflict-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        _insert_strategy(cursor, strategy_id)
+        _insert_core(
+            cursor,
+            strategy_id,
+            realized="-496.04419356",
+            unrealized="-12.5",
+            exposure="281.61859",
+        )
+        row = _projection(cursor, strategy_id)
+
+    assert row["realized_pnl"] is None
+    assert row["unrealized_pnl"] is None
+    assert row["capital_deployed"] is None
+    assert row["attribution_conflict"] is True
+    assert row["core_scope_status"] == "UNSCOPED"
+    assert row["core_consistency_status"] == "IMPOSSIBLE_ATTRIBUTION"
+    assert row["coverage_status"] == "ATTRIBUTION_CONFLICT"
+    assert row["projection_unavailable_reason"] == (
+        "unscoped core observation contradicts zero strategy-owned open and closed trades"
+    )
 
 
 def test_live_shared_core_amount_is_never_counted_for_two_strategies(
