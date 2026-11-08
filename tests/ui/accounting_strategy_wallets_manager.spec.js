@@ -561,6 +561,7 @@ test("Trade Journal distinguishes unknown PnL from known zero", async ({page}) =
     await expect(openUnpriced.locator("td").nth(10).getByTitle("UNAVAILABLE")).toBeVisible();
     await expect(openUnpriced.locator("td").nth(10)).not.toContainText("+$0.00");
     await expect(knownZero.locator("td").nth(9)).toHaveText("+$0.00");
+    await shot("after_trade_journal_loaded");
   });
 });
 
