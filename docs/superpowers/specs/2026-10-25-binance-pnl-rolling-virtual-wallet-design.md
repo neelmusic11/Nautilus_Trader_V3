@@ -665,7 +665,7 @@ The implementation did not add a reservation system, change a submitted quantity
 
 ### Migration numbering deviation
 
-The plan originally named Phase 3 revision 013. Production revision 013 was already deployed as `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The future Phase 4 reservation revision is 015. This is a numbering-only adjustment; revision 013 was not rewritten or renumbered.
+The plan originally named Phase 3 revision 013. Production revision 013 was already deployed as `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The NUI accounting bug fix uses `015_fix_nui_pnl_misattribution` without rewriting deployed revision 014, so the future Phase 4 reservation revision is revision 016. This is a numbering-only adjustment; revisions 013 and 014 were not rewritten or renumbered.
 
 ### Source and verification checkpoint
 

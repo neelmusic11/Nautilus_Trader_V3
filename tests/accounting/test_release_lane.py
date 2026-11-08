@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -96,6 +97,8 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     for collected_path in (
         "alembic/versions/014_extend_strategy_accounting.py",
         "tests/accounting/test_014_strategy_accounting.py",
+        "alembic/versions/015_fix_nui_pnl_misattribution.py",
+        "tests/accounting/test_015_nui_pnl_misattribution.py",
         "tests/accounting/test_strategy_accounting_client.py",
         "tests/test_sdk_equity_drawdown_reporting.py",
         "tests/test_sdk_pre_session_pnl_source.py",
@@ -123,7 +126,6 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
         "tests/ui/accounting_strategy_wallets_manager.spec.js",
     ):
         assert planned_path in result.stdout
-    assert "down_revision: 013_accounting_transfer_type" in result.stdout
     assert "phase3-schema (Task 3.1 collected)" in result.stdout
     assert "phase3-client-sdk (Task 3.2 collected)" in result.stdout
     assert "phase3-attribution (Task 3.3 collected)" in result.stdout
@@ -147,6 +149,70 @@ def test_phase3_plan_is_explicitly_scoped(repo_root: Path) -> None:
     assert "phase3-schema (planned; not collected" not in result.stdout
     assert "phase3-core (planned; not collected" not in result.stdout
     assert "tests/migration" not in result.stdout
+
+    schema_section = result.stdout.split(
+        "phase3-schema (Task 3.1 collected)", 1
+    )[1].split("phase3-client-sdk (Task 3.2 collected)", 1)[0]
+    assert "alembic/versions/014_extend_strategy_accounting.py" in schema_section
+    assert "tests/accounting/test_014_strategy_accounting.py" in schema_section
+    assert "alembic/versions/015_fix_nui_pnl_misattribution.py" in schema_section
+    assert "tests/accounting/test_015_nui_pnl_misattribution.py" in schema_section
+    revision_014_chain = (
+        "revision: 014_extend_strategy_accounting; "
+        "down_revision: 013_accounting_transfer_type"
+    )
+    revision_015_chain = (
+        "revision: 015_fix_nui_pnl_misattribution; "
+        "down_revision: 014_extend_strategy_accounting"
+    )
+    assert revision_014_chain in schema_section
+    assert revision_015_chain in schema_section
+    assert schema_section.index(revision_014_chain) < schema_section.index(revision_015_chain)
+
+    wallet_section = result.stdout.split(
+        "phase3-wallet (Task 3.4 collected)", 1
+    )[1].split("phase3-reset (Task 3.5 collected)", 1)[0]
+    assert "tests/accounting/test_015_nui_pnl_misattribution.py" in wallet_section
+
+    revision_014 = repo_root / "alembic/versions/014_extend_strategy_accounting.py"
+    revision_014_bytes = revision_014.read_bytes()
+    revision_014_hash = hashlib.sha1(
+        f"blob {len(revision_014_bytes)}\0".encode("ascii") + revision_014_bytes,
+        usedforsecurity=False,
+    ).hexdigest()
+    assert revision_014_hash == "b0435d02eaaa342c4d9f142be551a86600712fab"
+
+
+def test_phase3_docs_reserve_revision_016_for_future_phase4(
+    repo_root: Path,
+) -> None:
+    design = (
+        repo_root
+        / "docs/superpowers/specs/2026-10-25-binance-pnl-rolling-virtual-wallet-design.md"
+    ).read_text()
+    plan = (
+        repo_root
+        / "docs/superpowers/plans/2026-10-25-binance-pnl-rolling-wallet-phased-implementation.md"
+    ).read_text()
+    handoff = (
+        repo_root
+        / "docs/superpowers/plans/2026-10-26-binance-pnl-rolling-wallet-development-handoff.md"
+    ).read_text()
+
+    for document in (design, plan, handoff):
+        assert "`014_extend_strategy_accounting`" in document
+        assert "`015_fix_nui_pnl_misattribution`" in document
+        assert "revision 016" in document
+
+    assert "The database is at head 014" in design
+    assert "The deployed database now reports head 014" in plan
+    assert "Database head: 014" in handoff
+
+    assert "future Phase 4 reservation revision is 015" not in design
+    assert "future Phase 4 reservation revision moves from the originally planned 014 to 015" not in plan
+    assert "alembic/versions/015_capital_reservations.py" not in plan
+    assert "tests/accounting/test_015_capital_reservations.py" not in plan
+    assert "Future Phase 4 reservations must use revision 015" not in handoff
 
 
 def test_phase3_requires_strategies_checkout_before_running(

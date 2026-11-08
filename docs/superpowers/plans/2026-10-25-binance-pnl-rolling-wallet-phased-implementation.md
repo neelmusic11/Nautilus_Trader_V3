@@ -171,7 +171,7 @@ The following names are a hard **do-not-create registry** unless a new audit pro
 ### Mandatory database-security and migration reuse rules
 
 - Reuse migration 58's no-login owner → no-login capability → login-role model for all accounting mutation functions. Every privileged function is `SECURITY DEFINER`, has an explicit fixed `search_path`, is owned by the accounting owner, is revoked from `PUBLIC`, and is granted only to the named capability/login roles.
-- Historical `ALTER DEFAULT PRIVILEGES` currently gives `strategy_user` `SELECT, INSERT, UPDATE` on future tables. Every accounting migration through the future reservation revision 015 must therefore explicitly `REVOKE ALL` from `strategy_user` and `PUBLIC` on every new accounting table and sequence before applying its narrow grants. “Runners get EXECUTE only” is not considered tested until static and live-catalog grant assertions prove it.
+- Historical `ALTER DEFAULT PRIVILEGES` currently gives `strategy_user` `SELECT, INSERT, UPDATE` on future tables. Every accounting migration through the future reservation revision 016 must therefore explicitly `REVOKE ALL` from `strategy_user` and `PUBLIC` on every new accounting table and sequence before applying its narrow grants. “Runners get EXECUTE only” is not considered tested until static and live-catalog grant assertions prove it.
 - Extend both `scripts/provision-db-credentials.sh` and the existing `scripts/role-separation-grants.sql` workflow and baselines. Credentials create/rotate logins; migrations and the role-separation script own authorization. Do not hide authorization changes in secret provisioning.
 - Append-only accounting migrations may downgrade destructively only on a proven-empty disposable fixture. A populated database downgrade must refuse with an actionable message or preserve the schema/data and use forward rollback; it must never drop financial evidence.
 - Reuse the existing psycopg transaction/advisory-lock conventions, but replace single 32-bit `hashtext()` locking for accounting with one documented canonical 64-bit key derivation. A theoretical collision may conservatively serialize unrelated symbols but must never allow two conflicting operations through; test stable derivation across processes and versions.
@@ -570,7 +570,7 @@ flowchart LR
 
 **Activation prerequisite:** Before wallet display is declared complete, the operator supplies allocation percentages for every active strategy in each pool. Futures and Spot totals must each be `<=100%`; any remainder stays `HOUSE/RESERVE`. Phase 3 code may deploy in shadow with allocations missing, but Phase 4 enforcement may not start.
 
-**Implemented numbering adjustment (2026-10-29):** production revision 013 was already occupied by `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The future Phase 4 reservation revision moves from the originally planned 014 to 015. This is a numbering-only deviation; deployed revision 013 was not rewritten or renumbered.
+**Implemented numbering adjustment (updated 2026-11-08):** production revision 013 was already occupied by `013_accounting_transfer_type` with `down_revision = "012_accounting_journal"`. Phase 3 therefore uses `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. The NUI accounting bug fix uses `015_fix_nui_pnl_misattribution` without rewriting deployed revision 014. The future Phase 4 reservation revision therefore moves from the originally planned 014 to revision 016. This is a numbering-only deviation; deployed revisions 013 and 014 were not rewritten or renumbered.
 
 ### Task 3.1 — Extend existing order/ownership contracts and add only allocation/lot state
 
@@ -773,8 +773,8 @@ capital:
 
 **Files:**
 
-- Create `alembic/versions/015_capital_reservations.py`
-- Create `tests/accounting/test_015_capital_reservations.py`
+- Create `alembic/versions/016_capital_reservations.py`
+- Create `tests/accounting/test_016_capital_reservations.py`
 - Create `tests/accounting/test_reservation_concurrency_pg.py`
 - Extend `scripts/role-separation-grants.sql` and live grant assertions for reservation/claim/lease functions
 

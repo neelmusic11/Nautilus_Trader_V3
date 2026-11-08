@@ -383,7 +383,7 @@ Tasks 3.1–3.5 are implemented and reviewed:
 4. the same-named wallet projection feeds the existing report, profit, NUI, and Telegram surfaces with fail-closed pool/epoch/display coverage;
 5. future reset preview/execute binds versioned allocations and atomically creates strategy/HOUSE openings with rollback at every insertion boundary.
 
-The Phase 3 migration is `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. Production 013 was already occupied and was not rewritten. Future Phase 4 reservations must use revision 015.
+The Phase 3 migration is `014_extend_strategy_accounting` with `down_revision = "013_accounting_transfer_type"`. Production 013 was already occupied and was not rewritten. The NUI accounting bug fix uses `015_fix_nui_pnl_misattribution` without rewriting deployed revision 014. Future Phase 4 reservations must use revision 016.
 
 The complete Phase 3 lane passed 734 tests with one expected skip at NT-V3 `2cdab790` and Strategies `7de4d936`. The exact release-wheel, runner-image, migration, UI screenshot, ordered commit, reuse, and test evidence is recorded in [the phased plan execution record](2026-10-25-binance-pnl-rolling-wallet-phased-implementation.md#10-phase-3-implementation-and-limited-runtime-rollout-record--2026-10-29).
 
