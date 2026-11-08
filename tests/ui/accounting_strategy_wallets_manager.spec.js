@@ -330,7 +330,7 @@ async function verifyWalletFlow(page, response, flowName, assertion) {
     await shot("before_click_link_portfolio");
     await page.getByText("Portfolio", {exact:true}).first().click();
     await shot("after_click_link_portfolio");
-    await assertion();
+    await assertion(shot);
     expect(fs.readdirSync(shots).filter(name => name.includes("_error_")).length).toBe(0);
   } catch (error) {
     await shot(`error_${String(error.message || "failure").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60)}`);
@@ -526,6 +526,41 @@ test("failed capital summary fetch restores intentional legacy store fallback", 
       await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText(value);
     }
     await expect.poll(() => page.evaluate(() => NTStore.capitalSummary)).toBeNull();
+  });
+});
+
+test("Trade Journal distinguishes unknown PnL from known zero", async ({page}) => {
+  await page.route("**/api/v1/reports/trade-journal*", route => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      total: 3,
+      journal: [
+        {id:1, strategy_id:"S3-MACHETE", symbol:"UNKNOWN-CLOSED", status:"closed", realized_pnl:null, unrealized_pnl:0, net_pnl:null},
+        {id:2, strategy_id:"S4-RALLI", symbol:"UNPRICED-OPEN", status:"open", realized_pnl:0, unrealized_pnl:null, net_pnl:null},
+        {id:3, strategy_id:"S5-ELLIOT", symbol:"KNOWN-ZERO", status:"closed", realized_pnl:0, unrealized_pnl:0, net_pnl:0},
+      ],
+    }),
+  }));
+
+  await verifyWalletFlow(page, displayResponse(), "trade_journal_unknown_vs_zero", async shot => {
+    await shot("before_click_logs_and_reports");
+    await page.getByText("Logs & Reports", {exact:true}).first().click();
+    await shot("after_click_logs_and_reports");
+    await shot("before_click_trade_journal");
+    await page.getByRole("button", {name:"Trade journal", exact:true}).click();
+    await shot("after_click_trade_journal");
+
+    const closedUnknown = page.locator("tr").filter({hasText:"UNKNOWN-CLOSED"});
+    const openUnpriced = page.locator("tr").filter({hasText:"UNPRICED-OPEN"});
+    const knownZero = page.locator("tr").filter({hasText:"KNOWN-ZERO"});
+    await expect(closedUnknown.locator("td").nth(9)).toHaveText("—");
+    await expect(closedUnknown.locator("td").nth(9).getByTitle("UNAVAILABLE")).toBeVisible();
+    await expect(closedUnknown.locator("td").nth(9)).not.toContainText("+$0.00");
+    await expect(openUnpriced.locator("td").nth(10)).toHaveText("—");
+    await expect(openUnpriced.locator("td").nth(10).getByTitle("UNAVAILABLE")).toBeVisible();
+    await expect(openUnpriced.locator("td").nth(10)).not.toContainText("+$0.00");
+    await expect(knownZero.locator("td").nth(9)).toHaveText("+$0.00");
   });
 });
 

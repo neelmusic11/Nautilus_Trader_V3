@@ -163,6 +163,17 @@ class TestSourceFiles:
         ):
             assert unsafe not in app
 
+    def test_trade_journal_does_not_coerce_unknown_pnl_to_zero(self):
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        with open(app_path) as f:
+            app = f.read()
+
+        journal = app[app.index("function TradeJournalTable"):app.index("function ReportsTable")]
+        assert "const journalPnlOrNull" in journal
+        assert 'title="UNAVAILABLE"' in journal
+        assert "Number(t.realized_pnl) || 0" not in journal
+        assert "Number(t.unrealized_pnl) || 0" not in journal
+
     def test_nui_pnl_misattribution_fixture_is_explicitly_environment_gated(self):
         fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
         with open(fixture_path) as f:

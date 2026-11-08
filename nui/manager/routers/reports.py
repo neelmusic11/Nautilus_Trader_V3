@@ -454,6 +454,18 @@ def _num(value) -> float:
         return 0.0
 
 
+def _journal_num_or_none(value) -> float | None:
+    from math import isfinite
+
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if isfinite(numeric) else None
+
+
 def _journal_where(strategy: Optional[str], status: str, symbol: Optional[str]) -> tuple[str, list]:
     status = (status or "all").lower()
     if status not in {"all", "open", "closed"}:
@@ -478,8 +490,9 @@ def _adapt_journal_row(row: dict) -> dict:
     current = _num(row.get("current_price")) or _num(row.get("entry_price"))
     status = str(row.get("status") or "").lower()
     deployed = abs(qty * current) if status == "open" else 0.0
-    realized = _num(row.get("realized_pnl")) if status != "open" else 0.0
-    unrealized = _num(row.get("unrealized_pnl")) if status == "open" else 0.0
+    realized = _journal_num_or_none(row.get("realized_pnl")) if status != "open" else 0.0
+    unrealized = _journal_num_or_none(row.get("unrealized_pnl")) if status == "open" else 0.0
+    net_pnl = None if realized is None or unrealized is None else realized + unrealized
     return {
         "id": row.get("id"),
         "strategy_id": row.get("strategy_id"),
@@ -499,7 +512,7 @@ def _adapt_journal_row(row: dict) -> dict:
         "capital_deployed": deployed,
         "realized_pnl": realized,
         "unrealized_pnl": unrealized,
-        "net_pnl": realized + unrealized,
+        "net_pnl": net_pnl,
         "pnl_pct": _jsonable(row.get("pnl_pct")),
         "fee_usdt": _jsonable(row.get("fee_usdt")),
         "reason": row.get("reason"),
@@ -547,7 +560,7 @@ def _fetch_trade_journal(
             COALESCE(lt.qty_num, lt.qty::numeric) AS qty,
             COALESCE(lt.stake_amount_num, lt.stake_amount::numeric) AS stake_amount,
             CASE WHEN lt.status = 'open'
-                THEN COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric, 0)
+                THEN COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric)
                 ELSE 0
             END AS unrealized_pnl,
             CASE WHEN lt.status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END AS realized_pnl,

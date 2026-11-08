@@ -5,6 +5,9 @@ Trade history must be backed by live_trades through authenticated reports
 endpoints, with a server-side CSV export for all/per-strategy journals.
 """
 
+import csv
+import io
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -24,6 +27,79 @@ def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
     assert "live_trades" in src
     assert "Content-Disposition" in src
     assert "text/csv" in src
+
+
+def test_trade_journal_preserves_applicable_unknown_and_known_zero(monkeypatch) -> None:
+    from nui.manager.routers import reports
+
+    closed_unknown = reports._adapt_journal_row({
+        "id": 1,
+        "status": "closed",
+        "symbol": "UNKNOWN-CLOSED",
+        "realized_pnl": None,
+        "unrealized_pnl": Decimal("999"),
+    })
+    open_unpriced = reports._adapt_journal_row({
+        "id": 2,
+        "status": "open",
+        "symbol": "UNPRICED-OPEN",
+        "realized_pnl": Decimal("999"),
+        "unrealized_pnl": None,
+    })
+    closed_zero = reports._adapt_journal_row({
+        "id": 3,
+        "status": "closed",
+        "symbol": "KNOWN-ZERO",
+        "realized_pnl": Decimal("0"),
+        "unrealized_pnl": None,
+    })
+
+    assert closed_unknown["realized_pnl"] is None
+    assert closed_unknown["unrealized_pnl"] == 0.0
+    assert closed_unknown["net_pnl"] is None
+    assert open_unpriced["realized_pnl"] == 0.0
+    assert open_unpriced["unrealized_pnl"] is None
+    assert open_unpriced["net_pnl"] is None
+    assert closed_zero["realized_pnl"] == 0.0
+    assert closed_zero["unrealized_pnl"] == 0.0
+    assert closed_zero["net_pnl"] == 0.0
+    for invalid in (Decimal("NaN"), Decimal("Infinity"), "not-a-number", True):
+        invalid_closed = reports._adapt_journal_row({
+            "status": "closed", "realized_pnl": invalid,
+        })
+        assert invalid_closed["realized_pnl"] is None
+        assert invalid_closed["net_pnl"] is None
+
+    rows = [closed_unknown, open_unpriced, closed_zero]
+    monkeypatch.setattr(reports, "_fetch_trade_journal", lambda **_kwargs: (rows, 3))
+    payload = reports.get_trade_journal(
+        strategy=None, status="all", symbol=None, limit=1000, offset=0, _={},
+    )
+    assert payload["journal"][0]["realized_pnl"] is None
+    assert payload["journal"][0]["net_pnl"] is None
+    assert payload["journal"][1]["unrealized_pnl"] is None
+    assert payload["journal"][1]["net_pnl"] is None
+    assert payload["journal"][2]["realized_pnl"] == 0.0
+    assert payload["journal"][2]["net_pnl"] == 0.0
+
+    response = reports.download_trade_journal_csv(
+        strategy=None, status="all", symbol=None, limit=50000, offset=0, _={},
+    )
+    exported = list(csv.DictReader(io.StringIO(response.body.decode("utf-8"))))
+    assert exported[0]["realized_pnl"] == ""
+    assert exported[0]["net_pnl"] == ""
+    assert exported[1]["unrealized_pnl"] == ""
+    assert exported[1]["net_pnl"] == ""
+    assert float(exported[2]["realized_pnl"]) == 0.0
+    assert float(exported[2]["net_pnl"]) == 0.0
+
+
+def test_trade_journal_sql_keeps_unpriced_open_pnl_unknown() -> None:
+    src = REPORTS.read_text(encoding="utf-8")
+    query = src[src.index("def _fetch_trade_journal"):src.index("# Reports — Orders")]
+
+    assert "COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric, 0)" not in query
+    assert "COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric)" in query
 
 
 def test_diagnostics_exposes_dedicated_market_ticker() -> None:

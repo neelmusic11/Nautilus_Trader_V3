@@ -2584,6 +2584,15 @@ function TradeJournalTable({ defaultStrat } = {}) {
     const s = strats.find((x) => x.code === code || x.id === code);
     return s ? s.id : code;
   };
+  const journalPnlOrNull = (value) => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (typeof value === "string" && !value.trim()) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const renderJournalPnl = (value) => value == null ? /*#__PURE__*/
+  React.createElement("span", { title: "UNAVAILABLE" }, "\u2014") :
+  $fmt.signedUsd(value, 2);
   const params = () => {
     const p = { status: status, limit: 1000 };
     const sid = sidForCode(strat);
@@ -2630,8 +2639,8 @@ function TradeJournalTable({ defaultStrat } = {}) {
   rows.map((t, i) => {
     const when = t.exit_time || t.entry_time;
     const exitOrLtp = Number(t.exit_price || t.current_price || 0);
-    const real = Number(t.realized_pnl) || 0;
-    const unreal = Number(t.unrealized_pnl) || 0;
+    const real = journalPnlOrNull(t.realized_pnl);
+    const unreal = journalPnlOrNull(t.unrealized_pnl);
     return (/*#__PURE__*/
       React.createElement("tr", { key: (t.id || i) + "-" + (t.status || "") }, /*#__PURE__*/
       React.createElement("td", { className: "mono dim", style: { fontSize: 11 } }, when ? $fmt.ago(when) : "—"), /*#__PURE__*/
@@ -2643,8 +2652,8 @@ function TradeJournalTable({ defaultStrat } = {}) {
       React.createElement("td", { className: "r mono" }, $fmt.qty(exitOrLtp)), /*#__PURE__*/
       React.createElement("td", { className: "r mono" }, $fmt.qty(Number(t.qty) || 0)), /*#__PURE__*/
       React.createElement("td", { className: "r mono" }, $fmt.usd(Number(t.capital_deployed) || 0, 0)), /*#__PURE__*/
-      React.createElement("td", { className: "r mono", style: { color: real >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(real, 2)), /*#__PURE__*/
-      React.createElement("td", { className: "r mono", style: { color: unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, $fmt.signedUsd(unreal, 2)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono", style: { color: real == null ? "var(--warn)" : real >= 0 ? "var(--pos)" : "var(--neg)" } }, renderJournalPnl(real)), /*#__PURE__*/
+      React.createElement("td", { className: "r mono", style: { color: unreal == null ? "var(--warn)" : unreal >= 0 ? "var(--pos)" : "var(--neg)" } }, renderJournalPnl(unreal)), /*#__PURE__*/
       React.createElement("td", { className: "dim", style: { fontSize: 11, maxWidth: 260, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, title: t.reason || t.entry_tag || "" }, t.reason || t.entry_tag || "—")
       ));
 
