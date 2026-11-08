@@ -194,7 +194,7 @@ def test_legacy_payload_preserves_fieldwise_unknowns_and_verified_subtotals():
 
     assert first["realized_pnl"] is None
     assert first["known_realized_pnl"] == 12.3456789
-    assert first["unrealized_pnl"] == 4.0
+    assert first["unrealized_pnl"] is None
     assert first["net_pnl"] is None
     assert first["current_capital"] is None
     assert first["marked_equity"] is None
@@ -218,9 +218,9 @@ def test_legacy_payload_preserves_fieldwise_unknowns_and_verified_subtotals():
     assert summary["open_mark_notional"] == 77.0
     assert summary["realized_pnl"] is None
     assert summary["known_realized_pnl"] == 15.3456789
-    assert summary["unrealized_pnl"] == 6.0
+    assert summary["unrealized_pnl"] is None
     assert summary["net_pnl"] is None
-    assert summary["pnl_7d"] == 5.0
+    assert summary["pnl_7d"] is None
     assert summary["current_capital"] is None
     assert summary["marked_equity"] is None
     assert summary["capital_available"] is None
@@ -276,8 +276,8 @@ def test_legacy_payload_preserves_explicit_none_without_erasing_other_totals():
     assert payload["summary"]["open_reserved_entry_capital"] is None
     assert payload["summary"]["capital_deployed"] == 40.0
     assert payload["summary"]["open_mark_notional"] == 44.0
-    assert payload["summary"]["realized_pnl"] == 3.0
-    assert payload["summary"]["unrealized_pnl"] == 8.0
+    assert payload["summary"]["realized_pnl"] is None
+    assert payload["summary"]["unrealized_pnl"] is None
 
 
 def test_legacy_payload_nulls_rolling_pnl_and_surfaces_unknown_and_conflict_counts():
@@ -560,7 +560,7 @@ def test_unknown_closed_pnl_nulls_dependents_but_preserves_verified_subtotal():
     summary = payload["summary"]
     assert first["realized_pnl"] is None
     assert first["known_realized_pnl"] == 12.5
-    assert first["unrealized_pnl"] == 4.0
+    assert first["unrealized_pnl"] is None
     assert first["net_pnl"] is None
     assert first["current_capital"] is None
     assert first["marked_equity"] is None
@@ -570,7 +570,7 @@ def test_unknown_closed_pnl_nulls_dependents_but_preserves_verified_subtotal():
     assert first["open_mark_notional"] == 22.0
     assert summary["realized_pnl"] is None
     assert summary["known_realized_pnl"] == 15.5
-    assert summary["unrealized_pnl"] == 6.0
+    assert summary["unrealized_pnl"] is None
     assert summary["net_pnl"] is None
     assert summary["current_capital"] is None
     assert summary["marked_equity"] is None
@@ -615,6 +615,58 @@ def test_unavailability_reason_cannot_coexist_with_ok_complete_status():
     assert payload["summary"]["projection_unavailable_reason"] == reason
     assert payload["summary"]["status"] == "unavailable"
     assert payload["summary"]["coverage_status"] == "INCOMPLETE"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"coverage_status": "INCOMPLETE"},
+        {
+            "coverage_status": "COMPLETE",
+            "attribution_conflict": True,
+        },
+        {
+            "coverage_status": "COMPLETE",
+            "projection_unavailable_reason": "upstream projection is unavailable",
+        },
+    ],
+    ids=("incomplete-coverage", "attribution-conflict", "unavailable-reason"),
+)
+def test_unavailable_projection_masks_all_completeness_dependent_money(overrides):
+    from nui.manager.routers.reports import _build_legacy_capital_payload
+
+    payload = _build_legacy_capital_payload([
+        _complete_legacy_projection_row(
+            realized_pnl=Decimal("11"),
+            trade_realized_pnl=Decimal("7"),
+            unrealized_pnl=Decimal("13"),
+            net_pnl=Decimal("24"),
+            current_capital=Decimal("111"),
+            marked_equity=Decimal("124"),
+            capital_available=Decimal("91"),
+            **overrides,
+        )
+    ])
+
+    strategy = payload["strategies"][0]
+    summary = payload["summary"]
+    assert strategy["status"] == "unavailable"
+    assert summary["status"] == "unavailable"
+    for field in (
+        "realized_pnl",
+        "unrealized_pnl",
+        "net_pnl",
+        "pnl_7d",
+        "current_capital",
+        "marked_equity",
+        "capital_available",
+    ):
+        assert strategy[field] is None
+        assert summary[field] is None
+    assert strategy["known_realized_pnl"] == 7.0
+    assert strategy["capital_deployed"] == 20.0
+    assert summary["known_realized_pnl"] == 7.0
+    assert summary["capital_deployed"] == 20.0
 
 
 def test_legacy_payload_parses_diagnostic_booleans_explicitly_and_fails_closed():

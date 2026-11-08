@@ -173,6 +173,61 @@ function missingLegacySummaryResponse() {
   };
 }
 
+function contradictoryUnavailableLegacyResponse() {
+  return {
+    currency: "USDT", conversion_applied: false, account_headline: {}, strategies: [],
+    strategy_accounting: {
+      mode: "off", status: "off", reason: null, display_ready: false,
+      authoritative: false, pool: null, epoch: null, coverage_status: null,
+      unattributed_balance: null, rounding_balance: null,
+    },
+    legacy_diagnostics: {
+      label: "legacy journal estimate — not account authority",
+      authority: "diagnostic_only",
+      summary: {
+        allocated_capital: 100,
+        capital_deployed: 20,
+        capital_available: 91,
+        realized_pnl: 11,
+        known_realized_pnl: 7,
+        unrealized_pnl: 13,
+        net_pnl: 24,
+        pnl_7d: 5,
+        current_capital: 111,
+        marked_equity: 124,
+        status: "unavailable",
+        coverage_status: "ATTRIBUTION_CONFLICT",
+        projection_unavailable_reason: "unscoped core attribution conflict",
+        coverage: {
+          closed_total: null,
+          closed_verified: "invalid",
+          pnl_7d_unknown: -1,
+        },
+        consistency: {attribution_conflict: true},
+      },
+      strategies: [],
+    },
+  };
+}
+
+function numericLegacyResponseWithUnavailableSignal(signal) {
+  const response = contradictoryUnavailableLegacyResponse();
+  const summary = response.legacy_diagnostics.summary;
+  summary.status = "ok";
+  summary.coverage_status = "COMPLETE";
+  summary.projection_unavailable_reason = null;
+  summary.coverage = {
+    closed_total: 1,
+    closed_verified: 1,
+    closed_unknown: 0,
+    pnl_7d_unknown: 0,
+  };
+  summary.consistency = {attribution_conflict: false};
+  if (signal === "conflict") summary.consistency.attribution_conflict = true;
+  if (signal === "reason") summary.projection_unavailable_reason = "upstream projection is unavailable";
+  return response;
+}
+
 function legacyFallbackPortfolioResponse() {
   return {
     strategies: [{
@@ -375,6 +430,43 @@ test("present capital response without legacy summary fails closed instead of fa
     await expect(page.locator("body")).not.toContainText("1,455");
   });
 });
+
+test("unavailable legacy diagnostics mask present money and preserve unknown coverage", async ({page}) => {
+  await verifyWalletFlow(page, contradictoryUnavailableLegacyResponse(), "legacy_conflict_masks_money", async () => {
+    const unavailable = page.getByTestId("legacy-pnl-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+    await expect(unavailable).toContainText("unscoped core attribution conflict");
+    await expect(unavailable).toContainText("Closed PnL coverage unavailable");
+    await expect(unavailable).toContainText("Unknown closed count unavailable");
+    await expect(unavailable).toContainText("Rolling 7d unknown count unavailable");
+
+    for (const label of ["Allocated free", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
+      const card = page.locator(".kpi").filter({hasText:label}).first();
+      await expect(card).toContainText("—");
+    }
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$100");
+    await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("$20");
+    await expect(page.locator("body")).not.toContainText("0 unknown closed");
+    await expect(page.locator("body")).not.toContainText("0 unknown in rolling 7d");
+    await expect(page.locator("body")).not.toContainText("no closed rows");
+  });
+});
+
+for (const signal of ["conflict", "reason"]) {
+  test(`${signal} independently masks present legacy diagnostic money`, async ({page}) => {
+    await verifyWalletFlow(page, numericLegacyResponseWithUnavailableSignal(signal), `legacy_${signal}_masks_money`, async () => {
+      const unavailable = page.getByTestId("legacy-pnl-unavailable");
+      await expect(unavailable).toBeVisible();
+      await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+      for (const label of ["Allocated free", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
+        await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
+      }
+      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$100");
+      await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("$20");
+    });
+  });
+}
 
 test("failed capital summary fetch restores intentional legacy store fallback", async ({page}) => {
   await page.route("**/api/v1/portfolio", route => route.fulfill({

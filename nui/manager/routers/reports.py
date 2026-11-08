@@ -867,6 +867,18 @@ def _build_legacy_capital_payload(rows: list[dict]) -> dict:
         if not reason and missing_fields:
             reason = "strategy projection is incomplete: " + ", ".join(missing_fields)
         item["projection_unavailable_reason"] = reason or None
+        if item["status"] == "unavailable":
+            # Completeness-dependent economics must never survive an unavailable
+            # projection merely because the database row also supplied numbers.
+            # Keep independently reportable allocation/deployment and the known
+            # realized subtotal, but fail closed for derived PnL/capital fields.
+            for field in (
+                "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_7d",
+                "current_capital", "marked_equity", "capital_available",
+            ):
+                item[field] = None
+                parsed_money[field] = None
+                parsed_decimals[field] = None
         strategies.append(item)
         for field in total_fields:
             aggregate_values[field].append(parsed_decimals[field])

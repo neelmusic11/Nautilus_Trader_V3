@@ -144,6 +144,24 @@ class TestSourceFiles:
         assert "window.NTStore.capitalSummary = null;" in data
         assert "[NTData] capital-summary:" in data
 
+    def test_legacy_diagnostics_fail_closed_independently_of_api_normalization(self):
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        with open(app_path) as f:
+            app = f.read()
+
+        assert "const coverageCountOrNull" in app
+        assert "const displayedDiagnosticNum" in app
+        assert "Closed PnL coverage unavailable" in app
+        assert "Unknown closed count unavailable" in app
+        assert "Rolling 7d unknown count unavailable" in app
+        for unsafe in (
+            "Number(coverage.closed_total) || 0",
+            "Number(coverage.closed_verified) || 0",
+            "Number(coverage.closed_unknown) || 0",
+            "Number(coverage.pnl_7d_unknown) || 0",
+        ):
+            assert unsafe not in app
+
     def test_nui_pnl_misattribution_fixture_is_explicitly_environment_gated(self):
         fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
         with open(fixture_path) as f:

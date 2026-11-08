@@ -604,32 +604,46 @@ function AggKpi({ compact = false }) {
   const capReal = capNum("realized_pnl");
   const capPnl7d = capNum("pnl_7d");
   const capNet = capNum("net_pnl");
-  const unreal = allowLegacyStoreFallback ? capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0) : capUnreal;
-  const real = allowLegacyStoreFallback ? capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0) : capReal;
-  const pnl7d = allowLegacyStoreFallback ? capPnl7d != null ? capPnl7d : agg.aggPnl7d : capPnl7d;
-  const netPnl = allowLegacyStoreFallback ? capNet != null ? capNet : real + unreal : capNet;
+  const candidateUnreal = allowLegacyStoreFallback ? capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0) : capUnreal;
+  const candidateReal = allowLegacyStoreFallback ? capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0) : capReal;
+  const candidatePnl7d = allowLegacyStoreFallback ? capPnl7d != null ? capPnl7d : agg.aggPnl7d : capPnl7d;
+  const candidateNetPnl = allowLegacyStoreFallback ? capNet != null ? capNet : candidateReal + candidateUnreal : capNet;
   const coverage = diagnosticCap.coverage || {};
-  const closedTotal = Number(coverage.closed_total) || 0;
-  const closedVerified = Number(coverage.closed_verified) || 0;
-  const closedUnknown = Number(coverage.closed_unknown) || 0;
-  const pnl7dUnknown = Number(coverage.pnl_7d_unknown) || 0;
-  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
-  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
-  const pnl7dUnknownText = pnl7dUnknown ? `${pnl7dUnknown} unknown in rolling 7d` : "0 unknown in rolling 7d";
+  const coverageCountOrNull = (value) => {
+    if (value == null || typeof value === "boolean" || typeof value === "string" && !value.trim()) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  };
+  const closedTotal = coverageCountOrNull(coverage.closed_total);
+  const closedVerified = coverageCountOrNull(coverage.closed_verified);
+  const closedUnknown = coverageCountOrNull(coverage.closed_unknown);
+  const pnl7dUnknown = coverageCountOrNull(coverage.pnl_7d_unknown);
+  const coverageCountsUnknown = [closedTotal, closedVerified, closedUnknown, pnl7dUnknown].some((value) => value == null);
+  const coverageText = closedTotal == null || closedVerified == null ?
+  "Closed PnL coverage unavailable" :
+  `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total`;
+  const unknownText = closedUnknown == null ? "Unknown closed count unavailable" : `${closedUnknown} unknown closed`;
+  const pnl7dUnknownText = pnl7dUnknown == null ? "Rolling 7d unknown count unavailable" : `${pnl7dUnknown} unknown in rolling 7d`;
   const diagnosticStatus = String(diagnosticCap.status || "").toLowerCase();
   const coverageStatus = String(diagnosticCap.coverage_status || "").toUpperCase();
+  const attributionConflict = (diagnosticCap.consistency || {}).attribution_conflict === true;
   const unavailableReason = missingLegacySummary ?
   "Capital summary diagnostic payload is unavailable" :
   diagnosticCap.projection_unavailable_reason || null;
   const knownRealized = capNum("known_realized_pnl");
   const diagnosticUnavailable = missingLegacySummary || hasLegacySummary && (
-  diagnosticStatus === "unavailable" || coverageStatus === "ATTRIBUTION_CONFLICT" ||
-  coverageStatus === "INCOMPLETE" || real == null || unreal == null ||
-  pnl7d == null || capNum("capital_deployed") == null ||
+  diagnosticStatus === "unavailable" || coverageStatus !== "COMPLETE" ||
+  attributionConflict || unavailableReason != null || coverageCountsUnknown ||
+  candidateReal == null || candidateUnreal == null ||
+  candidatePnl7d == null || capNum("capital_deployed") == null ||
   capNum("capital_available") == null);
 
-  const diagnosticStatusLabel = missingLegacySummary || coverageStatus === "ATTRIBUTION_CONFLICT" || diagnosticStatus === "unavailable" ?
-  "UNAVAILABLE" : "DEGRADED";
+  const displayedDiagnosticNum = (value) => diagnosticUnavailable ? null : value;
+  const unreal = displayedDiagnosticNum(candidateUnreal);
+  const real = displayedDiagnosticNum(candidateReal);
+  const pnl7d = displayedDiagnosticNum(candidatePnl7d);
+  const netPnl = displayedDiagnosticNum(candidateNetPnl);
+  const diagnosticStatusLabel = diagnosticUnavailable ? "UNAVAILABLE" : "DEGRADED";
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -654,7 +668,7 @@ function AggKpi({ compact = false }) {
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
   const capUsed = capNum("capital_deployed");
-  const capFree = capNum("capital_available");
+  const capFree = displayedDiagnosticNum(capNum("capital_available"));
   let legacyUsed = 0,legacyFree = 0;
   if (allowLegacyStoreFallback && (capUsed == null || capFree == null)) {
     NTStore.strategies.forEach((s) => {
