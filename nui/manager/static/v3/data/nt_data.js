@@ -60,20 +60,10 @@ window.NTStore = {
 
   // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
   summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
-  capitalSummary: {
-    allocated_capital: 0, capital_available: 0, capital_deployed: 0,
-    realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
-    current_capital: 0, currency: "USDT", conversion_applied: false,
-    coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 },
-    status: "ok", risk_capital_complete: false,
-    strategies: [],
-    strategy_accounting: {
-      mode: "off", status: "off", reason: "strategy accounting is off",
-      display_ready: false, authoritative: false, pool: null, epoch: null,
-      coverage_status: "unavailable", unattributed_balance: null,
-      rounding_balance: null,
-    },
-  },
+  // Null exclusively means no capital-summary response was received and is
+  // the only state that permits legacy strategy/position store fallback.
+  // Any response object is authoritative for availability and must fail closed.
+  capitalSummary: null,
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
@@ -2255,7 +2245,7 @@ window.NTDecimal = (function () {
 
       apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
         .then(function (d) {
-          if (!d) return;
+          if (!d) { window.NTStore.capitalSummary = null; return; }
           var summary = d.summary || {};
           var strategies = Array.isArray(d.strategies) ? d.strategies : [];
           var strategyAccounting = d.strategy_accounting || {
@@ -2274,7 +2264,10 @@ window.NTDecimal = (function () {
           });
           NTData._capitalSummaryByStrategy = strategies;
         })
-        .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
+        .catch(function (e) {
+          window.NTStore.capitalSummary = null;
+          console.warn("[NTData] capital-summary:", e.message);
+        }),
 
       apiFetch("/api/v1/reports/portfolio-realized-pnl?range=All&period=day").then(function (r) { return r.json(); })
         .then(function (d) {

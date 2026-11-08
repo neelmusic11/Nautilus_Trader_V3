@@ -173,6 +173,27 @@ function missingLegacySummaryResponse() {
   };
 }
 
+function legacyFallbackPortfolioResponse() {
+  return {
+    strategies: [{
+      id: "FALLBACK", display_name: "Fallback Strategy", status: "online",
+      mode: "dry", initial_equity: "1200.000000000000000000",
+    }],
+    equity: {
+      FALLBACK: {
+        equity: "1245.000000000000000000",
+        open_pnl: "45.000000000000000000",
+      },
+    },
+    open_trades: [{
+      strategy_id: "FALLBACK", symbol: "BTCUSDT", direction: "long",
+      qty: "2.000000000000000000", entry_price: "100.000000000000000000",
+      last_price: "150.000000000000000000",
+      unrealized_pnl: "45.000000000000000000",
+    }],
+  };
+}
+
 function mixedEpochResponse() {
   const response = displayResponse();
   response.strategies[1].epoch_id = "33333333-3333-3333-3333-333333333333";
@@ -352,6 +373,43 @@ test("present capital response without legacy summary fails closed instead of fa
     }
     await expect(page.locator("body")).not.toContainText("-1229");
     await expect(page.locator("body")).not.toContainText("1,455");
+  });
+});
+
+test("failed capital summary fetch restores intentional legacy store fallback", async ({page}) => {
+  await page.route("**/api/v1/portfolio", route => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(legacyFallbackPortfolioResponse()),
+  }));
+  await page.route("**/api/v1/strategies/FALLBACK/profit", route => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      profit_today_realized: "25.000000000000000000",
+      profit_7d: "70.000000000000000000",
+    }),
+  }));
+  await page.route("**/api/v1/reports/capital-summary*", route => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({detail: "capital summary unavailable"}),
+  }));
+
+  await verifyWalletFlow(page, null, "failed_capital_summary_uses_legacy_fallback", async () => {
+    await expect(page.getByTestId("legacy-pnl-unavailable")).toHaveCount(0);
+    const expected = new Map([
+      ["Allocated equity", "$1,200"],
+      ["Allocated free", "$900"],
+      ["Capital deployed", "$300"],
+      ["7d rolling PnL", "+$70"],
+      ["Realized PnL", "+$25"],
+      ["Unrealized PnL", "+$45"],
+    ]);
+    for (const [label, value] of expected) {
+      await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText(value);
+    }
+    await expect.poll(() => page.evaluate(() => NTStore.capitalSummary)).toBeNull();
   });
 });
 

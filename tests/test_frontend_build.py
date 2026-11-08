@@ -133,6 +133,17 @@ class TestSourceFiles:
         assert "strategyWallet" not in data
         assert 'apiFetch("/api/v1/reports/capital-summary")' in data
 
+    def test_capital_summary_null_exclusively_means_no_server_response(self):
+        data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(data_path) as f:
+            data = f.read()
+
+        assert "capitalSummary: null" in data
+        assert "Null exclusively means no capital-summary response was received" in data
+        assert "if (!d) { window.NTStore.capitalSummary = null; return; }" in data
+        assert "window.NTStore.capitalSummary = null;" in data
+        assert "[NTData] capital-summary:" in data
+
     def test_nui_pnl_misattribution_fixture_is_explicitly_environment_gated(self):
         fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
         with open(fixture_path) as f:
