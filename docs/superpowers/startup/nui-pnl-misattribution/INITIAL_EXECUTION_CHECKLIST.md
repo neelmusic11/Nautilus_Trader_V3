@@ -59,8 +59,8 @@ RED test.
 
 ## Task 2 Execution and Exit Checkpoints
 
-- [ ] The failing test proves the target misattribution or unknown-propagation behavior for the
+- [x] The failing test proves the target misattribution or unknown-propagation behavior for the
   correct canonical truth boundary.
-- [ ] Implementation remains limited to the minimum code required to pass reviewed tests.
-- [ ] Focused and regression verification passes before any completion claim.
-- [ ] Independent review and verification-before-completion evidence are recorded.
+- [x] Implementation remains limited to the minimum code required to pass reviewed tests.
+- [x] Focused and regression verification passes before any completion claim.
+- [x] Independent review and verification-before-completion evidence are recorded.
