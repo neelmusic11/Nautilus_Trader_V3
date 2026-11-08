@@ -150,6 +150,7 @@ class TestSourceFiles:
             app = f.read()
 
         assert "const coverageCountOrNull" in app
+        assert 'typeof value !== "number" && typeof value !== "string"' in app
         assert "const displayedDiagnosticNum" in app
         assert "Closed PnL coverage unavailable" in app
         assert "Unknown closed count unavailable" in app

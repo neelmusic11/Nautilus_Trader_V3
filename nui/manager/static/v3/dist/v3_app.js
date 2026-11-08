@@ -610,7 +610,8 @@ function AggKpi({ compact = false }) {
   const candidateNetPnl = allowLegacyStoreFallback ? capNet != null ? capNet : candidateReal + candidateUnreal : capNet;
   const coverage = diagnosticCap.coverage || {};
   const coverageCountOrNull = (value) => {
-    if (value == null || typeof value === "boolean" || typeof value === "string" && !value.trim()) return null;
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (typeof value === "string" && !value.trim()) return null;
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
   };

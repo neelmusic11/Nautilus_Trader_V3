@@ -228,6 +228,17 @@ function numericLegacyResponseWithUnavailableSignal(signal) {
   return response;
 }
 
+function invalidJsonCoverageTypesLegacyResponse() {
+  const response = numericLegacyResponseWithUnavailableSignal(null);
+  response.legacy_diagnostics.summary.coverage = {
+    closed_total: [],
+    closed_verified: [1],
+    closed_unknown: {},
+    pnl_7d_unknown: 0,
+  };
+  return response;
+}
+
 function legacyFallbackPortfolioResponse() {
   return {
     strategies: [{
@@ -467,6 +478,19 @@ for (const signal of ["conflict", "reason"]) {
     });
   });
 }
+
+test("JSON arrays and objects cannot become numeric coverage counts", async ({page}) => {
+  await verifyWalletFlow(page, invalidJsonCoverageTypesLegacyResponse(), "invalid_json_coverage_types", async () => {
+    const unavailable = page.getByTestId("legacy-pnl-unavailable");
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toContainText("Closed PnL coverage unavailable");
+    await expect(unavailable).toContainText("Unknown closed count unavailable");
+    await expect(unavailable).not.toContainText("1/0 verified/total");
+    for (const label of ["Allocated free", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
+      await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
+    }
+  });
+});
 
 test("failed capital summary fetch restores intentional legacy store fallback", async ({page}) => {
   await page.route("**/api/v1/portfolio", route => route.fulfill({
