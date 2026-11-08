@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import select
 import sys
 from dataclasses import replace
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from nui.sdk import venue_binance
 from nui.sdk.accounting_types import (
     FuturesAccountObservation, FuturesFundingRateEvent, FuturesIncomeEvent,
 )
@@ -997,6 +999,59 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
     assert len([call for call in repo.calls if call[0] == "rebuild"]) == 4
     assert not any(call[0] == "ensure_epoch" for call in repo.calls)
     assert ("state", "ELIGIBLE", None) in repo.calls
+
+
+def test_captured_income_conflict_never_advances_accounting(monkeypatch):
+    fixture_path = (
+        ROOT
+        / "docs/sys_docs/_forensics/accounting/nui-pnl-misattribution"
+        / "2026-11-08-binance-income-identity/sanitized-conflicting-pair.json"
+    )
+    fixture = json.loads(fixture_path.read_text())
+    rows = [row["payload"] for row in fixture["rows"]]
+    cycle_end_ms = max(row["time"] for row in rows)
+    monkeypatch.setattr(
+        "nui.sdk.venue_binance._signed_get", lambda *args, **kwargs: rows
+    )
+    monkeypatch.setattr(
+        "nui.sdk.venue_binance.time.time", lambda: (cycle_end_ms + 1) / 1000
+    )
+
+    repo = LedgerFakeRepository()
+    coordinator = main.ObservationCoordinator(
+        repository=repo,
+        account_namespace="ntv3-demo-primary",
+        pool_key="pool",
+        ledger_mode="shadow",
+        pool_kind="FUTURES",
+        fetch_account=lambda: _account(
+            source_event_time_ms=cycle_end_ms - 1_000,
+            fetched_at_ms=cycle_end_ms,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cycle_end_ms),
+        fetch_income=lambda **kwargs: venue_binance.fetch_futures_income_events(
+            api_key="fixture-key",
+            api_secret="fixture-secret",
+            **kwargs,
+        ),
+        clock_ms=lambda: cycle_end_ms,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "stale"
+    assert coordinator.run_once() == "stale"
+    assert repo.watermark is None
+    assert repo.income_sources == {}
+    assert repo.journal == {}
+    assert repo.reconciliations == []
+    assert not any(call[0] in {"income", "append", "rebuild"} for call in repo.calls)
+    assert [
+        call for call in repo.calls
+        if call == ("state", "STALE", "income observation unavailable")
+    ] == [
+        ("state", "STALE", "income observation unavailable"),
+        ("state", "STALE", "income observation unavailable"),
+    ]
 
 
 def test_shadow_retries_durable_unresolved_funding_rate_after_overlap_window():
