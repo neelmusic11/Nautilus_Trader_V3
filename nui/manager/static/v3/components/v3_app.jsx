@@ -585,29 +585,66 @@ function MarketTickerBillboard(){
 
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
-  const cap = NTStore.capitalSummary || {};
+  const hasCapitalSummary = NTStore.capitalSummary != null;
+  const cap = hasCapitalSummary ? NTStore.capitalSummary : {};
   const strategyAccounting = cap.strategy_accounting || {};
   const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
+  const hasLegacySummary = legacySummary != null;
+  const missingLegacySummary = hasCapitalSummary && !hasLegacySummary;
+  const allowLegacyStoreFallback = !hasCapitalSummary;
   const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
   // These cards remain the explicitly labelled legacy diagnostic surface.
   // Never coerce the authoritative strategy projection's Decimal strings to
   // Number; the exact wallet table below owns that display.
-  const diagnosticCap = legacySummary || (strategyMode === "off" ? cap : {});
+  const diagnosticCap = hasLegacySummary ? legacySummary : (allowLegacyStoreFallback && strategyMode === "off" ? cap : {});
   const capNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
+  const signedMoneyOrDash = value => value == null ? "—" : $fmt.signedUsd(value, 0);
+  const moneyOrDash = value => value == null ? "—" : $fmt.usd(value, 0);
   const capUnreal = capNum("unrealized_pnl");
   const capReal = capNum("realized_pnl");
   const capPnl7d = capNum("pnl_7d");
   const capNet = capNum("net_pnl");
-  const unreal = capUnreal != null ? capUnreal : NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
-  const real = capReal != null ? capReal : NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
-  const pnl7d = capPnl7d != null ? capPnl7d : agg.aggPnl7d;
-  const netPnl = capNet != null ? capNet : (real + unreal);
+  const candidateUnreal = allowLegacyStoreFallback ? (capUnreal != null ? capUnreal : NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0)) : capUnreal;
+  const candidateReal = allowLegacyStoreFallback ? (capReal != null ? capReal : NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0)) : capReal;
+  const candidatePnl7d = allowLegacyStoreFallback ? (capPnl7d != null ? capPnl7d : agg.aggPnl7d) : capPnl7d;
+  const candidateNetPnl = allowLegacyStoreFallback ? (capNet != null ? capNet : (candidateReal + candidateUnreal)) : capNet;
   const coverage = diagnosticCap.coverage || {};
-  const closedTotal = Number(coverage.closed_total) || 0;
-  const closedVerified = Number(coverage.closed_verified) || 0;
-  const closedUnknown = Number(coverage.closed_unknown) || 0;
-  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
-  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
+  const coverageCountOrNull = value => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (typeof value === "string" && !value.trim()) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  };
+  const closedTotal = coverageCountOrNull(coverage.closed_total);
+  const closedVerified = coverageCountOrNull(coverage.closed_verified);
+  const closedUnknown = coverageCountOrNull(coverage.closed_unknown);
+  const pnl7dUnknown = coverageCountOrNull(coverage.pnl_7d_unknown);
+  const coverageCountsUnknown = [closedTotal, closedVerified, closedUnknown, pnl7dUnknown].some(value => value == null);
+  const coverageText = closedTotal == null || closedVerified == null
+    ? "Closed PnL coverage unavailable"
+    : `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total`;
+  const unknownText = closedUnknown == null ? "Unknown closed count unavailable" : `${closedUnknown} unknown closed`;
+  const pnl7dUnknownText = pnl7dUnknown == null ? "Rolling 7d unknown count unavailable" : `${pnl7dUnknown} unknown in rolling 7d`;
+  const diagnosticStatus = String(diagnosticCap.status || "").toLowerCase();
+  const coverageStatus = String(diagnosticCap.coverage_status || "").toUpperCase();
+  const attributionConflict = (diagnosticCap.consistency || {}).attribution_conflict === true;
+  const unavailableReason = missingLegacySummary
+    ? "Capital summary diagnostic payload is unavailable"
+    : (diagnosticCap.projection_unavailable_reason || null);
+  const knownRealized = capNum("known_realized_pnl");
+  const diagnosticUnavailable = missingLegacySummary || (hasLegacySummary && (
+    diagnosticStatus === "unavailable" || coverageStatus !== "COMPLETE"
+    || attributionConflict || unavailableReason != null || coverageCountsUnknown
+    || candidateReal == null || candidateUnreal == null
+    || candidatePnl7d == null || capNum("capital_deployed") == null
+    || capNum("capital_available") == null
+  ));
+  const displayedDiagnosticNum = value => diagnosticUnavailable ? null : value;
+  const unreal = displayedDiagnosticNum(candidateUnreal);
+  const real = displayedDiagnosticNum(candidateReal);
+  const pnl7d = displayedDiagnosticNum(candidatePnl7d);
+  const netPnl = displayedDiagnosticNum(candidateNetPnl);
+  const diagnosticStatusLabel = diagnosticUnavailable ? "UNAVAILABLE" : "DEGRADED";
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -617,7 +654,9 @@ function AggKpi({compact=false}){
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
   const capAllocated = capNum("allocated_capital");
-  const allocatedCapital = capAllocated != null ? capAllocated : NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0);
+  const allocatedCapital = allowLegacyStoreFallback
+    ? (capAllocated != null ? capAllocated : NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0))
+    : capAllocated;
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
@@ -630,9 +669,9 @@ function AggKpi({compact=false}){
     usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
   });
   const capUsed = capNum("capital_deployed");
-  const capFree = capNum("capital_available");
+  const capFree = displayedDiagnosticNum(capNum("capital_available"));
   let legacyUsed = 0, legacyFree = 0;
-  if (capUsed == null || capFree == null) {
+  if (allowLegacyStoreFallback && (capUsed == null || capFree == null)) {
     NTStore.strategies.forEach(s => {
       const slice = s.initEquity || 0;
       const used  = usedByStrat[s.code] || 0;
@@ -640,8 +679,8 @@ function AggKpi({compact=false}){
       legacyFree += Math.max(0, slice - used);
     });
   }
-  const allocUsed = capUsed != null ? capUsed : legacyUsed;
-  const allocFree = capFree != null ? capFree : legacyFree;
+  const allocUsed = allowLegacyStoreFallback ? (capUsed != null ? capUsed : legacyUsed) : capUsed;
+  const allocFree = allowLegacyStoreFallback ? (capFree != null ? capFree : legacyFree) : capFree;
   // Canonical venue values remain decimal strings. Do not derive a ratio via
   // IEEE-754; surface the exact signed margin balance instead.
   const account = NTStore.account || {};
@@ -653,6 +692,11 @@ function AggKpi({compact=false}){
     <div className="dim" style={{border:"1px solid var(--line)",borderBottom:"none",background:"var(--bg-2)",padding:"5px 10px",fontSize:10}}>
       Strategy capital and PnL cards below are a legacy journal estimate — not account authority. Binance account truth is shown in Logs &amp; Reports → Account.
     </div>
+    {diagnosticUnavailable && <div data-testid="legacy-pnl-unavailable" style={{border:"1px solid var(--warn)",borderBottom:"none",background:"var(--bg-2)",padding:"8px 10px",fontSize:11}}>
+      <span className="chip warn" style={{marginRight:8}}>{diagnosticStatusLabel}</span>
+      <span>{unavailableReason || "Strategy-owned PnL coverage is incomplete"}</span>
+      <span className="dim"> · {coverageText} · {unknownText} · {pnl7dUnknownText} · Known realized subtotal {signedMoneyOrDash(knownRealized)}</span>
+    </div>}
     <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns:"repeat(7, minmax(118px, 1fr))",overflowX:"auto"}} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
@@ -660,14 +704,14 @@ function AggKpi({compact=false}){
           OVER-LEVERAGED badge on the In Positions tile so the operator
           sees the breach instead of just a math inconsistency. */}
       {(() => {
-        const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
+        const overLeveraged = allocUsed == null || allocatedCapital == null ? 0 : Math.max(0, allocUsed - allocatedCapital);
         return (<>
           {/* INT-019: Portfolio cards show ALLOCATED capital (per-strategy
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
-          <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
+          <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{moneyOrDash(allocatedCapital)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{moneyOrDash(allocFree)}</div><div className="k-s">{allocFree != null && allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
           <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               Capital deployed
@@ -675,14 +719,14 @@ function AggKpi({compact=false}){
                 title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.`}
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
             </div>
-            <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
-            <div className="k-s">{allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
+            <div className="k-v tnum">{moneyOrDash(allocUsed)}</div>
+            <div className="k-s">{allocUsed != null && allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
           </div>
         </>);
       })()}
-      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
-      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
-      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
+      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d==null?"var(--warn)":(pnl7d>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(pnl7d)}</div><div className="k-s">closed trades · rolling window · {pnl7dUnknownText}</div></div>
+      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real==null?"var(--warn)":(real>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
+      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal==null?"var(--warn)":(unreal>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
       <div className="kpi" title={"Exact Binance-authoritative total margin balance. For the full signed venue snapshot, see Logs & Reports → Account."}><div className="k-l">Margin balance</div><div className="k-v tnum" style={{color:marginTone}}>{walletAvailable ? NTDecimal.usd(marginBalance,2) : "—"}</div><div className="k-s">{walletAvailable?"authoritative signed account value":"authoritative wallet unavailable"}</div></div>
     </div>
   </>
@@ -2540,6 +2584,15 @@ function TradeJournalTable({defaultStrat}={}){
     const s = strats.find(x => x.code === code || x.id === code);
     return s ? s.id : code;
   };
+  const journalPnlOrNull = value => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (typeof value === "string" && !value.trim()) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const renderJournalPnl = value => value == null
+    ? <span title="UNAVAILABLE">—</span>
+    : $fmt.signedUsd(value,2);
   const params = () => {
     const p = {status: status, limit: 1000};
     const sid = sidForCode(strat);
@@ -2586,8 +2639,8 @@ function TradeJournalTable({defaultStrat}={}){
           {rows.map((t,i)=>{
             const when = t.exit_time || t.entry_time;
             const exitOrLtp = Number(t.exit_price || t.current_price || 0);
-            const real = Number(t.realized_pnl) || 0;
-            const unreal = Number(t.unrealized_pnl) || 0;
+            const real = journalPnlOrNull(t.realized_pnl);
+            const unreal = journalPnlOrNull(t.unrealized_pnl);
             return (
               <tr key={(t.id || i)+"-"+(t.status || "")}>
                 <td className="mono dim" style={{fontSize:11}}>{when ? $fmt.ago(when) : "—"}</td>
@@ -2599,8 +2652,8 @@ function TradeJournalTable({defaultStrat}={}){
                 <td className="r mono">{$fmt.qty(exitOrLtp)}</td>
                 <td className="r mono">{$fmt.qty(Number(t.qty)||0)}</td>
                 <td className="r mono">{$fmt.usd(Number(t.capital_deployed)||0,0)}</td>
-                <td className="r mono" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real,2)}</td>
-                <td className="r mono" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal,2)}</td>
+                <td className="r mono" style={{color:real==null?"var(--warn)":(real>=0?"var(--pos)":"var(--neg)")}}>{renderJournalPnl(real)}</td>
+                <td className="r mono" style={{color:unreal==null?"var(--warn)":(unreal>=0?"var(--pos)":"var(--neg)")}}>{renderJournalPnl(unreal)}</td>
                 <td className="dim" style={{fontSize:11,maxWidth:260,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}} title={t.reason || t.entry_tag || ""}>{t.reason || t.entry_tag || "—"}</td>
               </tr>
             );

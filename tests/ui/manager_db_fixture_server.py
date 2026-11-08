@@ -32,6 +32,9 @@ IMAGE = os.environ.get("NT_V3_PG_IMAGE", "nt-v3-postgres:16-pgbr")
 FIXTURE_TOKEN = os.environ.get(
     "MANAGER_UI_FIXTURE_TOKEN", os.environ.get("IR_UI_FIXTURE_TOKEN", "")
 )
+PNL_MISATTRIBUTION_FIXTURE = (
+    os.environ.get("NUI_PNL_MISATTRIBUTION_FIXTURE") == "1"
+)
 if not FIXTURE_TOKEN or FIXTURE_TOKEN.strip() != FIXTURE_TOKEN:
     raise RuntimeError("MANAGER_UI_FIXTURE_TOKEN must be a nonempty exact string")
 
@@ -303,6 +306,58 @@ def _insert_accounting_scenario(admin, scenario: str):
     return pool_id
 
 
+def _insert_pnl_misattribution_scenario(admin) -> None:
+    """Seed only the disposable database with the reviewed incident shape."""
+    now = datetime.now(timezone.utc)
+    with admin.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE live_trades
+               SET status = 'closed', exit_ts = %s,
+                   pnl_usdt = -17.25, pnl_usdt_num = -17.25,
+                   pnl_currency = 'USDT'
+             WHERE strategy_id = 'S8'
+            """,
+            (now,),
+        )
+        # live_trades defaults can turn omitted derived-PnL columns into a
+        # fabricated zero as schemas evolve. Unknown fixtures must explicitly
+        # persist SQL NULL in both legacy and exact PnL columns.
+        cursor.execute(
+            """
+            INSERT INTO live_trades (
+                strategy_id, symbol, venue, side, pos_dir, direction,
+                entry_price, qty, entry_ts, exit_ts,
+                pnl_usdt, pnl_usdt_num, status,
+                nt_position_id, opening_order_id
+            ) VALUES (
+                'S8', 'ETHUSDT', 'BINANCE', 'buy', 1, 'long',
+                100, 1, %s - interval '30 minutes', %s,
+                NULL, NULL, 'closed',
+                'ui-unknown-realized-pnl', 'ui-unknown-realized-pnl-open'
+            )
+            """,
+            (now, now),
+        )
+        cursor.execute(
+            """
+            INSERT INTO nt_core_portfolio_snapshots (
+                strategy_id, account_id, currency, realized_pnl,
+                unrealized_pnl, total_pnl, net_exposure, stale,
+                source, ts_calculated, created_at
+            ) VALUES (
+                'S8', 'shared-demo-account', 'USDT',
+                -1229.879724870000, -351.640760820000,
+                -1581.520485690000, 281.618590000000, FALSE,
+                'nt_core_reconciled_portfolio_unscoped', %s, %s
+            )
+            """,
+            (int(now.timestamp() * 1_000_000_000), now),
+        )
+
+    _insert_accounting_scenario(admin, "stale")
+
+
 def _mock_futures_account() -> FuturesAccountObservation:
     """Deterministic signed-source-shaped evidence; never reads Binance."""
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -442,6 +497,9 @@ def _start_database():
             "ALTER ROLE accounting_manager LOGIN PASSWORD %s",
             (ACCOUNTING_PASSWORD,),
         )
+
+    if PNL_MISATTRIBUTION_FIXTURE:
+        _insert_pnl_misattribution_scenario(admin)
 
     manager_dsn = (
         "postgresql://identity_repair_manager:"

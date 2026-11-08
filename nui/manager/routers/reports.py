@@ -454,6 +454,18 @@ def _num(value) -> float:
         return 0.0
 
 
+def _journal_num_or_none(value) -> float | None:
+    from math import isfinite
+
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if isfinite(numeric) else None
+
+
 def _journal_where(strategy: Optional[str], status: str, symbol: Optional[str]) -> tuple[str, list]:
     status = (status or "all").lower()
     if status not in {"all", "open", "closed"}:
@@ -478,8 +490,9 @@ def _adapt_journal_row(row: dict) -> dict:
     current = _num(row.get("current_price")) or _num(row.get("entry_price"))
     status = str(row.get("status") or "").lower()
     deployed = abs(qty * current) if status == "open" else 0.0
-    realized = _num(row.get("realized_pnl")) if status != "open" else 0.0
-    unrealized = _num(row.get("unrealized_pnl")) if status == "open" else 0.0
+    realized = _journal_num_or_none(row.get("realized_pnl")) if status != "open" else 0.0
+    unrealized = _journal_num_or_none(row.get("unrealized_pnl")) if status == "open" else 0.0
+    net_pnl = None if realized is None or unrealized is None else realized + unrealized
     return {
         "id": row.get("id"),
         "strategy_id": row.get("strategy_id"),
@@ -499,7 +512,7 @@ def _adapt_journal_row(row: dict) -> dict:
         "capital_deployed": deployed,
         "realized_pnl": realized,
         "unrealized_pnl": unrealized,
-        "net_pnl": realized + unrealized,
+        "net_pnl": net_pnl,
         "pnl_pct": _jsonable(row.get("pnl_pct")),
         "fee_usdt": _jsonable(row.get("fee_usdt")),
         "reason": row.get("reason"),
@@ -547,7 +560,7 @@ def _fetch_trade_journal(
             COALESCE(lt.qty_num, lt.qty::numeric) AS qty,
             COALESCE(lt.stake_amount_num, lt.stake_amount::numeric) AS stake_amount,
             CASE WHEN lt.status = 'open'
-                THEN COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric, 0)
+                THEN COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric)
                 ELSE 0
             END AS unrealized_pnl,
             CASE WHEN lt.status <> 'open' THEN {_DERIVED_PNL_SQL} ELSE 0 END AS realized_pnl,
@@ -580,51 +593,391 @@ def _fetch_trade_journal(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _build_legacy_capital_payload(rows: list[dict]) -> dict:
+    from math import isfinite
+
+    total_fields = (
+        "allocated_capital", "capital_deployed", "open_reserved_entry_capital",
+        "open_mark_notional", "capital_available", "realized_pnl",
+        "known_realized_pnl", "unrealized_pnl", "net_pnl", "pnl_7d",
+        "current_capital", "marked_equity",
+    )
+    money_sources = {
+        "allocated_capital": "allocated_capital",
+        "capital_deployed": "capital_deployed",
+        "open_reserved_entry_capital": "open_reserved_entry_capital",
+        "open_mark_notional": "open_mark_notional",
+        "capital_available": "capital_available",
+        "realized_pnl": "realized_pnl",
+        "known_realized_pnl": "trade_realized_pnl",
+        "unrealized_pnl": "unrealized_pnl",
+        "net_pnl": "net_pnl",
+        "pnl_7d": "pnl_7d",
+        "current_capital": "current_capital",
+        "marked_equity": "marked_equity",
+    }
+
+    def strict_decimal(value) -> Decimal | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            if isinstance(value, Decimal):
+                result = value
+            elif isinstance(value, int):
+                result = Decimal(value)
+            elif isinstance(value, float):
+                if not isfinite(value):
+                    return None
+                result = Decimal(str(value))
+            elif isinstance(value, str) and value.strip():
+                result = Decimal(value.strip())
+            else:
+                return None
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return result if result.is_finite() else None
+
+    def strict_num(value) -> tuple[float | None, Decimal | None]:
+        decimal_value = strict_decimal(value)
+        if decimal_value is None:
+            return None, None
+        try:
+            numeric_value = float(decimal_value)
+        except (OverflowError, ValueError):
+            return None, None
+        if not isfinite(numeric_value):
+            return None, None
+        if numeric_value == 0.0 and decimal_value != 0:
+            return None, None
+        return numeric_value, decimal_value
+
+    def strict_count(value) -> tuple[int | None, bool]:
+        if value is None:
+            return None, False
+        decimal_value = strict_decimal(value)
+        if (
+            decimal_value is None
+            or decimal_value < 0
+            or decimal_value != decimal_value.to_integral_value()
+        ):
+            return None, True
+        return int(decimal_value), False
+
+    def complete_count_sum(field: str) -> int | None:
+        values = [item["coverage"][field] for item in strategies]
+        if not values or any(value is None for value in values):
+            return None
+        return sum(values)
+
+    def strict_bool(value) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized == "true":
+                return True
+            if normalized == "false":
+                return False
+        return None
+
+    def complete_sum(field: str):
+        values = aggregate_values[field]
+        if not values or any(value is None for value in values):
+            return None
+        numeric_value, _ = strict_num(sum(values, Decimal(0)))
+        return numeric_value
+
+    def count_values(field: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for item in strategies:
+            value = item["consistency"].get(field)
+            if value is not None:
+                counts[str(value)] = counts.get(str(value), 0) + 1
+        return dict(sorted(counts.items()))
+
     strategies = []
-    totals = {key: 0.0 for key in (
-        "allocated_capital", "capital_deployed", "capital_available",
-        "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_7d", "current_capital",
-    )}
+    aggregate_values: dict[str, list[Decimal | None]] = {
+        field: [] for field in total_fields
+    }
     for row in rows:
-        allocated = _num(row.get("allocated_capital"))
-        deployed = _num(row.get("capital_deployed"))
-        closed_total = int(row.get("closed_total_count") or 0)
-        closed_verified = int(row.get("closed_verified_count") or 0)
-        closed_unknown = int(row.get("closed_unknown_count") or row.get("unknown_pnl_rows") or 0)
-        realized_raw = row.get("realized_pnl")
-        realized = _num(realized_raw)
-        unrealized = _num(row.get("unrealized_pnl"))
-        pnl_7d = _num(row.get("pnl_7d"))
-        net = realized + unrealized
+        closed_total, closed_total_invalid = strict_count(row.get("closed_total_count"))
+        closed_verified, closed_verified_invalid = strict_count(
+            row.get("closed_verified_count")
+        )
+        closed_unknown_raw = row.get("closed_unknown_count")
+        if closed_unknown_raw is None:
+            closed_unknown_raw = row.get("unknown_pnl_rows")
+        closed_unknown, closed_unknown_invalid = strict_count(closed_unknown_raw)
+        pnl_7d_unknown, pnl_7d_unknown_invalid = strict_count(
+            row.get("pnl_7d_unknown_count")
+        )
+        closed_counts_inconsistent = (
+            closed_total is not None
+            and closed_verified is not None
+            and closed_unknown is not None
+            and closed_total != closed_verified + closed_unknown
+        )
+        invalid_count = any((
+            closed_total_invalid,
+            closed_verified_invalid,
+            closed_unknown_invalid,
+            pnl_7d_unknown_invalid,
+        ))
+        coverage_status = row.get("coverage_status")
+        parsed_money: dict[str, float | None] = {}
+        parsed_decimals: dict[str, Decimal | None] = {}
+        invalid_money_fields = []
+        for output_field, source_field in money_sources.items():
+            raw_value = row.get(source_field)
+            numeric_value, decimal_value = strict_num(raw_value)
+            parsed_money[output_field] = numeric_value
+            parsed_decimals[output_field] = decimal_value
+            if raw_value is not None and numeric_value is None:
+                invalid_money_fields.append(output_field)
+        if (
+            (pnl_7d_unknown is not None and pnl_7d_unknown > 0)
+            or pnl_7d_unknown_invalid
+        ):
+            parsed_money["pnl_7d"] = None
+            parsed_decimals["pnl_7d"] = None
+        known_realized_missing = (
+            closed_verified is not None
+            and closed_verified > 0
+            and parsed_money["known_realized_pnl"] is None
+        )
+        closed_economics_available = (
+            closed_total is not None
+            and closed_verified is not None
+            and closed_unknown is not None
+            and not closed_counts_inconsistent
+            and closed_unknown == 0
+            and not known_realized_missing
+        )
+        if not closed_economics_available:
+            for field in (
+                "realized_pnl", "net_pnl", "current_capital",
+                "marked_equity", "capital_available",
+            ):
+                parsed_money[field] = None
+                parsed_decimals[field] = None
+
+        diagnostic_values = {}
+        invalid_diagnostics = []
+        for output_field, source_field in (
+            ("core_realized_pnl", "diagnostic_core_realized_pnl"),
+            ("core_unrealized_pnl", "diagnostic_core_unrealized_pnl"),
+            ("core_net_exposure", "diagnostic_core_net_exposure"),
+        ):
+            raw_value = row.get(source_field)
+            numeric_value, _ = strict_num(raw_value)
+            diagnostic_values[output_field] = numeric_value
+            if raw_value is not None and numeric_value is None:
+                invalid_diagnostics.append(output_field)
+        attribution_conflict = strict_bool(row.get("attribution_conflict"))
+        consistency = {
+            **diagnostic_values,
+            "core_source": row.get("diagnostic_core_source"),
+            "core_scope_status": row.get("core_scope_status"),
+            "core_consistency_status": row.get("core_consistency_status"),
+            "attribution_conflict": attribution_conflict,
+        }
         item = {
             "strategy_id": row.get("strategy_id"),
             "strategy_name": row.get("strategy_name") or row.get("strategy_id"),
-            "allocated_capital": allocated, "capital_deployed": deployed,
-            "capital_available": allocated + net - deployed,
-            "realized_pnl": None if realized_raw is None and closed_unknown and not closed_verified else realized,
-            "known_realized_pnl": realized, "unrealized_pnl": unrealized,
-            "net_pnl": net, "pnl_7d": pnl_7d, "current_capital": allocated + net,
+            **parsed_money,
             "accounting_source": row.get("accounting_source") or "live_trades_fallback",
             "currency": "USDT", "conversion_applied": False,
             "coverage": {"closed_total": closed_total, "closed_verified": closed_verified,
-                         "closed_unknown": closed_unknown},
-            "status": "degraded" if closed_unknown > 0 else "ok",
+                         "closed_unknown": closed_unknown,
+                         "pnl_7d_unknown": pnl_7d_unknown},
+            "coverage_status": coverage_status,
+            "consistency": consistency,
             "risk_capital_complete": False,
             "risk_capital_contract": "reporting_only_not_risk_capital",
             "authority": "diagnostic_only",
             "authority_label": "legacy journal estimate — not account authority",
         }
+        incomplete_fields = (
+            "allocated_capital", "capital_deployed", "open_reserved_entry_capital",
+            "open_mark_notional", "realized_pnl", "unrealized_pnl", "net_pnl",
+            "pnl_7d", "current_capital", "marked_equity", "capital_available",
+        )
+        missing_fields = [field for field in incomplete_fields if item[field] is None]
+        coverage_complete = coverage_status == "COMPLETE"
+        missing_coverage_counts = [
+            field
+            for field, value in (
+                ("closed_total_count", closed_total),
+                ("closed_verified_count", closed_verified),
+                ("closed_unknown_count", closed_unknown),
+                ("pnl_7d_unknown_count", pnl_7d_unknown),
+            )
+            if value is None
+        ]
+        unknown_coverage = []
+        if closed_unknown is not None and closed_unknown > 0:
+            unknown_coverage.append(f"closed_unknown_count={closed_unknown}")
+        if pnl_7d_unknown is not None and pnl_7d_unknown > 0:
+            unknown_coverage.append(f"pnl_7d_unknown_count={pnl_7d_unknown}")
+        coverage_evidence_incomplete = bool(
+            missing_coverage_counts
+            or invalid_count
+            or unknown_coverage
+            or closed_counts_inconsistent
+            or known_realized_missing
+        )
+        invalid_projection = bool(
+            invalid_money_fields or invalid_diagnostics or invalid_count
+        )
+        raw_reason = row.get("projection_unavailable_reason")
+        reason = str(raw_reason).strip() if raw_reason is not None else ""
+        item["status"] = "ok" if (
+            coverage_complete
+            and attribution_conflict is False
+            and not invalid_projection
+            and not coverage_evidence_incomplete
+            and not missing_fields
+            and not reason
+        ) else "unavailable"
+        if not reason and coverage_status != "COMPLETE":
+            reason = (
+                "strategy coverage status is missing"
+                if coverage_status in (None, "")
+                else f"strategy coverage is incomplete: {coverage_status}"
+            )
+        if not reason and attribution_conflict is True:
+            reason = "strategy attribution conflict is present"
+        if not reason and attribution_conflict is None:
+            reason = "strategy attribution conflict status is unavailable"
+        if not reason and missing_coverage_counts:
+            reason = "strategy coverage counts are unavailable: " + ", ".join(
+                sorted(missing_coverage_counts)
+            )
+        if not reason and unknown_coverage:
+            reason = (
+                "strategy coverage marked COMPLETE but unknown coverage remains: "
+                + ", ".join(unknown_coverage)
+            )
+        if not reason and closed_counts_inconsistent:
+            reason = (
+                "closed coverage counts are inconsistent: "
+                f"closed_total_count={closed_total}, "
+                f"closed_verified_count={closed_verified}, "
+                f"closed_unknown_count={closed_unknown}"
+            )
+        if not reason and known_realized_missing:
+            reason = (
+                "closed coverage reports verified rows but known_realized_pnl "
+                "is unavailable"
+            )
+        if not reason and invalid_projection:
+            invalid_fields = sorted(
+                invalid_money_fields + invalid_diagnostics
+                + (["coverage counts"] if invalid_count else [])
+            )
+            reason = "strategy projection contains invalid values: " + ", ".join(
+                invalid_fields
+            )
+        if not reason and missing_fields:
+            reason = "strategy projection is incomplete: " + ", ".join(missing_fields)
+        item["projection_unavailable_reason"] = reason or None
+        if item["status"] == "unavailable":
+            # Completeness-dependent economics must never survive an unavailable
+            # projection merely because the database row also supplied numbers.
+            # Keep independently reportable allocation/deployment and the known
+            # realized subtotal, but fail closed for derived PnL/capital fields.
+            for field in (
+                "realized_pnl", "unrealized_pnl", "net_pnl", "pnl_7d",
+                "current_capital", "marked_equity", "capital_available",
+            ):
+                item[field] = None
+                parsed_money[field] = None
+                parsed_decimals[field] = None
         strategies.append(item)
-        for key in totals:
-            totals[key] += _num(item[key])
-    closed_total = sum(item["coverage"]["closed_total"] for item in strategies)
-    closed_verified = sum(item["coverage"]["closed_verified"] for item in strategies)
-    closed_unknown = sum(item["coverage"]["closed_unknown"] for item in strategies)
+        for field in total_fields:
+            aggregate_values[field].append(parsed_decimals[field])
+
+    totals = {field: complete_sum(field) for field in total_fields}
+    closed_total = complete_count_sum("closed_total")
+    closed_verified = complete_count_sum("closed_verified")
+    closed_unknown = complete_count_sum("closed_unknown")
+    pnl_7d_unknown = complete_count_sum("pnl_7d_unknown")
+    conflict_count = sum(
+        item["consistency"]["attribution_conflict"] is True
+        or item["coverage_status"] == "ATTRIBUTION_CONFLICT"
+        for item in strategies
+    )
+    has_attribution_conflict = conflict_count > 0
+    if has_attribution_conflict:
+        summary_coverage_status = "ATTRIBUTION_CONFLICT"
+    elif strategies and all(item["status"] == "ok" for item in strategies):
+        summary_coverage_status = "COMPLETE"
+    else:
+        summary_coverage_status = "INCOMPLETE"
+    conflict_reasons = sorted({
+        item["projection_unavailable_reason"]
+        for item in strategies
+        if item["projection_unavailable_reason"] and (
+            item["coverage_status"] == "ATTRIBUTION_CONFLICT"
+            or item["consistency"]["attribution_conflict"] is True
+        )
+    })
+    other_reasons = sorted({
+        item["projection_unavailable_reason"]
+        for item in strategies
+        if item["projection_unavailable_reason"]
+        and item["projection_unavailable_reason"] not in conflict_reasons
+    })
+    unavailable_reasons = conflict_reasons + other_reasons
+    aggregate_failed_fields = sorted(
+        field
+        for field in total_fields
+        if aggregate_values[field]
+        and all(value is not None for value in aggregate_values[field])
+        and totals[field] is None
+    )
+    if aggregate_failed_fields:
+        unavailable_reasons.append(
+            "strategy aggregate exceeds JSON numeric range: "
+            + ", ".join(aggregate_failed_fields)
+        )
+    if not strategies:
+        unavailable_reasons = [
+            "strategy coverage is unavailable: no strategy rows were returned"
+        ]
+    conflict_values = [
+        item["consistency"]["attribution_conflict"] for item in strategies
+    ]
+    summary_conflict = (
+        True
+        if has_attribution_conflict
+        else None if not conflict_values or any(value is None for value in conflict_values)
+        else False
+    )
+    aggregate_failed = bool(aggregate_failed_fields)
+    summary_unavailable = (
+        not strategies
+        or any(item["status"] == "unavailable" for item in strategies)
+        or aggregate_failed
+    )
+    if summary_unavailable and summary_coverage_status == "COMPLETE":
+        summary_coverage_status = "INCOMPLETE"
     totals.update({
         "currency": "USDT", "conversion_applied": False,
         "coverage": {"closed_total": closed_total, "closed_verified": closed_verified,
-                     "closed_unknown": closed_unknown},
-        "status": "degraded" if closed_unknown > 0 else "ok",
+                     "closed_unknown": closed_unknown,
+                     "pnl_7d_unknown": pnl_7d_unknown},
+        "coverage_status": summary_coverage_status,
+        "projection_unavailable_reason": (
+            "; ".join(unavailable_reasons) if unavailable_reasons else None
+        ),
+        "consistency": {
+            "attribution_conflict": summary_conflict,
+            "attribution_conflict_count": conflict_count,
+            "core_source_counts": count_values("core_source"),
+            "core_scope_status_counts": count_values("core_scope_status"),
+            "core_consistency_status_counts": count_values("core_consistency_status"),
+        },
+        "status": "unavailable" if summary_unavailable else "ok",
         "risk_capital_complete": False,
         "risk_capital_contract": "reporting_only_not_risk_capital",
         "authority": "diagnostic_only",

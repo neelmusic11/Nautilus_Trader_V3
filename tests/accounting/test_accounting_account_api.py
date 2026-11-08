@@ -400,6 +400,8 @@ class _RouteCursor:
             self.result = {"core_table": None}
         elif "capital_summary_trade_date_override" in sql:
             self.result = None
+        elif "strategy_capital_pnl_summary" in sql:
+            self.result = list(getattr(self.pool, "legacy_rows", []))
         else:
             self.result = []
 
@@ -419,9 +421,10 @@ class _RouteConnection:
 
 
 class _RoutePool:
-    def __init__(self, name="pool"):
+    def __init__(self, name="pool", legacy_rows=None):
         self.name = name
         self.calls = []
+        self.legacy_rows = list(legacy_rows or [])
 
     @contextmanager
     def connection(self):
@@ -512,6 +515,71 @@ def test_capital_summary_http_route_embeds_same_account_model(monkeypatch):
     assert body["legacy_diagnostics"]["label"] == "legacy journal estimate — not account authority"
 
 
+def test_capital_summary_unknowns_do_not_change_independent_account_headline(monkeypatch):
+    from nui.manager import manager as manager_module
+    from nui.manager.routers import diagnostics, reports
+    from nui.sdk import settings
+
+    legacy_row = {
+        "row_kind": "STRATEGY",
+        "strategy_id": "S1",
+        "strategy_name": "Strategy 1",
+        "allocated_capital": Decimal("100.000000000000000000"),
+        "capital_deployed": Decimal("20.000000000000000000"),
+        "open_reserved_entry_capital": Decimal("18.000000000000000000"),
+        "open_mark_notional": Decimal("22.000000000000000000"),
+        "realized_pnl": None,
+        "trade_realized_pnl": Decimal("12.345678900000000000"),
+        "unrealized_pnl": Decimal("4.000000000000000000"),
+        "net_pnl": None,
+        "pnl_7d": None,
+        "current_capital": None,
+        "marked_equity": None,
+        "capital_available": None,
+        "closed_total_count": 2,
+        "closed_verified_count": 1,
+        "closed_unknown_count": 1,
+        "pnl_7d_unknown_count": 1,
+        "accounting_source": "live_trades_strategy_owned",
+        "coverage_status": "INCOMPLETE",
+        "projection_unavailable_reason": "strategy-owned PnL is incomplete",
+        "diagnostic_core_realized_pnl": Decimal("500.000000000000000000"),
+        "diagnostic_core_unrealized_pnl": Decimal("NaN"),
+        "diagnostic_core_net_exposure": Decimal("80.000000000000000000"),
+        "diagnostic_core_source": "nt_core_portfolio",
+        "core_scope_status": "UNSCOPED",
+        "core_consistency_status": "NOT_COMPARABLE",
+        "attribution_conflict": False,
+    }
+    app = FastAPI()
+    app.include_router(reports.router)
+    app.dependency_overrides[reports._require_authed_local] = lambda: None
+    monkeypatch.setattr(
+        manager_module, "_pg_conn", _RoutePool("legacy", legacy_rows=[legacy_row])
+    )
+    monkeypatch.setattr(manager_module, "_pg_accounting_conn", _RoutePool("accounting"))
+    account_model = diagnostics._build_accounting_account_model(
+        _row(),
+        now=datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc),
+        accounting_mode="display",
+    )
+    monkeypatch.setattr(
+        diagnostics, "_read_accounting_account_model", lambda *_args, **_kwargs: account_model
+    )
+    monkeypatch.setattr(settings, "get_settings", lambda: SimpleNamespace(accounting_mode="display"))
+
+    code, payload = asyncio.run(_asgi_get(app, "/api/v1/reports/capital-summary"))
+
+    assert code == 200
+    assert payload["strategies"][0]["realized_pnl"] is None
+    assert payload["strategies"][0]["known_realized_pnl"] == 12.3456789
+    assert payload["summary"]["realized_pnl"] is None
+    assert payload["summary"]["capital_available"] is None
+    assert payload["summary"]["status"] == "unavailable"
+    assert payload["strategies"][0]["consistency"]["core_unrealized_pnl"] is None
+    assert payload["account_headline"] == json.loads(json.dumps(account_model, default=str))
+
+
 def test_capital_summary_http_route_survives_accounting_read_failure(monkeypatch):
     from nui.manager import manager as manager_module
     from nui.manager.routers import diagnostics, reports
@@ -533,7 +601,10 @@ def test_capital_summary_http_route_survives_accounting_read_failure(monkeypatch
 
     assert code == 200
     assert body["account_headline"]["status"] == "missing"
-    assert body["legacy_diagnostics"]["summary"]["allocated_capital"] == 0.0
+    empty_summary = body["legacy_diagnostics"]["summary"]
+    assert empty_summary["allocated_capital"] is None
+    assert empty_summary["status"] == "unavailable"
+    assert empty_summary["coverage_status"] == "INCOMPLETE"
 
 
 def test_account_state_uses_accounting_pool_without_redirecting_legacy_diagnostics(monkeypatch):
@@ -609,7 +680,10 @@ def test_capital_summary_uses_separate_legacy_and_accounting_pools(monkeypatch):
         "strategy_capital_pnl_summary" in sql and ",true)" in sql
         for sql in accounting_pool.calls
     )
-    assert body["legacy_diagnostics"]["summary"]["allocated_capital"] == 0.0
+    empty_summary = body["legacy_diagnostics"]["summary"]
+    assert empty_summary["allocated_capital"] is None
+    assert empty_summary["status"] == "unavailable"
+    assert empty_summary["coverage_status"] == "INCOMPLETE"
 
 
 @pytest.mark.parametrize(
@@ -653,4 +727,7 @@ def test_missing_accounting_pool_is_explicit_without_breaking_legacy_response(
     if router_module == "diagnostics":
         assert body["strategies"] == {"legacy": {"equity": 7}}
     else:
-        assert body["legacy_diagnostics"]["summary"]["allocated_capital"] == 0.0
+        empty_summary = body["legacy_diagnostics"]["summary"]
+        assert empty_summary["allocated_capital"] is None
+        assert empty_summary["status"] == "unavailable"
+        assert empty_summary["coverage_status"] == "INCOMPLETE"

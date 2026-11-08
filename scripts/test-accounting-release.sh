@@ -90,6 +90,8 @@ PHASE2_REBUILD_RECONCILIATION_TESTS=(
 PHASE3_SCHEMA_TESTS=(
   alembic/versions/014_extend_strategy_accounting.py
   tests/accounting/test_014_strategy_accounting.py
+  alembic/versions/015_fix_nui_pnl_misattribution.py
+  tests/accounting/test_015_nui_pnl_misattribution.py
   tests/test_p1_05_role_separation_grants.py
 )
 
@@ -106,6 +108,7 @@ PHASE3_ATTRIBUTION_TESTS=(
 )
 
 PHASE3_WALLET_TESTS=(
+  tests/accounting/test_015_nui_pnl_misattribution.py
   tests/accounting/test_strategy_wallet_api.py
   tests/accounting/test_accounting_account_api.py
   tests/test_capital_summary_core_projection.py
@@ -216,8 +219,10 @@ list_phase3() {
   printf '  path: %s\n' "${PHASE3_SCHEMA_TESTS[@]}"
   print_command python3 -m pytest -q \
     tests/accounting/test_014_strategy_accounting.py \
+    tests/accounting/test_015_nui_pnl_misattribution.py \
     tests/test_p1_05_role_separation_grants.py
-  echo "  down_revision: 013_accounting_transfer_type"
+  echo "  revision: 014_extend_strategy_accounting; down_revision: 013_accounting_transfer_type"
+  echo "  revision: 015_fix_nui_pnl_misattribution; down_revision: 014_extend_strategy_accounting"
   echo "phase3-client-sdk (Task 3.2 collected)"
   printf '  path: %s\n' "${PHASE3_CLIENT_SDK_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE3_CLIENT_SDK_TESTS[@]}"
@@ -523,6 +528,7 @@ if [[ "$PHASE" == "phase3" ]]; then
   run_child phase3-schema \
     python3 -m pytest -q \
       tests/accounting/test_014_strategy_accounting.py \
+      tests/accounting/test_015_nui_pnl_misattribution.py \
       tests/test_p1_05_role_separation_grants.py
 
   run_child phase3-client-sdk \
