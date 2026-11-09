@@ -191,6 +191,18 @@ def test_live_reset_rejects_noncanonical_sql_allocation_aliases(
             },
             "signed_balances": [], "symbol_universe": None,
         }
+        activation_sql = (
+            "SELECT public.activate_accounting_reset("
+            "%s,'operator-a','canonical-token',%s,%s,clock_timestamp(),"
+            "clock_timestamp(),'single_asset','hedge',100,'USDT',NULL,NULL,"
+            "'[]'::jsonb,'[]'::jsonb,'null'::jsonb,%s::jsonb,%s::jsonb,"
+            "1,%s,%s::jsonb)"
+        )
+        activation_params = (
+            None, source_hash, credential,
+            json.dumps(source_payload), json.dumps(audit), config_hash,
+            json.dumps(allocations),
+        )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.set_accounting_risk_timezone("
@@ -209,20 +221,35 @@ def test_live_reset_rejects_noncanonical_sql_allocation_aliases(
             (preview_id, source_hash),
         )
         assert cursor.fetchone()[0] is True
-        with pytest.raises(Exception, match="not canonical"):
-            cursor.execute(
-                "SELECT public.activate_accounting_reset("
-                "%s,'operator-a','canonical-token',%s,%s,clock_timestamp(),"
-                "clock_timestamp(),'single_asset','hedge',100,'USDT',NULL,NULL,"
-                "'[]'::jsonb,'[]'::jsonb,'null'::jsonb,%s::jsonb,%s::jsonb,"
-                "1,%s,%s::jsonb)",
-                (
-                    preview_id, source_hash, credential,
-                    json.dumps(source_payload), json.dumps(audit), config_hash,
-                    json.dumps(allocations),
-                ),
-            )
+        activation_params = (preview_id, *activation_params[1:])
         cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM nui_audit_log WHERE source='accounting_manager' "
+            "AND actor='operator-a'",
+        )
+        audit_count = cursor.fetchone()[0]
+        cursor.execute("SET ROLE accounting_manager")
+        with pytest.raises(
+            Exception, match="permission denied for function activate_accounting_reset",
+        ) as denied:
+            cursor.execute(activation_sql, activation_params)
+        assert getattr(denied.value, "pgcode", None) == "42501"
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_owner")
+        with pytest.raises(Exception, match="not canonical") as raised:
+            cursor.execute(activation_sql, activation_params)
+        assert getattr(raised.value, "pgcode", None) == "23514"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state FROM account_reconciliation_runs WHERE id=%s",
+            (preview_id,),
+        )
+        assert cursor.fetchone() == ("EXECUTING",)
+        cursor.execute(
+            "SELECT count(*) FROM nui_audit_log WHERE source='accounting_manager' "
+            "AND actor='operator-a'",
+        )
+        assert cursor.fetchone()[0] == audit_count
         cursor.execute(
             "SELECT id,state FROM accounting_epochs WHERE pool_id=%s", (pool_id,),
         )
