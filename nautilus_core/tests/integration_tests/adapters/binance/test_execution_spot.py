@@ -165,15 +165,16 @@ class TestBinanceSpotExecutionClient:
         accounting = {
             "classification": "ENTRY_INCREASE",
             "request_id": "request-spot-001",
-            "reservation_id": "reservation-spot-001",
+            "reservation_id": "00000000-0000-0000-0000-000000000201",
             "approved_order_quantity": "1.000000000000000000",
             "approved_reservation_requirement": "100.000000000000000000",
             "owner_strategy_id": str(self.strategy.id),
             "owner_instance_id": "spot-runner-001",
             "symbol": "ETHUSDT",
             "position_side": "BOTH",
-            "claim_id": "claim-spot-001",
-            "lease_id": "lease-spot-001",
+            "native_side": "BUY",
+            "claim_id": "00000000-0000-0000-0000-000000000202",
+            "lease_id": "00000000-0000-0000-0000-000000000203",
             "lease_generation": 2,
             "recovery_required": False,
         }
@@ -220,6 +221,7 @@ class TestBinanceSpotExecutionClient:
             {"owner_strategy_id": "S-OTHER"},
             {"symbol": "BTCUSDT"},
             {"position_side": "LONG"},
+            {"native_side": "SELL"},
             {"approved_order_quantity": "2.000000000000000000"},
             {"recovery_required": True},
         ],
@@ -234,6 +236,62 @@ class TestBinanceSpotExecutionClient:
         )
 
         assert error is not None
+
+    @pytest.mark.parametrize(
+        ("side", "native_side", "expected"),
+        [
+            (OrderSide.BUY, "BUY", None),
+            (OrderSide.BUY, "SELL", "NATIVE_SIDE"),
+            (OrderSide.SELL, "SELL", None),
+            (OrderSide.SELL, "BUY", "NATIVE_SIDE"),
+        ],
+    )
+    def test_review_spot_both_requires_exact_native_side(self, side, native_side, expected):
+        self.exec_client._capital_reservation_mode = "enforce"
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(side=side),
+            None,
+            {"accounting": self._spot_entry_accounting(native_side=native_side)},
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            ({"native_side": "buy"}, "NATIVE_SIDE"),
+            ({"reservation_id": "reservation-spot-001"}, "RESERVATION_ID"),
+            ({"claim_id": "claim-spot-001"}, "CLAIM_ID"),
+            ({"lease_id": "lease-spot-001"}, "LEASE_ID"),
+            ({"lease_generation": 2**63}, "LEASE_GENERATION"),
+            ({"request_id": "r" * 129}, "REQUEST_ID"),
+            ({"owner_instance_id": "ü" * 65}, "OWNER_INSTANCE_ID"),
+            ({"approved_order_quantity": "1" * 21}, "ORDER_QUANTITY"),
+            ({"approved_order_quantity": "1.0000000000000000001"}, "ORDER_QUANTITY"),
+            (
+                {"approved_reservation_requirement": "1.0000000000000000001"},
+                "RESERVATION_REQUIREMENT",
+            ),
+        ],
+    )
+    def test_review_enforce_rejects_unbounded_or_noncanonical_spot_evidence(
+        self,
+        overrides,
+        expected,
+    ):
+        self.exec_client._capital_reservation_mode = "enforce"
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(),
+            None,
+            {"accounting": self._spot_entry_accounting(**overrides)},
+        )
+
+        assert expected in error
 
     def test_enforce_spot_exit_requires_classification_and_cached_native_quantity(self):
         self.exec_client._capital_reservation_mode = "enforce"
@@ -301,6 +359,44 @@ class TestBinanceSpotExecutionClient:
         )
 
         assert error is None
+
+    def _add_submitted_spot_exit(self, quantity):
+        order = self._spot_market_order(side=OrderSide.SELL, quantity=quantity)
+        self.cache.add_order(order, None)
+        order.apply(TestEventStubs.order_submitted(order))
+        self.cache.update_order(order)
+        return order
+
+    @pytest.mark.parametrize(
+        ("new_quantity", "expected"),
+        [("0.5", "UNCLASSIFIED"), ("0.4", None)],
+    )
+    def test_review_exit_subtracts_deduplicated_submitted_spot_leaves(
+        self,
+        new_quantity,
+        expected,
+    ):
+        self.exec_client._capital_reservation_mode = "enforce"
+        entry = self._spot_market_order(quantity="1")
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_BINANCE.id}-BOTH"),
+        )
+        self.cache.add_position(Position(ETHUSDT_BINANCE, fill), OmsType.NETTING)
+        self._add_submitted_spot_exit("0.6")
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(side=OrderSide.SELL, quantity=new_quantity),
+            None,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(("quantity", "expected_routes"), [("0.75", 0), ("0.5", 2)])

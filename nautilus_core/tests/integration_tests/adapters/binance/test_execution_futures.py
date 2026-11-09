@@ -179,15 +179,16 @@ class TestBinanceFuturesExecutionClient:
         accounting = {
             "classification": "ENTRY_INCREASE",
             "request_id": "request-001",
-            "reservation_id": "reservation-001",
+            "reservation_id": "00000000-0000-0000-0000-000000000101",
             "approved_order_quantity": "1.000000000000000000",
             "approved_reservation_requirement": "250.000000000000000000",
             "owner_strategy_id": str(self.strategy.id),
             "owner_instance_id": "runner-001",
             "symbol": "ETHUSDT",
             "position_side": "LONG",
-            "claim_id": "claim-001",
-            "lease_id": "lease-001",
+            "native_side": "BUY",
+            "claim_id": "00000000-0000-0000-0000-000000000102",
+            "lease_id": "00000000-0000-0000-0000-000000000103",
             "lease_generation": 2,
             "desired_leverage": 4,
             "desired_margin_type": "ISOLATED",
@@ -208,6 +209,17 @@ class TestBinanceFuturesExecutionClient:
         self.exec_client._symbol_leverages = {"ETHUSDT": 4}
         self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
         self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+
+    def _entry_command(self, order, *, params=None):
+        return SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=TestIdStubs.position_id_long(),
+            order=order,
+            command_id=UUID4(),
+            ts_init=0,
+            params=params,
+        )
 
     @pytest.mark.asyncio
     async def test_reservation_params_reach_futures_submit_boundary(self, mocker):
@@ -231,15 +243,16 @@ class TestBinanceFuturesExecutionClient:
         accounting = {
             "classification": "ENTRY_INCREASE",
             "request_id": "request-001",
-            "reservation_id": "reservation-001",
+            "reservation_id": "00000000-0000-0000-0000-000000000101",
             "approved_order_quantity": "1.000000000000000000",
             "approved_reservation_requirement": "250.000000000000000000",
             "owner_strategy_id": str(self.strategy.id),
             "owner_instance_id": "runner-001",
             "symbol": "ETHUSDT",
             "position_side": "LONG",
-            "claim_id": "claim-001",
-            "lease_id": "lease-001",
+            "native_side": "BUY",
+            "claim_id": "00000000-0000-0000-0000-000000000102",
+            "lease_id": "00000000-0000-0000-0000-000000000103",
             "lease_generation": 2,
             "desired_leverage": 4,
             "desired_margin_type": "ISOLATED",
@@ -283,6 +296,7 @@ class TestBinanceFuturesExecutionClient:
             ({"owner_strategy_id": "S-OTHER"}, "OWNER_STRATEGY"),
             ({"symbol": "BTCUSDT"}, "SYMBOL"),
             ({"position_side": "SHORT"}, "POSITION_SIDE"),
+            ({"native_side": "SELL"}, "NATIVE_SIDE"),
             ({"approved_order_quantity": "2.000000000000000000"}, "ORDER_QUANTITY"),
             ({"approved_order_quantity": "01.000000000000000000"}, "ORDER_QUANTITY"),
             ({"desired_leverage": 5}, "LEVERAGE"),
@@ -312,6 +326,7 @@ class TestBinanceFuturesExecutionClient:
             "owner_instance_id",
             "symbol",
             "position_side",
+            "native_side",
             "claim_id",
             "lease_id",
             "lease_generation",
@@ -403,6 +418,162 @@ class TestBinanceFuturesExecutionClient:
         )
 
         assert "NATIVE_SIDE" in error
+
+    @pytest.mark.parametrize(
+        ("native_side", "expected"),
+        [("BUY", None), ("SELL", "NATIVE_SIDE")],
+    )
+    def test_review_futures_both_requires_exact_native_side(self, native_side, expected):
+        self._prime_enforce_symbol_config()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(side=OrderSide.BUY),
+            BinanceFuturesPositionSide.BOTH,
+            {
+                "accounting": self._reservation_accounting(
+                    position_side="BOTH",
+                    native_side=native_side,
+                ),
+            },
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            ({"native_side": "buy"}, "NATIVE_SIDE"),
+            ({"reservation_id": "reservation-001"}, "RESERVATION_ID"),
+            ({"claim_id": "claim-001"}, "CLAIM_ID"),
+            ({"lease_id": "lease-001"}, "LEASE_ID"),
+            ({"lease_generation": 2**63}, "LEASE_GENERATION"),
+            ({"request_id": "r" * 129}, "REQUEST_ID"),
+            ({"owner_instance_id": "ü" * 65}, "OWNER_INSTANCE_ID"),
+            ({"owner_instance_id": "\ud800"}, "OWNER_INSTANCE_ID"),
+            ({"approved_order_quantity": "1" * 21}, "ORDER_QUANTITY"),
+            ({"approved_order_quantity": "1.0000000000000000001"}, "ORDER_QUANTITY"),
+            (
+                {"approved_reservation_requirement": "1.0000000000000000001"},
+                "RESERVATION_REQUIREMENT",
+            ),
+        ],
+    )
+    def test_review_enforce_rejects_unbounded_or_noncanonical_futures_evidence(
+        self,
+        overrides,
+        expected,
+    ):
+        self._prime_enforce_symbol_config()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting(**overrides)},
+        )
+
+        assert expected in error
+
+    @pytest.mark.asyncio
+    async def test_review_toctou_invalidation_during_retry_pool_await_denies_before_post(
+        self,
+        mocker,
+    ):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        order = self._entry_order()
+        self.cache.add_order(order, None)
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        submitted = mocker.patch.object(self.exec_client, "generate_order_submitted")
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        original_acquire = self.exec_client._retry_manager_pool.acquire
+
+        async def invalidate_while_acquiring():
+            await asyncio.sleep(0)
+            self.exec_client._symbol_config_cached_at_ns = 0
+            return await original_acquire()
+
+        mocker.patch.object(
+            self.exec_client._retry_manager_pool,
+            "acquire",
+            new=invalidate_while_acquiring,
+        )
+
+        await self.exec_client._submit_order(
+            self._entry_command(
+                order,
+                params={"accounting": self._reservation_accounting()},
+            ),
+        )
+
+        final_order_method.assert_not_awaited()
+        submitted.assert_not_called()
+        denied.assert_called_once()
+        assert "CONFIG_CACHE_STALE" in denied.call_args.kwargs["reason"]
+
+    @pytest.mark.asyncio
+    async def test_review_toctou_invalidation_after_uncertain_attempt_aborts_retry_unknown(
+        self,
+        mocker,
+    ):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        order = self._entry_order()
+        self.cache.add_order(order, None)
+
+        async def uncertain_post(*_args):
+            self.exec_client._symbol_config_cached_at_ns = 0
+            raise BinanceError(status=429, message={"code": -1003}, headers={})
+
+        final_order_method = AsyncMock(side_effect=uncertain_post)
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        retry_manager = self.exec_client._retry_manager_pool._pool[-1]
+        retry_manager.max_retries = 1
+        retry_manager.delay_initial_ms = 0
+        retry_manager.delay_max_ms = 0
+        submitted = mocker.patch.object(self.exec_client, "generate_order_submitted")
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        rejected = mocker.patch.object(self.exec_client, "generate_order_rejected")
+
+        await self.exec_client._submit_order(
+            self._entry_command(
+                order,
+                params={"accounting": self._reservation_accounting()},
+            ),
+        )
+
+        final_order_method.assert_awaited_once()
+        submitted.assert_called_once()
+        denied.assert_not_called()
+        rejected.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["off", "observe"])
+    async def test_review_toctou_legacy_modes_keep_single_submit_path(self, mocker, mode):
+        self.exec_client._capital_reservation_mode = mode
+        self.exec_client._is_dual_side_position = True
+        order = self._entry_order()
+        self.cache.add_order(order, None)
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        validator = mocker.patch.object(
+            self.exec_client,
+            "_validate_capital_reservation_order",
+            wraps=self.exec_client._validate_capital_reservation_order,
+        )
+
+        await self.exec_client._submit_order(
+            self._entry_command(
+                order,
+                params={"accounting": self._reservation_accounting()},
+            ),
+        )
+
+        final_order_method.assert_awaited_once()
+        validator.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_enforce_denies_before_final_order_method(self, mocker):
@@ -498,6 +669,122 @@ class TestBinanceFuturesExecutionClient:
             position_id=PositionId(f"{instrument.id}-LONG"),
         )
         self.cache.add_position(Position(instrument, fill), OmsType.HEDGING)
+
+    def _add_submitted_futures_exit(self, quantity, *, position_id):
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str(quantity),
+            tags=["safety"],
+        )
+        self.cache.add_order(order, position_id)
+        order.apply(TestEventStubs.order_submitted(order))
+        self.cache.update_order(order)
+        return order
+
+    @pytest.mark.parametrize(
+        ("new_quantity", "expected"),
+        [("0.5", "UNCLASSIFIED"), ("0.4", None)],
+    )
+    def test_review_exit_subtracts_deduplicated_submitted_futures_leaves(
+        self,
+        new_quantity,
+        expected,
+    ):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self._add_cached_long_position(quantity="1")
+        self._add_submitted_futures_exit(
+            "0.6",
+            position_id=TestIdStubs.position_id_long(),
+        )
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str(new_quantity),
+            tags=["safety"],
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.LONG,
+            None,
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
+
+    def test_review_exit_fails_closed_on_unknown_submitted_futures_side_mapping(self):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self._add_cached_long_position(quantity="1")
+        self._add_submitted_futures_exit("0.1", position_id=None)
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("0.1"),
+            tags=["safety"],
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.LONG,
+            None,
+        )
+
+        assert error is not None
+
+    @pytest.mark.asyncio
+    async def test_review_exit_concurrent_futures_submits_cannot_double_consume(self, mocker):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        self._add_cached_long_position(quantity="1")
+        orders = [
+            self.strategy.order_factory.market(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str("0.6"),
+                tags=["safety"],
+            )
+            for _ in range(2)
+        ]
+        for order in orders:
+            self.cache.add_order(order, TestIdStubs.position_id_long())
+        first_post_started = asyncio.Event()
+        release_post = asyncio.Event()
+
+        async def blocked_post(*_args):
+            first_post_started.set()
+            await release_post.wait()
+
+        final_order_method = AsyncMock(side_effect=blocked_post)
+        self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        tasks = [
+            asyncio.create_task(
+                self.exec_client._submit_order(
+                    self._entry_command(
+                        order,
+                        params={"accounting": {"classification": "EXIT_REDUCE"}},
+                    ),
+                ),
+            )
+            for order in orders
+        ]
+
+        await asyncio.wait_for(first_post_started.wait(), timeout=1)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        routes_before_release = final_order_method.await_count
+        release_post.set()
+        await asyncio.gather(*tasks)
+
+        assert routes_before_release == 1
+        assert final_order_method.await_count == 1
+        denied.assert_called_once()
 
     def test_enforce_allows_safety_tagged_hedge_exit_only_with_cached_native_proof(self):
         self._prime_enforce_symbol_config()

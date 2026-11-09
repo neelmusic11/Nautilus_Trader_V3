@@ -28,6 +28,7 @@ from nautilus_trader.adapters.binance.common.enums import BinanceExecutionType
 from nautilus_trader.adapters.binance.common.enums import BinanceFuturesPositionSide
 from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
+from nautilus_trader.adapters.binance.execution import _CAPITAL_PG_BIGINT_MAX
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
 from nautilus_trader.adapters.binance.execution import _mark_reconciliation_reports_failed
 from nautilus_trader.adapters.binance.execution import _merge_reconciliation_report_health
@@ -95,6 +96,7 @@ _CAPITAL_ENTRY_FIELDS = frozenset(
         "owner_instance_id",
         "symbol",
         "position_side",
+        "native_side",
         "claim_id",
         "lease_id",
         "lease_generation",
@@ -110,6 +112,7 @@ _CAPITAL_IDENTITY_FIELDS = (
     "owner_instance_id",
     "symbol",
     "position_side",
+    "native_side",
     "claim_id",
     "lease_id",
 )
@@ -525,8 +528,27 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             side=native_side,
         )
         open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
+        outstanding = self._capital_reduction_outstanding(order, native_side)
+        if outstanding is None:
+            return None
         key = (str(order.strategy_id), str(order.instrument_id), native_side)
-        return key, open_quantity
+        return key, max(open_quantity - outstanding, Decimal(0))
+
+    def _cached_order_native_side(self, order: Order) -> PositionSide | None:
+        position_id = self._cache.position_id(order.client_order_id)
+        if position_id is None:
+            return None
+        try:
+            position_side = self._enum_parser.parse_position_id_to_binance_futures_position_side(
+                position_id,
+            )
+        except (TypeError, ValueError):
+            return None
+        if position_side == BinanceFuturesPositionSide.LONG:
+            return PositionSide.LONG
+        if position_side == BinanceFuturesPositionSide.SHORT:
+            return PositionSide.SHORT
+        return None
 
     def _validate_capital_entry_identity(
         self,
@@ -534,9 +556,12 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         position_side: BinanceFuturesPositionSide | None,
         accounting: dict[str, object],
     ) -> tuple[str | None, str]:
-        for field in _CAPITAL_IDENTITY_FIELDS:
-            if not isinstance(accounting[field], str) or not accounting[field].strip():
-                return f"CAPITAL_RESERVATION_INVALID_{field.upper()}", ""
+        identity_error = self._validate_capital_identity_fields(
+            accounting,
+            _CAPITAL_IDENTITY_FIELDS,
+        )
+        if identity_error:
+            return identity_error, ""
         if accounting["recovery_required"] is not False:
             return "CAPITAL_RESERVATION_RECOVERY_REQUIRED", ""
         if accounting["owner_strategy_id"] != str(order.strategy_id):
@@ -547,6 +572,9 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             return "CAPITAL_RESERVATION_SYMBOL_MISMATCH", ""
         if accounting["position_side"] != getattr(position_side, "value", None):
             return "CAPITAL_RESERVATION_POSITION_SIDE_MISMATCH", ""
+        expected_native_side = "BUY" if order.side == OrderSide.BUY else "SELL"
+        if accounting["native_side"] != expected_native_side:
+            return "CAPITAL_RESERVATION_NATIVE_SIDE_MISMATCH", ""
         if (
             position_side == BinanceFuturesPositionSide.LONG
             and order.side != OrderSide.BUY
@@ -569,7 +597,11 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             return "CAPITAL_RESERVATION_INVALID_RESERVATION_REQUIREMENT"
 
         generation = accounting["lease_generation"]
-        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or not 1 <= generation <= _CAPITAL_PG_BIGINT_MAX
+        ):
             return "CAPITAL_RESERVATION_INVALID_LEASE_GENERATION"
         desired_leverage = accounting["desired_leverage"]
         if (
