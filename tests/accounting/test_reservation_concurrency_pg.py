@@ -412,6 +412,7 @@ def test_live_evaluate_and_reserve_share_identity_decision_and_explicit_units(
                 order_class=case["order_class"], side=case["side"],
             )
             assert evaluated["eligible"] is True
+            assert evaluated["native_side"] == case["side"]
             assert Decimal(evaluated["approved_order_quantity"]) == Decimal(
                 case["quantity"]
             )
@@ -447,10 +448,52 @@ def test_live_evaluate_and_reserve_share_identity_decision_and_explicit_units(
             for key in (
                 "eligible", "block_reason", "approved_order_quantity",
                 "approved_reservation_requirement", "capital_policy_hash",
-                "epoch_id",
+                "epoch_id", "native_side",
             ):
                 assert reserved[key] == evaluated[key]
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,%s,%s,%s,clock_timestamp()+interval '5 minutes')",
+                (
+                    pool_key, request_id, case["instrument"], case["position_side"],
+                    case["order_class"], case["side"].lower(),
+                ),
+            )
+            replayed = cursor.fetchone()[0]
+            assert replayed["replayed"] is True
+            assert replayed["native_side"] == case["side"]
+            assert replayed["approved_order_quantity"] == reserved[
+                "approved_order_quantity"
+            ]
+            assert replayed["approved_reservation_requirement"] == reserved[
+                "approved_reservation_requirement"
+            ]
             cursor.execute("RESET ROLE")
+
+        missing_pool = f"missing-decision-{uuid.uuid4().hex[:8]}"
+        cursor.execute("SET ROLE strategy_user")
+        missing_evaluated = _evaluate_reservation(
+            cursor, missing_pool, "missing-request", "BTCUSDT-PERP.BINANCE",
+            position_side="LONG", order_class="ENTRY_INCREASE", side="BUY",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','missing-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (missing_pool,),
+        )
+        missing_reserved = cursor.fetchone()[0]
+        assert missing_reserved == missing_evaluated
+        assert missing_reserved == {
+            "eligible": False,
+            "block_reason": "active epoch missing",
+            "approved_order_quantity": None,
+            "approved_reservation_requirement": None,
+            "native_side": None,
+            "capital_policy_hash": None,
+            "epoch_id": None,
+        }
+        cursor.execute("RESET ROLE")
 
 
 def test_live_evaluate_and_reserve_deny_claim_conflicts_but_allow_opposite_side(
@@ -505,6 +548,7 @@ def test_live_evaluate_and_reserve_deny_claim_conflicts_but_allow_opposite_side(
             assert evaluated["block_reason"] == (
                 "strategy instrument claim conflicts with immutable entry intent"
             )
+            assert evaluated["native_side"] == "BUY"
             cursor.execute("RESET ROLE")
             cursor.execute(
                 "SELECT count(*) FROM capital_reservations WHERE pool_id=%s",
@@ -2120,6 +2164,7 @@ def test_live_null_order_class_evaluate_reserve_parity_has_no_residue(
             "block_reason": "immutable ENTRY_INTENT identity is missing or contradictory",
             "approved_order_quantity": None,
             "approved_reservation_requirement": None,
+            "native_side": None,
             "capital_policy_hash": None,
             "epoch_id": str(epoch_id),
         }

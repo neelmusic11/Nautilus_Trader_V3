@@ -219,6 +219,20 @@ def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
     assert "intent.desired_quantity" in compact
 
 
+def test_reservation_decision_native_side_comes_only_from_locked_authority():
+    compact = _compact()
+    decision = compact.split(
+        "create or replace function public._strategy_reservation_decision", 1
+    )[1].split("alter function public._strategy_reservation_decision", 1)[0]
+    reserve = compact.split(
+        "create or replace function public.reserve_strategy_capital", 1
+    )[1].split("alter function public.reserve_strategy_capital", 1)[0]
+    assert "'native_side',intent.side" in decision.replace(" ", "")
+    assert "'native_side',reservation.side" in reserve.replace(" ", "")
+    assert "'native_side',upper(p_side)" not in (decision + reserve).replace(" ", "")
+    assert "intent.side not in ('buy','sell')" in decision
+
+
 def test_symbol_mutation_validator_binds_full_identity_plan_and_intent_values():
     compact = _compact()
     validator = compact.split(

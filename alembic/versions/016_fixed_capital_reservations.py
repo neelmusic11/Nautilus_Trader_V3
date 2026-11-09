@@ -1562,15 +1562,17 @@ BEGIN
  IF epoch.id IS NULL THEN
   RETURN jsonb_build_object('eligible',false,'block_reason','active epoch missing',
    'approved_order_quantity',NULL,'approved_reservation_requirement',NULL,
-   'capital_policy_hash',NULL,'epoch_id',NULL);
+   'native_side',NULL,'capital_policy_hash',NULL,'epoch_id',NULL);
  END IF;
  PERFORM public.lock_accounting_pool_epoch(pool.id,epoch.id);
  SELECT * INTO intent FROM public.order_events
   WHERE event_type='ENTRY_INTENT' AND pool_id=pool.id AND epoch_id=epoch.id
-    AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id);
+    AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id)
+  FOR UPDATE;
  IF NOT FOUND OR intent.instrument_id IS DISTINCT FROM trim(p_instrument_id)
     OR intent.position_side IS DISTINCT FROM upper(p_position_side)
     OR intent.side IS DISTINCT FROM upper(p_side)
+    OR intent.side NOT IN ('BUY','SELL')
     OR p_order_class IS NULL
     OR upper(p_order_class) NOT IN ('ENTRY_INCREASE','SPOT_SELL')
     OR (pool.pool_kind='FUTURES' AND upper(p_order_class)<>'ENTRY_INCREASE')
@@ -1581,7 +1583,7 @@ BEGIN
   RETURN jsonb_build_object('eligible',false,
    'block_reason','immutable ENTRY_INTENT identity is missing or contradictory',
    'approved_order_quantity',NULL,'approved_reservation_requirement',NULL,
-   'capital_policy_hash',NULL,'epoch_id',epoch.id);
+   'native_side',NULL,'capital_policy_hash',NULL,'epoch_id',epoch.id);
  END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(
   lower(pool.pool_key)||E'\x1f'||upper(intent.instrument_id),0));
@@ -1622,6 +1624,7 @@ BEGIN
    'block_reason','ENTRY_INTENT capital policy hash differs from frozen authority',
    'approved_order_quantity',approved_order_quantity,
    'approved_reservation_requirement',NULL,
+   'native_side',intent.side,
    'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
  END IF;
  IF intent.price_evidence_at IS NULL THEN
@@ -1629,6 +1632,7 @@ BEGIN
    'block_reason','immutable ENTRY_INTENT risk valuation timestamp is missing',
    'approved_order_quantity',approved_order_quantity,
    'approved_reservation_requirement',NULL,
+   'native_side',intent.side,
    'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
  END IF;
  IF pool.pool_kind='FUTURES' THEN
@@ -1638,6 +1642,7 @@ BEGIN
     'block_reason','paired Futures leverage and margin evidence is unknown or invalid',
     'approved_order_quantity',approved_order_quantity,
     'approved_reservation_requirement',NULL,
+    'native_side',intent.side,
     'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
   END IF;
   approved_reservation_requirement:=
@@ -1670,7 +1675,8 @@ BEGIN
   'approved_reservation_requirement',approved_reservation_requirement,
   'reservation_asset',upper(trim(v_reservation_asset)),
   'risk_valuation_usdt',required_risk,
-  'risk_valuation_at',intent.price_evidence_at,
+ 'risk_valuation_at',intent.price_evidence_at,
+  'native_side',intent.side,
   'materialize_claim',NOT shared_owner_claim,
   'claim_id',shared_claim_id,
   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
@@ -1756,7 +1762,9 @@ BEGIN
  JOIN public.accounting_epochs e ON e.pool_id=p.id AND e.state='ACTIVE'
  WHERE lower(p.pool_key)=lower(trim(p_pool_key));
  IF v_epoch_id IS NULL THEN
-  RETURN jsonb_build_object('eligible',false,'block_reason','active epoch missing');
+  RETURN public._strategy_reservation_decision(
+   p_pool_key,p_strategy_id,p_request_id,p_instrument_id,p_position_side,
+   p_order_class,p_side);
  END IF;
  IF p_expires_at IS NULL OR NOT isfinite(p_expires_at)
     OR p_expires_at<=clock_timestamp()
@@ -1773,13 +1781,15 @@ BEGIN
  PERFORM public.lock_accounting_pool_epoch(v_pool_id,v_epoch_id);
  SELECT * INTO intent FROM public.order_events
   WHERE event_type='ENTRY_INTENT' AND pool_id=pool.id AND epoch_id=v_epoch_id
-    AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id);
+    AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id)
+  FOR UPDATE;
  IF NOT FOUND OR intent.instrument_id IS DISTINCT FROM trim(p_instrument_id)
     OR intent.position_side IS DISTINCT FROM upper(p_position_side)
     OR intent.side IS DISTINCT FROM upper(p_side)
     OR upper(p_order_class) NOT IN ('ENTRY_INCREASE','SPOT_SELL') THEN
-  RETURN jsonb_build_object('eligible',false,
-    'block_reason','immutable ENTRY_INTENT identity is missing or contradictory');
+  RETURN public._strategy_reservation_decision(
+   p_pool_key,p_strategy_id,p_request_id,p_instrument_id,p_position_side,
+   p_order_class,p_side);
  END IF;
  SELECT * INTO reservation FROM public.capital_reservations existing
   WHERE existing.pool_id=pool.id AND existing.strategy_id=trim(p_strategy_id)
@@ -1797,6 +1807,7 @@ BEGIN
   RETURN jsonb_build_object('eligible',true,'replayed',true,
    'reservation_id',reservation.reservation_id,'state',reservation.state,
    'claim_id',reservation.claim_id,
+   'native_side',reservation.side,
    'approved_order_quantity',intent.desired_quantity,
    'approved_reservation_requirement',reservation.approved_quantity,
    'capital_policy_hash',intent.intent_config_hash,'epoch_id',reservation.epoch_id,
