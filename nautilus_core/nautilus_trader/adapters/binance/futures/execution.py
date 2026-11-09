@@ -25,6 +25,7 @@ from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
 from nautilus_trader.adapters.binance.common.enums import BinanceErrorCode
 from nautilus_trader.adapters.binance.common.enums import BinanceExecutionType
+from nautilus_trader.adapters.binance.common.enums import BinanceFuturesPositionSide
 from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
@@ -73,12 +74,46 @@ from nautilus_trader.execution.reports import PositionReadinessOutcome
 from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.reports import PositionReportProvenance
 from nautilus_trader.execution.reports import PositionStatusReport
+from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import OrderType
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import order_type_to_str
 from nautilus_trader.model.enums import time_in_force_to_str
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.orders import Order
+
+
+_CAPITAL_ENTRY_FIELDS = frozenset(
+    {
+        "classification",
+        "request_id",
+        "reservation_id",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "owner_strategy_id",
+        "owner_instance_id",
+        "symbol",
+        "position_side",
+        "claim_id",
+        "lease_id",
+        "lease_generation",
+        "desired_leverage",
+        "desired_margin_type",
+        "recovery_required",
+    },
+)
+_CAPITAL_IDENTITY_FIELDS = (
+    "request_id",
+    "reservation_id",
+    "owner_strategy_id",
+    "owner_instance_id",
+    "symbol",
+    "position_side",
+    "claim_id",
+    "lease_id",
+)
+_SYMBOL_CONFIG_MAX_AGE_NS = 30_000_000_000
 
 
 class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
@@ -187,6 +222,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # repeated REST calls on the hot submit path). Populated at connect and on
         # first-touch. Values are the enum `.value` string (e.g. "ISOLATED"/"CROSSED").
         self._symbol_margin_types: dict[str, str] = {}
+        self._symbol_leverages: dict[str, int] = {}
+        self._symbol_config_cached_at_ns: int | None = None
         # Symbols that could NOT be switched (open position/order → -4048, or a venue
         # rejection). Never retried on the submit path; they stay on their current type
         # until truly flat+orderless (operator-gated migration, G0-C).
@@ -227,7 +264,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
 
         await self._await_account_registered(log_registered=False)
 
-        if self._leverages:
+        if self._capital_reservation_mode != "enforce" and self._leverages:
             async with TaskGroup() as tg:
                 leverage_tasks = [
                     tg.create_task(self._futures_http_account.set_leverage(symbol, leverage))
@@ -242,7 +279,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # loop or account-state update (the previous unguarded TaskGroup re-raised an
         # ExceptionGroup on the first -4048, freezing connect). These take precedence
         # over `futures_default_margin_type`.
-        if self._margin_types:
+        if self._capital_reservation_mode != "enforce" and self._margin_types:
             for symbol, type_ in self._margin_types.items():
                 await self._try_switch_margin_type(symbol, type_)
 
@@ -251,6 +288,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         account: MarginAccount = self.get_account()
         symbol_configs = await self._futures_http_account.query_futures_symbol_config()
         for config in symbol_configs:
+            self._symbol_margin_types[config.symbol] = config.marginType.upper()
+            self._symbol_leverages[config.symbol] = config.leverage
             if config.leverage < 1:
                 # A freshly reset Binance demo account reports zero for symbols
                 # which do not yet have venue leverage configured. Zero is not a
@@ -264,6 +303,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             except KeyError:
                 # Symbol not loaded in instrument provider, skip
                 continue
+        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
 
         # Enforce the account-wide default margin type (G0-A). `symbolConfig` returns
         # ONLY account-configured symbols, so this covers the currently-known universe;
@@ -276,6 +316,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         self,
         symbol_configs: list[BinanceFuturesSymbolConfig],
     ) -> None:
+        if self._capital_reservation_mode == "enforce":
+            return
         desired = self._default_margin_type
         if desired is None:
             return
@@ -339,6 +381,12 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         H2), and left retryable otherwise (connect path — a transient blip should not
         permanently disable a symbol for the process).
         """
+        if self._capital_reservation_mode == "enforce":
+            self._log.warning(
+                f"Refusing core margin-type mutation for {symbol} in capital enforce mode",
+            )
+            return
+
         try:
             await asyncio.wait_for(
                 self._futures_http_account.set_margin_type(symbol, desired),
@@ -382,6 +430,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         await super()._submit_order(command)
 
     async def _ensure_default_margin_type_before_submit(self, order: Order) -> None:
+        if self._capital_reservation_mode == "enforce":
+            return
         desired = self._default_margin_type
         if desired is None:
             return
@@ -407,6 +457,158 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # First-touch entry on an unknown/wrong symbol: one bounded, fully-guarded REST call
         # (cached so it never repeats). `_try_switch_margin_type` never raises here.
         await self._try_switch_margin_type(symbol, desired, cache_unable_on_error=True)
+
+    def _is_proven_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        if order.is_reduce_only:
+            return True
+        if position_side not in (
+            BinanceFuturesPositionSide.LONG,
+            BinanceFuturesPositionSide.SHORT,
+        ):
+            return False
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        classified_exit = (
+            isinstance(accounting, dict)
+            and accounting.get("classification") == "EXIT_REDUCE"
+        )
+        safety_exit = isinstance(order.tags, list) and "safety" in order.tags
+        if not classified_exit and not safety_exit:
+            return False
+
+        if position_side == BinanceFuturesPositionSide.LONG:
+            native_side = PositionSide.LONG
+            reducing_order_side = OrderSide.SELL
+        else:
+            native_side = PositionSide.SHORT
+            reducing_order_side = OrderSide.BUY
+        if order.side != reducing_order_side:
+            return False
+
+        positions = self._cache.positions_open(
+            instrument_id=order.instrument_id,
+            strategy_id=order.strategy_id,
+            side=native_side,
+        )
+        open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
+        return Decimal(str(order.quantity)) <= open_quantity
+
+    def _validate_capital_entry_identity(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        accounting: dict[str, object],
+    ) -> tuple[str | None, str]:
+        for field in _CAPITAL_IDENTITY_FIELDS:
+            if not isinstance(accounting[field], str) or not accounting[field].strip():
+                return f"CAPITAL_RESERVATION_INVALID_{field.upper()}", ""
+        if accounting["recovery_required"] is not False:
+            return "CAPITAL_RESERVATION_RECOVERY_REQUIRED", ""
+        if accounting["owner_strategy_id"] != str(order.strategy_id):
+            return "CAPITAL_RESERVATION_OWNER_STRATEGY_MISMATCH", ""
+
+        symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
+        if accounting["symbol"] != symbol:
+            return "CAPITAL_RESERVATION_SYMBOL_MISMATCH", ""
+        if accounting["position_side"] != getattr(position_side, "value", None):
+            return "CAPITAL_RESERVATION_POSITION_SIDE_MISMATCH", ""
+        if (
+            position_side == BinanceFuturesPositionSide.LONG
+            and order.side != OrderSide.BUY
+        ) or (
+            position_side == BinanceFuturesPositionSide.SHORT
+            and order.side != OrderSide.SELL
+        ):
+            return "CAPITAL_RESERVATION_NATIVE_SIDE_MISMATCH", ""
+        return None, symbol
+
+    def _validate_capital_entry_amounts(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        approved_quantity = self._capital_decimal(accounting["approved_order_quantity"])
+        if approved_quantity is None or approved_quantity != Decimal(str(order.quantity)):
+            return "CAPITAL_RESERVATION_ORDER_QUANTITY_MISMATCH"
+        if self._capital_decimal(accounting["approved_reservation_requirement"]) is None:
+            return "CAPITAL_RESERVATION_INVALID_RESERVATION_REQUIREMENT"
+
+        generation = accounting["lease_generation"]
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+            return "CAPITAL_RESERVATION_INVALID_LEASE_GENERATION"
+        desired_leverage = accounting["desired_leverage"]
+        if (
+            isinstance(desired_leverage, bool)
+            or not isinstance(desired_leverage, int)
+            or desired_leverage < 1
+        ):
+            return "CAPITAL_RESERVATION_INVALID_LEVERAGE"
+        if accounting["desired_margin_type"] not in ("CROSSED", "ISOLATED"):
+            return "CAPITAL_RESERVATION_INVALID_MARGIN_TYPE"
+        return None
+
+    def _validate_capital_entry_config(
+        self,
+        symbol: str,
+        accounting: dict[str, object],
+    ) -> str | None:
+        cached_leverage = self._symbol_leverages.get(symbol)
+        cached_margin_type = self._symbol_margin_types.get(symbol)
+        if cached_leverage is None or cached_margin_type is None:
+            return "CAPITAL_RESERVATION_CONFIG_CACHE_MISSING"
+        cached_at_ns = self._symbol_config_cached_at_ns
+        cache_age_ns = (
+            None if cached_at_ns is None else self._clock.timestamp_ns() - cached_at_ns
+        )
+        if (
+            cache_age_ns is None
+            or cache_age_ns < 0
+            or cache_age_ns > _SYMBOL_CONFIG_MAX_AGE_NS
+        ):
+            return "CAPITAL_RESERVATION_CONFIG_CACHE_STALE"
+        if cached_leverage != accounting["desired_leverage"]:
+            return "CAPITAL_RESERVATION_LEVERAGE_MISMATCH"
+        if cached_margin_type != accounting["desired_margin_type"]:
+            return "CAPITAL_RESERVATION_MARGIN_TYPE_MISMATCH"
+        return None
+
+    def _validate_capital_reservation_order(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> str | None:
+        if self._is_proven_capital_reduction(order, position_side, params):
+            return None
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict):
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if accounting.get("classification") != "ENTRY_INCREASE":
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+
+        missing = _CAPITAL_ENTRY_FIELDS.difference(accounting)
+        if missing:
+            return f"CAPITAL_RESERVATION_MISSING_{sorted(missing)[0].upper()}"
+        unexpected = set(accounting).difference(_CAPITAL_ENTRY_FIELDS)
+        if unexpected:
+            return "CAPITAL_RESERVATION_ENVELOPE_STRUCTURE"
+        identity_error, symbol = self._validate_capital_entry_identity(
+            order,
+            position_side,
+            accounting,
+        )
+        if identity_error:
+            return identity_error
+        amounts_error = self._validate_capital_entry_amounts(order, accounting)
+        if amounts_error:
+            return amounts_error
+        return self._validate_capital_entry_config(symbol, accounting)
 
     async def _init_dual_side_position(self) -> None:
         binance_futures_dual_side_position: BinanceFuturesDualSidePosition = (

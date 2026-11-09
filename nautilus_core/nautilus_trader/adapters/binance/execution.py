@@ -14,9 +14,11 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+import re
 from collections.abc import Awaitable
 from collections.abc import Callable
 from decimal import Decimal
+from decimal import InvalidOperation
 
 import msgspec
 
@@ -99,6 +101,36 @@ from nautilus_trader.model.orders import StopLimitOrder
 from nautilus_trader.model.orders import StopMarketOrder
 from nautilus_trader.model.orders import TrailingStopMarketOrder
 from nautilus_trader.model.position import Position
+
+
+_CAPITAL_SPOT_ENTRY_FIELDS = frozenset(
+    {
+        "classification",
+        "request_id",
+        "reservation_id",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "owner_strategy_id",
+        "owner_instance_id",
+        "symbol",
+        "position_side",
+        "claim_id",
+        "lease_id",
+        "lease_generation",
+        "recovery_required",
+    },
+)
+_CAPITAL_SPOT_IDENTITY_FIELDS = (
+    "request_id",
+    "reservation_id",
+    "owner_strategy_id",
+    "owner_instance_id",
+    "symbol",
+    "position_side",
+    "claim_id",
+    "lease_id",
+)
+_CAPITAL_FIXED_POINT_RE = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z")
 
 
 def _normalize_reconciliation_symbols(symbols: object) -> list[str]:
@@ -298,6 +330,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._use_gtd: bool = config.use_gtd
         self._use_reduce_only: bool = config.use_reduce_only
         self._use_position_ids: bool = config.use_position_ids
+        self._capital_reservation_mode = config.capital_reservation_mode
         self._treat_expired_as_canceled: bool = config.treat_expired_as_canceled
         self._log_rejected_due_post_only_as_warning: bool = (
             config.log_rejected_due_post_only_as_warning
@@ -912,6 +945,21 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         await self._update_account_state()
 
     async def _submit_order(self, command: SubmitOrder) -> None:
+        if self._capital_reservation_mode == "enforce":
+            accounting = (
+                command.params.get("accounting") if isinstance(command.params, dict) else None
+            )
+            if (
+                isinstance(accounting, dict)
+                and accounting.get("classification") == "ENTRY_INCREASE"
+                and accounting.get("owner_strategy_id") != str(command.strategy_id)
+            ):
+                self._deny_order_pre_submit(
+                    command.order,
+                    "CAPITAL_RESERVATION_COMMAND_STRATEGY_MISMATCH",
+                )
+                return
+
         position_side = self._get_position_side_from_position_id(
             position_id=command.position_id,
             exec_spawn_id=command.order.exec_spawn_id,
@@ -927,6 +975,16 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         if order.is_closed:
             self._log.warning(f"Cannot submit already closed order {order}")
             return
+
+        if self._capital_reservation_mode == "enforce":
+            reservation_error = self._validate_capital_reservation_order(
+                order,
+                position_side,
+                params,
+            )
+            if reservation_error:
+                self._deny_order_pre_submit(order, reservation_error)
+                return
 
         try:
             price_match = self._extract_price_match(order, params)
@@ -1035,6 +1093,103 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             reason=reason,
             ts_event=self._clock.timestamp_ns(),
         )
+
+    def _validate_capital_spot_identity(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        for field in _CAPITAL_SPOT_IDENTITY_FIELDS:
+            if not isinstance(accounting[field], str) or not accounting[field].strip():
+                return f"CAPITAL_RESERVATION_INVALID_{field.upper()}"
+        if accounting["recovery_required"] is not False:
+            return "CAPITAL_RESERVATION_RECOVERY_REQUIRED"
+        if accounting["owner_strategy_id"] != str(order.strategy_id):
+            return "CAPITAL_RESERVATION_OWNER_STRATEGY_MISMATCH"
+        symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
+        if accounting["symbol"] != symbol:
+            return "CAPITAL_RESERVATION_SYMBOL_MISMATCH"
+        if accounting["position_side"] != "BOTH":
+            return "CAPITAL_RESERVATION_POSITION_SIDE_MISMATCH"
+        return None
+
+    def _validate_capital_spot_amounts(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        generation = accounting["lease_generation"]
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+            return "CAPITAL_RESERVATION_INVALID_LEASE_GENERATION"
+        approved_quantity = self._capital_decimal(accounting["approved_order_quantity"])
+        if approved_quantity is None or approved_quantity != Decimal(str(order.quantity)):
+            return "CAPITAL_RESERVATION_ORDER_QUANTITY_MISMATCH"
+        if self._capital_decimal(accounting["approved_reservation_requirement"]) is None:
+            return "CAPITAL_RESERVATION_INVALID_RESERVATION_REQUIREMENT"
+        return None
+
+    def _validate_capital_reservation_order(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> str | None:
+        """Return a pre-submit reservation denial; Futures adds config fencing."""
+        if self._is_proven_capital_reduction(order, position_side, params):
+            return None
+        if not self._binance_account_type.is_spot_or_margin:
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict):
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if accounting.get("classification") != "ENTRY_INCREASE":
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if set(accounting) != _CAPITAL_SPOT_ENTRY_FIELDS:
+            return "CAPITAL_RESERVATION_ENVELOPE_STRUCTURE"
+        identity_error = self._validate_capital_spot_identity(order, accounting)
+        if identity_error:
+            return identity_error
+        return self._validate_capital_spot_amounts(order, accounting)
+
+    @staticmethod
+    def _capital_decimal(value: object) -> Decimal | None:
+        if not isinstance(value, str) or _CAPITAL_FIXED_POINT_RE.fullmatch(value) is None:
+            return None
+        try:
+            parsed = Decimal(value)
+        except InvalidOperation:
+            return None
+        return parsed if parsed.is_finite() and parsed > 0 else None
+
+    def _is_proven_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        del position_side
+        if order.is_reduce_only:
+            return True
+        if not self._binance_account_type.is_spot_or_margin:
+            return False
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict) or accounting.get("classification") != "EXIT_REDUCE":
+            return False
+
+        if order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:  # pragma: no cover - OrderSide is exhaustive at this boundary
+            return False
+        positions = self._cache.positions_open(
+            instrument_id=order.instrument_id,
+            strategy_id=order.strategy_id,
+            side=native_side,
+        )
+        open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
+        return Decimal(str(order.quantity)) <= open_quantity
 
     def _validate_order_pre_submit(self, order: Order) -> str | None:  # noqa: C901 (too complex)
         # Check order type and time-in-force validity
@@ -1198,6 +1353,17 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             position_id=command.position_id,
             exec_spawn_id=None,
         )
+
+        if self._capital_reservation_mode == "enforce" and not all(
+            self._is_proven_capital_reduction(order, position_side, command.params)
+            for order in command.order_list.orders
+        ):
+            for order in command.order_list.orders:
+                self._deny_order_pre_submit(
+                    order,
+                    "CAPITAL_RESERVATION_ORDER_LIST_NOT_ALL_PROVEN_REDUCTIONS",
+                )
+            return
 
         for order in command.order_list.orders:
             if order.linked_order_ids:

@@ -59,6 +59,7 @@ from nautilus_trader.execution.reports import PositionReadinessHealth
 from nautilus_trader.execution.reports import PositionReadinessOutcome
 from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.reports import PositionReportProvenance
+from nautilus_trader.model.enums import OmsType
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import TimeInForce
@@ -66,9 +67,14 @@ from nautilus_trader.model.enums import TrailingOffsetType
 from nautilus_trader.model.enums import TriggerType
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientOrderId
+from nautilus_trader.model.identifiers import OrderListId
+from nautilus_trader.model.identifiers import PositionId
+from nautilus_trader.model.identifiers import StrategyId
 from nautilus_trader.model.identifiers import VenueOrderId
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
+from nautilus_trader.model.orders import OrderList
+from nautilus_trader.model.position import Position
 from nautilus_trader.portfolio.portfolio import Portfolio
 from nautilus_trader.risk.engine import RiskEngine
 from nautilus_trader.test_kit.functions import eventually
@@ -169,6 +175,40 @@ class TestBinanceFuturesExecutionClient:
 
         return
 
+    def _reservation_accounting(self, **overrides):
+        accounting = {
+            "classification": "ENTRY_INCREASE",
+            "request_id": "request-001",
+            "reservation_id": "reservation-001",
+            "approved_order_quantity": "1.000000000000000000",
+            "approved_reservation_requirement": "250.000000000000000000",
+            "owner_strategy_id": str(self.strategy.id),
+            "owner_instance_id": "runner-001",
+            "symbol": "ETHUSDT",
+            "position_side": "LONG",
+            "claim_id": "claim-001",
+            "lease_id": "lease-001",
+            "lease_generation": 2,
+            "desired_leverage": 4,
+            "desired_margin_type": "ISOLATED",
+            "recovery_required": False,
+        }
+        accounting.update(overrides)
+        return accounting
+
+    def _entry_order(self, *, side=OrderSide.BUY, quantity="1"):
+        return self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=side,
+            quantity=Quantity.from_str(quantity),
+        )
+
+    def _prime_enforce_symbol_config(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._symbol_leverages = {"ETHUSDT": 4}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+
     @pytest.mark.asyncio
     async def test_reservation_params_reach_futures_submit_boundary(self, mocker):
         # Characterize the same-process route only; this does not exercise serialization.
@@ -223,6 +263,352 @@ class TestBinanceFuturesExecutionClient:
         assert command.params == expected_params
         assert command.params["accounting"] == accounting
         assert command.order.quantity == Quantity.from_int(1)
+
+    def test_enforce_accepts_exact_entry_envelope_against_signed_config_cache(self):
+        self._prime_enforce_symbol_config()
+        order = self._entry_order()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting()},
+        )
+
+        assert error is None
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            ({"recovery_required": True}, "RECOVERY_REQUIRED"),
+            ({"owner_strategy_id": "S-OTHER"}, "OWNER_STRATEGY"),
+            ({"symbol": "BTCUSDT"}, "SYMBOL"),
+            ({"position_side": "SHORT"}, "POSITION_SIDE"),
+            ({"approved_order_quantity": "2.000000000000000000"}, "ORDER_QUANTITY"),
+            ({"approved_order_quantity": "01.000000000000000000"}, "ORDER_QUANTITY"),
+            ({"desired_leverage": 5}, "LEVERAGE"),
+            ({"desired_margin_type": "CROSSED"}, "MARGIN_TYPE"),
+        ],
+    )
+    def test_enforce_rejects_contradictory_entry_envelope(self, overrides, expected):
+        self._prime_enforce_symbol_config()
+        order = self._entry_order()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting(**overrides)},
+        )
+
+        assert expected in error
+
+    @pytest.mark.parametrize(
+        "missing_key",
+        [
+            "request_id",
+            "reservation_id",
+            "approved_order_quantity",
+            "approved_reservation_requirement",
+            "owner_strategy_id",
+            "owner_instance_id",
+            "symbol",
+            "position_side",
+            "claim_id",
+            "lease_id",
+            "lease_generation",
+            "desired_leverage",
+            "desired_margin_type",
+            "recovery_required",
+        ],
+    )
+    def test_enforce_rejects_entry_envelope_with_missing_field(self, missing_key):
+        self._prime_enforce_symbol_config()
+        accounting = self._reservation_accounting()
+        accounting.pop(missing_key)
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        assert f"MISSING_{missing_key.upper()}" in error
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            None,
+            {},
+            {"accounting": "ENTRY_INCREASE"},
+            {"accounting": {"classification": "UNKNOWN"}},
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        ],
+    )
+    def test_enforce_rejects_unclassified_or_spoofed_increase(self, params):
+        self._prime_enforce_symbol_config()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            params,
+        )
+
+        assert error is not None
+
+    def test_enforce_compares_order_units_not_reservation_requirement(self):
+        self._prime_enforce_symbol_config()
+        accounting = self._reservation_accounting(
+            approved_reservation_requirement="999999.000000000000000000",
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        assert error is None
+
+    def test_enforce_rejects_entry_when_signed_config_cache_is_missing(self):
+        self._prime_enforce_symbol_config()
+        self.exec_client._symbol_leverages.clear()
+        self.exec_client._symbol_margin_types.clear()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting()},
+        )
+
+        assert "CONFIG_CACHE" in error
+
+    def test_enforce_rejects_entry_when_signed_config_cache_is_stale(self):
+        self._prime_enforce_symbol_config()
+        self.exec_client._symbol_config_cached_at_ns = 0
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting()},
+        )
+
+        assert "CONFIG_CACHE_STALE" in error
+
+    def test_enforce_rejects_entry_with_wrong_native_order_side(self):
+        self._prime_enforce_symbol_config()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(side=OrderSide.SELL),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting()},
+        )
+
+        assert "NATIVE_SIDE" in error
+
+    @pytest.mark.asyncio
+    async def test_enforce_denies_before_final_order_method(self, mocker):
+        self._prime_enforce_symbol_config()
+        order = self._entry_order()
+        self.cache.add_order(order, None)
+        self.exec_client._is_dual_side_position = True
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=TestIdStubs.position_id_long(),
+            order=order,
+            command_id=UUID4(),
+            ts_init=0,
+            params=None,
+        )
+
+        await self.exec_client._submit_order(command)
+
+        final_order_method.assert_not_awaited()
+        denied.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_enforce_rejects_owner_that_differs_from_command_strategy(self, mocker):
+        self._prime_enforce_symbol_config()
+        order = self._entry_order()
+        self.cache.add_order(order, None)
+        self.exec_client._is_dual_side_position = True
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=StrategyId("S-OTHER"),
+            position_id=TestIdStubs.position_id_long(),
+            order=order,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": self._reservation_accounting()},
+        )
+
+        await self.exec_client._submit_order(command)
+
+        final_order_method.assert_not_awaited()
+        denied.assert_called_once()
+        assert "COMMAND_STRATEGY" in denied.call_args.kwargs["reason"]
+
+    @pytest.mark.asyncio
+    async def test_enforce_forwards_exact_entry_unchanged(self, mocker):
+        self._prime_enforce_symbol_config()
+        order = self._entry_order()
+        original_quantity = order.quantity
+        self.cache.add_order(order, None)
+        self.exec_client._is_dual_side_position = True
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[order.order_type] = final_order_method
+        mocker.patch.object(self.exec_client, "generate_order_submitted")
+        command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=TestIdStubs.position_id_long(),
+            order=order,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": self._reservation_accounting()},
+        )
+
+        await self.exec_client._submit_order(command)
+
+        final_order_method.assert_awaited_once()
+        assert final_order_method.await_args.args[0] is order
+        assert order.quantity == original_quantity
+
+    def _add_cached_long_position(self, quantity="2"):
+        entry = self._entry_order(quantity=quantity)
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_PERP_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_PERP_BINANCE.id}-LONG"),
+        )
+        self.cache.add_position(Position(ETHUSDT_PERP_BINANCE, fill), OmsType.HEDGING)
+
+    def test_enforce_allows_safety_tagged_hedge_exit_only_with_cached_native_proof(self):
+        self._prime_enforce_symbol_config()
+        self._add_cached_long_position(quantity="2")
+        exit_order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("1"),
+            tags=["safety"],
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            exit_order,
+            BinanceFuturesPositionSide.LONG,
+            None,
+        )
+
+        assert error is None
+
+    @pytest.mark.parametrize("classification", [None, "EXIT_REDUCE"])
+    def test_enforce_rejects_spoofed_hedge_exit_without_cached_position(self, classification):
+        self._prime_enforce_symbol_config()
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("1"),
+            tags=["safety"],
+        )
+        params = (
+            None
+            if classification is None
+            else {"accounting": {"classification": classification}}
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.LONG,
+            params,
+        )
+
+        assert error is not None
+
+    def test_enforce_allows_reduce_only_exit_without_accounting_evidence(self):
+        self._prime_enforce_symbol_config()
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("1"),
+            reduce_only=True,
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            BinanceFuturesPositionSide.BOTH,
+            None,
+        )
+
+        assert error is None
+
+    @pytest.mark.asyncio
+    async def test_enforce_mixed_order_list_is_denied_before_any_leg_routes(self, mocker):
+        self._prime_enforce_symbol_config()
+        reduce_order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("1"),
+            reduce_only=True,
+        )
+        entry_order = self._entry_order()
+        order_list = OrderList(OrderListId("OL-TASK43-MIXED"), [reduce_order, entry_order])
+        for order in order_list.orders:
+            self.cache.add_order(order, None)
+        self.exec_client._is_dual_side_position = False
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[entry_order.order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=order_list,
+            position_id=None,
+            command_id=UUID4(),
+            ts_init=0,
+        )
+
+        await self.exec_client._submit_order_list(command)
+
+        final_order_method.assert_not_awaited()
+        assert denied.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_enforce_all_reduce_only_order_list_remains_available(self, mocker):
+        self._prime_enforce_symbol_config()
+        orders = [
+            self.strategy.order_factory.market(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str("1"),
+                reduce_only=True,
+            )
+            for _ in range(2)
+        ]
+        order_list = OrderList(OrderListId("OL-TASK43-EXITS"), orders)
+        for order in orders:
+            self.cache.add_order(order, None)
+        self.exec_client._is_dual_side_position = False
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
+        mocker.patch.object(self.exec_client, "generate_order_submitted")
+        command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=order_list,
+            position_id=None,
+            command_id=UUID4(),
+            ts_init=0,
+        )
+
+        await self.exec_client._submit_order_list(command)
+
+        assert final_order_method.await_count == 2
 
     @pytest.mark.asyncio
     async def test_generate_position_status_reports_for_futures_instrument_flat_when_venue_has_no_position(

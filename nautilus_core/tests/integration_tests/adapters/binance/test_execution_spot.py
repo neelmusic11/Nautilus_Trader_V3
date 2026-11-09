@@ -39,19 +39,21 @@ from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
-from nautilus_trader.model.currencies import ETH
 from nautilus_trader.model.currencies import USDC
 from nautilus_trader.model.currencies import USDT
+from nautilus_trader.model.enums import OmsType
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import Symbol
 from nautilus_trader.model.identifiers import Venue
 from nautilus_trader.model.instruments import CurrencyPair
 from nautilus_trader.model.objects import Money
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
+from nautilus_trader.model.position import Position
 from nautilus_trader.portfolio.portfolio import Portfolio
 from nautilus_trader.risk.engine import RiskEngine
 from nautilus_trader.test_kit.functions import eventually
@@ -155,6 +157,111 @@ class TestBinanceSpotExecutionClient:
         )
 
         return
+
+    def _spot_entry_accounting(self, **overrides):
+        accounting = {
+            "classification": "ENTRY_INCREASE",
+            "request_id": "request-spot-001",
+            "reservation_id": "reservation-spot-001",
+            "approved_order_quantity": "1.000000000000000000",
+            "approved_reservation_requirement": "100.000000000000000000",
+            "owner_strategy_id": str(self.strategy.id),
+            "owner_instance_id": "spot-runner-001",
+            "symbol": "ETHUSDT",
+            "position_side": "BOTH",
+            "claim_id": "claim-spot-001",
+            "lease_id": "lease-spot-001",
+            "lease_generation": 2,
+            "recovery_required": False,
+        }
+        accounting.update(overrides)
+        return accounting
+
+    def _spot_market_order(self, side=OrderSide.BUY, quantity="1"):
+        return self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_BINANCE.id,
+            order_side=side,
+            quantity=Quantity.from_str(quantity),
+        )
+
+    def test_enforce_accepts_exact_spot_entry_envelope(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        order = self._spot_market_order()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            None,
+            {"accounting": self._spot_entry_accounting()},
+        )
+
+        assert error is None
+
+    @pytest.mark.parametrize("missing_key", ["lease_id", "lease_generation"])
+    def test_enforce_rejects_spot_entry_without_fenced_lease_identity(self, missing_key):
+        self.exec_client._capital_reservation_mode = "enforce"
+        accounting = self._spot_entry_accounting()
+        accounting.pop(missing_key)
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(),
+            None,
+            {"accounting": accounting},
+        )
+
+        assert error is not None
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"owner_strategy_id": "S-OTHER"},
+            {"symbol": "BTCUSDT"},
+            {"position_side": "LONG"},
+            {"approved_order_quantity": "2.000000000000000000"},
+            {"recovery_required": True},
+        ],
+    )
+    def test_enforce_rejects_contradictory_spot_entry_envelope(self, overrides):
+        self.exec_client._capital_reservation_mode = "enforce"
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(),
+            None,
+            {"accounting": self._spot_entry_accounting(**overrides)},
+        )
+
+        assert error is not None
+
+    def test_enforce_spot_exit_requires_classification_and_cached_native_quantity(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        entry = self._spot_market_order(quantity="2")
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_BINANCE.id}-BOTH"),
+        )
+        self.cache.add_position(Position(ETHUSDT_BINANCE, fill), OmsType.NETTING)
+        exit_order = self._spot_market_order(side=OrderSide.SELL, quantity="1")
+
+        proven = self.exec_client._validate_capital_reservation_order(
+            exit_order,
+            None,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+        spoofed_side = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(side=OrderSide.BUY, quantity="1"),
+            None,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+        oversized = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(side=OrderSide.SELL, quantity="3"),
+            None,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        assert proven is None
+        assert spoofed_side is not None
+        assert oversized is not None
 
     @staticmethod
     def _spot_account_info(*balances: tuple[str, str, str]) -> BinanceSpotAccountInfo:

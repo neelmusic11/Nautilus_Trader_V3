@@ -473,3 +473,103 @@ class TestBinanceFuturesMarginTypeEnforcement:
 
         set_mock.assert_not_awaited()  # flag OFF → zero behaviour change
         base.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_observe_preserves_legacy_first_touch_margin_mutation(self, mocker):
+        base = mocker.patch.object(
+            BinanceCommonExecutionClient,
+            "_submit_order",
+            new_callable=AsyncMock,
+        )
+        self.exec_client._capital_reservation_mode = "observe"
+        set_mock = AsyncMock()
+        self.exec_client._futures_http_account.set_margin_type = set_mock
+
+        await self.exec_client._submit_order(self._make_submit())
+
+        set_mock.assert_awaited_once()
+        base.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_enforce_first_touch_mismatch_is_read_only_and_forwards_to_final_fence(
+        self,
+        mocker,
+    ):
+        base = mocker.patch.object(
+            BinanceCommonExecutionClient,
+            "_submit_order",
+            new_callable=AsyncMock,
+        )
+        self.exec_client._capital_reservation_mode = "enforce"
+        set_mock = AsyncMock()
+        self.exec_client._futures_http_account.set_margin_type = set_mock
+
+        await self.exec_client._submit_order(self._make_submit())
+
+        set_mock.assert_not_awaited()
+        base.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_enforce_connect_refresh_caches_signed_config_without_configuration_posts(
+        self,
+        mocker,
+    ):
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._leverages = {"ETHUSDT": 4}
+        self.exec_client._margin_types = {"ETHUSDT": ISOLATED}
+        self.exec_client._default_margin_type = ISOLATED
+        set_leverage = AsyncMock()
+        set_margin_type = AsyncMock()
+        self.exec_client._futures_http_account.set_leverage = set_leverage
+        self.exec_client._futures_http_account.set_margin_type = set_margin_type
+        mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_account_info",
+            return_value=mocker.Mock(
+                canTrade=True,
+                updateTime=0,
+                totalWalletBalance="0",
+                totalMarginBalance="0",
+                totalInitialMargin="0",
+                totalMaintMargin="0",
+                totalUnrealizedProfit="0",
+                totalCrossWalletBalance="0",
+                totalCrossUnPnl="0",
+                availableBalance="0",
+                maxWithdrawAmount="0",
+                parse_to_account_balances=mocker.Mock(return_value=[]),
+                parse_to_margin_balances=mocker.Mock(return_value=[]),
+            ),
+        )
+        mocker.patch.object(self.exec_client, "generate_account_state")
+        mocker.patch.object(self.exec_client, "_await_account_registered", return_value=None)
+        mock_account = mocker.Mock()
+        mock_account.set_leverage = mocker.Mock()
+        mocker.patch.object(self.exec_client, "get_account", return_value=mock_account)
+        mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_symbol_config",
+            return_value=[_symbol_config("ETHUSDT", "CROSSED")],
+        )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cached_instrument_id",
+            return_value=ETHUSDT_PERP_BINANCE.id,
+        )
+
+        await self.exec_client._update_account_state()
+
+        set_leverage.assert_not_awaited()
+        set_margin_type.assert_not_awaited()
+        assert self.exec_client._symbol_leverages == {"ETHUSDT": 10}
+        assert self.exec_client._symbol_margin_types == {"ETHUSDT": "CROSSED"}
+
+    @pytest.mark.asyncio
+    async def test_enforce_direct_configuration_mutation_helper_is_fail_closed(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        set_mock = AsyncMock()
+        self.exec_client._futures_http_account.set_margin_type = set_mock
+
+        await self.exec_client._try_switch_margin_type("ETHUSDT", ISOLATED)
+
+        set_mock.assert_not_awaited()
