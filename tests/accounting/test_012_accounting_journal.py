@@ -2209,7 +2209,10 @@ def test_live_reset_preview_expiry_is_finite_future_and_bounded(accounting_journ
             ("negative-infinity", "'-infinity'::timestamptz"),
             ("over-bound", "clock_timestamp()+interval '15 minutes 1 second'"),
         ):
-            with pytest.raises(Exception, match="15 minutes"):
+            with pytest.raises(
+                Exception,
+                match="reset preview requires finite expiry and allocation authority",
+            ):
                 cur.execute(
                     "SELECT public.create_accounting_reset_preview("
                     f"%s,'payload-{identity}','source-{identity}','operator-a',"

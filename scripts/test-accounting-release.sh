@@ -163,6 +163,7 @@ PHASE4_SETTINGS_TESTS=(
 PHASE4_STRATEGIES_TESTS=(
   tests/test_strategy_accounting_runner.py
   tests/test_strategy_capital_config.py
+  tests/test_strategy_accounting_entry_paths.py
 )
 
 PHASE4_TASK42_TESTS=(
@@ -353,9 +354,11 @@ list_phase4() {
   print_command python3 -m pytest -q \
     tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
   echo "phase4-fixed-capital-reservations (Task 4.2 collected)"
-  printf '  path: %s\n' alembic/versions/016_fixed_capital_reservations.py \
+  printf '  path: %s\n' alembic/versions/015_fix_nui_pnl_misattribution.py \
+    alembic/versions/016_fixed_capital_reservations.py \
     scripts/role-separation-grants.sql nui/manager/accounting_admin.py \
     nui/manager/routers/accounting.py "${PHASE4_TASK42_TESTS[@]}"
+  echo "  revision: 015_fix_nui_pnl_misattribution; down_revision: 014_extend_strategy_accounting"
   echo "  revision: 016_fixed_capital_reservations; down_revision: 015_fix_nui_pnl_misattribution"
   print_command python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
   echo "phase4-later-task-checkpoint (Task 4.3+ checkpoint; not collected)"

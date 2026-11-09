@@ -404,7 +404,7 @@ def test_live_capital_transfer_is_one_zero_sum_batch_and_replays_exactly(
         )
         assert cursor.fetchall() == [("FAILED",)]
         assert result_v2["journal_event_id"] != result["journal_event_id"]
-        refused = _manager_alembic(name, "downgrade 015_fix_strategy_pnl_provenance")
+        refused = _manager_alembic(name, "downgrade 015_fix_nui_pnl_misattribution")
         assert refused.returncode != 0
         assert "refusing downgrade 016" in refused.stdout + refused.stderr
         cursor.execute("SELECT version_num FROM alembic_version")
