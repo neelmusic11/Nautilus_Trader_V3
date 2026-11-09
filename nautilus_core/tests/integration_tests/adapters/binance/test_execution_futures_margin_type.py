@@ -37,6 +37,7 @@ from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionCli
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesMarginType
 from nautilus_trader.adapters.binance.futures.execution import BinanceFuturesExecutionClient
 from nautilus_trader.adapters.binance.futures.providers import BinanceFuturesInstrumentProvider
+from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesAccountInfo
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesSymbolConfig
 from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.http.error import BinanceClientError
@@ -151,6 +152,42 @@ class TestBinanceFuturesMarginTypeEnforcement:
             order=order,
             command_id=UUID4(),
             ts_init=0,
+        )
+
+    def _prepare_signed_config_refresh(self, mocker, symbol_configs):
+        self.exec_client._capital_reservation_mode = "enforce"
+        mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_account_info",
+            return_value=BinanceFuturesAccountInfo(
+                feeTier=0,
+                canTrade=True,
+                canDeposit=True,
+                canWithdraw=True,
+                updateTime=0,
+                assets=[],
+            ),
+        )
+        mocker.patch.object(self.exec_client, "generate_account_state")
+        mocker.patch.object(self.exec_client, "_await_account_registered", return_value=None)
+        mock_account = mocker.Mock()
+        mock_account.set_leverage = mocker.Mock()
+        mocker.patch.object(self.exec_client, "get_account", return_value=mock_account)
+        mocker.patch.object(
+            self.exec_client,
+            "_get_cached_instrument_id",
+            return_value=ETHUSDT_PERP_BINANCE.id,
+        )
+        if isinstance(symbol_configs, Exception):
+            return mocker.patch.object(
+                self.exec_client._futures_http_account,
+                "query_futures_symbol_config",
+                side_effect=symbol_configs,
+            )
+        return mocker.patch.object(
+            self.exec_client._futures_http_account,
+            "query_futures_symbol_config",
+            return_value=symbol_configs,
         )
 
     # -- G0-A connect-time enforcement (C3) ------------------------------------
@@ -518,6 +555,9 @@ class TestBinanceFuturesMarginTypeEnforcement:
         self.exec_client._leverages = {"ETHUSDT": 4}
         self.exec_client._margin_types = {"ETHUSDT": ISOLATED}
         self.exec_client._default_margin_type = ISOLATED
+        self.exec_client._symbol_leverages = {"BTCUSDT": 25}
+        self.exec_client._symbol_margin_types = {"BTCUSDT": "ISOLATED"}
+        self.exec_client._symbol_config_cached_at_ns = 1
         set_leverage = AsyncMock()
         set_margin_type = AsyncMock()
         self.exec_client._futures_http_account.set_leverage = set_leverage
@@ -563,6 +603,48 @@ class TestBinanceFuturesMarginTypeEnforcement:
         set_margin_type.assert_not_awaited()
         assert self.exec_client._symbol_leverages == {"ETHUSDT": 10}
         assert self.exec_client._symbol_margin_types == {"ETHUSDT": "CROSSED"}
+        assert self.exec_client._symbol_config_cached_at_ns not in (None, 1)
+
+    @pytest.mark.asyncio
+    async def test_signed_config_refresh_empty_result_removes_all_cached_symbols(self, mocker):
+        self.exec_client._symbol_leverages = {"ETHUSDT": 4, "BTCUSDT": 25}
+        self.exec_client._symbol_margin_types = {
+            "ETHUSDT": "ISOLATED",
+            "BTCUSDT": "CROSSED",
+        }
+        self.exec_client._symbol_config_cached_at_ns = 1
+        self._prepare_signed_config_refresh(mocker, [])
+
+        await self.exec_client._update_account_state()
+
+        assert self.exec_client._symbol_leverages == {}
+        assert self.exec_client._symbol_margin_types == {}
+        assert self.exec_client._symbol_config_cached_at_ns not in (None, 1)
+
+    def test_account_config_update_invalidates_signed_config_cache(self):
+        self.exec_client._symbol_leverages = {"ETHUSDT": 4}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+
+        self.exec_client._handle_account_config_update(b'{"e":"ACCOUNT_CONFIG_UPDATE"}')
+
+        assert self.exec_client._symbol_leverages == {}
+        assert self.exec_client._symbol_margin_types == {}
+        assert self.exec_client._symbol_config_cached_at_ns is None
+
+    @pytest.mark.asyncio
+    async def test_failed_signed_config_refresh_cannot_retain_fresh_match(self, mocker):
+        self.exec_client._symbol_leverages = {"ETHUSDT": 4}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+        self._prepare_signed_config_refresh(mocker, RuntimeError("signed config unavailable"))
+
+        with pytest.raises(RuntimeError, match="signed config unavailable"):
+            await self.exec_client._update_account_state()
+
+        assert self.exec_client._symbol_leverages == {}
+        assert self.exec_client._symbol_margin_types == {}
+        assert self.exec_client._symbol_config_cached_at_ns is None
 
     @pytest.mark.asyncio
     async def test_enforce_direct_configuration_mutation_helper_is_fail_closed(self):

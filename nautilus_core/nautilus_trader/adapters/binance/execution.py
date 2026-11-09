@@ -1168,28 +1168,68 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         position_side: BinanceFuturesPositionSide | None,
         params: dict[str, object] | None,
     ) -> bool:
-        del position_side
-        if order.is_reduce_only:
+        if self._is_venue_enforced_capital_reduction(order, position_side):
             return True
+        reduction_group = self._capital_reduction_group(order, position_side, params)
+        return (
+            reduction_group is not None
+            and Decimal(str(order.quantity)) <= reduction_group[1]
+        )
+
+    def _is_venue_enforced_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+    ) -> bool:
+        del order, position_side
+        return False
+
+    def _capital_reduction_group(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[tuple[str, str, PositionSide], Decimal] | None:
+        del position_side
         if not self._binance_account_type.is_spot_or_margin:
-            return False
+            return None
         accounting = params.get("accounting") if isinstance(params, dict) else None
         if not isinstance(accounting, dict) or accounting.get("classification") != "EXIT_REDUCE":
-            return False
+            return None
 
         if order.side == OrderSide.SELL:
             native_side = PositionSide.LONG
         elif order.side == OrderSide.BUY:
             native_side = PositionSide.SHORT
         else:  # pragma: no cover - OrderSide is exhaustive at this boundary
-            return False
+            return None
         positions = self._cache.positions_open(
             instrument_id=order.instrument_id,
             strategy_id=order.strategy_id,
             side=native_side,
         )
         open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
-        return Decimal(str(order.quantity)) <= open_quantity
+        key = (str(order.strategy_id), str(order.instrument_id), native_side)
+        return key, open_quantity
+
+    def _all_proven_capital_reductions(
+        self,
+        orders: list[Order],
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        group_totals: dict[tuple[str, str, PositionSide], Decimal] = {}
+        group_available: dict[tuple[str, str, PositionSide], Decimal] = {}
+        for order in orders:
+            if self._is_venue_enforced_capital_reduction(order, position_side):
+                continue
+            reduction_group = self._capital_reduction_group(order, position_side, params)
+            if reduction_group is None:
+                return False
+            key, available = reduction_group
+            group_totals[key] = group_totals.get(key, Decimal(0)) + Decimal(str(order.quantity))
+            group_available.setdefault(key, available)
+        return all(group_totals[key] <= available for key, available in group_available.items())
 
     def _validate_order_pre_submit(self, order: Order) -> str | None:  # noqa: C901 (too complex)
         # Check order type and time-in-force validity
@@ -1354,9 +1394,10 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             exec_spawn_id=None,
         )
 
-        if self._capital_reservation_mode == "enforce" and not all(
-            self._is_proven_capital_reduction(order, position_side, command.params)
-            for order in command.order_list.orders
+        if self._capital_reservation_mode == "enforce" and not self._all_proven_capital_reductions(
+            command.order_list.orders,
+            position_side,
+            command.params,
         ):
             for order in command.order_list.orders:
                 self._deny_order_pre_submit(

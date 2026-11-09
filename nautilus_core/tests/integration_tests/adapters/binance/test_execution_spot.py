@@ -39,6 +39,7 @@ from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.execution.messages import CancelAllOrders
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
+from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.model.currencies import USDC
 from nautilus_trader.model.currencies import USDT
 from nautilus_trader.model.enums import OmsType
@@ -46,6 +47,7 @@ from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.identifiers import OrderListId
 from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import Symbol
 from nautilus_trader.model.identifiers import Venue
@@ -53,6 +55,7 @@ from nautilus_trader.model.instruments import CurrencyPair
 from nautilus_trader.model.objects import Money
 from nautilus_trader.model.objects import Price
 from nautilus_trader.model.objects import Quantity
+from nautilus_trader.model.orders import OrderList
 from nautilus_trader.model.position import Position
 from nautilus_trader.portfolio.portfolio import Portfolio
 from nautilus_trader.risk.engine import RiskEngine
@@ -177,11 +180,12 @@ class TestBinanceSpotExecutionClient:
         accounting.update(overrides)
         return accounting
 
-    def _spot_market_order(self, side=OrderSide.BUY, quantity="1"):
+    def _spot_market_order(self, side=OrderSide.BUY, quantity="1", *, reduce_only=False):
         return self.strategy.order_factory.market(
             instrument_id=ETHUSDT_BINANCE.id,
             order_side=side,
             quantity=Quantity.from_str(quantity),
+            reduce_only=reduce_only,
         )
 
     def test_enforce_accepts_exact_spot_entry_envelope(self):
@@ -262,6 +266,82 @@ class TestBinanceSpotExecutionClient:
         assert proven is None
         assert spoofed_side is not None
         assert oversized is not None
+
+    @pytest.mark.parametrize("side", [OrderSide.BUY, OrderSide.SELL])
+    def test_enforce_spot_reduce_only_without_native_inventory_is_denied(self, side):
+        self.exec_client._capital_reservation_mode = "enforce"
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(side=side, reduce_only=True),
+            None,
+            None,
+        )
+
+        assert error is not None
+
+    def test_enforce_spot_reduce_only_accepts_canonical_native_inventory_proof(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        entry = self._spot_market_order(quantity="2")
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_BINANCE.id}-BOTH"),
+        )
+        self.cache.add_position(Position(ETHUSDT_BINANCE, fill), OmsType.NETTING)
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(
+                side=OrderSide.SELL,
+                quantity="1",
+                reduce_only=True,
+            ),
+            None,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        assert error is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("quantity", "expected_routes"), [("0.75", 0), ("0.5", 2)])
+    async def test_enforce_spot_exit_list_is_bounded_by_grouped_native_quantity(
+        self,
+        mocker,
+        quantity,
+        expected_routes,
+    ):
+        self.exec_client._capital_reservation_mode = "enforce"
+        entry = self._spot_market_order(quantity="1")
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_BINANCE.id}-BOTH"),
+        )
+        self.cache.add_position(Position(ETHUSDT_BINANCE, fill), OmsType.NETTING)
+        orders = [
+            self._spot_market_order(side=OrderSide.SELL, quantity=quantity) for _ in range(2)
+        ]
+        order_list = OrderList(OrderListId(f"OL-TASK43-SPOT-{quantity}"), orders)
+        for order in orders:
+            self.cache.add_order(order, None)
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=order_list,
+            position_id=None,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        await self.exec_client._submit_order_list(command)
+
+        assert final_order_method.await_count == expected_routes
+        assert denied.call_count == (0 if expected_routes else 2)
 
     @staticmethod
     def _spot_account_info(*balances: tuple[str, str, str]) -> BinanceSpotAccountInfo:

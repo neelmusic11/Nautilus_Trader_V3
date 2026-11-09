@@ -479,15 +479,25 @@ class TestBinanceFuturesExecutionClient:
         assert final_order_method.await_args.args[0] is order
         assert order.quantity == original_quantity
 
-    def _add_cached_long_position(self, quantity="2"):
-        entry = self._entry_order(quantity=quantity)
+    def _add_cached_long_position(
+        self,
+        quantity="2",
+        instrument=ETHUSDT_PERP_BINANCE,
+        strategy=None,
+    ):
+        strategy = strategy or self.strategy
+        entry = strategy.order_factory.market(
+            instrument_id=instrument.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_str(quantity),
+        )
         fill = TestEventStubs.order_filled(
             entry,
-            instrument=ETHUSDT_PERP_BINANCE,
-            strategy_id=self.strategy.id,
-            position_id=PositionId(f"{ETHUSDT_PERP_BINANCE.id}-LONG"),
+            instrument=instrument,
+            strategy_id=strategy.id,
+            position_id=PositionId(f"{instrument.id}-LONG"),
         )
-        self.cache.add_position(Position(ETHUSDT_PERP_BINANCE, fill), OmsType.HEDGING)
+        self.cache.add_position(Position(instrument, fill), OmsType.HEDGING)
 
     def test_enforce_allows_safety_tagged_hedge_exit_only_with_cached_native_proof(self):
         self._prime_enforce_symbol_config()
@@ -530,8 +540,49 @@ class TestBinanceFuturesExecutionClient:
 
         assert error is not None
 
-    def test_enforce_allows_reduce_only_exit_without_accounting_evidence(self):
+    @pytest.mark.parametrize(
+        ("dual_side", "use_reduce_only", "position_side", "side", "position_quantity", "quantity"),
+        [
+            (True, False, BinanceFuturesPositionSide.LONG, OrderSide.SELL, None, "1"),
+            (True, False, BinanceFuturesPositionSide.LONG, OrderSide.BUY, "2", "1"),
+            (True, False, BinanceFuturesPositionSide.LONG, OrderSide.SELL, "1", "2"),
+            (False, False, BinanceFuturesPositionSide.BOTH, OrderSide.SELL, None, "1"),
+        ],
+    )
+    def test_enforce_reduce_only_without_venue_or_native_proof_is_denied(
+        self,
+        dual_side,
+        use_reduce_only,
+        position_side,
+        side,
+        position_quantity,
+        quantity,
+    ):
         self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = dual_side
+        self.exec_client._use_reduce_only = use_reduce_only
+        if position_quantity is not None:
+            self._add_cached_long_position(position_quantity)
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=side,
+            quantity=Quantity.from_str(quantity),
+            reduce_only=True,
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            order,
+            position_side,
+            None,
+        )
+
+        assert error is not None
+
+    def test_enforce_hedge_reduce_only_requires_and_accepts_canonical_native_proof(self):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        self._add_cached_long_position(quantity="2")
         order = self.strategy.order_factory.market(
             instrument_id=ETHUSDT_PERP_BINANCE.id,
             order_side=OrderSide.SELL,
@@ -541,11 +592,42 @@ class TestBinanceFuturesExecutionClient:
 
         error = self.exec_client._validate_capital_reservation_order(
             order,
-            BinanceFuturesPositionSide.BOTH,
-            None,
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": {"classification": "EXIT_REDUCE"}},
         )
 
         assert error is None
+
+    @pytest.mark.asyncio
+    async def test_enforce_one_way_reduce_only_routes_with_venue_flag_true(self, mocker):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = False
+        self.exec_client._use_reduce_only = True
+        new_order = mocker.patch.object(
+            self.exec_client._http_account,
+            "new_order",
+            new_callable=AsyncMock,
+        )
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("1"),
+            reduce_only=True,
+        )
+        self.cache.add_order(order, None)
+        command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=None,
+            order=order,
+            command_id=UUID4(),
+            ts_init=0,
+        )
+
+        await self.exec_client._submit_order(command)
+
+        new_order.assert_awaited_once()
+        assert new_order.await_args.kwargs["reduce_only"] == "True"
 
     @pytest.mark.asyncio
     async def test_enforce_mixed_order_list_is_denied_before_any_leg_routes(self, mocker):
@@ -602,6 +684,91 @@ class TestBinanceFuturesExecutionClient:
             strategy_id=self.strategy.id,
             order_list=order_list,
             position_id=None,
+            command_id=UUID4(),
+            ts_init=0,
+        )
+
+        await self.exec_client._submit_order_list(command)
+
+        assert final_order_method.await_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("quantity", "expected_routes"), [("0.75", 0), ("0.5", 2)])
+    async def test_enforce_hedge_exit_list_is_bounded_by_grouped_native_quantity(
+        self,
+        mocker,
+        quantity,
+        expected_routes,
+    ):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        self._add_cached_long_position(quantity="1")
+        orders = [
+            self.strategy.order_factory.market(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str(quantity),
+                tags=["safety"],
+            )
+            for _ in range(2)
+        ]
+        order_list = OrderList(OrderListId(f"OL-TASK43-HEDGE-{quantity}"), orders)
+        for order in orders:
+            self.cache.add_order(order, None)
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
+        denied = mocker.patch.object(self.exec_client, "generate_order_denied")
+        command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=order_list,
+            position_id=TestIdStubs.position_id_long(),
+            command_id=UUID4(),
+            ts_init=0,
+        )
+
+        await self.exec_client._submit_order_list(command)
+
+        assert final_order_method.await_count == expected_routes
+        assert denied.call_count == (0 if expected_routes else 2)
+
+    @pytest.mark.asyncio
+    async def test_enforce_exit_list_keeps_strategy_groups_independent(self, mocker):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        other_strategy = Strategy(
+            config=StrategyConfig(strategy_id="other", order_id_tag="other"),
+        )
+        other_strategy.register(
+            trader_id=self.trader_id,
+            portfolio=self.portfolio,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=self.clock,
+        )
+        self._add_cached_long_position(quantity="1", strategy=self.strategy)
+        self._add_cached_long_position(quantity="1", strategy=other_strategy)
+        orders = [
+            strategy.order_factory.market(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str("0.75"),
+                tags=["safety"],
+            )
+            for strategy in (self.strategy, other_strategy)
+        ]
+        order_list = OrderList(OrderListId("OL-TASK43-DISTINCT-GROUPS"), orders)
+        for order in orders:
+            self.cache.add_order(order, None)
+        final_order_method = AsyncMock()
+        self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
+        command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=order_list,
+            position_id=TestIdStubs.position_id_long(),
             command_id=UUID4(),
             ts_init=0,
         )

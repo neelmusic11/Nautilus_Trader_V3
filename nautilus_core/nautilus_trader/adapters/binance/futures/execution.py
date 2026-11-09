@@ -286,10 +286,18 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # Initialize leverage for all symbols using symbolConfig endpoint
         # This ensures leverage is set correctly even for symbols without active positions
         account: MarginAccount = self.get_account()
+        self._invalidate_symbol_config_cache()
         symbol_configs = await self._futures_http_account.query_futures_symbol_config()
+        refreshed_margin_types = {
+            config.symbol: config.marginType.upper() for config in symbol_configs
+        }
+        refreshed_leverages = {config.symbol: config.leverage for config in symbol_configs}
+        self._symbol_margin_types, self._symbol_leverages = (
+            refreshed_margin_types,
+            refreshed_leverages,
+        )
+        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
         for config in symbol_configs:
-            self._symbol_margin_types[config.symbol] = config.marginType.upper()
-            self._symbol_leverages[config.symbol] = config.leverage
             if config.leverage < 1:
                 # A freshly reset Binance demo account reports zero for symbols
                 # which do not yet have venue leverage configured. Zero is not a
@@ -303,7 +311,6 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             except KeyError:
                 # Symbol not loaded in instrument provider, skip
                 continue
-        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
 
         # Enforce the account-wide default margin type (G0-A). `symbolConfig` returns
         # ONLY account-configured symbols, so this covers the currently-known universe;
@@ -458,19 +465,29 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # (cached so it never repeats). `_try_switch_margin_type` never raises here.
         await self._try_switch_margin_type(symbol, desired, cache_unable_on_error=True)
 
-    def _is_proven_capital_reduction(
+    def _is_venue_enforced_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+    ) -> bool:
+        return (
+            not self._is_dual_side_position
+            and position_side == BinanceFuturesPositionSide.BOTH
+            and self._use_reduce_only
+            and self._determine_reduce_only_str(order) == "True"
+        )
+
+    def _capital_reduction_group(
         self,
         order: Order,
         position_side: BinanceFuturesPositionSide | None,
         params: dict[str, object] | None,
-    ) -> bool:
-        if order.is_reduce_only:
-            return True
+    ) -> tuple[tuple[str, str, PositionSide], Decimal] | None:
         if position_side not in (
             BinanceFuturesPositionSide.LONG,
             BinanceFuturesPositionSide.SHORT,
         ):
-            return False
+            return None
 
         accounting = params.get("accounting") if isinstance(params, dict) else None
         classified_exit = (
@@ -479,7 +496,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         )
         safety_exit = isinstance(order.tags, list) and "safety" in order.tags
         if not classified_exit and not safety_exit:
-            return False
+            return None
 
         if position_side == BinanceFuturesPositionSide.LONG:
             native_side = PositionSide.LONG
@@ -488,7 +505,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             native_side = PositionSide.SHORT
             reducing_order_side = OrderSide.BUY
         if order.side != reducing_order_side:
-            return False
+            return None
 
         positions = self._cache.positions_open(
             instrument_id=order.instrument_id,
@@ -496,7 +513,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             side=native_side,
         )
         open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
-        return Decimal(str(order.quantity)) <= open_quantity
+        key = (str(order.strategy_id), str(order.instrument_id), native_side)
+        return key, open_quantity
 
     def _validate_capital_entry_identity(
         self,
@@ -1119,7 +1137,12 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         self._log.warning("MARGIN CALL received")  # Implement
 
     def _handle_account_config_update(self, raw: bytes) -> None:
+        self._invalidate_symbol_config_cache()
         self._log.info("Account config updated", LogColor.BLUE)  # Implement
+
+    def _invalidate_symbol_config_cache(self) -> None:
+        self._symbol_margin_types, self._symbol_leverages = {}, {}
+        self._symbol_config_cached_at_ns = None
 
     def _handle_listen_key_expired(self, raw: bytes) -> None:
         self._log.warning("Listen key expired")
