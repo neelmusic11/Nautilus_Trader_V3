@@ -80,6 +80,7 @@ class CapitalReservationPreparation:
     approved_reservation_requirement: Optional[Decimal] = None
     reservation_id: Optional[str] = None
     claim_id: Optional[str] = None
+    native_side: Optional[str] = None
 
 
 _RESERVATION_JSONB_FUNCTION_ARITIES = {
@@ -668,7 +669,17 @@ class NautilusUIClient:
             return None
 
     @staticmethod
+    def _normalize_native_side(side: str) -> str:
+        if not isinstance(side, str):
+            raise TypeError("native side must be a string")
+        normalized = side.strip().upper()
+        if normalized not in {"BUY", "SELL"}:
+            raise ValueError("native side must normalize to BUY or SELL")
+        return normalized
+
+    @classmethod
     def _reservation_identity(
+        cls,
         *,
         pool: str,
         strategy_id: str,
@@ -685,16 +696,21 @@ class NautilusUIClient:
             str(instrument_id).strip(),
             str(position_side).strip().upper(),
             str(order_class).strip().upper(),
-            str(side).strip().upper(),
+            cls._normalize_native_side(side),
         )
 
     @classmethod
-    def _validate_reservation_observation(cls, decision: dict[str, Any]) -> None:
+    def _validate_reservation_observation(
+        cls,
+        decision: dict[str, Any],
+        expected_native_side: str,
+    ) -> None:
         comparison_fields = (
             "eligible",
             "block_reason",
             "approved_order_quantity",
             "approved_reservation_requirement",
+            "native_side",
             "capital_policy_hash",
             "epoch_id",
         )
@@ -712,6 +728,48 @@ class NautilusUIClient:
                 raise RuntimeError("eligible reservation evaluation contains a block reason")
         elif not isinstance(block_reason, str) or not block_reason.strip():
             raise RuntimeError("ineligible reservation evaluation omitted its block reason")
+        native_side = decision["native_side"]
+        if native_side is None:
+            if block_reason == "active epoch missing":
+                authority_fields = (
+                    "approved_order_quantity",
+                    "approved_reservation_requirement",
+                    "capital_policy_hash",
+                    "epoch_id",
+                )
+                if eligible or any(decision[field] is not None for field in authority_fields):
+                    raise RuntimeError(
+                        "active-epoch denial returned partial reservation authority"
+                    )
+            elif (
+                block_reason
+                == "immutable ENTRY_INTENT identity is missing or contradictory"
+            ):
+                authority_fields = (
+                    "approved_order_quantity",
+                    "approved_reservation_requirement",
+                    "capital_policy_hash",
+                )
+                if (
+                    eligible
+                    or any(decision[field] is not None for field in authority_fields)
+                    or decision["epoch_id"] is None
+                ):
+                    raise RuntimeError(
+                        "immutable-intent denial returned partial reservation authority"
+                    )
+            else:
+                raise RuntimeError(
+                    "reservation evaluation omitted authoritative native side"
+                )
+        elif (
+            not isinstance(native_side, str)
+            or native_side not in {"BUY", "SELL"}
+            or native_side != expected_native_side
+        ):
+            raise RuntimeError(
+                "reservation evaluation returned cross-identity native side"
+            )
         for field_name in (
             "approved_order_quantity",
             "approved_reservation_requirement",
@@ -742,12 +800,22 @@ class NautilusUIClient:
         cls,
         decision: dict[str, Any],
         desired_quantity: Decimal,
+        expected_native_side: str,
     ) -> None:
         if decision.get("eligible") is not True:
             reason = decision.get("block_reason") or "capital reservation was denied"
             raise CapitalReservationDenied(str(reason))
         if decision.get("block_reason") is not None:
             raise CapitalReservationDenied("eligible reservation contains a block reason")
+        native_side = decision.get("native_side")
+        if (
+            not isinstance(native_side, str)
+            or native_side not in {"BUY", "SELL"}
+            or native_side != expected_native_side
+        ):
+            raise CapitalReservationDenied(
+                "eligible reservation returned cross-identity native side"
+            )
         approved_quantity = decision.get("approved_order_quantity")
         approved_requirement = decision.get("approved_reservation_requirement")
         try:
@@ -812,9 +880,10 @@ class NautilusUIClient:
                 order_class=order_class,
                 side=side,
             )
+            expected_native_side = params[-1]
 
             def validate(decision: dict[str, Any]) -> None:
-                self._validate_reservation_observation(decision)
+                self._validate_reservation_observation(decision, expected_native_side)
                 if (
                     decision["eligible"] is True
                     and decision["approved_order_quantity"] != normalized_quantity
@@ -862,18 +931,26 @@ class NautilusUIClient:
             positive=True,
         )
         expiry = self._require_aware_datetime("expires_at", expires_at)
-        params = self._reservation_identity(
-            pool=pool,
-            strategy_id=self.strategy_id,
-            request_id=request_id,
-            instrument_id=instrument_id,
-            position_side=position_side,
-            order_class=order_class,
-            side=side,
-        ) + (expiry,)
+        try:
+            params = self._reservation_identity(
+                pool=pool,
+                strategy_id=self.strategy_id,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+            ) + (expiry,)
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+        expected_native_side = params[-2]
 
         def validate(decision: dict[str, Any]) -> None:
-            self._validate_reservation_authorization(decision, normalized_quantity)
+            self._validate_reservation_authorization(
+                decision,
+                normalized_quantity,
+                expected_native_side,
+            )
 
         try:
             return self._call_reservation_jsonb_function(
@@ -933,6 +1010,9 @@ class NautilusUIClient:
                 mode="observe",
                 submitted_quantity=desired_quantity,
                 observation=observation,
+                native_side=(
+                    observation.get("native_side") if observation is not None else None
+                ),
             )
         authorization = self.reserve_strategy_capital(
             pool=pool,
@@ -955,6 +1035,7 @@ class NautilusUIClient:
             ],
             reservation_id=authorization["reservation_id"],
             claim_id=authorization["claim_id"],
+            native_side=authorization["native_side"],
         )
 
     def _enforce_lifecycle_call(

@@ -95,6 +95,7 @@ def _eligible_decision(**overrides) -> dict:
         "approved_order_quantity": Decimal("0.001234567890123456"),
         "approved_reservation_requirement": Decimal("4.234567890123456789"),
         "reservation_asset": "USDT",
+        "native_side": "BUY",
         "capital_policy_hash": "a" * 64,
         "epoch_id": "00000000-0000-0000-0000-000000000001",
         "reservation_id": "00000000-0000-0000-0000-000000000002",
@@ -488,6 +489,7 @@ def test_prepare_reservation_off_returns_before_identity_or_decimal_access(monke
     kwargs.update(
         pool=_ExplodesOnString(),
         request_id=_ExplodesOnString(),
+        side=_ExplodesOnString(),
         desired_quantity=desired_quantity,
         expires_at=_ExplodesOnString(),
     )
@@ -501,6 +503,7 @@ def test_prepare_reservation_off_returns_before_identity_or_decimal_access(monke
     assert prepared.approved_reservation_requirement is None
     assert prepared.reservation_id is None
     assert prepared.claim_id is None
+    assert prepared.native_side is None
 
 
 def test_prepare_reservation_observe_evaluates_once_and_returns_original_quantity(monkeypatch):
@@ -521,6 +524,8 @@ def test_prepare_reservation_observe_evaluates_once_and_returns_original_quantit
     assert prepared.claim_id is None
     assert prepared.observation is not None
     assert prepared.observation["eligible"] is True
+    assert prepared.observation["native_side"] == "BUY"
+    assert prepared.native_side == "BUY"
     assert prepared.observation["approved_order_quantity"] == desired_quantity
     assert isinstance(prepared.observation["approved_order_quantity"], Decimal)
     assert prepared.observation["approved_reservation_requirement"] == Decimal(
@@ -570,22 +575,37 @@ def test_prepare_reservation_observe_preserves_ineligible_diagnostic_without_aut
     assert prepared.submitted_quantity is kwargs["desired_quantity"]
     assert prepared.observation["eligible"] is False
     assert prepared.observation["block_reason"] == "fixed capital headroom unproven"
+    assert prepared.observation["native_side"] == "BUY"
+    assert prepared.native_side == "BUY"
     assert prepared.authorization is None
     assert connection.commits == 0
     assert connection.rollbacks == 1
 
 
-def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_fields(
+@pytest.mark.parametrize(
+    ("block_reason", "epoch_id"),
+    [
+        ("active epoch missing", None),
+        (
+            "immutable ENTRY_INTENT identity is missing or contradictory",
+            "00000000-0000-0000-0000-000000000001",
+        ),
+    ],
+)
+def test_prepare_reservation_observe_preserves_early_ineligible_null_authority_fields(
     monkeypatch,
+    block_reason,
+    epoch_id,
 ):
     client = NautilusUIClient("S3", "S3")
     decision = _eligible_decision(
         eligible=False,
-        block_reason="active epoch missing",
+        block_reason=block_reason,
         approved_order_quantity=None,
         approved_reservation_requirement=None,
         capital_policy_hash=None,
-        epoch_id=None,
+        epoch_id=epoch_id,
+        native_side=None,
         reservation_id=None,
         claim_id=None,
         state=None,
@@ -598,11 +618,13 @@ def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_
 
     assert prepared.observation is not None
     assert prepared.observation["eligible"] is False
-    assert prepared.observation["block_reason"] == "active epoch missing"
+    assert prepared.observation["block_reason"] == block_reason
     assert prepared.observation["approved_order_quantity"] is None
     assert prepared.observation["approved_reservation_requirement"] is None
     assert prepared.observation["capital_policy_hash"] is None
-    assert prepared.observation["epoch_id"] is None
+    assert prepared.observation["epoch_id"] == epoch_id
+    assert prepared.observation["native_side"] is None
+    assert prepared.native_side is None
     assert connection.commits == 0
     assert connection.rollbacks == 1
 
@@ -615,6 +637,35 @@ def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_
             for key, value in _eligible_decision().items()
             if key != "approved_reservation_requirement"
         },
+        {key: value for key, value in _eligible_decision().items() if key != "native_side"},
+        _eligible_decision(native_side=None),
+        _eligible_decision(native_side="SELL"),
+        _eligible_decision(native_side=" BUY"),
+        _eligible_decision(
+            eligible=False,
+            block_reason="active epoch missing",
+            native_side=None,
+            reservation_id=None,
+            claim_id=None,
+            state=None,
+        ),
+        _eligible_decision(
+            eligible=False,
+            block_reason="immutable ENTRY_INTENT identity is missing or contradictory",
+            native_side=None,
+            epoch_id=None,
+            reservation_id=None,
+            claim_id=None,
+            state=None,
+        ),
+        _eligible_decision(
+            eligible=False,
+            block_reason="immutable ENTRY_INTENT identity is missing or contradictory",
+            native_side=None,
+            reservation_id=None,
+            claim_id=None,
+            state=None,
+        ),
         _eligible_decision(block_reason="unexpected denial"),
         _eligible_decision(approved_order_quantity=None),
         _eligible_decision(capital_policy_hash=None),
@@ -636,6 +687,22 @@ def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_
             approved_reservation_requirement=None,
             capital_policy_hash=None,
             epoch_id="00000000-0000-0000-0000-000000000001",
+        ),
+        _eligible_decision(
+            eligible=False,
+            block_reason="fixed capital headroom unproven",
+            native_side="SELL",
+            reservation_id=None,
+            claim_id=None,
+            state=None,
+        ),
+        _eligible_decision(
+            eligible=False,
+            block_reason="fixed capital headroom unproven",
+            native_side="BUY ",
+            reservation_id=None,
+            claim_id=None,
+            state=None,
         ),
     ],
 )
@@ -726,9 +793,11 @@ def test_prepare_reservation_enforce_returns_only_exact_durable_authorization(mo
     assert prepared.approved_reservation_requirement == Decimal("4.234567890123456789")
     assert prepared.reservation_id == "00000000-0000-0000-0000-000000000002"
     assert prepared.claim_id == "00000000-0000-0000-0000-000000000003"
+    assert prepared.native_side == "BUY"
     assert prepared.observation is None
     assert prepared.authorization is not None
     assert prepared.authorization["state"] == "HELD"
+    assert prepared.authorization["native_side"] == "BUY"
     sql, params = connection.calls[0]
     assert "public.reserve_strategy_capital" in sql
     assert params == (
@@ -757,6 +826,8 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
 
     assert prepared.authorization["replayed"] is True
     assert prepared.authorization["state"] == "HELD"
+    assert prepared.authorization["native_side"] == "BUY"
+    assert prepared.native_side == "BUY"
     assert prepared.approved_reservation_requirement == Decimal("4.234567890123456789")
     assert connection.commits == 1
     assert connection.rollbacks == 0
@@ -775,6 +846,10 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
         _eligible_decision(claim_id="claim-1 "),
         _eligible_decision(epoch_id=" epoch-1"),
         _eligible_decision(capital_policy_hash=("a" * 64) + " "),
+        {key: value for key, value in _eligible_decision().items() if key != "native_side"},
+        _eligible_decision(native_side=None),
+        _eligible_decision(native_side="SELL"),
+        _eligible_decision(native_side="BUY "),
     ],
 )
 def test_prepare_reservation_enforce_rejects_denied_partial_or_malformed_decisions(
@@ -791,6 +866,49 @@ def test_prepare_reservation_enforce_rejects_denied_partial_or_malformed_decisio
 
     assert connection.commits == 0
     assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize("mode", ["observe", "enforce"])
+def test_prepare_reservation_normalizes_requested_native_side_before_comparison(
+    monkeypatch,
+    mode,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(_eligible_decision())])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: mode)
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    kwargs = _reservation_kwargs()
+    kwargs["side"] = " buy "
+
+    prepared = client.prepare_strategy_capital_reservation(**kwargs)
+
+    assert prepared.native_side == "BUY"
+    assert connection.calls[0][1][6] == "BUY"
+
+
+@pytest.mark.parametrize("mode", ["observe", "enforce"])
+def test_prepare_reservation_rejects_invalid_requested_native_side_before_database(
+    monkeypatch,
+    mode,
+):
+    client = NautilusUIClient("S3", "S3")
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: mode)
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("invalid side touched PostgreSQL")),
+    )
+    kwargs = _reservation_kwargs()
+    kwargs["side"] = "CLOSE"
+
+    if mode == "observe":
+        prepared = client.prepare_strategy_capital_reservation(**kwargs)
+        assert prepared.submitted_quantity is kwargs["desired_quantity"]
+        assert prepared.observation is None
+        assert prepared.native_side is None
+    else:
+        with pytest.raises(RuntimeError, match="native side"):
+            client.prepare_strategy_capital_reservation(**kwargs)
 
 
 def test_prepare_reservation_enforce_rejects_float_before_database_access(monkeypatch):
