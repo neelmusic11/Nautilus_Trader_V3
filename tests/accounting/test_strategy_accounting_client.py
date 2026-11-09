@@ -104,6 +104,50 @@ def _eligible_decision(**overrides) -> dict:
     return decision
 
 
+def _bootstrap_row(**overrides) -> dict:
+    row = {
+        "claim_id": "claim-1",
+        "reservation_id": "reservation-1",
+        "pool_key": "binance_usdtm_futures",
+        "epoch_id": "epoch-1",
+        "strategy_id": "S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "position_side": "LONG",
+        "venue_position_id": None,
+        "request_id": "req-1",
+        "claim_lifecycle_state": "ACTIVE",
+        "reservation_state": "SUBMITTED",
+        "client_order_id": "client-1",
+        "venue_order_id": "venue-1",
+        "held_quantity": Decimal("3.250000000000000000"),
+        "committed_quantity": Decimal("1.000000000000000000"),
+        "lease_id": None,
+        "lease_fencing_generation": None,
+        "lease_state": None,
+        "lease_expires_at": None,
+    }
+    row.update(overrides)
+    return row
+
+
+def _mutation_kwargs(**overrides) -> dict:
+    kwargs = {
+        "lease_id": "lease-1",
+        "lease_generation": 2,
+        "owner_instance_id": "runner-S3-1",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "mutation_plan": {
+            "steps": [
+                {"kind": "MARGIN_TYPE", "value": "ISOLATED"},
+                {"kind": "LEVERAGE", "value": "3.000000000000000000"},
+            ]
+        },
+        "step_index": 1,
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
 def _intent_kwargs() -> dict:
     return {
         "request_id": "req-001",
@@ -639,6 +683,31 @@ def test_prepare_reservation_observe_database_failure_is_fail_open_and_rolls_bac
     assert "observe reservation evaluation unavailable" in caplog.text.lower()
 
 
+def test_prepare_reservation_observe_rejects_cross_quantity_eligible_decision(
+    monkeypatch,
+    caplog,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(
+        rows=[
+            _jsonb_row(
+                _eligible_decision(approved_order_quantity=Decimal("0.002000000000000000"))
+            )
+        ]
+    )
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "observe")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    kwargs = _reservation_kwargs()
+
+    prepared = client.prepare_strategy_capital_reservation(**kwargs)
+
+    assert prepared.submitted_quantity is kwargs["desired_quantity"]
+    assert prepared.observation is None
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+    assert "observe reservation evaluation unavailable" in caplog.text.lower()
+
+
 def test_prepare_reservation_enforce_returns_only_exact_durable_authorization(monkeypatch):
     client = NautilusUIClient("S3", "S3")
     connection = _Connection(rows=[_jsonb_row(_eligible_decision())])
@@ -874,6 +943,172 @@ def test_mutating_lifecycle_methods_commit_exact_jsonb_result_once(
             assert isinstance(result[key], Decimal)
 
 
+@pytest.mark.parametrize(
+    ("method_name", "args", "payload"),
+    [
+        (
+            "activate_strategy_instrument_claim",
+            ("reservation-1", "client-1"),
+            {
+                "reservation_id": "reservation-other",
+                "state": "SUBMITTING",
+                "claim_id": "claim-1",
+                "claim_state": "ACTIVE",
+                "replayed": False,
+            },
+        ),
+        (
+            "mark_strategy_reservation_submitting",
+            ("reservation-1", "client-1"),
+            {
+                "reservation_id": "reservation-other",
+                "state": "SUBMITTING",
+                "claim_id": "claim-1",
+                "claim_state": "ACTIVE",
+                "replayed": False,
+            },
+        ),
+        (
+            "mark_strategy_reservation_submitted",
+            ("reservation-1", "client-1", "venue-1"),
+            {
+                "reservation_id": "reservation-other",
+                "state": "SUBMITTED",
+                "replayed": False,
+            },
+        ),
+        (
+            "consume_strategy_reservation",
+            (
+                "reservation-1",
+                "venue-1",
+                "fill-1",
+                Decimal("1.000000000000000000"),
+                datetime(2026, 11, 9, 8, 6, tzinfo=timezone.utc),
+            ),
+            {
+                "reservation_id": "reservation-other",
+                "state": "PARTIALLY_FILLED",
+                "held_quantity": Decimal("3.250000000000000000"),
+                "committed_quantity": Decimal("1.000000000000000000"),
+                "replayed": False,
+            },
+        ),
+        (
+            "amend_strategy_reservation",
+            (
+                "reservation-1",
+                Decimal("3.250000000000000000"),
+                Decimal("2.500000000000000000"),
+                datetime(2026, 11, 9, 8, 7, tzinfo=timezone.utc),
+            ),
+            {
+                "reservation_id": "reservation-other",
+                "state": "PARTIALLY_FILLED",
+                "held_quantity": Decimal("2.500000000000000000"),
+                "committed_quantity": Decimal("1.000000000000000000"),
+            },
+        ),
+    ],
+)
+def test_lifecycle_methods_reject_cross_reservation_response_and_roll_back(
+    monkeypatch,
+    method_name,
+    args,
+    payload,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        getattr(client, method_name)(*args)
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    ("method_name", "args", "payload"),
+    [
+        (
+            "activate_strategy_instrument_claim",
+            ("reservation-1", "client-1"),
+            {
+                "reservation_id": "reservation-1",
+                "state": "SUBMITTING",
+                "claim_id": 17,
+                "claim_state": "ACTIVE",
+                "replayed": "false",
+            },
+        ),
+        (
+            "mark_strategy_reservation_submitted",
+            ("reservation-1", "client-1", "venue-1"),
+            {
+                "reservation_id": "reservation-1",
+                "state": "SUBMITTED",
+                "replayed": 1,
+            },
+        ),
+        (
+            "consume_strategy_reservation",
+            (
+                "reservation-1",
+                "venue-1",
+                "fill-1",
+                Decimal("1.000000000000000000"),
+                datetime(2026, 11, 9, 8, 6, tzinfo=timezone.utc),
+            ),
+            {
+                "reservation_id": "reservation-1",
+                "state": "PARTIALLY_FILLED",
+                "held_quantity": Decimal("-1.000000000000000000"),
+                "committed_quantity": Decimal("1.000000000000000000"),
+                "replayed": False,
+            },
+        ),
+        (
+            "amend_strategy_reservation",
+            (
+                "reservation-1",
+                Decimal("3.250000000000000000"),
+                Decimal("2.500000000000000000"),
+                datetime(2026, 11, 9, 8, 7, tzinfo=timezone.utc),
+            ),
+            {
+                "reservation_id": "reservation-1",
+                "state": "HELD",
+                "held_quantity": Decimal("2.500000000000000000"),
+                "committed_quantity": Decimal("1.000000000000000000"),
+            },
+        ),
+        (
+            "begin_strategy_instrument_claim_release",
+            ("reservation-1",),
+            {"claim_id": 17, "claim_state": "RELEASING", "replayed": "false"},
+        ),
+    ],
+)
+def test_lifecycle_methods_reject_malformed_typed_response_and_roll_back(
+    monkeypatch,
+    method_name,
+    args,
+    payload,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        getattr(client, method_name)(*args)
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
 def test_lifecycle_jsonb_shape_error_rolls_back_without_commit(monkeypatch):
     client = NautilusUIClient("S3", "S3")
     connection = _Connection(rows=[("[]",)])
@@ -889,27 +1124,7 @@ def test_lifecycle_jsonb_shape_error_rolls_back_without_commit(monkeypatch):
 
 def test_read_strategy_reservation_bootstrap_returns_named_rows_and_closes_read(monkeypatch):
     client = NautilusUIClient("S3", "S3")
-    row = {
-        "claim_id": "claim-1",
-        "reservation_id": "reservation-1",
-        "pool_key": "binance_usdtm_futures",
-        "epoch_id": "epoch-1",
-        "strategy_id": "S3",
-        "instrument_id": "BTCUSDT-PERP.BINANCE",
-        "position_side": "LONG",
-        "venue_position_id": None,
-        "request_id": "req-1",
-        "claim_lifecycle_state": "ACTIVE",
-        "reservation_state": "SUBMITTED",
-        "client_order_id": "client-1",
-        "venue_order_id": "venue-1",
-        "held_quantity": Decimal("3.250000000000000000"),
-        "committed_quantity": Decimal("1.000000000000000000"),
-        "lease_id": None,
-        "lease_fencing_generation": None,
-        "lease_state": None,
-        "lease_expires_at": None,
-    }
+    row = _bootstrap_row()
     connection = _BootstrapConnection(rows=[(row,)])
     monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
     monkeypatch.setattr(client, "_conn", lambda: connection)
@@ -918,6 +1133,85 @@ def test_read_strategy_reservation_bootstrap_returns_named_rows_and_closes_read(
 
     assert rows == (row,)
     assert connection.calls[0][1] == ("binance_usdtm_futures", "S3")
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _bootstrap_row(pool_key="binance_spot_usdt"),
+        _bootstrap_row(strategy_id="S8"),
+        _bootstrap_row(claim_id=17),
+        _bootstrap_row(held_quantity=Decimal("-1.000000000000000000")),
+        _bootstrap_row(
+            lease_id="lease-1",
+            lease_fencing_generation=True,
+            lease_state="HELD",
+            lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+        ),
+        _bootstrap_row(
+            lease_id="lease-1",
+            lease_fencing_generation=0,
+            lease_state="HELD",
+            lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+        ),
+        _bootstrap_row(unexpected="field"),
+        {
+            key: value
+            for key, value in _bootstrap_row().items()
+            if key != "committed_quantity"
+        },
+    ],
+)
+def test_read_strategy_reservation_bootstrap_rejects_malformed_or_cross_identity_mapping(
+    monkeypatch,
+    row,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _BootstrapConnection(rows=[(row,)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        client.read_strategy_reservation_bootstrap(pool="binance_usdtm_futures")
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+def test_read_strategy_reservation_bootstrap_rejects_truncated_tuple_and_rolls_back(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    row = _bootstrap_row()
+    truncated = tuple(row.values())[:-1]
+    connection = _BootstrapConnection(rows=[(truncated,)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        client.read_strategy_reservation_bootstrap(pool="binance_usdtm_futures")
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+def test_read_strategy_reservation_bootstrap_accepts_exact_tuple_with_lease(monkeypatch):
+    client = NautilusUIClient("S3", "S3")
+    row = _bootstrap_row(
+        lease_id="lease-1",
+        lease_fencing_generation=2,
+        lease_state="MUTATING",
+        lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+    )
+    connection = _BootstrapConnection(rows=[(tuple(row.values()),)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    rows = client.read_strategy_reservation_bootstrap(pool="binance_usdtm_futures")
+
+    assert rows == (row,)
     assert connection.commits == 0
     assert connection.rollbacks == 1
 
@@ -981,6 +1275,61 @@ def test_authorize_symbol_risk_configuration_uses_exact_owner_identity_and_commi
     assert connection.commits == 1
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "HELD",
+            "reservation_id": "reservation-other",
+            "replayed": False,
+        },
+        {
+            "lease_id": "",
+            "fencing_generation": 2,
+            "state": "HELD",
+            "reservation_id": "reservation-1",
+            "replayed": False,
+        },
+        {
+            "lease_id": "lease-1",
+            "fencing_generation": True,
+            "state": "HELD",
+            "reservation_id": "reservation-1",
+            "replayed": False,
+        },
+        {
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "HELD",
+            "reservation_id": "reservation-1",
+            "replayed": "false",
+        },
+    ],
+)
+def test_authorize_symbol_risk_configuration_rejects_malformed_or_cross_identity_response(
+    monkeypatch,
+    payload,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        client.authorize_symbol_risk_configuration(
+            reservation_id="reservation-1",
+            pool="binance_usdtm_futures",
+            instrument_id="BTCUSDT-PERP.BINANCE",
+            owner_instance_id="runner-S3-1",
+            expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+        )
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
 def test_validate_symbol_mutation_passes_full_fence_and_commits_denial(monkeypatch):
     client = NautilusUIClient("S3", "S3")
     plan = {
@@ -1028,6 +1377,185 @@ def test_validate_symbol_mutation_passes_full_fence_and_commits_denial(monkeypat
     assert params[6] == 1
     assert connection.commits == 1
     assert connection.rollbacks == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "authorized": False,
+            "lease_id": "lease-other",
+            "fencing_generation": 2,
+            "state": "RECOVERY_REQUIRED",
+            "block_reason": "lease expired before signed mutation",
+        },
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "replayed": False,
+            "mutation_kind": "MARGIN_TYPE",
+        },
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "last_validated_step": 2,
+            "replayed": False,
+            "mutation_kind": "MARGIN_TYPE",
+        },
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "last_validated_step": 1,
+            "replayed": "false",
+            "mutation_kind": "MARGIN_TYPE",
+        },
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "last_validated_step": 1,
+            "replayed": False,
+            "mutation_kind": "LEVERAGE",
+        },
+        {
+            "authorized": False,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "HELD",
+            "block_reason": 17,
+        },
+    ],
+)
+def test_validate_symbol_mutation_rejects_malformed_or_cross_identity_response(
+    monkeypatch,
+    payload,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        client.validate_symbol_risk_configuration_mutation(**_mutation_kwargs())
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "last_validated_step": 1,
+            "replayed": False,
+            "mutation_kind": "MARGIN_TYPE",
+        },
+        {
+            "authorized": True,
+            "lease_id": "lease-1",
+            "fencing_generation": 2,
+            "state": "MUTATING",
+            "last_validated_step": 1,
+            "replayed": True,
+        },
+    ],
+)
+def test_validate_symbol_mutation_accepts_exact_new_or_replayed_step(monkeypatch, payload):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    result = client.validate_symbol_risk_configuration_mutation(**_mutation_kwargs())
+
+    assert result == payload
+    assert connection.commits == 1
+    assert connection.rollbacks == 0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"mutation_plan": None},
+        {"mutation_plan": {"steps": []}},
+        {
+            "mutation_plan": {
+                "steps": [
+                    {"kind": "MARGIN_TYPE", "value": "ISOLATED"},
+                    {"kind": "LEVERAGE", "value": "3.000000000000000000"},
+                    {"kind": "MARGIN_TYPE", "value": "CROSS"},
+                ]
+            }
+        },
+        {
+            "mutation_plan": {
+                "steps": [{"kind": "MARGIN_TYPE", "value": "ISOLATED"}],
+                "extra": True,
+            }
+        },
+        {
+            "mutation_plan": {
+                "steps": ({"kind": "MARGIN_TYPE", "value": "ISOLATED"},)
+            }
+        },
+        {
+            "mutation_plan": {
+                "steps": [{"kind": "MARGIN_TYPE", "value": "ISOLATED", "extra": "x"}]
+            }
+        },
+        {"mutation_plan": {"steps": [{"kind": "margin_type", "value": "ISOLATED"}]}},
+        {
+            "mutation_plan": {
+                "steps": [
+                    {"kind": "MARGIN_TYPE", "value": "ISOLATED"},
+                    {"kind": "MARGIN_TYPE", "value": "CROSS"},
+                ]
+            }
+        },
+        {"mutation_plan": {"steps": [{"kind": "MARGIN_TYPE", "value": "isolated"}]}},
+        {"mutation_plan": {"steps": [{"kind": "MARGIN_TYPE", "value": "PORTFOLIO"}]}},
+        {"mutation_plan": {"steps": [{"kind": "LEVERAGE", "value": "3"}]}},
+        {
+            "mutation_plan": {
+                "steps": [
+                    {
+                        "kind": "LEVERAGE",
+                        "value": "100000000000000000000.000000000000000000",
+                    }
+                ]
+            }
+        },
+        {"mutation_plan": {"steps": [{"kind": "LEVERAGE", "value": {"raw": "3"}}]}},
+        {"step_index": 0},
+        {"step_index": 3},
+        {"lease_generation": 0},
+    ],
+)
+def test_validate_symbol_mutation_rejects_noncanonical_plan_before_database_access(
+    monkeypatch,
+    overrides,
+):
+    client = NautilusUIClient("S3", "S3")
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("invalid plan touched PostgreSQL")),
+    )
+
+    with pytest.raises((TypeError, ValueError)):
+        client.validate_symbol_risk_configuration_mutation(**_mutation_kwargs(**overrides))
 
 
 def test_validate_symbol_mutation_rejects_float_plan_before_database_access(monkeypatch):

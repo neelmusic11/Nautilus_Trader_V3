@@ -27,6 +27,7 @@ import math
 import time
 import json
 import logging
+import re
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta  # T-P2-05: timedelta for lease_expires_ts
@@ -341,6 +342,36 @@ class NautilusUIClient:
             raise ValueError(f"{name} must be timezone-aware")
         return value
 
+    @staticmethod
+    def _normalize_identity(name: str, value: str) -> str:
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be str, got {type(value).__name__}")
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError(f"{name} must be non-empty")
+        return normalized
+
+    @staticmethod
+    def _require_response_identity(
+        result: dict[str, Any],
+        key: str,
+        *,
+        expected: Optional[str] = None,
+    ) -> str:
+        value = result.get(key)
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise RuntimeError(f"response omitted exact {key} identity")
+        if expected is not None and value != expected:
+            raise RuntimeError(f"response returned cross-identity {key}")
+        return value
+
+    @staticmethod
+    def _require_replayed(result: dict[str, Any], *, optional: bool = False) -> None:
+        if optional and "replayed" not in result:
+            return
+        if not isinstance(result.get("replayed"), bool):
+            raise RuntimeError("response omitted strict replay evidence")
+
     @classmethod
     def _normalize_reservation_result(cls, payload: dict[str, Any]) -> dict[str, Any]:
         result = dict(payload)
@@ -371,6 +402,49 @@ class NautilusUIClient:
                     child,
                     path=f"{path}[{index}]",
                 )
+
+    @staticmethod
+    def _serialize_symbol_mutation_plan(
+        mutation_plan: dict[str, Any],
+        step_index: int,
+    ) -> tuple[str, str]:
+        if type(mutation_plan) is not dict or set(mutation_plan) != {"steps"}:
+            raise TypeError("mutation_plan must contain only a steps list")
+        steps = mutation_plan["steps"]
+        if type(steps) is not list or len(steps) not in {1, 2}:
+            raise ValueError("mutation_plan must contain one or two exact steps")
+        if step_index < 1 or step_index > len(steps):
+            raise ValueError("step_index must identify a mutation_plan step")
+        seen_kinds: set[str] = set()
+        for step in steps:
+            if type(step) is not dict or set(step) != {"kind", "value"}:
+                raise TypeError("each mutation step must contain only kind and value")
+            kind = step["kind"]
+            value = step["value"]
+            if not isinstance(kind, str) or kind not in {"MARGIN_TYPE", "LEVERAGE"}:
+                raise ValueError("mutation step kind is not canonical")
+            if kind in seen_kinds:
+                raise ValueError("mutation_plan contains a duplicate step kind")
+            seen_kinds.add(kind)
+            if not isinstance(value, str) or value != value.strip():
+                raise TypeError("mutation step value must be an exact string")
+            if kind == "MARGIN_TYPE":
+                if value not in {"ISOLATED", "CROSS", "CROSSED"}:
+                    raise ValueError("margin mutation target is not canonical")
+            elif (
+                len(value) > 39
+                or re.fullmatch(r"(?:0|[1-9][0-9]{0,19})\.[0-9]{18}", value) is None
+                or Decimal(value) <= 0
+            ):
+                raise ValueError("leverage mutation target is not canonical NUMERIC(38,18)")
+        serialized = json.dumps(
+            mutation_plan,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if len(serialized.encode("utf-8")) > 256:
+            raise ValueError("mutation_plan exceeds the bounded canonical encoding")
+        return serialized, steps[step_index - 1]["kind"]
 
     def _call_reservation_jsonb_function(
         self,
@@ -731,7 +805,11 @@ class NautilusUIClient:
         if mode == "off":
             return None
         try:
-            self._require_decimal("desired_quantity", desired_quantity, positive=True)
+            normalized_quantity = self._require_decimal(
+                "desired_quantity",
+                desired_quantity,
+                positive=True,
+            )
             params = self._reservation_identity(
                 pool=pool,
                 strategy_id=self.strategy_id,
@@ -741,11 +819,22 @@ class NautilusUIClient:
                 order_class=order_class,
                 side=side,
             )
+
+            def validate(decision: dict[str, Any]) -> None:
+                self._validate_reservation_observation(decision)
+                if (
+                    decision["eligible"] is True
+                    and decision["approved_order_quantity"] != normalized_quantity
+                ):
+                    raise RuntimeError(
+                        "eligible reservation evaluation returned cross-quantity evidence"
+                    )
+
             return self._call_reservation_jsonb_function(
                 "evaluate_strategy_capital_reservation",
                 params,
                 commit=False,
-                validate=self._validate_reservation_observation,
+                validate=validate,
             )
         except Exception as exc:
             if mode != "observe":
@@ -890,16 +979,6 @@ class NautilusUIClient:
             validate=validate,
         )
 
-    @staticmethod
-    def _validate_submitting_result(result: dict[str, Any]) -> None:
-        if (
-            result.get("state") != "SUBMITTING"
-            or result.get("claim_state") != "ACTIVE"
-            or not result.get("reservation_id")
-            or not result.get("claim_id")
-        ):
-            raise RuntimeError("claim activation did not produce exact SUBMITTING evidence")
-
     def activate_strategy_instrument_claim(
         self,
         reservation_id: str,
@@ -908,10 +987,32 @@ class NautilusUIClient:
         """Atomically activate the claim and durably mark SUBMITTING."""
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTING" or result.get("claim_state") != "ACTIVE":
+                raise RuntimeError(
+                    "claim activation did not produce exact SUBMITTING evidence"
+                )
+
         return self._enforce_lifecycle_call(
             "activate_strategy_instrument_claim",
-            (str(reservation_id).strip(), str(client_order_id).strip()),
-            self._validate_submitting_result,
+            (expected_reservation_id, normalized_client_order_id),
+            validate,
         )
 
     def mark_strategy_reservation_submitting(
@@ -922,10 +1023,32 @@ class NautilusUIClient:
         """Durably mark SUBMITTING before any venue route attempt."""
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTING" or result.get("claim_state") != "ACTIVE":
+                raise RuntimeError(
+                    "reservation did not produce exact SUBMITTING evidence"
+                )
+
         return self._enforce_lifecycle_call(
             "mark_strategy_reservation_submitting",
-            (str(reservation_id).strip(), str(client_order_id).strip()),
-            self._validate_submitting_result,
+            (expected_reservation_id, normalized_client_order_id),
+            validate,
         )
 
     def mark_strategy_reservation_submitted(
@@ -936,17 +1059,35 @@ class NautilusUIClient:
     ) -> Optional[dict[str, Any]]:
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+        normalized_venue_order_id = self._normalize_identity(
+            "venue_order_id",
+            venue_order_id,
+        )
 
         def validate(result: dict[str, Any]) -> None:
-            if result.get("state") != "SUBMITTED" or not result.get("reservation_id"):
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTED":
                 raise RuntimeError("reservation did not produce exact SUBMITTED evidence")
 
         return self._enforce_lifecycle_call(
             "mark_strategy_reservation_submitted",
             (
-                str(reservation_id).strip(),
-                str(client_order_id).strip(),
-                str(venue_order_id).strip(),
+                expected_reservation_id,
+                normalized_client_order_id,
+                normalized_venue_order_id,
             ),
             validate,
         )
@@ -961,6 +1102,18 @@ class NautilusUIClient:
     ) -> Optional[dict[str, Any]]:
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_venue_order_id = self._normalize_identity(
+            "venue_order_id",
+            venue_order_id,
+        )
+        normalized_venue_fill_id = self._normalize_identity(
+            "venue_fill_id",
+            venue_fill_id,
+        )
         requirement = self._require_decimal(
             "filled_requirement",
             filled_requirement,
@@ -972,20 +1125,29 @@ class NautilusUIClient:
         )
 
         def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result)
+            held = result.get("held_quantity")
+            committed = result.get("committed_quantity")
             if (
                 result.get("state") not in {"PARTIALLY_FILLED", "FILLED"}
-                or not result.get("reservation_id")
-                or not isinstance(result.get("held_quantity"), Decimal)
-                or not isinstance(result.get("committed_quantity"), Decimal)
+                or not isinstance(held, Decimal)
+                or held < 0
+                or not isinstance(committed, Decimal)
+                or committed < 0
             ):
                 raise RuntimeError("reservation fill result is incomplete")
 
         return self._call_reservation_jsonb_function(
             "consume_strategy_reservation",
             (
-                str(reservation_id).strip(),
-                str(venue_order_id).strip(),
-                str(venue_fill_id).strip(),
+                expected_reservation_id,
+                normalized_venue_order_id,
+                normalized_venue_fill_id,
                 requirement,
                 reflected_at,
             ),
@@ -1002,6 +1164,10 @@ class NautilusUIClient:
     ) -> Optional[dict[str, Any]]:
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
         expected = self._require_decimal("expected_held", expected_held)
         replacement = self._require_decimal("new_held", new_held)
         proof_at = self._require_aware_datetime(
@@ -1010,16 +1176,26 @@ class NautilusUIClient:
         )
 
         def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result, optional=True)
+            held = result.get("held_quantity")
+            committed = result.get("committed_quantity")
             if (
-                not result.get("reservation_id")
-                or not isinstance(result.get("held_quantity"), Decimal)
-                or not isinstance(result.get("committed_quantity"), Decimal)
+                result.get("state") not in {"SUBMITTED", "PARTIALLY_FILLED"}
+                or not isinstance(held, Decimal)
+                or held < 0
+                or not isinstance(committed, Decimal)
+                or committed < 0
             ):
                 raise RuntimeError("reservation amend result is incomplete")
 
         return self._call_reservation_jsonb_function(
             "amend_strategy_reservation",
-            (str(reservation_id).strip(), expected, replacement, proof_at),
+            (expected_reservation_id, expected, replacement, proof_at),
             commit=True,
             validate=validate,
         )
@@ -1032,6 +1208,8 @@ class NautilusUIClient:
         """Read all non-terminal durable claim/reservation bootstrap rows."""
         if self._capital_reservation_mode() != "enforce":
             return ()
+        expected_pool = self._normalize_identity("pool", pool)
+        expected_strategy = self._normalize_identity("strategy_id", self.strategy_id)
         keys = (
             "claim_id",
             "reservation_id",
@@ -1053,22 +1231,122 @@ class NautilusUIClient:
             "lease_state",
             "lease_expires_at",
         )
+
+        def normalize_row(row: Any) -> dict[str, Any]:
+            if hasattr(row, "keys"):
+                actual_keys = set(row.keys())
+                if actual_keys != set(keys):
+                    raise RuntimeError("bootstrap row columns differ from revision-016 contract")
+                payload = {key: row[key] for key in keys}
+            else:
+                if not isinstance(row, (list, tuple)) or len(row) != len(keys):
+                    raise RuntimeError("bootstrap row arity differs from revision-016 contract")
+                payload = dict(zip(keys, row))
+            result = self._normalize_reservation_result(payload)
+
+            pool_key = result.get("pool_key")
+            if (
+                not isinstance(pool_key, str)
+                or pool_key != pool_key.strip()
+                or pool_key.lower() != expected_pool.lower()
+            ):
+                raise RuntimeError("bootstrap row returned cross-identity pool")
+            if result.get("strategy_id") != expected_strategy:
+                raise RuntimeError("bootstrap row returned cross-identity strategy")
+
+            for identity_key in ("claim_id", "reservation_id", "epoch_id"):
+                identity = result.get(identity_key)
+                if not isinstance(identity, (str, uuid.UUID)) or not str(identity).strip():
+                    raise RuntimeError(f"bootstrap row omitted exact {identity_key}")
+            for text_key in ("instrument_id", "request_id"):
+                text_value = result.get(text_key)
+                if (
+                    not isinstance(text_value, str)
+                    or not text_value
+                    or text_value != text_value.strip()
+                ):
+                    raise RuntimeError(f"bootstrap row omitted exact {text_key}")
+            for optional_text_key in (
+                "venue_position_id",
+                "client_order_id",
+                "venue_order_id",
+            ):
+                text_value = result.get(optional_text_key)
+                if text_value is not None and (
+                    not isinstance(text_value, str)
+                    or not text_value
+                    or text_value != text_value.strip()
+                ):
+                    raise RuntimeError(
+                        f"bootstrap row returned invalid {optional_text_key}"
+                    )
+            if result.get("position_side") not in {"LONG", "SHORT", "BOTH"}:
+                raise RuntimeError("bootstrap row returned invalid position side")
+            if result.get("claim_lifecycle_state") not in {
+                "PROVISIONAL",
+                "ACTIVE",
+                "RELEASING",
+                "RECOVERY_REQUIRED",
+            }:
+                raise RuntimeError("bootstrap row returned invalid claim lifecycle")
+            if result.get("reservation_state") not in {
+                "HELD",
+                "SUBMITTING",
+                "SUBMITTED",
+                "PARTIALLY_FILLED",
+                "FILLED",
+                "RELEASE_PENDING",
+                "EXPIRED_BLOCKED",
+            }:
+                raise RuntimeError("bootstrap row returned invalid reservation state")
+            for quantity_key in ("held_quantity", "committed_quantity"):
+                quantity = result.get(quantity_key)
+                if not isinstance(quantity, Decimal) or quantity < 0:
+                    raise RuntimeError(
+                        f"bootstrap row returned invalid {quantity_key}"
+                    )
+
+            lease_id = result.get("lease_id")
+            generation = result.get("lease_fencing_generation")
+            lease_state = result.get("lease_state")
+            lease_expires_at = result.get("lease_expires_at")
+            if lease_id is None:
+                if any(
+                    value is not None
+                    for value in (generation, lease_state, lease_expires_at)
+                ):
+                    raise RuntimeError("bootstrap row returned partial lease identity")
+            else:
+                if not isinstance(lease_id, (str, uuid.UUID)) or not str(lease_id).strip():
+                    raise RuntimeError("bootstrap row returned invalid lease_id")
+                if (
+                    isinstance(generation, bool)
+                    or not isinstance(generation, int)
+                    or generation <= 0
+                ):
+                    raise RuntimeError("bootstrap row returned invalid lease generation")
+                if lease_state not in {
+                    "HELD",
+                    "MUTATING",
+                    "RECOVERY_REQUIRED",
+                    "RELEASED",
+                }:
+                    raise RuntimeError("bootstrap row returned invalid lease state")
+                try:
+                    self._require_aware_datetime("lease_expires_at", lease_expires_at)
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError(str(exc)) from exc
+            return result
+
         connection = None
         try:
             with self._lock:
                 connection = self._conn()
                 rows = connection.execute(
                     "SELECT * FROM public.read_strategy_reservation_bootstrap(?,?)",
-                    (str(pool).strip(), self.strategy_id),
+                    (expected_pool, expected_strategy),
                 ).fetchall()
-                result = tuple(
-                    self._normalize_reservation_result(
-                        {key: row[key] for key in row.keys()}
-                        if hasattr(row, "keys")
-                        else dict(zip(keys, row))
-                    )
-                    for row in rows
-                )
+                result = tuple(normalize_row(row) for row in rows)
                 connection.rollback()
                 return result
         except Exception:
@@ -1085,14 +1363,20 @@ class NautilusUIClient:
     ) -> Optional[dict[str, Any]]:
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
 
         def validate(result: dict[str, Any]) -> None:
-            if result.get("claim_state") != "RELEASING" or not result.get("claim_id"):
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("claim_state") != "RELEASING":
                 raise RuntimeError("claim did not enter exact RELEASING state")
 
         return self._enforce_lifecycle_call(
             "begin_strategy_instrument_claim_release",
-            (str(reservation_id).strip(),),
+            (expected_reservation_id,),
             validate,
         )
 
@@ -1107,14 +1391,32 @@ class NautilusUIClient:
     ) -> Optional[dict[str, Any]]:
         if self._capital_reservation_mode() != "enforce":
             return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_pool = self._normalize_identity("pool", pool)
+        normalized_instrument_id = self._normalize_identity(
+            "instrument_id",
+            instrument_id,
+        )
+        normalized_owner_instance_id = self._normalize_identity(
+            "owner_instance_id",
+            owner_instance_id,
+        )
         expiry = self._require_aware_datetime("expires_at", expires_at)
 
         def validate(result: dict[str, Any]) -> None:
             generation = result.get("fencing_generation")
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "lease_id")
+            self._require_replayed(result)
             if (
-                not result.get("lease_id")
-                or not result.get("reservation_id")
-                or result.get("state") != "HELD"
+                result.get("state") != "HELD"
                 or isinstance(generation, bool)
                 or not isinstance(generation, int)
                 or generation <= 0
@@ -1124,11 +1426,11 @@ class NautilusUIClient:
         return self._call_reservation_jsonb_function(
             "authorize_symbol_risk_configuration",
             (
-                str(reservation_id).strip(),
-                str(pool).strip(),
-                str(instrument_id).strip(),
+                expected_reservation_id,
+                normalized_pool,
+                normalized_instrument_id,
                 self.strategy_id,
-                str(owner_instance_id).strip(),
+                normalized_owner_instance_id,
                 expiry,
             ),
             commit=True,
@@ -1149,33 +1451,79 @@ class NautilusUIClient:
             return None
         if isinstance(lease_generation, bool) or not isinstance(lease_generation, int):
             raise TypeError("lease_generation must be int")
+        if lease_generation <= 0:
+            raise ValueError("lease_generation must be positive")
         if isinstance(step_index, bool) or not isinstance(step_index, int):
             raise TypeError("step_index must be int")
+        expected_lease_id = self._normalize_identity("lease_id", lease_id)
+        normalized_owner_instance_id = self._normalize_identity(
+            "owner_instance_id",
+            owner_instance_id,
+        )
+        normalized_instrument_id = self._normalize_identity(
+            "instrument_id",
+            instrument_id,
+        )
         self._reject_float_evidence(mutation_plan, path="mutation_plan")
-        serialized_plan = json.dumps(
+        serialized_plan, expected_mutation_kind = self._serialize_symbol_mutation_plan(
             mutation_plan,
-            sort_keys=True,
-            separators=(",", ":"),
+            step_index,
         )
 
         def validate(result: dict[str, Any]) -> None:
             if not isinstance(result.get("authorized"), bool):
                 raise RuntimeError("symbol mutation validation omitted authorization")
-            if not result.get("lease_id") or result.get("fencing_generation") != lease_generation:
+            self._require_response_identity(
+                result,
+                "lease_id",
+                expected=expected_lease_id,
+            )
+            generation = result.get("fencing_generation")
+            if (
+                isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation != lease_generation
+            ):
                 raise RuntimeError("symbol mutation validation returned a stale fence")
-            if result["authorized"] is True and result.get("state") != "MUTATING":
-                raise RuntimeError("authorized symbol mutation is not MUTATING")
-            if result["authorized"] is False and not result.get("block_reason"):
-                raise RuntimeError("denied symbol mutation omitted its block reason")
+            state = result.get("state")
+            if not isinstance(state, str) or not state.strip():
+                raise RuntimeError("symbol mutation validation omitted exact state")
+            if result["authorized"] is True:
+                validated_step = result.get("last_validated_step")
+                if (
+                    state != "MUTATING"
+                    or isinstance(validated_step, bool)
+                    or not isinstance(validated_step, int)
+                    or validated_step != step_index
+                ):
+                    raise RuntimeError(
+                        "authorized symbol mutation returned stale step evidence"
+                    )
+                self._require_replayed(result)
+                mutation_kind = result.get("mutation_kind")
+                if result["replayed"] is False:
+                    if mutation_kind != expected_mutation_kind:
+                        raise RuntimeError(
+                            "authorized symbol mutation returned the wrong mutation kind"
+                        )
+                elif mutation_kind is not None and mutation_kind != expected_mutation_kind:
+                    raise RuntimeError(
+                        "replayed symbol mutation returned the wrong mutation kind"
+                    )
+            else:
+                self._require_replayed(result, optional=True)
+                block_reason = result.get("block_reason")
+                if not isinstance(block_reason, str) or not block_reason.strip():
+                    raise RuntimeError("denied symbol mutation omitted its block reason")
 
         return self._call_reservation_jsonb_function(
             "validate_symbol_risk_configuration_mutation",
             (
-                str(lease_id).strip(),
+                expected_lease_id,
                 lease_generation,
                 self.strategy_id,
-                str(owner_instance_id).strip(),
-                str(instrument_id).strip(),
+                normalized_owner_instance_id,
+                normalized_instrument_id,
                 serialized_plan,
                 step_index,
             ),
