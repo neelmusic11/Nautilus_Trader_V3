@@ -1383,6 +1383,7 @@ def test_live_reset_activation_is_one_transaction_and_starts_blocked(accounting_
     reset_audit = {
         "risk_timezone": "Asia/Dubai", "capital_version": 1,
         "capital_hash": capital_hash, "targets": targets,
+        "reason": "activate fixed futures accounting reset",
     }
     with conn.cursor() as cur:
         pool_id, old_epoch = _pool_epoch(cur, "activation-futures")
@@ -1621,6 +1622,7 @@ def test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_bas
     reset_audit = {
         "risk_timezone": "Asia/Dubai", "capital_version": 1,
         "capital_hash": capital_hash, "targets": targets,
+        "reason": "activate fixed spot accounting reset",
     }
     signed_balances = [
         {"asset": "USDT", "free": "99.5", "locked": "0.5", "total": "100.0"},
@@ -1720,6 +1722,7 @@ def test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_chang
     reset_audit = {
         "risk_timezone": "Asia/Dubai", "capital_version": 1,
         "capital_hash": capital_hash, "targets": targets,
+        "reason": "reject invalid fixed spot accounting reset",
     }
     balances = [
         {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},

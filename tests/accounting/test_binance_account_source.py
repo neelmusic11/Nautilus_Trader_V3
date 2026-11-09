@@ -139,7 +139,7 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
         monkeypatch,
         {
             "/fapi/v2/account": futures_account_payload,
-            "/fapi/v1/positionSide/dual": {"dualSidePosition": False},
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
             "/fapi/v1/openOrders": [{
                 "symbol": "BTCUSDT", "clientOrderId": "client-1",
                 "orderId": 7001, "side": "BUY", "positionSide": "LONG",
@@ -169,7 +169,7 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
     assert observation.total_unrealized_profit == Decimal("-0.0000000000000001")
     assert observation.available_balance == Decimal("100.0000000000000000")
     assert observation.account_mode == "single_asset"
-    assert observation.position_mode == "one_way"
+    assert observation.position_mode == "hedge"
     assert observation.single_asset_eligible is True
     assert observation.source_event_time_ms == 1_772_000_000_123
     assert [
@@ -222,6 +222,8 @@ def test_futures_observation_uses_exact_usdt_asset_and_proves_modes(
 def test_futures_observation_reads_open_orders_before_authoritative_positions(
     monkeypatch, futures_account_payload
 ):
+    for position in futures_account_payload["positions"]:
+        position["positionSide"] = "BOTH"
     futures_account_payload["positions"][0]["positionAmt"] = "0"
     calls = []
 
@@ -296,6 +298,64 @@ def test_futures_observation_rejects_quantityless_non_close_algo(
             }],
             "/fapi/v2/account": futures_account_payload,
             "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        },
+    )
+
+    assert venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    ) is None
+
+
+@pytest.mark.parametrize("duplicate_kind", ["open_order", "position"])
+def test_futures_observation_rejects_duplicate_signed_identity_rows(
+    monkeypatch, futures_account_payload, duplicate_kind
+):
+    open_orders = [{
+        "symbol": "BTCUSDT", "clientOrderId": "duplicate-client",
+        "orderId": 7001, "side": "BUY", "positionSide": "LONG",
+        "status": "NEW", "origQty": "1", "executedQty": "0",
+    }]
+    if duplicate_kind == "open_order":
+        duplicate = dict(open_orders[0])
+        duplicate["executedQty"] = "0.5"
+        open_orders.append(duplicate)
+    else:
+        duplicate = dict(futures_account_payload["positions"][0])
+        duplicate["positionAmt"] = "0"
+        futures_account_payload["positions"].append(duplicate)
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": open_orders,
+            "/fapi/v1/openAlgoOrders": [],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": True},
+        },
+    )
+
+    assert venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    ) is None
+
+
+@pytest.mark.parametrize(
+    ("dual_side", "position_side"),
+    [(False, "LONG"), (True, "BOTH")],
+)
+def test_futures_observation_rejects_position_rows_contradicting_signed_mode(
+    monkeypatch, futures_account_payload, dual_side, position_side
+):
+    futures_account_payload["positions"] = [{
+        **futures_account_payload["positions"][0],
+        "positionSide": position_side,
+    }]
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": [],
+            "/fapi/v1/openAlgoOrders": [],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": dual_side},
         },
     )
 
@@ -382,6 +442,8 @@ def test_futures_observation_rejects_missing_usdt_or_invalid_mode_evidence(
 def test_futures_observation_preserves_legitimate_zero(
     monkeypatch, futures_account_payload
 ):
+    for position in futures_account_payload["positions"]:
+        position["positionSide"] = "BOTH"
     futures_account_payload["assets"][1]["walletBalance"] = "0"
     futures_account_payload["totalMarginBalance"] = "0.000"
     futures_account_payload["totalUnrealizedProfit"] = "0"

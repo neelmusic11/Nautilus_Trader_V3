@@ -1931,6 +1931,8 @@ DECLARE r public.capital_reservations%ROWTYPE;
  snapshot public.venue_account_snapshots%ROWTYPE;
  evidence_fresh boolean:=false; open_order boolean:=false;
  nonzero_position boolean:=false; flat_position boolean:=false;
+ matched_position_count bigint:=0; nonzero_position_count bigint:=0;
+ flat_position_count bigint:=0;
  terminal_order boolean:=false; filled_order boolean:=false;
  consumed_fill_proof boolean:=false;
  spot_buy_physical_reflection boolean:=false;
@@ -1975,26 +1977,23 @@ BEGIN
          IN(r.position_side,'BOTH')
   ) INTO open_order;
   IF pool.pool_kind='FUTURES' THEN
-   SELECT EXISTS(
-    SELECT 1 FROM jsonb_array_elements(position_rows) pos
+   SELECT count(*),
+     count(*) FILTER (WHERE COALESCE(pos->>'quantity',pos->>'positionAmt','')
+       ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
+       AND (COALESCE(pos->>'quantity',pos->>'positionAmt'))::numeric<>0),
+     count(*) FILTER (WHERE COALESCE(pos->>'quantity',pos->>'positionAmt','')
+       ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
+       AND (COALESCE(pos->>'quantity',pos->>'positionAmt'))::numeric=0)
+    INTO matched_position_count,nonzero_position_count,flat_position_count
+    FROM jsonb_array_elements(position_rows) pos
      WHERE COALESCE(pos->>'instrument_id',pos->>'symbol') IN(
         r.instrument_id,split_part(r.instrument_id,'-',1),split_part(r.instrument_id,'.',1))
       AND upper(COALESCE(pos->>'position_side',pos->>'positionSide',r.position_side))
-          IN(r.position_side,'BOTH')
-      AND COALESCE(pos->>'quantity',pos->>'positionAmt','')
-           ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
-      AND (COALESCE(pos->>'quantity',pos->>'positionAmt'))::numeric<>0
-   ) INTO nonzero_position;
-   SELECT EXISTS(
-    SELECT 1 FROM jsonb_array_elements(position_rows) pos
-     WHERE COALESCE(pos->>'instrument_id',pos->>'symbol') IN(
-        r.instrument_id,split_part(r.instrument_id,'-',1),split_part(r.instrument_id,'.',1))
-      AND upper(COALESCE(pos->>'position_side',pos->>'positionSide',r.position_side))
-          IN(r.position_side,'BOTH')
-      AND COALESCE(pos->>'quantity',pos->>'positionAmt','')
-           ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
-      AND (COALESCE(pos->>'quantity',pos->>'positionAmt'))::numeric=0
-   ) INTO flat_position;
+          IN(r.position_side,'BOTH');
+   nonzero_position:=matched_position_count=1
+     AND nonzero_position_count=1 AND flat_position_count=0;
+   flat_position:=matched_position_count=1
+     AND flat_position_count=1 AND nonzero_position_count=0;
   ELSE
    IF r.reservation_asset=pool.asset THEN
     spot_commitment_clear:=snapshot.spot_locked IS NOT NULL AND snapshot.spot_locked=0;
@@ -2868,6 +2867,8 @@ DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
         snapshot public.venue_account_snapshots%ROWTYPE;
         durable_readback boolean:=false;
         exact_configuration boolean:=false;
+        matched_position_count bigint:=0;
+        exact_configuration_count bigint:=0;
 BEGIN
  SELECT * INTO l FROM public.symbol_risk_configuration_leases
   WHERE lease_id=p_lease_id;
@@ -2907,22 +2908,24 @@ BEGIN
  IF pool.pool_kind='FUTURES' AND r.reservation_id IS NOT NULL
     AND intent.id IS NOT NULL AND intent.requested_leverage IS NOT NULL
     AND intent.requested_leverage>0 AND intent.margin_mode IS NOT NULL THEN
-  SELECT EXISTS(
-   SELECT 1 FROM jsonb_array_elements(CASE
+  SELECT count(*),count(*) FILTER (WHERE
+     COALESCE(pos->>'leverage','') ~ '^(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+     AND CASE WHEN COALESCE(pos->>'leverage','')
+         ~ '^(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+       THEN (pos->>'leverage')::numeric END=intent.requested_leverage
+     AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+         =upper(intent.margin_mode))
+   INTO matched_position_count,exact_configuration_count
+   FROM jsonb_array_elements(CASE
      WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
      THEN snapshot.raw_payload->'positions' ELSE '[]'::jsonb END) pos
     WHERE COALESCE(pos->>'instrument_id',pos->>'symbol') IN(
       r.instrument_id,split_part(r.instrument_id,'-',1),
       split_part(r.instrument_id,'.',1))
      AND upper(COALESCE(pos->>'position_side',pos->>'positionSide',r.position_side))
-         IN(r.position_side,'BOTH')
-     AND COALESCE(pos->>'leverage','') ~ '^(0|[1-9][0-9]*)(\\.[0-9]+)?$'
-     AND CASE WHEN COALESCE(pos->>'leverage','')
-         ~ '^(0|[1-9][0-9]*)(\\.[0-9]+)?$'
-       THEN (pos->>'leverage')::numeric END=intent.requested_leverage
-     AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
-         =upper(intent.margin_mode)
-  ) INTO exact_configuration;
+         IN(r.position_side,'BOTH');
+  exact_configuration:=matched_position_count=1
+    AND exact_configuration_count=1;
  END IF;
  RETURN jsonb_build_object(
   'release_ready',durable_readback AND (
@@ -2950,6 +2953,8 @@ DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
         snapshot public.venue_account_snapshots%ROWTYPE;
         proof jsonb;
         exact_configuration boolean:=false;
+        matched_position_count bigint:=0;
+        exact_configuration_count bigint:=0;
 BEGIN
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
@@ -3016,22 +3021,24 @@ BEGIN
     AND position_side=r.position_side;
   IF r.reservation_id IS NOT NULL AND intent.id IS NOT NULL
      AND intent.requested_leverage IS NOT NULL AND intent.margin_mode IS NOT NULL THEN
-   SELECT EXISTS(
-    SELECT 1 FROM jsonb_array_elements(CASE
+   SELECT count(*),count(*) FILTER (WHERE
+      COALESCE(pos->>'leverage','') ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+      AND CASE WHEN COALESCE(pos->>'leverage','')
+          ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+        THEN (pos->>'leverage')::numeric END=intent.requested_leverage
+      AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+          =upper(intent.margin_mode))
+    INTO matched_position_count,exact_configuration_count
+    FROM jsonb_array_elements(CASE
       WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
       THEN snapshot.raw_payload->'positions' ELSE '[]'::jsonb END) pos
      WHERE COALESCE(pos->>'instrument_id',pos->>'symbol') IN(
        r.instrument_id,split_part(r.instrument_id,'-',1),
        split_part(r.instrument_id,'.',1))
       AND upper(COALESCE(pos->>'position_side',pos->>'positionSide',r.position_side))
-          IN(r.position_side,'BOTH')
-      AND COALESCE(pos->>'leverage','') ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
-      AND CASE WHEN COALESCE(pos->>'leverage','')
-          ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
-        THEN (pos->>'leverage')::numeric END=intent.requested_leverage
-      AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
-          =upper(intent.margin_mode)
-   ) INTO exact_configuration;
+          IN(r.position_side,'BOTH');
+   exact_configuration:=matched_position_count=1
+     AND exact_configuration_count=1;
   END IF;
   IF NOT exact_configuration THEN
    RAISE EXCEPTION 'symbol lease release lacks durable signed readback'

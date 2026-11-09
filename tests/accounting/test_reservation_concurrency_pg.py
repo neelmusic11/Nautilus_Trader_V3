@@ -707,6 +707,197 @@ def test_live_coordinator_finalizes_only_terminal_flat_reservations(
         assert held > 0
 
 
+def test_live_conflicting_zero_and_nonzero_position_rows_never_finalize_reservation(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"position-conflict-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "position-conflict-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "position-conflict-request",
+            "position-conflict-client", "BTCUSDT-PERP.BINANCE",
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','position-conflict-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting("
+            "%s,'position-conflict-client')", (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'position-conflict-client','position-conflict-venue')",
+            (reservation["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3','BTCUSDT-PERP.BINANCE',"
+            "'position-conflict-client','position-conflict-venue',1,"
+            "1700000000000000100,1700000000000000101,%s,%s,'LONG',"
+            "'position-conflict-fill')",
+            (pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'position-conflict-venue','position-conflict-fill',0.001,NULL)",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "FILLED"
+        cursor.execute("RESET ROLE")
+
+        conflict_at = datetime.now(timezone.utc).isoformat()
+        conflict = _snapshot(
+            cursor, pool_id, epoch_id, "position-conflict-signed", wallet="500",
+            fetched_at=conflict_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [
+                    {
+                        "instrument_id": "BTCUSDT-PERP.BINANCE",
+                        "position_side": "LONG", "quantity": "0",
+                    },
+                    {
+                        "instrument_id": "BTCUSDT-PERP.BINANCE",
+                        "position_side": "LONG", "quantity": "1",
+                    },
+                ],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, conflict, expected="500", observed="500",
+            source_fresh_at=conflict_at,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+
+    writer = coordinator_repository.AccountingRepository(
+        connection, revision="position-conflict-finalization",
+    )
+    result = writer.reconcile_capital_reservations(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+    )
+    assert result == {"candidates": 0, "reflected": 0, "finalized": 0}
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT r.state,c.lifecycle_state,c.active "
+            "FROM capital_reservations r JOIN strategy_instrument_claims c "
+            "ON c.reservation_id=r.reservation_id WHERE r.reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("FILLED", "ACTIVE", True)
+
+
+def test_live_conflicting_zero_and_nonzero_position_rows_never_release_lease(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-position-conflict-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-conflict-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-conflict-request", "lease-conflict-client",
+            "SOLUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-conflict-request','SOLUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'SOLUSDT-PERP.BINANCE','S3','lease-conflict-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservation["reservation_id"], pool_key),
+        )
+        lease = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
+            (lease["lease_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        cursor.execute("RESET ROLE")
+
+        signed_at = datetime.now(timezone.utc) + timedelta(milliseconds=500)
+        signed_text = signed_at.isoformat()
+        conflict = _snapshot(
+            cursor, pool_id, epoch_id, "lease-position-conflict", wallet="500",
+            fetched_at=signed_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [
+                    {
+                        "instrument_id": "SOLUSDT-PERP.BINANCE",
+                        "position_side": "LONG", "quantity": "0",
+                        "leverage": "10", "margin_mode": "ISOLATED",
+                    },
+                    {
+                        "instrument_id": "SOLUSDT-PERP.BINANCE",
+                        "position_side": "LONG", "quantity": "1",
+                        "leverage": "10", "margin_mode": "ISOLATED",
+                    },
+                ],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, conflict, expected="500", observed="500",
+            source_fresh_at=signed_text,
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+
+    writer = coordinator_repository.AccountingRepository(
+        connection, revision="lease-position-conflict",
+    )
+    result = writer.reconcile_symbol_risk_configuration_leases(
+        pool_id=str(pool_id), epoch_id=str(epoch_id),
+        signed_readback_at=signed_at,
+    )
+    assert result == {"candidates": 0, "released": 0}
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state FROM symbol_risk_configuration_leases WHERE lease_id=%s",
+            (lease["lease_id"],),
+        )
+        assert cursor.fetchone() == ("MUTATING",)
+
+
 def test_live_signed_futures_observation_drives_reflection_finalization_and_replay(
     accounting_journal_pg, monkeypatch,  # noqa: F811
 ):

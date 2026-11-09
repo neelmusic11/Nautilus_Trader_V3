@@ -630,6 +630,7 @@ def _normalized_open_orders(
     if not isinstance(rows, list):
         raise ValueError(f"{account_type} open orders response was not a list")
     normalized = []
+    identities: set[tuple[str, str, str]] = set()
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError(f"{account_type} open order row was not an object")
@@ -667,6 +668,10 @@ def _normalized_open_orders(
             )
         ):
             raise ValueError(f"{account_type} open order identity is incomplete")
+        identity = (symbol, client_order_id, str(venue_order_id))
+        if identity in identities:
+            raise ValueError(f"{account_type} open order identity is duplicated")
+        identities.add(identity)
         normalized.append(SignedOpenOrderEvidence(
             symbol=symbol,
             client_order_id=client_order_id,
@@ -698,6 +703,7 @@ def _normalized_futures_positions(
     if not isinstance(rows, list):
         raise ValueError("futures account positions are missing")
     normalized = []
+    identities: set[tuple[str, str]] = set()
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError("futures position row was not an object")
@@ -723,6 +729,10 @@ def _normalized_futures_positions(
                 raise ValueError("futures margin mode is invalid")
             if margin_mode == "CROSSED":
                 margin_mode = "CROSS"
+        identity = (symbol, position_side)
+        if identity in identities:
+            raise ValueError("futures position identity is duplicated")
+        identities.add(identity)
         normalized.append(SignedFuturesPositionEvidence(
             symbol=symbol,
             position_side=position_side,
@@ -733,6 +743,19 @@ def _normalized_futures_positions(
     return tuple(sorted(
         normalized, key=lambda item: (item.symbol, item.position_side),
     ))
+
+
+def _validate_futures_position_mode(
+    *,
+    dual_side: bool,
+    open_orders: tuple[SignedOpenOrderEvidence, ...],
+    positions: tuple[SignedFuturesPositionEvidence, ...],
+) -> None:
+    allowed_sides = {"LONG", "SHORT"} if dual_side else {"BOTH"}
+    if any(row.position_side not in allowed_sides for row in positions):
+        raise ValueError("futures position rows contradict signed position mode")
+    if any(row.position_side not in allowed_sides for row in open_orders):
+        raise ValueError("futures open order rows contradict signed position mode")
 
 
 def _valid_account_namespace(value: str) -> bool:
@@ -901,6 +924,9 @@ def fetch_futures_account_observation(
             regular_open_orders + algo_open_orders, account_type="futures",
         )
         positions = _normalized_futures_positions(account.get("positions"))
+        _validate_futures_position_mode(
+            dual_side=dual_side, open_orders=open_orders, positions=positions,
+        )
         return FuturesAccountObservation(
             source="binance_fapi_v2_account",
             asset="USDT",
