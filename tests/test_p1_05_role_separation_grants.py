@@ -64,11 +64,21 @@ def test_phase4_reservation_grants_are_named_capabilities_without_direct_dml():
         "activate_strategy_instrument_claim",
         "finalize_strategy_instrument_claim_release",
         "authorize_symbol_risk_configuration",
-        "commit_symbol_risk_configuration",
+        "validate_symbol_risk_configuration_mutation",
         "read_strategy_reservation_bootstrap",
     ):
         assert function in NSQL
         assert "to strategy_user" in NSQL
+    assert (
+        "grant execute on function public.evaluate_strategy_capital_reservation( "
+        "text,text,text,text,text,text,text ) to strategy_user" in NSQL
+    )
+    assert "evaluate_strategy_capital_reservation(text,text,numeric)" not in NSQL
+    assert (
+        "grant execute on function public.validate_symbol_risk_configuration_mutation( "
+        "uuid,bigint,text,text,text,jsonb,bigint ) to strategy_user" in NSQL
+    )
+    assert "commit_symbol_risk_configuration(uuid,bigint,text)" not in NSQL
     for function in (
         "create_capital_adjustment_preview",
         "execute_capital_adjustment",

@@ -173,7 +173,7 @@ def test_authoritative_lifecycle_functions_are_named_and_narrow():
         "release_spot_buy_commitments_from_reduction",
         "recover_strategy_instrument_claim",
         "authorize_symbol_risk_configuration",
-        "commit_symbol_risk_configuration",
+        "validate_symbol_risk_configuration_mutation",
         "release_symbol_risk_configuration",
         "recover_symbol_risk_configuration",
     ):
@@ -181,6 +181,76 @@ def test_authoritative_lifecycle_functions_are_named_and_narrow():
     assert "unknown submission outcome requires venue recovery" in compact
     assert "partial fill" in compact
     assert "function public.read_strategy_reservation_bootstrap" in compact
+
+
+def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
+    compact = _compact()
+    identity_signature = (
+        "text,text,text,text,text,text,text"
+    )
+    assert (
+        "function public.evaluate_strategy_capital_reservation("
+        " p_pool_key text,p_strategy_id text,p_request_id text,p_instrument_id text,"
+        " p_position_side text,p_order_class text,p_side text"
+    ) in compact
+    assert (
+        f"alter function public.evaluate_strategy_capital_reservation({identity_signature})"
+        in compact
+    )
+    assert "evaluate_strategy_capital_reservation(text,text,numeric)" not in compact
+    assert "function public._strategy_reservation_decision" in compact
+    evaluate = compact.split(
+        "create or replace function public.evaluate_strategy_capital_reservation", 1
+    )[1].split("alter function public.evaluate_strategy_capital_reservation", 1)[0]
+    reserve = compact.split(
+        "create or replace function public.reserve_strategy_capital", 1
+    )[1].split("alter function public.reserve_strategy_capital", 1)[0]
+    decision = compact.split(
+        "create or replace function public._strategy_reservation_decision", 1
+    )[1].split("alter function public._strategy_reservation_decision", 1)[0]
+    assert "_strategy_reservation_decision" in evaluate
+    assert "_strategy_reservation_decision" in reserve
+    for result_name in (
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+    ):
+        assert result_name in decision
+        assert result_name in reserve
+    assert "intent.desired_quantity" in compact
+
+
+def test_symbol_mutation_validator_binds_full_identity_plan_and_intent_values():
+    compact = _compact()
+    validator = compact.split(
+        "create or replace function public.validate_symbol_risk_configuration_mutation", 1
+    )[1].split(
+        "alter function public.validate_symbol_risk_configuration_mutation", 1
+    )[0]
+    for marker in (
+        "p_lease_id uuid",
+        "p_generation bigint",
+        "p_owner_strategy_id text",
+        "p_owner_instance_id text",
+        "p_instrument_id text",
+        "p_mutation_plan jsonb",
+        "p_step_index bigint",
+        "mutation_plan",
+        "last_validated_step",
+        "entry_intent",
+        "requested_leverage",
+        "margin_mode",
+        "recovery_required",
+    ):
+        assert marker in validator
+    assert "security definer" in validator
+    assert "set search_path = pg_catalog, public, pg_temp" in validator
+    assert "commit_symbol_risk_configuration(uuid,bigint,text)" not in compact
+    sdk_source = (ROOT / "nui/sdk/client.py").read_text(encoding="utf-8")
+    assert "commit_symbol_risk_configuration" not in sdk_source
+    assert (
+        "grant execute on function public.validate_symbol_risk_configuration_mutation("
+        " uuid,bigint,text,text,text,jsonb,bigint) to strategy_user"
+    ) in compact
 
 
 def test_security_and_downgrade_contract_is_fail_closed():

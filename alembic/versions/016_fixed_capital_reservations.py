@@ -199,6 +199,11 @@ def upgrade() -> None:
         sa.Column("fencing_generation", sa.BigInteger(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("mutation_kind", sa.Text()),
+        sa.Column("mutation_plan", postgresql.JSONB()),
+        sa.Column(
+            "last_validated_step", sa.SmallInteger(), nullable=False,
+            server_default=sa.text("0"),
+        ),
         sa.Column("recovery_reason", sa.Text()),
         sa.Column("confirmed_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False,
@@ -231,6 +236,10 @@ def upgrade() -> None:
             name="ck_symbol_risk_leases_recovery_reason",
         ),
         sa.CheckConstraint("fencing_generation>0", name="ck_symbol_risk_leases_fence"),
+        sa.CheckConstraint(
+            "last_validated_step BETWEEN 0 AND 2",
+            name="ck_symbol_risk_leases_validated_step",
+        ),
         schema="public",
     )
     op.create_index(
@@ -1469,13 +1478,163 @@ $function$;
 ALTER FUNCTION public._strategy_reservation_eligibility(text,text,numeric) OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public._strategy_reservation_eligibility(text,text,numeric) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public._strategy_reservation_decision(
+ p_pool_key text,p_strategy_id text,p_request_id text,p_instrument_id text,
+ p_position_side text,p_order_class text,p_side text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE eligibility jsonb; intent public.order_events%ROWTYPE;
+        pool public.accounting_pools%ROWTYPE; epoch public.accounting_epochs%ROWTYPE;
+        proven_spot_quantity numeric; reserved_spot_quantity numeric;
+        approved_order_quantity numeric; approved_reservation_requirement numeric;
+        required_risk numeric; v_reservation_asset text;
+        safety_buffer_pct numeric; frozen_policy_hash text;
+BEGIN
+ SELECT * INTO pool FROM public.accounting_pools
+  WHERE lower(pool_key)=lower(trim(p_pool_key));
+ SELECT * INTO epoch FROM public.accounting_epochs
+  WHERE pool_id=pool.id AND state='ACTIVE';
+ IF epoch.id IS NULL THEN
+  RETURN jsonb_build_object('eligible',false,'block_reason','active epoch missing',
+   'approved_order_quantity',NULL,'approved_reservation_requirement',NULL,
+   'capital_policy_hash',NULL,'epoch_id',NULL);
+ END IF;
+ PERFORM public.lock_accounting_pool_epoch(pool.id,epoch.id);
+ SELECT * INTO intent FROM public.order_events
+  WHERE event_type='ENTRY_INTENT' AND pool_id=pool.id AND epoch_id=epoch.id
+    AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id);
+ IF NOT FOUND OR intent.instrument_id IS DISTINCT FROM trim(p_instrument_id)
+    OR intent.position_side IS DISTINCT FROM upper(p_position_side)
+    OR intent.side IS DISTINCT FROM upper(p_side)
+    OR upper(p_order_class) NOT IN ('ENTRY_INCREASE','SPOT_SELL')
+    OR (pool.pool_kind='FUTURES' AND upper(p_order_class)<>'ENTRY_INCREASE')
+    OR (pool.pool_kind='SPOT' AND upper(p_side)='BUY'
+        AND upper(p_order_class)<>'ENTRY_INCREASE')
+    OR (pool.pool_kind='SPOT' AND upper(p_side)='SELL'
+        AND upper(p_order_class)<>'SPOT_SELL') THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','immutable ENTRY_INTENT identity is missing or contradictory',
+   'approved_order_quantity',NULL,'approved_reservation_requirement',NULL,
+   'capital_policy_hash',NULL,'epoch_id',epoch.id);
+ END IF;
+ SELECT frozen_safety_buffer_pct,capital_policy_hash
+  INTO safety_buffer_pct,frozen_policy_hash
+  FROM public.strategy_capital_allocations
+  WHERE pool_id=pool.id AND epoch_id=epoch.id
+   AND strategy_id=trim(p_strategy_id) AND allocation_basis='FIXED_AMOUNT'
+   AND activation_state='ACTIVE' FOR UPDATE;
+ approved_order_quantity:=intent.desired_quantity;
+ IF NOT FOUND OR intent.intent_config_hash IS DISTINCT FROM frozen_policy_hash THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','ENTRY_INTENT capital policy hash differs from frozen authority',
+   'approved_order_quantity',approved_order_quantity,
+   'approved_reservation_requirement',NULL,
+   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+ END IF;
+ IF intent.price_evidence_at IS NULL THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','immutable ENTRY_INTENT risk valuation timestamp is missing',
+   'approved_order_quantity',approved_order_quantity,
+   'approved_reservation_requirement',NULL,
+   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+ END IF;
+ IF pool.pool_kind='FUTURES' THEN
+  IF intent.requested_leverage IS NULL OR intent.requested_leverage<=0
+     OR intent.margin_mode IS NULL OR btrim(intent.margin_mode)='' THEN
+   RETURN jsonb_build_object('eligible',false,
+    'block_reason','paired Futures leverage and margin evidence is unknown or invalid',
+    'approved_order_quantity',approved_order_quantity,
+    'approved_reservation_requirement',NULL,
+    'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+  END IF;
+  approved_reservation_requirement:=
+   (intent.desired_notional/intent.requested_leverage)*(100+safety_buffer_pct)/100;
+  required_risk:=approved_reservation_requirement;
+  v_reservation_asset:=pool.asset;
+ ELSIF upper(p_order_class)='SPOT_SELL' THEN
+  approved_reservation_requirement:=intent.desired_quantity;
+  required_risk:=intent.desired_notional;
+  SELECT min(current.asset) INTO v_reservation_asset
+   FROM public.strategy_inventory_lots current
+   WHERE current.pool_id=pool.id AND current.epoch_id=epoch.id
+     AND current.strategy_id=trim(p_strategy_id)
+     AND current.instrument_id=trim(p_instrument_id)
+     AND current.remaining_base_quantity>0
+     AND NOT EXISTS(SELECT 1 FROM public.strategy_inventory_lots successor
+                     WHERE successor.supersedes_lot_id=current.lot_id)
+  HAVING count(DISTINCT current.asset)=1;
+ ELSE
+  approved_reservation_requirement:=
+   intent.desired_notional*(100+safety_buffer_pct)/100;
+  required_risk:=approved_reservation_requirement;
+  v_reservation_asset:=pool.asset;
+ END IF;
+ eligibility:=public._strategy_reservation_eligibility(
+  p_pool_key,p_strategy_id,
+  CASE WHEN upper(p_order_class)='SPOT_SELL' THEN 0 ELSE required_risk END);
+ eligibility:=eligibility||jsonb_build_object(
+  'approved_order_quantity',approved_order_quantity,
+  'approved_reservation_requirement',approved_reservation_requirement,
+  'reservation_asset',upper(trim(v_reservation_asset)),
+  'risk_valuation_usdt',required_risk,
+  'risk_valuation_at',intent.price_evidence_at,
+  'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+ IF NOT (eligibility->>'eligible')::boolean THEN RETURN eligibility; END IF;
+ IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l
+   WHERE l.pool_id=pool.id AND upper(l.instrument_id)=upper(p_instrument_id)
+     AND l.state<>'RELEASED' AND l.owner_strategy_id<>trim(p_strategy_id)) THEN
+  RETURN eligibility||jsonb_build_object('eligible',false,
+   'block_reason','symbol risk configuration lease is held by another strategy');
+ END IF;
+ IF upper(p_order_class)='SPOT_SELL' THEN
+  SELECT COALESCE(sum(l.remaining_base_quantity),0) INTO proven_spot_quantity
+   FROM (SELECT current.remaining_base_quantity
+          FROM public.strategy_inventory_lots current
+         WHERE current.pool_id=pool.id AND current.epoch_id=epoch.id
+           AND current.strategy_id=trim(p_strategy_id)
+           AND current.instrument_id=trim(p_instrument_id)
+           AND current.remaining_base_quantity>0
+           AND NOT EXISTS(SELECT 1 FROM public.strategy_inventory_lots successor
+                           WHERE successor.supersedes_lot_id=current.lot_id)
+         FOR UPDATE) l;
+  SELECT COALESCE(sum(active.held_quantity+active.committed_quantity),0)
+    INTO reserved_spot_quantity
+    FROM (SELECT held_quantity,committed_quantity
+            FROM public.capital_reservations current
+           WHERE current.pool_id=pool.id AND current.epoch_id=epoch.id
+             AND current.strategy_id=trim(p_strategy_id)
+             AND current.instrument_id=trim(p_instrument_id)
+             AND current.order_class='SPOT_SELL'
+             AND current.reservation_asset=upper(trim(v_reservation_asset))
+             AND current.state<>'RELEASED'
+           ORDER BY current.reservation_id FOR UPDATE) active;
+  IF v_reservation_asset IS NULL
+     OR proven_spot_quantity-reserved_spot_quantity<approved_reservation_requirement THEN
+   RETURN eligibility||jsonb_build_object('eligible',false,
+    'block_reason','Spot native oversell exceeds proven strategy inventory');
+  END IF;
+ END IF;
+ RETURN eligibility;
+END
+$function$;
+ALTER FUNCTION public._strategy_reservation_decision(text,text,text,text,text,text,text)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public._strategy_reservation_decision(text,text,text,text,text,text,text)
+ FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.evaluate_strategy_capital_reservation(
- p_pool_key text,p_strategy_id text,p_risk_usdt numeric
+ p_pool_key text,p_strategy_id text,p_request_id text,p_instrument_id text,
+ p_position_side text,p_order_class text,p_side text
 ) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
-AS $function$ SELECT public._strategy_reservation_eligibility($1,$2,$3) $function$;
-ALTER FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric) OWNER TO accounting_owner;
-REVOKE ALL ON FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric) FROM PUBLIC;
+AS $function$
+ SELECT public._strategy_reservation_decision($1,$2,$3,$4,$5,$6,$7)
+$function$;
+ALTER FUNCTION public.evaluate_strategy_capital_reservation(text,text,text,text,text,text,text)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.evaluate_strategy_capital_reservation(text,text,text,text,text,text,text)
+ FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.reserve_strategy_capital(
  p_pool_key text,p_strategy_id text,p_request_id text,p_instrument_id text,
@@ -1483,12 +1642,10 @@ CREATE OR REPLACE FUNCTION public.reserve_strategy_capital(
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
-DECLARE eligibility jsonb; reservation public.capital_reservations%ROWTYPE;
+DECLARE decision jsonb; reservation public.capital_reservations%ROWTYPE;
         intent public.order_events%ROWTYPE; pool public.accounting_pools%ROWTYPE;
-        v_pool_id uuid; v_epoch_id uuid; proven_spot_quantity numeric;
-        reserved_spot_quantity numeric; required_quantity numeric;
-        base_requirement numeric; required_risk numeric; v_reservation_asset text;
-        valuation_at timestamptz; safety_buffer_pct numeric; frozen_policy_hash text;
+        v_pool_id uuid; v_epoch_id uuid; required_quantity numeric;
+        required_risk numeric; v_reservation_asset text; valuation_at timestamptz;
 BEGIN
  SELECT p.id,e.id INTO v_pool_id,v_epoch_id FROM public.accounting_pools p
  JOIN public.accounting_epochs e ON e.pool_id=p.id AND e.state='ACTIVE'
@@ -1529,104 +1686,31 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('eligible',true,'replayed',true,
    'reservation_id',reservation.reservation_id,'state',reservation.state,
-   'approved_quantity',reservation.approved_quantity);
+   'approved_order_quantity',intent.desired_quantity,
+   'approved_reservation_requirement',reservation.approved_quantity,
+   'capital_policy_hash',intent.intent_config_hash,'epoch_id',reservation.epoch_id,
+   'block_reason',NULL);
  END IF;
- SELECT frozen_safety_buffer_pct,capital_policy_hash
-  INTO safety_buffer_pct,frozen_policy_hash
-  FROM public.strategy_capital_allocations
-  WHERE pool_id=pool.id AND epoch_id=v_epoch_id
-   AND strategy_id=trim(p_strategy_id) AND allocation_basis='FIXED_AMOUNT'
-   AND activation_state='ACTIVE' FOR UPDATE;
- IF NOT FOUND OR intent.intent_config_hash IS DISTINCT FROM frozen_policy_hash THEN
-  RETURN jsonb_build_object('eligible',false,
-    'block_reason','ENTRY_INTENT capital policy hash differs from frozen authority');
- END IF;
- valuation_at:=intent.price_evidence_at;
- IF valuation_at IS NULL THEN
-  RETURN jsonb_build_object('eligible',false,
-    'block_reason','immutable ENTRY_INTENT risk valuation timestamp is missing');
- END IF;
- IF pool.pool_kind='FUTURES' THEN
-  IF upper(p_order_class)<>'ENTRY_INCREASE'
-     OR intent.requested_leverage IS NULL OR intent.requested_leverage<=0
-     OR intent.margin_mode IS NULL OR btrim(intent.margin_mode)='' THEN
-   RETURN jsonb_build_object('eligible',false,
-    'block_reason','paired Futures leverage and margin evidence is unknown or invalid');
-  END IF;
-  base_requirement:=intent.desired_notional/intent.requested_leverage;
-  required_quantity:=base_requirement*(100+safety_buffer_pct)/100;
-  required_risk:=required_quantity;
-  v_reservation_asset:=pool.asset;
- ELSIF upper(p_order_class)='SPOT_SELL' THEN
-  required_quantity:=intent.desired_quantity;
-  required_risk:=intent.desired_notional;
-  SELECT min(current.asset) INTO v_reservation_asset
-   FROM public.strategy_inventory_lots current
-   WHERE current.pool_id=pool.id AND current.epoch_id=v_epoch_id
-     AND current.strategy_id=trim(p_strategy_id)
-     AND current.instrument_id=trim(p_instrument_id)
-     AND current.remaining_base_quantity>0
-     AND NOT EXISTS(SELECT 1 FROM public.strategy_inventory_lots successor
-                     WHERE successor.supersedes_lot_id=current.lot_id)
-  HAVING count(DISTINCT current.asset)=1;
- ELSE
-  base_requirement:=intent.desired_notional;
-  required_quantity:=base_requirement*(100+safety_buffer_pct)/100;
-  required_risk:=required_quantity;
-  v_reservation_asset:=pool.asset;
- END IF;
- eligibility:=public._strategy_reservation_eligibility(
-   p_pool_key,p_strategy_id,
-   CASE WHEN upper(p_order_class)='SPOT_SELL' THEN 0 ELSE required_risk END);
- IF NOT (eligibility->>'eligible')::boolean THEN RETURN eligibility; END IF;
- IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l
-   WHERE l.pool_id=pool.id AND upper(l.instrument_id)=upper(p_instrument_id)
-     AND l.state<>'RELEASED' AND l.owner_strategy_id<>trim(p_strategy_id)) THEN
-  RETURN eligibility||jsonb_build_object('eligible',false,
-    'block_reason','symbol risk configuration lease is held by another strategy');
- END IF;
- IF upper(p_order_class)='SPOT_SELL' THEN
-  SELECT COALESCE(sum(l.remaining_base_quantity),0) INTO proven_spot_quantity
-   FROM (SELECT current.remaining_base_quantity
-          FROM public.strategy_inventory_lots current
-         WHERE current.pool_id=(eligibility->>'pool_id')::uuid
-           AND current.epoch_id=(eligibility->>'epoch_id')::uuid
-           AND current.strategy_id=trim(p_strategy_id)
-           AND current.instrument_id=trim(p_instrument_id)
-           AND current.remaining_base_quantity>0
-           AND NOT EXISTS(SELECT 1 FROM public.strategy_inventory_lots successor
-                           WHERE successor.supersedes_lot_id=current.lot_id)
-         FOR UPDATE) l;
-  SELECT COALESCE(sum(active.held_quantity+active.committed_quantity),0)
-    INTO reserved_spot_quantity
-    FROM (SELECT held_quantity,committed_quantity
-            FROM public.capital_reservations current
-           WHERE current.pool_id=(eligibility->>'pool_id')::uuid
-             AND current.epoch_id=(eligibility->>'epoch_id')::uuid
-             AND current.strategy_id=trim(p_strategy_id)
-             AND current.instrument_id=trim(p_instrument_id)
-             AND current.order_class='SPOT_SELL'
-             AND current.reservation_asset=upper(trim(v_reservation_asset))
-             AND current.state<>'RELEASED'
-           ORDER BY current.reservation_id FOR UPDATE) active;
-  IF v_reservation_asset IS NULL
-     OR proven_spot_quantity-reserved_spot_quantity<required_quantity THEN
-   RETURN eligibility||jsonb_build_object(
-     'eligible',false,'block_reason','Spot native oversell exceeds proven strategy inventory');
-  END IF;
- END IF;
+ decision:=public._strategy_reservation_decision(
+  p_pool_key,p_strategy_id,p_request_id,p_instrument_id,p_position_side,
+  p_order_class,p_side);
+ IF NOT (decision->>'eligible')::boolean THEN RETURN decision; END IF;
+ required_quantity:=(decision->>'approved_reservation_requirement')::numeric;
+ required_risk:=(decision->>'risk_valuation_usdt')::numeric;
+ v_reservation_asset:=decision->>'reservation_asset';
+ valuation_at:=(decision->>'risk_valuation_at')::timestamptz;
  INSERT INTO public.capital_reservations(pool_id,epoch_id,pool_key,strategy_id,request_id,
   instrument_id,position_side,order_class,side,reservation_asset,requested_quantity,
   approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,
   risk_valuation_at,state,client_order_id,expires_at)
- VALUES ((eligibility->>'pool_id')::uuid,(eligibility->>'epoch_id')::uuid,trim(p_pool_key),
+ VALUES ((decision->>'pool_id')::uuid,(decision->>'epoch_id')::uuid,trim(p_pool_key),
   trim(p_strategy_id),trim(p_request_id),trim(p_instrument_id),upper(p_position_side),
   upper(p_order_class),upper(p_side),upper(trim(v_reservation_asset)),
   required_quantity,required_quantity,required_quantity,0,
   required_risk,valuation_at,'HELD',intent.client_order_id,p_expires_at)
  ON CONFLICT(pool_id,strategy_id,request_id) DO NOTHING RETURNING * INTO reservation;
  IF NOT FOUND THEN SELECT * INTO reservation FROM public.capital_reservations
-   WHERE pool_id=(eligibility->>'pool_id')::uuid AND strategy_id=trim(p_strategy_id)
+   WHERE pool_id=(decision->>'pool_id')::uuid AND strategy_id=trim(p_strategy_id)
      AND request_id=trim(p_request_id) FOR UPDATE; END IF;
  IF upper(p_order_class) IN ('ENTRY_INCREASE','SPOT_SELL')
     AND reservation.state='HELD'
@@ -1635,7 +1719,7 @@ BEGIN
     AND (upper(p_order_class)='ENTRY_INCREASE' OR NOT EXISTS(
       SELECT 1 FROM public.strategy_instrument_claims existing
        WHERE lower(existing.pool_key)=lower(trim(p_pool_key))
-        AND existing.epoch_id=(eligibility->>'epoch_id')::uuid
+        AND existing.epoch_id=(decision->>'epoch_id')::uuid
         AND existing.strategy_id=trim(p_strategy_id)
         AND upper(existing.instrument_id)=upper(trim(p_instrument_id))
         AND existing.position_side=upper(p_position_side)
@@ -1646,14 +1730,14 @@ BEGIN
     lifecycle_state,created_at,released_at)
   SELECT trim(p_strategy_id),trim(p_instrument_id),lower(domain_pool.pool_kind),'BINANCE',
     'capital_reservation',true,clock_timestamp(),'protected reservation claim',
-    trim(p_request_id),trim(p_pool_key),(eligibility->>'epoch_id')::uuid,
+    trim(p_request_id),trim(p_pool_key),(decision->>'epoch_id')::uuid,
     upper(p_position_side),CASE WHEN upper(p_position_side)='BOTH' THEN NULL
       ELSE trim(p_instrument_id)||'-'||upper(p_position_side) END,
     reservation.reservation_id,'PROVISIONAL',clock_timestamp(),NULL
-   FROM public.accounting_pools domain_pool WHERE domain_pool.id=(eligibility->>'pool_id')::uuid;
+   FROM public.accounting_pools domain_pool WHERE domain_pool.id=(decision->>'pool_id')::uuid;
  END IF;
- RETURN eligibility||jsonb_build_object('reservation_id',reservation.reservation_id,
-   'state',reservation.state,'approved_quantity',reservation.approved_quantity);
+ RETURN decision||jsonb_build_object('reservation_id',reservation.reservation_id,
+   'state',reservation.state);
 END
 $function$;
 ALTER FUNCTION public.reserve_strategy_capital(text,text,text,text,text,text,text,timestamptz)
@@ -2827,32 +2911,140 @@ ALTER FUNCTION public.authorize_symbol_risk_configuration(uuid,text,text,text,te
 REVOKE ALL ON FUNCTION public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz)
  FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION public.commit_symbol_risk_configuration(
- p_lease_id uuid,p_generation bigint,p_mutation_kind text
+CREATE OR REPLACE FUNCTION public.validate_symbol_risk_configuration_mutation(
+ p_lease_id uuid,p_generation bigint,p_owner_strategy_id text,
+ p_owner_instance_id text,p_instrument_id text,p_mutation_plan jsonb,
+ p_step_index bigint
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
+        r public.capital_reservations%ROWTYPE;
+        intent public.order_events%ROWTYPE;
+        step jsonb; step_kind text; step_value text;
+        step_count bigint; v_index bigint;
 BEGIN
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
+ PERFORM pg_advisory_xact_lock(hashtextextended(
+  lower(l.pool_key)||E'\x1f'||upper(l.instrument_id),0));
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id FOR UPDATE;
- IF l.fencing_generation<>p_generation OR l.state<>'HELD' THEN
-  RAISE EXCEPTION 'symbol lease fencing conflict' USING ERRCODE='40001'; END IF;
- IF l.expires_at<=clock_timestamp() THEN
-  UPDATE public.symbol_risk_configuration_leases SET state='RECOVERY_REQUIRED',
-    mutation_kind=p_mutation_kind,updated_at=clock_timestamp() WHERE lease_id=p_lease_id;
-  RETURN jsonb_build_object('lease_id',p_lease_id,'fencing_generation',p_generation,
-    'state','RECOVERY_REQUIRED','block_reason','lease expired before signed mutation');
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE lease_id=l.lease_id AND lease_fencing_generation=l.fencing_generation
+  FOR UPDATE;
+ SELECT * INTO intent FROM public.order_events
+  WHERE event_type='ENTRY_INTENT' AND pool_id=l.pool_id AND epoch_id=l.epoch_id
+   AND strategy_id=r.strategy_id AND request_id=r.request_id
+   AND instrument_id=r.instrument_id;
+ IF l.fencing_generation IS DISTINCT FROM p_generation
+    OR l.owner_strategy_id IS DISTINCT FROM trim(p_owner_strategy_id)
+    OR l.owner_instance_id IS DISTINCT FROM trim(p_owner_instance_id)
+    OR upper(l.instrument_id) IS DISTINCT FROM upper(trim(p_instrument_id))
+    OR r.reservation_id IS NULL OR intent.id IS NULL
+    OR l.state NOT IN ('HELD','MUTATING') THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation lease identity or lifecycle is invalid');
  END IF;
+ IF p_mutation_plan IS NULL OR jsonb_typeof(p_mutation_plan)<>'object'
+    OR (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(p_mutation_plan) key)
+       IS DISTINCT FROM ARRAY['steps']::text[]
+    OR jsonb_typeof(p_mutation_plan->'steps')<>'array' THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan shape is invalid');
+ END IF;
+ step_count:=jsonb_array_length(p_mutation_plan->'steps');
+ IF step_count NOT IN (1,2) OR p_step_index<1 OR p_step_index>step_count THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan step is invalid');
+ END IF;
+ FOR v_index IN 0..step_count-1 LOOP
+  step:=(p_mutation_plan->'steps')->v_index;
+  IF jsonb_typeof(step)<>'object'
+     OR (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(step) key)
+        IS DISTINCT FROM ARRAY['kind','value']::text[]
+     OR jsonb_typeof(step->'kind')<>'string'
+     OR jsonb_typeof(step->'value')<>'string' THEN
+   RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+    'fencing_generation',l.fencing_generation,'state',l.state,
+    'block_reason','symbol mutation plan step shape is invalid');
+  END IF;
+  step_kind:=step->>'kind';
+  step_value:=step->>'value';
+  IF step_kind='MARGIN_TYPE' THEN
+   IF step_value IS DISTINCT FROM intent.margin_mode
+      OR step_value IS DISTINCT FROM upper(btrim(step_value)) THEN
+    RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+     'fencing_generation',l.fencing_generation,'state',l.state,
+     'block_reason','symbol mutation margin target differs from immutable intent');
+   END IF;
+  ELSIF step_kind='LEVERAGE' THEN
+   IF step_value !~ '^(0|[1-9][0-9]*)\.[0-9]{18}$'
+      OR step_value::numeric IS DISTINCT FROM intent.requested_leverage
+      OR step_value IS DISTINCT FROM intent.requested_leverage::numeric(38,18)::text THEN
+    RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+     'fencing_generation',l.fencing_generation,'state',l.state,
+     'block_reason','symbol mutation leverage target differs from immutable intent');
+   END IF;
+  ELSE
+   RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+    'fencing_generation',l.fencing_generation,'state',l.state,
+    'block_reason','symbol mutation kind is invalid');
+  END IF;
+ END LOOP;
+ IF step_count=2 AND (p_mutation_plan->'steps'->0->>'kind')
+    IS NOT DISTINCT FROM (p_mutation_plan->'steps'->1->>'kind') THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan contains a duplicate step');
+ END IF;
+ IF l.expires_at<=clock_timestamp() THEN
+  UPDATE public.symbol_risk_configuration_leases
+   SET state='RECOVERY_REQUIRED',recovery_reason='lease expired before signed mutation',
+       updated_at=clock_timestamp()
+   WHERE lease_id=p_lease_id RETURNING * INTO l;
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason',l.recovery_reason);
+ END IF;
+ IF l.state='HELD' AND p_step_index<>1 THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan step is out of order');
+ END IF;
+ IF l.state='MUTATING' AND l.mutation_plan IS DISTINCT FROM p_mutation_plan THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan differs from the immutable lease plan');
+ END IF;
+ IF l.state='MUTATING' AND p_step_index=l.last_validated_step THEN
+  RETURN jsonb_build_object('authorized',true,'replayed',true,
+   'lease_id',p_lease_id,'fencing_generation',l.fencing_generation,
+   'state',l.state,'last_validated_step',l.last_validated_step);
+ END IF;
+ IF l.state='MUTATING' AND p_step_index<>l.last_validated_step+1 THEN
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason','symbol mutation plan step is out of order');
+ END IF;
+ step:=(p_mutation_plan->'steps')->((p_step_index-1)::integer);
  UPDATE public.symbol_risk_configuration_leases SET state='MUTATING',
-  mutation_kind=p_mutation_kind,updated_at=clock_timestamp() WHERE lease_id=p_lease_id;
- RETURN jsonb_build_object('lease_id',p_lease_id,'fencing_generation',p_generation,'state','MUTATING');
+  mutation_plan=COALESCE(mutation_plan,p_mutation_plan),
+  last_validated_step=p_step_index,mutation_kind=step->>'kind',
+  updated_at=clock_timestamp() WHERE lease_id=p_lease_id RETURNING * INTO l;
+ RETURN jsonb_build_object('authorized',true,'replayed',false,
+  'lease_id',p_lease_id,'fencing_generation',l.fencing_generation,
+  'state',l.state,'last_validated_step',l.last_validated_step,
+  'mutation_kind',l.mutation_kind);
 END
 $function$;
-ALTER FUNCTION public.commit_symbol_risk_configuration(uuid,bigint,text) OWNER TO accounting_owner;
-REVOKE ALL ON FUNCTION public.commit_symbol_risk_configuration(uuid,bigint,text) FROM PUBLIC;
+ALTER FUNCTION public.validate_symbol_risk_configuration_mutation(
+ uuid,bigint,text,text,text,jsonb,bigint) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.validate_symbol_risk_configuration_mutation(
+ uuid,bigint,text,text,text,jsonb,bigint) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public._symbol_risk_configuration_release_proof(
  p_lease_id uuid,p_signed_readback_at timestamptz
@@ -3384,7 +3576,8 @@ REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,
  public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text),
  public.recover_strategy_instrument_claim(uuid,text,timestamptz,text)
  FROM strategy_user;
-GRANT EXECUTE ON FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric)
+GRANT EXECUTE ON FUNCTION public.evaluate_strategy_capital_reservation(
+ text,text,text,text,text,text,text)
  TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reserve_strategy_capital(text,text,text,text,text,text,text,timestamptz)
  TO strategy_user;
@@ -3395,9 +3588,10 @@ GRANT EXECUTE ON FUNCTION public.mark_strategy_reservation_submitting(uuid,text)
  public.amend_strategy_reservation(uuid,numeric,numeric,timestamptz),
  public.expire_strategy_reservations(text),
  public.begin_strategy_instrument_claim_release(uuid),
- public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz),
- public.commit_symbol_risk_configuration(uuid,bigint,text)
+ public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz)
  TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
+ uuid,bigint,text,text,text,jsonb,bigint) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
  TO accounting_ingest,accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.finalize_strategy_reservation_terminal(uuid)
@@ -3488,7 +3682,8 @@ DROP FUNCTION public.read_symbol_risk_configuration_release_candidates(
  uuid,uuid,timestamptz);
 DROP FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz);
 DROP FUNCTION public._symbol_risk_configuration_release_proof(uuid,timestamptz);
-DROP FUNCTION public.commit_symbol_risk_configuration(uuid,bigint,text);
+DROP FUNCTION public.validate_symbol_risk_configuration_mutation(
+ uuid,bigint,text,text,text,jsonb,bigint);
 DROP FUNCTION public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz);
 DROP FUNCTION public.recover_strategy_instrument_claim(uuid,text,timestamptz,text);
 DROP FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint);
@@ -3506,7 +3701,10 @@ DROP FUNCTION public.expire_symbol_risk_configuration_leases(text);
 DROP FUNCTION public.acquire_symbol_risk_configuration_lease(uuid,text,text,text,text,timestamptz);
 DROP FUNCTION public.transition_strategy_capital_reservation(uuid,text,text,numeric,numeric,text,text,text);
 DROP FUNCTION public.reserve_strategy_capital(text,text,text,text,text,text,text,timestamptz);
-DROP FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric);
+DROP FUNCTION public.evaluate_strategy_capital_reservation(
+ text,text,text,text,text,text,text);
+DROP FUNCTION public._strategy_reservation_decision(
+ text,text,text,text,text,text,text);
 DROP FUNCTION public._strategy_reservation_eligibility(text,text,numeric);
 DROP FUNCTION public.read_capital_adjustment_preview(uuid);
 DROP FUNCTION public.fail_capital_adjustment_preview(uuid,uuid,text,text,text);

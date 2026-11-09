@@ -6,6 +6,7 @@ Phase-4 release lane.
 """
 from pathlib import Path
 import copy
+import json
 import re
 from types import SimpleNamespace
 
@@ -56,6 +57,43 @@ def _entry_intent(
             "b" * 64,
         ),
     )
+
+
+def _evaluate_reservation(
+    cursor, pool_key: str, request_id: str, instrument_id: str, *,
+    position_side: str = "LONG", order_class: str = "ENTRY_INCREASE",
+    side: str = "BUY", strategy_id: str = "S3",
+):
+    cursor.execute(
+        "SELECT public.evaluate_strategy_capital_reservation("
+        "%s,%s,%s,%s,%s,%s,%s)",
+        (
+            pool_key, strategy_id, request_id, instrument_id,
+            position_side, order_class, side,
+        ),
+    )
+    return cursor.fetchone()[0]
+
+
+def _validate_symbol_mutation(
+    cursor, lease_id, generation: int, owner_instance_id: str,
+    instrument_id: str, *, step_index: int = 1,
+    plan_order: tuple[str, ...] = ("LEVERAGE",),
+):
+    values = {
+        "MARGIN_TYPE": "ISOLATED",
+        "LEVERAGE": "10.000000000000000000",
+    }
+    plan = {"steps": [{"kind": kind, "value": values[kind]} for kind in plan_order]}
+    cursor.execute(
+        "SELECT public.validate_symbol_risk_configuration_mutation("
+        "%s,%s,'S3',%s,%s,%s::jsonb,%s)",
+        (
+            lease_id, generation, owner_instance_id, instrument_id,
+            json.dumps(plan, separators=(",", ":")), step_index,
+        ),
+    )
+    return cursor.fetchone()[0]
 
 
 def _persist_signed_reconciliation(
@@ -229,6 +267,313 @@ def test_live_reservation_derives_risk_from_intent_and_rejects_unknown_leverage(
         unknown = cursor.fetchone()[0]
         assert unknown["eligible"] is False
         assert "leverage and margin evidence" in unknown["block_reason"]
+        cursor.execute("RESET ROLE")
+
+
+def test_live_evaluate_and_reserve_share_identity_decision_and_explicit_units(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    cases = (
+        {
+            "kind": "FUTURES", "instrument": "BTCUSDT-PERP.BINANCE",
+            "position_side": "LONG", "order_class": "ENTRY_INCREASE",
+            "side": "BUY", "quantity": "2", "notional": "1000",
+            "leverage": "10", "requirement": Decimal("100"),
+        },
+        {
+            "kind": "SPOT", "instrument": "ETHUSDT.BINANCE",
+            "position_side": "BOTH", "order_class": "ENTRY_INCREASE",
+            "side": "BUY", "quantity": "0.25", "notional": "100",
+            "leverage": None, "requirement": Decimal("100"),
+        },
+        {
+            "kind": "SPOT", "instrument": "BTCUSDT.BINANCE",
+            "position_side": "BOTH", "order_class": "SPOT_SELL",
+            "side": "SELL", "quantity": "0.5", "notional": "50",
+            "leverage": None, "requirement": Decimal("0.5"),
+        },
+    )
+    with connection.cursor() as cursor:
+        for index, case in enumerate(cases):
+            pool_key = f"decision-parity-{index}-{uuid.uuid4().hex[:8]}"
+            pool_id, epoch_id = _pool_epoch(cursor, pool_key, kind=case["kind"])
+            _fixed_allocation(cursor, pool_id, epoch_id)
+            fresh_at = datetime.now(timezone.utc).isoformat()
+            snapshot_id = _snapshot(
+                cursor, pool_id, epoch_id, f"decision-parity-{index}",
+                wallet="500" if case["kind"] == "FUTURES" else None,
+                spot_free=None if case["kind"] == "FUTURES" else "500",
+                spot_locked=None if case["kind"] == "FUTURES" else "0",
+                fetched_at=fresh_at,
+            )
+            _reconcile(
+                cursor, epoch_id, snapshot_id, expected="500", observed="500",
+                source_fresh_at=fresh_at,
+            )
+            if case["order_class"] == "SPOT_SELL":
+                cursor.execute(
+                    "INSERT INTO strategy_inventory_lots("
+                    "pool_id,epoch_id,strategy_id,instrument_id,asset,base_quantity,"
+                    "cost_amount,cost_currency,remaining_base_quantity,fee_amount,"
+                    "client_order_id,venue_order_id,trade_id,lot_state,acquired_at) "
+                    "VALUES(%s,%s,'S3',%s,'BTC',1,100,'USDT',1,0,"
+                    "'decision-lot-client','decision-lot-venue',%s,'OPEN',"
+                    "clock_timestamp())",
+                    (pool_id, epoch_id, case["instrument"], f"decision-lot-{index}"),
+                )
+            request_id = f"decision-request-{index}"
+            cursor.execute("SET ROLE strategy_user")
+            _entry_intent(
+                cursor, pool_key, request_id, f"decision-client-{index}",
+                case["instrument"], side=case["side"],
+                position_side=case["position_side"], quantity=case["quantity"],
+                notional=case["notional"], leverage=case["leverage"],
+            )
+            evaluated = _evaluate_reservation(
+                cursor, pool_key, request_id, case["instrument"],
+                position_side=case["position_side"],
+                order_class=case["order_class"], side=case["side"],
+            )
+            assert evaluated["eligible"] is True
+            assert Decimal(evaluated["approved_order_quantity"]) == Decimal(
+                case["quantity"]
+            )
+            assert Decimal(evaluated["approved_reservation_requirement"]) == case[
+                "requirement"
+            ]
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT count(*) FROM capital_reservations WHERE pool_id=%s",
+                (pool_id,),
+            )
+            assert cursor.fetchone() == (0,)
+            cursor.execute(
+                "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s",
+                (epoch_id,),
+            )
+            assert cursor.fetchone() == (0,)
+            cursor.execute(
+                "SELECT count(*) FROM symbol_risk_configuration_leases "
+                "WHERE epoch_id=%s", (epoch_id,),
+            )
+            assert cursor.fetchone() == (0,)
+            cursor.execute("SET ROLE strategy_user")
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,%s,%s,%s,clock_timestamp()+interval '5 minutes')",
+                (
+                    pool_key, request_id, case["instrument"], case["position_side"],
+                    case["order_class"], case["side"],
+                ),
+            )
+            reserved = cursor.fetchone()[0]
+            for key in (
+                "eligible", "block_reason", "approved_order_quantity",
+                "approved_reservation_requirement", "capital_policy_hash",
+                "epoch_id",
+            ):
+                assert reserved[key] == evaluated[key]
+            cursor.execute("RESET ROLE")
+
+
+def test_live_symbol_mutation_validator_binds_plan_order_identity_and_values(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"mutation-plan-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "mutation-plan", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "mutation-request", "mutation-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','mutation-request','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'BTCUSDT-PERP.BINANCE','S3','runner-plan',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservation["reservation_id"], pool_key),
+        )
+        lease = cursor.fetchone()[0]
+        plan = (
+            '{"steps":[{"kind":"MARGIN_TYPE","value":"ISOLATED"},'
+            '{"kind":"LEVERAGE","value":"10.000000000000000000"}]}'
+        )
+        wrong_value = (
+            '{"steps":[{"kind":"MARGIN_TYPE","value":"ISOLATED"},'
+            '{"kind":"LEVERAGE","value":"5.000000000000000000"}]}'
+        )
+        with pytest.raises(Exception, match="does not exist|permission denied"):
+            cursor.execute(
+                "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
+                (lease["lease_id"],),
+            )
+        cursor.execute(
+            "SELECT public.validate_symbol_risk_configuration_mutation("
+            "%s,1,'S3','runner-plan','BTCUSDT-PERP.BINANCE',%s::jsonb,1)",
+            (lease["lease_id"], wrong_value),
+        )
+        assert cursor.fetchone()[0]["authorized"] is False
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,mutation_plan,last_validated_step FROM "
+            "symbol_risk_configuration_leases WHERE lease_id=%s",
+            (lease["lease_id"],),
+        )
+        assert cursor.fetchone() == ("HELD", None, 0)
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.validate_symbol_risk_configuration_mutation("
+            "%s,1,'S3','runner-plan','BTCUSDT-PERP.BINANCE',%s::jsonb,2)",
+            (lease["lease_id"], plan),
+        )
+        assert cursor.fetchone()[0]["authorized"] is False
+        cursor.execute(
+            "SELECT public.validate_symbol_risk_configuration_mutation("
+            "%s,1,'S3','runner-plan','BTCUSDT-PERP.BINANCE',%s::jsonb,1)",
+            (lease["lease_id"], plan),
+        )
+        first = cursor.fetchone()[0]
+        assert first["authorized"] is True
+        assert first["state"] == "MUTATING"
+        assert first["last_validated_step"] == 1
+        cursor.execute(
+            "SELECT public.validate_symbol_risk_configuration_mutation("
+            "%s,1,'S3','runner-plan','BTCUSDT-PERP.BINANCE',%s::jsonb,1)",
+            (lease["lease_id"], plan),
+        )
+        assert cursor.fetchone()[0]["replayed"] is True
+        cursor.execute(
+            "SELECT public.validate_symbol_risk_configuration_mutation("
+            "%s,1,'S3','runner-plan','BTCUSDT-PERP.BINANCE',%s::jsonb,2)",
+            (lease["lease_id"], plan),
+        )
+        second = cursor.fetchone()[0]
+        assert second["authorized"] is True
+        assert second["last_validated_step"] == 2
+        cursor.execute("RESET ROLE")
+
+        _entry_intent(
+            cursor, pool_key, "reverse-plan-request", "reverse-plan-client",
+            "ETHUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','reverse-plan-request','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        reverse_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ETHUSDT-PERP.BINANCE','S3','runner-reverse',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reverse_reservation["reservation_id"], pool_key),
+        )
+        reverse_lease = cursor.fetchone()[0]
+        for denied in (
+            _validate_symbol_mutation(
+                cursor, reverse_lease["lease_id"], 1, "wrong-owner",
+                "ETHUSDT-PERP.BINANCE", plan_order=("LEVERAGE", "MARGIN_TYPE"),
+            ),
+            _validate_symbol_mutation(
+                cursor, reverse_lease["lease_id"], 1, "runner-reverse",
+                "BTCUSDT-PERP.BINANCE", plan_order=("LEVERAGE", "MARGIN_TYPE"),
+            ),
+            _validate_symbol_mutation(
+                cursor, reverse_lease["lease_id"], 2, "runner-reverse",
+                "ETHUSDT-PERP.BINANCE", plan_order=("LEVERAGE", "MARGIN_TYPE"),
+            ),
+        ):
+            assert denied["authorized"] is False
+        reverse_first = _validate_symbol_mutation(
+            cursor, reverse_lease["lease_id"], 1, "runner-reverse",
+            "ETHUSDT-PERP.BINANCE", plan_order=("LEVERAGE", "MARGIN_TYPE"),
+        )
+        assert reverse_first["authorized"] is True
+        changed_plan = _validate_symbol_mutation(
+            cursor, reverse_lease["lease_id"], 1, "runner-reverse",
+            "ETHUSDT-PERP.BINANCE", step_index=2,
+            plan_order=("MARGIN_TYPE", "LEVERAGE"),
+        )
+        assert changed_plan["authorized"] is False
+        reverse_second = _validate_symbol_mutation(
+            cursor, reverse_lease["lease_id"], 1, "runner-reverse",
+            "ETHUSDT-PERP.BINANCE", step_index=2,
+            plan_order=("LEVERAGE", "MARGIN_TYPE"),
+        )
+        assert reverse_second["authorized"] is True
+        cursor.execute("RESET ROLE")
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "expired-plan-request", "expired-plan-client",
+            "ADAUSDT-PERP.BINANCE", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','expired-plan-request','ADAUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        expired_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-expired-plan',"
+            "clock_timestamp()+interval '5 minutes')",
+            (expired_reservation["reservation_id"], pool_key),
+        )
+        expired_lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE lease_id=%s",
+            (expired_lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        expired = _validate_symbol_mutation(
+            cursor, expired_lease["lease_id"], 1, "runner-expired-plan",
+            "ADAUSDT-PERP.BINANCE",
+        )
+        assert expired["authorized"] is False
+        assert expired["state"] == "RECOVERY_REQUIRED"
+        recovery_retry = _validate_symbol_mutation(
+            cursor, expired_lease["lease_id"], 1, "runner-expired-plan",
+            "ADAUSDT-PERP.BINANCE",
+        )
+        assert recovery_retry["authorized"] is False
+        assert recovery_retry["state"] == "RECOVERY_REQUIRED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET state='RELEASED' "
+            "WHERE lease_id=%s", (expired_lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        released = _validate_symbol_mutation(
+            cursor, expired_lease["lease_id"], 1, "runner-expired-plan",
+            "ADAUSDT-PERP.BINANCE",
+        )
+        assert released["authorized"] is False
+        assert released["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
 
 
@@ -847,11 +1192,10 @@ def test_live_conflicting_zero_and_nonzero_position_rows_never_release_lease(
             (reservation["reservation_id"], pool_key),
         )
         lease = cursor.fetchone()[0]
-        cursor.execute(
-            "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
-            (lease["lease_id"],),
-        )
-        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        assert _validate_symbol_mutation(
+            cursor, lease["lease_id"], 1, "lease-conflict-runner",
+            "SOLUSDT-PERP.BINANCE",
+        )["state"] == "MUTATING"
         cursor.execute("RESET ROLE")
 
         signed_at = datetime.now(timezone.utc) + timedelta(milliseconds=500)
@@ -2514,11 +2858,10 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         assert cursor.fetchone() == (
             str(lease["lease_id"]), lease["fencing_generation"],
         )
-        with pytest.raises(Exception, match="fencing conflict"):
-            cursor.execute(
-                "SELECT public.commit_symbol_risk_configuration("
-                "%s,2,'LEVERAGE')", (lease["lease_id"],),
-            )
+        denied_generation = _validate_symbol_mutation(
+            cursor, lease["lease_id"], 2, "runner-a", "ADAUSDT-PERP.BINANCE",
+        )
+        assert denied_generation["authorized"] is False
         cursor.execute("RESET ROLE")
         cursor.execute(
             "UPDATE symbol_risk_configuration_leases "
@@ -2605,11 +2948,9 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         )
         restarted = cursor.fetchone()[0]
         assert restarted["fencing_generation"] == 2
-        cursor.execute(
-            "SELECT public.commit_symbol_risk_configuration(%s,2,'LEVERAGE')",
-            (restarted["lease_id"],),
-        )
-        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        assert _validate_symbol_mutation(
+            cursor, restarted["lease_id"], 2, "runner-b", "ADAUSDT-PERP.BINANCE",
+        )["state"] == "MUTATING"
         cursor.execute("RESET ROLE")
         release_at = datetime.now(timezone.utc)
         release_text = release_at.isoformat()
@@ -2843,11 +3184,10 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
             (mutating_reservation["reservation_id"], pool_key),
         )
         mutating_lease = cursor.fetchone()[0]
-        cursor.execute(
-            "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
-            (mutating_lease["lease_id"],),
-        )
-        assert cursor.fetchone()[0]["state"] == "MUTATING"
+        assert _validate_symbol_mutation(
+            cursor, mutating_lease["lease_id"], 1, "runner-mutating",
+            "ETHUSDT-PERP.BINANCE",
+        )["state"] == "MUTATING"
         with pytest.raises(Exception, match="claim activation or reservation hold is stale"):
             cursor.execute(
                 "SELECT public.activate_strategy_instrument_claim(%s,%s)",
@@ -3150,11 +3490,10 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
             )
             leases[label] = cursor.fetchone()[0]
             if label == "mutating":
-                cursor.execute(
-                    "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
-                    (leases[label]["lease_id"],),
-                )
-                assert cursor.fetchone()[0]["state"] == "MUTATING"
+                assert _validate_symbol_mutation(
+                    cursor, leases[label]["lease_id"], 1,
+                    "runner-expiry-mutating", instrument,
+                )["state"] == "MUTATING"
             cursor.execute("RESET ROLE")
         cursor.execute(
             "UPDATE symbol_risk_configuration_leases SET expires_at="

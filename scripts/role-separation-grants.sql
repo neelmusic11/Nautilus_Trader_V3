@@ -224,7 +224,9 @@ REVOKE ALL ON capital_reservations FROM strategy_user;
 REVOKE ALL ON capital_reservations FROM accounting_manager;
 REVOKE ALL ON symbol_risk_configuration_leases FROM strategy_user;
 REVOKE ALL ON symbol_risk_configuration_leases FROM accounting_manager;
-GRANT EXECUTE ON FUNCTION public.evaluate_strategy_capital_reservation(text,text,numeric)
+GRANT EXECUTE ON FUNCTION public.evaluate_strategy_capital_reservation(
+  text,text,text,text,text,text,text
+)
   TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reserve_strategy_capital(
   text,text,text,text,text,text,text,timestamptz
@@ -236,9 +238,11 @@ GRANT EXECUTE ON FUNCTION public.mark_strategy_reservation_submitting(uuid,text)
   public.amend_strategy_reservation(uuid,numeric,numeric,timestamptz),
   public.expire_strategy_reservations(text),
   public.begin_strategy_instrument_claim_release(uuid),
-  public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz),
-  public.commit_symbol_risk_configuration(uuid,bigint,text)
+  public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz)
 TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
+  uuid,bigint,text,text,text,jsonb,bigint
+) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
 TO accounting_ingest, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.finalize_strategy_reservation_terminal(uuid)
