@@ -361,7 +361,7 @@ unprovable strategy values unavailable rather than zero.
 - [ ] Commit `feat(accounting): fence reservation submit lifecycle`.
 - [ ] Complete specification and quality review.
 
-## Chunk 4: Six strategy paths and realized compounding
+## Chunk 4: Six strategy paths with fixed-capital enforcement
 
 ### Task 4.4: Integrate the existing sizing and entry seams
 
@@ -373,16 +373,19 @@ unprovable strategy values unavailable rather than zero.
 - Modify only as required: existing fill/restart/position metadata helpers
 - Modify: real S3/S4/S5/S6/S8/S11 entry seams listed in the Phase 3 handoff
 - Modify: `strategies/run.py`
-- Create/extend: six-path compounding/reservation/restart tests
+- Create/extend: six-path fixed-capital/reservation/restart tests
 
 - [ ] Write behavioral REDs against each real entry method, not AST-only or
   canned helper tests.
 - [ ] Replace live/demo percentage or fixed-equity authority with:
 
   ```text
-  realized_wallet
+  fixed_capital_basis
     = fixed opening allocation
     + net audited capital transfers
+
+  realized_wallet
+    = fixed_capital_basis
     + realized trade PnL
     + funding
     + signed commissions
@@ -392,9 +395,11 @@ unprovable strategy values unavailable rather than zero.
     = realized_wallet + min(current_unrealized_pnl, 0)
   ```
 
-- [ ] Feed `realized_wallet` into each strategy's existing sizing formula and
-  use `max_deployable` as the hard reservation ceiling. Do not replace signals,
-  slot logic, risk fractions, leverage rules or instrument quantity flooring.
+- [ ] Feed `fixed_capital_basis` into each strategy's existing sizing formula
+  and use `max_deployable` as the hard reservation ceiling. The realized wallet
+  is reporting/reconciliation evidence in Phase 4; realized gains do not enlarge
+  the sizing basis. Do not replace signals, slot logic, risk fractions,
+  leverage rules or instrument quantity flooring.
 - [ ] Preserve positive uPnL as display-only; negative uPnL reduces headroom.
 - [ ] Preserve `initial_equity` only for explicit backtest/simulation paths.
 - [ ] In `off`, preserve current calls and quantities exactly. In `observe`,
@@ -412,7 +417,7 @@ unprovable strategy values unavailable rather than zero.
 - [ ] On restart register every non-terminal exact claim in the existing core
   registry before execution reconciliation.
 - [ ] Run the affected six-path suite and the exact 84-test safety command.
-- [ ] Commit `feat(accounting): compound fixed capital at six entry paths`.
+- [ ] Commit `feat(accounting): authorize fixed capital at six entry paths`.
 - [ ] Complete specification and quality review.
 
 ## Chunk 5: Existing manager, NUI and Telegram surfaces
@@ -617,8 +622,8 @@ unprovable strategy values unavailable rather than zero.
 
 Create a dedicated handoff referencing exact Phase 4 commits, revision 016,
 fixed-opening and capital-adjustment versions, epoch/rebuild evidence, observe/enforce soak, canary
-results and remaining operator actions. Realized-wallet compounding is already
-part of Phase 4. Phase 5 remains default-disabled and is limited to the
+results and remaining operator actions. Phase 5 remains default-disabled and
+activates realized-only compounding one strategy at a time before the
 persisted local-IANA daily-risk migration, long-horizon reporting, and fleet
 cutover work explicitly approved in its own reviewed design.
 

@@ -22,9 +22,9 @@
 - [x] Implementation permission changed to `yes` for isolated, default-off
   Phase 4 reservation/enforcement development
 - [x] Task 4.1 default-off lane implemented and independently approved
-- [ ] Task 4.2 revision-016 contract approved — paused with one Important
-  expired-lease restart/recovery finding and preserved unverified WIP; see
-  `PAUSE_HANDOFF_2026-10-30.md`
+- [ ] Task 4.2 revision-016 integration checkpoint approved — the original
+  expired-lease recovery finding is fixed and reviewed; final cross-repository
+  integration review remains required
 - [ ] Tasks 4.3–4.7 implemented and independently approved
 - [ ] Runtime activation/deployment permission granted after every signed
   accounting, allocation, soak, reconciliation and maintenance gate passes
