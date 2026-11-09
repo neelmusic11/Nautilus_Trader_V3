@@ -22,19 +22,23 @@
 - [x] Implementation permission changed to `yes` for isolated, default-off
   Phase 4 reservation/enforcement development
 - [x] Task 4.1 default-off lane implemented and independently approved
-- [ ] Task 4.2 revision-016 integration checkpoint approved — the original
-  expired-lease recovery finding is fixed and reviewed; final cross-repository
-  integration review remains required
+- [x] Task 4.2 revision-016 integration checkpoint approved, including expired
+  lease recovery, replay binding, signed-position ambiguity rejection, reset
+  reason binding and sequential cross-repository reviews
+- [x] Operator pre-approvals recorded for staged backup/migration/deployment,
+  signed baseline read, restart, observe and S3 canary actions; each remains
+  conditional on its fresh hard-gate evidence
 - [ ] Tasks 4.3–4.7 implemented and independently approved
 - [ ] Runtime activation/deployment permission granted after every signed
   accounting, allocation, soak, reconciliation and maintenance gate passes
 
 ## Immediate next step
 
-The original Task 4.2 recovery WIP is complete and sequentially reviewed. The
-current work is limited to the clean integration checkpoint governed by the
-2026-11-09 resume plan. Remain read-only against the runtime. The reviewed NUI
-fail-closed correction is a regression boundary; no signed reset,
-observe/enforce activation or deployment may occur until Task 4.2–4.7 reviews
-and the fixed targets, ACTIVE epoch, attribution, reconciliation, shadow soak
-and flat/orderless gates are satisfied.
+Execute Task 4.3 SDK and compiled Binance boundary development in the isolated
+integration worktrees, default off, under the 2026-11-09 Task 4.3 TDD plan.
+Runtime deployment remains stopped: exact pool/targets are absent; the
+coordinator is exited; the pool is STALE; the epoch is RECONSTRUCTING; no
+reconciliation exists; current orders/positions prevent reset; and 24 hours of
+healthy shadow evidence is not proven. Preserve the authorized signed read for
+the final flat/orderless reset gate. Do not migrate, deploy, restart or change
+modes until Tasks 4.3–4.7 and all runtime gates are freshly verified.
