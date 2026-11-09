@@ -215,6 +215,44 @@ def test_phase3_docs_reserve_revision_016_for_future_phase4(
     assert "Future Phase 4 reservations must use revision 015" not in handoff
 
 
+def test_phase4_lane_orders_current_revision_015_before_revision_016(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    revision_015_path = "alembic/versions/015_fix_nui_pnl_misattribution.py"
+    revision_016_path = "alembic/versions/016_fixed_capital_reservations.py"
+    revision_015_chain = (
+        "revision: 015_fix_nui_pnl_misattribution; "
+        "down_revision: 014_extend_strategy_accounting"
+    )
+    revision_016_chain = (
+        "revision: 016_fixed_capital_reservations; "
+        "down_revision: 015_fix_nui_pnl_misattribution"
+    )
+    for marker in (
+        revision_015_path,
+        revision_016_path,
+        revision_015_chain,
+        revision_016_chain,
+        "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
+    ):
+        assert marker in result.stdout
+    assert result.stdout.index(revision_015_path) < result.stdout.index(
+        revision_016_path
+    )
+    assert result.stdout.index(revision_015_chain) < result.stdout.index(
+        revision_016_chain
+    )
+
+
 def test_phase3_requires_strategies_checkout_before_running(
     repo_root: Path,
     tmp_path: Path,
