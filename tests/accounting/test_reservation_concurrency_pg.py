@@ -14,6 +14,7 @@ from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+import time
 import uuid
 
 import pytest
@@ -22,8 +23,7 @@ from nui.sdk import venue_binance
 from tests.accounting.test_012_accounting_journal import (
     _mapped_port,
     _pool_epoch,
-    _reconcile,
-    _snapshot,
+    _snapshot as _journal_snapshot,
     accounting_journal_pg,  # noqa: F401
 )
 from tests.accounting.test_observation_coordinator import (
@@ -38,6 +38,37 @@ from tests.accounting.test_capital_transfers_atomic import (
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "alembic/versions/016_fixed_capital_reservations.py"
+_UNSET = object()
+
+
+def _snapshot(cursor, pool_id, epoch_id, identity, *, raw_payload=_UNSET, **kwargs):
+    if raw_payload is _UNSET:
+        raw_payload = {"open_orders": [], "positions": []}
+    return _journal_snapshot(
+        cursor, pool_id, epoch_id, identity, raw_payload=raw_payload, **kwargs,
+    )
+
+
+def _reconcile(
+    cursor, epoch_id, snapshot_id, *, expected="10", observed="10",
+    source_fresh_at="2026-10-28 00:00:01+00", asset="USDT",
+    entry_authorization=True, status="HEALTHY", evidence_watermark=None,
+):
+    if evidence_watermark is None:
+        cursor.execute(
+            "SELECT raw_payload_hash FROM venue_account_snapshots WHERE id=%s",
+            (snapshot_id,),
+        )
+        evidence_watermark = cursor.fetchone()[0]
+    cursor.execute(
+        "SELECT public.record_account_reconciliation_run("
+        "%s,'USDT',%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            epoch_id, asset, snapshot_id, Decimal(expected), Decimal(observed),
+            source_fresh_at, evidence_watermark, status, entry_authorization,
+        ),
+    )
+    return cursor.fetchone()[0]
 
 
 def _entry_intent(
@@ -1450,6 +1481,7 @@ def test_live_symbol_lease_acquire_denies_distinct_claim_order_and_exposure(
                 "open_orders": [{
                     "symbol": "LINKUSDT", "clientOrderId": "foreign-open-order",
                     "positionSide": "LONG", "side": "BUY",
+                    "origQty": "1", "executedQty": "0",
                 }],
                 "positions": [{
                     "symbol": "AVAXUSDT", "positionSide": "SHORT",
@@ -1481,6 +1513,187 @@ def test_live_symbol_lease_acquire_denies_distinct_claim_order_and_exposure(
                         f" {instrument} " if padded else instrument,
                     ),
                 )
+        cursor.execute("RESET ROLE")
+
+
+def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-signed-proof-{uuid.uuid4().hex[:8]}"
+    instruments = (
+        "SANDUSDT-PERP.BINANCE", "ATOMUSDT-PERP.BINANCE",
+        "NEARUSDT-PERP.BINANCE", "APTUSDT-PERP.BINANCE",
+        "ARBUSDT-PERP.BINANCE", "OPUSDT-PERP.BINANCE",
+        "INJUSDT-PERP.BINANCE", "TIAUSDT-PERP.BINANCE",
+        "SEIUSDT-PERP.BINANCE", "FILUSDT-PERP.BINANCE",
+    )
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-signed-proof-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for index, instrument in enumerate(instruments):
+            request_id = f"signed-proof-{index}"
+            _entry_intent(
+                cursor, pool_key, request_id, f"signed-proof-client-{index}",
+                instrument, position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservation = cursor.fetchone()[0]
+            assert reservation["eligible"] is True
+            reservations[instrument] = reservation["reservation_id"]
+        cursor.execute("RESET ROLE")
+
+        failure_cases = (
+            ("missing-arrays", instruments[0], {}, None),
+            (
+                "malformed-array", instruments[1],
+                {"open_orders": {}, "positions": []}, None,
+            ),
+            (
+                "unknown-open-shape", instruments[2],
+                {"open_orders": [{"clientOrderId": "unknown"}], "positions": []},
+                None,
+            ),
+            (
+                "unknown-quantity", instruments[3],
+                {
+                    "open_orders": [],
+                    "positions": [{
+                        "symbol": "OTHERUSDT", "positionSide": "LONG",
+                        "positionAmt": "unknown",
+                    }],
+                },
+                None,
+            ),
+            (
+                "stale", instruments[4], {"open_orders": [], "positions": []},
+                "stale",
+            ),
+            (
+                "unhealthy", instruments[5], {"open_orders": [], "positions": []},
+                "unhealthy",
+            ),
+            (
+                "authorization-off", instruments[6],
+                {"open_orders": [], "positions": []}, "authorization-off",
+            ),
+            (
+                "watermark-mismatch", instruments[7],
+                {"open_orders": [], "positions": []}, "watermark-mismatch",
+            ),
+        )
+        for label, instrument, raw_payload, mutation in failure_cases:
+            observed_at = (
+                datetime.now(timezone.utc) - timedelta(minutes=2)
+                if mutation == "stale" else datetime.now(timezone.utc)
+            ).isoformat()
+            snapshot_id = _snapshot(
+                cursor, pool_id, epoch_id, f"lease-signed-{label}", wallet="500",
+                fetched_at=observed_at, raw_payload=raw_payload,
+            )
+            reconcile_options = {}
+            if mutation == "unhealthy":
+                reconcile_options["status"] = "BROKEN"
+                reconcile_options["entry_authorization"] = False
+            elif mutation == "authorization-off":
+                reconcile_options["entry_authorization"] = False
+            elif mutation == "watermark-mismatch":
+                reconcile_options["evidence_watermark"] = "mismatched-signed-payload"
+            _reconcile(
+                cursor, epoch_id, snapshot_id, expected="500", observed="500",
+                source_fresh_at=observed_at, **reconcile_options,
+            )
+            cursor.execute("SET ROLE strategy_user")
+            with pytest.raises(
+                Exception, match="signed symbol exposure evidence is unsafe",
+            ):
+                cursor.execute(
+                    "SELECT public.authorize_symbol_risk_configuration("
+                    "%s,%s,%s,'S3','signed-proof-runner',"
+                    "clock_timestamp()+interval '5 minutes')",
+                    (reservations[instrument], pool_key, instrument),
+                )
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT count(*) FROM symbol_risk_configuration_leases "
+                "WHERE instrument_id=%s", (instrument,),
+            )
+            assert cursor.fetchone() == (0,)
+
+        valid_instrument = instruments[9]
+        valid_at = datetime.now(timezone.utc).isoformat()
+        valid_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-signed-valid", wallet="500",
+            fetched_at=valid_at,
+        )
+        _reconcile(
+            cursor, epoch_id, valid_snapshot, expected="500", observed="500",
+            source_fresh_at=valid_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,%s,'S3','signed-proof-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservations[valid_instrument], pool_key, valid_instrument),
+        )
+        lease = cursor.fetchone()[0]
+        assert lease["replayed"] is False
+        cursor.execute("RESET ROLE")
+
+        replay_bad_at = datetime.now(timezone.utc).isoformat()
+        replay_bad = _snapshot(
+            cursor, pool_id, epoch_id, "lease-signed-replay-bad", wallet="500",
+            fetched_at=replay_bad_at, raw_payload={},
+        )
+        _reconcile(
+            cursor, epoch_id, replay_bad, expected="500", observed="500",
+            source_fresh_at=replay_bad_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="signed symbol exposure evidence is unsafe"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','signed-proof-runner',"
+                "clock_timestamp()+interval '5 minutes')",
+                (reservations[valid_instrument], pool_key, valid_instrument),
+            )
+        cursor.execute("RESET ROLE")
+        replay_at = datetime.now(timezone.utc).isoformat()
+        replay_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-signed-replay-valid", wallet="500",
+            fetched_at=replay_at,
+        )
+        _reconcile(
+            cursor, epoch_id, replay_snapshot, expected="500", observed="500",
+            source_fresh_at=replay_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,%s,'S3','signed-proof-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservations[valid_instrument], pool_key, valid_instrument),
+        )
+        replayed = cursor.fetchone()[0]
+        assert replayed["replayed"] is True
+        assert replayed["lease_id"] == lease["lease_id"]
         cursor.execute("RESET ROLE")
 
 
@@ -1589,6 +1802,141 @@ def test_live_lease_after_reservation_race_denies_opposite_side_request(
         )
         assert evaluated == denied
         cursor.execute("RESET ROLE")
+
+
+@pytest.mark.parametrize("padded_aliases", (False, True))
+def test_live_reservation_first_race_denies_waiting_lease_without_materializing(
+    accounting_journal_pg, padded_aliases,  # noqa: F811
+):
+    name, connection = accounting_journal_pg
+    psycopg2 = pytest.importorskip("psycopg2")
+    pool_key = f"reservation-first-race-{uuid.uuid4().hex[:8]}"
+    instrument = "UNIUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "reservation-first-race", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "reservation-first-owner", "reservation-first-owner-client",
+            instrument, position_side="LONG", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','reservation-first-owner',%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, instrument),
+        )
+        owner = cursor.fetchone()[0]
+        _entry_intent(
+            cursor, pool_key, "reservation-first-blocker",
+            "reservation-first-blocker-client", instrument,
+            position_side="SHORT", notional="10", leverage="10",
+        )
+        cursor.execute("RESET ROLE")
+
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+    reservation_inserted = Event()
+    allow_reservation_commit = Event()
+    acquire_attempted = Event()
+    acquire_pid = {}
+
+    def reserve_then_commit():
+        worker = psycopg2.connect(dsn, connect_timeout=10)
+        worker.autocommit = False
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SET ROLE strategy_user")
+                cursor.execute(
+                    "SELECT public.reserve_strategy_capital("
+                    "%s,'S3','reservation-first-blocker',%s,'SHORT',"
+                    "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+                    (
+                        f" {pool_key} " if padded_aliases else pool_key,
+                        f" {instrument} " if padded_aliases else instrument,
+                    ),
+                )
+                blocker = cursor.fetchone()[0]
+                assert blocker["eligible"] is True
+                reservation_inserted.set()
+                assert allow_reservation_commit.wait(timeout=10)
+            worker.commit()
+            return blocker
+        finally:
+            worker.close()
+
+    def acquire_waiting_lease():
+        assert reservation_inserted.wait(timeout=10)
+        worker = psycopg2.connect(dsn, connect_timeout=10)
+        worker.autocommit = False
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                acquire_pid["value"] = cursor.fetchone()[0]
+                cursor.execute("SET ROLE strategy_user")
+                acquire_attempted.set()
+                try:
+                    cursor.execute(
+                        "SELECT public.authorize_symbol_risk_configuration("
+                        "%s,%s,%s,'S3','reservation-first-runner',"
+                        "clock_timestamp()+interval '5 minutes')",
+                        (
+                            owner["reservation_id"],
+                            f" {pool_key} " if padded_aliases else pool_key,
+                            f" {instrument} " if padded_aliases else instrument,
+                        ),
+                    )
+                    return ("allowed", cursor.fetchone()[0])
+                except Exception as exc:  # exact server rejection asserted below
+                    worker.rollback()
+                    return ("denied", str(exc))
+        finally:
+            worker.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        reservation_future = executor.submit(reserve_then_commit)
+        assert reservation_inserted.wait(timeout=10)
+        acquire_future = executor.submit(acquire_waiting_lease)
+        assert acquire_attempted.wait(timeout=10)
+        deadline = time.monotonic() + 5
+        waiting = False
+        while time.monotonic() < deadline:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s",
+                    (acquire_pid["value"],),
+                )
+                row = cursor.fetchone()
+            if row and row[0] == "Lock":
+                waiting = True
+                break
+            time.sleep(0.02)
+        assert waiting is True
+        assert acquire_future.done() is False
+        allow_reservation_commit.set()
+        blocker = reservation_future.result(timeout=10)
+        outcome, detail = acquire_future.result(timeout=10)
+    assert blocker["state"] == "HELD"
+    assert outcome == "denied"
+    assert "symbol-wide risk mutation is unsafe" in detail
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases "
+            "WHERE pool_id=%s AND instrument_id=%s",
+            (pool_id, instrument),
+        )
+        assert cursor.fetchone() == (0,)
 
 
 def test_live_concurrent_reservations_materialize_only_one_claim_decision(

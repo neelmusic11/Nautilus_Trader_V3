@@ -1900,6 +1900,7 @@ DECLARE r public.capital_reservations%ROWTYPE;
         snapshot public.venue_account_snapshots%ROWTYPE;
         v_generation bigint; v_lease_id uuid; shared_owner_claim boolean:=false;
         symbol_unsafe boolean:=false;
+        open_rows jsonb; position_rows jsonb;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id;
@@ -1951,26 +1952,48 @@ BEGIN
   RAISE EXCEPTION 'symbol risk lease requires an exact held reservation and claim'
    USING ERRCODE='23514';
  END IF;
- IF r.lease_id IS NOT NULL THEN
-  SELECT * INTO existing FROM public.symbol_risk_configuration_leases
-   WHERE lease_id=r.lease_id AND fencing_generation=r.lease_fencing_generation
-   FOR UPDATE;
-  IF existing.state='HELD' AND existing.expires_at>clock_timestamp()
-     AND existing.owner_instance_id=p_instance_id THEN
-   RETURN jsonb_build_object('lease_id',existing.lease_id,
-    'fencing_generation',existing.fencing_generation,'state',existing.state,
-    'reservation_id',r.reservation_id,'replayed',true);
-  ELSIF existing.state<>'RELEASED' THEN
-   RAISE EXCEPTION 'symbol risk lease recovery is required'
-    USING ERRCODE='40001';
-  END IF;
- END IF;
  SELECT * INTO fresh FROM public.account_reconciliation_runs
   WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
     AND operation_kind='RECONCILIATION'
   ORDER BY created_at DESC LIMIT 1;
  SELECT * INTO snapshot FROM public.venue_account_snapshots
   WHERE id=fresh.source_snapshot_id AND pool_id=r.pool_id AND epoch_id=r.epoch_id;
+ IF fresh.status IS DISTINCT FROM 'HEALTHY'
+    OR NOT COALESCE(fresh.entry_authorization_enabled,false)
+    OR snapshot.freshness_state IS DISTINCT FROM 'FRESH'
+    OR fresh.source_fresh_at IS DISTINCT FROM snapshot.fetched_at
+    OR fresh.evidence_watermark IS DISTINCT FROM snapshot.raw_payload_hash
+    OR snapshot.fetched_at<clock_timestamp()-interval '30 seconds'
+    OR snapshot.source_event_time<clock_timestamp()-interval '30 seconds'
+    OR snapshot.fetched_at>clock_timestamp()+interval '1 second'
+    OR snapshot.source_event_time>clock_timestamp()+interval '1 second'
+    OR jsonb_typeof(snapshot.raw_payload->'open_orders') IS DISTINCT FROM 'array'
+    OR jsonb_typeof(snapshot.raw_payload->'positions') IS DISTINCT FROM 'array' THEN
+  RAISE EXCEPTION 'signed symbol exposure evidence is unsafe'
+   USING ERRCODE='23514';
+ END IF;
+ open_rows:=snapshot.raw_payload->'open_orders';
+ position_rows:=snapshot.raw_payload->'positions';
+ IF EXISTS(
+   SELECT 1 FROM jsonb_array_elements(open_rows) open_order
+    WHERE jsonb_typeof(open_order) IS DISTINCT FROM 'object'
+      OR btrim(COALESCE(open_order->>'instrument_id',open_order->>'symbol',''))=''
+      OR COALESCE(open_order->>'original_quantity',open_order->>'origQty',
+                  open_order->>'quantity','')
+           !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+      OR COALESCE(open_order->>'executed_quantity',open_order->>'executedQty','')
+           !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$')
+    OR EXISTS(
+   SELECT 1 FROM jsonb_array_elements(position_rows) position
+    WHERE jsonb_typeof(position) IS DISTINCT FROM 'object'
+      OR btrim(COALESCE(position->>'instrument_id',position->>'symbol',''))=''
+      OR upper(COALESCE(position->>'position_side',position->>'positionSide',''))
+           NOT IN('LONG','SHORT','BOTH')
+      OR COALESCE(position->>'quantity',position->>'positionAmt','')
+           !~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$') THEN
+  RAISE EXCEPTION 'signed symbol exposure evidence is unsafe'
+   USING ERRCODE='23514';
+ END IF;
  symbol_unsafe:=
   EXISTS(SELECT 1 FROM public.strategy_instrument_claims symbol_claim
    WHERE lower(symbol_claim.pool_key)=lower(r.pool_key)
@@ -2002,30 +2025,36 @@ BEGIN
           AND terminal.event_type IN(
            'FILLED','CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED','CLOSED')))
   OR EXISTS(
-   SELECT 1 FROM jsonb_array_elements(CASE
-     WHEN jsonb_typeof(snapshot.raw_payload->'open_orders')='array'
-     THEN snapshot.raw_payload->'open_orders' ELSE '[]'::jsonb END) open_order
-    WHERE COALESCE(open_order->>'instrument_id',open_order->>'symbol') IN(
-      r.instrument_id,split_part(r.instrument_id,'-',1),
-      split_part(r.instrument_id,'.',1)))
+   SELECT 1 FROM jsonb_array_elements(open_rows) open_order
+    WHERE upper(COALESCE(open_order->>'instrument_id',open_order->>'symbol')) IN(
+      upper(r.instrument_id),upper(split_part(r.instrument_id,'-',1)),
+      upper(split_part(r.instrument_id,'.',1))))
   OR EXISTS(
-   SELECT 1 FROM jsonb_array_elements(CASE
-     WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
-     THEN snapshot.raw_payload->'positions' ELSE '[]'::jsonb END) position
-    WHERE COALESCE(position->>'instrument_id',position->>'symbol') IN(
-      r.instrument_id,split_part(r.instrument_id,'-',1),
-      split_part(r.instrument_id,'.',1))
-      AND CASE
-       WHEN COALESCE(position->>'quantity',position->>'positionAmt','')
-              ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
-       THEN (COALESCE(position->>'quantity',position->>'positionAmt'))::numeric<>0
-      ELSE true END
+   SELECT 1 FROM jsonb_array_elements(position_rows) position
+    WHERE upper(COALESCE(position->>'instrument_id',position->>'symbol')) IN(
+      upper(r.instrument_id),upper(split_part(r.instrument_id,'-',1)),
+      upper(split_part(r.instrument_id,'.',1)))
+      AND (COALESCE(position->>'quantity',position->>'positionAmt'))::numeric<>0
       AND NOT (shared_owner_claim
        AND upper(COALESCE(
         position->>'position_side',position->>'positionSide',''))
           =r.position_side));
  IF symbol_unsafe THEN
   RAISE EXCEPTION 'symbol-wide risk mutation is unsafe' USING ERRCODE='23514';
+ END IF;
+ IF r.lease_id IS NOT NULL THEN
+  SELECT * INTO existing FROM public.symbol_risk_configuration_leases
+   WHERE lease_id=r.lease_id AND fencing_generation=r.lease_fencing_generation
+   FOR UPDATE;
+  IF existing.state='HELD' AND existing.expires_at>clock_timestamp()
+     AND existing.owner_instance_id=p_instance_id THEN
+   RETURN jsonb_build_object('lease_id',existing.lease_id,
+    'fencing_generation',existing.fencing_generation,'state',existing.state,
+    'reservation_id',r.reservation_id,'replayed',true);
+  ELSIF existing.state<>'RELEASED' THEN
+   RAISE EXCEPTION 'symbol risk lease recovery is required'
+    USING ERRCODE='40001';
+  END IF;
  END IF;
  IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l WHERE l.pool_id=r.pool_id
    AND upper(instrument_id)=upper(r.instrument_id) AND state<>'RELEASED') THEN

@@ -380,6 +380,33 @@ def test_symbol_mutation_and_claim_release_are_closed_over_full_scope():
     assert "surviving linked ownership" in recovery
 
 
+def test_symbol_lease_acquire_requires_current_exact_signed_exposure_on_replay():
+    compact = _compact()
+    acquire = compact.split(
+        "create or replace function public.acquire_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.acquire_symbol_risk_configuration_lease", 1
+    )[0]
+    for marker in (
+        "fresh.status is distinct from 'healthy'",
+        "not coalesce(fresh.entry_authorization_enabled,false)",
+        "snapshot.freshness_state is distinct from 'fresh'",
+        "fresh.source_fresh_at is distinct from snapshot.fetched_at",
+        "fresh.evidence_watermark is distinct from snapshot.raw_payload_hash",
+        "snapshot.fetched_at<clock_timestamp()-interval '30 seconds'",
+        "snapshot.source_event_time<clock_timestamp()-interval '30 seconds'",
+        "snapshot.fetched_at>clock_timestamp()+interval '1 second'",
+        "snapshot.source_event_time>clock_timestamp()+interval '1 second'",
+        "jsonb_typeof(snapshot.raw_payload->'open_orders') is distinct from 'array'",
+        "jsonb_typeof(snapshot.raw_payload->'positions') is distinct from 'array'",
+        "signed symbol exposure evidence is unsafe",
+    ):
+        assert marker in acquire
+    evidence_check = acquire.index("fresh.status is distinct from 'healthy'")
+    replay_check = acquire.index("if r.lease_id is not null")
+    assert evidence_check < replay_check
+
+
 def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():
     compact = _compact()
     acquire = compact.split(
