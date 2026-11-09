@@ -286,17 +286,10 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # Initialize leverage for all symbols using symbolConfig endpoint
         # This ensures leverage is set correctly even for symbols without active positions
         account: MarginAccount = self.get_account()
-        self._invalidate_symbol_config_cache()
+        if self._capital_reservation_mode == "enforce":
+            self._invalidate_symbol_config_cache()
         symbol_configs = await self._futures_http_account.query_futures_symbol_config()
-        refreshed_margin_types = {
-            config.symbol: config.marginType.upper() for config in symbol_configs
-        }
-        refreshed_leverages = {config.symbol: config.leverage for config in symbol_configs}
-        self._symbol_margin_types, self._symbol_leverages = (
-            refreshed_margin_types,
-            refreshed_leverages,
-        )
-        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
+        self._cache_signed_symbol_configs(symbol_configs)
         for config in symbol_configs:
             if config.leverage < 1:
                 # A freshly reset Binance demo account reports zero for symbols
@@ -318,6 +311,25 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # first-touch hook. Symbols with an open position cannot switch (-4048) and stay
         # on their current type until flat (operator-gated migration, G0-C).
         await self._enforce_default_margin_type(symbol_configs)
+
+    def _cache_signed_symbol_configs(
+        self,
+        symbol_configs: list[BinanceFuturesSymbolConfig],
+    ) -> None:
+        if self._capital_reservation_mode == "enforce":
+            refreshed_margin_types = {
+                config.symbol: config.marginType.upper() for config in symbol_configs
+            }
+            refreshed_leverages = {config.symbol: config.leverage for config in symbol_configs}
+            self._symbol_margin_types, self._symbol_leverages = (
+                refreshed_margin_types,
+                refreshed_leverages,
+            )
+        else:
+            for config in symbol_configs:
+                self._symbol_margin_types[config.symbol] = config.marginType.upper()
+                self._symbol_leverages[config.symbol] = config.leverage
+        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
 
     async def _enforce_default_margin_type(
         self,
@@ -1137,7 +1149,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         self._log.warning("MARGIN CALL received")  # Implement
 
     def _handle_account_config_update(self, raw: bytes) -> None:
-        self._invalidate_symbol_config_cache()
+        if self._capital_reservation_mode == "enforce":
+            self._invalidate_symbol_config_cache()
         self._log.info("Account config updated", LogColor.BLUE)  # Implement
 
     def _invalidate_symbol_config_cache(self) -> None:

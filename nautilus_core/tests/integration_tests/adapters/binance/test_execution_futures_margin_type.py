@@ -154,8 +154,8 @@ class TestBinanceFuturesMarginTypeEnforcement:
             ts_init=0,
         )
 
-    def _prepare_signed_config_refresh(self, mocker, symbol_configs):
-        self.exec_client._capital_reservation_mode = "enforce"
+    def _prepare_signed_config_refresh(self, mocker, symbol_configs, *, mode="enforce"):
+        self.exec_client._capital_reservation_mode = mode
         mocker.patch.object(
             self.exec_client._futures_http_account,
             "query_futures_account_info",
@@ -178,6 +178,11 @@ class TestBinanceFuturesMarginTypeEnforcement:
             "_get_cached_instrument_id",
             return_value=ETHUSDT_PERP_BINANCE.id,
         )
+        mocker.patch.object(
+            self.exec_client,
+            "_get_binance_active_position_symbols",
+            return_value=set(),
+        )
         if isinstance(symbol_configs, Exception):
             return mocker.patch.object(
                 self.exec_client._futures_http_account,
@@ -189,6 +194,20 @@ class TestBinanceFuturesMarginTypeEnforcement:
             "query_futures_symbol_config",
             return_value=symbol_configs,
         )
+
+    async def _assert_first_touch_uses_cached_margin_type(self, mocker):
+        base = mocker.patch.object(
+            BinanceCommonExecutionClient,
+            "_submit_order",
+            new_callable=AsyncMock,
+        )
+        set_margin_type = AsyncMock()
+        self.exec_client._futures_http_account.set_margin_type = set_margin_type
+
+        await self.exec_client._submit_order(self._make_submit())
+
+        set_margin_type.assert_not_awaited()
+        base.assert_awaited_once()
 
     # -- G0-A connect-time enforcement (C3) ------------------------------------
 
@@ -622,6 +641,7 @@ class TestBinanceFuturesMarginTypeEnforcement:
         assert self.exec_client._symbol_config_cached_at_ns not in (None, 1)
 
     def test_account_config_update_invalidates_signed_config_cache(self):
+        self.exec_client._capital_reservation_mode = "enforce"
         self.exec_client._symbol_leverages = {"ETHUSDT": 4}
         self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
         self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
@@ -645,6 +665,73 @@ class TestBinanceFuturesMarginTypeEnforcement:
         assert self.exec_client._symbol_leverages == {}
         assert self.exec_client._symbol_margin_types == {}
         assert self.exec_client._symbol_config_cached_at_ns is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["off", "observe"])
+    async def test_legacy_mode_leverage_config_event_preserves_margin_first_touch_cache(
+        self,
+        mocker,
+        mode,
+    ):
+        self.exec_client._capital_reservation_mode = mode
+        self.exec_client._symbol_leverages = {"ETHUSDT": 4}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        cached_at_ns = self.clock.timestamp_ns()
+        self.exec_client._symbol_config_cached_at_ns = cached_at_ns
+
+        self.exec_client._handle_account_config_update(
+            b'{"e":"ACCOUNT_CONFIG_UPDATE","ac":{"s":"ETHUSDT","l":5}}',
+        )
+
+        await self._assert_first_touch_uses_cached_margin_type(mocker)
+        assert self.exec_client._symbol_margin_types == {"ETHUSDT": "ISOLATED"}
+        assert self.exec_client._symbol_config_cached_at_ns == cached_at_ns
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["off", "observe"])
+    async def test_legacy_mode_failed_signed_refresh_preserves_margin_first_touch_cache(
+        self,
+        mocker,
+        mode,
+    ):
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        cached_at_ns = self.clock.timestamp_ns()
+        self.exec_client._symbol_config_cached_at_ns = cached_at_ns
+        self._prepare_signed_config_refresh(
+            mocker,
+            RuntimeError("signed config unavailable"),
+            mode=mode,
+        )
+
+        with pytest.raises(RuntimeError, match="signed config unavailable"):
+            await self.exec_client._update_account_state()
+
+        await self._assert_first_touch_uses_cached_margin_type(mocker)
+        assert self.exec_client._symbol_margin_types == {"ETHUSDT": "ISOLATED"}
+        assert self.exec_client._symbol_config_cached_at_ns == cached_at_ns
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["off", "observe"])
+    async def test_legacy_mode_partial_signed_refresh_merges_margin_first_touch_cache(
+        self,
+        mocker,
+        mode,
+    ):
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
+        self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+        self._prepare_signed_config_refresh(
+            mocker,
+            [_symbol_config("BTCUSDT", "ISOLATED")],
+            mode=mode,
+        )
+
+        await self.exec_client._update_account_state()
+
+        await self._assert_first_touch_uses_cached_margin_type(mocker)
+        assert self.exec_client._symbol_margin_types == {
+            "ETHUSDT": "ISOLATED",
+            "BTCUSDT": "ISOLATED",
+        }
 
     @pytest.mark.asyncio
     async def test_enforce_direct_configuration_mutation_helper_is_fail_closed(self):
