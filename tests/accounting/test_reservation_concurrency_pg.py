@@ -3050,6 +3050,20 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
         cursor.execute("SET ROLE accounting_manager")
         for label, lease in leases.items():
             recovery_reason = f"restart recovery {label}"
+            invalid_recovery_reasons = (
+                "\t",
+                "\n",
+                f" {recovery_reason}",
+                f"{recovery_reason}\t",
+                "x" * 257,
+            )
+            for invalid_reason in invalid_recovery_reasons:
+                with pytest.raises(Exception, match="durable signed readback"):
+                    cursor.execute(
+                        "SELECT public.recover_symbol_risk_configuration("
+                        "%s,1,%s,%s)",
+                        (lease["lease_id"], signed_at, invalid_reason),
+                    )
             cursor.execute(
                 "SELECT public.recover_symbol_risk_configuration("
                 "%s,1,%s,%s)",
@@ -3076,6 +3090,15 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
                         (lease["lease_id"], signed_at, conflicting_reason),
                     )
             cursor.execute("RESET ROLE")
+            for invalid_reason in invalid_recovery_reasons:
+                with pytest.raises(
+                    Exception, match="ck_symbol_risk_leases_recovery_reason",
+                ):
+                    cursor.execute(
+                        "UPDATE symbol_risk_configuration_leases "
+                        "SET recovery_reason=%s WHERE lease_id=%s",
+                        (invalid_reason, lease["lease_id"]),
+                    )
             cursor.execute(
                 "SELECT mutation_kind,recovery_reason "
                 "FROM symbol_risk_configuration_leases "

@@ -223,7 +223,11 @@ def upgrade() -> None:
             name="ck_symbol_risk_leases_state",
         ),
         sa.CheckConstraint(
-            "recovery_reason IS NULL OR btrim(recovery_reason)<>''",
+            "recovery_reason IS NULL OR ("
+            "char_length(recovery_reason) BETWEEN 1 AND 256 "
+            "AND recovery_reason ~ '[^[:space:]]' "
+            "AND recovery_reason !~ '^[[:space:]]' "
+            "AND recovery_reason !~ '[[:space:]]$')",
             name="ck_symbol_risk_leases_recovery_reason",
         ),
         sa.CheckConstraint("fencing_generation>0", name="ck_symbol_risk_leases_fence"),
@@ -3103,7 +3107,11 @@ BEGIN
        AND c.pool_key=r.pool_key AND c.epoch_id=r.epoch_id
        AND c.strategy_id=r.strategy_id
        AND upper(c.instrument_id)=upper(r.instrument_id))
-    OR p_reason IS NULL OR btrim(p_reason)='' THEN
+    OR p_reason IS NULL OR NOT (
+      char_length(p_reason) BETWEEN 1 AND 256
+      AND p_reason ~ '[^[:space:]]'
+      AND p_reason !~ '^[[:space:]]'
+      AND p_reason !~ '[[:space:]]$') THEN
   RAISE EXCEPTION 'symbol lease recovery lacks fenced signed readback or durable signed readback'
    USING ERRCODE='23514';
  END IF;
