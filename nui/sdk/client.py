@@ -59,6 +59,62 @@ except ImportError:
 
 _log = logging.getLogger("nautilus_ui.sdk")
 
+
+class CapitalReservationDenied(RuntimeError):
+    """Raised when an enforce-mode reservation is not exact and durable."""
+
+
+@dataclass(frozen=True)
+class CapitalReservationPreparation:
+    """Mode-aware result consumed by the strategy entry seam.
+
+    Observe diagnostics are intentionally separate from enforce authorization.
+    Only a successful enforce result carries durable lifecycle identity.
+    """
+
+    mode: str
+    submitted_quantity: Decimal
+    observation: Optional[dict[str, Any]] = None
+    authorization: Optional[dict[str, Any]] = None
+    approved_reservation_requirement: Optional[Decimal] = None
+    reservation_id: Optional[str] = None
+    claim_id: Optional[str] = None
+
+
+_RESERVATION_JSONB_FUNCTION_ARITIES = {
+    "evaluate_strategy_capital_reservation": 7,
+    "reserve_strategy_capital": 8,
+    "activate_strategy_instrument_claim": 2,
+    "mark_strategy_reservation_submitting": 2,
+    "mark_strategy_reservation_submitted": 3,
+    "consume_strategy_reservation": 5,
+    "amend_strategy_reservation": 4,
+    "begin_strategy_instrument_claim_release": 1,
+    "authorize_symbol_risk_configuration": 6,
+    "validate_symbol_risk_configuration_mutation": 7,
+}
+
+_RESERVATION_DECIMAL_RESULT_FIELDS = frozenset(
+    {
+        "allocation_pct",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "approved_capital_transfers",
+        "committed_quantity",
+        "frozen_allocated_budget",
+        "held_committed",
+        "held_quantity",
+        "max_deployable",
+        "opening_allocation",
+        "physical_headroom",
+        "realized_wallet",
+        "released_commitment",
+        "risk_valuation_usdt",
+        "safety_buffer_amount",
+        "safety_buffer_pct",
+    }
+)
+
 # Phase I (I-1, LD-I-4): cross-process safety-order tag. The STRING VALUE MUST
 # equal NS strategies/shared/hard_floor_stop.SAFETY_ORDER_TAG (and the future
 # NT-core risk/engine.pyx safety-lane check, I-1b). Pinned by
@@ -172,6 +228,18 @@ class NautilusUIClient:
                 from settings import get_settings
         return get_settings().strategy_accounting_mode
 
+    @staticmethod
+    def _capital_reservation_mode() -> str:
+        """Return the immutable Phase-4 mode from the canonical Settings."""
+        try:
+            from .settings import get_settings
+        except ImportError:
+            try:
+                from nui.sdk.settings import get_settings
+            except ImportError:
+                from settings import get_settings
+        return get_settings().capital_reservation_mode
+
     def _conn(self):
         """Return a thread-local PGConnection, opening one on first call per thread.
 
@@ -238,8 +306,8 @@ class NautilusUIClient:
                 pass
 
     @staticmethod
-    def _require_decimal(name: str, value: Decimal, *, positive: bool = False) -> Decimal:
-        """Validate and exactly normalize NUMERIC(38,18) evidence without floats."""
+    def _normalize_decimal(name: str, value: Decimal) -> Decimal:
+        """Exactly normalize signed NUMERIC(38,18) evidence without floats."""
         if not isinstance(value, Decimal):
             raise TypeError(f"{name} must be Decimal, got {type(value).__name__}")
         if not value.is_finite():
@@ -252,10 +320,104 @@ class NautilusUIClient:
         normalized = Decimal((sign, tuple(digits) or (0,), exponent))
         if exponent < -18 or (normalized != 0 and normalized.adjusted() >= 20):
             raise ValueError(f"{name} must be exactly representable as NUMERIC(38,18)")
+        return normalized
+
+    @classmethod
+    def _require_decimal(cls, name: str, value: Decimal, *, positive: bool = False) -> Decimal:
+        """Validate an exact non-negative/positive NUMERIC(38,18) input."""
+        normalized = cls._normalize_decimal(name, value)
         if (positive and normalized <= 0) or (not positive and normalized < 0):
             comparator = "positive" if positive else "non-negative"
             raise ValueError(f"{name} must be {comparator}")
         return normalized
+
+    @staticmethod
+    def _require_aware_datetime(name: str, value: datetime) -> datetime:
+        if not isinstance(value, datetime):
+            raise TypeError(f"{name} must be datetime, got {type(value).__name__}")
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{name} must be timezone-aware")
+        return value
+
+    @classmethod
+    def _normalize_reservation_result(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        result = dict(payload)
+        for key in _RESERVATION_DECIMAL_RESULT_FIELDS.intersection(result):
+            value = result[key]
+            if value is None:
+                continue
+            if isinstance(value, bool) or isinstance(value, float):
+                raise TypeError(f"{key} must be exact PostgreSQL NUMERIC evidence")
+            if isinstance(value, int):
+                value = Decimal(value)
+            result[key] = cls._normalize_decimal(key, value)
+        return result
+
+    @staticmethod
+    def _reject_float_evidence(value: Any, *, path: str = "evidence") -> None:
+        if isinstance(value, float):
+            raise TypeError(f"{path} must not contain float values")
+        if isinstance(value, dict):
+            for key, child in value.items():
+                NautilusUIClient._reject_float_evidence(
+                    child,
+                    path=f"{path}.{key}",
+                )
+        elif isinstance(value, (list, tuple)):
+            for index, child in enumerate(value):
+                NautilusUIClient._reject_float_evidence(
+                    child,
+                    path=f"{path}[{index}]",
+                )
+
+    def _call_reservation_jsonb_function(
+        self,
+        function_name: str,
+        params: tuple[Any, ...],
+        *,
+        commit: bool,
+        validate: Optional[Callable[[dict[str, Any]], None]] = None,
+    ) -> dict[str, Any]:
+        """Call one allowlisted revision-016 JSONB capability transactionally."""
+        arity = _RESERVATION_JSONB_FUNCTION_ARITIES.get(function_name)
+        if arity is None or len(params) != arity:
+            raise ValueError("reservation function name or arity is not allowlisted")
+        placeholders = ",".join("?" for _ in range(arity))
+        sql = f"SELECT public.{function_name}({placeholders})::text"
+        connection = None
+        try:
+            with self._lock:
+                connection = self._conn()
+                row = connection.execute(sql, params).fetchone()
+                if row is None:
+                    raise RuntimeError(f"{function_name} returned no JSONB result")
+                try:
+                    payload = row[0]
+                except (KeyError, IndexError, TypeError):
+                    if not hasattr(row, "values") or len(row) != 1:
+                        raise RuntimeError(
+                            f"{function_name} returned an invalid JSONB row"
+                        ) from None
+                    payload = next(iter(row.values()))
+                if isinstance(payload, str):
+                    payload = json.loads(payload, parse_float=Decimal)
+                if not isinstance(payload, dict):
+                    raise RuntimeError(f"{function_name} must return one JSON object")
+                result = self._normalize_reservation_result(payload)
+                if validate is not None:
+                    validate(result)
+                if commit:
+                    connection.commit()
+                else:
+                    connection.rollback()
+                return result
+        except Exception:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            raise
 
     def record_strategy_entry_intent(
         self,
@@ -287,9 +449,13 @@ class NautilusUIClient:
         unknown leverage/margin value is durable shadow evidence; it is never
         guessed and remains ineligible for later authoritative display.
         """
-        mode = self._strategy_accounting_mode()
-        if mode == "off":
+        strategy_mode = self._strategy_accounting_mode()
+        reservation_mode = (
+            self._capital_reservation_mode() if strategy_mode == "off" else "off"
+        )
+        if strategy_mode == "off" and reservation_mode == "off":
             return False
+        mode = strategy_mode if strategy_mode != "off" else reservation_mode
 
         connection = None
         try:
@@ -351,7 +517,7 @@ class NautilusUIClient:
                     pass
             _log.warning(
                 "[ACCOUNTING] %s entry intent was not recorded for %s/%s: %s; "
-                "submission remains governed only by existing Phase-3 controls",
+                "the caller must preserve the active accounting-mode gate",
                 mode,
                 self.strategy_id,
                 client_order_id,
@@ -366,9 +532,13 @@ class NautilusUIClient:
         this snapshot with its legacy sizing result, but this method never
         reserves capital, acquires a claim, or changes submitted quantity.
         """
-        mode = self._strategy_accounting_mode()
-        if mode == "off":
+        strategy_mode = self._strategy_accounting_mode()
+        reservation_mode = (
+            self._capital_reservation_mode() if strategy_mode == "off" else "off"
+        )
+        if strategy_mode == "off" and reservation_mode == "off":
             return None
+        mode = strategy_mode if strategy_mode != "off" else reservation_mode
         try:
             with self._lock:
                 connection = self._conn()
@@ -387,7 +557,9 @@ class NautilusUIClient:
             if row is None:
                 return None
             if hasattr(row, "keys"):
-                return {key: row[key] for key in row.keys()}
+                return self._normalize_reservation_result(
+                    {key: row[key] for key in row.keys()}
+                )
             keys = (
                 "pool_key",
                 "epoch_id",
@@ -400,8 +572,18 @@ class NautilusUIClient:
                 "opening_allocation",
                 "approved_capital_transfers",
                 "frozen_allocated_budget",
+                "allocation_basis",
+                "capital_adjustment_version",
+                "capital_adjustment_hash",
+                "realized_wallet",
+                "held_quantity",
+                "committed_quantity",
+                "physical_headroom",
+                "max_deployable",
+                "source_fresh_at",
+                "block_reason",
             )
-            return dict(zip(keys, row))
+            return self._normalize_reservation_result(dict(zip(keys, row)))
         except Exception as exc:  # noqa: BLE001 - Phase-3 shadow is diagnostic only
             _log.warning(
                 "[ACCOUNTING] %s capital snapshot unavailable for %s/%s: %s",
@@ -411,6 +593,548 @@ class NautilusUIClient:
                 exc,
             )
             return None
+
+    @staticmethod
+    def _reservation_identity(
+        *,
+        pool: str,
+        strategy_id: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+    ) -> tuple[str, str, str, str, str, str, str]:
+        return (
+            str(pool).strip(),
+            str(strategy_id).strip(),
+            str(request_id).strip(),
+            str(instrument_id).strip(),
+            str(position_side).strip().upper(),
+            str(order_class).strip().upper(),
+            str(side).strip().upper(),
+        )
+
+    @staticmethod
+    def _validate_reservation_observation(decision: dict[str, Any]) -> None:
+        if not isinstance(decision.get("eligible"), bool):
+            raise RuntimeError("reservation evaluation omitted exact eligibility")
+        if "block_reason" not in decision:
+            raise RuntimeError("reservation evaluation omitted its block reason")
+
+    @classmethod
+    def _validate_reservation_authorization(
+        cls,
+        decision: dict[str, Any],
+        desired_quantity: Decimal,
+    ) -> None:
+        if decision.get("eligible") is not True:
+            reason = decision.get("block_reason") or "capital reservation was denied"
+            raise CapitalReservationDenied(str(reason))
+        if decision.get("block_reason") is not None:
+            raise CapitalReservationDenied("eligible reservation contains a block reason")
+        approved_quantity = decision.get("approved_order_quantity")
+        approved_requirement = decision.get("approved_reservation_requirement")
+        try:
+            approved_quantity = cls._require_decimal(
+                "approved_order_quantity",
+                approved_quantity,
+                positive=True,
+            )
+            approved_requirement = cls._require_decimal(
+                "approved_reservation_requirement",
+                approved_requirement,
+                positive=True,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+        if approved_quantity != desired_quantity:
+            raise CapitalReservationDenied(
+                "approved order quantity differs from immutable requested quantity"
+            )
+        for key in (
+            "reservation_id",
+            "claim_id",
+            "epoch_id",
+            "capital_policy_hash",
+        ):
+            value = decision.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise CapitalReservationDenied(
+                    f"eligible reservation omitted exact {key} evidence"
+                )
+        if decision.get("state") != "HELD":
+            raise CapitalReservationDenied("eligible reservation is not durably HELD")
+        decision["approved_order_quantity"] = approved_quantity
+        decision["approved_reservation_requirement"] = approved_requirement
+
+    def evaluate_strategy_capital_reservation(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+    ) -> Optional[dict[str, Any]]:
+        """Evaluate the exact revision-016 decision without durable state."""
+        mode = self._capital_reservation_mode()
+        if mode == "off":
+            return None
+        try:
+            self._require_decimal("desired_quantity", desired_quantity, positive=True)
+            params = self._reservation_identity(
+                pool=pool,
+                strategy_id=self.strategy_id,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+            )
+            return self._call_reservation_jsonb_function(
+                "evaluate_strategy_capital_reservation",
+                params,
+                commit=False,
+                validate=self._validate_reservation_observation,
+            )
+        except Exception as exc:
+            if mode != "observe":
+                raise
+            _log.warning(
+                "[ACCOUNTING] observe reservation evaluation unavailable for %s/%s: %s; "
+                "the original quantity remains unchanged",
+                self.strategy_id,
+                request_id,
+                exc,
+            )
+            return None
+
+    def reserve_strategy_capital(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+        expires_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        """Acquire one exact enforce-mode hold and provisional claim."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        normalized_quantity = self._require_decimal(
+            "desired_quantity",
+            desired_quantity,
+            positive=True,
+        )
+        expiry = self._require_aware_datetime("expires_at", expires_at)
+        params = self._reservation_identity(
+            pool=pool,
+            strategy_id=self.strategy_id,
+            request_id=request_id,
+            instrument_id=instrument_id,
+            position_side=position_side,
+            order_class=order_class,
+            side=side,
+        ) + (expiry,)
+
+        def validate(decision: dict[str, Any]) -> None:
+            self._validate_reservation_authorization(decision, normalized_quantity)
+
+        try:
+            return self._call_reservation_jsonb_function(
+                "reserve_strategy_capital",
+                params,
+                commit=True,
+                validate=validate,
+            )
+        except CapitalReservationDenied:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+
+    def prepare_strategy_capital_reservation(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+        expires_at: datetime,
+    ) -> CapitalReservationPreparation:
+        """Apply the immutable Phase-4 mode without changing observe quantity."""
+        mode = self._capital_reservation_mode()
+        if mode == "off":
+            return CapitalReservationPreparation(
+                mode="off",
+                submitted_quantity=desired_quantity,
+            )
+        if mode == "observe":
+            observation = self.evaluate_strategy_capital_reservation(
+                pool=pool,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+                desired_quantity=desired_quantity,
+            )
+            if observation is not None:
+                observation = {
+                    key: value
+                    for key, value in observation.items()
+                    if key
+                    not in {
+                        "reservation_id",
+                        "claim_id",
+                        "state",
+                        "lease_id",
+                        "lease_fencing_generation",
+                    }
+                }
+            return CapitalReservationPreparation(
+                mode="observe",
+                submitted_quantity=desired_quantity,
+                observation=observation,
+            )
+        authorization = self.reserve_strategy_capital(
+            pool=pool,
+            request_id=request_id,
+            instrument_id=instrument_id,
+            position_side=position_side,
+            order_class=order_class,
+            side=side,
+            desired_quantity=desired_quantity,
+            expires_at=expires_at,
+        )
+        if authorization is None:
+            raise CapitalReservationDenied("enforce reservation returned no authorization")
+        return CapitalReservationPreparation(
+            mode="enforce",
+            submitted_quantity=authorization["approved_order_quantity"],
+            authorization=authorization,
+            approved_reservation_requirement=authorization[
+                "approved_reservation_requirement"
+            ],
+            reservation_id=authorization["reservation_id"],
+            claim_id=authorization["claim_id"],
+        )
+
+    def _enforce_lifecycle_call(
+        self,
+        function_name: str,
+        params: tuple[Any, ...],
+        validate: Callable[[dict[str, Any]], None],
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        return self._call_reservation_jsonb_function(
+            function_name,
+            params,
+            commit=True,
+            validate=validate,
+        )
+
+    @staticmethod
+    def _validate_submitting_result(result: dict[str, Any]) -> None:
+        if (
+            result.get("state") != "SUBMITTING"
+            or result.get("claim_state") != "ACTIVE"
+            or not result.get("reservation_id")
+            or not result.get("claim_id")
+        ):
+            raise RuntimeError("claim activation did not produce exact SUBMITTING evidence")
+
+    def activate_strategy_instrument_claim(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Atomically activate the claim and durably mark SUBMITTING."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        return self._enforce_lifecycle_call(
+            "activate_strategy_instrument_claim",
+            (str(reservation_id).strip(), str(client_order_id).strip()),
+            self._validate_submitting_result,
+        )
+
+    def mark_strategy_reservation_submitting(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Durably mark SUBMITTING before any venue route attempt."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        return self._enforce_lifecycle_call(
+            "mark_strategy_reservation_submitting",
+            (str(reservation_id).strip(), str(client_order_id).strip()),
+            self._validate_submitting_result,
+        )
+
+    def mark_strategy_reservation_submitted(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+        venue_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+
+        def validate(result: dict[str, Any]) -> None:
+            if result.get("state") != "SUBMITTED" or not result.get("reservation_id"):
+                raise RuntimeError("reservation did not produce exact SUBMITTED evidence")
+
+        return self._enforce_lifecycle_call(
+            "mark_strategy_reservation_submitted",
+            (
+                str(reservation_id).strip(),
+                str(client_order_id).strip(),
+                str(venue_order_id).strip(),
+            ),
+            validate,
+        )
+
+    def consume_strategy_reservation(
+        self,
+        reservation_id: str,
+        venue_order_id: str,
+        venue_fill_id: str,
+        filled_requirement: Decimal,
+        binance_reflected_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        requirement = self._require_decimal(
+            "filled_requirement",
+            filled_requirement,
+            positive=True,
+        )
+        reflected_at = self._require_aware_datetime(
+            "binance_reflected_at",
+            binance_reflected_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            if (
+                result.get("state") not in {"PARTIALLY_FILLED", "FILLED"}
+                or not result.get("reservation_id")
+                or not isinstance(result.get("held_quantity"), Decimal)
+                or not isinstance(result.get("committed_quantity"), Decimal)
+            ):
+                raise RuntimeError("reservation fill result is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "consume_strategy_reservation",
+            (
+                str(reservation_id).strip(),
+                str(venue_order_id).strip(),
+                str(venue_fill_id).strip(),
+                requirement,
+                reflected_at,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def amend_strategy_reservation(
+        self,
+        reservation_id: str,
+        expected_held: Decimal,
+        new_held: Decimal,
+        terminal_venue_proof_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected = self._require_decimal("expected_held", expected_held)
+        replacement = self._require_decimal("new_held", new_held)
+        proof_at = self._require_aware_datetime(
+            "terminal_venue_proof_at",
+            terminal_venue_proof_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            if (
+                not result.get("reservation_id")
+                or not isinstance(result.get("held_quantity"), Decimal)
+                or not isinstance(result.get("committed_quantity"), Decimal)
+            ):
+                raise RuntimeError("reservation amend result is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "amend_strategy_reservation",
+            (str(reservation_id).strip(), expected, replacement, proof_at),
+            commit=True,
+            validate=validate,
+        )
+
+    def read_strategy_reservation_bootstrap(
+        self,
+        *,
+        pool: str,
+    ) -> tuple[dict[str, Any], ...]:
+        """Read all non-terminal durable claim/reservation bootstrap rows."""
+        if self._capital_reservation_mode() != "enforce":
+            return ()
+        keys = (
+            "claim_id",
+            "reservation_id",
+            "pool_key",
+            "epoch_id",
+            "strategy_id",
+            "instrument_id",
+            "position_side",
+            "venue_position_id",
+            "request_id",
+            "claim_lifecycle_state",
+            "reservation_state",
+            "client_order_id",
+            "venue_order_id",
+            "held_quantity",
+            "committed_quantity",
+            "lease_id",
+            "lease_fencing_generation",
+            "lease_state",
+            "lease_expires_at",
+        )
+        connection = None
+        try:
+            with self._lock:
+                connection = self._conn()
+                rows = connection.execute(
+                    "SELECT * FROM public.read_strategy_reservation_bootstrap(?,?)",
+                    (str(pool).strip(), self.strategy_id),
+                ).fetchall()
+                result = tuple(
+                    self._normalize_reservation_result(
+                        {key: row[key] for key in row.keys()}
+                        if hasattr(row, "keys")
+                        else dict(zip(keys, row))
+                    )
+                    for row in rows
+                )
+                connection.rollback()
+                return result
+        except Exception:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            raise
+
+    def begin_strategy_instrument_claim_release(
+        self,
+        reservation_id: str,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+
+        def validate(result: dict[str, Any]) -> None:
+            if result.get("claim_state") != "RELEASING" or not result.get("claim_id"):
+                raise RuntimeError("claim did not enter exact RELEASING state")
+
+        return self._enforce_lifecycle_call(
+            "begin_strategy_instrument_claim_release",
+            (str(reservation_id).strip(),),
+            validate,
+        )
+
+    def authorize_symbol_risk_configuration(
+        self,
+        *,
+        reservation_id: str,
+        pool: str,
+        instrument_id: str,
+        owner_instance_id: str,
+        expires_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expiry = self._require_aware_datetime("expires_at", expires_at)
+
+        def validate(result: dict[str, Any]) -> None:
+            generation = result.get("fencing_generation")
+            if (
+                not result.get("lease_id")
+                or not result.get("reservation_id")
+                or result.get("state") != "HELD"
+                or isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation <= 0
+            ):
+                raise RuntimeError("symbol lease authorization is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "authorize_symbol_risk_configuration",
+            (
+                str(reservation_id).strip(),
+                str(pool).strip(),
+                str(instrument_id).strip(),
+                self.strategy_id,
+                str(owner_instance_id).strip(),
+                expiry,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def validate_symbol_risk_configuration_mutation(
+        self,
+        *,
+        lease_id: str,
+        lease_generation: int,
+        owner_instance_id: str,
+        instrument_id: str,
+        mutation_plan: dict[str, Any],
+        step_index: int,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        if isinstance(lease_generation, bool) or not isinstance(lease_generation, int):
+            raise TypeError("lease_generation must be int")
+        if isinstance(step_index, bool) or not isinstance(step_index, int):
+            raise TypeError("step_index must be int")
+        self._reject_float_evidence(mutation_plan, path="mutation_plan")
+        serialized_plan = json.dumps(
+            mutation_plan,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            if not isinstance(result.get("authorized"), bool):
+                raise RuntimeError("symbol mutation validation omitted authorization")
+            if not result.get("lease_id") or result.get("fencing_generation") != lease_generation:
+                raise RuntimeError("symbol mutation validation returned a stale fence")
+            if result["authorized"] is True and result.get("state") != "MUTATING":
+                raise RuntimeError("authorized symbol mutation is not MUTATING")
+            if result["authorized"] is False and not result.get("block_reason"):
+                raise RuntimeError("denied symbol mutation omitted its block reason")
+
+        return self._call_reservation_jsonb_function(
+            "validate_symbol_risk_configuration_mutation",
+            (
+                str(lease_id).strip(),
+                lease_generation,
+                self.strategy_id,
+                str(owner_instance_id).strip(),
+                str(instrument_id).strip(),
+                serialized_plan,
+                step_index,
+            ),
+            commit=True,
+            validate=validate,
+        )
 
     def _default_entry_time(self) -> str:
         return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
