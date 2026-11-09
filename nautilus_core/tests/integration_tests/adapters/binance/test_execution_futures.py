@@ -40,6 +40,7 @@ from nautilus_trader.adapters.binance.http.error import BinanceError
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
 from nautilus_trader.config import InstrumentProviderConfig
+from nautilus_trader.config import RiskEngineConfig
 from nautilus_trader.config import StrategyConfig
 from nautilus_trader.core.nautilus_pyo3 import HttpMethod
 from nautilus_trader.core.uuid import UUID4
@@ -167,6 +168,61 @@ class TestBinanceFuturesExecutionClient:
         )
 
         return
+
+    @pytest.mark.asyncio
+    async def test_reservation_params_reach_futures_submit_boundary(self, mocker):
+        # Characterize the same-process route only; this does not exercise serialization.
+        self.msgbus.deregister(endpoint="RiskEngine.execute", handler=self.risk_engine.execute)
+        self.msgbus.deregister(endpoint="RiskEngine.process", handler=self.risk_engine.process)
+        RiskEngine(
+            portfolio=self.portfolio,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=self.clock,
+            config=RiskEngineConfig(bypass=True),
+        )
+        self.cache.add_instrument(ETHUSDT_PERP_BINANCE)
+        self.exec_engine.register_client(self.exec_client)
+        submit_boundary = mocker.patch.object(
+            self.exec_client,
+            "_submit_order",
+            new_callable=AsyncMock,
+        )
+        accounting = {
+            "classification": "ENTRY_INCREASE",
+            "request_id": "request-001",
+            "reservation_id": "reservation-001",
+            "approved_order_quantity": "1.000000000000000000",
+            "approved_reservation_requirement": "250.000000000000000000",
+            "owner_strategy_id": str(self.strategy.id),
+            "owner_instance_id": "runner-001",
+            "symbol": "ETHUSDT",
+            "position_side": "LONG",
+            "claim_id": "claim-001",
+            "lease_id": "lease-001",
+            "lease_generation": 2,
+            "desired_leverage": 4,
+            "desired_margin_type": "ISOLATED",
+            "recovery_required": False,
+        }
+        expected_params = {"accounting": accounting}
+        order = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.BUY,
+            quantity=Quantity.from_int(1),
+        )
+
+        self.strategy.submit_order(
+            order,
+            position_id=TestIdStubs.position_id_long(),
+            params=expected_params,
+        )
+        await eventually(lambda: submit_boundary.await_count == 1)
+
+        command = submit_boundary.await_args.args[0]
+        assert command.params == expected_params
+        assert command.params["accounting"] == accounting
+        assert command.order.quantity == Quantity.from_int(1)
 
     @pytest.mark.asyncio
     async def test_generate_position_status_reports_for_futures_instrument_flat_when_venue_has_no_position(
