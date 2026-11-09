@@ -797,36 +797,28 @@ class AccountingAdminService:
         )
         if consumed is not True:
             raise AccountingConflict("reset preview is expired, changed, or already consumed; refresh preview")
+        failure_detail = "final signed evidence unavailable"
+        failure_audit: dict[str, Any] | None = None
         try:
             source = self._source(pool_id)
-        except Exception as exc:
-            self.transport.fail_preview(
-                preview_id=str(request.preview_id), operator_identity=actor,
-                preview_token_hash=token_hash, detail="final signed evidence unavailable",
-                audit_payload={"pool_id": pool_id, "failure": type(exc).__name__},
+            if source["source_hash"] != request.source_hash:
+                failure_detail = "signed source changed after preview"
+                failure_audit = {"final_source_hash": source["source_hash"]}
+                raise AccountingConflict(
+                    "signed Binance evidence changed; refresh preview"
+                )
+            failure_detail = "reset execution validation failed"
+            risk_timezone = get_settings().risk_timezone
+            payload = _fixed_reset_payload(
+                pool_id=pool_id, source=source, reason=request.reason,
+                risk_timezone=risk_timezone, target_vector=target_vector,
             )
-            raise
-        if source["source_hash"] != request.source_hash:
-            self.transport.fail_preview(
-                preview_id=str(request.preview_id), operator_identity=actor,
-                preview_token_hash=token_hash, detail="signed source changed after preview",
-                audit_payload={"pool_id": pool_id, "final_source_hash": source["source_hash"]},
-            )
-            raise AccountingConflict("signed Binance evidence changed; refresh preview")
-        risk_timezone = get_settings().risk_timezone
-        payload = _fixed_reset_payload(
-            pool_id=pool_id, source=source, reason=request.reason,
-            risk_timezone=risk_timezone, target_vector=target_vector,
-        )
-        if _hash(payload) != request.payload_hash:
-            self.transport.fail_preview(
-                preview_id=str(request.preview_id), operator_identity=actor,
-                preview_token_hash=token_hash,
-                detail="reset request differs from preview",
-                audit_payload={"pool_id": pool_id, "reason": request.reason},
-            )
-            raise AccountingConflict("reset request differs from preview")
-        try:
+            if _hash(payload) != request.payload_hash:
+                failure_detail = "reset request differs from preview"
+                failure_audit = {"reason": request.reason}
+                raise AccountingConflict("reset request differs from preview")
+            failure_detail = "activation transaction rolled back"
+            failure_audit = None
             return self.transport.activate_fixed_reset(
                 preview_id=str(request.preview_id), operator_identity=actor,
                 preview_token_hash=token_hash, source_hash=source["source_hash"],
@@ -851,10 +843,15 @@ class AccountingAdminService:
                 },
             )
         except Exception as exc:
+            audit_payload = {"pool_id": pool_id}
+            if failure_audit is None:
+                audit_payload["failure"] = type(exc).__name__
+            else:
+                audit_payload.update(failure_audit)
             self.transport.fail_preview(
                 preview_id=str(request.preview_id), operator_identity=actor,
-                preview_token_hash=token_hash, detail="activation transaction rolled back",
-                audit_payload={"pool_id": pool_id, "failure": type(exc).__name__},
+                preview_token_hash=token_hash, detail=failure_detail,
+                audit_payload=audit_payload,
             )
             raise
 

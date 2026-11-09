@@ -670,6 +670,61 @@ def test_execute_reset_rejects_reason_drift_and_fails_consumed_control():
     }
 
 
+def test_post_consume_payload_reconstruction_failure_marks_preview_failed_once(
+    monkeypatch,
+):
+    from nui.manager import accounting_admin
+
+    transport = FakeTransport()
+    service = _service(
+        transport,
+        observations=[_futures_observation(), _futures_observation()],
+    )
+    source = service._source(POOL_ID)
+    original = accounting_admin.AccountingConflict(
+        "canonical execution payload is invalid"
+    )
+
+    def fail_reconstruction(**_kwargs):
+        raise original
+
+    monkeypatch.setattr(
+        accounting_admin, "_fixed_reset_payload", fail_reconstruction,
+    )
+    before_execute = len(transport.calls)
+
+    with pytest.raises(accounting_admin.AccountingConflict) as raised:
+        service.execute_reset(
+            pool_id=POOL_ID,
+            actor="admin",
+            request=_reset_execution(
+                preview_id=UUID(PREVIEW_ID),
+                preview_token="server-preview-token",
+                payload_hash="a" * 64,
+                source_hash=source["source_hash"],
+            ),
+        )
+
+    assert raised.value is original
+    execute_calls = transport.calls[before_execute:]
+    assert [call[0] for call in execute_calls] == [
+        "consume_preview", "read_pool", "fail_preview",
+    ]
+    failures = [call[1] for call in execute_calls if call[0] == "fail_preview"]
+    assert failures == [{
+        "preview_id": PREVIEW_ID,
+        "operator_identity": "admin",
+        "preview_token_hash": hashlib.sha256(
+            b'"server-preview-token"'
+        ).hexdigest(),
+        "detail": "reset execution validation failed",
+        "audit_payload": {
+            "pool_id": POOL_ID,
+            "failure": "AccountingConflict",
+        },
+    }]
+
+
 @pytest.mark.parametrize("reason", [None, "", " "])
 def test_reset_execution_rejects_null_or_blank_reason(reason):
     with pytest.raises((TypeError, ValueError), match="reason"):
@@ -787,6 +842,7 @@ def test_single_use_compare_and_swap_conflict_never_fetches_final_source():
             ),
         )
     assert source_calls == []
+    assert "fail_preview" not in [call[0] for call in transport.calls]
 
 
 def test_router_models_forbid_extra_validate_ids_and_require_auth_csrf_and_admin(monkeypatch):
