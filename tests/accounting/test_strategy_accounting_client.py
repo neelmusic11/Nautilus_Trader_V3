@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
+import uuid
 
 import pytest
 
@@ -618,6 +619,8 @@ def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_
         _eligible_decision(approved_order_quantity=None),
         _eligible_decision(capital_policy_hash=None),
         _eligible_decision(epoch_id=None),
+        _eligible_decision(capital_policy_hash=" " + ("a" * 64)),
+        _eligible_decision(epoch_id=" 00000000-0000-0000-0000-000000000001"),
         _eligible_decision(
             eligible=False,
             block_reason=None,
@@ -768,6 +771,10 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
         _eligible_decision(claim_id=None),
         _eligible_decision(approved_reservation_requirement=None),
         _eligible_decision(state="SUBMITTING"),
+        _eligible_decision(reservation_id=" reservation-1"),
+        _eligible_decision(claim_id="claim-1 "),
+        _eligible_decision(epoch_id=" epoch-1"),
+        _eligible_decision(capital_policy_hash=("a" * 64) + " "),
     ],
 )
 def test_prepare_reservation_enforce_rejects_denied_partial_or_malformed_decisions(
@@ -1143,10 +1150,19 @@ def test_read_strategy_reservation_bootstrap_returns_named_rows_and_closes_read(
         _bootstrap_row(pool_key="binance_spot_usdt"),
         _bootstrap_row(strategy_id="S8"),
         _bootstrap_row(claim_id=17),
+        _bootstrap_row(claim_id=" claim-1"),
+        _bootstrap_row(reservation_id="reservation-1 "),
+        _bootstrap_row(epoch_id=" epoch-1"),
         _bootstrap_row(held_quantity=Decimal("-1.000000000000000000")),
         _bootstrap_row(
             lease_id="lease-1",
             lease_fencing_generation=True,
+            lease_state="HELD",
+            lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+        ),
+        _bootstrap_row(
+            lease_id=" lease-1",
+            lease_fencing_generation=2,
             lease_state="HELD",
             lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
         ),
@@ -1206,6 +1222,30 @@ def test_read_strategy_reservation_bootstrap_accepts_exact_tuple_with_lease(monk
         lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
     )
     connection = _BootstrapConnection(rows=[(tuple(row.values()),)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    rows = client.read_strategy_reservation_bootstrap(pool="binance_usdtm_futures")
+
+    assert rows == (row,)
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+def test_read_strategy_reservation_bootstrap_accepts_psycopg_uuid_identity_types(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    row = _bootstrap_row(
+        claim_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        reservation_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        epoch_id=uuid.UUID("00000000-0000-0000-0000-000000000003"),
+        lease_id=uuid.UUID("00000000-0000-0000-0000-000000000004"),
+        lease_fencing_generation=2,
+        lease_state="HELD",
+        lease_expires_at=datetime(2026, 11, 9, 8, 8, tzinfo=timezone.utc),
+    )
+    connection = _BootstrapConnection(rows=[(row,)])
     monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
     monkeypatch.setattr(client, "_conn", lambda: connection)
 
@@ -1599,6 +1639,67 @@ def test_validate_symbol_mutation_rejects_huge_malformed_steps_before_scanning_o
         client.validate_symbol_risk_configuration_mutation(
             **_mutation_kwargs(mutation_plan=plan)
         )
+
+
+def test_validate_symbol_mutation_rejects_hostile_100k_key_plan_without_key_iteration(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    plan = {f"hostile-{index}": None for index in range(100_000)}
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("hostile plan touched PostgreSQL")),
+    )
+    original_set = set
+
+    def guarded_set(*args):
+        if not args:
+            return original_set()
+        raise AssertionError("hostile top-level plan keys were copied")
+
+    with monkeypatch.context() as context:
+        context.setattr("builtins.set", guarded_set)
+        try:
+            client.validate_symbol_risk_configuration_mutation(
+                **_mutation_kwargs(mutation_plan=plan)
+            )
+        except (TypeError, ValueError):
+            pass
+        else:
+            raise AssertionError("hostile top-level plan was accepted")
+
+
+def test_validate_symbol_mutation_rejects_hostile_100k_key_step_without_key_iteration(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    hostile_step = {f"hostile-{index}": None for index in range(100_000)}
+    plan = {"steps": [hostile_step]}
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("hostile step touched PostgreSQL")),
+    )
+    original_set = set
+
+    def guarded_set(*args):
+        if not args:
+            return original_set()
+        raise AssertionError("hostile step keys were copied")
+
+    with monkeypatch.context() as context:
+        context.setattr("builtins.set", guarded_set)
+        try:
+            client.validate_symbol_risk_configuration_mutation(
+                **_mutation_kwargs(mutation_plan=plan)
+            )
+        except (TypeError, ValueError):
+            pass
+        else:
+            raise AssertionError("hostile step was accepted")
 
 
 def test_validate_symbol_mutation_rejects_float_plan_before_database_access(monkeypatch):

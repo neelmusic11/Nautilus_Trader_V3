@@ -357,8 +357,11 @@ class NautilusUIClient:
         key: str,
         *,
         expected: Optional[str] = None,
-    ) -> str:
+        allow_uuid: bool = False,
+    ) -> Any:
         value = result.get(key)
+        if allow_uuid and isinstance(value, uuid.UUID):
+            return value
         if not isinstance(value, str) or not value.strip() or value != value.strip():
             raise RuntimeError(f"response omitted exact {key} identity")
         if expected is not None and value != expected:
@@ -387,28 +390,15 @@ class NautilusUIClient:
         return result
 
     @staticmethod
-    def _reject_float_evidence(value: Any, *, path: str = "evidence") -> None:
-        if isinstance(value, float):
-            raise TypeError(f"{path} must not contain float values")
-        if isinstance(value, dict):
-            for key, child in value.items():
-                NautilusUIClient._reject_float_evidence(
-                    child,
-                    path=f"{path}.{key}",
-                )
-        elif isinstance(value, (list, tuple)):
-            for index, child in enumerate(value):
-                NautilusUIClient._reject_float_evidence(
-                    child,
-                    path=f"{path}[{index}]",
-                )
-
-    @staticmethod
     def _serialize_symbol_mutation_plan(
         mutation_plan: dict[str, Any],
         step_index: int,
     ) -> tuple[str, str]:
-        if type(mutation_plan) is not dict or set(mutation_plan) != {"steps"}:
+        if (
+            type(mutation_plan) is not dict
+            or len(mutation_plan) != 1
+            or "steps" not in mutation_plan
+        ):
             raise TypeError("mutation_plan must contain only a steps list")
         steps = mutation_plan["steps"]
         if type(steps) is not list or len(steps) not in {1, 2}:
@@ -417,7 +407,12 @@ class NautilusUIClient:
             raise ValueError("step_index must identify a mutation_plan step")
         seen_kinds: set[str] = set()
         for step in steps:
-            if type(step) is not dict or set(step) != {"kind", "value"}:
+            if (
+                type(step) is not dict
+                or len(step) != 2
+                or "kind" not in step
+                or "value" not in step
+            ):
                 raise TypeError("each mutation step must contain only kind and value")
             kind = step["kind"]
             value = step["value"]
@@ -740,10 +735,7 @@ class NautilusUIClient:
                         f"eligible reservation evaluation omitted exact {field_name}"
                     )
                 continue
-            if not isinstance(value, str) or not value.strip():
-                raise RuntimeError(
-                    f"reservation evaluation returned invalid {field_name} evidence"
-                )
+            cls._require_response_identity(decision, field_name)
 
     @classmethod
     def _validate_reservation_authorization(
@@ -781,11 +773,10 @@ class NautilusUIClient:
             "epoch_id",
             "capital_policy_hash",
         ):
-            value = decision.get(key)
-            if not isinstance(value, str) or not value.strip():
-                raise CapitalReservationDenied(
-                    f"eligible reservation omitted exact {key} evidence"
-                )
+            try:
+                cls._require_response_identity(decision, key)
+            except RuntimeError as exc:
+                raise CapitalReservationDenied(str(exc)) from exc
         if decision.get("state") != "HELD":
             raise CapitalReservationDenied("eligible reservation is not durably HELD")
         decision["approved_order_quantity"] = approved_quantity
@@ -1257,9 +1248,11 @@ class NautilusUIClient:
                 raise RuntimeError("bootstrap row returned cross-identity strategy")
 
             for identity_key in ("claim_id", "reservation_id", "epoch_id"):
-                identity = result.get(identity_key)
-                if not isinstance(identity, (str, uuid.UUID)) or not str(identity).strip():
-                    raise RuntimeError(f"bootstrap row omitted exact {identity_key}")
+                self._require_response_identity(
+                    result,
+                    identity_key,
+                    allow_uuid=True,
+                )
             for text_key in ("instrument_id", "request_id"):
                 text_value = result.get(text_key)
                 if (
@@ -1319,8 +1312,11 @@ class NautilusUIClient:
                 ):
                     raise RuntimeError("bootstrap row returned partial lease identity")
             else:
-                if not isinstance(lease_id, (str, uuid.UUID)) or not str(lease_id).strip():
-                    raise RuntimeError("bootstrap row returned invalid lease_id")
+                self._require_response_identity(
+                    result,
+                    "lease_id",
+                    allow_uuid=True,
+                )
                 if (
                     isinstance(generation, bool)
                     or not isinstance(generation, int)
