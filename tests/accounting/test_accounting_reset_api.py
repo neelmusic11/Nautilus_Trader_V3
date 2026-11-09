@@ -399,6 +399,7 @@ def test_spot_preview_execute_hash_ignores_local_fetch_wall_clock():
             preview_token=preview["preview_token"],
             payload_hash=preview["payload_hash"],
             source_hash=preview["source_hash"],
+            reason="deterministic spot reset",
         ),
     )
 
@@ -614,6 +615,7 @@ def test_reset_consumes_preview_before_final_signed_reread_and_activates_atomica
             preview_token=preview["preview_token"],
             payload_hash=preview["payload_hash"],
             source_hash=preview["source_hash"],
+            reason="reset",
         ),
     )
     execute_calls = transport.calls[before_execute:]
@@ -627,6 +629,57 @@ def test_reset_consumes_preview_before_final_signed_reread_and_activates_atomica
     assert activation["capital_version"] == RESET_CAPITAL_VERSION
     assert activation["capital_hash"] == RESET_CAPITAL_HASH
     assert activation["targets"] == RESET_TARGETS
+
+
+def test_execute_reset_rejects_reason_drift_and_fails_consumed_control():
+    from nui.manager.accounting_admin import AccountingConflict
+
+    transport = FakeTransport()
+    service = _service(
+        transport,
+        observations=[_futures_observation(), _futures_observation()],
+    )
+    preview = service.preview_reset(
+        pool_id=POOL_ID, actor="admin", reason="approved reason",
+        **_allocation_config(),
+    )
+    before_execute = len(transport.calls)
+
+    with pytest.raises(AccountingConflict, match="differs from preview"):
+        service.execute_reset(
+            pool_id=POOL_ID,
+            actor="admin",
+            request=_reset_execution(
+                preview_id=UUID(preview["preview_id"]),
+                preview_token=preview["preview_token"],
+                payload_hash=preview["payload_hash"],
+                source_hash=preview["source_hash"],
+                reason="different reason",
+            ),
+        )
+
+    execute_calls = transport.calls[before_execute:]
+    assert [call[0] for call in execute_calls] == [
+        "consume_preview", "read_pool", "fail_preview",
+    ]
+    failure = execute_calls[-1][1]
+    assert failure["detail"] == "reset request differs from preview"
+    assert failure["audit_payload"] == {
+        "pool_id": POOL_ID,
+        "reason": "different reason",
+    }
+
+
+@pytest.mark.parametrize("reason", [None, "", " "])
+def test_reset_execution_rejects_null_or_blank_reason(reason):
+    with pytest.raises((TypeError, ValueError), match="reason"):
+        _reset_execution(
+            preview_id=UUID(PREVIEW_ID),
+            preview_token="server-preview-token",
+            payload_hash="a" * 64,
+            source_hash="b" * 64,
+            reason=reason,
+        )
 
 
 def test_final_signed_drift_marks_consumed_control_failed_and_creates_no_epoch():
@@ -710,6 +763,7 @@ def test_api_key_rotation_with_same_signed_account_uid_can_activate():
             preview_token=preview["preview_token"],
             payload_hash=preview["payload_hash"],
             source_hash=preview["source_hash"],
+            reason="rotate key",
         ),
     )
     assert result["state"] == "ACTIVE"

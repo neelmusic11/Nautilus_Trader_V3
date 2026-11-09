@@ -476,13 +476,18 @@ CREATE OR REPLACE FUNCTION public.create_fixed_accounting_reset_preview(
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
-DECLARE pool_asset text; preview_id uuid; vector jsonb;
+DECLARE pool_asset text; preview_id uuid; vector jsonb; preview_reason text;
 BEGIN
  SELECT asset INTO pool_asset FROM public.accounting_pools WHERE id=p_pool_id;
+ preview_reason:=p_audit_payload->>'reason';
  IF NOT FOUND OR p_expires_at IS NULL OR NOT isfinite(p_expires_at)
     OR p_expires_at<=clock_timestamp()
-    OR p_expires_at>clock_timestamp()+interval '15 minutes' THEN
-  RAISE EXCEPTION 'fixed reset preview requires a finite bounded expiry' USING ERRCODE='23514';
+    OR p_expires_at>clock_timestamp()+interval '15 minutes'
+    OR jsonb_typeof(p_audit_payload->'reason') IS DISTINCT FROM 'string'
+    OR preview_reason IS NULL OR preview_reason<>btrim(preview_reason)
+    OR octet_length(preview_reason) NOT BETWEEN 1 AND 256 THEN
+  RAISE EXCEPTION 'fixed reset preview requires a finite bounded expiry and canonical reason'
+   USING ERRCODE='23514';
  END IF;
  vector:=public.canonical_capital_target_vector(
    (p_audit_payload->>'capital_version')::bigint,
@@ -493,7 +498,8 @@ BEGIN
   preview_token_hash,expires_at,reset_allocation_config)
  VALUES(p_pool_id,'RESET_PREVIEW','RECONSTRUCTING',pool_asset,pool_asset,
   'PREVIEWED',p_payload_hash,p_source_hash,p_operator_identity,p_token_hash,
-  p_expires_at,vector||jsonb_build_object('allocation_basis','FIXED_AMOUNT'))
+  p_expires_at,vector||jsonb_build_object(
+   'allocation_basis','FIXED_AMOUNT','reason',preview_reason))
  RETURNING id INTO preview_id;
  INSERT INTO public.nui_audit_log(source,actor,action,payload,result,detail)
  VALUES('accounting_manager',p_operator_identity,'accounting_reset_previewed',
@@ -537,12 +543,19 @@ BEGIN
   FROM public.account_reconciliation_runs
   WHERE id=p_preview_id AND operation_kind='RESET_PREVIEW'
     AND lifecycle_state='EXECUTING' FOR UPDATE;
- IF NOT FOUND OR control_config IS DISTINCT FROM
+ IF NOT FOUND OR (control_config-'reason') IS DISTINCT FROM
     vector||jsonb_build_object('allocation_basis','FIXED_AMOUNT')
     OR p_audit_payload->>'capital_version' IS DISTINCT FROM p_capital_version::text
     OR p_audit_payload->>'capital_hash' IS DISTINCT FROM p_capital_hash
     OR p_audit_payload->'targets' IS DISTINCT FROM p_targets THEN
   RAISE EXCEPTION 'fixed reset vector differs from preview authority' USING ERRCODE='40001';
+ END IF;
+ IF jsonb_typeof(p_audit_payload->'reason') IS DISTINCT FROM 'string'
+    OR p_audit_payload->>'reason' IS NULL
+    OR p_audit_payload->>'reason'<>btrim(p_audit_payload->>'reason')
+    OR octet_length(p_audit_payload->>'reason') NOT BETWEEN 1 AND 256
+    OR control_config->>'reason' IS DISTINCT FROM p_audit_payload->>'reason' THEN
+  RAISE EXCEPTION 'fixed reset reason differs from preview authority' USING ERRCODE='40001';
  END IF;
  SELECT sum((item->>'target_realized_wallet')::numeric) INTO target_total
   FROM jsonb_array_elements(p_targets) item;

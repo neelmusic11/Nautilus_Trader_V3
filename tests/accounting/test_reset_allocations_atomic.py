@@ -308,6 +308,7 @@ BEFORE INSERT ON public.nui_audit_log
 FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
 """)
         audit = {
+            "reason": "atomic allocation reset",
             "risk_timezone": "Asia/Dubai",
             "capital_version": 7,
             "capital_hash": config_hash,
@@ -451,6 +452,116 @@ FOR EACH ROW EXECUTE FUNCTION public.test_fail_reset_success_audit();
         assert cursor.fetchone()[0] == 1
 
 
+@pytest.mark.parametrize(
+    "execution_reason",
+    ["different reason", None, "", " "],
+    ids=["different", "null", "empty", "blank"],
+)
+def test_live_fixed_reset_binds_execution_reason_to_preview(
+    accounting_journal_pg, execution_reason,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    targets = [{"strategy_id": "S3", "target_realized_wallet": "10.000"}]
+    config_hash = _fixed_config_hash(1, targets)
+    source_hash = "e" * 64
+    token_hash = "f" * 64
+    baseline = Decimal("100")
+    suffix = "null" if execution_reason is None else hashlib.sha256(
+        execution_reason.encode(),
+    ).hexdigest()[:8]
+    with connection.cursor() as cursor:
+        pool_key = f"reason-bound-reset-{suffix}"
+        pool_id, old_epoch = _pool_epoch(cursor, pool_key)
+        _capital_policy_metadata(cursor, "S3", pool_key)
+        credential = f"acct-{pool_key}"
+        approved_audit = {
+            "reason": "approved reason",
+            "risk_timezone": "Asia/Dubai",
+            "capital_version": 1,
+            "capital_hash": config_hash,
+            "targets": targets,
+        }
+        source_payload = {
+            "credential_fingerprint": credential,
+            "venue": "BINANCE",
+            "account_uid": 778,
+            "binance_environment": "demo",
+            "account_evidence": {
+                "wallet_balance": format(baseline, "f"),
+                "raw_payload_hash": "9" * 64,
+            },
+            "signed_balances": [],
+            "symbol_universe": None,
+        }
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.set_accounting_risk_timezone("
+            "'Asia/Dubai','operator-a','{\"risk_timezone\":\"Asia/Dubai\"}'::jsonb)"
+        )
+        cursor.execute(
+            "SELECT public.create_fixed_accounting_reset_preview("
+            "%s,'reason-payload',%s,'operator-a',%s,"
+            "clock_timestamp()+interval '5 minutes',%s::jsonb)",
+            (pool_id, source_hash, token_hash, json.dumps(approved_audit)),
+        )
+        preview_id = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.consume_accounting_reset_preview("
+            "%s,'reason-payload',%s,'operator-a',%s,'{}'::jsonb)",
+            (preview_id, source_hash, token_hash),
+        )
+        assert cursor.fetchone()[0] is True
+        activation_sql = (
+            "SELECT public.activate_fixed_accounting_reset("
+            "%s,'operator-a',%s,%s,%s,clock_timestamp(),clock_timestamp(),"
+            "'single_asset','hedge',%s,'USDT',NULL,NULL,'[]'::jsonb,"
+            "'[]'::jsonb,'null'::jsonb,%s::jsonb,%s::jsonb,1,%s,%s::jsonb)"
+        )
+        attempted_audit = {**approved_audit, "reason": execution_reason}
+        activation_params = (
+            preview_id, token_hash, source_hash, credential, baseline,
+            json.dumps(source_payload), json.dumps(attempted_audit),
+            config_hash, json.dumps(targets),
+        )
+
+        with pytest.raises(Exception, match="reason differs from preview authority") as raised:
+            cursor.execute(activation_sql, activation_params)
+        assert getattr(raised.value, "pgcode", None) == "40001"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state FROM account_reconciliation_runs WHERE id=%s",
+            (preview_id,),
+        )
+        assert cursor.fetchone() == ("EXECUTING",)
+        cursor.execute(
+            "SELECT id,state FROM accounting_epochs WHERE pool_id=%s", (pool_id,),
+        )
+        assert cursor.fetchall() == [(old_epoch, "RECONSTRUCTING")]
+        cursor.execute(
+            "SELECT count(*) FROM accounting_journal_events event "
+            "JOIN accounting_epochs epoch ON epoch.id=event.epoch_id "
+            "WHERE epoch.pool_id=%s",
+            (pool_id,),
+        )
+        assert cursor.fetchone()[0] == 0
+        cursor.execute(
+            "SELECT count(*) FROM nui_audit_log "
+            "WHERE actor='operator-a' AND action='accounting_reset_succeeded'",
+        )
+        assert cursor.fetchone()[0] == 0
+
+        cursor.execute("SET ROLE accounting_manager")
+        exact_params = (
+            preview_id, token_hash, source_hash, credential, baseline,
+            json.dumps(source_payload), json.dumps(approved_audit),
+            config_hash, json.dumps(targets),
+        )
+        cursor.execute(activation_sql, exact_params)
+        result = cursor.fetchone()[0]
+        assert result["state"] == "ACTIVE"
+        assert result["allocation_basis"] == "FIXED_AMOUNT"
+
+
 def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
     accounting_journal_pg,  # noqa: F811
 ):
@@ -487,6 +598,7 @@ def test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house(
         "symbol_universe": universe,
     }
     audit = {
+        "reason": "atomic spot reset",
         "risk_timezone": "Asia/Dubai",
         "capital_version": 3,
         "capital_hash": config_hash,

@@ -198,6 +198,58 @@ def canonical_capital_target_vector(
     return {**payload, "capital_hash": _hash(payload)}
 
 
+def _fixed_reset_payload(
+    *, pool_id: str, source: dict[str, Any], reason: str,
+    risk_timezone: str, target_vector: dict[str, Any],
+) -> dict[str, Any]:
+    database_quantum = Decimal("0.000000000000000001")
+    reserve_opening = source["baseline"].quantize(
+        database_quantum, rounding=ROUND_HALF_UP,
+    )
+    for row in target_vector["targets"]:
+        reserve_opening -= Decimal(row["target_realized_wallet"]).quantize(
+            database_quantum, rounding=ROUND_HALF_UP,
+        )
+    if reserve_opening < 0:
+        raise AccountingConflict(
+            "fixed reset target total exceeds the signed pool baseline"
+        )
+    opening_house = [{
+        "account_key": "HOUSE/RESERVE", "asset": "USDT",
+        "amount": _decimal_text(reserve_opening),
+        "cost_basis": {
+            "status": "KNOWN", "amount": _decimal_text(reserve_opening),
+            "source": "SIGNED_CASH",
+        },
+    }]
+    for item in source["inventory"]:
+        opening_house.append({
+            "account_key": "HOUSE/UNALLOCATED_ASSETS",
+            "asset": item["asset"], "amount": item["amount"],
+            "cost_basis": {
+                "status": "UNKNOWN", "amount": None,
+                "source": "SIGNED_QUANTITY_ONLY",
+            },
+        })
+    return {
+        "pool_id": pool_id,
+        "mode": source["mode"],
+        "baseline": {"asset": "USDT", "amount": _decimal_text(source["baseline"])},
+        "inventory": source["inventory"],
+        "signed_balances": source["signed_balances"],
+        "symbol_universe": source["symbol_universe"],
+        "opening_house": opening_house,
+        "preconditions": {"fresh": True, "flat": True, "orderless": True},
+        "reason": reason,
+        "source_hash": source["source_hash"],
+        "credential_fingerprint": source["credential_fingerprint"],
+        "account_uid": source["account_uid"],
+        "binance_environment": source["binance_environment"],
+        "risk_timezone": risk_timezone,
+        **target_vector,
+    }
+
+
 def _canonical_rows(rows: list[dict]) -> list[dict]:
     canonical = [_canonical(row) for row in rows]
     return sorted(
@@ -689,53 +741,11 @@ class AccountingAdminService:
             capital_version=1, targets=targets,
         )
         source = self._source(pool_id)
-        database_quantum = Decimal("0.000000000000000001")
-        reserve_opening = source["baseline"].quantize(
-            database_quantum, rounding=ROUND_HALF_UP,
-        )
-        for row in target_vector["targets"]:
-            reserve_opening -= Decimal(row["target_realized_wallet"]).quantize(
-                database_quantum, rounding=ROUND_HALF_UP,
-            )
-        if reserve_opening < 0:
-            raise AccountingConflict(
-                "fixed reset target total exceeds the signed pool baseline"
-            )
-        opening_house = [{
-            "account_key": "HOUSE/RESERVE", "asset": "USDT",
-            "amount": _decimal_text(reserve_opening),
-            "cost_basis": {
-                "status": "KNOWN", "amount": _decimal_text(reserve_opening),
-                "source": "SIGNED_CASH",
-            },
-        }]
-        for item in source["inventory"]:
-            opening_house.append({
-                "account_key": "HOUSE/UNALLOCATED_ASSETS",
-                "asset": item["asset"], "amount": item["amount"],
-                "cost_basis": {
-                    "status": "UNKNOWN", "amount": None,
-                    "source": "SIGNED_QUANTITY_ONLY",
-                },
-            })
         risk_timezone = get_settings().risk_timezone
-        payload = {
-            "pool_id": pool_id,
-            "mode": source["mode"],
-            "baseline": {"asset": "USDT", "amount": _decimal_text(source["baseline"])},
-            "inventory": source["inventory"],
-            "signed_balances": source["signed_balances"],
-            "symbol_universe": source["symbol_universe"],
-            "opening_house": opening_house,
-            "preconditions": {"fresh": True, "flat": True, "orderless": True},
-            "reason": reason,
-            "source_hash": source["source_hash"],
-            "credential_fingerprint": source["credential_fingerprint"],
-            "account_uid": source["account_uid"],
-            "binance_environment": source["binance_environment"],
-            "risk_timezone": risk_timezone,
-            **target_vector,
-        }
+        payload = _fixed_reset_payload(
+            pool_id=pool_id, source=source, reason=reason,
+            risk_timezone=risk_timezone, target_vector=target_vector,
+        )
         payload_hash = _hash(payload)
         token = self.token_factory()
         _bounded_text(token, "preview_token", maximum=256)
@@ -766,6 +776,7 @@ class AccountingAdminService:
         self, *, pool_id: str, actor: str, request: ResetExecution
     ) -> dict[str, Any]:
         _bounded_text(actor, "actor", maximum=128)
+        _bounded_text(request.reason, "reason", maximum=256)
         UUID(str(pool_id))
         target_vector = canonical_capital_target_vector(
             capital_version=1,
@@ -802,6 +813,19 @@ class AccountingAdminService:
                 audit_payload={"pool_id": pool_id, "final_source_hash": source["source_hash"]},
             )
             raise AccountingConflict("signed Binance evidence changed; refresh preview")
+        risk_timezone = get_settings().risk_timezone
+        payload = _fixed_reset_payload(
+            pool_id=pool_id, source=source, reason=request.reason,
+            risk_timezone=risk_timezone, target_vector=target_vector,
+        )
+        if _hash(payload) != request.payload_hash:
+            self.transport.fail_preview(
+                preview_id=str(request.preview_id), operator_identity=actor,
+                preview_token_hash=token_hash,
+                detail="reset request differs from preview",
+                audit_payload={"pool_id": pool_id, "reason": request.reason},
+            )
+            raise AccountingConflict("reset request differs from preview")
         try:
             return self.transport.activate_fixed_reset(
                 preview_id=str(request.preview_id), operator_identity=actor,
@@ -816,13 +840,13 @@ class AccountingAdminService:
                 inventory=source["inventory"], signed_balances=source["signed_balances"],
                 symbol_universe=source["symbol_universe"],
                 source_payload=source["source_payload"],
-                risk_timezone=get_settings().risk_timezone,
+                risk_timezone=risk_timezone,
                 entry_authorization_enabled=False,
                 **target_vector,
                 audit_payload={
                     "pool_id": pool_id, "payload_hash": request.payload_hash,
                     "reason": request.reason,
-                    "risk_timezone": get_settings().risk_timezone,
+                    "risk_timezone": risk_timezone,
                     **target_vector,
                 },
             )
