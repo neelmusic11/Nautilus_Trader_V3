@@ -1571,6 +1571,7 @@ BEGIN
  IF NOT FOUND OR intent.instrument_id IS DISTINCT FROM trim(p_instrument_id)
     OR intent.position_side IS DISTINCT FROM upper(p_position_side)
     OR intent.side IS DISTINCT FROM upper(p_side)
+    OR p_order_class IS NULL
     OR upper(p_order_class) NOT IN ('ENTRY_INCREASE','SPOT_SELL')
     OR (pool.pool_kind='FUTURES' AND upper(p_order_class)<>'ENTRY_INCREASE')
     OR (pool.pool_kind='SPOT' AND upper(p_side)='BUY'
@@ -1762,6 +1763,11 @@ BEGIN
     OR p_expires_at>clock_timestamp()+interval '15 minutes' THEN
   RAISE EXCEPTION 'reservation requires a finite future bounded expiry'
    USING ERRCODE='23514';
+ END IF;
+ IF p_order_class IS NULL THEN
+  RETURN public._strategy_reservation_decision(
+   p_pool_key,p_strategy_id,p_request_id,p_instrument_id,p_position_side,
+   p_order_class,p_side);
  END IF;
  SELECT * INTO pool FROM public.accounting_pools WHERE id=v_pool_id;
  PERFORM public.lock_accounting_pool_epoch(v_pool_id,v_epoch_id);
@@ -2138,7 +2144,8 @@ BEGIN SELECT * INTO l FROM public.symbol_risk_configuration_leases
  PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
  SELECT * INTO l FROM public.symbol_risk_configuration_leases
   WHERE lease_id=p_lease_id FOR UPDATE;
- IF l.fencing_generation<>p_generation OR l.state<>p_expected_state THEN
+ IF l.fencing_generation IS DISTINCT FROM p_generation
+    OR l.state IS DISTINCT FROM p_expected_state THEN
   RAISE EXCEPTION 'symbol lease fencing conflict' USING ERRCODE='40001'; END IF;
  UPDATE public.symbol_risk_configuration_leases SET state=p_next_state,
   mutation_kind=COALESCE(p_mutation_kind,mutation_kind),updated_at=clock_timestamp(),
@@ -3487,8 +3494,14 @@ BEGIN
      AND CASE WHEN COALESCE(pos->>'leverage','')
          ~ '^(0|[1-9][0-9]*)(\\.[0-9]+)?$'
        THEN (pos->>'leverage')::numeric END=intent.requested_leverage
-     AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
-         =upper(intent.margin_mode))
+     AND CASE
+       WHEN upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+            IN ('CROSS','CROSSED') THEN 'CROSS'
+       ELSE upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+     END=CASE
+       WHEN upper(intent.margin_mode) IN ('CROSS','CROSSED') THEN 'CROSS'
+       ELSE upper(intent.margin_mode)
+     END)
    INTO matched_position_count,exact_configuration_count
    FROM jsonb_array_elements(CASE
      WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
@@ -3534,7 +3547,7 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id FOR UPDATE;
- IF l.fencing_generation<>p_generation THEN
+ IF l.fencing_generation IS DISTINCT FROM p_generation THEN
   RAISE EXCEPTION 'symbol lease fencing conflict' USING ERRCODE='40001';
  END IF;
  IF l.state='RELEASED' THEN
@@ -3600,8 +3613,14 @@ BEGIN
       AND CASE WHEN COALESCE(pos->>'leverage','')
           ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
         THEN (pos->>'leverage')::numeric END=intent.requested_leverage
-      AND upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
-          =upper(intent.margin_mode))
+      AND CASE
+        WHEN upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+             IN ('CROSS','CROSSED') THEN 'CROSS'
+        ELSE upper(COALESCE(pos->>'margin_mode',pos->>'marginType',''))
+      END=CASE
+        WHEN upper(intent.margin_mode) IN ('CROSS','CROSSED') THEN 'CROSS'
+        ELSE upper(intent.margin_mode)
+      END)
     INTO matched_position_count,exact_configuration_count
     FROM jsonb_array_elements(CASE
       WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
@@ -3669,7 +3688,7 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id FOR UPDATE;
- IF l.fencing_generation<>p_generation THEN
+ IF l.fencing_generation IS DISTINCT FROM p_generation THEN
   RAISE EXCEPTION 'symbol lease recovery fencing conflict' USING ERRCODE='40001';
  END IF;
  IF l.state='RELEASED' THEN

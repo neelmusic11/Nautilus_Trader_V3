@@ -80,7 +80,7 @@ def _entry_intent(
     cursor, pool_key: str, request_id: str, client_order_id: str,
     instrument_id: str, *, side: str = "BUY", position_side: str = "LONG",
     quantity: str = "1", notional: str = "100", leverage: str | None = "10",
-    strategy_id: str = "S3",
+    strategy_id: str = "S3", margin_mode: str = "ISOLATED",
 ):
     cursor.execute(
         "SELECT public.record_strategy_entry_intent("
@@ -90,7 +90,7 @@ def _entry_intent(
             pool_key, strategy_id, request_id, client_order_id, instrument_id, side,
             position_side, strategy_id, Decimal(quantity), Decimal(notional),
             None if leverage is None else Decimal(leverage),
-            None if leverage is None else "ISOLATED",
+            None if leverage is None else margin_mode,
             "b" * 64,
         ),
     )
@@ -2078,6 +2078,62 @@ def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
             (replay_lease["lease_id"],),
         )
         assert cursor.fetchone() == ("HELD",)
+
+
+def test_live_null_order_class_evaluate_reserve_parity_has_no_residue(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"null-order-class-{uuid.uuid4().hex[:8]}"
+    instrument = "UNIUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "null-order-class", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "null-order-class", "null-order-class-client",
+            instrument, position_side="LONG", notional="100", leverage="10",
+        )
+        evaluated = _evaluate_reservation(
+            cursor, pool_key, "null-order-class", instrument,
+            position_side="LONG", order_class=None, side="BUY",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','null-order-class',%s,'LONG',%s,'BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, instrument, None),
+        )
+        reserved = cursor.fetchone()[0]
+        assert reserved == evaluated
+        assert reserved == {
+            "eligible": False,
+            "block_reason": "immutable ENTRY_INTENT identity is missing or contradictory",
+            "approved_order_quantity": None,
+            "approved_reservation_requirement": None,
+            "capital_policy_hash": None,
+            "epoch_id": str(epoch_id),
+        }
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT "
+            "(SELECT count(*) FROM capital_reservations WHERE request_id='null-order-class'),"
+            "(SELECT count(*) FROM strategy_instrument_claims "
+            " WHERE request_id='null-order-class'),"
+            "(SELECT count(*) FROM symbol_risk_configuration_leases "
+            " WHERE instrument_id=%s)",
+            (instrument,),
+        )
+        assert cursor.fetchone() == (0, 0, 0)
 
 
 def test_live_lease_after_reservation_race_denies_opposite_side_request(
@@ -5478,6 +5534,230 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
         expired = cursor.fetchone()[0]
         assert expired["state"] == "RECOVERY_REQUIRED"
         assert expired["replayed"] is False
+        cursor.execute("RESET ROLE")
+
+
+def test_live_null_generation_rejects_every_lease_state_without_mutation(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"null-generation-{uuid.uuid4().hex[:8]}"
+    states = ("HELD", "MUTATING", "RECOVERY_REQUIRED", "RELEASED")
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        leases = {}
+        for index, state in enumerate(states):
+            confirmed_at = datetime.now(timezone.utc) if state == "RELEASED" else None
+            cursor.execute(
+                "INSERT INTO symbol_risk_configuration_leases("
+                "pool_id,epoch_id,pool_key,instrument_id,owner_strategy_id,"
+                "owner_instance_id,state,fencing_generation,expires_at,"
+                "recovery_reason,confirmed_at) VALUES("
+                "%s,%s,%s,%s,'S3','null-generation-owner',%s,1,"
+                "clock_timestamp()+interval '5 minutes',%s,%s) RETURNING lease_id",
+                (
+                    pool_id, epoch_id, pool_key, f"NULLGEN{index}USDT-PERP.BINANCE",
+                    state, "null generation replay" if state == "RELEASED" else None,
+                    confirmed_at,
+                ),
+            )
+            leases[state] = (cursor.fetchone()[0], confirmed_at)
+
+        cursor.execute("SET ROLE accounting_coordinator")
+        for state in states:
+            lease_id, confirmed_at = leases[state]
+            with pytest.raises(Exception, match="symbol lease fencing conflict"):
+                cursor.execute(
+                    "SELECT public.release_symbol_risk_configuration(%s,NULL,%s)",
+                    (lease_id, confirmed_at or datetime.now(timezone.utc)),
+                )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_manager")
+        for state in states:
+            lease_id, confirmed_at = leases[state]
+            with pytest.raises(Exception, match="symbol lease recovery fencing conflict"):
+                cursor.execute(
+                    "SELECT public.recover_symbol_risk_configuration("
+                    "%s,NULL,%s,%s)",
+                    (
+                        lease_id, confirmed_at or datetime.now(timezone.utc),
+                        "null generation replay",
+                    ),
+                )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,fencing_generation,recovery_reason,confirmed_at "
+            "FROM symbol_risk_configuration_leases WHERE pool_id=%s "
+            "ORDER BY instrument_id",
+            (pool_id,),
+        )
+        actual = cursor.fetchall()
+        expected = sorted(
+            (
+                state, 1,
+                "null generation replay" if state == "RELEASED" else None,
+                confirmed_at,
+            )
+            for state, (_, confirmed_at) in leases.items()
+        )
+        assert sorted(actual) == expected
+
+
+def test_live_repository_cross_alias_release_recovery_and_replay(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"cross-readback-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "cross-readback-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "cross-release", "cross-release-client",
+            "BTCUSDT-PERP.BINANCE", notional="100", leverage="10",
+            margin_mode="CROSS",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','cross-release','BTCUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        release_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'BTCUSDT-PERP.BINANCE','S3','cross-release-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (release_reservation["reservation_id"], pool_key),
+        )
+        release_lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+
+    release_observation = _futures_observation(
+        "cross-release",
+        observed_at=datetime.now(timezone.utc) + timedelta(milliseconds=500),
+        positions=(
+            SignedFuturesPositionEvidence(
+                symbol="BTCUSDT", position_side="LONG", quantity=Decimal("0E-18"),
+                leverage=Decimal("10"), margin_mode="CROSSED",
+            ),
+        ),
+    )
+    _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=release_observation, entry_authorization=True,
+    )
+    release_readback_at = datetime.fromtimestamp(
+        release_observation.fetched_at_ms / 1000, tz=timezone.utc,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT raw_payload->'positions'->0->>'margin_mode' "
+            "FROM venue_account_snapshots WHERE raw_payload_hash=%s",
+            (release_observation.raw_payload_hash,),
+        )
+        assert cursor.fetchone() == ("CROSSED",)
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (release_lease["lease_id"], release_readback_at),
+        )
+        released = cursor.fetchone()[0]
+        assert released["state"] == "RELEASED"
+        assert released["replayed"] is False
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (release_lease["lease_id"], release_readback_at),
+        )
+        assert cursor.fetchone()[0]["replayed"] is True
+        cursor.execute("RESET ROLE")
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "cross-recovery", "cross-recovery-client",
+            "ETHUSDT-PERP.BINANCE", notional="100", leverage="10",
+            margin_mode="CROSSED",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','cross-recovery','ETHUSDT-PERP.BINANCE','LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key,),
+        )
+        recovery_reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,'ETHUSDT-PERP.BINANCE','S3','cross-recovery-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (recovery_reservation["reservation_id"], pool_key),
+        )
+        recovery_lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE lease_id=%s",
+            (recovery_lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+        cursor.execute(
+            "SELECT public.release_symbol_risk_configuration(%s,1,%s)",
+            (recovery_lease["lease_id"], release_readback_at),
+        )
+        assert cursor.fetchone()[0]["state"] == "RECOVERY_REQUIRED"
+        cursor.execute("RESET ROLE")
+
+    recovery_observation = _futures_observation(
+        "cross-recovery",
+        observed_at=datetime.now(timezone.utc) + timedelta(milliseconds=500),
+        positions=(
+            SignedFuturesPositionEvidence(
+                symbol="ETHUSDT", position_side="LONG", quantity=Decimal("0E-18"),
+                leverage=Decimal("10"), margin_mode="CROSS",
+            ),
+        ),
+    )
+    _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=recovery_observation, entry_authorization=True,
+    )
+    recovery_readback_at = datetime.fromtimestamp(
+        recovery_observation.fetched_at_ms / 1000, tz=timezone.utc,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT raw_payload->'positions'->0->>'margin_mode' "
+            "FROM venue_account_snapshots WHERE raw_payload_hash=%s",
+            (recovery_observation.raw_payload_hash,),
+        )
+        assert cursor.fetchone() == ("CROSS",)
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_symbol_risk_configuration(%s,1,%s,%s)",
+            (
+                recovery_lease["lease_id"], recovery_readback_at,
+                "signed cross alias recovery",
+            ),
+        )
+        recovered = cursor.fetchone()[0]
+        assert recovered["state"] == "RELEASED"
+        assert recovered["replayed"] is False
+        cursor.execute(
+            "SELECT public.recover_symbol_risk_configuration(%s,1,%s,%s)",
+            (
+                recovery_lease["lease_id"], recovery_readback_at,
+                "signed cross alias recovery",
+            ),
+        )
+        assert cursor.fetchone()[0]["replayed"] is True
         cursor.execute("RESET ROLE")
 
 

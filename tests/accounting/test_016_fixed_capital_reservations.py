@@ -428,6 +428,50 @@ def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():
     assert "l.owner_instance_id is distinct from trim(p_owner_instance_id)" not in validator
 
 
+def test_symbol_lease_generation_checks_are_null_safe_in_every_transition():
+    compact = _compact()
+    transition = compact.split(
+        "create or replace function public.transition_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.transition_symbol_risk_configuration_lease", 1
+    )[0]
+    release = compact.split(
+        "create or replace function public.release_symbol_risk_configuration", 1
+    )[1].split(
+        "alter function public.release_symbol_risk_configuration", 1
+    )[0]
+    recovery = compact.split(
+        "create or replace function public.recover_symbol_risk_configuration", 1
+    )[1].split(
+        "alter function public.recover_symbol_risk_configuration", 1
+    )[0]
+    for body in (transition, release, recovery):
+        assert "fencing_generation is distinct from p_generation" in body
+        assert "fencing_generation<>p_generation" not in body
+
+
+def test_release_proofs_canonicalize_cross_and_crossed_without_mutation_aliasing():
+    compact = _compact()
+    proof = compact.split(
+        "create or replace function public._symbol_risk_configuration_release_proof", 1
+    )[1].split(
+        "alter function public._symbol_risk_configuration_release_proof", 1
+    )[0]
+    release = compact.split(
+        "create or replace function public.release_symbol_risk_configuration", 1
+    )[1].split(
+        "alter function public.release_symbol_risk_configuration", 1
+    )[0]
+    for body in (proof, release):
+        assert "in('cross','crossed')then'cross'" in body.replace(" ", "")
+    mutation = compact.split(
+        "create or replace function public.validate_symbol_risk_configuration_mutation", 1
+    )[1].split(
+        "alter function public.validate_symbol_risk_configuration_mutation", 1
+    )[0]
+    assert "step_value is distinct from intent.margin_mode" in mutation
+
+
 def test_security_and_downgrade_contract_is_fail_closed():
     compact = _compact()
     assert "security definer" in compact
