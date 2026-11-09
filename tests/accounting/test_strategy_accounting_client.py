@@ -1558,6 +1558,49 @@ def test_validate_symbol_mutation_rejects_noncanonical_plan_before_database_acce
         client.validate_symbol_risk_configuration_mutation(**_mutation_kwargs(**overrides))
 
 
+def test_validate_symbol_mutation_rejects_deep_nested_value_without_recursion_or_database(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    nested_value = "3.000000000000000000"
+    for _ in range(1_500):
+        nested_value = {"nested": nested_value}
+    plan = {"steps": [{"kind": "LEVERAGE", "value": nested_value}]}
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("nested plan touched PostgreSQL")),
+    )
+
+    with pytest.raises((TypeError, ValueError)):
+        client.validate_symbol_risk_configuration_mutation(
+            **_mutation_kwargs(mutation_plan=plan)
+        )
+
+
+def test_validate_symbol_mutation_rejects_huge_malformed_steps_before_scanning_or_database(
+    monkeypatch,
+):
+    class _HugeMalformedSteps(list):
+        def __iter__(self):
+            raise AssertionError("huge malformed steps were scanned")
+
+    client = NautilusUIClient("S3", "S3")
+    plan = {"steps": _HugeMalformedSteps([None] * 100_000)}
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("huge plan touched PostgreSQL")),
+    )
+
+    with pytest.raises((TypeError, ValueError)):
+        client.validate_symbol_risk_configuration_mutation(
+            **_mutation_kwargs(mutation_plan=plan)
+        )
+
+
 def test_validate_symbol_mutation_rejects_float_plan_before_database_access(monkeypatch):
     client = NautilusUIClient("S3", "S3")
     monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")

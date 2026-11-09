@@ -426,6 +426,8 @@ class NautilusUIClient:
             if kind in seen_kinds:
                 raise ValueError("mutation_plan contains a duplicate step kind")
             seen_kinds.add(kind)
+            if isinstance(value, float):
+                raise TypeError("mutation step value must not be a float")
             if not isinstance(value, str) or value != value.strip():
                 raise TypeError("mutation step value must be an exact string")
             if kind == "MARGIN_TYPE":
@@ -1464,7 +1466,6 @@ class NautilusUIClient:
             "instrument_id",
             instrument_id,
         )
-        self._reject_float_evidence(mutation_plan, path="mutation_plan")
         serialized_plan, expected_mutation_kind = self._serialize_symbol_mutation_plan(
             mutation_plan,
             step_index,
