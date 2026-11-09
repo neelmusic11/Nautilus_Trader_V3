@@ -1486,6 +1486,8 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE eligibility jsonb; intent public.order_events%ROWTYPE;
         pool public.accounting_pools%ROWTYPE; epoch public.accounting_epochs%ROWTYPE;
+        claim record; claim_conflict boolean:=false;
+        shared_owner_claim boolean:=false;
         proven_spot_quantity numeric; reserved_spot_quantity numeric;
         approved_order_quantity numeric; approved_reservation_requirement numeric;
         required_risk numeric; v_reservation_asset text;
@@ -1518,6 +1520,30 @@ BEGIN
    'approved_order_quantity',NULL,'approved_reservation_requirement',NULL,
    'capital_policy_hash',NULL,'epoch_id',epoch.id);
  END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(
+  lower(trim(p_pool_key))||E'\x1f'||upper(trim(p_instrument_id)),0));
+ FOR claim IN
+ SELECT existing.claim_id,existing.epoch_id,existing.strategy_id,
+         existing.position_side,
+         (upper(p_order_class)='SPOT_SELL'
+          AND existing.epoch_id=epoch.id
+          AND existing.strategy_id=trim(p_strategy_id)
+          AND existing.position_side=upper(p_position_side)) AS shared_owner,
+         (existing.position_side='BOTH'
+          OR upper(p_position_side)='BOTH'
+          OR existing.position_side=upper(p_position_side)) AS conflicts
+    FROM public.strategy_instrument_claims existing
+   WHERE lower(existing.pool_key)=lower(trim(p_pool_key))
+     AND upper(existing.instrument_id)=upper(trim(p_instrument_id))
+     AND existing.active AND existing.lifecycle_state<>'RELEASED'
+   ORDER BY existing.claim_id FOR UPDATE
+ LOOP
+  IF claim.shared_owner THEN
+   shared_owner_claim:=true;
+  ELSIF claim.conflicts THEN
+   claim_conflict:=true;
+  END IF;
+ END LOOP;
  SELECT frozen_safety_buffer_pct,capital_policy_hash
   INTO safety_buffer_pct,frozen_policy_hash
   FROM public.strategy_capital_allocations
@@ -1579,8 +1605,13 @@ BEGIN
   'reservation_asset',upper(trim(v_reservation_asset)),
   'risk_valuation_usdt',required_risk,
   'risk_valuation_at',intent.price_evidence_at,
+  'materialize_claim',NOT shared_owner_claim,
   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
  IF NOT (eligibility->>'eligible')::boolean THEN RETURN eligibility; END IF;
+ IF claim_conflict THEN
+  RETURN eligibility||jsonb_build_object('eligible',false,
+   'block_reason','strategy instrument claim conflicts with immutable entry intent');
+ END IF;
  IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l
    WHERE l.pool_id=pool.id AND upper(l.instrument_id)=upper(p_instrument_id)
      AND l.state<>'RELEASED' AND l.owner_strategy_id<>trim(p_strategy_id)) THEN
@@ -1714,16 +1745,9 @@ BEGIN
      AND request_id=trim(p_request_id) FOR UPDATE; END IF;
  IF upper(p_order_class) IN ('ENTRY_INCREASE','SPOT_SELL')
     AND reservation.state='HELD'
+    AND COALESCE((decision->>'materialize_claim')::boolean,false)
     AND NOT EXISTS(SELECT 1 FROM public.strategy_instrument_claims
-                    WHERE reservation_id=reservation.reservation_id)
-    AND (upper(p_order_class)='ENTRY_INCREASE' OR NOT EXISTS(
-      SELECT 1 FROM public.strategy_instrument_claims existing
-       WHERE lower(existing.pool_key)=lower(trim(p_pool_key))
-        AND existing.epoch_id=(decision->>'epoch_id')::uuid
-        AND existing.strategy_id=trim(p_strategy_id)
-        AND upper(existing.instrument_id)=upper(trim(p_instrument_id))
-        AND existing.position_side=upper(p_position_side)
-        AND existing.active AND existing.lifecycle_state<>'RELEASED')) THEN
+                    WHERE reservation_id=reservation.reservation_id) THEN
   INSERT INTO public.strategy_instrument_claims(
     strategy_id,instrument_id,account_type,venue,source,active,updated_at,note,
     request_id,pool_key,epoch_id,position_side,venue_position_id,reservation_id,
@@ -1823,7 +1847,7 @@ BEGIN
    WHERE lease_id=r.lease_id AND fencing_generation=r.lease_fencing_generation
    FOR UPDATE;
   IF existing.state='HELD' AND existing.expires_at>clock_timestamp()
-     AND existing.owner_instance_id=trim(p_instance_id) THEN
+     AND existing.owner_instance_id=p_instance_id THEN
    RETURN jsonb_build_object('lease_id',existing.lease_id,
     'fencing_generation',existing.fencing_generation,'state',existing.state,
     'reservation_id',r.reservation_id,'replayed',true);
@@ -1841,7 +1865,7 @@ BEGIN
  INSERT INTO public.symbol_risk_configuration_leases(pool_id,epoch_id,pool_key,
   instrument_id,owner_strategy_id,owner_instance_id,state,fencing_generation,expires_at)
  VALUES(r.pool_id,r.epoch_id,r.pool_key,upper(r.instrument_id),r.strategy_id,
-  trim(p_instance_id),'HELD',v_generation,p_expires_at) RETURNING lease_id INTO v_lease_id;
+  p_instance_id,'HELD',v_generation,p_expires_at) RETURNING lease_id INTO v_lease_id;
  UPDATE public.capital_reservations SET lease_id=v_lease_id,
   lease_fencing_generation=v_generation,updated_at=clock_timestamp()
   WHERE reservation_id=r.reservation_id;
@@ -2939,7 +2963,9 @@ BEGIN
    AND instrument_id=r.instrument_id;
  IF l.fencing_generation IS DISTINCT FROM p_generation
     OR l.owner_strategy_id IS DISTINCT FROM trim(p_owner_strategy_id)
-    OR l.owner_instance_id IS DISTINCT FROM trim(p_owner_instance_id)
+    OR p_owner_instance_id IS NULL OR btrim(p_owner_instance_id)=''
+    OR p_owner_instance_id IS DISTINCT FROM btrim(p_owner_instance_id)
+    OR l.owner_instance_id IS DISTINCT FROM p_owner_instance_id
     OR upper(l.instrument_id) IS DISTINCT FROM upper(trim(p_instrument_id))
     OR r.reservation_id IS NULL OR intent.id IS NULL
     OR l.state NOT IN ('HELD','MUTATING') THEN

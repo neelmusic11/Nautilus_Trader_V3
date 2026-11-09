@@ -253,6 +253,49 @@ def test_symbol_mutation_validator_binds_full_identity_plan_and_intent_values():
     ) in compact
 
 
+def test_reservation_decision_locks_and_denies_canonical_claim_conflicts():
+    compact = _compact()
+    decision = compact.split(
+        "create or replace function public._strategy_reservation_decision", 1
+    )[1].split("alter function public._strategy_reservation_decision", 1)[0]
+    reserve = compact.split(
+        "create or replace function public.reserve_strategy_capital", 1
+    )[1].split("alter function public.reserve_strategy_capital", 1)[0]
+    assert "pg_advisory_xact_lock" in decision
+    assert (
+        "lower(trim(p_pool_key))||e'\\x1f'||upper(trim(p_instrument_id))" in decision
+    )
+    assert "strategy_instrument_claims" in decision
+    assert "order by existing.claim_id for update" in decision
+    assert "existing.position_side='both'" in decision
+    assert "upper(p_position_side)='both'" in decision
+    assert "existing.position_side=upper(p_position_side)" in decision
+    assert "strategy instrument claim conflicts with immutable entry intent" in decision
+    assert "insert into public.strategy_instrument_claims" in reserve
+    assert "or not exists(" not in reserve
+
+
+def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():
+    compact = _compact()
+    acquire = compact.split(
+        "create or replace function public.acquire_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.acquire_symbol_risk_configuration_lease", 1
+    )[0]
+    validator = compact.split(
+        "create or replace function public.validate_symbol_risk_configuration_mutation", 1
+    )[1].split(
+        "alter function public.validate_symbol_risk_configuration_mutation", 1
+    )[0]
+    assert "existing.owner_instance_id=p_instance_id" in acquire
+    assert "existing.owner_instance_id=trim(p_instance_id)" not in acquire
+    assert "trim(p_instance_id),'held'" not in acquire
+    assert "p_owner_instance_id is null" in validator
+    assert "p_owner_instance_id is distinct from btrim(p_owner_instance_id)" in validator
+    assert "l.owner_instance_id is distinct from p_owner_instance_id" in validator
+    assert "l.owner_instance_id is distinct from trim(p_owner_instance_id)" not in validator
+
+
 def test_security_and_downgrade_contract_is_fail_closed():
     compact = _compact()
     assert "security definer" in compact
