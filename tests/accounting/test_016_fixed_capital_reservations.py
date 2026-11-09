@@ -263,7 +263,7 @@ def test_reservation_decision_locks_and_denies_canonical_claim_conflicts():
     )[1].split("alter function public.reserve_strategy_capital", 1)[0]
     assert "pg_advisory_xact_lock" in decision
     assert (
-        "lower(trim(p_pool_key))||e'\\x1f'||upper(trim(p_instrument_id))" in decision
+        "lower(pool.pool_key)||e'\\x1f'||upper(intent.instrument_id)" in decision
     )
     assert "strategy_instrument_claims" in decision
     assert "order by existing.claim_id for update" in decision
@@ -294,9 +294,49 @@ def test_entry_claim_reuse_and_lease_acquire_share_canonical_authority():
     assert "existing.strategy_id=trim(p_strategy_id)" in decision
     assert "lower(r.pool_key)||e'\\x1f'||upper(r.instrument_id)" in acquire
     assert "lower(p_pool_key)||e'\\x1f'||upper(p_instrument_id)" not in acquire
-    assert "r.order_class in ('entry_increase','spot_sell')" in activate
-    assert "lifecycle_state='active'" in activate
-    assert "lifecycle_state in ('active','releasing','recovery_required')" in activate
+    assert "where claim_id=r.claim_id for update" in acquire
+    assert "where claim_id=r.claim_id for update" in activate
+    assert "shared_owner_claim:=c.reservation_id is distinct from r.reservation_id" in activate
+
+
+def test_reservation_claim_association_is_durable_immutable_and_domain_bound():
+    compact = _compact()
+    assert 'sa.column("claim_id", postgresql.uuid(as_uuid=true), nullable=false)' in compact
+    assert "fk_capital_reservations_claim" in compact
+    assert "deferrable=true" in compact
+    assert 'initially="deferred"' in compact
+    assert "protect_capital_reservation_claim_association" in compact
+    assert "capital reservation claim association is immutable" in compact
+    assert "capital reservation claim association domain is invalid" in compact
+    for function_name in (
+        "activate_strategy_instrument_claim",
+        "acquire_symbol_risk_configuration_lease",
+        "recover_strategy_instrument_claim",
+        "recover_symbol_risk_configuration",
+        "recover_orphaned_capital_reservation",
+        "read_strategy_reservation_bootstrap",
+    ):
+        function = compact.split(
+            f"function public.{function_name}", 1
+        )[1].split(f"alter function public.{function_name}", 1)[0]
+        assert "claim_id" in function
+    bootstrap = compact.split(
+        "create or replace function public.read_strategy_reservation_bootstrap", 1
+    )[1].split("alter function public.read_strategy_reservation_bootstrap", 1)[0]
+    assert "c.claim_id=r.claim_id" in bootstrap
+    assert "join lateral" not in bootstrap
+
+
+def test_decision_denies_every_other_request_symbol_lease_on_canonical_intent():
+    compact = _compact()
+    decision = compact.split(
+        "create or replace function public._strategy_reservation_decision", 1
+    )[1].split("alter function public._strategy_reservation_decision", 1)[0]
+    assert "l.pool_id=pool.id" in decision
+    assert "upper(l.instrument_id)=upper(intent.instrument_id)" in decision
+    assert "l.owner_strategy_id<>trim(p_strategy_id)" not in decision
+    assert "lease_owner.request_id=trim(p_request_id)" in decision
+    assert "symbol risk configuration lease is held by another request" in decision
 
 
 def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():

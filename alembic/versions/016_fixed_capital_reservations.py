@@ -106,6 +106,7 @@ def upgrade() -> None:
             "reservation_id", postgresql.UUID(as_uuid=True), primary_key=True,
             server_default=sa.text("gen_random_uuid()"),
         ),
+        sa.Column("claim_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("pool_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("epoch_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("pool_key", sa.Text(), nullable=False),
@@ -265,6 +266,13 @@ def upgrade() -> None:
         ["reservation_id"], ["reservation_id"],
         source_schema="public", referent_schema="public", ondelete="RESTRICT",
     )
+    op.create_foreign_key(
+        "fk_capital_reservations_claim",
+        "capital_reservations", "strategy_instrument_claims",
+        ["claim_id"], ["claim_id"],
+        source_schema="public", referent_schema="public", ondelete="RESTRICT",
+        deferrable=True, initially="DEFERRED",
+    )
 
     op.execute(r"""
 CREATE OR REPLACE FUNCTION public.lock_accounting_pool_epoch(
@@ -287,6 +295,59 @@ END
 $function$;
 ALTER FUNCTION public.lock_accounting_pool_epoch(uuid,uuid) OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public.lock_accounting_pool_epoch(uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.protect_capital_reservation_claim_association()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+    IF NEW.claim_id IS DISTINCT FROM OLD.claim_id THEN
+        RAISE EXCEPTION 'capital reservation claim association is immutable'
+            USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_capital_reservation_claim_association()
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_capital_reservation_claim_association()
+ FROM PUBLIC;
+CREATE TRIGGER trg_protect_capital_reservation_claim_association
+BEFORE UPDATE OF claim_id ON public.capital_reservations
+FOR EACH ROW EXECUTE FUNCTION public.protect_capital_reservation_claim_association();
+
+CREATE OR REPLACE FUNCTION public.validate_capital_reservation_claim_association()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+    IF NOT EXISTS(
+        SELECT 1
+          FROM public.strategy_instrument_claims c
+          JOIN public.accounting_pools p ON p.id=NEW.pool_id
+         WHERE c.claim_id=NEW.claim_id
+           AND c.epoch_id=NEW.epoch_id
+           AND lower(c.pool_key)=lower(NEW.pool_key)
+           AND lower(p.pool_key)=lower(NEW.pool_key)
+           AND c.strategy_id=NEW.strategy_id
+           AND upper(c.instrument_id)=upper(NEW.instrument_id)
+           AND c.position_side=NEW.position_side
+           AND lower(c.account_type)=lower(p.pool_kind)
+    ) THEN
+        RAISE EXCEPTION 'capital reservation claim association domain is invalid'
+            USING ERRCODE='23514';
+    END IF;
+    RETURN NULL;
+END
+$function$;
+ALTER FUNCTION public.validate_capital_reservation_claim_association()
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.validate_capital_reservation_claim_association()
+ FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER trg_validate_capital_reservation_claim_association
+AFTER INSERT OR UPDATE ON public.capital_reservations
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION public.validate_capital_reservation_claim_association();
 
 CREATE OR REPLACE FUNCTION public.lock_accounting_economic_insert()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -1488,6 +1549,7 @@ DECLARE eligibility jsonb; intent public.order_events%ROWTYPE;
         pool public.accounting_pools%ROWTYPE; epoch public.accounting_epochs%ROWTYPE;
         claim record; claim_conflict boolean:=false;
         shared_owner_claim boolean:=false;
+        shared_claim_id uuid;
         proven_spot_quantity numeric; reserved_spot_quantity numeric;
         approved_order_quantity numeric; approved_reservation_requirement numeric;
         required_risk numeric; v_reservation_asset text;
@@ -1521,7 +1583,7 @@ BEGIN
    'capital_policy_hash',NULL,'epoch_id',epoch.id);
  END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(
-  lower(trim(p_pool_key))||E'\x1f'||upper(trim(p_instrument_id)),0));
+  lower(pool.pool_key)||E'\x1f'||upper(intent.instrument_id),0));
  FOR claim IN
  SELECT existing.claim_id,existing.epoch_id,existing.strategy_id,
          existing.position_side,
@@ -1535,13 +1597,14 @@ BEGIN
           OR upper(p_position_side)='BOTH'
           OR existing.position_side=upper(p_position_side)) AS conflicts
     FROM public.strategy_instrument_claims existing
-   WHERE lower(existing.pool_key)=lower(trim(p_pool_key))
-     AND upper(existing.instrument_id)=upper(trim(p_instrument_id))
+   WHERE lower(existing.pool_key)=lower(pool.pool_key)
+     AND upper(existing.instrument_id)=upper(intent.instrument_id)
      AND existing.active AND existing.lifecycle_state<>'RELEASED'
    ORDER BY existing.claim_id FOR UPDATE
  LOOP
   IF claim.shared_owner THEN
    shared_owner_claim:=true;
+   shared_claim_id:=claim.claim_id;
   ELSIF claim.conflicts THEN
    claim_conflict:=true;
   END IF;
@@ -1608,6 +1671,7 @@ BEGIN
   'risk_valuation_usdt',required_risk,
   'risk_valuation_at',intent.price_evidence_at,
   'materialize_claim',NOT shared_owner_claim,
+  'claim_id',shared_claim_id,
   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
  IF NOT (eligibility->>'eligible')::boolean THEN RETURN eligibility; END IF;
  IF claim_conflict THEN
@@ -1615,10 +1679,16 @@ BEGIN
    'block_reason','strategy instrument claim conflicts with immutable entry intent');
  END IF;
  IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l
-   WHERE l.pool_id=pool.id AND upper(l.instrument_id)=upper(p_instrument_id)
-     AND l.state<>'RELEASED' AND l.owner_strategy_id<>trim(p_strategy_id)) THEN
+   WHERE l.pool_id=pool.id AND upper(l.instrument_id)=upper(intent.instrument_id)
+     AND l.state<>'RELEASED'
+     AND NOT EXISTS(SELECT 1 FROM public.capital_reservations lease_owner
+       WHERE lease_owner.lease_id=l.lease_id
+        AND lease_owner.lease_fencing_generation=l.fencing_generation
+        AND lease_owner.pool_id=pool.id AND lease_owner.epoch_id=epoch.id
+        AND lease_owner.strategy_id=trim(p_strategy_id)
+        AND lease_owner.request_id=trim(p_request_id))) THEN
   RETURN eligibility||jsonb_build_object('eligible',false,
-   'block_reason','symbol risk configuration lease is held by another strategy');
+   'block_reason','symbol risk configuration lease is held by another request');
  END IF;
  IF upper(p_order_class)='SPOT_SELL' THEN
   SELECT COALESCE(sum(l.remaining_base_quantity),0) INTO proven_spot_quantity
@@ -1679,6 +1749,7 @@ DECLARE decision jsonb; reservation public.capital_reservations%ROWTYPE;
         intent public.order_events%ROWTYPE; pool public.accounting_pools%ROWTYPE;
         v_pool_id uuid; v_epoch_id uuid; required_quantity numeric;
         required_risk numeric; v_reservation_asset text; valuation_at timestamptz;
+        v_reservation_id uuid; v_claim_id uuid;
 BEGIN
  SELECT p.id,e.id INTO v_pool_id,v_epoch_id FROM public.accounting_pools p
  JOIN public.accounting_epochs e ON e.pool_id=p.id AND e.state='ACTIVE'
@@ -1719,6 +1790,7 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('eligible',true,'replayed',true,
    'reservation_id',reservation.reservation_id,'state',reservation.state,
+   'claim_id',reservation.claim_id,
    'approved_order_quantity',intent.desired_quantity,
    'approved_reservation_requirement',reservation.approved_quantity,
    'capital_policy_hash',intent.intent_config_hash,'epoch_id',reservation.epoch_id,
@@ -1732,11 +1804,23 @@ BEGIN
  required_risk:=(decision->>'risk_valuation_usdt')::numeric;
  v_reservation_asset:=decision->>'reservation_asset';
  valuation_at:=(decision->>'risk_valuation_at')::timestamptz;
- INSERT INTO public.capital_reservations(pool_id,epoch_id,pool_key,strategy_id,request_id,
+ v_reservation_id:=gen_random_uuid();
+ IF COALESCE((decision->>'materialize_claim')::boolean,false) THEN
+  v_claim_id:=gen_random_uuid();
+ ELSE
+  v_claim_id:=(decision->>'claim_id')::uuid;
+ END IF;
+ IF v_claim_id IS NULL THEN
+  RAISE EXCEPTION 'eligible reservation decision lacks exact claim association'
+   USING ERRCODE='23514';
+ END IF;
+ INSERT INTO public.capital_reservations(reservation_id,claim_id,pool_id,epoch_id,pool_key,
+  strategy_id,request_id,
   instrument_id,position_side,order_class,side,reservation_asset,requested_quantity,
   approved_quantity,held_quantity,committed_quantity,risk_valuation_usdt,
   risk_valuation_at,state,client_order_id,expires_at)
- VALUES ((decision->>'pool_id')::uuid,(decision->>'epoch_id')::uuid,trim(p_pool_key),
+ VALUES (v_reservation_id,v_claim_id,(decision->>'pool_id')::uuid,
+  (decision->>'epoch_id')::uuid,trim(p_pool_key),
   trim(p_strategy_id),trim(p_request_id),trim(p_instrument_id),upper(p_position_side),
   upper(p_order_class),upper(p_side),upper(trim(v_reservation_asset)),
   required_quantity,required_quantity,required_quantity,0,
@@ -1751,10 +1835,11 @@ BEGIN
     AND NOT EXISTS(SELECT 1 FROM public.strategy_instrument_claims
                     WHERE reservation_id=reservation.reservation_id) THEN
   INSERT INTO public.strategy_instrument_claims(
-    strategy_id,instrument_id,account_type,venue,source,active,updated_at,note,
+    claim_id,strategy_id,instrument_id,account_type,venue,source,active,updated_at,note,
     request_id,pool_key,epoch_id,position_side,venue_position_id,reservation_id,
     lifecycle_state,created_at,released_at)
-  SELECT trim(p_strategy_id),trim(p_instrument_id),lower(domain_pool.pool_kind),'BINANCE',
+  SELECT v_claim_id,trim(p_strategy_id),trim(p_instrument_id),
+    lower(domain_pool.pool_kind),'BINANCE',
     'capital_reservation',true,clock_timestamp(),'protected reservation claim',
     trim(p_request_id),trim(p_pool_key),(decision->>'epoch_id')::uuid,
     upper(p_position_side),CASE WHEN upper(p_position_side)='BOTH' THEN NULL
@@ -1763,7 +1848,7 @@ BEGIN
    FROM public.accounting_pools domain_pool WHERE domain_pool.id=(decision->>'pool_id')::uuid;
  END IF;
  RETURN decision||jsonb_build_object('reservation_id',reservation.reservation_id,
-   'state',reservation.state);
+   'claim_id',reservation.claim_id,'state',reservation.state);
 END
 $function$;
 ALTER FUNCTION public.reserve_strategy_capital(text,text,text,text,text,text,text,timestamptz)
@@ -1824,15 +1909,8 @@ BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
  SELECT * INTO c FROM public.strategy_instrument_claims
-  WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF NOT FOUND AND r.order_class='ENTRY_INCREASE' THEN
-  SELECT * INTO c FROM public.strategy_instrument_claims
-   WHERE lower(pool_key)=lower(r.pool_key) AND epoch_id=r.epoch_id
-    AND strategy_id=r.strategy_id AND upper(instrument_id)=upper(r.instrument_id)
-    AND position_side=r.position_side AND active AND lifecycle_state='ACTIVE'
-   ORDER BY claim_id LIMIT 1 FOR UPDATE;
-  shared_owner_claim:=FOUND;
- END IF;
+  WHERE claim_id=r.claim_id FOR UPDATE;
+ shared_owner_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
  IF p_expires_at IS NULL OR NOT isfinite(p_expires_at)
     OR p_expires_at<=clock_timestamp()
     OR p_expires_at>clock_timestamp()+interval '15 minutes' THEN
@@ -1850,6 +1928,7 @@ BEGIN
     OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
     OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.position_side IS DISTINCT FROM r.position_side
     OR p_instance_id IS NULL OR btrim(p_instance_id)=''
     OR p_instance_id IS DISTINCT FROM btrim(p_instance_id) THEN
   RAISE EXCEPTION 'symbol risk lease requires an exact held reservation and claim'
@@ -1956,18 +2035,8 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO c FROM public.strategy_instrument_claims
-  WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF NOT FOUND AND r.order_class IN ('ENTRY_INCREASE','SPOT_SELL') THEN
-  SELECT * INTO c FROM public.strategy_instrument_claims
-   WHERE lower(pool_key)=lower(r.pool_key) AND epoch_id=r.epoch_id
-    AND strategy_id=r.strategy_id AND upper(instrument_id)=upper(r.instrument_id)
-    AND position_side=r.position_side AND active
-    AND ((r.order_class='ENTRY_INCREASE' AND lifecycle_state='ACTIVE')
-      OR (r.order_class='SPOT_SELL'
-          AND lifecycle_state IN ('ACTIVE','RELEASING','RECOVERY_REQUIRED')))
-   ORDER BY claim_id LIMIT 1 FOR UPDATE;
-  shared_owner_claim:=FOUND;
- END IF;
+  WHERE claim_id=r.claim_id FOR UPDATE;
+ shared_owner_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
  IF r.state='SUBMITTING' AND c.active
@@ -1977,8 +2046,15 @@ BEGIN
  END IF;
  IF r.state<>'HELD'
     OR c.claim_id IS NULL
-    OR (shared_owner_claim AND (NOT c.active OR c.lifecycle_state='RELEASED'))
+    OR (shared_owner_claim AND (NOT c.active
+      OR (r.order_class='ENTRY_INCREASE' AND c.lifecycle_state<>'ACTIVE')
+      OR (r.order_class='SPOT_SELL' AND c.lifecycle_state='RELEASED')))
     OR (NOT shared_owner_claim AND c.lifecycle_state<>'PROVISIONAL')
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
     OR p_client_order_id IS NULL OR p_client_order_id<>btrim(p_client_order_id)
     OR p_client_order_id='' OR r.held_quantity+r.committed_quantity<>r.approved_quantity
     OR r.committed_quantity<>0
@@ -2358,9 +2434,13 @@ BEGIN
  UPDATE public.capital_reservations SET state='RELEASED',held_quantity=0,
   committed_quantity=0,block_reason=NULL,updated_at=clock_timestamp()
   WHERE reservation_id=p_reservation_id RETURNING * INTO r;
- UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
+ UPDATE public.strategy_instrument_claims c
+ SET lifecycle_state='RELEASED',active=false,
   released_at=clock_timestamp(),updated_at=clock_timestamp()
-  WHERE reservation_id=p_reservation_id AND lifecycle_state<>'RELEASED';
+ WHERE c.claim_id=r.claim_id AND c.lifecycle_state<>'RELEASED'
+  AND NOT EXISTS(SELECT 1 FROM public.capital_reservations linked
+   WHERE linked.claim_id=r.claim_id AND linked.reservation_id<>r.reservation_id
+    AND linked.state<>'RELEASED');
  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,'replayed',false);
 END
 $function$;
@@ -2594,7 +2674,7 @@ BEGIN
  GET DIAGNOSTICS affected=ROW_COUNT;
  UPDATE public.strategy_instrument_claims c SET lifecycle_state='RECOVERY_REQUIRED',
   active=true,updated_at=clock_timestamp()
-  WHERE c.reservation_id IN (SELECT r.reservation_id FROM public.capital_reservations r
+  WHERE c.claim_id IN (SELECT r.claim_id FROM public.capital_reservations r
     WHERE r.pool_id=p.id AND r.epoch_id=e.id AND r.state='EXPIRED_BLOCKED')
     AND c.lifecycle_state<>'RELEASED';
  RETURN affected;
@@ -2612,12 +2692,18 @@ BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
- SELECT * INTO c FROM public.strategy_instrument_claims WHERE reservation_id=p_reservation_id FOR UPDATE;
+ SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
  IF c.lifecycle_state='RELEASING' THEN
   RETURN jsonb_build_object('claim_id',c.claim_id,'claim_state',c.lifecycle_state,'replayed',true);
  END IF;
- IF c.lifecycle_state NOT IN ('PROVISIONAL','ACTIVE') OR r.state='EXPIRED_BLOCKED' THEN
+ IF c.claim_id IS NULL OR c.reservation_id IS DISTINCT FROM r.reservation_id
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
+    OR c.lifecycle_state NOT IN ('PROVISIONAL','ACTIVE') OR r.state='EXPIRED_BLOCKED' THEN
   RAISE EXCEPTION 'claim release is not proven safe' USING ERRCODE='23514'; END IF;
  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASING',active=true,
   updated_at=clock_timestamp() WHERE claim_id=c.claim_id;
@@ -2640,14 +2726,20 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO c FROM public.strategy_instrument_claims
-  WHERE reservation_id=p_reservation_id FOR UPDATE;
+  WHERE claim_id=r.claim_id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
  IF c.lifecycle_state='RELEASED' THEN
   RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
     'claim_id',c.claim_id,'claim_state','RELEASED','replayed',true);
  END IF;
- IF c.lifecycle_state<>'RELEASING' OR r.state<>'RELEASE_PENDING'
+ IF c.claim_id IS NULL OR c.reservation_id IS DISTINCT FROM r.reservation_id
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
+    OR c.lifecycle_state<>'RELEASING' OR r.state<>'RELEASE_PENDING'
     OR p_terminal_venue_proof_at IS NULL
     OR p_terminal_venue_proof_at>clock_timestamp()
     OR p_reason IS NULL OR btrim(p_reason)='' THEN
@@ -2913,8 +3005,13 @@ BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
- SELECT * INTO c FROM public.strategy_instrument_claims WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF p_proof_at IS NULL OR p_proof_at>clock_timestamp()
+ SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
+ IF c.claim_id IS NULL OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
+    OR p_proof_at IS NULL OR p_proof_at>clock_timestamp()
     OR p_proven_state NOT IN ('ACTIVE','RELEASED','RECOVERY_REQUIRED')
     OR p_reason IS NULL OR btrim(p_reason)='' THEN
   RAISE EXCEPTION 'claim recovery evidence is invalid' USING ERRCODE='23514'; END IF;
@@ -3348,7 +3445,7 @@ BEGIN
     OR NOT COALESCE((proof->>'release_ready')::boolean,false)
     OR NOT EXISTS(SELECT 1 FROM public.capital_reservations r
       JOIN public.strategy_instrument_claims c
-        ON c.reservation_id=r.reservation_id
+        ON c.claim_id=r.claim_id
       WHERE r.lease_id=l.lease_id
        AND r.lease_fencing_generation=l.fencing_generation
        AND r.pool_id=l.pool_id AND r.epoch_id=l.epoch_id
@@ -3356,10 +3453,15 @@ BEGIN
        AND upper(r.instrument_id)=upper(l.instrument_id)
        AND r.state='HELD' AND r.held_quantity>0 AND r.committed_quantity=0
        AND r.client_order_id IS NOT NULL AND r.venue_order_id IS NULL
-       AND c.active AND c.lifecycle_state='PROVISIONAL'
+       AND c.active
+       AND ((c.reservation_id=r.reservation_id
+              AND c.lifecycle_state='PROVISIONAL')
+         OR (c.reservation_id IS DISTINCT FROM r.reservation_id
+              AND c.lifecycle_state IN ('ACTIVE','RECOVERY_REQUIRED')))
        AND c.pool_key=r.pool_key AND c.epoch_id=r.epoch_id
        AND c.strategy_id=r.strategy_id
-       AND upper(c.instrument_id)=upper(r.instrument_id))
+       AND upper(c.instrument_id)=upper(r.instrument_id)
+       AND c.position_side=r.position_side)
     OR p_reason IS NULL OR NOT (
       char_length(p_reason) BETWEEN 1 AND 256
       AND p_reason ~ '[^[:space:]]'
@@ -3386,11 +3488,21 @@ CREATE OR REPLACE FUNCTION public.recover_orphaned_capital_reservation(
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
+        c public.strategy_instrument_claims%ROWTYPE;
+        shared_claim boolean:=false;
 BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
+ SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
+ shared_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
  IF r.state NOT IN ('EXPIRED_BLOCKED','RELEASE_PENDING') OR r.committed_quantity<>0
+    OR c.claim_id IS NULL
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
     OR p_reason IS NULL OR btrim(p_reason)=''
     OR NOT EXISTS(
       SELECT 1 FROM public.order_events terminal
@@ -3411,9 +3523,24 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
    USING ERRCODE='23514'; END IF;
  UPDATE public.capital_reservations SET state='RELEASED',held_quantity=0,committed_quantity=0,
   block_reason=p_reason,updated_at=clock_timestamp() WHERE reservation_id=p_reservation_id RETURNING * INTO r;
- UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
-  released_at=clock_timestamp(),updated_at=clock_timestamp()
-  WHERE reservation_id=p_reservation_id AND lifecycle_state='RECOVERY_REQUIRED';
+ IF shared_claim THEN
+  UPDATE public.strategy_instrument_claims SET lifecycle_state='ACTIVE',active=true,
+   released_at=NULL,note='reused reservation proven no-submit; origin preserved',
+   updated_at=clock_timestamp()
+   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED'
+    AND EXISTS(SELECT 1 FROM public.capital_reservations origin
+     WHERE origin.reservation_id=c.reservation_id AND origin.claim_id=c.claim_id
+      AND origin.state NOT IN ('EXPIRED_BLOCKED','RELEASED'));
+  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
+   released_at=clock_timestamp(),updated_at=clock_timestamp()
+   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED'
+    AND NOT EXISTS(SELECT 1 FROM public.capital_reservations linked
+     WHERE linked.claim_id=c.claim_id AND linked.state<>'RELEASED');
+ ELSE
+  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
+   released_at=clock_timestamp(),updated_at=clock_timestamp()
+   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED';
+ END IF;
  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state);
 END
 $function$;
@@ -3441,18 +3568,11 @@ AS $function$
  JOIN public.accounting_epochs e ON e.pool_id=p.id AND e.state<>'CLOSED'
  JOIN public.capital_reservations r ON r.pool_id=p.id AND r.epoch_id=e.id
   AND r.strategy_id=trim(p_strategy_id)
- JOIN LATERAL (
-  SELECT owner.* FROM public.strategy_instrument_claims owner
-   WHERE owner.epoch_id=e.id AND lower(owner.pool_key)=lower(p.pool_key)
-    AND owner.strategy_id=r.strategy_id
-    AND upper(owner.instrument_id)=upper(r.instrument_id)
-    AND owner.position_side=r.position_side
-    AND (owner.reservation_id=r.reservation_id OR (
-      r.order_class='SPOT_SELL' AND owner.active
-      AND owner.lifecycle_state<>'RELEASED'))
-   ORDER BY (owner.reservation_id=r.reservation_id) DESC,owner.claim_id
-   LIMIT 1
- ) c ON true
+ JOIN public.strategy_instrument_claims c ON c.claim_id=r.claim_id
+  AND c.epoch_id=e.id AND lower(c.pool_key)=lower(p.pool_key)
+  AND c.strategy_id=r.strategy_id
+  AND upper(c.instrument_id)=upper(r.instrument_id)
+  AND c.position_side=r.position_side
  LEFT JOIN public.symbol_risk_configuration_leases lease
   ON lease.lease_id=r.lease_id
    AND lease.fencing_generation=r.lease_fencing_generation
@@ -3767,6 +3887,12 @@ REVOKE INSERT,UPDATE ON TABLE public.strategy_instrument_claims FROM accounting_
 DROP TRIGGER trg_lock_accounting_journal_pool_epoch ON public.accounting_journal_events;
 DROP TRIGGER trg_lock_venue_account_event_pool_epoch ON public.venue_account_events;
 DROP TRIGGER trg_lock_reconciliation_pool_epoch ON public.account_reconciliation_runs;
+DROP TRIGGER trg_validate_capital_reservation_claim_association
+ ON public.capital_reservations;
+DROP TRIGGER trg_protect_capital_reservation_claim_association
+ ON public.capital_reservations;
+DROP FUNCTION public.validate_capital_reservation_claim_association();
+DROP FUNCTION public.protect_capital_reservation_claim_association();
 DROP FUNCTION public.lock_accounting_economic_insert();
 DROP FUNCTION public.lock_accounting_pool_epoch(uuid,uuid);
 """)
