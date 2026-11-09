@@ -1525,10 +1525,12 @@ BEGIN
  FOR claim IN
  SELECT existing.claim_id,existing.epoch_id,existing.strategy_id,
          existing.position_side,
-         (upper(p_order_class)='SPOT_SELL'
-          AND existing.epoch_id=epoch.id
+         (existing.epoch_id=epoch.id
           AND existing.strategy_id=trim(p_strategy_id)
-          AND existing.position_side=upper(p_position_side)) AS shared_owner,
+          AND existing.position_side=upper(p_position_side)
+          AND ((upper(p_order_class)='ENTRY_INCREASE'
+                AND existing.lifecycle_state='ACTIVE')
+               OR upper(p_order_class)='SPOT_SELL')) AS shared_owner,
          (existing.position_side='BOTH'
           OR upper(p_position_side)='BOTH'
           OR existing.position_side=upper(p_position_side)) AS conflicts
@@ -1809,7 +1811,7 @@ AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
         existing public.symbol_risk_configuration_leases%ROWTYPE;
-        v_generation bigint; v_lease_id uuid;
+        v_generation bigint; v_lease_id uuid; shared_owner_claim boolean:=false;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id;
@@ -1817,11 +1819,20 @@ BEGIN
   RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503';
  END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
- PERFORM pg_advisory_xact_lock(hashtextextended(lower(p_pool_key)||E'\x1f'||upper(p_instrument_id),0));
+ PERFORM pg_advisory_xact_lock(hashtextextended(
+  lower(r.pool_key)||E'\x1f'||upper(r.instrument_id),0));
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
  SELECT * INTO c FROM public.strategy_instrument_claims
   WHERE reservation_id=p_reservation_id FOR UPDATE;
+ IF NOT FOUND AND r.order_class='ENTRY_INCREASE' THEN
+  SELECT * INTO c FROM public.strategy_instrument_claims
+   WHERE lower(pool_key)=lower(r.pool_key) AND epoch_id=r.epoch_id
+    AND strategy_id=r.strategy_id AND upper(instrument_id)=upper(r.instrument_id)
+    AND position_side=r.position_side AND active AND lifecycle_state='ACTIVE'
+   ORDER BY claim_id LIMIT 1 FOR UPDATE;
+  shared_owner_claim:=FOUND;
+ END IF;
  IF p_expires_at IS NULL OR NOT isfinite(p_expires_at)
     OR p_expires_at<=clock_timestamp()
     OR p_expires_at>clock_timestamp()+interval '15 minutes' THEN
@@ -1832,7 +1843,9 @@ BEGIN
     OR lower(r.pool_key) IS DISTINCT FROM lower(trim(p_pool_key))
     OR upper(r.instrument_id) IS DISTINCT FROM upper(trim(p_instrument_id))
     OR r.strategy_id IS DISTINCT FROM trim(p_strategy_id)
-    OR c.claim_id IS NULL OR NOT c.active OR c.lifecycle_state<>'PROVISIONAL'
+    OR c.claim_id IS NULL OR NOT c.active
+    OR (shared_owner_claim AND c.lifecycle_state<>'ACTIVE')
+    OR (NOT shared_owner_claim AND c.lifecycle_state<>'PROVISIONAL')
     OR c.strategy_id IS DISTINCT FROM r.strategy_id
     OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
@@ -1944,12 +1957,14 @@ BEGIN
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO c FROM public.strategy_instrument_claims
   WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF NOT FOUND AND r.order_class='SPOT_SELL' THEN
+ IF NOT FOUND AND r.order_class IN ('ENTRY_INCREASE','SPOT_SELL') THEN
   SELECT * INTO c FROM public.strategy_instrument_claims
    WHERE lower(pool_key)=lower(r.pool_key) AND epoch_id=r.epoch_id
     AND strategy_id=r.strategy_id AND upper(instrument_id)=upper(r.instrument_id)
     AND position_side=r.position_side AND active
-    AND lifecycle_state IN ('ACTIVE','RELEASING','RECOVERY_REQUIRED')
+    AND ((r.order_class='ENTRY_INCREASE' AND lifecycle_state='ACTIVE')
+      OR (r.order_class='SPOT_SELL'
+          AND lifecycle_state IN ('ACTIVE','RELEASING','RECOVERY_REQUIRED')))
    ORDER BY claim_id LIMIT 1 FOR UPDATE;
   shared_owner_claim:=FOUND;
  END IF;

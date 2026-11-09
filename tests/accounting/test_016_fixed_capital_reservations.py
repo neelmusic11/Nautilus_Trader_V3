@@ -275,6 +275,30 @@ def test_reservation_decision_locks_and_denies_canonical_claim_conflicts():
     assert "or not exists(" not in reserve
 
 
+def test_entry_claim_reuse_and_lease_acquire_share_canonical_authority():
+    compact = _compact()
+    decision = compact.split(
+        "create or replace function public._strategy_reservation_decision", 1
+    )[1].split("alter function public._strategy_reservation_decision", 1)[0]
+    acquire = compact.split(
+        "create or replace function public.acquire_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.acquire_symbol_risk_configuration_lease", 1
+    )[0]
+    activate = compact.split(
+        "create or replace function public.activate_strategy_instrument_claim", 1
+    )[1].split("alter function public.activate_strategy_instrument_claim", 1)[0]
+    assert "upper(p_order_class)='entry_increase'" in decision
+    assert "existing.lifecycle_state='active'" in decision
+    assert "existing.epoch_id=epoch.id" in decision
+    assert "existing.strategy_id=trim(p_strategy_id)" in decision
+    assert "lower(r.pool_key)||e'\\x1f'||upper(r.instrument_id)" in acquire
+    assert "lower(p_pool_key)||e'\\x1f'||upper(p_instrument_id)" not in acquire
+    assert "r.order_class in ('entry_increase','spot_sell')" in activate
+    assert "lifecycle_state='active'" in activate
+    assert "lifecycle_state in ('active','releasing','recovery_required')" in activate
+
+
 def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():
     compact = _compact()
     acquire = compact.split(
