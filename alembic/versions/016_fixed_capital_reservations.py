@@ -199,6 +199,7 @@ def upgrade() -> None:
         sa.Column("fencing_generation", sa.BigInteger(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("mutation_kind", sa.Text()),
+        sa.Column("recovery_reason", sa.Text()),
         sa.Column("confirmed_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False,
                   server_default=sa.text("clock_timestamp()")),
@@ -220,6 +221,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "state IN ('HELD','MUTATING','RECOVERY_REQUIRED','RELEASED')",
             name="ck_symbol_risk_leases_state",
+        ),
+        sa.CheckConstraint(
+            "recovery_reason IS NULL OR btrim(recovery_reason)<>''",
+            name="ck_symbol_risk_leases_recovery_reason",
         ),
         sa.CheckConstraint("fencing_generation>0", name="ck_symbol_risk_leases_fence"),
         schema="public",
@@ -3070,8 +3075,10 @@ BEGIN
   RAISE EXCEPTION 'symbol lease recovery fencing conflict' USING ERRCODE='40001';
  END IF;
  IF l.state='RELEASED' THEN
-  IF p_signed_readback_at IS DISTINCT FROM l.confirmed_at THEN
-   RAISE EXCEPTION 'symbol lease recovery replay conflicts with durable signed readback'
+  IF l.recovery_reason IS NULL
+     OR p_signed_readback_at IS DISTINCT FROM l.confirmed_at
+     OR p_reason IS DISTINCT FROM l.recovery_reason THEN
+   RAISE EXCEPTION 'symbol lease recovery replay conflicts with durable signed readback or reason'
     USING ERRCODE='40001';
   END IF;
   RETURN jsonb_build_object('lease_id',p_lease_id,
@@ -3101,7 +3108,7 @@ BEGIN
    USING ERRCODE='23514';
  END IF;
  UPDATE public.symbol_risk_configuration_leases SET state='RELEASED',
-  confirmed_at=p_signed_readback_at,mutation_kind=COALESCE(mutation_kind,p_reason),
+  confirmed_at=p_signed_readback_at,recovery_reason=p_reason,
   updated_at=clock_timestamp() WHERE lease_id=p_lease_id;
  RETURN jsonb_build_object('lease_id',p_lease_id,'fencing_generation',p_generation,
   'state','RELEASED','confirmed_at',p_signed_readback_at,'replayed',false);

@@ -3049,23 +3049,43 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
             ), recovery_evidence
         cursor.execute("SET ROLE accounting_manager")
         for label, lease in leases.items():
+            recovery_reason = f"restart recovery {label}"
             cursor.execute(
                 "SELECT public.recover_symbol_risk_configuration("
-                "%s,1,%s,'restart recovery')",
-                (lease["lease_id"], signed_at),
+                "%s,1,%s,%s)",
+                (lease["lease_id"], signed_at, recovery_reason),
             )
             recovered = cursor.fetchone()[0]
             assert recovered["state"] == "RELEASED"
             assert recovered["replayed"] is False
             cursor.execute(
                 "SELECT public.recover_symbol_risk_configuration("
-                "%s,1,%s,'restart recovery')",
-                (lease["lease_id"], signed_at),
+                "%s,1,%s,%s)",
+                (lease["lease_id"], signed_at, recovery_reason),
             )
             replay = cursor.fetchone()[0]
             assert replay["state"] == "RELEASED"
             assert replay["replayed"] is True
+            for conflicting_reason in (
+                f"{recovery_reason} conflict", None, "   ",
+            ):
+                with pytest.raises(Exception, match="replay conflicts"):
+                    cursor.execute(
+                        "SELECT public.recover_symbol_risk_configuration("
+                        "%s,1,%s,%s)",
+                        (lease["lease_id"], signed_at, conflicting_reason),
+                    )
             cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT mutation_kind,recovery_reason "
+                "FROM symbol_risk_configuration_leases "
+                "WHERE lease_id=%s",
+                (lease["lease_id"],),
+            )
+            assert cursor.fetchone() == (
+                "LEVERAGE" if label == "mutating" else None,
+                recovery_reason,
+            )
             cursor.execute("SET ROLE strategy_user")
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("

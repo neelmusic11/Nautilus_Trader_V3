@@ -2541,6 +2541,26 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
         call for call in repo.calls
         if call == ("capital_reservations", "pool-id", "ledger-epoch")
     ]) == 2
+    first_reconciliation = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "reconciliation"
+    )
+    first_expiry_sweep = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "expired_symbol_leases"
+    )
+    first_lease_release = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "symbol_leases"
+    )
+    first_reservation_reconciliation = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "capital_reservations"
+    )
+    assert (
+        first_reconciliation < first_expiry_sweep
+        < first_lease_release < first_reservation_reconciliation
+    )
     assert all(
         symbol.endswith("BTC") or symbol in {"BTCUSDT", "CONFIGUSDT"}
         for symbol in first | set(calls)
