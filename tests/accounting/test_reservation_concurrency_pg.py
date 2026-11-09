@@ -20,6 +20,11 @@ import uuid
 import pytest
 
 from nui.sdk import venue_binance
+from nui.sdk.accounting_types import (
+    FuturesAccountObservation,
+    SignedFuturesPositionEvidence,
+    SignedOpenOrderEvidence,
+)
 from tests.accounting.test_012_accounting_journal import (
     _mapped_port,
     _pool_epoch,
@@ -180,6 +185,22 @@ def _persist_signed_reconciliation(
     with connection.cursor() as cursor:
         cursor.execute("RESET ROLE")
     return writer, result
+
+
+def _futures_observation(
+    identity, *, observed_at=None, open_orders=(), positions=(),
+):
+    observed_at = observed_at or datetime.now(timezone.utc)
+    observed_at_ms = int(observed_at.timestamp() * 1000)
+    return FuturesAccountObservation(
+        source="binance_fapi_v2_account", asset="USDT",
+        wallet_balance=Decimal("500"), total_margin_balance=Decimal("500"),
+        total_unrealized_profit=Decimal("0"), available_balance=Decimal("500"),
+        account_mode="single_asset", position_mode="hedge",
+        single_asset_eligible=True, source_event_time_ms=observed_at_ms,
+        fetched_at_ms=observed_at_ms, raw_payload_hash=f"signed-{identity}",
+        open_orders=open_orders, positions=positions,
+    )
 
 
 def test_pool_epoch_lock_is_shared_by_adjustments_reservations_and_writers():
@@ -1575,7 +1596,7 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
                 {
                     "open_orders": [],
                     "positions": [{
-                        "symbol": "OTHERUSDT", "positionSide": "LONG",
+                        "symbol": "APTUSDT", "positionSide": "LONG",
                         "positionAmt": "unknown",
                     }],
                 },
@@ -1695,6 +1716,368 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
         assert replayed["replayed"] is True
         assert replayed["lease_id"] == lease["lease_id"]
         cursor.execute("RESET ROLE")
+
+
+def test_live_repository_signed_exposure_scientific_notation_is_target_scoped(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-repository-proof-{uuid.uuid4().hex[:8]}"
+    instrument = "BTCUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-repository-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "lease-repository-proof", "lease-repository-client",
+            instrument, position_side="LONG", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','lease-repository-proof',%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+
+    observation = _futures_observation(
+        "lease-repository-proof",
+        open_orders=(
+            SignedOpenOrderEvidence(
+                symbol="ETHUSDT", client_order_id="unrelated-scientific",
+                venue_order_id="unrelated-scientific-venue", side="BUY",
+                position_side="LONG", status="NEW",
+                original_quantity=Decimal("1E-18"),
+                executed_quantity=Decimal("0E-18"),
+            ),
+            SignedOpenOrderEvidence(
+                symbol="XRPUSDT", client_order_id="unrelated-close-position",
+                venue_order_id="unrelated-close-position-venue", side="SELL",
+                position_side="LONG", status="NEW", original_quantity=None,
+                executed_quantity=None, close_position=True,
+            ),
+        ),
+        positions=(
+            SignedFuturesPositionEvidence(
+                symbol="BTCUSDT", position_side="LONG", quantity=Decimal("0E-18"),
+                leverage=Decimal("1E+1"), margin_mode="ISOLATED",
+            ),
+            SignedFuturesPositionEvidence(
+                symbol="SOLUSDT", position_side="SHORT", quantity=Decimal("-1E-18"),
+                leverage=Decimal("1E+1"), margin_mode="ISOLATED",
+            ),
+        ),
+    )
+    _persist_signed_reconciliation(
+        connection, pool_id=pool_id, epoch_id=epoch_id,
+        observation=observation, entry_authorization=True,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SET ROLE strategy_user")
+        for replayed in (False, True):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','repository-proof-runner',"
+                "clock_timestamp()+interval '5 minutes')",
+                (reservation["reservation_id"], pool_key, instrument),
+            )
+            lease = cursor.fetchone()[0]
+            assert lease["replayed"] is replayed
+        cursor.execute("RESET ROLE")
+
+
+def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-target-proof-{uuid.uuid4().hex[:8]}"
+    instruments = (
+        "ADAUSDT-PERP.BINANCE", "DOTUSDT-PERP.BINANCE",
+        "LINKUSDT-PERP.BINANCE", "AVAXUSDT-PERP.BINANCE",
+        "ATOMUSDT-PERP.BINANCE", "NEARUSDT-PERP.BINANCE",
+        "FILUSDT-PERP.BINANCE", "APTUSDT-PERP.BINANCE",
+        "ETCUSDT-PERP.BINANCE",
+    )
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-target-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for index, instrument in enumerate(instruments):
+            request_id = f"lease-target-{index}"
+            _entry_intent(
+                cursor, pool_key, request_id, f"lease-target-client-{index}",
+                instrument, position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservations[instrument] = cursor.fetchone()[0]["reservation_id"]
+        cursor.execute("RESET ROLE")
+
+        allowed_instrument = instruments[0]
+        allowed_at = datetime.now(timezone.utc).isoformat()
+        allowed_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-unrelated-malformed", wallet="500",
+            fetched_at=allowed_at,
+            raw_payload={
+                "open_orders": [{
+                    "symbol": "ETHUSDT", "close_position": True,
+                    "original_quantity": "NaN", "executed_quantity": "Infinity",
+                }],
+                "positions": [
+                    {"symbol": "ADAUSDT", "position_side": "LONG", "quantity": "0E-18"},
+                    {"symbol": "XRPUSDT", "position_side": "UNKNOWN", "quantity": "NaN"},
+                ],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, allowed_snapshot, expected="500", observed="500",
+            source_fresh_at=allowed_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,%s,'S3','target-proof-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservations[allowed_instrument], pool_key, allowed_instrument),
+        )
+        assert cursor.fetchone()[0]["state"] == "HELD"
+        cursor.execute("RESET ROLE")
+
+        failure_cases = (
+            (instruments[1], {"symbol": "DOTUSDT", "position_side": "LONG", "quantity": "NaN"}),
+            (instruments[2], {"symbol": "LINKUSDT", "position_side": "LONG", "quantity": "Infinity"}),
+            (instruments[3], {"symbol": "AVAXUSDT", "position_side": "LONG", "quantity": ""}),
+            (instruments[4], {"symbol": "ATOMUSDT", "position_side": "LONG", "quantity": "1.2.3"}),
+            (instruments[5], {"position_side": "LONG", "quantity": "0"}),
+            (
+                instruments[6],
+                {
+                    "instrument_id": "FILUSDT-PERP.BINANCE", "symbol": "SOLUSDT",
+                    "position_side": "LONG", "quantity": "0",
+                },
+            ),
+        )
+        for index, (instrument, position) in enumerate(failure_cases):
+            observed_at = datetime.now(timezone.utc).isoformat()
+            snapshot_id = _snapshot(
+                cursor, pool_id, epoch_id, f"lease-target-invalid-{index}", wallet="500",
+                fetched_at=observed_at,
+                raw_payload={"open_orders": [], "positions": [position]},
+            )
+            _reconcile(
+                cursor, epoch_id, snapshot_id, expected="500", observed="500",
+                source_fresh_at=observed_at,
+            )
+            cursor.execute("SET ROLE strategy_user")
+            with pytest.raises(
+                Exception, match="signed symbol exposure evidence is unsafe",
+            ):
+                cursor.execute(
+                    "SELECT public.authorize_symbol_risk_configuration("
+                    "%s,%s,%s,'S3','target-proof-runner',"
+                    "clock_timestamp()+interval '5 minutes')",
+                    (reservations[instrument], pool_key, instrument),
+                )
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT count(*) FROM symbol_risk_configuration_leases "
+                "WHERE instrument_id=%s", (instrument,),
+            )
+            assert cursor.fetchone() == (0,)
+
+        order_instrument = instruments[7]
+        order_at = datetime.now(timezone.utc).isoformat()
+        order_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-target-scientific-order", wallet="500",
+            fetched_at=order_at,
+            raw_payload={
+                "open_orders": [{
+                    "symbol": "APTUSDT", "side": "BUY", "position_side": "LONG",
+                    "close_position": False, "original_quantity": "1E-18",
+                    "executed_quantity": "0E-18",
+                }],
+                "positions": [],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, order_snapshot, expected="500", observed="500",
+            source_fresh_at=order_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="symbol-wide risk mutation is unsafe"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','target-proof-runner',"
+                "clock_timestamp()+interval '5 minutes')",
+                (reservations[order_instrument], pool_key, order_instrument),
+            )
+        cursor.execute("RESET ROLE")
+        invalid_order_at = datetime.now(timezone.utc).isoformat()
+        invalid_order_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-target-invalid-order", wallet="500",
+            fetched_at=invalid_order_at,
+            raw_payload={
+                "open_orders": [{
+                    "symbol": "APTUSDT", "side": "BUY", "position_side": "LONG",
+                    "close_position": False, "original_quantity": "NaN",
+                    "executed_quantity": "0",
+                }],
+                "positions": [],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, invalid_order_snapshot, expected="500", observed="500",
+            source_fresh_at=invalid_order_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(
+            Exception, match="signed symbol exposure evidence is unsafe",
+        ):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','target-proof-runner',"
+                "clock_timestamp()+interval '5 minutes')",
+                (reservations[order_instrument], pool_key, order_instrument),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases "
+            "WHERE instrument_id=%s", (order_instrument,),
+        )
+        assert cursor.fetchone() == (0,)
+
+        close_instrument = instruments[8]
+        close_at = datetime.now(timezone.utc).isoformat()
+        close_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-target-close-position", wallet="500",
+            fetched_at=close_at,
+            raw_payload={
+                "open_orders": [{
+                    "symbol": "ETCUSDT", "side": "SELL", "position_side": "LONG",
+                    "close_position": True,
+                    "original_quantity": None, "executed_quantity": None,
+                }],
+                "positions": [],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, close_snapshot, expected="500", observed="500",
+            source_fresh_at=close_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="symbol-wide risk mutation is unsafe"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','target-proof-runner',"
+                "clock_timestamp()+interval '5 minutes')",
+                (reservations[close_instrument], pool_key, close_instrument),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases "
+            "WHERE instrument_id=%s", (close_instrument,),
+        )
+        assert cursor.fetchone() == (0,)
+
+
+def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-future-proof-{uuid.uuid4().hex[:8]}"
+    initial_instrument = "MATICUSDT-PERP.BINANCE"
+    replay_instrument = "ALGOUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-future-initial", wallet="500",
+            fetched_at=initial_at,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for index, instrument in enumerate((initial_instrument, replay_instrument)):
+            request_id = f"lease-future-{index}"
+            _entry_intent(
+                cursor, pool_key, request_id, f"lease-future-client-{index}",
+                instrument, position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservations[instrument] = cursor.fetchone()[0]["reservation_id"]
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,%s,'S3','future-proof-runner',"
+            "clock_timestamp()+interval '5 minutes')",
+            (reservations[replay_instrument], pool_key, replay_instrument),
+        )
+        replay_lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+
+        future_at = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat()
+        future = _snapshot(
+            cursor, pool_id, epoch_id, "lease-future-proof", wallet="500",
+            fetched_at=future_at,
+        )
+        _reconcile(
+            cursor, epoch_id, future, expected="500", observed="500",
+            source_fresh_at=future_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        for instrument in (initial_instrument, replay_instrument):
+            with pytest.raises(
+                Exception, match="signed symbol exposure evidence is unsafe",
+            ):
+                cursor.execute(
+                    "SELECT public.authorize_symbol_risk_configuration("
+                    "%s,%s,%s,'S3','future-proof-runner',"
+                    "clock_timestamp()+interval '5 minutes')",
+                    (reservations[instrument], pool_key, instrument),
+                )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases "
+            "WHERE instrument_id=%s", (initial_instrument,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT state FROM symbol_risk_configuration_leases WHERE lease_id=%s",
+            (replay_lease["lease_id"],),
+        )
+        assert cursor.fetchone() == ("HELD",)
 
 
 def test_live_lease_after_reservation_race_denies_opposite_side_request(

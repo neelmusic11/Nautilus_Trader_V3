@@ -1975,22 +1975,70 @@ BEGIN
  open_rows:=snapshot.raw_payload->'open_orders';
  position_rows:=snapshot.raw_payload->'positions';
  IF EXISTS(
-   SELECT 1 FROM jsonb_array_elements(open_rows) open_order
-    WHERE jsonb_typeof(open_order) IS DISTINCT FROM 'object'
-      OR btrim(COALESCE(open_order->>'instrument_id',open_order->>'symbol',''))=''
-      OR COALESCE(open_order->>'original_quantity',open_order->>'origQty',
-                  open_order->>'quantity','')
-           !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
-      OR COALESCE(open_order->>'executed_quantity',open_order->>'executedQty','')
-           !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$')
+   SELECT 1 FROM jsonb_array_elements(open_rows) evidence
+    WHERE jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+      OR NOT (evidence?'instrument_id' OR evidence?'symbol')
+      OR (evidence?'instrument_id' AND (
+       jsonb_typeof(evidence->'instrument_id') IS DISTINCT FROM 'string'
+       OR btrim(evidence->>'instrument_id')=''
+       OR evidence->>'instrument_id' IS DISTINCT FROM btrim(evidence->>'instrument_id')
+       OR evidence->>'instrument_id' !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'))
+      OR (evidence?'symbol' AND (
+       jsonb_typeof(evidence->'symbol') IS DISTINCT FROM 'string'
+       OR btrim(evidence->>'symbol')=''
+       OR evidence->>'symbol' IS DISTINCT FROM btrim(evidence->>'symbol')
+       OR evidence->>'symbol' !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'))
+      OR (evidence?'instrument_id' AND evidence?'symbol'
+       AND upper(evidence->>'instrument_id')<>upper(evidence->>'symbol')))
     OR EXISTS(
+   SELECT 1 FROM jsonb_array_elements(position_rows) evidence
+    WHERE jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+      OR NOT (evidence?'instrument_id' OR evidence?'symbol')
+      OR (evidence?'instrument_id' AND (
+       jsonb_typeof(evidence->'instrument_id') IS DISTINCT FROM 'string'
+       OR btrim(evidence->>'instrument_id')=''
+       OR evidence->>'instrument_id' IS DISTINCT FROM btrim(evidence->>'instrument_id')
+       OR evidence->>'instrument_id' !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'))
+      OR (evidence?'symbol' AND (
+       jsonb_typeof(evidence->'symbol') IS DISTINCT FROM 'string'
+       OR btrim(evidence->>'symbol')=''
+       OR evidence->>'symbol' IS DISTINCT FROM btrim(evidence->>'symbol')
+       OR evidence->>'symbol' !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'))
+      OR (evidence?'instrument_id' AND evidence?'symbol'
+       AND upper(evidence->>'instrument_id')<>upper(evidence->>'symbol'))) THEN
+  RAISE EXCEPTION 'signed symbol exposure evidence is unsafe'
+   USING ERRCODE='23514';
+ END IF;
+ IF EXISTS(
+   SELECT 1 FROM jsonb_array_elements(open_rows) open_order
+    WHERE upper(COALESCE(open_order->>'instrument_id',open_order->>'symbol')) IN(
+      upper(r.instrument_id),upper(split_part(r.instrument_id,'-',1)),
+      upper(split_part(r.instrument_id,'.',1)))
+     AND (upper(COALESCE(open_order->>'side','')) NOT IN('BUY','SELL')
+       OR upper(COALESCE(
+            open_order->>'position_side',open_order->>'positionSide',''))
+            NOT IN('LONG','SHORT','BOTH')
+       OR (open_order?'close_position'
+        AND jsonb_typeof(open_order->'close_position') IS DISTINCT FROM 'boolean')
+       OR (COALESCE(open_order->>'close_position','false')<>'true' AND (
+        COALESCE(open_order->>'original_quantity',open_order->>'origQty',
+                 open_order->>'quantity','')
+          !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+        OR COALESCE(open_order->>'executed_quantity',open_order->>'executedQty','')
+          !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$')))) THEN
+  RAISE EXCEPTION 'signed symbol exposure evidence is unsafe'
+   USING ERRCODE='23514';
+ END IF;
+ IF EXISTS(
    SELECT 1 FROM jsonb_array_elements(position_rows) position
-    WHERE jsonb_typeof(position) IS DISTINCT FROM 'object'
-      OR btrim(COALESCE(position->>'instrument_id',position->>'symbol',''))=''
-      OR upper(COALESCE(position->>'position_side',position->>'positionSide',''))
-           NOT IN('LONG','SHORT','BOTH')
-      OR COALESCE(position->>'quantity',position->>'positionAmt','')
-           !~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$') THEN
+    WHERE upper(COALESCE(position->>'instrument_id',position->>'symbol')) IN(
+      upper(r.instrument_id),upper(split_part(r.instrument_id,'-',1)),
+      upper(split_part(r.instrument_id,'.',1)))
+     AND (upper(COALESCE(
+            position->>'position_side',position->>'positionSide',''))
+            NOT IN('LONG','SHORT','BOTH')
+       OR COALESCE(position->>'quantity',position->>'positionAmt','')
+            !~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$')) THEN
   RAISE EXCEPTION 'signed symbol exposure evidence is unsafe'
    USING ERRCODE='23514';
  END IF;
