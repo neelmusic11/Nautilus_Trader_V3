@@ -567,14 +567,31 @@ def accounting_account_fingerprint_v1(
     ).hexdigest()
 
 
-def _canonical_payload_hash(payload: object) -> str:
-    encoded = json.dumps(
+def _canonical_payload_json(payload: object) -> str:
+    return json.dumps(
         payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
-    ).encode()
+    )
+
+
+def _canonical_payload_hash(payload: object) -> str:
+    encoded = _canonical_payload_json(payload).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _income_conflict_field_names(previous: dict, current: dict) -> str:
+    """Return only JSON-escaped, deterministically sorted changed field names."""
+    differing = sorted(
+        key
+        for key in previous.keys() | current.keys()
+        if key not in previous
+        or key not in current
+        or _canonical_payload_json(previous[key])
+        != _canonical_payload_json(current[key])
+    )
+    return json.dumps(differing, ensure_ascii=True, separators=(",", ":"))
 
 
 def _strict_decimal(row: dict, key: str) -> Decimal:
@@ -1059,6 +1076,7 @@ def fetch_futures_income_events(
         host = _default_base_url(base_url, "futures")
         intervals = [(start_time_ms, end_time_ms)]
         events_by_identity: dict[str, FuturesIncomeEvent] = {}
+        rows_by_identity: dict[str, dict] = {}
 
         while intervals:
             interval_start, interval_end = intervals.pop()
@@ -1102,9 +1120,16 @@ def fetch_futures_income_events(
                 previous = events_by_identity.get(event.venue_identity)
                 if previous is not None:
                     if previous.raw_payload_hash != event.raw_payload_hash:
-                        raise ValueError("conflicting rows shared an income identity")
+                        fields = _income_conflict_field_names(
+                            rows_by_identity[event.venue_identity], row
+                        )
+                        raise ValueError(
+                            "conflicting rows shared an income identity; "
+                            f"differing_fields={fields}"
+                        )
                     continue
                 events_by_identity[event.venue_identity] = event
+                rows_by_identity[event.venue_identity] = row
         return sorted(
             events_by_identity.values(),
             key=lambda event: (event.event_time_ms, event.venue_identity),

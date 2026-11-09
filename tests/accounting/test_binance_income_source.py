@@ -3,11 +3,19 @@ import json
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
 
 from nui.sdk import venue_binance
+
+
+CAPTURED_CONFLICT = (
+    Path(__file__).resolve().parents[2]
+    / "docs/sys_docs/_forensics/accounting/nui-pnl-misattribution"
+    / "2026-11-08-binance-income-identity/sanitized-conflicting-pair.json"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -295,6 +303,121 @@ def test_conflicting_rows_with_same_scoped_identity_fail_closed(monkeypatch):
         )
         is None
     )
+
+
+def test_captured_conflict_fails_closed_with_field_names_only(monkeypatch, caplog):
+    fixture_bytes = CAPTURED_CONFLICT.read_bytes()
+    assert hashlib.sha256(fixture_bytes).hexdigest() == (
+        "fb02f3cf4a9f3340495f77fd5d2443ebfde18f202bcb4557f50559d78e621417"
+    )
+    fixture = json.loads(fixture_bytes)
+    assert fixture["identity"] == {
+        "account_namespace": "ntv3-demo-primary",
+        "incomeType": "TRANSFER",
+        "tranId": "0",
+    }
+    assert fixture["differing_fields"] == ["income", "time"]
+    assert [row["raw_payload_hash"] for row in fixture["rows"]] == [
+        "d78e326020303080b59a542e20d0d97ff1ef5379fc816d6a91f7e5277ad61654",
+        "79dd9aa756f703664299f9c73c5ad5a32d49f1451f141de002bc8a2ecd0461e2",
+    ]
+    rows = [row["payload"] for row in fixture["rows"]]
+    monkeypatch.setattr(venue_binance, "_signed_get", lambda *args, **kwargs: rows)
+    monkeypatch.setattr(
+        venue_binance.time, "time", lambda: (max(row["time"] for row in rows) + 1) / 1000
+    )
+
+    with caplog.at_level("WARNING"):
+        events = venue_binance.fetch_futures_income_events(
+            account_namespace="ntv3-demo-primary",
+            api_key="fixture-key-must-not-appear",
+            api_secret="fixture-secret-must-not-appear",
+            start_time_ms=min(row["time"] for row in rows),
+            end_time_ms=max(row["time"] for row in rows),
+            limit=1000,
+        )
+
+    assert events is None
+    assert caplog.messages == [
+        "[venue_binance] income history invalid: conflicting rows shared an income "
+        'identity; differing_fields=["income","time"]'
+    ]
+    forbidden = {
+        "37.14755508",
+        "0.01000000",
+        "1793242629000",
+        "1793242633000",
+        "fixture-key-must-not-appear",
+        "fixture-secret-must-not-appear",
+        fixture["rows"][0]["raw_payload_hash"],
+        fixture["rows"][1]["raw_payload_hash"],
+    }
+    assert all(value not in caplog.text for value in forbidden)
+
+
+def test_conflict_diagnostic_json_escapes_external_field_names(monkeypatch, caplog):
+    first = _income(31, 1_000, "REALIZED_PNL", "1")
+    conflict = dict(first)
+    hostile_field = 'forged\nwarning "quoted"'
+    first[hostile_field] = "first-value-must-not-appear"
+    conflict[hostile_field] = "second-value-must-not-appear"
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: [first, conflict]
+    )
+
+    with caplog.at_level("WARNING"):
+        events = venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+            limit=3,
+        )
+
+    assert events is None
+    assert caplog.messages == [
+        "[venue_binance] income history invalid: conflicting rows shared an income "
+        'identity; differing_fields=["forged\\nwarning \\"quoted\\""]'
+    ]
+    assert hostile_field not in caplog.text
+    assert "first-value-must-not-appear" not in caplog.text
+    assert "second-value-must-not-appear" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("first_change", "second_change", "expected_fields"),
+    [
+        ({"info": {"kind": 1}}, {"info": {"kind": 1.0}}, ["info"]),
+        ({}, {"futureResponseField": False}, ["futureResponseField"]),
+    ],
+)
+def test_conflict_diagnostic_compares_canonical_json_fields(
+    monkeypatch, caplog, first_change, second_change, expected_fields
+):
+    first = _income(31, 1_000, "REALIZED_PNL", "1") | first_change
+    conflict = _income(31, 1_000, "REALIZED_PNL", "1") | second_change
+    monkeypatch.setattr(
+        venue_binance, "_signed_get", lambda *args, **kwargs: [first, conflict]
+    )
+
+    with caplog.at_level("WARNING"):
+        events = venue_binance.fetch_futures_income_events(
+            account_namespace="demo-primary",
+            api_key="key",
+            api_secret="secret",
+            start_time_ms=1_000,
+            end_time_ms=2_000,
+            limit=3,
+        )
+
+    assert events is None
+    encoded_fields = json.dumps(expected_fields, separators=(",", ":"))
+    assert caplog.messages == [
+        "[venue_binance] income history invalid: conflicting rows shared an income "
+        f"identity; differing_fields={encoded_fields}"
+    ]
+    assert '"kind"' not in caplog.text
 
 
 def test_full_single_millisecond_interval_fails_closed(monkeypatch):

@@ -1608,15 +1608,15 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
             ("USDT", None, strategy_id),
         )
         after_downgrade = cursor.fetchone()
-        # Revision 014's four-argument legacy branch preserves the pre-Task-3.4
-        # API contract: without a per-strategy core row, uPnL comes from live
-        # trades rather than equity_snapshots. Downgrade restores revision 013's
-        # frozen two-argument function, including its older equity fallback.
+        # Revision 015's four-argument scoped branch preserves the revision 014
+        # economics while identifying live-trade values as strategy-owned.
+        # Downgrade restores revision 013's frozen two-argument function,
+        # including its older equity fallback and provenance label.
         assert before_downgrade[7] == Decimal("0")
         assert before_downgrade[8] == Decimal("0")
         assert before_downgrade[12] == Decimal("123.50000000")
         assert before_downgrade[13] == Decimal("123.50000000")
-        assert before_downgrade[21] == "live_trades_fallback"
+        assert before_downgrade[21] == "live_trades_strategy_owned"
         assert after_downgrade[7] == Decimal("-1.25000000")
         assert after_downgrade[8] == Decimal("-1.25000000")
         assert after_downgrade[12] == Decimal("122.25000000")
@@ -1629,7 +1629,15 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("014_extend_strategy_accounting",)
+        assert cursor.fetchone() == ("015_fix_nui_pnl_misattribution",)
+        cursor.execute(
+            "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,false) "
+            "WHERE strategy_id=%s",
+            ("USDT", None, None, strategy_id),
+        )
+        after_reupgrade = cursor.fetchone()[:24]
+        assert after_reupgrade == before_downgrade
+        assert after_reupgrade[21] == "live_trades_strategy_owned"
 
 
 def test_live_upgrade_maps_legacy_claim_to_both_wildcard_without_losing_audit_fields() -> None:
